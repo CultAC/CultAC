@@ -2,7 +2,9 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.bedrock.prediction.BedrockVerticalCollisionVerdict;
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
+import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.ElytraPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
@@ -72,7 +74,7 @@ public class NoFall implements EngineCheck {
                 if (!reported && fallsPastFloor(result, forward)) {
                     result.setDesiredOnGround(true);
                 } else {
-                    boolean raised = reported || !followsFlaggedTravel(result, forward);
+                    boolean raised = reported || !followsCountedTravel(player, result, forward);
                     result.addFlag(noFallPseudo, () -> String.valueOf(reported), 0.1, raised);
                     flaggedNoFall = true;
                 }
@@ -139,7 +141,7 @@ public class NoFall implements EngineCheck {
         boolean raised = reported
                 || pass != null && pass.result().moved()
                 || !(result.getCollideAxisData() instanceof JavaMoveCollision move)
-                || !followsFlaggedTravel(result, move);
+                || !followsCountedTravel(player, result, move);
         result.addFlag(
                 player.checkManager.getListener(NoFallPseudo.class), () -> String.valueOf(reported), 0.1, raised);
         result.setDesiredOnGround(moved);
@@ -169,15 +171,23 @@ public class NoFall implements EngineCheck {
     }
 
     /**
-     * Whether the travel ended off the floor {@code move} hit and a movement check flags it. Entity#move sets onGround
+     * Whether the travel ended off the floor {@code move} hit and a movement check counts it. Entity#move sets onGround
      * from its own collision, so the airborne report belongs to that same wrong travel. The checks before this one in
      * {@link PredCheckRunner} have already judged the movement.
      */
-    private static boolean followsFlaggedTravel(PredictionResult result, JavaMoveCollision move) {
-        return Math.abs(travelledY(result) - move.collided().y) > 0.001
-                && (result.hasFlag(VerticalOffset.class)
-                        || result.hasFlag(ElytraPseudo.class)
-                        || result.hasFlag(VehicleOffset.class));
+    private static boolean followsCountedTravel(CultPlayer player, PredictionResult result, JavaMoveCollision move) {
+        if (Math.abs(travelledY(result) - move.collided().y) <= 0.001) return false;
+        boolean flagged = false;
+        for (PredictionResult.Flag flag : result.getFlags()) {
+            Check check = flag.getCheck();
+            if (!(check instanceof VerticalOffset || check instanceof ElytraPseudo || check instanceof VehicleOffset)) {
+                continue;
+            }
+            if (check.canRecordFlags()) return true;
+            flagged = true;
+        }
+        OffsetHandler offset = player.checkManager.getOffsetHandler();
+        return flagged && offset.canRecordFlags() && !offset.accepts(result);
     }
 
     private static double travelledY(PredictionResult result) {

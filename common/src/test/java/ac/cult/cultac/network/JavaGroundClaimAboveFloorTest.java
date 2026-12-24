@@ -156,6 +156,28 @@ class JavaGroundClaimAboveFloorTest {
         }
     }
 
+    /** The travel's own checks and the offset check: while one of them counts the move, its report is no second one. */
+    @Test
+    void anAirborneClaimIsRaisedWhereNoCheckCountsItsTravel() throws Exception {
+        for (boolean travel : new boolean[] {false, true}) {
+            for (boolean offset : new boolean[] {false, true}) {
+                try (var f = falling()) {
+                    f.player.checkManager.getVerticalOffset().setSwitchedOff(!travel);
+                    f.player.checkManager.getOffsetHandler().setSwitchedOff(!offset);
+                    PacketReceiveEvent<ServerboundMovePlayer> move =
+                            f.move(new Vec3(HOVER.x, FLOOR_Y + 0.0125, HOVER.z), false);
+                    f.tickEnd();
+                    String counted = "travel " + travel + ", offset " + offset;
+                    assertEquals(travel ? 1 : 0, f.player.checkManager.getVerticalOffset().violations, counted);
+                    assertEquals(offset ? 1 : 0, f.player.checkManager.getOffsetHandler().violations, counted);
+                    assertEquals(
+                            travel || offset ? 0 : 1, f.player.checkManager.getNoFallPseudo().violations, counted);
+                    assertTrue(move.getPacket().onGround(), counted);
+                }
+            }
+        }
+    }
+
     @Test
     void aRepeatedAirborneHoverOverTheFloorIsRaisedEveryTick() throws Exception {
         for (double offset : new double[] {0.0005, 0.0015, 0.01}) {
