@@ -26,6 +26,8 @@ import java.util.function.Supplier;
  *       a nudge answered alone returns the vehicle to the last safe position.
  *   <li>A Cult vehicle correction the client can no longer answer, because it left the vehicle, moves the player
  *       instead, with no vehicle velocity.
+ *   <li>A Cult vehicle correction of a Java passenger that does not control the vehicle needs no answer; it ends at
+ *       the ping after it.
  *   <li>A Bedrock vehicle correction interrupted by a dismount moves the player to where it rode the corrected
  *       vehicle.
  * </ul>
@@ -359,6 +361,11 @@ public final class VehicleTeleportTracker {
             player.runSafely(() -> player.bedrockState.movementCorrections.clear());
         }
         reissueDroppedVehicleSetback();
+    }
+
+    /** The client read the correction behind the ping {@code transaction} in a seat that answers no vehicle move. */
+    public void correctionNeedsNoAnswer(int transaction) {
+        if (corrections.isAwaiting(transaction)) corrections.complete(corrections.required());
     }
 
     /**
