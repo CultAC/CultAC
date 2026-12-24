@@ -834,9 +834,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // Count even if its prediction subsequently requires a correction.
             rideable.boost.tick(state.acceptedClientTick);
         }
-        state.vehicleMovementStartOnGround = root == null ? packet.onGround() : root.onGround;
         state.vehicleMovementOnGroundPresent = clientReportsOnGround;
         state.vehicleMovementReportedOnGround = clientReportsOnGround && packet.onGround();
+        if (tickMove && firstTickMove)
+            vehicles.settleRootPaths(
+                    root, newPos, state.vehicleMovementReportedOnGround, packet.yaw(), packet.pitch());
+        state.vehicleMovementStartOnGround = root == null ? packet.onGround() : root.onGround;
         if (root != null) {
             // Through 26.2 AbstractBoat#tick takes getStatus() and runs super.tick()'s fluid update before its own
             // InterpolationHandler#interpolate moves the boat. From 26.3 Entity#commonTick interpolates before tick().

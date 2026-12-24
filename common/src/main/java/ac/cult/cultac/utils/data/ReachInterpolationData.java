@@ -1274,6 +1274,16 @@ public class ReachInterpolationData {
         this.targetPitch = pitch;
     }
 
+    /** Whether both paths take the same steps to the same target. */
+    public boolean sameInterpolation(ReachInterpolationData other) {
+        if (!hasActiveInterpolationTarget() && !other.hasActiveInterpolationTarget()) return true;
+        return hasActiveInterpolationTarget() == other.hasActiveInterpolationTarget()
+                && interpolationStepsLowBound == other.interpolationStepsLowBound
+                && interpolationStepsHighBound == other.interpolationStepsHighBound
+                && remainingTicks == other.remainingTicks
+                && targetPosition().equals(other.targetPosition());
+    }
+
     public boolean hasActiveInterpolationTarget() {
         // SteppedInterpolationHandler#hasActiveInterpolation: steps left, and from 26.4 ticks left.
         if (interpolationQueue != null) return weightedSteps ? remainingTicks > 0.0F : !interpolationQueue.isEmpty();

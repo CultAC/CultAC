@@ -3,7 +3,9 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
@@ -15,6 +17,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.PositionPath;
@@ -23,6 +26,7 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -38,6 +42,7 @@ class SteeringItemChangeTest {
     private static final int ITEM = 0;
     private static final int OTHER = 1;
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
+    private static final double FALL = -0.08 * (double) 0.98F;
 
     /**
      * The item goes away and comes back with a key, within the ticks. Entity#setOnGround(false) of the sync between them
@@ -58,6 +63,189 @@ class SteeringItemChangeTest {
             m.select(ITEM);
             m.ride(6);
             m.assertClean();
+        }
+    }
+
+    /**
+     * The rider has the item back when it handles the sync, so the mount stays off the ground the server's last one took
+     * from it and starts with a tenth of its speed.
+     */
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aSyncHandledWithTheItemBackLeavesTheMountAlone(String type, ClientVersion version) throws Exception {
+        try (var m = new Mount(type, version)) {
+            m.ride(5);
+            m.select(OTHER);
+            m.away();
+            m.motion(new Vec3(0, FALL, 0));
+            m.sync(m.at, false);
+            m.path(m.at);
+            m.onGround = false;
+            for (int tick = 0; tick < 4; tick++) m.away();
+
+            m.sync(m.at, true);
+            m.select(ITEM);
+            m.ride(6);
+            m.assertClean();
+        }
+    }
+
+    /** The same packets, but the item comes back after the sync: the mount follows its path and stands on the ground. */
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aSyncHandledBeforeTheItemIsBackMovesTheMount(String type, ClientVersion version) throws Exception {
+        try (var m = new Mount(type, version)) {
+            m.ride(5);
+            m.select(OTHER);
+            m.away();
+            m.sync(m.at.subtract(0, 0, 0.3), true);
+            m.path(m.at.subtract(0, 0, 0.3));
+            m.select(ITEM);
+            m.ride(6);
+            m.assertClean();
+        }
+    }
+
+    /** The item left the hand before the sync: the mount already follows the path when the slot packet reports it. */
+    @ParameterizedTest
+    @CsvSource({"pig,1", "pig,2", "pig,4", "strider,1", "strider,2", "strider,4"})
+    void aSyncHandledWithTheItemAlreadyAwayMovesTheMount(String type, int ticks) throws Exception {
+        try (var m = new Mount(type, ClientVersion.V_1_21_11)) {
+            m.ride(8);
+            Vec3 behind = m.at.subtract(0, 0, 0.25);
+            m.sync(behind, true);
+            m.path(behind);
+            m.select(OTHER);
+            for (int tick = 0; tick < ticks; tick++) m.away();
+            m.select(ITEM);
+            m.ride(6);
+            m.assertClean();
+        }
+    }
+
+    /** Away and back between two ticks: no slot packet, a move in both ticks, and the sync between them still counted. */
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aSyncHandledWhileTheItemWasAwayBetweenTwoTicksMovesTheMount(String type, ClientVersion version)
+            throws Exception {
+        try (var m = new Mount(type, version)) {
+            m.ride(8);
+            Vec3 behind = m.at.subtract(0, 0, 0.25);
+            m.sync(behind, true);
+            m.path(behind);
+            m.ride(6);
+            m.assertClean();
+        }
+    }
+
+    /** The hand left the item within the tick and returned before the next one: one tick without a move or slot packet. */
+    @ParameterizedTest
+    @CsvSource({"pig", "strider"})
+    void aSyncHandledAfterAnUnreportedReturnLeavesTheMountAlone(String type) throws Exception {
+        try (var m = new Mount(type, ClientVersion.V_1_21_11)) {
+            m.ride(8);
+            m.away();
+            m.sync(m.at.subtract(0, 0, 0.25), true);
+            m.ride(6);
+            m.assertClean();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"pig,0.0125", "pig,0.4", "strider,0.0125", "strider,0.4"})
+    void aWrongFirstStepWithTheItemBackFlags(String type, double further) throws Exception {
+        try (var m = new Mount(type, ClientVersion.V_1_21_11)) {
+            m.ride(5);
+            m.select(OTHER);
+            m.away();
+            m.sync(m.at, true);
+            m.select(ITEM);
+            PredictionResult result = m.step(further);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+            if (further > 0.1) assertTrue(m.f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    /** A sync the client handled in an earlier gap than the one its item returned in did move the mount. */
+    @ParameterizedTest
+    @CsvSource({"pig", "strider"})
+    void aClientThatIgnoresTheServersMovementIsSetBack(String type) throws Exception {
+        try (var m = new Mount(type, ClientVersion.V_1_21_11)) {
+            m.ride(8);
+            m.select(OTHER);
+            m.away();
+            m.sync(m.at.subtract(0, 0, 2), true);
+            m.awayWithoutPath();
+            m.awayWithoutPath();
+            m.select(ITEM);
+            PredictionResult result = m.step(0);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+            assertTrue(m.f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    @Test
+    void theItemAwayAllTheTimeLeavesNoChoice() throws Exception {
+        try (var m = new Mount("pig", ClientVersion.V_1_21_11)) {
+            m.ride(8);
+            m.select(OTHER);
+            for (int cycle = 0; cycle < 6; cycle++) {
+                m.sync(m.at.subtract(0, 0, 0.5), true);
+                m.awayWithoutPath();
+            }
+            m.select(ITEM);
+            PredictionResult result = m.step(0);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /** An impulse the client handled in either state adds to the velocity that state has. */
+    @ParameterizedTest
+    @CsvSource({"pig", "strider"})
+    void anImpulseAddsToTheVelocityOfTheStateTheMountIsIn(String type) throws Exception {
+        try (var m = new Mount(type, ClientVersion.V_26_2)) {
+            m.ride(8);
+            Vec3 behind = m.at.subtract(0, 0, 0.25);
+            m.sync(behind, true);
+            m.path(behind);
+            m.select(OTHER);
+            m.away();
+            m.impulse(0.1);
+            m.select(ITEM);
+            m.ride(6);
+            m.assertClean();
+        }
+    }
+
+    /** The packet is only tried on the state the mount may be in; the client's rider moves with the mount it is on. */
+    @ParameterizedTest
+    @CsvSource({"V_1_21_9,0.25", "V_1_21_9,70", "V_1_21_11,0.25", "V_1_21_11,70", "V_26_2,70"})
+    void aSyncOfAMountTheRiderSteersLeavesTheRiderSeated(ClientVersion version, double away) throws Exception {
+        try (var m = new Mount("pig", version)) {
+            m.ride(8);
+            Vec3 rider = m.rider();
+            Vec3 seat = m.f.player.compensatedEntities.lastRideTickSeat();
+            m.sync(m.at.subtract(0, 0, away), true);
+            assertEquals(rider, m.rider());
+            assertEquals(seat, m.f.player.compensatedEntities.lastRideTickSeat());
+            m.ride(2);
+            m.assertClean();
+        }
+    }
+
+    /** One state is kept from the first gap on; the later packets are tried on it as well. */
+    @Test
+    void aSyncTriedOnAKeptStateLeavesTheRiderOnItsMount() throws Exception {
+        try (var kept = new Mount("pig", ClientVersion.V_1_21_9);
+                var none = new Mount("pig", ClientVersion.V_1_21_9)) {
+            for (Mount m : List.of(kept, none)) {
+                m.ride(8);
+                if (m == kept) m.sync(m.at.subtract(0, 0, 0.25), true);
+                m.select(OTHER);
+                m.away();
+                m.sync(m.at.subtract(0, 0, 0.5), true);
+            }
+            assertEquals(none.rider(), kept.rider());
         }
     }
 
@@ -109,6 +297,25 @@ class SteeringItemChangeTest {
             f.selectHotbarSlot(slot);
         }
 
+        private void motion(Vec3 motion) {
+            z = motion.z;
+            y = motion.y;
+            send(
+                    ClientboundPackets.ENTITY_MOTION,
+                    new ClientboundEntityMotion(MOUNT, new Vec3d(motion.x, motion.y, motion.z)));
+        }
+
+        /** ClientPacketListener#handleAddEntityMotion. */
+        private void impulse(double along) {
+            z += along;
+            var entities = f.player.compensatedEntities;
+            assertTrue(entities.vehicles.addClientboundVehicleVelocity(entities.getEntity(MOUNT), new Vec3(0, 0, along)));
+        }
+
+        private Vec3 rider() {
+            return f.player.compensatedEntities.playerEntity.clientPhysicalPosition;
+        }
+
         /** An entity_position_sync the client handles before its next tick; {@link #path} for a client that follows it. */
         private void sync(Vec3 to, boolean ground) {
             send(
@@ -126,6 +333,11 @@ class SteeringItemChangeTest {
 
         private void away() {
             aiStep(false);
+            f.rideTick();
+        }
+
+        private void awayWithoutPath() {
+            z *= 0.98;
             f.rideTick();
         }
 
@@ -168,12 +380,21 @@ class SteeringItemChangeTest {
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
         }
 
-        private void send(PacketType<ClientboundEntityPositionSync> type, ClientboundEntityPositionSync packet) {
+        private <T> void send(PacketType<T> type, T packet) {
             f.player.sendTransaction();
             var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, type, packet, false);
-            f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+            Object raw = packet;
+            if (raw instanceof ClientboundEntityMotion motion)
+                f.player.packetEntityReplication.onSetEntityMotion(cast(event), f.player, motion);
+            else if (raw instanceof ClientboundEntityPositionSync sync)
+                f.player.packetEntityReplication.onEntityPositionSync(cast(event), f.player, sync);
             event.tasksAfter().forEach(Runnable::run);
             f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        @SuppressWarnings("unchecked")
+        private static <T> PacketSendEvent<T> cast(PacketSendEvent<?> event) {
+            return (PacketSendEvent<T>) event;
         }
 
         @Override

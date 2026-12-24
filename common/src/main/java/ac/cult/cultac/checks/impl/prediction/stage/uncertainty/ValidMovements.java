@@ -27,6 +27,9 @@ import lombok.ToString;
 // They range from blocks pushing the user out of them, to pistons pushing a user
 @ToString
 public class ValidMovements {
+    /** The reason of the step that takes a move from where a report withheld under LocalPlayer#sendPosition can have left it. */
+    public static final String WITHHELD_POSITION_REASON = "withheld position";
+
     /** Collision data for the collision-ignored pass, shared by every player; writes to it throw. */
     private static final CollideAxisData COLLISION_IGNORED = CollideAxisData.immutable(
             new CollideAxisData.CollideResult(false, 0), null, null, new CollideAxisData.CollideResult(false, 0));
@@ -414,7 +417,7 @@ public class ValidMovements {
         noteReportRadius(threshold * Math.max(context.getTargetScalarHoriz(), context.getTargetScalarVert()));
         Vec3 gap = end.subtract(trace.position());
         if (gap.multiply(stuck).lengthSqr() > threshold * threshold) return trace;
-        return trace.withPosition(trace.position().withXYZOrSelf(end.x, end.y, end.z, "withheld position"))
+        return trace.withPosition(trace.position().withXYZOrSelf(end.x, end.y, end.z, WITHHELD_POSITION_REASON))
                 .addPositionOnlyDelta(gap.multiply(stuck));
     }
 
@@ -544,7 +547,7 @@ public class ValidMovements {
         Vec3 shove = target.subtract(move);
         if (shove.lengthSqr() > 1.0E-14) {
             trace = new MovementTrace(
-                    trace.position().add(shove, "withheld position"),
+                    trace.position().add(shove, WITHHELD_POSITION_REASON),
                     trace.positionOnlyDelta().add(shove.multiply(context.getLastStuckSpeed())),
                     trace.collisionBaseOffset().add(shove),
                     trace.preCollisionVelocity(),

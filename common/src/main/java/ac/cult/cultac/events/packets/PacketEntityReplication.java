@@ -2671,12 +2671,32 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      */
     private void applyAtProof(EntityMovement movement) {
         if (movement.clientItem) player.compensatedEntities.clientItems.handled(movement.entityId);
-        movement = movement.asHandled();
+        EntityMovement handled = movement.asHandled();
+        PacketEntity root = player.compensatedEntities.getEntity(handled.entityId);
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+        if (root != null && handled.kind.skipLocalAuthoritativeRoot && vehicles.isSteeredWithItem(root))
+            vehicles.handleRootMovement(root, () -> applyHandled(handled), () -> {
+                PacketEntity replayed = applicableMovementEntity(handled);
+                if (replayed != null) applyMovement(replayed, handled);
+            });
+        else applyHandled(handled);
+    }
+
+    private void applyHandled(EntityMovement movement) {
         PacketEntity entity = applicableMovementEntity(movement);
         if (entity == null) {
             return;
         }
         boolean seatsLocalRider = seatsLocalRiderAtOnce(entity, movement);
+        applyMovement(entity, movement);
+        // A passenger moves outside Entity#rideTick only by the handler's positionRider (read from 1.21.11).
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11))
+            player.compensatedEntities.updatePassengerPositions();
+        if (seatsLocalRider) seatLocalRider(entity, movement);
+    }
+
+    /** What the handler does to {@code entity} itself; its passengers stay where they are. */
+    private void applyMovement(PacketEntity entity, EntityMovement movement) {
         // ClientPacketListener#handleEntityPositionSync: lerpHeadTo, then the move, for an entity the client does not
         // move itself.
         if (movement.headSync != HeadSync.NONE && entity instanceof PacketEntityHorse horse) {
@@ -2716,10 +2736,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         applyDeltaMovementUpdate(entity, movement);
         clearPacketHandlerDeltaMovement(movement);
         entity.onSecondTransaction();
-        // A passenger moves outside Entity#rideTick only by the handler's positionRider (read from 1.21.11).
-        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11))
-            player.compensatedEntities.updatePassengerPositions();
-        if (seatsLocalRider) seatLocalRider(entity, movement);
     }
 
     private boolean applyClientPath(PacketEntity entity, EntityMovement movement) {

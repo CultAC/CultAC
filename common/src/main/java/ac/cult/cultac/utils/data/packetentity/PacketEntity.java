@@ -183,7 +183,39 @@ public class PacketEntity {
     public List<ClientPistonDeltas> riderPistonDeltas;
     private ClientRiderInterpolation riderInterpolation;
 
+    /** A root's state between two client ticks; see {@link ClientRootPaths}. */
+    record RootState(
+            ClientPhysicsSnapshot physics,
+            int interpolatedTick,
+            int localInterpolationTick,
+            @Nullable Vec3 beforeLocalInterpolation,
+            boolean positionInexact) {}
+
+    RootState captureRootState() {
+        return new RootState(
+                capturePhysics(true),
+                activeInterpolationClientTick,
+                localInterpolationClientTick,
+                positionBeforeLocalInterpolation,
+                trackedPositionInexact);
+    }
+
+    void restoreRootState(RootState state) {
+        restorePhysics(state.physics());
+        activeInterpolationClientTick = state.interpolatedTick();
+        localInterpolationClientTick = state.localInterpolationTick();
+        positionBeforeLocalInterpolation = state.beforeLocalInterpolation();
+        trackedPositionInexact = state.positionInexact();
+    }
+
+    /** While set, a replayed position is not the entity's; clearing it announces the position it is left at. */
+    void replayRootState(boolean replaying) {
+        replayingRootState = replaying;
+        if (!replaying) clientPositionChanged();
+    }
+
     private void clientPositionChanged() {
+        if (replayingRootState) return;
         if (riderPosition != null && riding != null && (riderInterpolation == null || !riderInterpolation.running())) {
             riderPosition.positioned = false;
             if (riderPushBoxes != null) riderPushBoxes.clear();
@@ -257,6 +289,7 @@ public class PacketEntity {
     public ReachInterpolationData newPacketLocation;
     // Set by an unproven receipt, fold, teleport, far sync, seat placement or uncertain vehicle; holds for life.
     private boolean trackedPositionInexact;
+    private boolean replayingRootState;
     private long clientTickOrder = Long.MAX_VALUE;
     // ClientEntityTickOrder's record of this entity while it holds one.
     public @Nullable Object clientTickMember;
@@ -1657,6 +1690,11 @@ public class PacketEntity {
      * LivingEntity#aiStep reaches travelRidden, including the fixed legacy lerp and the newer handlers.
      */
     public void interpolateBeforeLocalTravel(CultPlayer player) {
+        stepRootInterpolation(player);
+    }
+
+    /** InterpolationHandler#interpolate of a root's client tick alone. */
+    public final void stepRootInterpolation(CultPlayer player) {
         if (!hasActiveLocalRootInterpolation()) {
             return;
         }

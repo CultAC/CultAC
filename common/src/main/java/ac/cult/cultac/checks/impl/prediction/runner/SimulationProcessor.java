@@ -56,6 +56,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassAfterTravel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassState;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRemoteBlockEntityPass;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRootGround;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiddenTravel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiptideRelease;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaSpinAttack;
@@ -105,6 +106,7 @@ import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.data.packetentity.ClientMovementSpeed;
+import ac.cult.cultac.utils.data.packetentity.ClientRootPaths;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
@@ -148,6 +150,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private static final AtomicInteger flags = new AtomicInteger(0);
     private static final MovementModifiers MOVEMENT_MODIFIERS = new MovementModifiers();
     private static final double TRAVEL_FLAG_DISTANCE_SQR = 400.0;
+    /** Java clients move in doubles, so the travel that made a reported move leaves no offset above this. */
+    private static final double EXPLAINED_VEHICLE_OFFSET = 1.0E-5;
     // LevelLoadTracker stops waiting after CLIENT_WAIT_TIMEOUT_MS (30 s) and LEVEL_LOAD_CLOSE_DELAY_MS (0.5 s).
     private static final int MAX_LOADING_LEVEL_TICKS = 610;
     /** Vehicle inputs by {@link #unitIndex} of strafe times three plus that of forward. */
@@ -1183,6 +1187,77 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         accepted.setTeleport(true);
         accepted.setTeleportData(placement);
         this.applyAcceptedBedrockTeleport(accepted);
+    }
+
+    /** What a root's next travel starts from beside the root's own fields; see {@link ClientRootPaths}. */
+    public record RootStart(
+            Set<Vec3> velocities,
+            Vec3 difference,
+            DesyncStatus onGround,
+            MainSupportingBlockData support,
+            PredictionCarry carry) {}
+
+    public RootStart captureRootStart() {
+        return new RootStart(
+                Set.copyOf(this.validPlayerStartingVels),
+                this.carriedDifference,
+                this.lastOnGround,
+                this.supportAfterCorrection,
+                this.profileCarry);
+    }
+
+    public void restoreRootStart(RootStart start) {
+        this.validPlayerStartingVels = new HashSet<>(start.velocities());
+        this.carriedDifference = start.difference();
+        this.lastOnGround = start.onGround();
+        this.supportAfterCorrection = start.support();
+        this.profileCarry = start.carry();
+    }
+
+    /** The travel of the controlled root's tick from {@code from} against its reported move to {@code to}, not committed. */
+    public PredictionResult probeVehicleMove(Vec3 from, Vec3 to, float xRot, float yRot) {
+        this.judgesProbe = true;
+        try {
+            return this.callPrediction(
+                    to.subtract(from), from, to, true, xRot, yRot, null, MovementProfiles.forPlayer(this.player));
+        } finally {
+            this.judgesProbe = false;
+        }
+    }
+
+    /**
+     * Whether {@code probe} makes exactly the move and the ground the root reported, without the room a withheld position
+     * leaves: ServerboundMoveVehiclePacket reports every tick.
+     */
+    public boolean explainsVehicleMove(PredictionResult probe, boolean onGround) {
+        double offset = probe.getOffset();
+        if (probe.getJavaReportedMovement() == null
+                && probe.getLegacyLikePredictionVector() instanceof PredVector travel
+                && travel.hasReason(ValidMovements.WITHHELD_POSITION_REASON))
+            offset = travel.vectorBeforeFirstReason(ValidMovements.WITHHELD_POSITION_REASON)
+                    .distanceTo(probe.getTarget());
+        if (offset >= EXPLAINED_VEHICLE_OFFSET) return false;
+        Boolean ground = this.player.packetStateData.vehicleMovementOnGroundPresent
+                ? JavaRootGround.after(this.player, probe)
+                : null;
+        return ground == null || ground == onGround;
+    }
+
+    /** What the root's next travel starts from after {@code probe}'s travel. */
+    public void commitProbe(PredictionResult probe, Vec3 diff, boolean onGround) {
+        this.showWorldOf(probe);
+        try {
+            PredictionCommit commit = MovementEngines.requireForProfile(MovementProfiles.forPlayer(this.player))
+                    .commitNextTick(this.player, probe, this.lastPrediction, diff, this.profileCarry);
+            this.carriedDifference = JavaMovementEngine.carriedDifference(
+                    this.player, probe, this.lastPrediction, this.carriedDifference(probe));
+            this.validPlayerStartingVels = new HashSet<>(commit.startingVelocities());
+            this.profileCarry = commit.carry();
+        } finally {
+            this.showPacketWorld();
+        }
+        this.lastOnGround = DesyncStatus.fromBoolean(onGround);
+        this.supportAfterCorrection = onGround ? null : new MainSupportingBlockData(null, false);
     }
 
     /** A passive root's movement packet can overwrite ground before its rider takes control again. */
