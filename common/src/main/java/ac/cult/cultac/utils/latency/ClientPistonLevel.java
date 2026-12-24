@@ -103,7 +103,7 @@ final class ClientPistonLevel {
             var pos = new BlockPos(write.pos().x(), write.pos().y(), write.pos().z());
             int after = states.toHost(write.newState());
             writes.add(new ClientBlockEntityPass.Write(pos, states.toHost(write.oldState()), after));
-            if (commits) world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), after);
+            if (commits) world.updateClientLevelBlock(pos.getX(), pos.getY(), pos.getZ(), after);
         }
         recorded = made.size();
     }

@@ -7,6 +7,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext.SpinRebound;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaSpinAttack;
+import ac.cult.cultac.checks.impl.prediction.runner.KeptVelocityTurn;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaVelocityRange;
@@ -137,8 +138,11 @@ public class MovementModifiers {
             packetEventsInOrder.sort(Comparator.comparingLong(TransactionVel::getOutboundSequence));
         }
 
+        KeptVelocityTurn turn = player.checkManager.getSimulationProcessor().getKeptVelocityTurn();
         for (Vec3 vector : unrebounded) {
-            start.add(PredVector.fromStartingVector(vector));
+            PredVector carried = PredVector.fromStartingVector(vector);
+            start.add(carried);
+            if (turn != null && state.getVehicle() == null) turn.addStarts(player, start, carried, state);
         }
 
         // To prevent trying to add a million vectors, we limit the overridden vels

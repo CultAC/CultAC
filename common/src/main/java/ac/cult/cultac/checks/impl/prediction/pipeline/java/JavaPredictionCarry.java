@@ -84,6 +84,17 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
         return withStates(next);
     }
 
+    /**
+     * Entity#move returned at noPhysics before it read stuckSpeedMultiplier, and Entity#isAffectedByBlocks is false, so
+     * the move was the same for each one {@code before} holds and every state can keep any of them.
+     */
+    public JavaPredictionCarry withEveryStuckSpeed(JavaPredictionCarry before) {
+        var next = new ArrayList<State>(states.size());
+        for (var state : states)
+            for (var held : before.states()) addOnce(next, state.withStuckSpeed(held.stuckSpeed()));
+        return withStates(next);
+    }
+
     private boolean holdsStuckSpeed(State like, Vec3 stuckSpeed) {
         for (var state : states)
             if (Objects.equals(state.stuckSpeed(), stuckSpeed) && state.equalsApartFromStuckSpeed(like)) return true;

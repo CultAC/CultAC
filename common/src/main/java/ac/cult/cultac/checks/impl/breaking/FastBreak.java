@@ -14,6 +14,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
+import ac.cult.cultac.utils.latency.ClientPlacedBlock;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
@@ -69,7 +70,7 @@ public class FastBreak extends Check implements BlockBreakListener {
             targetBlockPosition = blockBreak.position;
 
             // FIXME: getBlockDamage might not return the correct value if the player switched slots before this
-            maximumBlockDamage = getClientBlockDamage(blockBreak.block);
+            maximumBlockDamage = Math.max(getClientBlockDamage(blockBreak.block), listedBlockDamage());
 
             startTick = clientTicks;
             startTickSwings = 0;
@@ -151,8 +152,14 @@ public class FastBreak extends Check implements BlockBreakListener {
     private void updateMaximumBlockDamage() {
         if (targetBlockPosition != null) {
             int block = player.compensatedWorld.clientLevelStateAt(targetBlockPosition);
-            maximumBlockDamage = Math.max(maximumBlockDamage, blockDamage(block));
+            maximumBlockDamage = Math.max(maximumBlockDamage, Math.max(blockDamage(block), listedBlockDamage()));
         }
+    }
+
+    /** The damage to the block a client of the network's mod holds at the target, 0 where it holds none of its own. */
+    private double listedBlockDamage() {
+        int listed = player.compensatedWorld.declaredPlacements().listedAt(targetBlockPosition);
+        return listed == ClientPlacedBlock.NONE ? 0 : blockDamage(listed);
     }
 
     private double getClientBlockDamage(int serverState) {

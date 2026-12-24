@@ -4,6 +4,7 @@ import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.bedrock.protocol.BedrockCoordinateFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockMovementCorrection;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil.HandledVehicleTeleport;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -34,7 +35,7 @@ import org.jetbrains.annotations.Nullable;
  * </ul>
  */
 public final class VehicleTeleportTracker {
-    // ClientPacketListener#handleMoveVehicle snaps the vehicle only to a position farther from it than this.
+    // From 1.21.2 ClientPacketListener#handleMoveVehicle snaps the vehicle only to a position farther from it than this.
     private static final double NO_SNAP_DISTANCE = 1.0E-5F;
 
     private final CultPlayer player;
@@ -220,8 +221,13 @@ public final class VehicleTeleportTracker {
                 : root.clientPhysicalPosition;
     }
 
-    private static boolean snaps(@Nullable Vec3 serialized, Vec3 position) {
-        return serialized == null || position.distanceTo(serialized) > NO_SNAP_DISTANCE;
+    private boolean snaps(@Nullable Vec3 serialized, Vec3 position) {
+        return serialized == null || alwaysSnaps() || position.distanceTo(serialized) > NO_SNAP_DISTANCE;
+    }
+
+    /** Whether ClientPacketListener#handleMoveVehicle moves the vehicle without comparing positions. */
+    private boolean alwaysSnaps() {
+        return !player.isBedrockMovement() && player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2);
     }
 
     /**
@@ -375,8 +381,9 @@ public final class VehicleTeleportTracker {
         VehicleTeleportData state = player.isBedrockMovement()
                 ? null
                 : VehicleTeleportData.correction(vehicleId, position, yaw % 360.0F, pitch, true);
+        double tolerance = alwaysSnaps() ? 0.0D : NO_SNAP_DISTANCE;
         vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, state, NO_SNAP_DISTANCE, transaction - 1, false, snapNudge, null));
+                vehicleId, transaction, position, state, tolerance, transaction - 1, false, snapNudge, null));
     }
 
     public void addBedrockVehicleTeleport(int vehicleId, int transaction, Vec3 position) {

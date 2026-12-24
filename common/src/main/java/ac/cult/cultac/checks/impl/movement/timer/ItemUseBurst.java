@@ -255,12 +255,11 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     private void use(Hand hand, int sequence, boolean useItem) {
         if (!player.usesModernJavaItemUse()) return;
         view.period(period());
-        view.use(
-                hand == Hand.OFF_HAND,
-                sequence,
-                now.getAsLong(),
-                List.of(serverHandStack(hand)),
-                ServerItemUseView.clientCanStart(player.getInventory().getHandItem(hand), useItem));
+        SimItemStack held = player.getInventory().getHandItem(hand);
+        // MultiPlayerGameMode sends the press of a stack still on the client's cooldown and starts no use.
+        boolean clientCanStart = ServerItemUseView.clientCanStart(held, useItem)
+                && !player.checkManager.getCompensatedCooldown().hasItem(held);
+        view.use(hand == Hand.OFF_HAND, sequence, now.getAsLong(), List.of(serverHandStack(hand)), clientCanStart);
     }
 
     private ServerItemUseView.Profile resolve(boolean offhand, List<SimItemStack> captured) {

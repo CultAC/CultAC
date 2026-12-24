@@ -414,16 +414,22 @@ final class JavaTickFixture implements AutoCloseable {
 
     /** A player_position at an absolute {@code target} and rotation, sent and answered by a 26.3 acceptance. */
     void playerPosition(Vec3 target, Vec3 delta, Set<Relative> relatives) {
+        playerPosition(target, delta, 0, 0, relatives);
+    }
+
+    void playerPosition(Vec3 target, Vec3 delta, float yaw, float pitch, Set<Relative> relatives) {
         int id = ++teleportId;
+        float answerYaw = (relatives.contains(Relative.Y_ROT) ? player.xRot : 0.0F) + yaw;
+        float answerPitch = (relatives.contains(Relative.X_ROT) ? player.yRot : 0.0F) + pitch;
         var packet = new ClientboundPlayerPosition(
-                id, new Vec3d(target.x, target.y, target.z), new Vec3d(delta.x, delta.y, delta.z), 0, 0, relatives);
+                id, new Vec3d(target.x, target.y, target.z), new Vec3d(delta.x, delta.y, delta.z), yaw, pitch, relatives);
         var event = new PacketSendEvent<>(
                 fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PLAYER_POSITION, packet, false);
         new PacketServerTeleport().onPlayerPosition(event, player, packet);
         int leading = player.lastTransactionSent.get();
         event.getTasksAfterSend().forEach(Runnable::run);
         pongThrough(leading);
-        accept(id, target, 0, 0);
+        accept(id, target, answerYaw, answerPitch);
     }
 
     private void accept(int id, Vec3 target, float yaw, float pitch) {

@@ -46,6 +46,7 @@ import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
@@ -57,6 +58,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
@@ -301,6 +303,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 return;
             }
         }
+
+        if (packet.hasPosition())
+            player.compensatedWorld.declaredPlacements().moved(position.x, position.y, position.z);
 
         // LocalPlayer#tick emits Rot, never StatusOnly, while mounted.
         CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
@@ -1179,9 +1184,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.compensatedWorld.setClientOnlyView(false);
                 }
             } else if (action == PlayerAction.START_DESTROY_BLOCK) {
-                player.compensatedWorld
-                        .unsentSlotStart()
-                        .started(packet, player.compensatedWorld.clientPredictionSequence());
+                int sequence = player.compensatedWorld.clientPredictionSequence();
+                player.compensatedWorld.unsentSlotStart().started(packet, sequence);
+                player.compensatedWorld.declaredPlacements().started(packet, sequence);
             }
             player.checkManager.dispatchReceiveHandlers(event);
             var reconciler = player.blockActionReconciler;
@@ -1389,6 +1394,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.blockActionReconciler.clientTickEnded();
         if (!event.isSynthetic()) player.bundleDrops.clientTickEnded(player);
         player.compensatedWorld.unsentSlotStart().tickEnded();
+        player.compensatedWorld.declaredPlacements().tickEnded();
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         player.modProbe.clientTickEnded();
@@ -1647,8 +1653,15 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
             if (!player.isBedrockMovement() && sentAfterAiStepStart(packet)) onAiStepStarted(player);
             // The checks of a dig read the level an earlier tick's START left.
-            if (packet instanceof ServerboundPlayerAction dig)
+            var declared = player.compensatedWorld.declaredPlacements();
+            if (packet instanceof ServerboundPlayerAction dig) {
                 player.compensatedWorld.unsentSlotStart().dug(dig);
+                declared.dug(dig);
+            } else if (packet instanceof ServerboundUseItemOn
+                    || packet instanceof ServerboundUseItem
+                    || packet instanceof ServerboundInteract interact && interact.action() != InteractAction.ATTACK) {
+                declared.used();
+            }
             player.checkManager.dispatchEarlyReceive(event);
             // An early cancel ends this packet's dispatch before the ordinary route.
             if (event.isCancelled()) {

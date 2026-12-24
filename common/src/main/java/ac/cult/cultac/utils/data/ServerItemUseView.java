@@ -43,15 +43,15 @@ import java.util.function.Supplier;
  * between that clear and the confirming flag; time past it is charged. A release during the pause,
  * which a vanilla client that is not using never sends, refutes it.
  *
- * <p>A use the client's own stack cannot start at its press (Item#use without a use component, or a crossbow
- * the client still sees charged), and a use the server starts without a use packet (a plugin), start on the
- * client only when LocalPlayer#onSyncedDataUpdated processes the confirming flag, or at the client's next press
- * of a stack that starts one, and the client moves unslowed until then. Their ticks count from the earlier of
- * the two, the flag's proof acknowledged or that press arriving; a hand change before then stops nothing the
- * client started. The client stops a use the server ends when it processes that end, so an end the server sends
- * is charged from the flag's send, against the ticks up to the acknowledgement of the end's proof, whether it is
- * sent before or after the start's proof is acknowledged. Without a proof the flag's send (or the press) bounds
- * the start.
+ * <p>A use the client's own stack cannot start at its press (Item#use without a use component, a crossbow the
+ * client still sees charged, or a cooldown the client still has), and a use the server starts without a use
+ * packet (a plugin), start on the client only when LocalPlayer#onSyncedDataUpdated processes the confirming
+ * flag, or at the client's next press of a stack that starts one, and the client moves unslowed until then.
+ * Their ticks count from the earlier of the two, the flag's proof acknowledged or that press arriving; a hand
+ * change before then stops nothing the client started. The client stops a use the server ends when it
+ * processes that end, so an end the server sends is charged from the flag's send, against the ticks up to the
+ * acknowledgement of the end's proof, whether it is sent before or after the start's proof is acknowledged.
+ * Without a proof the flag's send (or the press) bounds the start.
  * A client's own use starts in Minecraft#handleKeybinds, where a release also ends it,
  * so it spans whole client ticks; a flag-started one starts wherever the flag lands between two ticks
  * (LocalPlayer#onSyncedDataUpdated, while the client handles packets), and an unheld one is released by the
@@ -390,7 +390,7 @@ public final class ServerItemUseView {
 
     /**
      * ServerboundUseItem/ServerboundUseItemOn, at arrival. {@code clientCanStart} is whether the client-view hand
-     * stack starts a use at this press ({@link #clientCanStart(SimItemStack, boolean)}).
+     * stack starts a use at this press ({@link #clientCanStart(SimItemStack, boolean)}) and is on no cooldown there.
      */
     public void use(boolean offhand, int sequence, long now, List<SimItemStack> captured, boolean clientCanStart) {
         // Minecraft#handleKeybinds sends no press while the client is using.

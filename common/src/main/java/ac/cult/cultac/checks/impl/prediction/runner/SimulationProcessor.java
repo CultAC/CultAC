@@ -116,6 +116,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.ClientBlockEntityPass;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.UnsentSlotStart;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
@@ -192,6 +193,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     boolean lastMovementWasSetback = false;
     CarriedPush carriedPush = CarriedPush.IDENTITY;
     SimpleCollisionBox pushesWhileLoadingLevel = null;
+    // Until the travel after the teleport that turned the velocity; null when the packets show the turn.
+    private @Nullable KeptVelocityTurn keptVelocityTurn;
     int ticksWhileLoadingLevel = 0;
     PredictionCarry profileCarry;
     // Entity#pistonDeltas of the local player, which every block-entity pass the model commits updates.
@@ -1090,6 +1093,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 GetBoundingBox.getCollisionBoxForPlayer(this.player, position.x, position.y, position.z);
         if (!this.player.compensatedEntities.getSelf().inVehicle()) {
             this.carriedPush = this.carriedPush.after(teleportData);
+            this.keptVelocityTurn = this.player.isBedrockMovement() ? null : KeptVelocityTurn.of(teleportData);
             if (this.pushesWhileLoadingLevel != null) {
                 this.pushesWhileLoadingLevel = inheritedRange(teleportData, this.pushesWhileLoadingLevel);
                 if (this.pushesWhileLoadingLevel == null) this.ticksWhileLoadingLevel = 0;
@@ -2073,6 +2077,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.lastPredictionOfReplacedPlayer = false;
             this.cameraTickClearedStuckSpeed = false;
             this.pushesWhileLoadingLevel = null;
+            this.keptVelocityTurn = null;
             this.ticksWhileLoadingLevel = 0;
             this.lastXRot = xRot;
             this.lastYRot = yRot;
@@ -2548,6 +2553,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** As {@link #seedStartingVelocities(Collection)}, {@code difference} being the part only flagged reports explain. */
     public void seedStartingVelocities(Collection<Vec3> velocities, Vec3 difference) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
+        this.keptVelocityTurn = null;
         this.carriedDifference = difference;
     }
 
@@ -2623,6 +2629,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.recordedMovesActor == this.player.compensatedEntities.getSelf() ? this.recordedMoves : List.of());
         // Entity#startRiding changes the pose immediately, before the first passenger tick.
         this.player.refreshPlayerPose(Pose.STANDING);
+        this.player.swimState.endExit();
     }
 
     /** Records whether this client tick ran the local player's Entity#rideTick. */
@@ -3033,8 +3040,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * local player's own PlayerInfo, not the game mode a game_event sets.
      */
     private boolean isClientSpectator() {
-        var info = this.player.compensatedEntities.clientPlayerModes.get(this.player.playerUUID);
-        return info != null && info.mode() == GameMode.SPECTATOR;
+        return this.player.compensatedEntities.clientPlayerModes.localPlayerSpectates(this.player.playerUUID);
     }
 
     /**
@@ -3135,6 +3141,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void handleColumnLanded(int chunkX, int chunkZ, PredictionResult lastBeforeSend) {
         PredictionResult last = this.lastPrediction;
         if (last == null || last == lastBeforeSend || last.isInFlightWorld()) return;
+        // Entity#isAffectedByBlocks is false with noPhysics.
+        if (this.isClientSpectator()) return;
         var self = this.player.compensatedEntities.getSelf();
         if (this.player.isBedrockMovement() || self.inVehicle()) return;
         if (!(this.profileCarry instanceof JavaPredictionCarry carry) || carry.actor() != self) return;
@@ -3274,6 +3282,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void handleRespawn() {
+        this.keptVelocityTurn = null;
         this.leftInAir = false;
         this.groundHold.reset();
         this.lastOnGround = DesyncStatus.FALSE;
@@ -3379,6 +3388,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * <p>A movement that flags beside a placement the client has not ended is predicted with the server's states at
      * the positions predicted for it: the client holds those wherever its own prediction changed nothing.
      * GhostBlockMitigator resyncs that movement as well.
+     *
+     * <p>Last, it is predicted without the block a START may have broken at once with a slot the client has yet to
+     * send ({@link UnsentSlotStart#holdBroken}); a movement that accepts leaves the break held.
      */
     private PredictionResult predictClientOnlyBlocks(
             CultPlayer player,
@@ -3430,10 +3442,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && player.getGhostBlockMitigator().meetsPendingPlacement(start, end);
         boolean preferred = this.preferInFlight;
         long[] placed = world.placedBlocksMeeting(start, end);
-        for (int view = 0; view < placed.length + 2; view++) {
+        for (int view = 0; view < placed.length + 3; view++) {
             boolean rest = view < placed.length;
-            boolean clientOnly = view == placed.length;
-            if (!rest && (clientOnly ? !world.holdsClientOnly() : !pending)) continue;
+            boolean broken = view == placed.length + 2;
+            boolean clientOnly = view == placed.length || broken;
+            if (broken) {
+                if (!world.unsentSlotStart().holdBroken(start, end)) continue;
+            } else if (!rest && (clientOnly ? !world.holdsClientOnly() : !pending)) continue;
             // The memo holds colliders gathered in the other world.
             stepCollisionMemo.clear();
             if (rest) world.setRestView(placed[view], true);
@@ -3467,6 +3482,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 world.setServerStateView(false);
                 stepCollisionMemo.clear();
             }
+            if (broken) world.unsentSlotStart().releaseBroken();
         }
         return selected;
     }
@@ -4728,7 +4744,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 player.dimensionScale);
         context.setLoaderWithoutCurrent(player.loaderFluids.simulatesWithoutCurrent());
         // Player#tick assigns noPhysics and clears onGround before its travel.
-        context.setNoPhysics(!player.isBedrockMovement() && riding == null && player.gamemode == GameMode.SPECTATOR);
+        context.setNoPhysics(!player.isBedrockMovement() && riding == null && this.isClientSpectator());
         if (context.isNoPhysics() && context.getVersion().isOlderThan(ClientVersion.V_1_21_9)) {
             // Through 1.21.8 Entity#move's noPhysics branch leaves the previous collision flags unchanged.
             boolean horizontal = lastPrediction != null
@@ -4903,6 +4919,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     public CarriedPush getCarriedPush() {
         return this.carriedPush;
+    }
+
+    public @Nullable KeptVelocityTurn getKeptVelocityTurn() {
+        return this.keptVelocityTurn;
     }
 
     /**

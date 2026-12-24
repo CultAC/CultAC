@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.info.CheckCatalog;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.latency.ClientInterpolationOptIn;
+import ac.cult.cultac.utils.latency.ClientPlacedBlock;
 import ac.cult.reload.api.HostContext;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.util.ArrayList;
@@ -91,6 +92,9 @@ public class BaseConfigManager {
 
     @Getter
     private List<String> linearInterpolationChannels = ClientInterpolationOptIn.DEFAULT_CHANNELS;
+
+    @Getter
+    private List<ClientPlacedBlock> clientPlacedBlocks = List.of();
 
     private boolean launchFailOpen = true;
 
@@ -209,6 +213,8 @@ public class BaseConfigManager {
         clientModProbe = config.getBooleanElse("client-mod-probe", false);
         linearInterpolationChannels = ClientInterpolationOptIn.configuredChannels(
                 config.getStringListElse("linear-interpolation-channels", null), LogUtil::warn);
+        clientPlacedBlocks =
+                ClientPlacedBlock.read(config.getListElse(ClientPlacedBlock.KEY, List.of()), LogUtil::warn);
         launchFailOpen = config.getBooleanElse("launch-safety.fail-open", true);
         maxPingKnockback = config.getIntElse("cult.prediction.max-knockback-ping-ms", 1000);
         maxPendingPingMs = config.getIntElse("max-pending-ping-ms", 0);

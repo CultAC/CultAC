@@ -21,6 +21,7 @@ public final class WatchableIndexUtil {
     public static final int ZOGLIN_BABY = 16;
     public static final int PIGLIN_BABY = 17;
     public static final int PHANTOM_SIZE = 16;
+    public static final int ENDER_DRAGON_PHASE = 16;
     public static final int SHULKER_ATTACH_FACE = 16;
     public static final int SHULKER_PEEK = 17;
     public static final int FIREWORK_ATTACHED_TO_TARGET = 9;

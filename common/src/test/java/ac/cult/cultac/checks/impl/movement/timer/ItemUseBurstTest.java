@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.ItemUseAnalyzer;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerCooldown;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -19,6 +20,8 @@ import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundCooldown;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -297,6 +300,116 @@ class ItemUseBurstTest {
         run(f -> {
             roundTripTaps(f, f.apple.copy(), 20);
             assertTrue(f.check.violations > 0);
+        });
+    }
+
+    /**
+     * Presses of an off hand shield whose cooldown the server cleared 112.4 ms earlier, in the timing a 1.21.11 client
+     * had: its answer to the clear arrives 17.6 ms after the press when it had not answered yet, and the use flag,
+     * sent 39.7 ms after the press, is answered one round trip of 130 ms later. The client claims a slowed tick for
+     * each that ends after that answer if {@code slows}, and releases.
+     */
+    private static void pressesOnAClearedCooldown(Fixture f, boolean answered, boolean slows, int presses) {
+        SimItemStack shield = ItemUtil.modelItems().stack("minecraft:shield", 1);
+        f.inventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, shield);
+        var cooldowns = f.player.checkManager.getCompensatedCooldown();
+        for (int i = 0; i < presses; i++) {
+            cooldowns.addCooldown("minecraft:shield", 100, 0);
+            if (answered) cooldowns.addCooldown("minecraft:shield", 0, 0);
+            long press = f.now.get();
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.OFF_HAND, i + 1, 0, 0));
+            f.now.set(press + 17_600_000L);
+            cooldowns.addCooldown("minecraft:shield", 0, 0);
+            f.now.set(press + 39_700_000L);
+            f.check.serverFlags(USING_OFF_HAND, new CultPlayer.TrackedTransaction(100 + i, null));
+            f.unslowedTicks(2);
+            f.now.set(press + 169_700_000L);
+            f.check.acknowledge(100 + i);
+            if (slows) f.ticks(6);
+            else f.unslowedTicks(6);
+            f.check.onPlayerAction(null, f.player, f.release());
+            f.check.serverFlags((byte) 0, null);
+            f.ticks(10);
+        }
+    }
+
+    @Test
+    void aShieldStillOnTheClientsCooldownAtThePressStartsAtTheFlag() {
+        run(f -> {
+            pressesOnAClearedCooldown(f, false, true, 20);
+            assertEquals(0, f.check.violations);
+            verify(f.setbacks, never()).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void aShieldTheClientKnowsIsOffCooldownOwesTheTicksFromThePress() {
+        run(f -> {
+            pressesOnAClearedCooldown(f, true, true, 20);
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    @Test
+    void aShieldStillOnTheClientsCooldownOwesTheTicksFromTheFlag() {
+        run(f -> {
+            pressesOnAClearedCooldown(f, false, false, 5);
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    /** ClientboundCooldown for the shield, which the client handles with its answer to {@code proof}. */
+    private static void sendCooldown(Fixture f, int ticks, int proof) {
+        var packet = new ClientboundCooldown("minecraft:shield", ticks);
+        var event = new PacketSendEvent<>(
+                f.original.user, ConnectionPhase.PLAY, ClientboundPackets.COOLDOWN, packet, false);
+        doReturn(new CultPlayer.TrackedTransaction(proof, null)).when(f.player).appendTrailingProofTransaction(event);
+        new PacketPlayerCooldown().onCooldown(event, f.player, packet);
+    }
+
+    private static void answer(Fixture f, int proof) {
+        f.player.lastTransactionReceived.set(proof);
+        f.player.latencyUtils.handleNettySyncTransaction(proof);
+        f.check.acknowledge(proof);
+    }
+
+    @Test
+    void theAnswerToTheServersClearEndsTheClientsCooldown() {
+        for (boolean answersFirst : new boolean[] {false, true}) {
+            run(f -> {
+                f.inventory()
+                        .inventory
+                        .getInventoryStorage()
+                        .setItem(Inventory.SLOT_OFFHAND, ItemUtil.modelItems().stack("minecraft:shield", 1));
+                for (int i = 0; i < 20; i++) {
+                    int proof = 1 + 3 * i;
+                    sendCooldown(f, 100, proof);
+                    answer(f, proof);
+                    sendCooldown(f, 0, proof + 1);
+                    if (answersFirst) answer(f, proof + 1);
+                    long press = f.now.get();
+                    f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.OFF_HAND, i + 1, 0, 0));
+                    if (!answersFirst) answer(f, proof + 1);
+                    f.check.serverFlags(USING_OFF_HAND, new CultPlayer.TrackedTransaction(proof + 2, null));
+                    f.now.set(press + 3 * TICK);
+                    answer(f, proof + 2);
+                    f.ticks(6);
+                    f.check.onPlayerAction(null, f.player, f.release());
+                    f.check.serverFlags((byte) 0, null);
+                    f.ticks(10);
+                }
+                assertEquals(answersFirst, f.check.violations > 0);
+            });
+        }
+    }
+
+    @Test
+    void aUseOnACooldownNobodyClearedIsChargedInFull() {
+        run(f -> {
+            f.player.checkManager.getCompensatedCooldown().addCooldown("minecraft:golden_apple", 100, 0);
+            consumedBeforeTheStartIsAcknowledged(f);
+            assertEquals(1, f.check.violations);
+            verify(f.setbacks).executeNonSimulatingSetback();
         });
     }
 

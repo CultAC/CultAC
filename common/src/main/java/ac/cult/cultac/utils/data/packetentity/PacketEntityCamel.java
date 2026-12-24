@@ -34,6 +34,8 @@ public class PacketEntityCamel extends PacketEntityHorse {
     public void tickDashCooldown() {
         if (dashing && dashCooldown < 50 && (onGround || lastPredictedInLiquid || getRiding() != null)) {
             dashing = false;
+            // Camel#setDashing changes the DASH entry, and Camel#onSyncedDataUpdated sets a spent cooldown to 55.
+            if (dashCooldown == 0) dashCooldown = 55;
         }
         if (dashCooldown > 0) {
             dashCooldown--;

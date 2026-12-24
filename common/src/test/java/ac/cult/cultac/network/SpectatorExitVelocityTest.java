@@ -109,6 +109,7 @@ class SpectatorExitVelocityTest {
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.GAME_EVENT, packet, false);
         f.player.checkManager.getListener(PacketChangeGameState.class).onGameEvent(event, f.player, packet);
         event.getTasksAfterSend().forEach(Runnable::run);
+        JavaSpectatorStuckSpeedTest.playerInfoMode(f, mode);
     }
 
     private static void abilities(JavaTickFixture f, boolean canFly, boolean flying) {

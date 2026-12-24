@@ -132,6 +132,7 @@ class CreativeFlightTest {
         try (var f = flying()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
             gameMode(f, 3);
+            JavaSpectatorStuckSpeedTest.playerInfoMode(f, GameMode.SPECTATOR);
             Vec3 velocity = new Vec3(0.4, 0.2, -0.3);
             f.place(HOVER, velocity);
             f.player.compensatedWorld.updateBlock(

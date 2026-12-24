@@ -13,7 +13,9 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Entity#deltaMovement across a sneaking edge. Entity#move moves by the delta Player#maybeBackOffFromEdge shortens,
@@ -109,6 +111,26 @@ public final class SneakEdgeBackoff {
             found = carry;
         }
         return found;
+    }
+
+    /**
+     * The horizontal input the reported keys give a player out of water that travels from {@code start}, one per speed,
+     * slow factor and item-use multiplier the client may hold.
+     */
+    public static Set<Vec3> travelInputs(CultPlayer player, SimulationContext context, PredVector start) {
+        Set<Vec3> inputs = new LinkedHashSet<>();
+        float[] speeds = context.getWorldData().getLastOnGround() == DesyncStatus.TRUE
+                ? context.getGroundMoveRelativeSpeeds(player, context.getSprintOutcome(player, start))
+                : flyingSpeeds(context);
+        for (float slow : ClientKeyInput.movingSlowlyFactors(player, context)) {
+            for (float itemUse : context.getItemUse().multipliers()) {
+                for (float speed : speeds) {
+                    inputs.add(ClientKeyInput.travelInput(
+                            player, context, player.packetStateData.knownInput, itemUse, slow, speed));
+                }
+            }
+        }
+        return inputs;
     }
 
     /** Player#getFlyingSpeed off the ground for each sprint flag the client may have held during travel. */
