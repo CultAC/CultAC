@@ -2,6 +2,7 @@ package ac.cult.cultac.manager.player.setback;
 
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsN;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
@@ -9,6 +10,7 @@ import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
+import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
@@ -175,6 +177,7 @@ public final class JavaTeleportTracker {
                     && (teleportPos.isPositionOnly()
                             || (receivedTransaction == teleportPos.getTransaction() && idSentAhead(teleportPos)))) {
                 pendingTeleports.poll();
+                keepGroundOfLastShoves();
                 player.compensatedWorld.onClientPositionSet();
                 // The rotation this response replaces is the one the client handled the teleport with.
                 TeleportAcceptData accepted =
@@ -223,6 +226,13 @@ public final class JavaTeleportTracker {
         }
 
         return teleportData;
+    }
+
+    /** ClientPacketListener#handleMovePlayer replaces the position a shove left and keeps its Entity#onGround. */
+    private void keepGroundOfLastShoves() {
+        ShulkerBoxShoveResult shoves = player.compensatedWorld.lastTickShulkerBoxShoves();
+        if (shoves == null) return;
+        player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(shoves.onGround()));
     }
 
     public TeleportAcceptData checkRotationTeleportQueue(float yaw, float pitch) {

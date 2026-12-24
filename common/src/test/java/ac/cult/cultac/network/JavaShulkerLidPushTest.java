@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -85,6 +86,71 @@ class JavaShulkerLidPushTest {
     @Test
     void aTeleportReplacesTheShovesOfTheTickBeforeIt() throws Exception {
         rideOpeningLid(ClientVersion.V_26_1, 8, 0, Map.of(2, 1.22000000298023, 5, 1.36160000443458), -1, 0, false);
+    }
+
+    /**
+     * The shove clears Entity#onGround after the landing the client reported, and the player_position it handles next
+     * leaves that alone, so its travel from the new position is one off the ground.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aTeleportAfterAShoveStartsOffTheGround(ClientVersion version) throws Exception {
+        try (var f = teleportedOffLid(version, true)) {
+            double air = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, WEST).x;
+            PredictionResult first = f.tick(new Vec3(0.5 + air, TELEPORT_Y, 0.5), false);
+            assertExact(first);
+            Vec3 next = new Vec3(0.5 + air + air * 0.91F + air, TELEPORT_Y - FALL, 0.5);
+            assertExact(f.tick(next, false));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aGroundStepAfterAShoveAndATeleportFlags(ClientVersion version) throws Exception {
+        try (var f = teleportedOffLid(version, true)) {
+            double ground = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, WEST).x;
+            PredictionResult step = f.tick(new Vec3(0.5 + ground, TELEPORT_Y, 0.5), false);
+            assertFalse(step.getFlags().isEmpty(), describe(step));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aTeleportFromAStillLidKeepsTheGround(ClientVersion version) throws Exception {
+        try (var f = teleportedOffLid(version, false)) {
+            double ground = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, WEST).x;
+            assertExact(f.tick(new Vec3(0.5 + ground, TELEPORT_Y, 0.5), false));
+        }
+    }
+
+    private static final double TELEPORT_Y = FLOOR_Y + 3.0;
+
+    /** A client that landed on the box, {@code opening} or not, and handles a player_position high above it. */
+    private static JavaTickFixture teleportedOffLid(ClientVersion version, boolean opening) throws Exception {
+        var f = new JavaTickFixture();
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        int box = REGISTRY.block("minecraft:shulker_box").defaultState();
+        f.player.compensatedWorld.updateBlock(BOX, box);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        Vec3 lid = new Vec3(0.5, lidTop(0.0F), 0.5);
+        f.place(lid, new Vec3(0, -FALL, 0));
+        f.player.onGround = f.player.lastOnGround = true;
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+        f.player.xRot = WEST;
+        f.player.yRot = 0.0F;
+        f.input(NONE);
+        assertExact(f.tick(lid, true));
+        if (opening) blockEvent(f, BOX, 1, 1, box, true);
+        assertExact(f.tick(lid, true));
+        f.input(FORWARD);
+        f.playerPosition(new Vec3(0.5, TELEPORT_Y, 0.5), Vec3.ZERO, WEST, 0.0F, Set.of());
+        return f;
     }
 
     /** ClientPacketListener#handleMovePlayer leaves a passenger in place, so the last tick's shoves still apply. */

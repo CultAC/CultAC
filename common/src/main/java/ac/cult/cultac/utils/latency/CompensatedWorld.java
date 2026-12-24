@@ -840,15 +840,23 @@ public class CompensatedWorld {
     }
 
     public Vec3 lastTickShulkerBoxShove() {
+        ShulkerBoxShoveResult result = lastTickShulkerBoxShoves();
+        return result == null ? Vec3.ZERO : result.movement();
+    }
+
+    /**
+     * What the last client tick's ShulkerBoxBlockEntity#moveCollidedEntities calls did to the player after its last
+     * packet; null when none reached it.
+     */
+    public ShulkerBoxShoveResult lastTickShulkerBoxShoves() {
         List<CompensatedBlockEntities.ShulkerShove> shoves = shulkerBoxShoves();
-        if (shoves.isEmpty() || pistons.reportsAfterBlockEntities()) return Vec3.ZERO;
+        if (shoves.isEmpty() || pistons.reportsAfterBlockEntities()) return null;
         var last = player.checkManager.getSimulationProcessor().getLastPrediction();
         SimulationContext context = last == null ? null : last.getSimulationContext();
-        if (context == null || context.getVehicle() != null || context.getWorldData() == null) return Vec3.ZERO;
+        if (context == null || context.getVehicle() != null || context.getWorldData() == null) return null;
         Pose pose = player.updatedPose(context.getWorldData().isSwimming(), player.x, player.y, player.z);
-        ShulkerBoxShoveResult result = shoveByShulkerBoxes(
+        return shoveByShulkerBoxes(
                 context, shoves, new Vec3(player.x, player.y, player.z), pose, player.onGround, false);
-        return result == null ? Vec3.ZERO : result.movement();
     }
 
     /** BlockStatePredictionHandler#lastTeleportSequence exists from 26.1; older clients always snap back. */
