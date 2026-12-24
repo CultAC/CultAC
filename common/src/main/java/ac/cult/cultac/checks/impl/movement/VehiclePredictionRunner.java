@@ -107,6 +107,31 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         for (int i = 0, size = camels.size(); i < size; i++) {
             camels.get(i).tickDashCooldown();
         }
+        endHorseTick();
+
+        promoteInputAfterClientTickEnd();
+    }
+
+    /** A horse or camel and its rider ran the tick whose end the timer rejects. */
+    public void onRejectedHorseTickEnd() {
+        PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
+        if (horse == null) return;
+        // A jump that only the cooldown counted here holds back stays staged for the next tick end.
+        boolean held = horse instanceof PacketEntityCamel camel
+                && camel.dashCooldown > 0
+                && tickEndedOnGround(camel)
+                && !camel.refuseToMove(player.compensatedWorld.endedTickGameTime());
+        if (!held) endHorseTick();
+        promoteInputAfterClientTickEnd();
+    }
+
+    /** The ground the camel's own tick left, which Camel#onPlayerJump reads, also when its move was withheld. */
+    private boolean tickEndedOnGround(PacketEntityCamel camel) {
+        Boolean withheldGround = player.packetStateData.withheldVehicleGround;
+        return withheldGround != null ? withheldGround : camel.onGround;
+    }
+
+    private void endHorseTick() {
         PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
         if (horse != null) {
             // MCP-Reborn AbstractHorse#tick ends with the standCounter/allowStandSliding tail after travel.
@@ -143,14 +168,6 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // The same onPlayerJump calls standIfPossible(), which only stands a horse the client ticks itself.
             horse.promoteClientRidingJumpStand(locallyTicked);
         }
-
-        promoteInputAfterClientTickEnd();
-    }
-
-    /** The ground the camel's own tick left, which Camel#onPlayerJump reads, also when its move was withheld. */
-    private boolean tickEndedOnGround(PacketEntityCamel camel) {
-        Boolean withheldGround = player.packetStateData.withheldVehicleGround;
-        return withheldGround != null ? withheldGround : camel.onGround;
     }
 
     @Override

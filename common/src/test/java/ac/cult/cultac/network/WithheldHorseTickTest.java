@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
@@ -52,7 +54,8 @@ import org.mockito.Mockito;
 
 /**
  * The client ticks its horse until it reads a correction, and the horse keeps what those ticks left:
- * AbstractHorse#playerJumpPendingScale, #standCounter and #allowStandSliding. The moves of these ticks are withheld.
+ * AbstractHorse#playerJumpPendingScale, #standCounter, #allowStandSliding and the rider's keys. The moves of these
+ * ticks are withheld, and a timer check can reject the tick ends.
  */
 class WithheldHorseTickTest {
     private static final int HORSE = 100;
@@ -76,6 +79,8 @@ class WithheldHorseTickTest {
     private static final byte STANDING = 0x22;
 
     private static final double GROUNDED_Y = -0.0784000015258789;
+    private static final ServerboundPlayerInput NONE =
+            new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD_JUMP =
@@ -95,6 +100,28 @@ class WithheldHorseTickTest {
             ride.metadata(STANDING);
             ride.read();
             ride.assertLandsWithoutInput();
+        }
+    }
+
+    /** The jump is released, comes due and ends its stand while the timer rejects every tick. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aStandingHorseThatJumpedInRejectedTicksHasNoInputWhereItLands(ClientVersion client) throws Exception {
+        try (Ride ride = rideOffTheEdge(client, EntityTypeIds.HORSE)) {
+            ride.jumpInRejectedTicks();
+            ride.assertLandsWithoutInput();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aStandingHorseThatWalksWhereItLandsFlags(ClientVersion client) throws Exception {
+        try (Ride ride = rideOffTheEdge(client, EntityTypeIds.HORSE)) {
+            ride.jumpInRejectedTicks();
+            while (!ride.onGround) ride.tick(TURNED);
+            ride.assertNoFlag();
+            ride.standing = false;
+            assertRejected(ride.tick(TURNED).result(), "VehicleOffset");
         }
     }
 
@@ -149,18 +176,42 @@ class WithheldHorseTickTest {
         }
     }
 
+    /** AbstractHorse#setStanding(20) in the release's tick, then one count in each tick, rejected or not. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aRejectedTickCountsTheStandDownOnce(ClientVersion client) throws Exception {
+        for (boolean rejected : new boolean[] {true, false}) {
+            try (Ride ride = ride(client, EntityTypeIds.HORSE, 3)) {
+                ride.correct();
+                ride.rejectTicks(rejected);
+                ride.f.input(FORWARD_JUMP);
+                ride.release(50);
+                for (int i = 1; i < STAND_TICKS; i++) {
+                    ride.withheldTick();
+                    assertTrue(ride.horse.isRearing, rejected + ", tick " + i);
+                }
+                ride.withheldTick();
+                assertFalse(ride.horse.isRearing, "rejected: " + rejected);
+            }
+        }
+    }
+
     /** Camel#executeRidersJump starts the cooldown in which Camel#getRiddenSpeed adds nothing for a sprint. */
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
     void aCamelThatDashedInWithheldTicksSprintsWithoutItsBonus(ClientVersion client) throws Exception {
-        try (Ride ride = ride(client, EntityTypeIds.CAMEL, 3)) {
-            ride.correct();
-            ride.sprintAndHoldJump();
-            ride.release(100);
-            for (int i = 0; i < 3; i++) ride.withheldTick();
-            assertFalse(ride.onGround, "the camel did not dash");
-            ride.read();
-            ride.assertExactTicks(3);
+        for (boolean rejected : new boolean[] {false, true}) {
+            try (Ride ride = ride(client, EntityTypeIds.CAMEL, 3)) {
+                ride.correct();
+                ride.sprintAndHoldJump();
+                ride.rejectTicks(rejected);
+                ride.release(100);
+                for (int i = 0; i < 3; i++) ride.withheldTick();
+                assertFalse(ride.onGround, "the camel did not dash");
+                ride.rejectTicks(false);
+                ride.read();
+                ride.assertExactTicks(3);
+            }
         }
     }
 
@@ -168,19 +219,23 @@ class WithheldHorseTickTest {
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
     void aCamelReleasedInTheAirOfAWithheldTickDoesNotDash(ClientVersion client) throws Exception {
-        try (Ride ride = rideToTheEdge(client, EntityTypeIds.CAMEL)) {
-            ride.correct();
-            ride.sprintAndHoldJump();
-            assertFalse(ride.onGround);
-            ride.release(100);
-            ride.withheldTick();
-            assertFalse(ride.onGround);
-            ride.pending = 0;
-            while (!ride.onGround) ride.withheldTick();
-            ride.withheldTick();
-            ride.read();
-            ride.speed = SPEED + 0.1F;
-            ride.assertExactTicks(3);
+        for (boolean rejected : new boolean[] {false, true}) {
+            try (Ride ride = rideToTheEdge(client, EntityTypeIds.CAMEL)) {
+                ride.correct();
+                ride.sprintAndHoldJump();
+                assertFalse(ride.onGround);
+                ride.rejectTicks(rejected);
+                ride.release(100);
+                ride.withheldTick();
+                assertFalse(ride.onGround);
+                ride.pending = 0;
+                ride.rejectTicks(false);
+                while (!ride.onGround) ride.withheldTick();
+                ride.withheldTick();
+                ride.read();
+                ride.speed = SPEED + 0.1F;
+                ride.assertExactTicks(3);
+            }
         }
     }
 
@@ -197,6 +252,26 @@ class WithheldHorseTickTest {
             assertFalse(ride.onGround, "the camel did not dash");
             ride.read();
             ride.assertExactTicks(3);
+        }
+    }
+
+    /** LocalPlayer#rideTick hands the horse its keys in every tick, also in one whose end the timer rejects. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aKeyReleasedInARejectedTickEndsTheInput(ClientVersion client) throws Exception {
+        for (int type : new int[] {EntityTypeIds.HORSE, EntityTypeIds.CAMEL}) {
+            try (Ride ride = ride(client, type, 3)) {
+                ride.f.input(NONE);
+                ride.travel(YAW);
+                ride.sendMove(YAW);
+                int accepted = ride.f.player.packetStateData.acceptedClientTick;
+                ride.rejectTicks(true);
+                ride.f.tickEnd();
+                ride.rejectTicks(false);
+                assertEquals(accepted, ride.f.player.packetStateData.acceptedClientTick, "the tick was accepted");
+                ride.forward = false;
+                ride.assertExactTicks(3);
+            }
         }
     }
 
@@ -348,6 +423,14 @@ class WithheldHorseTickTest {
             this.standing = (flags & 0x20) != 0;
         }
 
+        void rejectTicks(boolean reject) throws Exception {
+            TimerCheck timer = this.f.player.checkManager.getCheck(TimerCheck.class);
+            timer.setEnabled(reject);
+            long ahead = reject ? 60_000_000_000L : -10_000_000_000L;
+            JavaTickFixture.setField(
+                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + ahead);
+        }
+
         /** The horse lands on the lower floor, jumps off it and ends its stand in the fall. */
         void jumpUntilTheStandIsOver() {
             this.f.input(FORWARD_JUMP);
@@ -355,6 +438,18 @@ class WithheldHorseTickTest {
             for (int i = 0; i < STAND_TICKS + 2; i++) withheldTick();
             assertEquals(0.0F, this.pending, "the horse did not jump");
             assertFalse(this.onGround);
+        }
+
+        /** A correction in the air, and a jump and its stand while the timer rejects every tick before the answer. */
+        void jumpInRejectedTicks() throws Exception {
+            correct();
+            rejectTicks(true);
+            int accepted = this.f.player.packetStateData.acceptedClientTick;
+            jumpUntilTheStandIsOver();
+            assertEquals(accepted, this.f.player.packetStateData.acceptedClientTick, "a tick was accepted");
+            rejectTicks(false);
+            metadata(STANDING);
+            read();
         }
 
         void assertLandsWithoutInput() {
