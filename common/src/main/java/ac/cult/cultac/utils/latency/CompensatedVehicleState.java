@@ -1625,12 +1625,18 @@ public final class CompensatedVehicleState implements Debuggable {
         // MultiPlayerGameMode#tick claims one slot; only an attack or a use, after the hotbar keys, claims another.
         handSettled |= slotClaimed;
         slotClaimed = true;
-        if (steeredWithItem) player.getSetbackTeleportUtil().executeForceResync("slot claimed after the mount moved");
+        correctWhatFollowsTheMove();
     }
 
     /** Call when the client sends an action before which MultiPlayerGameMode#ensureHasSentCarriedItem claims its slot. */
     public void onSlotUsed() {
         handSettled = true;
+        correctWhatFollowsTheMove();
+    }
+
+    /** Minecraft#tick runs handleKeybinds, with every claim and action, before the entities' tick that moves the mount. */
+    private void correctWhatFollowsTheMove() {
+        if (steeredWithItem) player.getSetbackTeleportUtil().executeForceResync("slot used after the mount moved");
     }
 
     /** Call when a client tick ended. */

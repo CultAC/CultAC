@@ -902,6 +902,27 @@ class SteeringItemChangeTest {
         }
     }
 
+    /** Every action comes from Minecraft#handleKeybinds, before the entities' tick that moves the mount. */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void anActionAfterTheMoveIsCorrected(String type, ClientVersion version) throws Exception {
+        for (Act act : Act.values()) {
+            for (int slot : new int[] {OTHER, ITEM}) {
+                try (var m = new Mount(type, version)) {
+                    m.ride(5);
+                    if (slot == OTHER) m.select(OTHER);
+                    m.ride(3);
+                    m.assertClean();
+                    m.actsAfterMove = act;
+                    assertFalse(m.withheld(0), act.name());
+                    assertEquals(act.claims, m.isCorrected(), act + " with slot " + slot);
+                }
+            }
+        }
+    }
+
     private enum Act {
         ATTACK(true),
         INTERACT(true),
@@ -1103,6 +1124,7 @@ class SteeringItemChangeTest {
         private int moves;
         private float progress;
         private boolean claimsAfterMove;
+        private Act actsAfterMove;
         private boolean withholds;
         private boolean withheld;
         private final ArrayDeque<Object> sent = new ArrayDeque<>();
@@ -1590,6 +1612,8 @@ class SteeringItemChangeTest {
                 f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
                 withheld = f.moveVehicle(reported, 0, 0, onGround).isCancelled();
                 if (claimsAfterMove) select(ITEM);
+                if (actsAfterMove != null) act(actsAfterMove);
+                actsAfterMove = null;
                 claimsAfterMove = false;
                 f.tickEnd();
                 if (!reportsLast()) blockEntities(true);
