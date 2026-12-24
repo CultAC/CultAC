@@ -127,7 +127,6 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             LogUtil.warn("Cannot move " + ConfigUpdater.LEGACY_CULT_FILE + " into config.yml, so it is read after"
                     + " config.yml: " + e);
         }
-        if (snapshotDirectory != null) publishMergeBackup();
         try {
             updater.updateAll(batch, langCode);
             Map<File, ConfigUpdater.Spec> cultBatch = new LinkedHashMap<>();
@@ -376,6 +375,8 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             if (!Arrays.equals(before, Files.exists(source) ? Files.readAllBytes(source) : null)) return Map.of();
             files.put(name, file);
         }
+        // Where it exists, the next load leaves cult.yml out: it must not come without the merged config.yml.
+        publishMergeBackup();
         return files;
     }
 

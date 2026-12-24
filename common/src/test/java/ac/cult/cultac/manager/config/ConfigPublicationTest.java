@@ -88,6 +88,21 @@ class ConfigPublicationTest {
     }
 
     @Test
+    void cultYmlIsStillReadWhereStaffSavedConfigYmlDuringItsMerge() throws IOException {
+        Files.writeString(folder.resolve("cult.yml"), "cult:\n  exempt-java-players: true\nconfig-version: 3\n");
+        ConfigManagerFileImpl merge = read("merge");
+        assertTrue(merge.getBooleanElse("cult.exempt-java-players", false));
+        Path file = folder.resolve("config.yml");
+        String edited = Files.readString(file).replace("max-transaction-time: 60", "max-transaction-time: 61");
+        Files.writeString(file, edited);
+        publish(merge.publication());
+        assertEquals(edited, Files.readString(file));
+        ConfigManagerFileImpl next = read("next");
+        assertTrue(next.getBooleanElse("cult.exempt-java-players", false));
+        assertEquals(61, next.getIntElse("max-transaction-time", 0));
+    }
+
+    @Test
     void whatStaffSaveWhileAReloadUpdatesTheFileStays() throws IOException {
         Path file = folder.resolve("discord.yml");
         Files.writeString(file, "config-flavor: V2\nconfig-version: 4\n");

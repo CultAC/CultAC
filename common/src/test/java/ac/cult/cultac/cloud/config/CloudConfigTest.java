@@ -3,6 +3,7 @@ package ac.cult.cultac.cloud.config;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1353,6 +1354,31 @@ class CloudConfigTest {
         assertEquals("0.1.0-dev-abc1234", CloudConfig.build("0.1.0-dev-abc1234@0123456789ab"));
         assertEquals("0.1.0-feat-abc1234+no_relocate", CloudConfig.build("0.1.0-feat-abc1234+no_relocate"));
         assertEquals("", CloudConfig.build("@@"));
+    }
+
+    @Test
+    void aSwitchOffThatFailsToReloadIsTriedAgain() throws Exception {
+        String own = prefix();
+        pending = push(FIRST, 1, Map.of("prefix", "first"));
+        poll();
+        assertNotEquals(own, prefix());
+        pending = "{\"pollSeconds\":5,\"enabled\":false,\"report\":false,\"config\":null}";
+        server.failures = 1;
+        poll();
+        poll();
+        assertNotEquals(own, prefix());
+        nanos.addAndGet(CloudConfig.RETURN_NANOS);
+        poll();
+        assertEquals(own, prefix());
+    }
+
+    @Test
+    void anOptionThatSaysNeitherYesNorNoKeepsTheServerOnItsOwnFiles() throws Exception {
+        assertTrue(CloudModule.remoteConfig(TestConfigFiles.read(folder, "en")));
+        edit("config.yml", "  remote-config: true", "  remote-config: disabled");
+        assertFalse(CloudModule.remoteConfig(TestConfigFiles.read(folder, "en")));
+        edit("config.yml", "  remote-config: disabled\n", "");
+        assertTrue(CloudModule.remoteConfig(TestConfigFiles.read(folder, "en")));
     }
 
     @Test
