@@ -551,7 +551,9 @@ public final class ClientVisibility {
         if (player.knowsActingPose()) {
             for (double height : player.getPossibleEyeHeights()) {
                 Vec3 eye = origin.add(0, height, 0);
-                if (!eyes.contains(eye)) eyes.add(eye);
+                if (eyes.contains(eye)) continue;
+                eyes.add(eye);
+                trackedEyes.add(eye);
             }
             return;
         }
