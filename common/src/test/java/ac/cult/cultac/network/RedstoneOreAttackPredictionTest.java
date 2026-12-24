@@ -114,6 +114,23 @@ class RedstoneOreAttackPredictionTest {
         }
     }
 
+    /** The box that stands on the ore's edge has lit it too, with the player's center over the block beside it. */
+    @Test
+    void theOreThePlayerStandsOnTheEdgeOfIsNotHeld() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            try (var f = fallingOnto(client, "redstone_ore")) {
+                Vec3 edge = new Vec3(1.2, FLOOR_Y, 0.5);
+                f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y - 1, 0), AIR);
+                for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                f.place(edge, new Vec3(0.0, RESTING_Y, 0.0));
+                PredictionResult standing = f.tick(edge, true);
+                assertTrue(exact(standing), client + " standing: " + describe(standing));
+                f.dig(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+                assertFalse(f.player.compensatedWorld.hasPendingBlockPrediction(UNDER));
+            }
+        }
+    }
+
     private static void acknowledge(JavaTickFixture f, int sequence) {
         f.player.compensatedWorld.handlePredictionConfirmation(sequence);
         f.pongThrough(f.player.lastTransactionSent.get());

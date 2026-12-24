@@ -353,13 +353,18 @@ public final class ClientBlockActions {
         }
     }
 
-    /** RedStoneOreBlock#stepOn, outside any prediction, has lit the ore under a player who does not hold shift. */
+    /**
+     * Whether RedStoneOreBlock#stepOn may have lit the ore, outside any prediction: Entity#getOnPos takes the block that
+     * supports the player's box, which its center can be past.
+     */
     private static boolean stepsOn(CultPlayer player, BlockPos pos) {
         return player.packetStateData.packetPlayerOnGround
                 && !player.packetStateData.knownInput.shift()
-                && pos.getX() == CultMath.floor(player.x)
                 && pos.getY() == CultMath.floor(player.y - 0.2F)
-                && pos.getZ() == CultMath.floor(player.z);
+                && player.boundingBox.minX < pos.getX() + 1.0D
+                && player.boundingBox.maxX > pos.getX()
+                && player.boundingBox.minZ < pos.getZ() + 1.0D
+                && player.boundingBox.maxZ > pos.getZ();
     }
 
     /** The block writes of {@link #breakBlock}, none when it declines; nothing is applied. */
