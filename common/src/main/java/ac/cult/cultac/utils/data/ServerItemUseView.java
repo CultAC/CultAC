@@ -81,6 +81,11 @@ import java.util.function.Supplier;
  * are due only while the client answers nothing: it answers a ping in the frame that runs the ticks then due
  * (ClientCommonPacketListenerImpl#handlePing on the client thread). Ticks that never arrive stay owed.
  *
+ * <p>An item that breaks in use leaves the server using the stack it shrank to empty. LivingEntity#updatingUsingItem
+ * finds that stack the same item as the empty hand, so the server's use flag stays set for a use without an item, until
+ * a release, another item in that hand or any other stop. The client loses its item with the hand's empty stack and
+ * stops. The use ends at the break ({@link #serverBroke}, {@link #serverEmptiedHand}).
+ *
  * <p>Owner-thread only. Times are local nanoseconds at this connection, never client claims.
  */
 public final class ServerItemUseView {
@@ -191,6 +196,8 @@ public final class ServerItemUseView {
         long pauseCap;
         int pausedTicks;
         int pausedUnslowed;
+        // When the used hand's item broke; its empty stack then ends the use.
+        long brokeAt = Long.MIN_VALUE;
         // The client's hand is empty until it processes the returned item and the flag resent behind it.
         boolean awaitsResentFlag;
         // Uncharged stall time: the stalls before the latest, then the latest stall's span less the periods its
@@ -429,6 +436,11 @@ public final class ServerItemUseView {
     private final ArrayDeque<Session> ended = new ArrayDeque<>();
     private int tick;
     private long lastTickEnd = Long.MIN_VALUE;
+    // The server's use flag stands for a broken item's empty stack in the hand of brokenOffhand.
+    private boolean usesNothing;
+    // The last container click or server slot selection. A break after one may be another item's.
+    private long itemsMovedAt = Long.MIN_VALUE;
+    private boolean brokenOffhand;
     private DroppedTicks droppedTicks;
     private LateEnd lateEnd;
     // The client's latest answer, the first of those less than one period apart, and the last before that one.
@@ -569,6 +581,7 @@ public final class ServerItemUseView {
         if (!active) {
             // LocalPlayer#onSyncedDataUpdated stops the use of every press sent before the client processes this.
             localUse = null;
+            usesNothing = false;
             for (Candidate candidate : candidates) candidate.clearAfterPress = true;
             if (proof != NO_PROOF) {
                 clearProof = proof;
@@ -602,6 +615,8 @@ public final class ServerItemUseView {
             return;
         }
         if (session != null && session.serverActive()) return;
+        if (usesNothing && brokenOffhand == offhand) return;
+        usesNothing = false;
         // Any clear owed by an earlier use was sent before this flag; it can no longer arrive.
         if (pendingClear) endProof(proof);
         pendingClear = false;
@@ -738,8 +753,49 @@ public final class ServerItemUseView {
     }
 
     /** ClientboundSetHeldSlot, at send. The server's next entity tick stops a changed item. */
-    public void serverSelectSlot(int slot) {
-        if (slot >= 0 && slot <= 8) serverSlot = slot;
+    public void serverSelectSlot(int slot, long now) {
+        if (slot < 0 || slot > 8) return;
+        if (slot != serverSlot) itemsMoved(now);
+        serverSlot = slot;
+    }
+
+    /** A container click reached the server, or it moved the selected slot. */
+    public void itemsMoved(long now) {
+        usesNothing = false;
+        itemsMovedAt = now;
+    }
+
+    /** Entity event 47 or 48 (LivingEntity#onEquippedItemBroken), at send, for a hand that held a damageable item. */
+    public void serverBroke(boolean offhand, long now) {
+        if (session != null && session.serverActive() && session.offhand == offhand) session.brokeAt = now;
+    }
+
+    /** An empty stack the server sent into a hand, with the proof the client processes it at. */
+    public void serverEmptiedHand(boolean offhand, int proof) {
+        if (session == null
+                || !session.serverActive()
+                || session.offhand != offhand
+                || session.brokeAt == Long.MIN_VALUE
+                || itemsMovedAt >= session.begun) return;
+        long broke = session.brokeAt;
+        trace(() -> "the used item broke at " + at(broke) + ", " + proof(proof));
+        usesNothing = true;
+        brokenOffhand = offhand;
+        if (session.awaitingStart()) {
+            endUnstarted(broke, proof);
+        } else if (session.paused()) {
+            session.endAtPause(broke);
+            finish(session, false);
+        } else {
+            session.stopTime = Long.MIN_VALUE;
+            session.serverEnds(broke);
+            serverEnd(proof);
+        }
+    }
+
+    /** Another item in the hand of a broken one: LivingEntity#updatingUsingItem stops the use of nothing. */
+    public void serverFilledHand(boolean offhand) {
+        if (brokenOffhand == offhand) usesNothing = false;
     }
 
     /**
@@ -1009,6 +1065,8 @@ public final class ServerItemUseView {
         if (tracking()) trace(() -> "reset");
         droppedTicks = null;
         lateEnd = null;
+        usesNothing = false;
+        itemsMovedAt = Long.MIN_VALUE;
         answeredAt = answersFrom = answeredBefore = Long.MIN_VALUE;
         completionSentAt = Long.MIN_VALUE;
         candidates.clear();
@@ -1026,6 +1084,7 @@ public final class ServerItemUseView {
     private void stopAtArrival(
             String cause, boolean mainHandOnly, long now, boolean lastTickMayBeLocal, boolean sentWhileUsing) {
         if (localUse != null && !(mainHandOnly && localUse.offhand)) localUse = null;
+        if (!(mainHandOnly && brokenOffhand)) usesNothing = false;
         int ended = 0;
         for (Candidate candidate : candidates) {
             if (!(mainHandOnly && candidate.offhand) && candidate.endedAt == Long.MIN_VALUE) {

@@ -24,6 +24,7 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.data.ItemUseBurstBalance;
 import ac.cult.cultac.utils.data.ServerItemUseView;
 import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.util.ArrayList;
 import java.util.List;
@@ -123,7 +124,7 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
 
     /** ClientboundSetHeldSlot, at send: the server's own selected slot changed. */
     public void serverHeldSlot(int slot) {
-        if (player.usesModernJavaItemUse()) view.serverSelectSlot(slot);
+        if (player.usesModernJavaItemUse()) view.serverSelectSlot(slot, now.getAsLong());
     }
 
     /** Self DATA_LIVING_ENTITY_FLAGS, at send, with the proof the client processes it at. */
@@ -177,6 +178,10 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         boolean resync = false;
         for (Hand hand : HANDS) {
             if (storageSlot != storageSlot(hand)) continue;
+            if (item.isEmpty())
+                // The client handles the slot before it answers the next ping.
+                view.serverEmptiedHand(hand == Hand.OFF_HAND, player.lastTransactionSent.get() + 1);
+            else view.serverFilledHand(hand == Hand.OFF_HAND);
             view.serverSentHand(hand == Hand.OFF_HAND, item.itemKey());
             String used = view.activeItem(hand == Hand.OFF_HAND);
             if (used == null) continue;
@@ -189,6 +194,21 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
             resync |= view.serverReturnedItem("server sent slot " + storageSlot) | clientLost;
         }
         if (resync) event.getTasksAfterSend().add(player::resyncItemUse);
+    }
+
+    /** Entity event 47 or 48, at send: the item in {@code hand} broke. */
+    public void serverBroke(Hand hand) {
+        if (!player.usesModernJavaItemUse()) return;
+        SimItemStack held = player.getInventory().serverViewSlot(storageSlot(hand));
+        if (held == null
+                || ItemUtil.getMaxDamage(held) == 0
+                || !held.itemKey().equals(view.activeItem(hand == Hand.OFF_HAND))) return;
+        view.serverBroke(hand == Hand.OFF_HAND, now.getAsLong());
+    }
+
+    /** A container click the server receives. */
+    public void clickForwarded() {
+        if (player.usesModernJavaItemUse()) view.itemsMoved(now.getAsLong());
     }
 
     /** A click Cult cancelled: the server never saw it, so it cannot have stopped the use. */

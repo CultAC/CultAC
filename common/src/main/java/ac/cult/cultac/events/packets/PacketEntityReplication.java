@@ -1542,6 +1542,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             player.latencyUtils.addRealTimeTask(
                     proof != null ? proof.transaction() : player.lastTransactionSent.get() + 1, apply);
         }
+        if ((status == 47 || status == 48) && entityId == player.entityID)
+            player.itemUseBurst.serverBroke(status == 47 ? Hand.MAIN_HAND : Hand.OFF_HAND);
         if (status == 3) {
             // LivingEntity.handleEntityEvent sets non-player health to zero. Keep the action
             // predicate on the client-confirmed boundary; existing movement death handling stays below.
