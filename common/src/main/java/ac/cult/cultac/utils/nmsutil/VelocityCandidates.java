@@ -32,6 +32,8 @@ import java.util.Set;
 public final class VelocityCandidates {
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
 
+    private static final Vec3 DOWN = new Vec3(0.0D, -1.0D, 0.0D);
+
     private VelocityCandidates() {}
 
     /** Entity#move's stored deltaMovement, and whether that move set Entity#horizontalCollision. */
@@ -137,19 +139,25 @@ public final class VelocityCandidates {
     private static List<Moved> afterAcceptedMove(PredictionResult result) {
         SimulationContext context = result.getSimulationContext();
         Vec3 travel = context.getPacketMovement().subtract(context.getPreTravelMovement());
-        JavaMoveCollision contacts = JavaForwardMove.contactsAfter(result, travel);
+        // A step ends grounded: Entity#move's vertical collision was the one below, so the step's height never reaches
+        // deltaMovement.
+        boolean stepped = result.getPlayer().onGround
+                && travel.y > 0.0D
+                && travel.y <= result.getInitialStartingVel().maxUpStep(result.getPlayer())
+                && JavaForwardMove.contactsAfter(result, travel, DOWN).verticalCollision();
+        JavaMoveCollision contacts = JavaForwardMove.contactsAfter(result, travel, travel);
         Vec3 velocity = applyPostMoveLivingFluidCurrent(result.getPlayer(), result, travel);
         double restitution = horizontalRestitution(result);
-        double y = contacts.verticalCollision()
+        double y = stepped || contacts.verticalCollision()
                 ? afterVerticalCollision(
                         result.getPlayer(),
                         context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle(),
                         context.getWorldData().getOnBlock(),
                         isSuppressingBounce(context),
                         livingMover(context),
-                        travel.y < 0.0D,
-                        velocity.y,
-                        travel.y)
+                        stepped || travel.y < 0.0D,
+                        stepped ? Math.min(preCollisionVelocity(result).y, 0.0D) : velocity.y,
+                        stepped ? 0.0D : travel.y)
                 : velocity.y;
         List<Moved> moved = new ArrayList<>(4);
         for (int clip = 0; clip < 4; clip++) {

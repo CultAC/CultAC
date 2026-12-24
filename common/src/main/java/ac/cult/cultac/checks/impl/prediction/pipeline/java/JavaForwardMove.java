@@ -219,8 +219,8 @@ public final class JavaForwardMove {
         return JavaMoveCollision.of(delta, collided, NO_STUCK_SPEED, entities);
     }
 
-    /** The colliders the mover rests against after {@code travel}, on the side of each axis it moved to. */
-    public static JavaMoveCollision contactsAfter(PredictionResult result, Vec3 travel) {
+    /** The colliders the mover rests against after {@code travel}, on the side of each axis {@code toward} points to. */
+    public static JavaMoveCollision contactsAfter(PredictionResult result, Vec3 travel, Vec3 toward) {
         CultPlayer player = result.getPlayer();
         SimulationContext context = result.getSimulationContext();
         return collide(
@@ -228,7 +228,7 @@ public final class JavaForwardMove {
                 context,
                 context.getFromActualPose().offset(travel),
                 new Vec3(
-                        Math.signum(travel.x) * CONTACT, Math.signum(travel.y) * CONTACT, Math.signum(travel.z) * CONTACT),
+                        Math.signum(toward.x) * CONTACT, Math.signum(toward.y) * CONTACT, Math.signum(toward.z) * CONTACT),
                 false,
                 0.0D,
                 JavaFallDistance.beforeMove(player, context, result.getInitialStartingVel()));
