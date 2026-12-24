@@ -8,6 +8,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
@@ -180,8 +181,10 @@ public final class VelocityCandidates {
 
         CultPlayer player = result.getPlayer();
         Vec3 withoutCurrent = null;
+        Vec3 forgeLava = null;
         if (player != null) {
             Vec3 moved = diff;
+            forgeLava = forgeLavaCurrent(player, result, diff);
             diff = applyPostMoveLivingFluidCurrent(player, result, diff);
             boolean exactStart = exactSneakEdgeStart(result, lastPrediction);
             // The current applyPostMoveLivingFluidCurrent adds reaches only a player that was out of water.
@@ -253,6 +256,7 @@ public final class VelocityCandidates {
 
         addVelocityCandidates(validPlayerStartingVels, diff, isX, isY, isZ);
         if (withoutCurrent != null) addVelocityCandidates(validPlayerStartingVels, withoutCurrent, isX, isY, isZ);
+        if (forgeLava != null) addVelocityCandidates(validPlayerStartingVels, diff.add(forgeLava), isX, isY, isZ);
         addPostMoveDeltaMovementCandidates(validPlayerStartingVels, result, isX, isY, isZ, collisionMovementY, stepped);
         if (player != null && mayMeetUnplacedEntity(result)) {
             addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
@@ -357,6 +361,25 @@ public final class VelocityCandidates {
             delta = addFinite(delta, WaterCurrent.calculateLavaCurrent(player, context, context.getEnd(), moving));
         }
         return delta;
+    }
+
+    /**
+     * The lava current after the move, or null. Forge 1.21.11's Entity#updateFluidHeightAndDoFluidPushing pushes by every
+     * fluid the entity touches, whichever tag it is asked for, so the water push of LivingEntity#checkFallDamage adds
+     * lava's current too.
+     */
+    private static Vec3 forgeLavaCurrent(CultPlayer player, PredictionResult result, Vec3 postMoveDelta) {
+        SimulationContext context = result.getSimulationContext();
+        if (context == null
+                || player.getClientVersion() != ClientVersion.V_1_21_11
+                || context.getVehicle() != null
+                || !context.getWorldData().getInLava().determineOptimistically()
+                || context.getWorldData().getInWater().determinePessimistically()
+                || ClientClassification.brandType(player.getBrand()) != ClientClassification.Type.FORGE) {
+            return null;
+        }
+        return WaterCurrent.calculateLavaCurrent(
+                player, context, context.getEnd(), preCollisionDeltaMovement(result, postMoveDelta));
     }
 
     /**
