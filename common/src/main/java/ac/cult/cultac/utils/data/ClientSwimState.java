@@ -19,11 +19,13 @@ public final class ClientSwimState {
     private boolean swimming;
     private boolean flewLastTick;
     private boolean mayHaveEnded;
+    private boolean swumByServer;
     private @Nullable Pose poseOutOfSwim;
 
     /** Entity shared flag 4 from self entity data, applied by its bundled proof. */
     public void onServerFlag(boolean swimming) {
         this.swimming = swimming;
+        this.swumByServer = swimming;
     }
 
     /**
@@ -33,6 +35,7 @@ public final class ClientSwimState {
     public void onClientTick(boolean swimming, boolean mayHaveEnded, boolean flying) {
         this.swimming = swimming;
         this.mayHaveEnded = swimming && mayHaveEnded;
+        this.swumByServer = false;
         this.flewLastTick = flying;
         this.poseOutOfSwim = null;
     }
@@ -50,6 +53,7 @@ public final class ClientSwimState {
         if (!keepEntityData) swimming = false;
         flewLastTick = false;
         mayHaveEnded = false;
+        swumByServer = false;
         poseOutOfSwim = null;
     }
 
@@ -58,6 +62,7 @@ public final class ClientSwimState {
         swimming = false;
         flewLastTick = false;
         mayHaveEnded = false;
+        swumByServer = false;
         poseOutOfSwim = null;
     }
 
@@ -72,6 +77,14 @@ public final class ClientSwimState {
      */
     public boolean mayHaveEnded() {
         return mayHaveEnded;
+    }
+
+    /**
+     * Whether the server's flag set the swim since the client's last tick. Only then does a client whose own tick ended
+     * the swim keep it in its next Entity#updateSwimming, which then replaces the flag.
+     */
+    public boolean swumByServer() {
+        return swumByServer;
     }
 
     /** The pose the client may hold since its last tick in place of the tracked one, or null. */

@@ -287,7 +287,8 @@ public class WorldStageBuilder {
                 && (!player.sprintState.flagBeforeAiStepKnown()
                         || swimHeld
                                 && swimWater == DesyncStatus.UNKNOWN
-                                && !poseBoxDecidesSwim(player, simulationContext, poseBandOnly));
+                                && (!poseBoxDecidesSwim(player, simulationContext, poseBandOnly)
+                                        || poseMayHoldSwim(player, from) && !swimsIn(player, from, player.pose)));
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(
@@ -434,6 +435,7 @@ public class WorldStageBuilder {
      * Entity#updateSwimming keeps a swim on Entity#isInWater, which this Entity#baseTick read from the box of the pose
      * Player#updatePlayerPose left last tick. Where only the pose band or a block change the client made for its own
      * action leaves the in-water state open, that box decides.
+     * A last tick that may have ended the swim leaves two poses, and the server's flag can swim either.
      * The pose box decides for 1.21.11 and from 26.3, whose Entity#getFluidInteractionBox is that box deflated 0.001.
      */
     private boolean swimInWater(
@@ -441,7 +443,21 @@ public class WorldStageBuilder {
         if (!poseBoxDecidesSwim(player, context, poseBandOnly)) {
             return isInWater.determineOptimistically();
         }
-        FluidState state = bodyFluid(player, context.getStart(), player.pose);
+        Vec3 from = context.getStart();
+        return swimsIn(player, from, player.pose) || poseMayHoldSwim(player, from);
+    }
+
+    /**
+     * Whether the server's flag swims a client again whose last tick ended the swim the engine kept open, and the pose
+     * that tick left is in water.
+     */
+    private boolean poseMayHoldSwim(CultPlayer player, Vec3 from) {
+        Pose outOfSwim = player.swimState.poseOutOfSwim();
+        return outOfSwim != null && player.swimState.swumByServer() && swimsIn(player, from, outOfSwim);
+    }
+
+    private boolean swimsIn(CultPlayer player, Vec3 from, Pose pose) {
+        FluidState state = bodyFluid(player, from, pose);
         return state.isWaterUntimed() || state.isInWater();
     }
 
