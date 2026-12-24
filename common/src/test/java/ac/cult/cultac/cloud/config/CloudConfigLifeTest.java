@@ -73,7 +73,10 @@ class CloudConfigLifeTest {
 
     // ---------------------------------------------------------------- what the files and the website say
 
-    /** A group of punishments.yml that runs one command at every flag; another number makes it another group. */
+    /** The count a group of punishments.yml runs its command at first, and then at every flag that makes it a new high. */
+    private static final int FROM = 2;
+
+    /** A group of punishments.yml that runs one command; another number makes it another group. */
     private record FileGroup(String name, int number, int window, Set<String> checks) {
         String id() {
             return name.toLowerCase(Locale.ROOT);
@@ -108,9 +111,15 @@ class CloudConfigLifeTest {
     // ---------------------------------------------------------------- the model
 
     /** What a player's flags count in. Two with the same parts are the same one. */
-    private record Counted(String what, String line, int window, boolean each, Set<String> checks, Object rest) {}
+    private record Counted(
+            String what, String line, int from, int window, boolean each, Set<String> checks, Object rest) {}
 
     private record Flag(long time, String check) {}
+
+    /** The flags of one group, and the count at which one of punishments.yml runs its command next. */
+    private static final class Flags extends ArrayList<Flag> {
+        int next = FROM;
+    }
 
     /** What stands over the files: a config of the website, nothing, or the silence after a save nobody can read. */
     private record Over(@Nullable Wanted wanted, boolean withheld) {
@@ -132,7 +141,7 @@ class CloudConfigLifeTest {
     }
 
     /** The groups of the files, where they count, and every group with its flags. */
-    private record Ran(List<FileGroup> files, Map<Counted, List<Flag>> counts) {
+    private record Ran(List<FileGroup> files, Map<Counted, Flags> counts) {
         boolean isSame(Ran other) {
             return files.equals(other.files) && List.copyOf(counts.keySet()).equals(List.copyOf(other.counts.keySet()));
         }
@@ -162,7 +171,7 @@ class CloudConfigLifeTest {
 
         String sentToTry = "";
         boolean valueWrong;
-        Map<Counted, List<Flag>> counts = new LinkedHashMap<>();
+        Map<Counted, Flags> counts = new LinkedHashMap<>();
         /** What the service sent when this server last did not take it. */
         @Nullable
         String rejected;
@@ -232,11 +241,11 @@ class CloudConfigLifeTest {
 
         /** Every group that is the same goes on, and any other starts empty. */
         private void count() {
-            Map<Counted, List<Flag>> next = new LinkedHashMap<>();
+            Map<Counted, Flags> next = new LinkedHashMap<>();
             for (Counted group : groups()) {
-                List<Flag> before = counts.get(group);
+                Flags before = counts.get(group);
                 if (before != null && !before.isEmpty()) survived++;
-                next.put(group, before == null ? new ArrayList<>() : before);
+                next.put(group, before == null ? new Flags() : before);
             }
             counts = next;
         }
@@ -341,7 +350,7 @@ class CloudConfigLifeTest {
                 // The website sets when a check alerts; what else it does then is the files', or the shipped files'.
                 boolean logs = !files && !check.equals(IN_NO_SHIPPED_GROUP);
                 int window = (Integer) values.get("aw:" + check);
-                groups.add(new Counted("level", "", window, false, Set.of(check), logs));
+                groups.add(new Counted("level", "", 1, window, false, Set.of(check), logs));
             }
             Set<String> ids = new LinkedHashSet<>();
             for (String key : values.keySet()) if (key.startsWith("g:")) ids.add(key.split("[:+]")[1]);
@@ -354,7 +363,7 @@ class CloudConfigLifeTest {
                 String line = "say " + group.name + " " + group.number;
                 groups.add(
                         same
-                                ? new Counted("file", line, group.window, false, group.checks, group)
+                                ? new Counted("file", line, FROM, group.window, false, group.checks, group)
                                 : site(values, own, line, group.window, checks, group));
             }
             for (String id : ids)
@@ -375,13 +384,16 @@ class CloudConfigLifeTest {
 
         private static Counted site(
                 Map<String, Object> values, String group, String line, int window, Set<String> checks, Object rest) {
-            if (values.get(group + ":steps") instanceof List<?> steps)
+            int from = FROM;
+            if (values.get(group + ":steps") instanceof List<?> steps) {
                 line = ((String) ((Map<?, ?>) steps.getFirst()).get("cmd")).replace(" %group_flags%", "");
+                from = 1;
+            }
             // A group that runs no command says nothing.
             if (line == null) line = "";
             Object own = values.get(group + ":win");
             boolean each = "each".equals(values.get(group + ":mode"));
-            return new Counted("site " + group, line, own == null ? window : (Integer) own, each, checks, rest);
+            return new Counted("site " + group, line, from, own == null ? window : (Integer) own, each, checks, rest);
         }
 
         @Override
@@ -406,7 +418,13 @@ class CloudConfigLifeTest {
                     if (runs.wanted.files) ran.add("ALERT " + shown.get(check) + " x" + counted.get(shown.get(check)));
                     return;
                 }
-                if (!group.line.isEmpty()) ran.add(group.line + " " + text(counted));
+                int count = counted.values().stream().mapToInt(Integer::intValue).sum();
+                boolean file = group.what.equals("file");
+                if (count < group.from) flags.next = FROM;
+                else if (!file || count >= flags.next) {
+                    flags.next = count + 1;
+                    if (!group.line.isEmpty()) ran.add(group.line + " " + text(counted));
+                }
             });
             return ran;
         }
@@ -787,7 +805,7 @@ class CloudConfigLifeTest {
             yaml.append(String.join(
                     ", ",
                     group.checks.stream().map(check -> "\"=" + check + "\"").toList()));
-            yaml.append("]\n    commands: [\"1:1 say ")
+            yaml.append("]\n    commands: [\"" + FROM + ":1 say ")
                     .append(group.name)
                     .append(' ')
                     .append(group.number);

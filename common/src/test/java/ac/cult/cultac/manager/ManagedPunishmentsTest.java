@@ -141,6 +141,24 @@ class ManagedPunishmentsTest {
     }
 
     @Test
+    void aRepeatedCommandOfPunishmentsYmlWaitsForItsOldHigh() throws Exception {
+        Files.writeString(folder.resolve("punishments.yml"), """
+            Punishments:
+              Speed:
+                remove-violations-after: 300
+                checks: ["=Timer"]
+                commands: ["2:3 kick %player% Cheating"]
+            punishment-check-name-version: 5
+            cult-config-version: 7
+            """);
+        for (Map<String, Object> values : List.of(Map.<String, Object>of(), Map.<String, Object>of("prefix", "Acme"))) {
+            try (FlagServer server = new FlagServer(run(true, values))) {
+                assertEquals(List.of(2, 5), kicks(server));
+            }
+        }
+    }
+
+    @Test
     void aCommandOfAManagedGroupWaitsForAServerThatCanRunIt() throws Exception {
         for (String mode : List.of("all", "each")) {
             Map<String, Object> values = Map.of(

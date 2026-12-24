@@ -142,9 +142,13 @@ class PunishmentLedgerModelTest {
                 List<Flag> window = tally.window(0, now);
                 for (Progress progress : tally.commands) {
                     // What reaches a command nobody runs is spent, from however few checks it came.
-                    if (connection.immune && progress.reached(tally, now)) progress.forget(tally);
-                    else if (!connection.immune && progress.due(tally, now))
+                    if (connection.immune && progress.reached(tally, now)) {
+                        progress.pass(tally, now);
+                        progress.forget(tally);
+                    } else if (!connection.immune && progress.due(tally, now)) {
+                        progress.pass(tally, now);
                         send(progress, progress.command.text + " " + count(window, check) + " of " + counts(window));
+                    }
                 }
             }
         }
@@ -249,6 +253,8 @@ class PunishmentLedgerModelTest {
         final Command command;
         int forgotten;
         boolean onItsWay;
+        /** The count a repeated command runs at next; the first again once a flag finds fewer in the window. */
+        int next;
 
         @Nullable
         Long usedAt;
@@ -258,6 +264,7 @@ class PunishmentLedgerModelTest {
 
         Progress(Command command) {
             this.command = command;
+            next = command.threshold;
         }
 
         private List<Flag> counting(Tally tally, long now) {
@@ -266,10 +273,16 @@ class PunishmentLedgerModelTest {
 
         boolean reached(Tally tally, long now) {
             int count = counting(tally, now).size();
-            if (count < command.threshold) return false;
-            return command.interval == 0
-                    ? usedAt == null && !onItsWay
-                    : (count - command.threshold) % command.interval == 0;
+            if (count < command.threshold) {
+                next = command.threshold;
+                return false;
+            }
+            return command.interval == 0 ? usedAt == null && !onItsWay : count >= next;
+        }
+
+        /** A repeated command ran at the count of now: the next time is the next one above it. */
+        void pass(Tally tally, long now) {
+            while (command.interval > 0 && next <= counting(tally, now).size()) next += command.interval;
         }
 
         boolean due(Tally tally, long now) {
@@ -518,7 +531,10 @@ class PunishmentLedgerModelTest {
             for (int c = 1 + random.nextInt(3); c > 0; c--) {
                 // A recurring command that lacks enough checks runs late, which only the punishments keep track of.
                 int interval = random.nextBoolean() ? 0 : minimum > 1 ? 1 : 1 + random.nextInt(4);
-                commands.add(new Command(1 + random.nextInt(6), interval, "kick " + number + "." + c));
+                // One that recurs starts over at a count under its threshold. At a threshold of one, only the state of a
+                // player who left can be gone, which only the punishments keep track of.
+                int threshold = Math.max(interval == 0 ? 1 : 2, 1 + random.nextInt(6));
+                commands.add(new Command(threshold, interval, "kick " + number + "." + c));
             }
             return new Rule(checks, commands, List.of(5L, 30L, 300L).get(random.nextInt(3)), minimum);
         }

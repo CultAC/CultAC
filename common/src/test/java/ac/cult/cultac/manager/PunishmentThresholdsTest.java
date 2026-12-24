@@ -304,18 +304,18 @@ class PunishmentThresholdsTest {
     }
 
     @Test
-    void aRecurringCommandRunsForFlagsAfterTheWindowEmptied() {
+    void aRecurringCommandWaitsForItsOldHighAfterTheWindowEmptied() {
         PunishmentManager punishments = punishments("1:1 [alert]");
         for (int i = 0; i < 3; i++) flag(punishments);
 
         now += 301_000;
-        flag(punishments);
+        for (int i = 0; i < 4; i++) flag(punishments);
 
-        assertEquals(List.of("vl 1", "vl 2", "vl 3", "vl 1"), alerts());
+        assertEquals(List.of("vl 1", "vl 2", "vl 3", "vl 4"), alerts());
     }
 
     @Test
-    void aRecurringCommandRunsAgainAtABoundaryTheCountFellBackTo() {
+    void aRecurringCommandDoesNotRunAgainAtABoundaryTheCountFellBackTo() {
         PunishmentManager punishments = punishments("2:3 [alert]");
         for (int i = 0; i < 5; i++) flag(punishments);
         now += 200_000;
@@ -324,8 +324,10 @@ class PunishmentThresholdsTest {
 
         now += 101_000;
         for (int i = 0; i < 3; i++) flag(punishments);
+        assertEquals(List.of("vl 2", "vl 5"), alerts());
+        for (int i = 0; i < 3; i++) flag(punishments);
 
-        assertEquals(List.of("vl 2", "vl 5", "vl 5"), alerts());
+        assertEquals(List.of("vl 2", "vl 5", "vl 8"), alerts());
     }
 
     @Test

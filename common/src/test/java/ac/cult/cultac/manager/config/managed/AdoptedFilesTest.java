@@ -57,7 +57,12 @@ class AdoptedFilesTest {
         FilesReportTest.set(folder.resolve("config.yml"), "experimental-checks", true);
     }
 
-    private static List<Flag> flags(SplittableRandom random, List<CheckCatalog.Entry> checks, int count) {
+    /** Time that lets every flag of every window go. */
+    private static final long ALL_GONE = 90_000_000;
+
+    /** Random flags; with {@code whole}, a window keeps all its flags or none. */
+    private static List<Flag> flags(
+            SplittableRandom random, List<CheckCatalog.Entry> checks, int count, boolean whole) {
         List<CheckCatalog.Entry> flagging = new ArrayList<>();
         for (int i = random.nextInt(1, 8); i > 0; i--) flagging.add(checks.get(random.nextInt(checks.size())));
         List<Flag> flags = new ArrayList<>();
@@ -66,9 +71,10 @@ class AdoptedFilesTest {
                 case 0, 1, 2 -> random.nextLong(1_000);
                 case 3, 4 -> random.nextLong(60_000);
                 case 5 -> random.nextLong(400_000);
-                case 6 -> random.nextInt(30) == 0 ? 90_000_000 : 0;
+                case 6 -> random.nextInt(30) == 0 ? ALL_GONE : 0;
                 default -> 0;
             };
+            if (whole) after = random.nextInt(40) == 0 ? ALL_GONE : 0;
             CheckCatalog.Entry check = flagging.get(random.nextInt(flagging.size()));
             boolean cloud = CloudFlagCheck.of(check.name()) != null;
             String[] names = {null, "AimAssist 1", "Chest Stealer 1", "KillAura 2"};
@@ -113,7 +119,7 @@ class AdoptedFilesTest {
             SplittableRandom random = new SplittableRandom(seed);
             Map<String, Object> file = new RandomPunishments(random, Kind.ANYTHING).file(1 + seed % CheckNames.LATEST);
             Files.writeString(folder.resolve("punishments.yml"), new Yaml().dump(file));
-            List<Flag> flags = flags(random, CheckCatalog.ENTRIES, FLAGS);
+            List<Flag> flags = flags(random, CheckCatalog.ENTRIES, FLAGS, false);
             ConfigManagerFileImpl alone = TestConfigFiles.read(folder, "en");
             List<List<String>> before = run(alone, flags, false);
             ConfigManagerFileImpl managed = TestConfigFiles.read(folder, "en");
@@ -125,9 +131,27 @@ class AdoptedFilesTest {
             assertEquals(before, run(managed, flags, false), "seed " + seed);
             events += before.stream().mapToInt(List::size).sum();
         }
-        assertTrue(events > 30_000, events + " events");
+        assertTrue(events > 15_000, events + " events");
     }
 
+    /** The file with every command run once. */
+    private static void once(Map<String, Object> file) {
+        for (Object group : ((Map<?, ?>) file.get("Punishments")).values()) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> written = (Map<String, Object>) group;
+            if (!(written.get("commands") instanceof List<?> commands)) continue;
+            written.put(
+                    "commands",
+                    commands.stream()
+                            .map(command -> String.valueOf(command).replaceFirst("^(\\s*\\d+\\s*):\\s*\\d+", "$1:0"))
+                            .toList());
+        }
+    }
+
+    /**
+     * A repeated command of the files waits for its old high while some of its flags are in the window, and a managed one
+     * runs again from the count it fell back to. So with those a window keeps all its flags or none here.
+     */
     @Test
     void theReportedValuesInPlaceOfTheFilesKickAndBanAsTheyDid() throws Exception {
         messages();
@@ -137,6 +161,8 @@ class AdoptedFilesTest {
             SplittableRandom random = new SplittableRandom(seed);
             int version = 1 + seed % CheckNames.LATEST;
             Map<String, Object> file = new RandomPunishments(random, Kind.SHOWN).file(version);
+            boolean repeated = seed % 4 < 2;
+            if (!repeated) once(file);
             Files.writeString(folder.resolve("punishments.yml"), new Yaml().dump(file));
             ConfigManagerFileImpl files = TestConfigFiles.read(folder, "en");
             Map<String, Object> reported = FilesReport.of(files.serverFiles()).values();
@@ -149,7 +175,7 @@ class AdoptedFilesTest {
                 continue;
             }
             adopted++;
-            List<Flag> flags = flags(random, whole(files.serverFiles()), FLAGS);
+            List<Flag> flags = flags(random, whole(files.serverFiles()), FLAGS, repeated);
             // A command that runs once runs again for a player who comes back a window later, and so does a step.
             List<List<String>> before = run(files, flags, true);
             List<List<String>> after = run(managed, flags, seed % 2 == 0);

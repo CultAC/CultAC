@@ -790,10 +790,7 @@ public class PunishmentManager implements ConfigReloadable {
                 command.nextBoundary = command.threshold;
                 return false;
             }
-            if (violationCount <= command.nextBoundary - command.interval) {
-                // Flags left the window since the last run, so the count is back at or under a boundary that already
-                // ran; it runs again on reaching it. The count is never under the threshold here, so the "1:1 [log]"
-                // that stores text flags would otherwise skip flags until the count passed its old high again.
+            if (group.fellBack(command, violationCount)) {
                 command.nextBoundary = command.threshold
                         + Math.ceilDiv(violationCount - command.threshold, command.interval) * command.interval;
             }
@@ -928,7 +925,9 @@ public class PunishmentManager implements ConfigReloadable {
                                     ? (command.executeCount == 0 || group.rearms(command, clock.getAsLong()))
                                             && !command.claimed
                                             && violationCount >= command.threshold
-                                    : violationCount >= command.threshold && violationCount >= command.nextBoundary)
+                                    : violationCount >= command.threshold
+                                            && (violationCount >= command.nextBoundary
+                                                    || group.fellBack(command, violationCount)))
                             && fromEnoughChecks(group, command, key)) return true;
                 }
             }
@@ -1047,8 +1046,8 @@ class PunishGroup {
     private final @Nullable AlertLevels levels;
     /** Whether the group's console commands run. */
     final boolean punishes;
-    /** Whether a one-time command runs once in a window, else once until the player leaves. */
-    private final boolean oncePerWindow;
+    /** Whether the cloud's config made the group, and not punishments.yml. */
+    private final boolean managed;
     // Whether some command is one: a flag that counts toward none is not kept.
     private final boolean hasActions;
     private final boolean hasCommands;
@@ -1100,7 +1099,7 @@ class PunishGroup {
             int minimumChecks,
             @Nullable AlertLevels levels,
             boolean punishes,
-            boolean oncePerWindow) {
+            boolean managed) {
         this.rule = rule;
         this.nameVersion = nameVersion;
         this.name = name;
@@ -1113,7 +1112,7 @@ class PunishGroup {
         this.minimumChecks = minimumChecks;
         this.levels = levels;
         this.punishes = punishes;
-        this.oncePerWindow = oncePerWindow;
+        this.managed = managed;
         this.hasActions = commands.stream().anyMatch(ParsedCommand::builtin);
         this.hasCommands = commands.stream().anyMatch(command -> !command.builtin());
     }
@@ -1156,18 +1155,28 @@ class PunishGroup {
     }
 
     /**
+     * Whether flags left the window since the recurring {@code command} ran and took the group back to {@code
+     * violationCount}, at or under a count it already ran at, and it runs again from there: every one of a managed
+     * group, and the [log] of punishments.yml, which would otherwise skip flags. Any other one of punishments.yml waits
+     * for its old high.
+     */
+    boolean fellBack(ParsedCommand command, int violationCount) {
+        return (managed || command.command.equals("[log]")) && violationCount <= command.nextBoundary - command.interval;
+    }
+
+    /**
      * Lets each one-time command that ran a window ago run again for the flags from here on, as it does for a player who
      * leaves and joins again; the caller holds the window's lock.
      */
     void rearm(long now) {
-        if (!oncePerWindow) return;
+        if (!managed) return;
         for (ParsedCommand command : commands)
             if (rearms(command, now)) command.runAgain(violations.added(!command.builtin()));
     }
 
     /** Whether {@link #rearm} lets the command run again. */
     boolean rearms(ParsedCommand command, long now) {
-        return oncePerWindow
+        return managed
                 && command.interval == 0
                 && command.executeCount > 0
                 && now - command.usedAt > removeViolationsAfter;
