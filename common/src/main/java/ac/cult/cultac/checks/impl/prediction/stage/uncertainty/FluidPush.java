@@ -38,7 +38,7 @@ public class FluidPush implements UncertaintyHandler {
 
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
-        return !pushes(context) || flowingCurrentRadius(context, lastResult) <= 0.0D;
+        return !pushes(context) || flowingCurrentRadius(player, context, lastResult) <= 0.0D;
     }
 
     @Override
@@ -51,7 +51,7 @@ public class FluidPush implements UncertaintyHandler {
             PredVector start,
             Vec3 end) {
         if (!pushes(context)) return start;
-        double waterRadius = flowingCurrentRadius(context, lastContext);
+        double waterRadius = flowingCurrentRadius(player, context, lastContext);
         double verticalRadius = FluidPush.verticalRadius(waterRadius, start, end);
         if (waterRadius <= 0.0D) {
             return start;
@@ -112,7 +112,7 @@ public class FluidPush implements UncertaintyHandler {
          * enters the current while the engine could not tell whether last tick's box touched flowing fluid.
          */
         public double carriedReach() {
-            return radius == WATER_ENTRY_RADIUS && lastFlowing != DesyncStatus.FALSE ? WATER_CURRENT_RADIUS : 0.0D;
+            return radius >= WATER_ENTRY_RADIUS && lastFlowing != DesyncStatus.FALSE ? WATER_CURRENT_RADIUS : 0.0D;
         }
     }
 
@@ -201,7 +201,7 @@ public class FluidPush implements UncertaintyHandler {
             double endY,
             double endZ) {
         if (!pushes(context)) return;
-        double waterRadius = flowingCurrentRadius(context, lastContext);
+        double waterRadius = flowingCurrentRadius(player, context, lastContext);
         double verticalRadius = endY < xyz[1] ? waterRadius : 0.0D;
         if (waterRadius <= 0.0D) {
             return;
@@ -215,7 +215,8 @@ public class FluidPush implements UncertaintyHandler {
         return CollisionModifier.isJavaVehicleMove(context) == beforeCollision;
     }
 
-    private double flowingCurrentRadius(SimulationContext context, PredictionResult lastContext) {
+    private double flowingCurrentRadius(
+            CultPlayer player, SimulationContext context, PredictionResult lastContext) {
         WorldData curWorldData = context.getWorldData();
         WorldData lastWorldData =
                 lastContext == null ? null : lastContext.getSimulationContext().getWorldData();
@@ -223,10 +224,28 @@ public class FluidPush implements UncertaintyHandler {
         boolean enteredFlowingLiquid = inFlowingLiquid
                 && (lastWorldData == null || !lastWorldData.getInFlowingLiquid().determinePessimistically());
         if (isPigOrStriderWater(context) || enteredFlowingLiquid) {
-            return WATER_ENTRY_RADIUS;
+            return WATER_ENTRY_RADIUS + lavaCurrentWithWater(player, context);
         }
 
-        return inFlowingLiquid ? WATER_CURRENT_RADIUS : 0.0D;
+        return inFlowingLiquid ? WATER_CURRENT_RADIUS + lavaCurrentWithWater(player, context) : 0.0D;
+    }
+
+    /**
+     * The length of the lava current an on-foot player in water gets as well: Entity#baseTick pushes once for each
+     * fluid the box touches, and a slow player by at least the minimum push. From 26.4 the fluids share that minimum.
+     */
+    private static double lavaCurrentWithWater(CultPlayer player, SimulationContext context) {
+        WorldData world = context.getWorldData();
+        if (context.getStart() == null
+                || player.isBedrockMovement()
+                || context.getVehicle() != null
+                || world.getInWater() == DesyncStatus.FALSE
+                || world.getInLava() == DesyncStatus.FALSE) return 0.0D;
+        Vec3 lava = WaterCurrent.calculateLavaCurrent(player, context, context.getStart(), Vec3.ZERO);
+        if (lava == null) return 0.0D;
+        return WaterCurrent.sumsImpulses(player)
+                ? Math.min(lava.length(), WaterCurrent.lavaCurrentScale(player))
+                : lava.length();
     }
 
     static double verticalRadius(double waterRadius, PredVector start, Vec3 end) {
