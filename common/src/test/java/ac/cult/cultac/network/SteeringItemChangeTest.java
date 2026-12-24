@@ -16,6 +16,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.vehicle.VehicleC;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.event.PacketListenerPriority;
@@ -617,7 +618,7 @@ class SteeringItemChangeTest {
         CORRECTION
     }
 
-    /** A tick can claim the item at its start and another slot for an attack; both ways the item was claimed. */
+    /** The item is claimed at the start of a tick, or with a use after the key that selected it. */
     @ParameterizedTest
     @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
     void aClaimedItemLetsTheMountGoOn(String type, ClientVersion version) throws Exception {
@@ -626,11 +627,75 @@ class SteeringItemChangeTest {
             for (int swap = 0; swap < 4; swap++) {
                 m.select(OTHER);
                 m.ride(2);
-                m.select(ITEM);
                 if (swap % 2 == 0) m.select(OTHER);
+                m.select(ITEM);
                 m.ride(1);
             }
             m.assertClean();
+        }
+    }
+
+    /**
+     * MultiPlayerGameMode#tick claims the slot a key of the last tick selected, and an attack can claim another right
+     * after it. The first claim answers for the last tick's steering.
+     */
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aLateClaimAnswersForTheTicksBefore(String type, ClientVersion version) throws Exception {
+        try (var m = new Mount(type, version)) {
+            m.ride(5);
+            m.select(OTHER);
+            for (int cycle = 0; cycle < 5; cycle++) {
+                m.ride(2);
+                m.select(ITEM);
+                m.select(OTHER);
+                m.away();
+            }
+            m.assertClean();
+        }
+    }
+
+    /**
+     * Minecraft#handleKeybinds takes the hotbar keys before an attack or a use claims a slot, and nothing claims one after
+     * the mount moved: an item claimed and left before the move, or claimed after it, did not steer the mount.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void anItemClaimedAroundTheMoveDoesNotSteer(String type, ClientVersion version) throws Exception {
+        // Bit by tick: the item is claimed before the move, else after it. The last two leave a tick without any claim.
+        for (int order = 0; order < 6; order++) {
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                for (int tick = 0; tick < 2; tick++) {
+                    if (order >> 1 != 2 || (order & 1) != tick) m.claimsAround(order < 4 ? (order >> tick & 1) == 0 : tick == 0);
+                    else m.select(OTHER);
+                    m.ride(1);
+                }
+                m.assertClean();
+                m.claimsAround(true);
+                assertTrue(m.refused(), "order " + order);
+                assertTrue(m.isCorrected(), "order " + order);
+            }
+        }
+    }
+
+    /** A rider without the item in the hotbar is refused at once and still flagged for it. */
+    @ParameterizedTest
+    @CsvSource({"pig", "strider"})
+    void steeringWithoutTheItemStaysFlagged(String type) throws Exception {
+        try (var m = new Mount(type, ClientVersion.V_26_2)) {
+            m.ride(5);
+            m.select(OTHER);
+            m.f.player.getInventory().inventory.getInventoryStorage()
+                    .setItem(Inventory.HOTBAR_OFFSET + ITEM, SimItemStack.EMPTY);
+            VehicleC check = m.f.player.checkManager.getCheck(VehicleC.class);
+            check.setEnabled(true);
+            for (int tick = 1; tick <= 4; tick++) {
+                assertTrue(m.refused());
+                assertEquals(tick, check.violations);
+            }
         }
     }
 
@@ -696,6 +761,7 @@ class SteeringItemChangeTest {
         private String block;
         private int moves;
         private float progress;
+        private boolean claimsAfterMove;
         private final List<ClientboundMoveVehicle> corrections = new ArrayList<>();
         private boolean peeking;
         private float peek;
@@ -761,6 +827,13 @@ class SteeringItemChangeTest {
                     EquipmentSlot.SADDLE,
                     on ? ItemUtil.modelItems().stack("minecraft:saddle", 1) : SimItemStack.EMPTY);
             f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        /** The next tick claims the item and leaves it before its move, or claims it after the move. */
+        private void claimsAround(boolean before) {
+            if (before) select(ITEM);
+            select(OTHER);
+            claimsAfterMove = !before;
         }
 
         /** One steered client tick; whether its move stays from the server. */
@@ -1049,6 +1122,15 @@ class SteeringItemChangeTest {
             Vec3 travelled = at;
             if (reportsLast()) blockEntities(true);
             Vec3 reported = steps > 0 ? target.add(at.x - travelled.x, 0, 0) : at;
+            if (claimsAfterMove) {
+                claimsAfterMove = false;
+                var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, onGround, false, false, true);
+                f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+                f.moveVehicle(reported, 0, 0, onGround);
+                select(ITEM);
+                f.tickEnd();
+                return f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            }
             PredictionResult result = f.rideTick(reported, onGround);
             if (!reportsLast()) blockEntities(true);
             return result;
