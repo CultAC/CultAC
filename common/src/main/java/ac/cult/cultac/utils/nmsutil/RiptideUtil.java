@@ -54,6 +54,12 @@ public final class RiptideUtil {
                 0, player.packetStateData.acceptedClientTick - player.packetStateData.riptideUseStartClientTick);
     }
 
+    /** Whether the trident is charged even where the hand's last use_item started the use. */
+    public static boolean isCertainlyCharged(CultPlayer player) {
+        PacketStateData state = player.packetStateData;
+        return hasFullCharge(state.acceptedClientTick - state.riptideLastUseClientTick);
+    }
+
     public static boolean canUseRiptideAtCurrentState(CultPlayer player) {
         if (refusesPassenger(player)) {
             return false;
@@ -123,11 +129,25 @@ public final class RiptideUtil {
         return player.getInventory().inventory.getInventoryStorage().getItem(Inventory.HOTBAR_OFFSET + slot);
     }
 
+    /**
+     * A use_item of a trident. LivingEntity#startUsingItem does nothing while the client uses an item, so where it may
+     * still hold a use of this hand's trident, that use keeps its start.
+     */
+    public static void useTrident(CultPlayer player, Hand hand, SimItemStack trident) {
+        PacketStateData state = player.packetStateData;
+        if (hand == state.riptideUseHand && player.clientItemUse.everyCandidateUses(hand, trident.itemKey())) {
+            state.riptideLastUseClientTick = state.acceptedClientTick;
+        } else {
+            startTrackedUse(player, hand);
+        }
+    }
+
     public static void startTrackedUse(CultPlayer player, Hand hand) {
         PacketStateData state = player.packetStateData;
         int slot = player.getInventory().inventory.selected;
         state.riptideUseHand = hand;
         state.riptideUseStartClientTick = state.acceptedClientTick;
+        state.riptideLastUseClientTick = state.acceptedClientTick;
         state.riptideUseSlot = slot;
         state.riptideSlotBeforeSelect = slot;
         state.riptideFirstSelectSlot = slot;

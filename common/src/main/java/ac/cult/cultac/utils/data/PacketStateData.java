@@ -74,6 +74,8 @@ public class PacketStateData {
     public boolean riptideReleaseCertain = false;
     public int acceptedClientTick = 0;
     public int riptideUseStartClientTick = Integer.MIN_VALUE;
+    // The last use_item of the tracked hand, which starts no use while the client still holds one.
+    public int riptideLastUseClientTick = Integer.MIN_VALUE;
     public Hand riptideUseHand = null;
     public int riptideUseSlot;
     public int riptideSelectClientTick = Integer.MIN_VALUE;

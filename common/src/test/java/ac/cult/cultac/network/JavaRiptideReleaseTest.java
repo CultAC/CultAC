@@ -120,6 +120,63 @@ class JavaRiptideReleaseTest {
         }
     }
 
+    /** LivingEntity#startUsingItem does nothing while the client uses an item, so its charge counts from the start. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, MAIN_HAND, 9, 3, true",
+        "V_1_21_11, OFF_HAND, 9, 3, true",
+        "V_26_3, MAIN_HAND, 9, 3, true",
+        "V_26_3, OFF_HAND, 9, 3, true",
+        "V_26_3, OFF_HAND, 9, 2, false",
+        "V_1_21_11, MAIN_HAND, 8, 3, false",
+        "V_1_21_11, OFF_HAND, 8, 3, false",
+        "V_26_3, MAIN_HAND, 8, 3, false",
+        "V_26_3, OFF_HAND, 8, 3, false",
+        "V_26_3, OFF_HAND, 8, 0, true"
+    })
+    void aUseSentAgainDuringTheUseKeepsItsCharge(
+            ClientVersion version, Hand hand, int ticksBeforeTheLast, int level, boolean exact) throws Exception {
+        try (var f = fixture(version)) {
+            chargeWithRepeatedUses(f, hand, ticksBeforeTheLast);
+            release(f);
+            assertRelease(f, level, exact);
+        }
+    }
+
+    /** The same use_item starts a use where the client no longer held one, so an early release may rest. */
+    @Test
+    void aUseSentAgainMayHaveStartedTheUse() throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            chargeWithRepeatedUses(f, Hand.MAIN_HAND, 9);
+            release(f);
+            assertRelease(f, 0, true);
+        }
+    }
+
+    @Test
+    void aUseSentAgainAFullChargeAgoSpins() throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            chargeWithRepeatedUses(f, Hand.MAIN_HAND, 9);
+            hold(f, 9);
+            release(f);
+            assertRelease(f, 0, false);
+        }
+    }
+
+    /** The server's flags ended the first use, so the next use_item starts a new charge. */
+    @Test
+    void aUseSentAgainAfterTheServerStoppedTheFirstChargesAnew() throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            chargeWithRepeatedUses(f, Hand.OFF_HAND, 5);
+            selfMetadata(f, WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 0);
+            hold(f, 1);
+            sendUse(f, Hand.OFF_HAND);
+            hold(f, 5);
+            release(f);
+            assertRelease(f, 3, false);
+        }
+    }
+
     /** Minecraft#startUseItem runs only while the client uses no item, so a use of either hand ends no use. */
     @ParameterizedTest
     @CsvSource({"V_1_21_11, 0, true", "V_26_3, 3, false"})
@@ -287,6 +344,25 @@ class JavaRiptideReleaseTest {
     private static SimItemStack breaking(SimItemStack trident) {
         trident.damage(trident.maxDamage() - 1);
         return trident;
+    }
+
+    /** A riptide trident's use sent again every third tick of {@code ticks}, then once more a tick before the release. */
+    private static void chargeWithRepeatedUses(JavaTickFixture f, Hand hand, int ticks) throws Exception {
+        charge(f, 0, hand);
+        int slot = hand == Hand.MAIN_HAND ? Inventory.HOTBAR_OFFSET : Inventory.SLOT_OFFHAND;
+        f.player.getInventory().inventory.getInventoryStorage().setItem(slot, trident(3));
+        for (int tick = 0; tick < ticks; tick++) {
+            if (tick % 3 == 0) sendUse(f, hand);
+            f.tick(SHALLOWS, true);
+        }
+        sendUse(f, hand);
+        hold(f, 1);
+    }
+
+    /** The use_item in the order the listeners take it: the trident's charge first, then the client's item use. */
+    private static void sendUse(JavaTickFixture f, Hand hand) {
+        use(f, hand);
+        f.player.actionManager.useItem(hand);
     }
 
     private static void use(JavaTickFixture f, Hand hand) {
