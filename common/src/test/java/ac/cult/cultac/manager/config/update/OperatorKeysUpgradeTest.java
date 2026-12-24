@@ -162,6 +162,7 @@ class OperatorKeysUpgradeTest {
 
     private static final String HISTORY_IN_CONFIG = """
             history:
+                enabled: false
                 entries-per-page: 20
                 database:
                     type: POSTGRESQL
@@ -191,6 +192,7 @@ class OperatorKeysUpgradeTest {
         }
         assertEquals(
                 20, section(section(read("database.yml"), "database"), "history").get("entries-per-page"));
+        assertEquals(false, section(read("database.yml"), "database").get("enabled"));
         Map<String, Object> postgres = section(read("databases/postgres.yml"), "postgres");
         assertEquals("db.example", postgres.get("host"));
         assertEquals(6543, postgres.get("port"));

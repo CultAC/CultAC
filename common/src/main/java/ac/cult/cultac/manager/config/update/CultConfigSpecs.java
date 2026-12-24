@@ -135,6 +135,9 @@ public final class CultConfigSpecs {
                             ctx.otherFile("database.yml").put("database.routing." + cat, backendId);
                         }
                     }
+                    if (ctx.input().get("history.enabled") instanceof Boolean enabled) {
+                        ctx.otherFile("database.yml").put("database.enabled", enabled);
+                    }
                     // Carry the rendering settings over — these moved out of
                     // history: into database.* with the same names.
                     Integer entriesPerPage = ctx.input().getInt("history.entries-per-page");
