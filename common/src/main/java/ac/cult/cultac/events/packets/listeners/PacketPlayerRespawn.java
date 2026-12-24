@@ -3,6 +3,7 @@ package ac.cult.cultac.events.packets.listeners;
 import ac.cult.blocksim.data.HolderSets;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.environment.DimensionData;
+import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsA;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsE;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsF;
@@ -210,6 +211,7 @@ public class PacketPlayerRespawn {
                 if (!newJavaLocalPlayer) player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
                 player.checkManager.getListener(AirLiquidBreak.class).resetPending();
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
+                player.checkManager.getListener(AutoclickerLimit.class).onNewGameMode();
                 player.checkManager.getListener(BadPacketsM.class).onLogin();
                 player.checkManager.getListener(AutoCartCycle.class).onNewLocalPlayer();
                 player.openWindow.closeFromLogin();
