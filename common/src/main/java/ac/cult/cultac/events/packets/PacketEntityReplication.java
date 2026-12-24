@@ -705,7 +705,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private boolean tickJavaEntityAtClientTickEnd(
             PacketEntity entity, CompensatedVehicleState vehicles, @Nullable PacketEntity locallyTickedRoot) {
         if (vehicles.isRiddenDrivenBoat(entity)) {
-            JavaRiddenBoatTick.tick(player, entity);
+            // A chunk the engine does not hold reads as air: the boat keeps the status and movement of its last tick.
+            if (player.compensatedEntities.selfVehicleInTickingChunk()) JavaRiddenBoatTick.tick(player, entity);
             return false;
         }
         if (entity == locallyTickedRoot) {

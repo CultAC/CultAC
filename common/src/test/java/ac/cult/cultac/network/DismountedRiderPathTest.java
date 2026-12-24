@@ -30,6 +30,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Optional;
@@ -299,7 +300,7 @@ class DismountedRiderPathTest {
             f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
             Vec3 boat = new Vec3(4.5, FLOOR_Y, 0.5);
             f.player.packetEntityReplication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, boat, 0, 0, 0, -1);
-            f.addRemotePlayer(TARGET, boat.add(0, 0, 3), GameMode.SURVIVAL);
+            addRemotePlayer(f, TARGET, boat.add(0, 0, 3), GameMode.SURVIVAL);
             f.pongThrough(f.player.lastTransactionSent.get());
             f.setPassengers(BOAT, own ? List.of(TARGET, f.player.entityID) : List.of(TARGET));
             f.pongThrough(f.player.lastTransactionSent.get());
@@ -350,7 +351,7 @@ class DismountedRiderPathTest {
                 f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
                 Vec3 boat = new Vec3(4.5, FLOOR_Y, 0.5);
                 f.player.packetEntityReplication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, boat, 0, 0, 0, -1);
-                f.addRemotePlayer(TARGET, boat.add(spawned), GameMode.SURVIVAL);
+                addRemotePlayer(f, TARGET, boat.add(spawned), GameMode.SURVIVAL);
                 f.player.packetEntityReplication.addEntity(
                         CART, EntityTypeIds.MINECART, boat.add(0, 0, -4), 0, 0, 0, -1);
                 f.pongThrough(f.player.lastTransactionSent.get());
@@ -381,6 +382,239 @@ class DismountedRiderPathTest {
                     ownTick(f, switches);
                 }
             }
+        }
+    }
+
+    /**
+     * Before 26.3 the Rot of a passenger comes from its Entity#rideTick, so the boat below it ticked, whether the engine
+     * holds the chunk under the boat or not. The ride ticks end the other rider's path, and it pushes from its seat once
+     * the local player left. From 26.3 LocalPlayer#sendChanges sends the Rot of a boat that did not tick too, and the
+     * path ends only where the chunk ticks.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_2", "V_1_21_5", "V_1_21_9", "V_1_21_11", "V_26_2", "V_26_3"})
+    void aRotShowsTheTickOfABoatInAnUnknownChunk(ClientVersion version) throws Exception {
+        for (int known = 0; known < 3; known++) {
+            boolean held = known == 0;
+            boolean rot = known < 2;
+            boolean ends = held || rot && version != ClientVersion.V_26_3;
+            try (var f = new JavaTickFixture()) {
+                JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+                f.player.observer = new PlayerObserver() {};
+                f.input(NONE);
+                f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+                Vec3 boat = new Vec3(4.5, FLOOR_Y, 0.5);
+                f.player.packetEntityReplication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, boat, 0, 0, 0, -1);
+                addRemotePlayer(f, TARGET, boat.add(0, 0, 60), GameMode.SURVIVAL);
+                f.setPassengers(BOAT, List.of(f.player.entityID, TARGET));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                var world = f.player.compensatedWorld;
+                var chunk = world.getChunk(0, 0);
+                turn(f, 10);
+                assertTrue(
+                        f.player.compensatedEntities.getEntity(TARGET).newPacketLocation.hasActiveInterpolationTarget(),
+                        "the turn began no path");
+                if (!held) world.removeChunkLater(0, 0, f.player.lastTransactionSent.get());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int tick = 0; tick < 4; tick++) {
+                    if (rot) f.rideTick();
+                    else f.tickEnd();
+                }
+                var rider = f.player.compensatedEntities.getEntity(TARGET);
+                assertEquals(
+                        !ends,
+                        rider.newPacketLocation.hasActiveInterpolationTarget(),
+                        "chunk held " + held + ", Rot " + rot);
+                if (!held) world.putChunk(0, 0, chunk);
+                f.setPassengers(BOAT, List.of(TARGET));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.tickEnd();
+                if (ends) {
+                    assertEquals(
+                            f.player.compensatedEntities.currentMovementBox(rider).toString(),
+                            f.player.compensatedEntities.untrackedRiderPushBox(rider).toString());
+                }
+            }
+        }
+    }
+
+    /** A rider that is no player ticks with a boat in a ticking chunk: ClientLevel#tickPassenger. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aRotShowsTheTickOfAMobInTheSameBoat(ClientVersion version) throws Exception {
+        assertFalse(pathLeft(version, false, true, false), "chunk known");
+        assertFalse(pathLeft(version, true, true, false), "chunk unknown");
+    }
+
+    /** ClientLevel#tickPassenger reaches the local player only through every vehicle below it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aRotShowsTheTickOfEachVehicleBelowThePlayer(ClientVersion version) throws Exception {
+        assertFalse(pathLeft(version, false, false, true), "chunk known");
+        assertFalse(pathLeft(version, true, false, true), "chunk unknown");
+    }
+
+    /** A Rot shows nothing of a mob whose own column is another one than those of the vehicles below the player. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aRotDoesNotShowTheTickOfAMobInAnotherUnknownColumn(ClientVersion version) throws Exception {
+        for (boolean unknown : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+                f.player.observer = new PlayerObserver() {};
+                f.input(NONE);
+                f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+                Vec3 at = new Vec3(4.5, FLOOR_Y, 0.2);
+                f.player.packetEntityReplication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, at, 0, 0, 0, -1);
+                f.player.packetEntityReplication.addEntity(TARGET, EntityTypeIds.COW, at, 0, 0, 0, -1);
+                f.setPassengers(BOAT, List.of(f.player.entityID, TARGET));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.rideTick();
+                turn(f, 10);
+                var cow = f.player.compensatedEntities.getEntity(TARGET);
+                assertTrue(cow.clientPhysicalPosition.z < 0, "the cow sits in the boat's column");
+                if (unknown) {
+                    f.player.compensatedWorld.removeChunkLater(0, 0, f.player.lastTransactionSent.get());
+                    f.player.compensatedWorld.removeChunkLater(0, -1, f.player.lastTransactionSent.get());
+                }
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int tick = 0; tick < 4; tick++) f.rideTick();
+                assertEquals(unknown, cow.newPacketLocation.hasActiveInterpolationTarget());
+            }
+        }
+    }
+
+    /** The Rot shows the tick of the vehicle in the second seat, and with it that of the chunk that seat is in. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aRotShowsTheTickOfAMobInTheChunkOfAVehicleAboveTheRoot(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.player.observer = new PlayerObserver() {};
+            f.input(NONE);
+            f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+            Vec3 at = new Vec3(4.5, FLOOR_Y, 0.2);
+            var replication = f.player.packetEntityReplication;
+            replication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, at, 0, 0, 0, -1);
+            replication.addEntity(BOAT + 50, EntityTypeIds.PIG, at, 0, 0, 0, -1);
+            replication.addEntity(BOAT + 51, EntityTypeIds.ARMOR_STAND, at, 0, 0, 0, -1);
+            replication.addEntity(TARGET, EntityTypeIds.COW, at, 0, 0, 0, -1);
+            f.setPassengers(BOAT, List.of(BOAT + 50, BOAT + 51));
+            f.setPassengers(BOAT + 51, List.of(f.player.entityID, TARGET));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.rideTick();
+            var entities = f.player.compensatedEntities;
+            assertTrue(entities.getEntity(BOAT + 51).clientPhysicalPosition.z < 0, "the stand is in the boat's chunk");
+            assertTrue(entities.getEntity(TARGET).clientPhysicalPosition.z < 0, "the cow is in the boat's chunk");
+            turn(f, 10);
+            f.player.compensatedWorld.removeChunkLater(0, 0, f.player.lastTransactionSent.get());
+            f.player.compensatedWorld.removeChunkLater(0, -1, f.player.lastTransactionSent.get());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 4; tick++) f.rideTick();
+            assertFalse(entities.getEntity(TARGET).newPacketLocation.hasActiveInterpolationTarget());
+        }
+    }
+
+    /** A player ticks in any chunk (Player#isAlwaysTicking), so a Rot from its back shows nothing of a mob beside. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aRotShowsNoTickOfAMobOnAPlayer(ClientVersion version) throws Exception {
+        for (boolean unknown : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+                f.player.observer = new PlayerObserver() {};
+                f.input(NONE);
+                f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+                Vec3 at = new Vec3(4.5, FLOOR_Y, 4.5);
+                addRemotePlayer(f, BOAT, at, GameMode.SURVIVAL);
+                f.player.packetEntityReplication.addEntity(TARGET, EntityTypeIds.COW, at, 0, 0, 0, -1);
+                f.setPassengers(BOAT, List.of(f.player.entityID, TARGET));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                turn(f, 10);
+                if (unknown) f.player.compensatedWorld.removeChunkLater(0, 0, f.player.lastTransactionSent.get());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int tick = 0; tick < 4; tick++) f.rideTick();
+                var cow = f.player.compensatedEntities.getEntity(TARGET);
+                assertEquals(unknown, cow.newPacketLocation.hasActiveInterpolationTarget());
+            }
+        }
+    }
+
+    /** An entity beside the boat ticks by its own chunk: ClientLevel#tickEntities. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aRotShowsNoTickOfAnEntityBesideTheBoat(ClientVersion version) throws Exception {
+        for (boolean unknown : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+                f.player.observer = new PlayerObserver() {};
+                f.input(NONE);
+                f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+                var replication = f.player.packetEntityReplication;
+                replication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, new Vec3(4.5, FLOOR_Y, 0.5), 0, 0, 0, -1);
+                replication.addEntity(TARGET, EntityTypeIds.COW, new Vec3(4.5, FLOOR_Y, 4.5), 0, 0, 0, -1);
+                f.setPassengers(BOAT, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                turn(f, 10);
+                if (unknown) f.player.compensatedWorld.removeChunkLater(0, 0, f.player.lastTransactionSent.get());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int tick = 0; tick < 4; tick++) f.rideTick();
+                assertEquals(
+                        unknown,
+                        f.player
+                                .compensatedEntities
+                                .getEntity(TARGET)
+                                .newPacketLocation
+                                .hasActiveInterpolationTarget());
+            }
+        }
+    }
+
+    /** Whether the other rider's path still runs after four ride ticks with their Rots. */
+    private static boolean pathLeft(ClientVersion version, boolean unknown, boolean mob, boolean stacked) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.player.observer = new PlayerObserver() {};
+            f.input(NONE);
+            f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+            Vec3 at = new Vec3(4.5, FLOOR_Y, 0.5);
+            var replication = f.player.packetEntityReplication;
+            int seat = stacked ? BOAT + 50 : BOAT;
+            replication.addEntity(BOAT, stacked ? EntityTypeIds.ITEM_DISPLAY : EntityTypeIds.OAK_BOAT, at, 0, 0, 0, -1);
+            if (stacked) replication.addEntity(seat, EntityTypeIds.ARMOR_STAND, at, 0, 0, 0, -1);
+            if (mob) replication.addEntity(TARGET, EntityTypeIds.COW, at, 0, 0, 0, -1);
+            else addRemotePlayer(f, TARGET, at.add(0, 0, 60), GameMode.SURVIVAL);
+            if (stacked) f.setPassengers(BOAT, List.of(seat));
+            f.setPassengers(seat, List.of(f.player.entityID, TARGET));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var world = f.player.compensatedWorld;
+            turn(f, 10);
+            assertTrue(
+                    f.player.compensatedEntities.getEntity(TARGET).newPacketLocation.hasActiveInterpolationTarget(),
+                    "the turn began no path");
+            if (unknown) world.removeChunkLater(0, 0, f.player.lastTransactionSent.get());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(f.player.compensatedEntities.getEntity(TARGET).getRiding() != null);
+            for (int tick = 0; tick < 4; tick++) f.rideTick();
+            return f.player
+                    .compensatedEntities
+                    .getEntity(TARGET)
+                    .newPacketLocation
+                    .hasActiveInterpolationTarget();
         }
     }
 
@@ -480,6 +714,13 @@ class DismountedRiderPathTest {
     private static void removeBoat(JavaTickFixture f) {
         f.player.compensatedEntities.removeEntity(BOAT);
         assertNull(f.player.compensatedEntities.getEntity(TARGET).getRiding());
+    }
+
+    /** A remote player whose codec base is known, without which its moves are dropped. */
+    private static void addRemotePlayer(JavaTickFixture f, int id, Vec3 at, GameMode mode) {
+        f.addRemotePlayer(id, at, mode);
+        f.player.compensatedEntities.serverPositionsMap.put(
+                id, new TrackerData(at.x, at.y, at.z, 0, 0, EntityTypeIds.PLAYER, 0));
     }
 
     /** ClientPacketListener#handleMoveEntity of a rotation by packed angles, all the server sends for a passenger. */

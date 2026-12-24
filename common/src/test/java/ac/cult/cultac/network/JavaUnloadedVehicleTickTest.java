@@ -7,13 +7,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.PositionPath;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
+import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -72,6 +83,155 @@ class JavaUnloadedVehicleTickTest {
         }
     }
 
+    /**
+     * Before 26.3 a passenger's Rot comes from the tick of its mount: the mount takes that one tick and no other, whether
+     * the engine holds the chunk under it or not. A 26.3 Rot leaves a mount in an unloaded chunk where it is.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_2", "V_1_21_5", "V_1_21_11", "V_26_2", "V_26_3"})
+    void aRotTicksAnUnsteeredMountOnceWithAndWithoutItsChunk(ClientVersion version) throws Exception {
+        List<String> loaded = turningTicks(version, true, true);
+        assertTrue(new HashSet<>(loaded).size() > 2, "the mount took no steps: " + loaded);
+        List<String> unknown = turningTicks(version, false, true);
+        List<String> silent = turningTicks(version, false, false);
+        assertEquals(1, new HashSet<>(silent).size(), "ticks without a Rot: " + silent);
+        assertEquals(version == ClientVersion.V_26_3 ? silent : loaded, unknown);
+    }
+
+    /**
+     * A boat on another vehicle floats and falls by the blocks around it, which an unknown chunk does not show. Its
+     * vehicle still seats it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_2", "V_1_21_11", "V_26_2"})
+    void aDrivenBoatOnAVehicleInAnUnknownChunkKeepsItsState(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.player.nettyScheduler.removeScheduler();
+            f.place(START, Vec3.ZERO);
+            f.water(new BlockPos(-2, (int) FLOOR_Y, -3), new BlockPos(8, (int) FLOOR_Y + 3, 3));
+            f.player.compensatedEntities.addEntity(PIG, EntityTypeIds.PIG, START, 0, 0, 0);
+            f.player.compensatedEntities.addEntity(PIG + 1, EntityTypeIds.OAK_BOAT, START, 0, 0, 0);
+            f.setPassengers(PIG, List.of(PIG + 1));
+            f.setPassengers(PIG + 1, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            PacketEntity boat = f.player.compensatedEntities.getEntity(PIG + 1);
+            assertTrue(f.player.compensatedEntities.vehicles.isRiddenDrivenBoat(boat));
+            for (int tick = 0; tick < 3; tick++) f.rideTick();
+            double seat = boat.clientPhysicalPosition.x - pig(f).clientPhysicalPosition.x;
+            sync(f);
+            var world = f.player.compensatedWorld;
+            // The boat reaches over the border of its chunk.
+            for (int x = -1; x <= 0; x++) {
+                for (int z = -1; z <= 0; z++) world.removeChunkLater(x, z, f.player.lastTransactionSent.get());
+            }
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var status = f.player.boatData.status;
+            assertTrue(status != null && status != BoatEntityStatus.IN_AIR, "the boat is in no water: " + status);
+            var state = boat.blockEntityState;
+            for (int tick = 0; tick < 3; tick++) f.rideTick();
+            assertEquals(status, f.player.boatData.status);
+            assertEquals(state.withPosition(boat.clientPhysicalPosition), boat.blockEntityState);
+            assertEquals(START.x + 0.9, pig(f).clientPhysicalPosition.x, 1.0E-6);
+            assertEquals(seat, boat.clientPhysicalPosition.x - pig(f).clientPhysicalPosition.x, 1.0E-6);
+        }
+    }
+
+    /** The second seat of the boat below is in another chunk than that boat. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_2", "V_1_21_11", "V_26_2"})
+    void aDrivenBoatInAnUnknownChunkOnAVehicleInAKnownOneKeepsItsState(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.player.nettyScheduler.removeScheduler();
+            f.place(START, Vec3.ZERO);
+            f.water(new BlockPos(-2, (int) FLOOR_Y, -3), new BlockPos(8, (int) FLOOR_Y + 3, -1));
+            Vec3 at = new Vec3(4.5, FLOOR_Y, 0.2);
+            f.player.compensatedEntities.addEntity(PIG, EntityTypeIds.OAK_BOAT, at, 0, 0, 0);
+            f.player.compensatedEntities.addEntity(PIG + 1, EntityTypeIds.OAK_BOAT, at, 0, 0, 0);
+            f.player.compensatedEntities.addEntity(PIG + 2, EntityTypeIds.COW, at, 0, 0, 0);
+            f.setPassengers(PIG, List.of(PIG + 2, PIG + 1));
+            f.setPassengers(PIG + 1, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            PacketEntity boat = f.player.compensatedEntities.getEntity(PIG + 1);
+            assertTrue(f.player.compensatedEntities.vehicles.isRiddenDrivenBoat(boat));
+            for (int tick = 0; tick < 3; tick++) f.rideTick();
+            assertTrue(boat.clientPhysicalPosition.z < 0, "both boats are in one chunk");
+            f.player.compensatedWorld.removeChunkLater(0, -1, f.player.lastTransactionSent.get());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var status = f.player.boatData.status;
+            assertTrue(status != null && status != BoatEntityStatus.IN_AIR, "the boat is in no water: " + status);
+            Object state = boat.blockEntityState;
+            for (int tick = 0; tick < 3; tick++) f.rideTick();
+            assertEquals(status, f.player.boatData.status);
+            assertEquals(state, boat.blockEntityState);
+        }
+    }
+
+    /** A player carries the boat in any chunk, known or not. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_2", "V_1_21_11", "V_26_2"})
+    void aDrivenBoatOnAPlayerInAnUnknownChunkKeepsItsState(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.player.nettyScheduler.removeScheduler();
+            f.place(START, Vec3.ZERO);
+            f.water(new BlockPos(-2, (int) FLOOR_Y, -3), new BlockPos(8, (int) FLOOR_Y + 3, 3));
+            f.addRemotePlayer(PIG, START, GameMode.SURVIVAL);
+            f.player.compensatedEntities.addEntity(PIG + 1, EntityTypeIds.OAK_BOAT, START, 0, 0, 0);
+            f.setPassengers(PIG, List.of(PIG + 1));
+            f.setPassengers(PIG + 1, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            PacketEntity boat = f.player.compensatedEntities.getEntity(PIG + 1);
+            assertTrue(f.player.compensatedEntities.vehicles.isRiddenDrivenBoat(boat));
+            for (int tick = 0; tick < 3; tick++) f.rideTick();
+            // The boat reaches over the border of its chunk.
+            var world = f.player.compensatedWorld;
+            for (int x = -1; x <= 0; x++) {
+                for (int z = -1; z <= 0; z++) world.removeChunkLater(x, z, f.player.lastTransactionSent.get());
+            }
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var status = f.player.boatData.status;
+            assertTrue(status != null && status != BoatEntityStatus.IN_AIR, "the boat is in no water: " + status);
+            Object state = boat.blockEntityState;
+            for (int tick = 0; tick < 3; tick++) f.rideTick();
+            assertEquals(status, f.player.boatData.status);
+            assertEquals(state, boat.blockEntityState);
+        }
+    }
+
+    /** The pig after each of six ticks in which its rider, holding no stick, turns; a sync starts its path. */
+    private static List<String> turningTicks(ClientVersion version, boolean chunkHeld, boolean rot) throws Exception {
+        try (var f = mounted(version, false)) {
+            PacketEntity pig = pig(f);
+            for (int tick = 0; tick < 2; tick++) f.rideTick();
+            var world = f.player.compensatedWorld;
+            sync(f);
+            if (!chunkHeld) {
+                world.removeChunkLater(0, 0, f.player.lastTransactionSent.get());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertFalse(world.isClientEntityTickingChunk(0, 0));
+            }
+            List<String> states = new ArrayList<>();
+            for (int tick = 0; tick < 6; tick++) {
+                f.player.xRot += 15.0F;
+                if (rot) f.rideTick();
+                else f.tickEnd();
+                states.add(pig.clientPhysicalPosition + " " + pig.deltaMovement + " "
+                        + pig.newPacketLocation.hasActiveInterpolationTarget());
+            }
+            return states;
+        }
+    }
+
     /** The client forgets the root's chunk, ends {@code ticks} client ticks without ticking it, then reloads it. */
     private static void skipTicks(JavaTickFixture f, int ticks) {
         var world = f.player.compensatedWorld;
@@ -82,6 +242,17 @@ class JavaUnloadedVehicleTickTest {
         for (int tick = 0; tick < ticks; tick++) f.tickEnd();
         world.putChunk(0, 0, chunk);
         assertTrue(world.isClientEntityTickingChunk(0, 0));
+    }
+
+    /** The server moves the pig by 0.9, which its client reaches in three ticks. */
+    private static void sync(JavaTickFixture f) {
+        var packet = new ClientboundEntityPositionSync(
+                PIG, new PositionPath.Linear(new Vec3d(START.x + 0.9, START.y, START.z)), 0F, 0F, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
+        f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     private static PacketEntity pig(JavaTickFixture f) {

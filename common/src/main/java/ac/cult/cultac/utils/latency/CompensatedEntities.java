@@ -35,6 +35,7 @@ import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectFunction;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -2040,20 +2041,38 @@ public class CompensatedEntities {
     public boolean isTicking(PacketEntity entity) {
         if (entity.type == EntityTypeIds.PLAYER) return true;
         if (!player.isBedrockMovement() && isUntrackedRider(entity)) return clientTickMembership.isTicking(entity);
+        return isInTickingChunk(entity);
+    }
+
+    private boolean isInTickingChunk(PacketEntity entity) {
         Vec3 position = entity.clientPhysicalPosition;
         return position != null
                 && entity.isInClientTickingChunk(
                         player.compensatedWorld, CultMath.floor(position.x) >> 4, CultMath.floor(position.z) >> 4);
     }
 
+    // Whether the vehicle the local player rides began the client tick in progress in a chunk known to tick.
+    private boolean selfVehicleInTickingChunk;
+    // The columns of the vehicles below the local player at the start of tickClientEntities; null outside it.
+    private @Nullable LongOpenHashSet selfVehicleColumns;
+
+    public boolean selfVehicleInTickingChunk() {
+        return selfVehicleInTickingChunk;
+    }
+
     public void tickClientEntities(Consumer<PacketEntity> tick) {
         boolean owned = !tickRootsInUse;
+        PacketEntity selfRoot = selfRidingRoot();
+        boolean outerInTickingChunk = selfVehicleInTickingChunk;
+        LongOpenHashSet outerColumns = selfVehicleColumns;
+        selfVehicleInTickingChunk = selfRoot != null && isInTickingChunk(getSelf().getRiding());
+        selfVehicleColumns = selfRoot != null && rotShowsTick(selfRoot) ? vehicleColumns() : null;
         List<PacketEntity> roots = rootsInAddOrder();
         if (roots == null) {
             roots = rootsList(entityMap.size() + 1);
             roots.addAll(entityMap.values());
             roots.add(getSelf());
-            roots.removeIf(entity -> entity.getRiding() != null || !isTicking(entity));
+            roots.removeIf(entity -> entity.getRiding() != null || !rootTicks(entity));
             roots.sort(Comparator.comparingLong(PacketEntity::getClientTickOrder));
         }
         boolean frozen =
@@ -2065,6 +2084,8 @@ public class CompensatedEntities {
                 tickEntityTree(root, tick);
             }
         } finally {
+            selfVehicleInTickingChunk = outerInTickingChunk;
+            selfVehicleColumns = outerColumns;
             if (owned) {
                 // Retain no entity between ticks.
                 tickRoots.clear();
@@ -2098,9 +2119,54 @@ public class CompensatedEntities {
                 player.packetStateData.serverTicksFrozen && player.packetStateData.serverFrozenTickStepsRemaining == 0;
         if (frozen && !containsPlayer(root)) return false;
         for (PacketEntity ticking = entity; ticking != null; ticking = ticking.getRiding()) {
-            if (!isTicking(ticking)) return false;
+            if (!(ticking.getRiding() == null ? rootTicks(ticking) : passengerTicks(ticking, root))) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether the client tick in progress ticks {@code root}. Before 26.3 LocalPlayer#tick sends a passenger's Rot from
+     * Entity#rideTick, which ClientLevel#tickPassenger runs only under the root's own tick: the Rot shows that tick
+     * where the chunk under the root is not known to tick.
+     */
+    private boolean rootTicks(PacketEntity root) {
+        return isTicking(root) || rotShowsTick(root);
+    }
+
+    private boolean rotShowsTick(PacketEntity root) {
+        return root == selfRidingRoot()
+                && !player.isBedrockMovement()
+                && player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                && player.packetStateData.hasPassengerRotationThisClientTick();
+    }
+
+    /**
+     * Whether ClientLevel#tickPassenger ticks {@code passenger} under {@code root}. It ticks a rider that is no player
+     * only while tickingEntities holds it, by the section the rider is in. A Rot that shows the root's tick shows that
+     * of every vehicle below the local player, and so that the columns those vehicles are in tick.
+     */
+    private boolean passengerTicks(PacketEntity passenger, PacketEntity root) {
+        if (isTicking(passenger)) return true;
+        if (!rotShowsTick(root)) return false;
+        for (PacketEntity below = getSelf().getRiding(); below != null; below = below.getRiding()) {
+            if (below == passenger) return true;
+        }
+        Vec3 at = passenger.clientPhysicalPosition;
+        return at != null && (selfVehicleColumns != null ? selfVehicleColumns : vehicleColumns()).contains(column(at));
+    }
+
+    /** The columns of the vehicles below the local player; a player among them ticks in any column. */
+    private LongOpenHashSet vehicleColumns() {
+        var columns = new LongOpenHashSet();
+        for (PacketEntity below = getSelf().getRiding(); below != null; below = below.getRiding()) {
+            if (below.type != EntityTypeIds.PLAYER && below.clientPhysicalPosition != null)
+                columns.add(column(below.clientPhysicalPosition));
+        }
+        return columns;
+    }
+
+    private static long column(Vec3 at) {
+        return (long) (CultMath.floor(at.x) >> 4) << 32 | (CultMath.floor(at.z) >> 4) & 0xFFFFFFFFL;
     }
 
     /**
@@ -2279,7 +2345,7 @@ public class CompensatedEntities {
         for (int i = 0; i < size; i++) {
             PacketEntity entity = addOrder.get(i);
             if (!mapped && entityMap.get(entity.getEntityId()) != entity) return null;
-            if (entity.getRiding() != null || !isTicking(entity)) continue;
+            if (entity.getRiding() != null || !rootTicks(entity)) continue;
             long order = entity.getClientTickOrder();
             if (order <= previous) return null;
             previous = order;
@@ -2313,11 +2379,20 @@ public class CompensatedEntities {
             // LivingEntity#tick ends with refreshDirtyAttributes, after aiStep and before its riders tick.
             if (entity.hasDirtyScale()) entity.refreshDimensions(player);
         }
-        if (!lazy && entity.getRiding() != null && !vehicles.isRiddenDrivenBoat(entity))
-            seatPassenger(entity.getRiding(), entity);
+        if (!lazy && entity.getRiding() != null) {
+            if (!vehicles.isRiddenDrivenBoat(entity)) {
+                seatPassenger(entity.getRiding(), entity);
+            } else if (!selfVehicleInTickingChunk) {
+                // JavaRiddenBoatTick seats the boat where it ticks it. Elsewhere the seat takes nothing else from it.
+                var state = entity.blockEntityState;
+                seatPassenger(entity.getRiding(), entity);
+                entity.blockEntityState = state == null ? null : state.withPosition(entity.clientPhysicalPosition);
+            }
+        }
         for (int i = 0; i < entity.passengers.size(); i++) {
             PacketEntity passenger = entity.passengers.get(i);
-            if (passenger.getRiding() == entity && isTicking(passenger)) tickEntityTree(passenger, tick);
+            if (passenger.getRiding() == entity && (isTicking(passenger) || passengerTicks(passenger, rootOf(entity))))
+                tickEntityTree(passenger, tick);
         }
     }
 
