@@ -61,7 +61,12 @@ public final class NoSlow extends Check implements PostPredictionListener {
         if (best.deterministic(threshold)) {
             if (flag("offset=" + best.legalOffset() + ",tick=" + best.state().tick() + ",proof="
                             + best.state().proof())
-                    && setbackIfAboveSetbackVL()) clearFlaggedUse();
+                    && setbackIfAboveSetbackVL()) {
+                clearFlaggedUse();
+                // The setback rejects this movement; the server's living flags settle the use the next ones travel
+                // with.
+                player.resyncItemUse();
+            }
         } else if (best.state().required() && best.slowedOffset() <= threshold) reward();
     }
 
