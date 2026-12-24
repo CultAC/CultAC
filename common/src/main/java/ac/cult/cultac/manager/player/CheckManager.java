@@ -760,13 +760,19 @@ public class CheckManager {
 
         registerRejectedTick(packetChecks.get(PacketOrderProcessor.class));
         registerRejectedTick(packetChecks.get(VehicleF.class));
+        registerRejectedTick(packetChecks.get(PlayerReach.class));
+        registerRejectedTick(packetChecks.get(EntityReach.class));
         for (Class<? extends CheckListener> type : List.of(
                 PacketOrderI.class,
                 PacketOrderM.class,
+                PacketOrderO.class,
+                RotationBreak.class,
                 BadPacketsE.class,
+                BadPacketsR.class,
                 BadPacketsX.class,
                 MultiInteractA.class,
                 MultiInteractB.class,
+                ElytraB.class,
                 ElytraC.class)) {
             registerRejectedTick(allCheckListeners.get(type));
         }

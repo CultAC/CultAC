@@ -4,25 +4,48 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsE;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
+import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
+import ac.cult.cultac.checks.impl.combat.PlayerReach;
+import ac.cult.cultac.checks.impl.elytra.ElytraB;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
+import ac.cult.cultac.checks.impl.packetorder.PacketOrderO;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
+import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.InteractAction;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.InventoryClick;
+import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
@@ -33,6 +56,12 @@ import org.mockito.Mockito;
  * one: LocalPlayer#sendPosition has started its position reminder again, and Minecraft#tick handles the keys afresh.
  */
 class RejectedTickStateTest {
+    private static final int TARGET = 200;
+    private static final ServerboundPlayerInput NONE =
+            new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput JUMP =
+            new ServerboundPlayerInput(false, false, false, false, true, false, false);
+
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -69,6 +98,85 @@ class RejectedTickStateTest {
         }
     }
 
+    /** The client sent its reminder a second ago; a tick lost to a slow frame has the next one arrive after the ping. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aRejectedPositionIsNoStarvation(ClientVersion version) throws Exception {
+        for (boolean sent : new boolean[] {true, false}) {
+            try (Client c = new Client(version, BadPacketsR.class)) {
+                c.window();
+                for (int tick = 0; tick < 19; tick++) c.tickEnd();
+                if (sent) c.rejected(() -> c.move(true));
+                c.tickEnd();
+                for (int tick = 0; tick < 19; tick++) c.tickEnd();
+                c.window();
+                assertEquals(sent ? 0 : 1, c.violations(BadPacketsR.class), "position sent: " + sent);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aClickInAnInventoryOpenedInARejectedTickIsNotInTheCloseTick(ClientVersion version) throws Exception {
+        try (Client c = new Client(version, PacketOrderO.class)) {
+            c.close(0);
+            c.rejected(c::tickEnd);
+            c.click();
+            assertEquals(0, c.violations(PacketOrderO.class));
+        }
+        try (Client c = new Client(version, PacketOrderO.class)) {
+            c.close(0);
+            c.rejected(() -> c.move(true));
+            c.click();
+            assertEquals(1, c.violations(PacketOrderO.class));
+        }
+    }
+
+    /** LocalPlayer#aiStep starts a glide on a jump press; the next tick may release the key. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aJumpReleasedAfterTheRejectedTickOfAGlideStartWasHeldInIt(ClientVersion version) throws Exception {
+        for (boolean held : new boolean[] {true, false}) {
+            try (Client c = new Client(version, ElytraB.class)) {
+                c.glide();
+                if (held) c.f.input(JUMP);
+                c.rejectedTick(() -> c.move(true));
+                c.f.input(NONE);
+                c.move(true);
+                assertEquals(held ? 0 : 1, c.violations(ElytraB.class), "jump held: " + held);
+            }
+        }
+    }
+
+    /** Minecraft#tick picks once, so an attack is judged by the look its own tick sent and not by later ones. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void anAttackIsJudgedByTheLookOfItsOwnRejectedTick(ClientVersion version) throws Exception {
+        for (boolean aimed : new boolean[] {true, false}) {
+            try (Client c = new Client(version, PlayerReach.class)) {
+                c.f.player.checkManager.getCheck(PlayerHitboxes.class).setEnabled(true);
+                c.f.addRemotePlayer(TARGET, new Vec3(0.5, JavaTickFixture.FLOOR_Y, 2.5), GameMode.SURVIVAL);
+                c.f.pongThrough(c.f.player.lastTransactionSent.get());
+                c.yaw = aimed ? -1 : 89;
+                c.lookTick();
+                c.attack(TARGET);
+                c.rejectedTick(() -> c.move(false));
+                c.yaw = 89;
+                c.rejectedTick(() -> c.move(false));
+                c.lookTick();
+                assertEquals(aimed ? 0 : 1, c.violations(PlayerHitboxes.class), "aimed: " + aimed);
+            }
+        }
+    }
+
     private static final class Client implements AutoCloseable {
         private static final Vec3 AT = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
 
@@ -93,6 +201,18 @@ class RejectedTickStateTest {
             f.pongThrough(Math.max(1, f.player.lastTransactionSent.get()));
         }
 
+        void glide() {
+            var packet =
+                    new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_FLYING_WITH_ELYTRA, 0);
+            CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.PLAYER_COMMAND, packet), f.player);
+        }
+
+        void attack(int target) {
+            var packet =
+                    new ServerboundInteract(target, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
+            CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.INTERACT, packet), f.player);
+        }
+
         void lookTick() {
             move(false);
             tickEnd();
@@ -115,6 +235,34 @@ class RejectedTickStateTest {
             f.fixture.channel.writeInbound(frame);
         }
 
+        void close(int window) {
+            var packet = new ServerboundContainerClose(window);
+            CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.CONTAINER_CLOSE, packet), f.player);
+        }
+
+        @SuppressWarnings("unchecked")
+        void click() {
+            var packet = new InventoryClick(0, 0, 36, 0, WindowClickType.PICKUP, Map.of(), SimItemStack.EMPTY);
+            var type = (PacketType<InventoryClick>) CultAPI.INSTANCE
+                    .getNetworkManager()
+                    .dispatcher()
+                    .scanner()
+                    .runtime()
+                    .typeForRecord(InventoryClick.class);
+            CheckManagerListener.receiveGeneric(f.event(type, packet), f.player);
+        }
+
+        /** The pong that closes a window of BadPacketsR and starts the next one, more than two seconds after the last. */
+        void window() throws Exception {
+            BadPacketsR check = f.player.checkManager.getCheck(BadPacketsR.class);
+            JavaTickFixture.setField(BadPacketsR.class, check, "clock", System.nanoTime() - 5_000_000_000L);
+            JavaTickFixture.setField(BadPacketsR.class, check, "lastTransTime", 0L);
+            var packet = new ServerboundPong(0);
+            var event = f.event(ServerboundPackets.PONG, packet);
+            event.setAcceptedTransactionResponse(true);
+            check.onPong(event, f.player, packet);
+        }
+
         /** {@code packet} is over DumbTimer's backlog limit. */
         void rejected(Runnable packet) throws Exception {
             DumbTimer timer = f.player.checkManager.getListener(DumbTimer.class);
@@ -126,6 +274,20 @@ class RejectedTickStateTest {
             JavaTickFixture.setField(DumbTimer.class, timer, "balance", Double.NEGATIVE_INFINITY);
             assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "nothing was rejected");
             assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the packet ended a tick");
+        }
+
+        /** A client tick TimerCheck rejects: {@code movement}, which charges it, and with it the tick end. */
+        void rejectedTick(Runnable movement) throws Exception {
+            TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
+            int ticks = f.player.packetStateData.acceptedClientTick;
+            timer.setEnabled(true);
+            JavaTickFixture.setField(
+                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+            movement.run();
+            tickEnd();
+            timer.setEnabled(false);
+            f.resetTimerBalances();
+            assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick was accepted");
         }
 
         /** ClientPacketListener#handleMovePlayer for the correction in flight, which starts no position reminder. */

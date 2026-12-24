@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.breaking.RotationBreak;
+import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
@@ -85,6 +86,28 @@ class RotationBreakUnreportedLookTest {
             t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
             t.f.tickEnd();
             assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    /** After a stall the timer rejects the end of a queued tick, whose dig stays its own. */
+    @Test
+    void aBlockDugInTheTickAfterARejectedTickEndHasItsOwnPick() throws Exception {
+        try (var t = new Joined(DOWN_BESIDE)) {
+            t.containerClose();
+            t.f.tickEnd();
+
+            BlockPos other = t.dug.offset(2, 0, 0);
+            t.f.player.compensatedWorld.updateBlock(other, BlockIds.STONE.defaultState());
+            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
+            int ticks = t.f.player.packetStateData.acceptedClientTick;
+            DumbTimer timer = t.f.player.checkManager.getListener(DumbTimer.class);
+            JavaTickFixture.setField(DumbTimer.class, timer, "limitAbuseOverPing", 1_000_000_000L);
+            JavaTickFixture.setField(DumbTimer.class, timer, "balance", (double) System.nanoTime());
+            t.f.tickEnd();
+            assertEquals(ticks, t.f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
+            t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
+            t.f.tickEnd();
+            assertEquals(0, t.check.getViolations());
         }
     }
 

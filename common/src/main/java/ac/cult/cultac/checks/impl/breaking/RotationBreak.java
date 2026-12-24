@@ -7,6 +7,7 @@ import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.PostFlyingBlockBreakListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -31,7 +32,7 @@ import java.util.List;
         description = "Tried to break a block without looking at it",
         experimental = true)
 public class RotationBreak extends Check
-        implements BlockBreakListener, PostFlyingBlockBreakListener, ClientTickEndListener {
+        implements BlockBreakListener, PostFlyingBlockBreakListener, ClientTickEndListener, RejectedTickListener {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying], action={digging}");
 
     // Once the player has flagged, its digs wait for the look they were made with and reach the server only if it hits.
@@ -94,6 +95,15 @@ public class RotationBreak extends Check
             for (TurnedBreak turned : turnedBreaks) judge(turned.blockBreak(), turned.origins(), yaw);
         }
         turnedBreaks.clear();
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    /** The next tick picks again, with acceptedClientTick still this one's. */
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        unreportedPick = null;
     }
 
     private void judge(BlockBreak blockBreak, List<Vec3> origins, float yaw) {
