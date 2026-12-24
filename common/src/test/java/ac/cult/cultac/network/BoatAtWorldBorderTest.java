@@ -128,6 +128,20 @@ class BoatAtWorldBorderTest {
         }
     }
 
+    /** The same with the end of the second tick rejected by the timer. */
+    @Test
+    void aBoatAtRestAgainstTheBorderCannotDenyGroundAfterARejectedTick() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
+            initializeBorder(f, SIZE);
+            Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, Z));
+            f.rideTick(seat, true);
+            f.rejectedTickEnd(() -> f.rideTick(seat, true));
+            assertEquals(0.0, groundViolations(f));
+            f.rideTick(seat, false);
+            assertTrue(groundViolations(f) > 0);
+        }
+    }
+
     /**
      * A boat at rest against the border from 1.21.11, whose move does not leave the border's rounded box.
      */

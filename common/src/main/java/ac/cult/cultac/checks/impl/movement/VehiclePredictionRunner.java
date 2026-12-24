@@ -172,6 +172,11 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
     }
 
+    /** The client ran the tick whose end the timer rejects, which acceptedClientTick does not count. */
+    public void onRejectedTickEnd() {
+        zeroVerticalCarryTick--;
+    }
+
     @Override
     public void process(final VehiclePositionUpdate vehicleUpdate) {
         correctedOnGround = null;

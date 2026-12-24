@@ -23,6 +23,10 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
+import ac.cult.cultac.utils.inventory.ItemUtil;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
+import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.List;
@@ -129,6 +133,91 @@ class RejectedRideTickTest {
                 }
             }
         }
+    }
+
+    /** Pig#tickRidden advances the steering boost in every client tick, ahead of the speed it travels with. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aSteeredPigsBoostRunsOnAfterARejectedTick(ClientVersion version) throws Exception {
+        for (boolean rejected : new boolean[] {false, true}) {
+            try (JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                f.place(AT, Vec3.ZERO);
+                f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.PIG, AT, 0, 0, 0);
+                var pig = (PacketEntityRideable) f.player.compensatedEntities.getEntity(HORSE);
+                pig.onGround = true;
+                pig.hasSaddle = true;
+                f.player
+                        .getInventory()
+                        .inventory
+                        .setHeldItem(ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
+                f.setPassengers(HORSE, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, GROUNDED_Y, 0));
+                f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+                pig.boost.onSynced(20, false);
+                double z = AT.z;
+                double speed = 0;
+                for (int tick = 1; tick <= 3; tick++) {
+                    float boost = 1.0F + 1.15F * VanillaMath.sin(version, (float) tick / 20 * (float) Math.PI);
+                    speed = speed * (0.6F * 0.91F)
+                            + (float) (0.25D * 0.225D * (double) boost) * (0.21600002F / (0.6F * 0.6F * 0.6F));
+                    z += speed;
+                    rot(f);
+                    move(f, new Vec3(AT.x, AT.y, z));
+                    var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                    assertEquals(boost, pig.boost.factor(version), "rejected " + rejected + ", tick " + tick);
+                    JavaTickFixture.assertVehicleExact(prediction, tick);
+                    if (rejected && tick == 1) rejectedTickEnd(f);
+                    else f.tickEnd();
+                }
+            }
+        }
+    }
+
+    /** The five client ticks after a mount end with the fifth the client ran. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void theTicksAfterAMountCountRejectedOnes(ClientVersion version) throws Exception {
+        for (int rejected = 0; rejected <= 3; rejected++) {
+            try (JavaTickFixture f = mount(version)) {
+                var vehicles = f.player.compensatedEntities.vehicles;
+                // The mount's own tick ended in the fixture.
+                for (int tick = 1; tick < 5; tick++) {
+                    assertTrue(vehicles.isVehicleSwitchBufferActiveFor(horse(f)), rejected + ", tick " + tick);
+                    rot(f);
+                    move(f, AT);
+                    if (tick <= rejected) rejectedTickEnd(f);
+                    else f.tickEnd();
+                }
+                assertFalse(vehicles.isVehicleSwitchBufferActiveFor(horse(f)), rejected + " rejected");
+            }
+        }
+    }
+
+    /** What a tick may spend after a mount is a client tick's: the one after a rejected tick has its own. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void theTickAfterARejectedOneMaySpendItsOwnShareAfterAMount(ClientVersion version) throws Exception {
+        double[] spent = new double[2];
+        for (int run = 0; run < 2; run++) {
+            try (JavaTickFixture f = mount(version)) {
+                var vehicles = f.player.compensatedEntities.vehicles;
+                JavaTickFixture.setField(CompensatedVehicleState.class, vehicles, "vehicleSwitchBuffer", 0.2D);
+                // Each move is 0.02 to 0.05 off the horse's own.
+                rot(f);
+                move(f, AT.add(0.265, 0, 0));
+                if (run == 1) rejectedTickEnd(f);
+                else f.tickEnd();
+                rot(f);
+                move(f, AT.add(0.265 + 0.4, 0, 0));
+                assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "rejected " + run);
+                spent[run] = 0.2D
+                        - (double) field(CompensatedVehicleState.class, "vehicleSwitchBuffer")
+                                .get(vehicles);
+            }
+        }
+        assertTrue(spent[0] > 0.05D, "one tick's share covers both: " + spent[0]);
+        assertEquals(spent[0], spent[1], 1.0E-9);
     }
 
     /** A tick without a vehicle move leaves a vehicle the server moves where the server put it. */

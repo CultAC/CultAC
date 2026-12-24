@@ -22,4 +22,10 @@ public class PacketEntityRideable extends PacketEntity {
         }
         flyingSpeedAttribute = (float) movementSpeedAttribute;
     }
+
+    @Override
+    public void onRejectedTickEnd(int clientTick) {
+        super.onRejectedTickEnd(clientTick);
+        boost.onRejectedTickEnd();
+    }
 }

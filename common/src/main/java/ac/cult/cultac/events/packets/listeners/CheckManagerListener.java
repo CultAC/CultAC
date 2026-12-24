@@ -1337,6 +1337,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.compensatedEntities.refreshTickedResizing();
                 endRejectedBoatTick(player);
                 player.compensatedEntities.vehicles.onRejectedTickEnd();
+                player.checkManager.getListener(VehiclePredictionRunner.class).onRejectedTickEnd();
                 // LocalPlayer#aiStep read this tick's jump key, and the next one reads it as wasJumping.
                 if (player.localPlayerTicks() && !player.localPlayerRemovedThisTick()) {
                     FlightToggle.onClientTick(player);

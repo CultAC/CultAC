@@ -456,6 +456,29 @@ class JavaEntityPushTest {
         }
     }
 
+    /** The timer rejects the end of that first ride tick, and from the next one the rider pushes from its seat. */
+    @Test
+    void aRiderPushesFromItsSeatAfterARejectedFirstRideTick() throws Exception {
+        for (boolean late : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                f.place(STANDING, GROUNDED);
+                f.input(NONE);
+                assertExact(f.tick(STANDING, true));
+                f.addRemotePlayer(100, FAR_VEHICLE, GameMode.SURVIVAL);
+                f.player.compensatedEntities.addEntity(
+                        RIDER, EntityTypeIds.ZOMBIE, STANDING.add(TOUCHING.subtract(START)), 0, 0, 0);
+                f.setPassengers(100, List.of(RIDER));
+                f.pongThrough(f.player.lastTransactionSent.get());
+
+                // The control: its first ride tick pushes the player's next travel.
+                if (late) rejectedTickEnd(f);
+                f.tickEnd();
+                PredictionResult pushed = f.tick(STANDING.add(0, 0, PUSH), true);
+                assertEquals(late, !exact(pushed), "late " + late + ": " + describe(pushed));
+            }
+        }
+    }
+
     /**
      * A vehicle the client ticks before the local player (a LocalPlayer appended after it in a retained level) ticks its
      * rider before the player too, so the first ride tick's push moves the player in that same tick.

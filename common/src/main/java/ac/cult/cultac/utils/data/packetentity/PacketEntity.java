@@ -2070,6 +2070,11 @@ public class PacketEntity {
         return riding != null && firstRideTick == clientTick;
     }
 
+    /** The client ran the tick whose end the timer rejects, which acceptedClientTick does not count. */
+    public void onRejectedTickEnd(int clientTick) {
+        if (firstRideTick == clientTick) firstRideTick = Integer.MIN_VALUE;
+    }
+
     public void addPotionEffect(MovementEffect effect, int amplifier) {
         if (potionsMap == null) {
             potionsMap = new HashMap<>();
