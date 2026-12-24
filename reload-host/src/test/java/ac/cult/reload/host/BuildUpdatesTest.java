@@ -8,7 +8,10 @@ import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -37,6 +40,8 @@ import java.util.jar.Manifest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class BuildUpdatesTest {
@@ -669,6 +674,122 @@ class BuildUpdatesTest {
         assertNull(boot(updates(), Duration.ofMillis(300), info, warnings));
         assertEquals(List.of("Starting the bundled build b141: b143 did not install within 0 s"), warnings);
         assertEquals(List.of(), info);
+    }
+
+    /** Leaves the first {@code tries} requests for {@code path} without an answer; collects every request's client port. */
+    List<Integer> silentFirst(String path, int tries) {
+        var served = routes.get(path);
+        var ports = new CopyOnWriteArrayList<Integer>();
+        routes.put(path, exchange -> {
+            ports.add(exchange.getRemoteAddress().getPort());
+            if (ports.size() > tries) served.accept(exchange);
+        });
+        return ports;
+    }
+
+    BuildUpdates impatient(UpdateSettings settings) {
+        var updates = new BuildUpdates(
+                settings, BUNDLED, endpoints(), Duration.ofSeconds(2), Duration.ofSeconds(1), Duration.ofSeconds(10));
+        updates.retries(BuildUpdates.ATTEMPTS, Duration.ofMillis(10));
+        return updates;
+    }
+
+    @Test
+    void aBootTriesAnUnansweredRequestAgainOnANewConnection() throws Exception {
+        publish(142, manifest -> {});
+        byte[] bytes = Files.readAllBytes(directory.resolve("jars/b142.jar"));
+        // The body takes longer than an answer may.
+        routes.put(releasePath(142, "cultac-velocity.jar"), exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes, 0, 10);
+                exchange.getResponseBody().flush();
+                Thread.sleep(1500);
+                exchange.getResponseBody().write(bytes, 10, bytes.length - 10);
+            } catch (IOException ignored) {
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        var tries = new ArrayList<List<Integer>>();
+        tries.add(silentFirst("/api/repos/" + REPOSITORY + "/releases", 2));
+        for (String file : List.of("manifest.json", "manifest.json.sig", "cultac-velocity.jar"))
+            tries.add(silentFirst(releasePath(142, file), 2));
+        var base = settings();
+        var following = new UpdateSettings(
+                base.repository(), base.token(), base.publicKey(), base.webhook(), base.stateFile(), 0, "main");
+        var info = new ArrayList<String>();
+        var warnings = new ArrayList<String>();
+
+        Path jar = impatient(following)
+                .boot("2", engine.updates(), Duration.ofSeconds(30), info::add, warnings::add, "main");
+
+        assertEquals(List.of(), warnings);
+        assertEquals(List.of("Starting b142 (main bbbbbbb)"), info);
+        assertArrayEquals(bytes, Files.readAllBytes(jar));
+        for (var ports : tries) {
+            assertEquals(3, ports.size());
+            assertEquals(3, Set.copyOf(ports).size(), ports.toString());
+        }
+    }
+
+    @Test
+    void aBootNamesItsTriesWhenNoneIsAnswered() throws Exception {
+        publish(142, manifest -> {});
+        UpdateState.write(directory.resolve("state.json"), 142, BUNDLED);
+        var manifest = silentFirst(releasePath(142, "manifest.json"), 100);
+        var info = new ArrayList<String>();
+        var warnings = new ArrayList<String>();
+        String unanswered = "127.0.0.1 did not answer the request for the manifest within 1 s";
+
+        assertNull(boot(impatient(settings()), Duration.ofSeconds(20), info, warnings));
+        assertEquals(
+                List.of("Starting the bundled build b141: b142 was refused: " + unanswered + " (3 attempts)"),
+                warnings);
+        assertEquals(3, manifest.size());
+
+        warnings.clear();
+        assertNull(boot(impatient(settings()), Duration.ofMillis(2500), info, warnings));
+        assertEquals(
+                List.of("Starting the bundled build b141: b142 did not install within 2 s; it ended in try 3 for"
+                        + " the manifest, after: "
+                        + unanswered),
+                warnings);
+
+        manifest.clear();
+        assertEquals(
+                "update refused: the manifest did not arrive within 1 s from 127.0.0.1",
+                install(impatient(settings()), 142));
+        assertEquals(1, manifest.size());
+        assertEquals(List.of(), info);
+    }
+
+    /** Linux drops connection requests while the accept queue is full, so the client's connection gets no answer. */
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void aBootTriesAConnectionWithoutAnAnswerAgain() throws Exception {
+        UpdateState.write(directory.resolve("state.json"), 142, BUNDLED);
+        var queued = new ArrayList<Socket>();
+        try (var full = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            for (int i = 0; i < 2; i++) queued.add(new Socket(full.getInetAddress(), full.getLocalPort()));
+            var origin = URI.create("http://127.0.0.1:" + full.getLocalPort());
+            var updates = new BuildUpdates(
+                    settings(),
+                    BUNDLED,
+                    new BuildUpdates.Endpoints(origin, origin, Set.of("127.0.0.1")),
+                    Duration.ofMillis(500),
+                    Duration.ofSeconds(1),
+                    Duration.ofSeconds(1));
+            var info = new ArrayList<String>();
+            var warnings = new ArrayList<String>();
+            assertNull(boot(updates, Duration.ofSeconds(20), info, warnings));
+            assertEquals(
+                    List.of("Starting the bundled build b141: b142 was refused: cannot fetch the manifest from"
+                            + " 127.0.0.1: HttpConnectTimeoutException HTTP connect timed out (3 attempts)"),
+                    warnings);
+        } finally {
+            for (var socket : queued) socket.close();
+        }
     }
 
     @Test

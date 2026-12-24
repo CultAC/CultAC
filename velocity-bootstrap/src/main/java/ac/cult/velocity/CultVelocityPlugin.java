@@ -61,7 +61,7 @@ import org.slf4j.Logger;
 public final class CultVelocityPlugin {
     private static final Component REFUSED = Component.text(RuntimeInstance.CONNECTION_REFUSED);
     /** The proxy does not listen before initialization ends, so this is all a slow download can delay startup. */
-    private static final Duration BOOT_UPDATE_LIMIT = Duration.ofSeconds(10);
+    private static final Duration BOOT_UPDATE_LIMIT = Duration.ofSeconds(25);
 
     private static final Executor UPDATE_WORKER =
             task -> Thread.ofPlatform().daemon().name("cult-update").start(task);
