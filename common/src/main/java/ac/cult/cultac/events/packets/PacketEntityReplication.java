@@ -1118,6 +1118,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             return;
         }
         PacketEntity entity = player.compensatedEntities.getEntity(teleport.entityId());
+        // ClientPacketListener#handleTeleportEntity sets the deltaMovement of the vehicle the player steers, too.
+        if (entity != null && entity == player.compensatedEntities.vehicles.getVelocityMovementVehicle()) {
+            player.checkManager.getListener(VehiclePredictionRunner.class).onVehicleVelocity();
+        }
         TrackerData data = player.compensatedEntities.getTrackedEntity(teleport.entityId());
         PacketHandlerEntityTransform source = packetHandlerTransformSource(entity, data, transformScratch);
         Vec3 sourcePosition = source.position();

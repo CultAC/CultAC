@@ -320,6 +320,53 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     }
 
     /**
+     * Whether every movement space between {@code least} and {@code most} of an entity whose box is {@code box} leaves
+     * the border's floored and ceiled box while the entity's box lies inside it, a subset of the moves
+     * WorldBorder#isInsideCloseToBorder gathers the border for.
+     * Of the sizes the client's border may have, one that every movement leaves is the size the client held when the
+     * entity ends its move at {@code moved}, still inside it: no other size stops it there.
+     * For a client before 1.21.11, or one that lerps the border on its clock, TRUE: vanilla's gather stands.
+     */
+    public DesyncStatus leavesRoundedBox(
+            SimpleCollisionBox box, SimpleCollisionBox least, SimpleCollisionBox most, SimpleCollisionBox moved) {
+        if (holdsClockLerp() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11))
+            return DesyncStatus.TRUE;
+        // Every size the client can hold lies between these two.
+        if (!placeClientBorder(true)) return DesyncStatus.UNKNOWN;
+        DesyncStatus smallest = leavesRoundedBox(box, least, most, clientMinDiameter);
+        if (clientMinDiameter == clientMaxDiameter) return smallest;
+        DesyncStatus largest = leavesRoundedBox(box, least, most, clientMaxDiameter);
+        if (smallest == DesyncStatus.TRUE && largest == DesyncStatus.TRUE) return DesyncStatus.TRUE;
+        boolean stopped = smallest == DesyncStatus.TRUE && isWithinFlooredBorder(moved, clientMinDiameter)
+                || largest == DesyncStatus.TRUE && isWithinFlooredBorder(moved, clientMaxDiameter);
+        return stopped ? DesyncStatus.TRUE : DesyncStatus.UNKNOWN;
+    }
+
+    private DesyncStatus leavesRoundedBox(
+            SimpleCollisionBox box, SimpleCollisionBox least, SimpleCollisionBox most, double diameter) {
+        if (!isWithinFlooredBorder(box, diameter) || isWithinFlooredBorder(most, diameter)) {
+            return DesyncStatus.FALSE;
+        }
+        return isWithinFlooredBorder(least, diameter) ? DesyncStatus.UNKNOWN : DesyncStatus.TRUE;
+    }
+
+    /** Whether {@code box} lies inside the floored and ceiled box of a border of {@code diameter}. */
+    private boolean isWithinFlooredBorder(SimpleCollisionBox box, double diameter) {
+        double minX = Math.floor(borderMin(centerX, diameter));
+        double minZ = Math.floor(borderMin(centerZ, diameter));
+        double maxX = Math.ceil(borderMax(centerX, diameter));
+        double maxZ = Math.ceil(borderMax(centerZ, diameter));
+        return box.minX >= minX
+                && box.minX <= maxX
+                && box.minZ >= minZ
+                && box.minZ <= maxZ
+                && box.maxX >= minX
+                && box.maxX <= maxX
+                && box.maxZ >= minZ
+                && box.maxZ <= maxZ;
+    }
+
+    /**
      * Whether Entity#collectCollidersIgnoringWorldBorder and CollisionGetter#borderCollision add the border's shape
      * for an entity at {@code x}, {@code z} querying a box whose larger horizontal size is {@code size}. Where the
      * border the client holds leaves WorldBorder#isInsideCloseToBorder open, the gather the prediction simulates.
