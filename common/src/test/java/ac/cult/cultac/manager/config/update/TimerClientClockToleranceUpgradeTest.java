@@ -38,7 +38,7 @@ class TimerClientClockToleranceUpgradeTest {
         try (var source = CultConfigSpecs.class.getResourceAsStream("/config/" + language + ".yml")) {
             assertNotNull(source);
             Map<String, Object> data = new Yaml().load(source);
-            assertEquals(24, data.get("config-version"));
+            assertEquals(25, data.get("config-version"));
             assertEquals(200, timerA(data).get(KEY));
             assertEquals(120, timerA(data).get("drift"));
         }
@@ -57,7 +57,7 @@ class TimerClientClockToleranceUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(24, data.get("config-version"));
+        assertEquals(25, data.get("config-version"));
         return data;
     }
 }

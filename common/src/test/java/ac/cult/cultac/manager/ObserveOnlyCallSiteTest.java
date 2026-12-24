@@ -139,7 +139,7 @@ class ObserveOnlyCallSiteTest {
             [] storage that fails to start in observe-only leaves the instance running
             manager/datastore/DataStoreLifecycle.java#initialize(boolean)
             [] the loaded config taking the network's value for the instance
-            network/routing/NetCommands.java#observeOnly(boolean)
+            network/routing/NetCommands.java#observesOnly()
             [] a player whose backend server the network's settings leave to the instance
             player/CultPlayer.java#isObserveOnly()
             [] a connection without a player yet

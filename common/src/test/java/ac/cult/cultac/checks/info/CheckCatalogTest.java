@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class CheckCatalogTest {
@@ -141,13 +142,36 @@ class CheckCatalogTest {
         assertEquals("InventoryA", CheckCatalog.find("MultiActionsC", 2).name());
         assertEquals("MultiActionsC", CheckCatalog.find("multiactionsc", 3).name());
         assertEquals("InventoryA", CheckCatalog.find("InventoryA", 2).name());
-        assertEquals("InventoryD", CheckCatalog.find("MultiActionsS", 3).name());
+        assertEquals("InventoryL", CheckCatalog.find("MultiActionsS", 3).name());
         for (int version = CheckNames.FIRST; version <= CheckNames.LATEST; version++) {
             for (CheckCatalog.Entry entry : CheckCatalog.ENTRIES) {
-                String query = CheckCatalog.query(entry.name(version), entry.name(), version);
-                assertEquals(entry.name(), CheckCatalog.find(query, version).name(), query + " in " + version);
+                int listed = CheckNames.listed(version);
+                String query = CheckCatalog.query(entry.name(version), entry.name(listed), version);
+                assertEquals(
+                        entry.name(listed), CheckCatalog.find(query, version).name(listed), query + " in " + version);
             }
         }
+    }
+
+    @Test
+    void aNameOfALaterVersionStandsForTheChecksTheNearestOneGivesIt() {
+        String swing = "cult.multiactions.inventory_swing";
+        Set<String> inventoryD = named("InventoryD", 3);
+        assertTrue(inventoryD.contains(swing));
+        for (int version = CheckNames.FIRST; version <= 4; version++) {
+            assertEquals(inventoryD, named("inventoryd", version), "in " + version);
+        }
+        assertEquals(inventoryD.size() - 1, named("InventoryD", 5).size());
+        assertEquals(Set.of(swing), named("InventoryL", 1));
+        assertEquals(Set.of(swing), named("MultiActionsS", 5));
+        assertEquals(Set.of(swing), named(swing, 5));
+        assertEquals(Set.of(), named("InventoryZ", 5));
+    }
+
+    private static Set<String> named(String typed, int version) {
+        return CheckCatalog.named(typed, version).stream()
+                .map(CheckCatalog.Entry::stableKey)
+                .collect(Collectors.toSet());
     }
 
     @Test

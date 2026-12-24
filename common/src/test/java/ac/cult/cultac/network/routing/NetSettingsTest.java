@@ -27,6 +27,8 @@ import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.routing.NetSettings.Baseline;
 import ac.cult.cultac.network.routing.NetSettings.Record;
 import ac.cult.cultac.network.routing.NetSettings.Setting;
+import ac.cult.cultac.network.routing.NetSettings.Source;
+import ac.cult.cultac.network.routing.NetSettings.Value;
 import ac.cult.cultac.network.routing.TestNetworks.Players;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
@@ -42,6 +44,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -55,9 +58,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import ac.cult.cultac.network.routing.NetSettings.Source;
-import ac.cult.cultac.network.routing.NetSettings.Value;
-import java.util.Set;
 
 class NetSettingsTest {
     private static final String A = "00000000-0000-0000-0000-00000000000a";
@@ -161,10 +161,10 @@ class NetSettingsTest {
         }
 
         @Override
-        public CompletableFuture<Boolean> observeOnly(boolean observeOnly) {
-            if (loadedObserveOnly != observeOnly) {
+        public CompletableFuture<Boolean> observeOnly(Value observe) {
+            if (loadedObserveOnly != observe.on()) {
                 reloads.incrementAndGet();
-                loadedObserveOnly = observeOnly;
+                loadedObserveOnly = observe.on();
                 reloaded.run();
             }
             return CompletableFuture.completedFuture(true);
@@ -473,6 +473,25 @@ class NetSettingsTest {
         settings.configLoaded();
         assertEquals(switched, settings.records());
         for (String key : INVENTORY_D) assertEquals(!key.equals(INVENTORY_USE), settings.value(CHECK + key).on(), key);
+    }
+
+    @Test
+    void aServerWhoseListOfChecksOffIsNullSwitchesOneOffAndOnAgain() throws IOException {
+        Path config = directory("p3").resolve("config.yml");
+        Files.writeString(config, "check-name-version: 4\nchecks-off: null # none\ndormant: false\n");
+        NetworkService p3 = loaded(config, 4);
+        List<String> heard = new CopyOnWriteArrayList<>();
+
+        check(p3, staff(heard), "Speed", OFF);
+        assertEquals(List.of(SPEED), NetStateFile.readConfig(config).get("checks-off"), Files.readString(config));
+        assertFalse(p3.netSettings().value(CHECK + SPEED).on());
+        check(p3, staff(heard), "FreecamA", OFF);
+        assertEquals(2, ((List<?>) NetStateFile.readConfig(config).get("checks-off")).size());
+        check(p3, staff(heard), "FreecamA", ON);
+        check(p3, staff(heard), "Speed", ON);
+        assertEquals(List.of(), NetStateFile.readConfig(config).get("checks-off"));
+        assertTrue(p3.netSettings().value(CHECK + SPEED).on());
+        assertTrue(Files.readString(config).contains("dormant: false"), Files.readString(config));
     }
 
     @Test

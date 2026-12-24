@@ -23,6 +23,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class CheckInfoLinesTest {
     private static final CheckCatalog.Entry SPRINT_A = CheckCatalog.find("SprintA");
@@ -105,9 +107,48 @@ class CheckInfoLinesTest {
     void aMergedCheckListsEachFormerName() {
         CheckInfoLines.View view = view(stamped(3));
         assertEquals(
-                List.of("Formerly MultiActionsI, MultiActionsJ, MultiActionsK, MultiActionsL, MultiActionsS"
-                        + " (check names 1-2)"),
+                List.of(
+                        "Formerly MultiActionsI, MultiActionsJ, MultiActionsK, MultiActionsL, MultiActionsS"
+                                + " (check names 1-2)",
+                        "Renamed InventoryD, InventoryL (check names 5)"),
                 nameLines(view, view.find("InventoryD"), "InventoryD"));
+    }
+
+    /** Until name version 5 the check for an arm swing was one of those named InventoryD. */
+    @ParameterizedTest
+    @CsvSource({"3, 17, 1, 0", "4, 17, 1, 0", "5, 18, 1, 1"})
+    void aCheckSplitOffLaterIsListedWithTheOthersUntilTheFileTakesItsName(int version, int count, int d, int l) {
+        ConfigManager config = plainConfig();
+        when(config.<Object>getElse(CheckNames.CONFIG_KEY, null)).thenReturn(version);
+        CheckInfoLines.View view = view(config);
+        assertEquals(count, view.count(CheckCatalog.byCategory(CheckCategory.INVENTORY)));
+        List<String> lines = plain(CheckInfoLines.group(mock(Sender.class), view, CheckCategory.INVENTORY));
+        assertEquals("Inventory checks (" + count + ") - click one for info", lines.getFirst());
+        String listed = String.join("\n", lines);
+        assertEquals(d, listed.split("InventoryD", -1).length - 1, listed);
+        assertEquals(l, listed.split("InventoryL", -1).length - 1, listed);
+        assertEquals(l == 0 ? "InventoryD" : "InventoryL", view.query(CheckCatalog.find("InventoryL")));
+    }
+
+    @Test
+    void aCheckTakenOutOfAMergedOneIsNamedWhereItWasOneOfThem() {
+        CheckInfoLines.View view = view(stamped(5));
+        assertEquals(
+                List.of(
+                        "Formerly MultiActionsI, MultiActionsJ, MultiActionsK, MultiActionsL (check names 1-2)",
+                        "InventoryD (check names 3-4) is InventoryD, InventoryL here"),
+                nameLines(view, view.find("InventoryD"), "InventoryD"));
+        assertEquals(
+                List.of("Formerly MultiActionsS (check names 1-2), InventoryD (check names 3-4)"),
+                nameLines(view, view.find("InventoryL"), "InventoryL"));
+    }
+
+    @Test
+    void aCheckSplitSinceListsBothNamesOnce() {
+        CheckInfoLines.View view = view(stamped(1));
+        assertEquals(
+                List.of("Renamed InteractEntityVisibility, InteractPlayerVisibility (check names 2-5)"),
+                nameLines(view, view.find("InteractEntityVisibility"), "InteractEntityVisibility"));
     }
 
     @Test

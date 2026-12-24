@@ -1,0 +1,14 @@
+{
+  "server" : "duels-1",
+  "state" : "refused",
+  "number" : 3,
+  "build" : "631",
+  "tookMillis" : 45,
+  "reasons" : {
+    "al:Timer" : "Use at most 100,000.",
+    "cmd:ban" : "Start with ban."
+  },
+  "skipped" : [ ],
+  "waiting" : { },
+  "kept" : [ ]
+}

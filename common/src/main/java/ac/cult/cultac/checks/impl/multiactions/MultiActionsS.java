@@ -11,8 +11,8 @@ import ac.cult.cultac.protocol.packet.serverbound.*;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 
 @CheckData(
-        name = "InventoryD",
-        formerNames = @FormerName(name = "MultiActionsS", until = 2),
+        name = "InventoryL",
+        formerNames = {@FormerName(name = "MultiActionsS", until = 2), @FormerName(name = "InventoryD", until = 4)},
         stableKey = "cult.multiactions.inventory_swing",
         description = "Swinging in an inventory",
         experimental = true)

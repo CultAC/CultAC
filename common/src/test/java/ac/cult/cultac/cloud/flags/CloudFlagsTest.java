@@ -2,14 +2,15 @@ package ac.cult.cultac.cloud.flags;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.CloudCause;
 import ac.cult.cultac.checks.impl.cloud.CloudCombat;
 import ac.cult.cultac.checks.impl.cloud.CloudExploitExperimental;
 import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
@@ -17,6 +18,8 @@ import ac.cult.cultac.checks.impl.cloud.CloudFlagCheckTest;
 import ac.cult.cultac.cloud.CloudSettings;
 import ac.cult.cultac.cloud.Generation;
 import ac.cult.cultac.cloud.Pace;
+import ac.cult.cultac.manager.FlagServer;
+import ac.cult.cultac.manager.config.TestConfigFiles;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
@@ -32,6 +35,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -53,8 +58,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class CloudFlagsTest {
     private static final String KEY = "intake-secret-123";
@@ -110,9 +117,14 @@ class CloudFlagsTest {
         }
     };
 
+    @BeforeAll
+    static void bootstrap() {
+        OfflineCultTestBootstrap.installConfig();
+    }
+
     @BeforeEach
     void start() throws IOException {
-        when(accepted.raise(any())).thenReturn(true);
+        when(accepted.raise((List<String>) any())).thenReturn(true);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", this::answer);
         server.start();
@@ -143,7 +155,7 @@ class CloudFlagsTest {
             answer.addProperty("pollSeconds", 1);
             answer.add("flags", pending);
             reply = answer.toString();
-        } else if (uri.endsWith("/claim")) {
+        } else if (uri.contains("/claim?exact=1")) {
             status = claimStatus;
             reply = "{\"leaseSeconds\":60}";
         } else {
@@ -162,6 +174,10 @@ class CloudFlagsTest {
     }
 
     private CloudFlags flags(String serverId, CloudFlags.Host host) {
+        return flags(serverId, host, false);
+    }
+
+    private CloudFlags flags(String serverId, CloudFlags.Host host, boolean managed) {
         return new CloudFlags(
                 base(),
                 KEY,
@@ -172,7 +188,8 @@ class CloudFlagsTest {
                 generation,
                 handled,
                 pace,
-                seconds -> CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS));
+                seconds -> CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS),
+                managed);
     }
 
     private CloudFlags flags() {
@@ -206,7 +223,7 @@ class CloudFlagsTest {
     private long gets(String serverId) {
         synchronized (seen) {
             return seen.stream()
-                    .filter(s -> s.uri().equals("/api/v1/cloud-flags/pending?server=" + serverId))
+                    .filter(s -> s.uri().equals("/api/v1/cloud-flags/pending?server=" + serverId + "&exact=1"))
                     .count();
         }
     }
@@ -230,18 +247,29 @@ class CloudFlagsTest {
         assertEquals(List.of(new Raised(PLAYER, CloudCombat.class)), raised);
         Seen get = seen.get(0);
         assertEquals("GET", get.method());
-        assertEquals("/api/v1/cloud-flags/pending?server=arena-1", get.uri());
+        assertEquals("/api/v1/cloud-flags/pending?server=arena-1&exact=1", get.uri());
         assertEquals("Bearer " + KEY, get.authorization());
         assertEquals("1", get.alerts());
         List<Seen> posts = posts();
         assertEquals(2, posts.size());
-        assertEquals("/api/v1/cloud-flags/" + FLAG + "/claim", posts.get(0).uri());
+        assertEquals(
+                "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1", posts.get(0).uri());
         assertEquals("Bearer " + KEY, posts.get(0).authorization());
         assertEquals("1", posts.get(0).alerts());
         assertEquals(
                 JsonParser.parseString("{\"server\":\"arena-1\"}"),
                 JsonParser.parseString(posts.get(0).body()));
         assertResult(posts.get(1), FLAG, true, "flagged");
+    }
+
+    @Test
+    void aServerOfTheWebsitesConfigSaysSoWithEveryPollAndClaim() throws Exception {
+        online.add(PLAYER);
+        pending(flag(FLAG, PLAYER, "CloudCombat"));
+        flags("arena-1", host, true).pollOnce().get(5, TimeUnit.SECONDS);
+        assertEquals("/api/v1/cloud-flags/pending?server=arena-1&exact=1&config=1", seen.get(0).uri());
+        assertEquals("/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&config=1", posts().get(0).uri());
+        assertEquals(1, raised.size());
     }
 
     @Test
@@ -253,7 +281,7 @@ class CloudFlagsTest {
 
         flags().pollOnce().get(5, TimeUnit.SECONDS);
 
-        verify(accepted).raise(List.of("Triggerbot", "AimAssist"));
+        assertEquals(List.of("Triggerbot", "AimAssist"), accepted.categories());
     }
 
     @Test
@@ -292,7 +320,9 @@ class CloudFlagsTest {
 
         assertEquals(List.of(new Raised(PLAYER, CloudExploitExperimental.class)), raised);
         assertTrue(posts().stream().noneMatch(post -> post.uri().contains(FLAG)));
-        assertEquals("/api/v1/cloud-flags/" + SECOND + "/claim", posts().get(0).uri());
+        assertEquals(
+                "/api/v1/cloud-flags/" + SECOND + "/claim?exact=1",
+                posts().get(0).uri());
     }
 
     @Test
@@ -358,7 +388,8 @@ class CloudFlagsTest {
                 generation,
                 handled,
                 pace,
-                seconds -> CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS));
+                seconds -> CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS),
+                false);
 
         flags.pollOnce().handle((next, error) -> next).get(5, TimeUnit.SECONDS);
         assertTrue(raised.isEmpty());
@@ -510,11 +541,76 @@ class CloudFlagsTest {
 
     @Test
     void anUploadThatIsOffSendsNothing() throws Exception {
-        CloudFlags.configure(CloudSettings.OFF, "arena-1");
-        CloudFlags.configure(new CloudSettings(base(), KEY, "{server}", "arena-1", List.of(5), false), null);
+        CloudFlags.configure(CloudSettings.OFF, "arena-1", false);
+        CloudFlags.configure(new CloudSettings(base(), KEY, "{server}", "arena-1", List.of(5), false), null, false);
         Thread.sleep(200);
 
         assertTrue(seen.isEmpty());
+    }
+
+    @Test
+    void aFlagSaysWhichCheckIsBehindItAndWhetherItsCategoryPunishes() {
+        JsonObject flag = flag(FLAG, PLAYER, "CloudCombat");
+        assertNull(CloudFlags.flag(flag).cause(), "a service from before tells nothing");
+        flag.addProperty("broad", true);
+        assertEquals(new CloudCause(null, true), CloudFlags.flag(flag).cause());
+        flag.addProperty("broad", false);
+        assertEquals(new CloudCause(null, false), CloudFlags.flag(flag).cause());
+        flag.addProperty("check", "c:AimAssist1");
+        flag.addProperty("name", "AimAssist 1");
+        assertEquals(
+                new CloudCause("AimAssist 1", "c:AimAssist1", false),
+                CloudFlags.flag(flag).cause());
+        flag.addProperty("broad", true);
+        assertEquals(
+                new CloudCause("AimAssist 1", "c:AimAssist1", true),
+                CloudFlags.flag(flag).cause());
+        flag.remove("name");
+        flag.addProperty("broad", "yes");
+        assertEquals(
+                new CloudCause("AimAssist1", "c:AimAssist1", false),
+                CloudFlags.flag(flag).cause(),
+                "nothing unclear punishes");
+    }
+
+    @Test
+    void whatTheServiceTellsOfAFlagReachesItsCheck(@TempDir Path folder) throws Exception {
+        TestConfigFiles.read(folder, "en");
+        Files.writeString(folder.resolve("punishments.yml"), """
+            Punishments:
+              Category:
+                checks: [=CloudCombat]
+                commands: ['1:1 kick %player%']
+              Exact:
+                checks: ['=cloud:AimAssist 1']
+                commands: ['1:1 ban %player% %check_name%']
+            punishment-check-name-version: 5
+            cult-config-version: 7
+            """);
+        JsonObject flag = flag(FLAG, PLAYER, "CloudCombat");
+        flag.addProperty("check", "c:AimAssist1");
+        flag.addProperty("name", "AimAssist 1");
+        flag.addProperty("broad", false);
+        pending(flag);
+        try (FlagServer server = new FlagServer(TestConfigFiles.read(folder, "en"))) {
+            flags("arena-1", new CloudFlags.Host() {
+                        @Override
+                        public boolean online(UUID player) {
+                            return true;
+                        }
+
+                        @Override
+                        public boolean schedule(
+                                UUID player, Class<? extends CloudFlagCheck> type, Consumer<CloudFlagCheck> flag) {
+                            flag.accept(server.player.checkManager.getCheck(type));
+                            return true;
+                        }
+                    })
+                    .pollOnce()
+                    .get(10, TimeUnit.SECONDS);
+            assertEquals(List.of("due ban Flagged AimAssist 1", "ran ban Flagged AimAssist 1"), server.take());
+        }
+        assertResult(results().get(0), FLAG, true, "flagged");
     }
 
     @Test

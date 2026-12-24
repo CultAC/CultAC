@@ -1,10 +1,13 @@
 package ac.cult.cultac.checks.impl.cloud;
 
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.CloudCause;
 import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.manager.ManagedPunishments;
 import ac.cult.cultac.player.CultPlayer;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -13,6 +16,10 @@ import org.jetbrains.annotations.Nullable;
  * set back or cancel.
  */
 public abstract class CloudFlagCheck extends Check implements CheckListener {
+    private static final int MAX_CLOUD_CHECK = 64;
+    private static final Pattern CLOUD_CHECK =
+            Pattern.compile("(?=.*\\S)[^\\p{Cc}\\p{Zl}\\p{Zp}]{1," + MAX_CLOUD_CHECK + "}");
+
     private static final Map<String, Class<? extends CloudFlagCheck>> BY_FLAG = Map.of(
             "CloudCombat", CloudCombat.class,
             "CloudCombatExperimental", CloudCombatExperimental.class,
@@ -48,8 +55,41 @@ public abstract class CloudFlagCheck extends Check implements CheckListener {
 
     /** As {@link #raise()}, for a flag sent with the {@code categories} the player is suspected of. */
     public final boolean raise(List<String> categories) {
+        return raiseFor(null, categories);
+    }
+
+    /**
+     * {@link #raise()} for a flag whose exact cloud check the service told: {@code cloudCheck} is the name it shows that
+     * check by, such as {@code AimAssist 1}. A punishment group that holds exactly that check counts the flag too, and
+     * alerts and ban reports name it. A blank name, one over {@value #MAX_CLOUD_CHECK} characters and one that holds a
+     * control character count as none, as null does.
+     */
+    public final boolean raise(@Nullable String cloudCheck) {
+        String named = named(cloudCheck);
+        return raiseFor(named == null ? null : new CloudCause(named, true), List.of());
+    }
+
+    /**
+     * {@link #raise(String)} for a flag the service told all of, sent with the {@code categories} the player is
+     * suspected of. The flag goes by its category alone where nothing is set for exact cloud checks. False for a check
+     * the server has turned off.
+     */
+    public final boolean raise(CloudCause told, List<String> categories) {
+        String check = named(told.check());
+        if (check != null) ManagedPunishments.tellCloudKey(check, told.key());
+        if (check != null && player.punishmentManager.isCloudCheckOff(check)) return false;
+        String exact = player.punishmentManager.goesByCloudChecks() ? check : null;
+        return raiseFor(exact == null && told.broad() ? null : new CloudCause(exact, told.broad()), categories);
+    }
+
+    private static @Nullable String named(@Nullable String cloudCheck) {
+        return cloudCheck != null && CLOUD_CHECK.matcher(cloudCheck).matches() ? cloudCheck : null;
+    }
+
+    private boolean raiseFor(@Nullable CloudCause cause, List<String> categories) {
+        if (mayStop() && !player.punishmentManager.holdsFor(this, cause)) return false;
         this.categories = categories;
-        return flag();
+        return cause == null ? flag() : flagFor(cause);
     }
 
     /** The categories the service sent with the latest flag, the flag's own first; empty when it sent none. */

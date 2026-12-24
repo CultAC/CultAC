@@ -162,6 +162,7 @@ class OperatorKeysUpgradeTest {
 
     private static final String HISTORY_IN_CONFIG = """
             history:
+                enabled: false
                 entries-per-page: 20
                 database:
                     type: POSTGRESQL
@@ -191,6 +192,7 @@ class OperatorKeysUpgradeTest {
         }
         assertEquals(
                 20, section(section(read("database.yml"), "database"), "history").get("entries-per-page"));
+        assertEquals(false, section(read("database.yml"), "database").get("enabled"));
         Map<String, Object> postgres = section(read("databases/postgres.yml"), "postgres");
         assertEquals("db.example", postgres.get("host"));
         assertEquals(6543, postgres.get("port"));
@@ -314,7 +316,7 @@ class OperatorKeysUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(24, data.get("config-version"));
+        assertEquals(25, data.get("config-version"));
         return data;
     }
 }

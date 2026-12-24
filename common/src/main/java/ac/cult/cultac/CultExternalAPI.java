@@ -1,7 +1,9 @@
 package ac.cult.cultac;
 
+import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.info.CheckNameAudit;
 import ac.cult.cultac.cloud.CloudModule;
+import ac.cult.cultac.command.commands.CultReload;
 import ac.cult.cultac.manager.PunishmentManager;
 import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.manager.init.start.StartableInitable;
@@ -14,6 +16,7 @@ import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.cult.cultac.utils.common.ConfigReloadObserver;
 import ac.cult.cultac.utils.common.PropertiesUtil;
+import ac.cult.reload.api.HostContext;
 import ac.grim.grimac.api.GrimAbstractAPI;
 import ac.grim.grimac.api.GrimUser;
 import ac.grim.grimac.api.alerts.AlertManager;
@@ -27,6 +30,7 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import lombok.Getter;
 import org.bukkit.entity.Player;
@@ -34,6 +38,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 public class CultExternalAPI implements GrimAbstractAPI, ConfigReloadObserver, StartableInitable {
+    /** The host-shared {@link AtomicBoolean} of {@link #goesBack}, and the one of an engine without a host. */
+    private static final String GOES_BACK_KEY = "cultac.config.goes-back";
+
+    private static final AtomicBoolean GOES_BACK = new AtomicBoolean();
 
     // Holder class — CultExternalAPI is constructed inside CultAPI's ctor,
     // so a plain static-final would see a null CultAPI.INSTANCE. Holder
@@ -189,30 +197,113 @@ public class CultExternalAPI implements GrimAbstractAPI, ConfigReloadObserver, S
 
     @Override
     public CompletableFuture<Boolean> reloadAsync(ConfigManager config) {
+        return reloadAsync(config, Counts.START_OVER);
+    }
+
+    private CompletableFuture<Boolean> reloadAsync(ConfigManager config, Counts counts) {
         if (config.isLoadedAsync() && started) {
             CompletableFuture<Boolean> future = new CompletableFuture<>();
             CultAPI.INSTANCE
                     .getScheduler()
                     .getAsyncScheduler()
-                    .runNow(CultAPI.INSTANCE.getGrimPlugin(), () -> future.complete(successfulReload(config)));
+                    .runNow(
+                            CultAPI.INSTANCE.getGrimPlugin(),
+                            () -> future.complete(successfulReload(config, true, counts)));
             return future;
         }
-        return CompletableFuture.completedFuture(successfulReload(config));
+        return CompletableFuture.completedFuture(successfulReload(config, true, counts));
+    }
+
+    /**
+     * Re-reads the configuration into every live engine generation as {@link #reloadAsync()} does, for settings that
+     * changed without staff asking for a reload. Only the punishment counts differ: a group that is the same before and
+     * after, by its entries, commands, window and minimum of checks, keeps the flags, used commands and waiting commands
+     * of every player, connected or not, while a new or changed one starts empty. Completes with whether every
+     * generation took the settings; when one refuses them, each is back on its old settings with its counts.
+     *
+     * <p>Where the loader or a draining generation is from a build before this method, every count starts over there.
+     */
+    public CompletableFuture<Boolean> reloadKeepingCounts() {
+        HostContext host = RuntimeEnvironment.host();
+        if (host != null) {
+            if (keepsCounts(HostContext.class))
+                return host.reloadKeepingCounts().toCompletableFuture();
+            LogUtil.warn(
+                    "This reload starts every punishment count over: CultAC's loader is from an older build until the"
+                            + " server restarts");
+            return CultReload.reloadAsync();
+        }
+        return reloadAsync(configManager, Counts.KEEP);
+    }
+
+    /**
+     * {@link #reloadKeepingCounts} for settings that give way to the ones the last such reload replaced: every count is
+     * where it was before that one. Settings that are not those come in as any other change.
+     */
+    public CompletableFuture<Boolean> reloadBack() {
+        AtomicBoolean back = goesBack();
+        back.set(true);
+        try {
+            return reloadKeepingCounts().whenComplete((ok, failure) -> back.set(false));
+        } catch (RuntimeException failure) {
+            back.set(false);
+            throw failure;
+        }
+    }
+
+    /** Whether the reload under way is a {@link #reloadBack}, for every live engine generation. */
+    private static AtomicBoolean goesBack() {
+        HostContext host = RuntimeEnvironment.host();
+        return host == null ? GOES_BACK : (AtomicBoolean) host.shared(GOES_BACK_KEY, AtomicBoolean::new);
+    }
+
+    /**
+     * Whether {@code api}, the {@link HostContext} of the loader, declares {@link HostContext#reloadKeepingCounts}.
+     * TODO(cultLoaderVersion>7): loaders of version 7 built before that method lack it, so it is looked up first.
+     */
+    static boolean keepsCounts(Class<?> api) {
+        try {
+            api.getMethod("reloadKeepingCounts");
+            return true;
+        } catch (NoSuchMethodException older) {
+            return false;
+        }
+    }
+
+    /** What a reload does with the punishment counts. */
+    private enum Counts {
+        START_OVER,
+        KEEP,
+        PUT_BACK
     }
 
     private boolean successfulReload(ConfigManager config) {
-        return successfulReload(config, true);
+        return successfulReload(config, true, Counts.START_OVER);
     }
 
     public boolean applyPrepared(ConfigManager config) {
-        return successfulReload(config, false);
+        return successfulReload(config, false, Counts.START_OVER);
     }
 
-    private boolean successfulReload(ConfigManager config, boolean read) {
+    /**
+     * {@link #applyPrepared} for {@link #reloadKeepingCounts}. With {@code undo}, {@code config} is the one the last such
+     * call replaced, and every count goes back to where it was before that call.
+     */
+    public boolean applyPreparedKeepingCounts(ConfigManager config, boolean undo) {
+        return successfulReload(config, false, undo ? Counts.PUT_BACK : Counts.KEEP);
+    }
+
+    private boolean successfulReload(ConfigManager config, boolean read, Counts counts) {
         try {
             if (read) config.reload();
+            if (counts != Counts.START_OVER) {
+                // The counts move first: a player who joins once the config is out has to find them moved.
+                CheckNames.validate(config);
+                if (counts == Counts.KEEP && !goesBack().get()) PunishmentManager.keepCounts(config);
+                else PunishmentManager.undoKeepCounts(config);
+            }
             CultAPI.INSTANCE.getConfigManager().load(config);
-            onReload(config);
+            onReload(config, counts != Counts.START_OVER);
             if (started) CloudModule.configReloaded();
             if (started) NetworkModule.configReloaded();
             if (started && RuntimeEnvironment.host() == null)
@@ -234,6 +325,10 @@ public class CultExternalAPI implements GrimAbstractAPI, ConfigReloadObserver, S
 
     @Override
     public void onReload(ConfigManager newConfig) {
+        onReload(newConfig, false);
+    }
+
+    private void onReload(ConfigManager newConfig, boolean keepCounts) {
         if (newConfig == null) {
             LogUtil.warn("ConfigManager not set. Using default config file manager.");
             configManager = configManagerFile;
@@ -249,15 +344,22 @@ public class CultExternalAPI implements GrimAbstractAPI, ConfigReloadObserver, S
         // First-load guard: load() calls reload() before start() runs, so this fires once with started=false before the
         // datastore exists. Subsequent /cult reload calls see started=true and proceed (including disabled→enabled
         // flips — DataStoreLifecycle.reload() re-evaluates builder.enabled() each time).
-        if (!started) return;
+        if (!started) {
+            // A reload that keeps counts has to know the groups before it even when nobody joined yet.
+            PunishmentManager.forgetPlayersWhoLeft(configManager);
+            return;
+        }
         // Hot-reload picks up backend swaps + routing + connection-pool edits without a server restart. Drains
         // in-flight writes for shutdown-drain-timeout-ms then drops; brief mid-reload unavailability is the tradeoff.
         if (CultAPI.INSTANCE.getDataStoreLifecycle() != null) {
             CultAPI.INSTANCE.getDataStoreLifecycle().reload();
         }
-        PunishmentManager.forgetPlayersWhoLeft();
-        for (CultPlayer player : CultAPI.INSTANCE.getPlayerDataManager().getEntries()) {
-            player.runSafely(() -> player.reload(configManager));
+        if (!keepCounts) PunishmentManager.forgetPlayersWhoLeft(configManager);
+        for (CultPlayer player : CultAPI.INSTANCE.getPlayerDataManager().configChanged()) {
+            player.runSafely(() -> {
+                if (keepCounts) player.reloadKeepingCounts(configManager);
+                else player.reload(configManager);
+            });
         }
     }
 

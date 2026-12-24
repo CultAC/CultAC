@@ -3,7 +3,10 @@ package ac.cult.cultac.checks.impl.multiactions;
 import ac.cult.cultac.checks.Check;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
-/** MultiActionsI, J, K, L and S, which check name version 3 reports as one check, InventoryD. */
+/**
+ * MultiActionsI, J, K, L and S, which check name versions 3 and 4 report as one check, InventoryD. Version 5 reports S
+ * as InventoryL.
+ */
 final class InventoryActions {
     /** InventoryD's verbose, which names the action. */
     static final Verbose V = Verbose.of("action=interact")

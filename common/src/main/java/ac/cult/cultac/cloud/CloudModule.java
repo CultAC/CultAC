@@ -5,6 +5,7 @@ import ac.cult.cultac.cloud.bans.PunishmentBans;
 import ac.cult.cultac.cloud.diag.PredictionDiagnostics;
 import ac.cult.cultac.cloud.settings.CloudStaffSettings;
 import ac.cult.cultac.manager.BanCause;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.manager.datastore.PlayerToggleStore;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
@@ -43,6 +44,23 @@ public final class CloudModule {
         }
         CloudService.configReloaded();
         PredictionDiagnostics.readServerFields();
+    }
+
+    /**
+     * Whether {@code config}, the server's own files, lets the cloud portal set this server's config: also where they
+     * do not have the option, but not where its value is no yes or no.
+     */
+    public static boolean remoteConfig(ConfigManager config) {
+        boolean absent = !(config instanceof ConfigManagerFileImpl files) || files.written("cloud.remote-config") == null;
+        return config.getBooleanElse("cloud.remote-config", absent);
+    }
+
+    /** Whether the cloud portal sets this server's config: its own files let it, and the upload is configured. */
+    public static boolean manages(ConfigManager config) {
+        return remoteConfig(config)
+                && config.getBooleanElse("cloud.enabled", true)
+                && !url(config).isEmpty()
+                && !apiKey(config, System::getenv).isEmpty();
     }
 
     /** The service's address, {@code cloud.url}; empty is off. */

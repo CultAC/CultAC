@@ -89,6 +89,11 @@ public abstract class EngineRuntime implements RuntimeInstance {
     }
 
     @Override
+    public boolean applyReloadKeepingCounts(Object configuration, boolean undo) {
+        return CultAPI.INSTANCE.getExternalAPI().applyPreparedKeepingCounts((ConfigManager) configuration, undo);
+    }
+
+    @Override
     public List<String> placeholders() {
         var api = CultAPI.INSTANCE.getExternalAPI();
         var result = new ArrayList<String>();

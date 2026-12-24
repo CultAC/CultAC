@@ -1,0 +1,14 @@
+{
+  "server" : "duels-1",
+  "state" : "applied",
+  "number" : 2,
+  "build" : "631",
+  "tookMillis" : 210,
+  "reasons" : { },
+  "skipped" : [ "on:c:AimAssist2", "al:c:AimAssist4" ],
+  "waiting" : {
+    "client-mod-probe" : "join",
+    "command-aliases" : "restart"
+  },
+  "kept" : [ "prefix", "punishments" ]
+}

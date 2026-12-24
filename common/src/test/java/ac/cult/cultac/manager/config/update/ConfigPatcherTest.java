@@ -102,6 +102,33 @@ class ConfigPatcherTest {
         assertEquals("a: x\n" + after, replace("a:\n" + after, key, "x"));
     }
 
+    @Test
+    void aListReplacesWhateverValueItsKeyHasAndKeepsTheCommentsAroundIt() throws Exception {
+        String after = "# about other\nother: kept\n";
+        List<String> key = List.of("a");
+        String listed = "a:\n  - x\n  - z\n" + after;
+        for (String value : List.of(
+                " null",
+                " ~",
+                "",
+                " old",
+                " 7",
+                " \"b # c\"",
+                " b#c",
+                " [1, 2]",
+                " [b#c]",
+                " |\n  one\n  two",
+                " one\n  two",
+                "\n  one",
+                "\n  b:\n    c: 1",
+                "\n  - 1\n  - 2")) {
+            assertEquals(listed, replace("a:" + value + "\n" + after, key, List.of("x", "z")), value);
+        }
+        assertEquals("a:  # why\n  - x\n" + after, replace("a: null # why\n" + after, key, List.of("x")));
+        assertEquals("a: &b\n  - x\nc: *b\n", replace("a: &b\n  - 1\nc: *b\n", key, List.of("x")));
+        assertEquals("a:\n" + after, replace("a: null\n" + after, key, List.of()));
+    }
+
     private Map<String, Object> insert(String yaml, String path, Object value) throws Exception {
         Path file = directory.resolve("config.yml");
         Files.writeString(file, yaml);

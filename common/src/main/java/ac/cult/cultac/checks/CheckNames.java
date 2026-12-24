@@ -28,7 +28,10 @@ public final class CheckNames {
     /** The names checks had before any was renamed. */
     public static final int FIRST = 1;
 
-    public static final int LATEST = 4;
+    public static final int LATEST = 5;
+
+    /** The first version whose files are listed by their own names, see {@link #listed}. */
+    private static final int LISTED_BY_ITSELF = 4;
 
     /**
      * {@code config.yml}: the version of the prefix of each check's own settings, of its permission nodes and of the
@@ -93,6 +96,15 @@ public final class CheckNames {
             if (version <= lastVersions[i]) return formerNames[i];
         }
         return latest;
+    }
+
+    /**
+     * The version whose names tell the checks apart in a list of those a file of {@code version} names: version 4's for
+     * each file up to it, else the file's own. A check split off another in a later version is listed with it until the
+     * file takes that version.
+     */
+    public static int listed(int version) {
+        return Math.max(version, LISTED_BY_ITSELF);
     }
 
     /**

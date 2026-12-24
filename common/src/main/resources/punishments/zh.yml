@@ -11,9 +11,13 @@ Punishments:
   Simulation:
     # 多少秒后重置VL
     remove-violations-after: 300
+    # 可选，"minimum-checks: 2"：只有当违规来自 2 个不同的检查时才执行控制台命令
     # 这个部分将会匹配检查的名字
     # 要关闭掉一个检查就在检查前面加感叹号
     # 例如, !BadPacketsN
+    # "=名称" 只匹配名称完全相同的检查，"!=名称" 只排除该检查
+    # "=cloud:AimAssist 1" 只匹配该云端检查的标记，名称与云端面板一致
+    # "=名称", "!=名称", "=cloud:" 和 minimum-checks 只在 punishment-check-name-version: 5 时有效
     checks:
       - "Simulation"
       - "BedrockMovement"
@@ -154,7 +158,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 7

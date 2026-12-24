@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.impl.cloud.Cloud;
 import ac.cult.cultac.cloud.bans.StaffBans;
 import ac.cult.cultac.cloud.capture.PlayerText;
 import ac.cult.cultac.cloud.capture.Sections;
+import ac.cult.cultac.cloud.config.CloudConfig;
 import ac.cult.cultac.cloud.diag.Diagnostics;
 import ac.cult.cultac.cloud.findings.Finding;
 import ac.cult.cultac.cloud.findings.FindingsLog;
@@ -96,7 +97,9 @@ public final class CloudService {
         String ownId = CloudServerIds.own(settings.serverIdTemplate(), settings.proxyId(), proxy);
         StaffBans.maxPerMinute(config.getIntElse("cloud.staff-ban.max-per-minute", StaffBans.DEFAULT_MAX_PER_MINUTE));
         StaffBans.configure(settings, StaffBans.Commands.read(config), ownId, proxy);
-        CloudFlags.configure(settings, ownId);
+        boolean managed = CloudModule.manages(config);
+        CloudFlags.configure(settings, ownId, managed);
+        CloudConfig.configure(settings, ownId, proxy, managed);
         CloudCapture.uplinks(UPLINKS);
         CloudCapture.uncaptured(UncapturedServers.of(config.getStringListElse("cloud.uncaptured-servers", List.of())));
         boolean on = UPLINKS.enabled();
@@ -234,6 +237,7 @@ public final class CloudService {
         LabelClient.refreshCatalogWhile(false);
         StaffBans.stop();
         CloudFlags.stop();
+        CloudConfig.stop();
         for (CloudCapture capture : INSTALLED) capture.detach();
         CONNECTIONS.closeAll();
         UPLINKS.clear();
@@ -246,6 +250,7 @@ public final class CloudService {
      * releases the capture here before the newer one installs its own. Does not block.
      */
     static void superseded(String drainSuffix) {
+        CloudConfig.supersede();
         UPLINKS.drain(drainSuffix);
         reconfigureCaptures();
     }

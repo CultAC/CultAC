@@ -268,6 +268,12 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
+  # Allow settings when enabled in the portal. Set false to always use local files.
+  remote-config: true
+  # What this server keeps for itself: settings (Simulation.threshold, alerts), on:<check> or punishments.
+  remote-config-keep: []
+  # What punishment groups of the cloud portal may run here besides kicks and bans.
+  remote-config-commands: [warn, mute, tempmute]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -474,8 +480,9 @@ cult:
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-check-name-version: 4
+check-name-version: 5
 
 # Schema markers — touch only if you know what you're doing.
 #   config-flavor:  V2 = Cult 2.x build, V3 = Cult 3.x. The plugin refuses
@@ -485,4 +492,4 @@ check-name-version: 4
 #   config-version: bumped on every breaking shape change. Old configs
 #                   auto-migrate up via the bundled updater on next start.
 config-flavor: V2
-config-version: 24
+config-version: 25

@@ -17,7 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.yaml.snakeyaml.Yaml;
 
 class LegacyCultFileTest {
-    private static final String CONFIG = "alerts:\n  print-to-console: false\nconfig-flavor: V2\nconfig-version: 24\n";
+    private static final String CONFIG = "alerts:\n  print-to-console: false\nconfig-flavor: V2\nconfig-version: 25\n";
     private static final String LEGACY = "cult:\n  exempt-java-players: true\nconfig-version: 3\n";
 
     @TempDir
@@ -62,9 +62,10 @@ class LegacyCultFileTest {
         ConfigManagerFileImpl first = new ConfigManagerFileImpl(directory.resolve("first").toFile(), canonical);
         first.reload();
         assertTrue(first.getBooleanElse("cult.exempt-java-players", false));
+        var made = first.publication();
         assertTrue(Files.exists(canonical.resolve("config.yml.pre-cult-merge.bak")));
         assertTrue(Files.exists(canonical.resolve("discord.yml.v4.bak")));
-        for (var file : first.publication().entrySet()) {
+        for (var file : made.entrySet()) {
             Path target = canonical.resolve(file.getKey());
             Files.createDirectories(target.getParent());
             Files.write(target, file.getValue());

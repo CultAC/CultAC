@@ -1,0 +1,131 @@
+package ac.cult.cultac.manager.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** What the loader writes into the server's folder after a reload, while staff write there too. */
+class ConfigPublicationTest {
+    @TempDir
+    Path directory;
+
+    private Path folder;
+
+    @BeforeAll
+    static void bootstrap() {
+        OfflineCultTestBootstrap.installConfig();
+    }
+
+    @BeforeEach
+    void files() throws IOException {
+        folder = Files.createDirectories(directory.resolve("folder"));
+        Map<String, byte[]> made = read("start").publication();
+        assertTrue(made.keySet().containsAll(Set.of("config.yml", "punishments.yml", "databases/mysql.yml")));
+        publish(made);
+    }
+
+    private ConfigManagerFileImpl read(String snapshot) {
+        ConfigManagerFileImpl config =
+                new ConfigManagerFileImpl(directory.resolve(snapshot).toFile(), folder);
+        config.reload();
+        return config;
+    }
+
+    private void publish(Map<String, byte[]> files) throws IOException {
+        for (Map.Entry<String, byte[]> file : files.entrySet()) {
+            Path target = folder.resolve(file.getKey());
+            Files.createDirectories(target.getParent());
+            Files.write(target, file.getValue());
+        }
+    }
+
+    @Test
+    void whatStaffSaveWhileAReloadRunsStays() throws IOException {
+        ConfigManagerFileImpl reload = read("reload");
+        Path file = folder.resolve("config.yml");
+        String edited = Files.readString(file).replace("  remote-config: true", "  remote-config: false");
+        Files.writeString(file, edited);
+        publish(reload.publication());
+        assertEquals(edited, Files.readString(file));
+        assertEquals(false, read("next").getBooleanElse("cloud.remote-config", true));
+    }
+
+    /** They hold the key of the cloud service and the passwords of databases. */
+    @Test
+    void theCopyAReloadReadsIsAsPrivateAsTheFile() throws IOException {
+        assumeTrue(Files.getFileStore(folder).supportsFileAttributeView(PosixFileAttributeView.class));
+        Set<PosixFilePermission> owner = PosixFilePermissions.fromString("rw-------");
+        for (String file : List.of("config.yml", "databases/mysql.yml"))
+            Files.setPosixFilePermissions(folder.resolve(file), owner);
+        read("reload");
+        for (String file : List.of("config.yml", "databases/mysql.yml"))
+            assertEquals(
+                    owner,
+                    Files.getPosixFilePermissions(directory.resolve("reload").resolve(file)),
+                    file);
+    }
+
+    @Test
+    void aFileAReloadUpdatesIsPublishedAndNoOther() throws IOException {
+        assertEquals(Set.of(), read("same").publication().keySet());
+        Files.writeString(folder.resolve("discord.yml"), "config-flavor: V2\nconfig-version: 4\n");
+        assertEquals(Set.of("discord.yml"), read("updated").publication().keySet());
+    }
+
+    @Test
+    void cultYmlIsStillReadWhereStaffSavedConfigYmlDuringItsMerge() throws IOException {
+        Files.writeString(folder.resolve("cult.yml"), "cult:\n  exempt-java-players: true\nconfig-version: 3\n");
+        ConfigManagerFileImpl merge = read("merge");
+        assertTrue(merge.getBooleanElse("cult.exempt-java-players", false));
+        Path file = folder.resolve("config.yml");
+        String edited = Files.readString(file).replace("max-transaction-time: 60", "max-transaction-time: 61");
+        Files.writeString(file, edited);
+        publish(merge.publication());
+        assertEquals(edited, Files.readString(file));
+        ConfigManagerFileImpl next = read("next");
+        assertTrue(next.getBooleanElse("cult.exempt-java-players", false));
+        assertEquals(61, next.getIntElse("max-transaction-time", 0));
+    }
+
+    @Test
+    void whatStaffSaveWhileAReloadUpdatesTheFileStays() throws IOException {
+        Path file = folder.resolve("discord.yml");
+        Files.writeString(file, "config-flavor: V2\nconfig-version: 4\n");
+        ConfigManagerFileImpl update = read("update");
+        String edited = "config-flavor: V2\nconfig-version: 4\nembed-color: \"#123456\"\n";
+        Files.writeString(file, edited);
+        publish(update.publication());
+        assertEquals(edited, Files.readString(file));
+        ConfigManagerFileImpl next = read("next");
+        assertEquals(Set.of("discord.yml"), next.publication().keySet());
+        assertEquals("#123456", next.getStringElse("embed-color", ""));
+    }
+
+    @Test
+    void aFileReadWhileStaffWriteItIsNotFilledUpWithDefaults() throws IOException {
+        Path file = folder.resolve("config.yml");
+        String whole = Files.readString(file).replace("max-transaction-time: 60", "max-transaction-time: 61");
+        assertTrue(whole.contains("max-transaction-time: 61"));
+        Files.writeString(file, whole.substring(0, whole.indexOf("max-transaction-time")));
+        ConfigManagerFileImpl reload = read("half");
+        assertEquals(Set.of("config.yml"), reload.publication().keySet());
+        Files.writeString(file, whole);
+        publish(reload.publication());
+        assertEquals(whole, Files.readString(file));
+    }
+}
