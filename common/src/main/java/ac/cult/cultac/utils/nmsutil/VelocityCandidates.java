@@ -328,8 +328,8 @@ public final class VelocityCandidates {
             moving = addFinite(moving, water);
         }
         // Before 26.1 checkFallDamage runs updateInWaterStateAndDoWaterCurrentPushing, which pushes water only.
-        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)
-                && context.getWorldData().getInLava().determinePessimistically()) {
+        // From 26.1 it runs updateFluidInteraction, which pushes the lava the move ends in, entered by that move or not.
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)) {
             delta = addFinite(delta, WaterCurrent.calculateLavaCurrent(player, context, context.getEnd(), moving));
         }
         return delta;
