@@ -112,7 +112,7 @@ public final class CompensatedVehicleState implements Debuggable {
         PacketEntity root = getVelocityMovementVehicle();
         if (!player.isBedrockMovement()
                 && root != null
-                && !canClientAuthoritativelyMoveVisibleRoot(root)
+                && !clientTicksOwnRoot(root)
                 && !canServerPlayerVehicleBeLocalAuthoritative()
                 && !hasActiveInterpolationTarget(root)) {
             snapToTrackedServerPosition(root);
@@ -131,7 +131,7 @@ public final class CompensatedVehicleState implements Debuggable {
                 && root != null
                 && root.isLivingEntity()
                 && !isRiderlessRoot(root)
-                && !canClientAuthoritativelyMoveVisibleRoot(root);
+                && !clientTicksOwnRoot(root);
     }
 
     /** Whether the client's entity has no rider and rides nothing, as also until the client handles a sent mount. */
@@ -947,12 +947,22 @@ public final class CompensatedVehicleState implements Debuggable {
         return !player.isBedrockMovement()
                 && vehicle != null
                 && vehicle == getVelocityMovementVehicle()
-                && (canClientAuthoritativelyMoveVisibleRoot(vehicle)
+                && (clientTicksOwnRoot(vehicle)
                         || player.packetStateData.clientTickVehicleMoveThisClientTick);
     }
 
     public boolean canClientAuthoritativelyMoveVisibleRoot(@Nullable PacketEntity vehicle) {
         return vehicle != null && passengerIndex(vehicle) == 0 && canLocalClientAuthoritativelyMove(vehicle);
+    }
+
+    /**
+     * {@link #canClientAuthoritativelyMoveVisibleRoot} in the client's own ticks: a rider on a back seat follows the
+     * server's path until it handles the passengers that seat it first. Its answer to a move sent with those passengers
+     * arrives ahead of their proof.
+     */
+    public boolean clientTicksOwnRoot(@Nullable PacketEntity vehicle) {
+        return canClientAuthoritativelyMoveVisibleRoot(vehicle)
+                && vehicle.passengers.indexOf(entities.playerEntity) <= 0;
     }
 
     /**
@@ -1145,6 +1155,7 @@ public final class CompensatedVehicleState implements Debuggable {
 
     public boolean applyVehiclePassengers(int vehicleId, int[] passengerIds) {
         PacketEntity previousRoot = entities.playerEntity.getRiding();
+        boolean steeredBefore = previousRoot != null && previousRoot.passengers.indexOf(entities.playerEntity) == 0;
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (vehicle == null) return false;
         for (PacketEntity passenger : vehicle.passengers) {
@@ -1179,10 +1190,11 @@ public final class CompensatedVehicleState implements Debuggable {
         entities.updatePassengerPositions();
         seedStartingVelocityIfRootChanged(previousRoot);
         // ServerboundMoveVehiclePacket#fromEntity reports a newly controlled root's interpolation target while it runs.
+        // A rider also takes control of the root it already rides, once the passenger before it leaves.
         PacketEntity root = entities.playerEntity.getRiding();
         if (!player.isBedrockMovement()
                 && root != null
-                && root != previousRoot
+                && (root != previousRoot || !steeredBefore)
                 && canClientAuthoritativelyMoveVisibleRoot(root)) {
             startSaddleHandOver(root);
         }

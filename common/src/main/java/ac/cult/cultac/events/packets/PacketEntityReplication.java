@@ -2592,7 +2592,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     /** ClientPacketListener#handleMoveEntity ignores the position of a root the player rode when it handled it. */
     private boolean isLocalAuthoritativeRootVehicle(EntityMovement movement) {
         return movement.ridingWhenHandled
-                && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(
+                && player.compensatedEntities.vehicles.clientTicksOwnRoot(
                         player.compensatedEntities.getEntity(movement.entityId));
     }
 
