@@ -149,7 +149,7 @@ public class PacketPlayerAttack {
             return;
         }
         if (player.clientSideCrystals.isShownCrystal(entityId, player.packetStateData.acceptedClientTick)) {
-            onLocalAttack(player, possibleHurt(EntityTypeIds.END_CRYSTAL), false);
+            onLocalAttack(player, possibleHurt(EntityTypeIds.END_CRYSTAL), true);
         }
     }
 

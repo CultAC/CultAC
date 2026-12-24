@@ -20,6 +20,8 @@ import ac.cult.cultac.utils.data.ClientSideCrystals;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A client can show an end crystal for its own placement before the server's crystal reaches it, under an id of its
@@ -70,6 +72,41 @@ class OwnCrystalHitSlowTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {2, 5})
+    void hitsInOneTickMayDampTheVelocityOnce(int hits) throws Exception {
+        for (int dampings = 0; dampings <= 1; dampings++) {
+            try (var a = new Sprinter()) {
+                a.attackOwn(hits);
+                assertExact(a.tick(Math.pow(DAMPING, dampings)));
+                assertExact(a.tick(1.0));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2, 5})
+    void hitsInOneTickNeverDampTheVelocityTwice(int hits) throws Exception {
+        for (int dampings = 2; dampings <= hits; dampings++) {
+            try (var a = new Sprinter()) {
+                a.attackOwn(hits);
+                assertRejected(a.tick(Math.pow(DAMPING, dampings)), "InputKeys");
+            }
+        }
+    }
+
+    /** MultiPlayerGameMode#attack restarts the ticker, which reaches full strength again after a rest. */
+    @Test
+    void aHitAfterTheChargeReturnedMayDampAgain() throws Exception {
+        try (var a = new Sprinter()) {
+            a.attackOwn(1);
+            assertExact(a.tick(DAMPING));
+            for (int tick = 0; tick < 20; tick++) assertExact(a.tick(1.0));
+            a.attack(OWN);
+            assertExact(a.tick(DAMPING));
+        }
+    }
+
     @Test
     void anExpiredCrystalDampsNothing() throws Exception {
         try (var a = new Sprinter()) {
@@ -111,6 +148,11 @@ class OwnCrystalHitSlowTest {
             z += delta;
             velocity = delta * FRICTION;
             return f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+        }
+
+        void attackOwn(int hits) {
+            f.player.clientSideCrystals.placed(SEQUENCE);
+            for (int hit = 0; hit < hits; hit++) attack(OWN);
         }
 
         void attack(int id) {
