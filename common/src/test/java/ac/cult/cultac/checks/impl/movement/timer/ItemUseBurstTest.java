@@ -22,6 +22,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCooldown;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -410,6 +411,106 @@ class ItemUseBurstTest {
             consumedBeforeTheStartIsAcknowledged(f);
             assertEquals(1, f.check.violations);
             verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    /** LivingEntity#onEquippedItemBroken's entity event for the main hand. */
+    private static void mainHandBreaks(Fixture f) {
+        var packet = new ClientboundEntityEvent(f.original.entityID, (byte) 47);
+        f.original.packetEntityReplication.onEntityEvent(
+                new PacketSendEvent<>(
+                        f.original.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_EVENT, packet, false),
+                f.original,
+                packet);
+    }
+
+    /**
+     * A blocking sword that breaks after ten slowed ticks. The client loses it with the hand's empty slot a round trip
+     * later and moves unslowed; the server's use flag stays set until a release, long after.
+     */
+    private static void blockUntilTheSwordBreaks(Fixture f, Runnable beforeTheBreak) {
+        f.blockingUse(f.sword(null));
+        f.serverSlot(f.sword(null));
+        f.ticks(10);
+        beforeTheBreak.run();
+        mainHandBreaks(f);
+        f.serverSlot(SimItemStack.EMPTY);
+        int proof = f.original.lastTransactionSent.get() + 1;
+        f.ticks(2);
+        f.clickAppleOut();
+        f.check.acknowledge(proof);
+        f.unslowedTicks(40);
+    }
+
+    @Test
+    void aUseWhoseItemBrokeEndsAtTheBreakThoughTheServersFlagStays() {
+        run(f -> {
+            blockUntilTheSwordBreaks(f, () -> {});
+            // Repeated self data carries the flag that stayed set.
+            for (int i = 0; i < 20; i++) {
+                f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(500 + i, null));
+                f.check.acknowledge(500 + i);
+                f.unslowedTicks(1);
+            }
+            f.check.onPlayerAction(null, f.player, f.release());
+            f.check.serverFlags((byte) 0, null);
+            f.ticks(2);
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void aUseAfterTheBrokenOnesFlagClearedOwesItsTime() {
+        run(f -> {
+            blockUntilTheSwordBreaks(f, () -> {});
+            f.check.onPlayerAction(null, f.player, f.release());
+            f.check.serverFlags((byte) 0, null);
+            f.serverSlot(f.sword(null));
+            f.blockingUse(f.sword(null));
+            f.unslowedTicks(20);
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void aBreakAfterAContainerClickLeavesTheUseOwed() {
+        run(f -> {
+            blockUntilTheSwordBreaks(f, () -> f.inventory().onClickForwarded(f.click()));
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void anEmptySlotWithoutABreakOrABreakWithoutAnEmptySlotLeavesTheUseOwed() {
+        for (boolean breaks : new boolean[] {false, true}) {
+            run(f -> {
+                f.blockingUse(f.sword(null));
+                f.serverSlot(f.sword(null));
+                f.ticks(10);
+                if (breaks) mainHandBreaks(f);
+                else f.serverSlot(SimItemStack.EMPTY);
+                f.check.acknowledge(f.original.lastTransactionSent.get() + 1);
+                f.unslowedTicks(40);
+                f.check.onPlayerAction(null, f.player, f.release());
+                assertEquals(1, f.check.violations);
+            });
+        }
+    }
+
+    @Test
+    void aBreakWhileAnItemWithoutDurabilityIsUsedLeavesTheUseOwed() {
+        run(f -> {
+            f.serverSlot(f.apple.copy());
+            f.start();
+            f.ticks(10);
+            mainHandBreaks(f);
+            f.serverSlot(SimItemStack.EMPTY);
+            f.check.acknowledge(f.original.lastTransactionSent.get() + 1);
+            f.unslowedTicks(22);
+            f.check.serverComplete(null);
+            assertEquals(1, f.check.violations);
         });
     }
 

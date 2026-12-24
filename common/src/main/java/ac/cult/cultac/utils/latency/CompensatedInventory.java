@@ -226,6 +226,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
 
     /** Called after all click checks for a click forwarded to the server. */
     public void onClickForwarded(InventoryClick click) {
+        player.itemUseBurst.clickForwarded();
         if (player.isBedrockMovement() || click.windowId() != observedWindowId) return;
         if (serverIgnoresClickedSlot(click)) return;
         // ServerGamePacketListenerImpl#handleContainerClick records the client's claimed slots as the
