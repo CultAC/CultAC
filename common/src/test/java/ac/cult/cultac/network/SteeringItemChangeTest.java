@@ -7,27 +7,38 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockRegistry;
+import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
+import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -43,9 +54,11 @@ import org.junit.jupiter.params.provider.CsvSource;
  */
 class SteeringItemChangeTest {
     private static final int MOUNT = 100;
+    private static final int SHULKER = 99;
     private static final int ITEM = 0;
     private static final int OTHER = 1;
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
+    private static final double HALF_WIDTH = 0.45F;
     private static final double FALL = -0.08 * (double) 0.98F;
 
     /**
@@ -334,6 +347,139 @@ class SteeringItemChangeTest {
         return m;
     }
 
+    /** PistonMovingBlockEntity and ShulkerBoxBlockEntity#moveCollidedEntities move every entity of the client's level. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11,stone", "V_1_21_11,honey_block", "V_1_21_11,shulker_box",
+        "V_26_2,stone", "V_26_2,honey_block", "V_26_2,shulker_box",
+        "V_26_3,stone", "V_26_3,slime_block", "V_26_3,honey_block", "V_26_3,shulker_box"
+    })
+    void aBlockEntityMovesTheMountInEveryState(ClientVersion version, String block) throws Exception {
+        for (String type : List.of("pig", "strider"))
+            for (boolean followed : new boolean[] {false, true})
+                for (int awayBefore = 0; awayBefore < 2; awayBefore++) {
+                    try (var m = pushed(type, version, block, followed, awayBefore, true)) {
+                        m.ride(6);
+                        m.assertClean();
+                    }
+                }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11,stone", "V_1_21_11,honey_block", "V_1_21_11,shulker_box",
+        "V_26_2,stone", "V_26_2,honey_block", "V_26_2,shulker_box",
+        "V_26_3,stone", "V_26_3,honey_block", "V_26_3,shulker_box"
+    })
+    void aClientThatIgnoresABlockEntityIsSetBack(ClientVersion version, String block) throws Exception {
+        for (String type : List.of("pig", "strider"))
+            for (boolean followed : new boolean[] {false, true})
+                for (int awayBefore = 0; awayBefore < 2; awayBefore++) {
+                    try (var m = pushed(type, version, block, followed, awayBefore, false)) {
+                        PredictionResult result = m.step(0);
+                        assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+                        assertTrue(m.f.player.getSetbackTeleportUtil().isPendingSetback());
+                    }
+                }
+    }
+
+    /** Two states report one path target while the rider steers; each is pushed where it stands. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11,stone", "V_1_21_11,slime_block", "V_26_2,stone", "V_26_2,slime_block", "V_26_3,stone",
+        "V_26_3,slime_block"
+    })
+    void aBlockEntityMovesASteeredMountInEveryState(ClientVersion version, String block) throws Exception {
+        for (String type : List.of("pig", "strider"))
+            for (boolean followed : new boolean[] {false, true}) {
+                try (var m = new Mount(type, version)) {
+                    twoStatesOneTarget(m, followed);
+                    m.block(block, true);
+                    m.ride(6);
+                    m.assertClean();
+                }
+            }
+    }
+
+    /** Shulker#onPeekAmountChange moves the mount before the mount's own tick when the shulker ticks first. */
+    @ParameterizedTest
+    @CsvSource({"V_1_21_11", "V_26_2", "V_26_3"})
+    void anOpeningShulkerMovesASteeredMountInEveryState(ClientVersion version) throws Exception {
+        for (String type : List.of("pig", "strider"))
+            for (boolean followed : new boolean[] {false, true}) {
+                try (var m = new Mount(type, version, true)) {
+                    twoStatesOneTarget(m, followed);
+                    m.peek();
+                    m.ride(12);
+                    m.assertClean();
+                }
+            }
+    }
+
+    /** Pig and Strider#getControllingPassenger return nobody without the saddle, so each packet moves the mount. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_9,true", "V_1_21_11,true", "V_26_2,true", "V_26_3,true",
+        "V_1_21_9,false", "V_1_21_11,false", "V_26_2,false", "V_26_3,false"
+    })
+    void aSyncWithoutTheSaddleMovesTheMountInEveryState(ClientVersion version, boolean obeys) throws Exception {
+        for (String type : List.of("pig", "strider"))
+            for (boolean followed : new boolean[] {false, true}) {
+                try (var m = new Mount(type, version)) {
+                    m.ride(8);
+                    Vec3 near = m.at.subtract(0, 0, 0.05);
+                    m.sync(near, true);
+                    if (followed) m.path(near);
+                    m.select(OTHER);
+                    for (int tick = 0; tick < 4; tick++) m.away();
+                    m.saddle(false);
+                    Vec3 back = m.at.subtract(0, 0, 2);
+                    m.sync(back, true);
+                    if (obeys) m.path(back);
+                    for (int tick = 0; tick < 5; tick++) m.away();
+                    m.saddle(true);
+                    m.select(ITEM);
+                    if (obeys) {
+                        m.ride(6);
+                        m.assertClean();
+                    } else {
+                        PredictionResult result = m.step(0);
+                        assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+                        assertTrue(m.f.player.getSetbackTeleportUtil().isPendingSetback());
+                    }
+                }
+            }
+    }
+
+    /** A sync the client {@code followed} or not, then a teleport, whose path hides where each state is. */
+    private static void twoStatesOneTarget(Mount m, boolean followed) throws Exception {
+        m.ride(8);
+        Vec3 near = m.at.subtract(0.05, 0, 0.05);
+        m.sync(near, true);
+        if (followed) m.path(near);
+        m.select(OTHER);
+        for (int tick = 0; tick < 3; tick++) m.away();
+        m.teleport(m.at.subtract(0, 0, 0.3), false, true);
+        m.select(ITEM);
+    }
+
+    /** A sync the client {@code followed} or not, a block that moves the mount across its way, and the item back later. */
+    private static Mount pushed(
+            String type, ClientVersion version, String block, boolean followed, int awayBefore, boolean obeys)
+            throws Exception {
+        var m = new Mount(type, version);
+        m.ride(8);
+        Vec3 near = m.at.subtract(0, 0, 0.05);
+        m.sync(near, true);
+        if (followed) m.path(near);
+        m.select(OTHER);
+        for (int tick = 0; tick < awayBefore; tick++) m.away();
+        m.block(block, obeys);
+        for (int tick = 0; tick < 12; tick++) m.away();
+        m.select(ITEM);
+        return m;
+    }
+
     /** A saddled mount on a flat floor, moved as LivingEntity#aiStep and InterpolationHandler#interpolate move it. */
     private static final class Mount implements AutoCloseable {
         private final JavaTickFixture f;
@@ -343,13 +489,34 @@ class SteeringItemChangeTest {
         private double y;
         private boolean onGround;
         private Vec3 target;
+        private double steppedX;
         private double steppedZ;
+        private double x;
+        private String block;
+        private int moves;
+        private float progress;
+        private boolean peeking;
+        private float peek;
         private int steps;
         private boolean flagged;
         private String first = "";
 
         private Mount(String type, ClientVersion version) throws Exception {
+            this(type, version, false);
+        }
+
+        private Mount(String type, ClientVersion version, boolean besideShulker) throws Exception {
             f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+            if (besideShulker) {
+                // ClientLevel#tickEntities runs the entities in the order they were added.
+                f.addEntity(SHULKER, "minecraft:shulker", new Vec3(-0.5, FLOOR_Y, 1.5));
+                metadata(new EntityMetadata.Entry(
+                        WatchableIndexUtil.SHULKER_ATTACH_FACE,
+                        Direction.WEST,
+                        ByteBuffer.wrap(new byte[] {
+                            (byte) WatchableIndexUtil.SHULKER_ATTACH_FACE, 11, (byte) Direction.WEST.ordinal()
+                        })));
+            }
             boolean pig = type.equals("pig");
             speed = pig ? (float) (0.25 * 0.225) : (float) ((0.175F + 0.175F * (double) -0.34F) * 0.35F);
             f.player.xRot = 0;
@@ -373,9 +540,52 @@ class SteeringItemChangeTest {
             f.setPassengers(MOUNT, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
             for (int tick = 0; tick < 20; tick++) f.rideTick();
-            f.equip(MOUNT, EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1));
-            f.pongThrough(f.player.lastTransactionSent.get());
+            saddle(true);
             select(ITEM);
+        }
+
+        private void saddle(boolean on) {
+            f.equip(
+                    MOUNT,
+                    EquipmentSlot.SADDLE,
+                    on ? ItemUtil.modelItems().stack("minecraft:saddle", 1) : SimItemStack.EMPTY);
+            f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        private void peek() {
+            metadata(EntityMetadata.Entry.byteValue(WatchableIndexUtil.SHULKER_PEEK, (byte) 40));
+            peeking = true;
+        }
+
+        private void metadata(EntityMetadata.Entry entry) {
+            var packet = new EntityMetadata(SHULKER, List.of(entry));
+            var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, metadataType(), packet, false);
+            f.player.packetEntityReplication.onSetEntityData(event, f.player, packet);
+            event.tasksAfter().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        @SuppressWarnings("unchecked")
+        private static PacketType<EntityMetadata> metadataType() {
+            return (PacketType<EntityMetadata>) TestProtocolRuntime.catalog().stream()
+                    .filter(type -> type.recordClass() == EntityMetadata.class)
+                    .findFirst()
+                    .orElseThrow();
+        }
+
+        private void openShulker() {
+            if (!peeking || peek == 0.4F) return;
+            double before = physical();
+            peek = Math.min(peek + 0.05F, 0.4F);
+            if (at.x - HALF_WIDTH >= physical()) return;
+            at = at.add(physical() - before, 0, 0);
+            onGround = false;
+        }
+
+        /** Shulker#getPhysicalPeek. */
+        private float physical() {
+            return 0.5F
+                    - VanillaMath.sin(f.player.getClientVersion(), (0.5F + peek) * (float) Math.PI) * 0.5F;
         }
 
         private void select(int slot) {
@@ -429,13 +639,77 @@ class SteeringItemChangeTest {
 
         private void path(Vec3 to) {
             target = to;
+            steppedX = at.x;
             steppedZ = at.z;
             steps = 3;
             onGround = true;
         }
 
+        /** A piston or shulker box west of the mount, or a piston that slides honey under it, opens with the next tick. */
+        private void block(String name, boolean obeys) {
+            BlockRegistry blocks = DataTables.defaults().registry();
+            var world = f.player.compensatedWorld;
+            int blockZ = (int) Math.floor(at.z);
+            boolean lid = name.equals("shulker_box");
+            boolean under = name.equals("honey_block");
+            BlockPos moved = under ? new BlockPos(0, FLOOR_Y - 1, blockZ) : new BlockPos(-1, FLOOR_Y, blockZ);
+            BlockPos base = lid ? moved : moved.west();
+            int state = blocks.with(blocks.block(lid ? "minecraft:shulker_box" : "minecraft:piston").defaultState(), "facing", "east");
+            // Honey takes the movable blocks it touches along.
+            if (under) {
+                int obsidian = blocks.block("minecraft:obsidian").defaultState();
+                for (int x = 0; x < 2; x++)
+                    for (BlockPos beside : List.of(
+                            moved.offset(x, 0, -1), moved.offset(x, 0, 1), moved.offset(x, -1, 0)))
+                        world.updateBlock(beside, obsidian);
+                world.updateBlock(moved.offset(2, 0, 0), obsidian);
+                world.updateBlock(moved.east(), blocks.block("minecraft:air").defaultState());
+            }
+            world.updateBlock(moved, blocks.block("minecraft:" + name).defaultState());
+            world.updateBlock(base, state);
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
+            var packet = new ClientboundBlockEvent(base, lid ? 1 : 0, lid ? 1 : 5, blocks.blockIndex(state));
+            var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.BLOCK_EVENT, packet, false);
+            new PacketWorldReaderTwentySix().handleBlockEvent(f.player, event, packet);
+            event.getTasksAfterSend().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            if (!obeys) return;
+            block = name;
+            moves = lid ? 10 : 2;
+            progress = 0;
+        }
+
+        private boolean reportsLast() {
+            return f.player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
+        }
+
+        private double face() {
+            if (peeking) return physical();
+            if (block == null || block.equals("honey_block")) return Double.NEGATIVE_INFINITY;
+            return block.equals("shulker_box") ? 0.5F * progress : progress;
+        }
+
+        private void blockEntities(boolean steered) {
+            if (moves == 0) return;
+            moves--;
+            double before = progress;
+            progress = Math.min(1, progress + (block.equals("shulker_box") ? 0.1F : 0.5F));
+            double shove = progress - before;
+            if (block.equals("honey_block") && (!onGround || at.x < before)) return;
+            if (!block.equals("honey_block")) {
+                double inside = progress - (at.x - HALF_WIDTH);
+                if (inside <= 0) return;
+                if (block.equals("slime_block") && (steered || !reportsLast()))
+                    x = 1;
+                shove = (block.equals("shulker_box") ? shove : Math.min(inside, shove)) + 0.01;
+            }
+            at = at.add(shove, 0, 0);
+            if (steered) onGround = false;
+        }
+
         private void away() {
             aiStep(false);
+            blockEntities(false);
             f.rideTick();
         }
 
@@ -453,27 +727,42 @@ class SteeringItemChangeTest {
         }
 
         private PredictionResult step(double further) {
+            openShulker();
             aiStep(true);
             boolean ground = onGround;
             // LivingEntity#travelInAir: a controlled mount in the air moves with a tenth of its ridden speed.
             z += (ground ? speed * (0.21600002F / (0.6F * 0.6F * 0.6F)) : speed * 0.1F) + further;
-            at = at.add(0, 0, z);
+            at = at.add(x, 0, z);
             onGround = y < 0;
             y = ((onGround ? 0 : y) - 0.08) * (double) 0.98F;
             z *= ground ? GROUND_FRICTION : 0.91F;
-            Vec3 reported = steps > 0 ? target : at;
-            return f.rideTick(reported, onGround);
+            x *= ground ? GROUND_FRICTION : 0.91F;
+            Vec3 travelled = at;
+            if (reportsLast()) blockEntities(true);
+            Vec3 reported = steps > 0 ? target.add(at.x - travelled.x, 0, 0) : at;
+            PredictionResult result = f.rideTick(reported, onGround);
+            if (!reportsLast()) blockEntities(true);
+            return result;
         }
 
         private void aiStep(boolean steered) {
-            if (steps > 0) {
-                target = target.add(0, 0, at.z - steppedZ);
-                at = new Vec3(at.x, at.y, at.z + (target.z - at.z) / steps--);
+            boolean interpolates = steps > 0;
+            if (interpolates) {
+                Vec3 shifted = target.add(at.x - steppedX, 0, at.z - steppedZ);
+                // InterpolationHandler#interpolate follows what moved the entity only to a place without a collision.
+                if (shifted.x - HALF_WIDTH > face()) target = shifted;
+                at = new Vec3(at.x + (target.x - at.x) / steps, at.y, at.z + (target.z - at.z) / steps--);
+                steppedX = at.x;
                 steppedZ = at.z;
-            } else if (!steered) {
+            }
+            // From 26.3 Entity#commonTick steps the path before LivingEntity#aiStep asks whether one is left.
+            if (reportsLast()) interpolates = steps > 0;
+            if (!interpolates && !steered) {
+                x *= 0.98;
                 z *= 0.98;
                 y *= 0.98;
             }
+            if (Math.abs(x) < 0.003) x = 0;
             if (Math.abs(z) < 0.003) z = 0;
             if (Math.abs(y) < 0.003) y = 0;
         }

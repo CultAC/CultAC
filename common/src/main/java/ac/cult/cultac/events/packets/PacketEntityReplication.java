@@ -2681,19 +2681,21 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         EntityMovement handled = movement.asHandled();
         PacketEntity root = player.compensatedEntities.getEntity(handled.entityId);
         CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
-        boolean steered = root != null && vehicles.isSteeredWithItem(root);
-        if (steered && handled.kind.skipLocalAuthoritativeRoot)
+        if (root != null && handled.kind.skipLocalAuthoritativeRoot && vehicles.isSteeredWithItem(root)) {
             vehicles.handleRootMovement(root, () -> applyHandled(handled), () -> {
                 PacketEntity replayed = applicableMovementEntity(handled);
                 if (replayed != null) applyMovement(replayed, handled);
             });
-        else applyHandled(handled);
-        if (steered && handled.kind == MovementKind.TELEPORT_ENTITY)
-            vehicles.handleRootTeleport(root, () -> applyTeleport(root, handled, movement.relativeTeleport));
+            return;
+        }
+        applyHandled(handled);
+        // Nobody steers a mount without a saddle, and a teleport places it whoever does.
+        if (root != null)
+            vehicles.replayOnOtherRootStates(root, () -> applyToState(root, handled, movement.relativeTeleport));
     }
 
-    /** ClientPacketListener#handleTeleportEntity on the state {@code root} is put in, from that state's own transform. */
-    private void applyTeleport(PacketEntity root, EntityMovement handled, @Nullable RelativeTeleport relative) {
+    /** {@code handled} on the state {@code root} is put in; a relative teleport starts from that state's own transform. */
+    private void applyToState(PacketEntity root, EntityMovement handled, @Nullable RelativeTeleport relative) {
         if (relative == null) {
             applyMovement(root, handled);
             return;

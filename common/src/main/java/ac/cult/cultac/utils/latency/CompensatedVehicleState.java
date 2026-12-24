@@ -1511,8 +1511,8 @@ public final class CompensatedVehicleState implements Debuggable {
         rootPaths.applied(vehicle, () -> applyToUncontrolled(replay));
     }
 
-    /** Applies a teleport the client's handler gives {@code vehicle} whoever steers it to its other states. */
-    public void handleRootTeleport(PacketEntity vehicle, Runnable replay) {
+    /** Runs {@code replay}, which the client does to {@code vehicle} whoever steers it, on each of its other states. */
+    public void replayOnOtherRootStates(PacketEntity vehicle, Runnable replay) {
         rootPaths.always(vehicle, replay);
     }
 

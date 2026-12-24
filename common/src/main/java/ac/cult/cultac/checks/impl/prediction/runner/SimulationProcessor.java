@@ -377,6 +377,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * the player. {@code sneaking} is the shift key Player#isSuppressingBounce reads during the pass.
      */
     private void replayPassBeforeTravel(ClientBlockEntityPass pass, boolean sneaking) {
+        this.replayPassOnState(pass, sneaking);
+        PacketEntity root = this.currentPredictionVehicle();
+        if (root != null && !pass.isEmpty())
+            this.player.compensatedEntities.vehicles.replayOnOtherRootStates(
+                    root, () -> this.replayPassOnState(pass, sneaking));
+    }
+
+    private void replayPassOnState(ClientBlockEntityPass pass, boolean sneaking) {
         boolean simulatedBuild = this.player.loaderFluids.simulatesWithoutCurrent();
         try {
             this.replayPassBeforeTravel(pass, sneaking, simulatedBuild);
@@ -407,11 +415,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.profileCarry instanceof JavaPredictionCarry javaCarry && javaCarry.actor() == actor
                         ? javaCarry
                         : null;
-        boolean perState = carry != null && !carry.states().isEmpty();
         List<JavaPredictionCarry.State> starts = new ArrayList<>();
-        if (perState) {
-            starts.addAll(carry.states());
-        } else {
+        // A packet or a tick nobody steered can have set another velocity than the carried states hold.
+        if (carry != null)
+            for (var state : carry.states())
+                if (this.validPlayerStartingVels.contains(state.velocity())) starts.add(state);
+        boolean perState = !starts.isEmpty();
+        if (!perState) {
             double fallDistance = carry == null ? actor.keptFallDistance : carry.fallDistance();
             Vec3 stuck =
                     world.getStuckSpeed() == null ? null : world.getStuckSpeed().getStuckSpeedMultiplier();
@@ -463,7 +473,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     anchored == null ? position : anchored.position(),
                     state.velocity(),
                     anchored == null ? onGround : anchored.onGround(),
-                    anchored == null ? world.getMainSupportingBlockPos() : anchored.support(),
+                    anchored == null ? this.lastTickSupport(this.lastPrediction) : anchored.support(),
                     state.stuckSpeed(),
                     state.fallDistance(),
                     anchored == null ? this.getPistonDeltas(actor) : anchored.pistonDeltas(),
@@ -594,6 +604,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         if (first.moved() && vehicle != null) {
             this.lastOnGround = DesyncStatus.fromBoolean(end.onGround());
+            this.supportAfterCorrection = null;
             world.setMainSupportingBlockPos(end.support());
         }
         this.validPlayerStartingVels = new HashSet<>(after.size());
@@ -1195,15 +1206,41 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             Vec3 difference,
             DesyncStatus onGround,
             MainSupportingBlockData support,
-            PredictionCarry carry) {}
+            PredictionCarry carry,
+            @Nullable PredictionResult last,
+            @Nullable PassEnd pass) {}
+
+    /** What a replayed pass of the block entities or of opening shulkers writes beside the root's own fields. */
+    private record PassEnd(
+            @Nullable JavaPassState state,
+            MainSupportingBlockData support,
+            StuckSpeedData stuckSpeed,
+            int playerEyeFluidContact,
+            PacketEntity movedActor,
+            List<JavaInsideBlockEffects.RecordedMove> moves) {}
 
     public RootStart captureRootStart() {
+        PassEnd pass = null;
+        if (this.lastPrediction != null
+                && this.lastPrediction.getSimulationContext() != null
+                && this.lastPrediction.getSimulationContext().getWorldData() != null) {
+            WorldData world = this.lastPrediction.getSimulationContext().getWorldData();
+            pass = new PassEnd(
+                    this.lastPrediction.getJavaReplayedPassState(),
+                    world.getMainSupportingBlockPos(),
+                    world.getStuckSpeed(),
+                    this.lastWorldEyeFluidContact,
+                    this.recordedMovesActor,
+                    this.recordedMoves);
+        }
         return new RootStart(
                 Set.copyOf(this.validPlayerStartingVels),
                 this.carriedDifference,
                 this.lastOnGround,
                 this.supportAfterCorrection,
-                this.profileCarry);
+                this.profileCarry,
+                this.lastPrediction,
+                pass);
     }
 
     public void restoreRootStart(RootStart start) {
@@ -1212,6 +1249,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.lastOnGround = start.onGround();
         this.supportAfterCorrection = start.support();
         this.profileCarry = start.carry();
+        this.lastPrediction = start.last();
+        PassEnd pass = start.pass();
+        if (pass == null) return;
+        WorldData world = this.lastPrediction.getSimulationContext().getWorldData();
+        this.lastPrediction.setJavaReplayedPassState(pass.state());
+        world.setMainSupportingBlockPos(pass.support());
+        world.setStuckSpeed(pass.stuckSpeed());
+        this.lastWorldEyeFluidContact = pass.playerEyeFluidContact();
+        this.recordedMovesActor = pass.movedActor();
+        this.recordedMoves = pass.moves();
     }
 
     /** The travel of the controlled root's tick from {@code from} against its reported move to {@code to}, not committed. */
@@ -1253,9 +1300,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     this.player, probe, this.lastPrediction, this.carriedDifference(probe));
             this.validPlayerStartingVels = new HashSet<>(commit.startingVelocities());
             this.profileCarry = commit.carry();
+            this.commitPassAfterTravel(probe);
         } finally {
             this.showPacketWorld();
         }
+        this.lastPrediction = probe;
         this.lastOnGround = DesyncStatus.fromBoolean(onGround);
         this.supportAfterCorrection = onGround ? null : new MainSupportingBlockData(null, false);
     }
