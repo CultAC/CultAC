@@ -290,6 +290,48 @@ class UntickedVehicleRiderTest {
         }
     }
 
+    /**
+     * TickRateManager#isEntityFrozen skips a boat no player rides while the server's ticks are frozen, also after the
+     * travel of a tick that sends no movement: the boat takes no step and its Entity#rideTick seats nobody.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aFrozenBoatSeatsNoMobInAnIdleTick(ClientVersion version) throws Exception {
+        try (var f = start(version)) {
+            f.player.packetEntityReplication.addEntity(
+                    MOB, EntityTypeIds.ZOMBIE, new Vec3(26.5, FLOOR_Y, 0.5), 0, 0, 0, -1);
+            f.pongThrough(f.player.sendTrailingTransaction());
+            driveOut(f);
+            PacketEntity mob = f.player.compensatedEntities.getEntity(MOB);
+            f.setPassengers(BOAT, List.of(MOB));
+            f.pongThrough(f.player.sendTrailingTransaction());
+            SimpleCollisionBox stood =
+                    f.player.compensatedEntities.currentMovementBox(mob).copy();
+            assertEquals(26.5, centerX(stood), 1.0E-6, "the mount moves nothing");
+
+            f.player.packetStateData.serverTicksFrozen = true;
+            f.pongThrough(sync(f, BOAT, new Vec3(20.5, FLOOR_Y, 0.5)));
+            assertTrue(f.player.compensatedEntities.isTicking(boat(f)));
+            f.tickEnd();
+            assertSeat(stood, f.player.compensatedEntities.currentMovementBox(mob), "a frozen boat seats nobody");
+            f.pongThrough(sync(f, BOAT, new Vec3(21.5, FLOOR_Y, 0.5)));
+            f.tickEnd();
+            assertEquals(20.5, boat(f).clientPhysicalPosition.x, 1.0E-6, "a frozen boat takes no step");
+            assertSeat(stood, f.player.compensatedEntities.currentMovementBox(mob), "a frozen boat seats nobody");
+
+            f.player.packetStateData.serverTicksFrozen = false;
+            f.tickEnd();
+            assertTrue(boat(f).clientPhysicalPosition.x > 20.5, "the boat steps once the ticks run");
+            assertEquals(
+                    boat(f).clientPhysicalPosition.x,
+                    centerX(f.player.compensatedEntities.currentMovementBox(mob)),
+                    0.3,
+                    "the boat's tick seats the mob");
+        }
+    }
+
     /** Drives the boat out of the loaded chunks and four idle ticks on. */
     private static void driveOut(JavaTickFixture f) {
         double x = 28.0;

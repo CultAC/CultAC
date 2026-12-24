@@ -1879,7 +1879,7 @@ public class CompensatedEntities {
             else tick.accept(entity);
         });
         rootsAfterSelfTick = tick;
-        rootsAfterSelfFrozen = false;
+        rootsAfterSelfFrozen = areTicksFrozen();
         return true;
     }
 
