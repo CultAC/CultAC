@@ -1443,6 +1443,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.ridingJumpCharge.onClientTick(
                             player.compensatedEntities.vehicles.ridingJumpable(), player.boatData.nextVehicleJump);
                 }
+                if (state.flyingStopAfterTravel) {
+                    player.checkManager.getSimulationProcessor().stopFlyingAfterTravel();
+                }
             }
             state.flyingStartBeforeTravel = false;
             state.flightStopThisClientTick = false;

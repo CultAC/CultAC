@@ -3040,7 +3040,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return false;
     }
 
-    private void stopFlyingAfterTravel() {
+    /** The travel a flight stop was sent after has run. */
+    public void stopFlyingAfterTravel() {
         this.player.packetStateData.flyingStopAfterTravel = false;
         this.player.isFlying = false;
         this.player.refreshPlayerPose();

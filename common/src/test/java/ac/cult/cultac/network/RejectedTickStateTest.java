@@ -246,6 +246,70 @@ class RejectedTickStateTest {
         }
     }
 
+    /** LocalPlayer#aiStep stops flight on landing, so an armed press in the next tick starts it anew with its jump. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aLandingInARejectedTickEndsTheFlight(ClientVersion version) throws Exception {
+        try (Client c = new Client(version, BadPacketsE.class)) {
+            JavaTickFixture f = c.f;
+            var knockback = f.player.checkManager.getKnockbackHandler();
+            knockback.setEnabled(true);
+            flyAndLandInRejectedTicks(c);
+
+            f.pongThrough(f.velocity(new Vec3(0.21, -0.078, -0.34)));
+            f.abilities(true);
+            f.input(JUMP);
+            f.tick(Client.AT.add(0.21, 0.42F + 0.05F * 3.0F, -0.34), false);
+            assertEquals(0, knockback.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void flyingOnAfterALandingInARejectedTickFlags(ClientVersion version) throws Exception {
+        try (Client c = new Client(version, BadPacketsE.class)) {
+            JavaTickFixture f = c.f;
+            flyAndLandInRejectedTicks(c);
+
+            f.tick(Client.AT, true);
+            f.input(JUMP);
+            var rise = f.tick(Client.AT.add(0, 0.05F * 3.0F, 0), false);
+            assertFalse(rise.isExempt(), "the rise was not judged");
+            assertFalse(rise.getFlags().isEmpty(), "the rise was accepted");
+        }
+    }
+
+    /**
+     * A double-tap from the ground, a further press in flight and the landing, all rejected, and the correction back
+     * onto the ground.
+     */
+    private static void flyAndLandInRejectedTicks(Client c) throws Exception {
+        JavaTickFixture f = c.f;
+        CreativeFlightTest.grantFlight(f, false);
+        for (int tick = 0; tick < 3; tick++) f.tick(Client.AT, true);
+        f.input(JUMP);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 0.42F, 0), false));
+        f.input(NONE);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 0.75, 0), false));
+        f.abilities(true);
+        f.input(JUMP);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 1.2, 0), false));
+        f.input(NONE);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 1.4, 0), false));
+        f.input(JUMP);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 0.9, 0), false));
+        f.input(NONE);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 0.4, 0), false));
+        f.abilities(false);
+        c.rejectedTick(() -> f.move(Client.AT, true));
+        c.acceptCorrection();
+        assertEquals(Client.AT, new Vec3(f.player.x, f.player.y, f.player.z));
+    }
+
     /** Minecraft#tick picks once, so an attack is judged by the look its own tick sent and not by later ones. */
     @ParameterizedTest
     @EnumSource(
