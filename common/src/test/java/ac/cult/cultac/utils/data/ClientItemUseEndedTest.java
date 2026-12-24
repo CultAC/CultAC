@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -43,6 +44,48 @@ class ClientItemUseEndedTest {
         state.prepare(0, 1, MODERN, SimItemStack.EMPTY, SimItemStack.EMPTY, hotbar());
         state.release();
         assertEquals(0.2F, ended(state, 1, food));
+    }
+
+    @Test
+    void aUseStoppedByASlotChangeKeepsItsMultiplierPastTheServersClear() {
+        var food = food();
+        var stone = ItemUtil.modelItems().stack("minecraft:stone", 1);
+        var state = new ClientItemUseState();
+        state.start(Hand.MAIN_HAND, food, ClientItemUseState.duration(food), true);
+        state.claimedSlotChanged(0);
+        for (int tick = 0; tick < 20; tick++) {
+            var snapshot = state.prepare(tick, 1, MODERN, stone, SimItemStack.EMPTY, hotbar());
+            assertFalse(snapshot.required());
+            assertEquals(0.2F, snapshot.slowestMultiplier());
+        }
+        state.release();
+        for (int tick = 20; tick <= 30; tick++)
+            assertEquals(0.2F, ended(state, tick, SimItemStack.EMPTY), "tick " + tick);
+        assertEquals(1.0F, ended(state, 31, SimItemStack.EMPTY));
+    }
+
+    @Test
+    void aUseStoppedByASlotChangeEndsWithoutTheServersClear() {
+        var state = stopped();
+        // The answer to a later action proves no clear.
+        state.serverAnswered(1);
+        assertEquals(0.2F, slowest(state, 99));
+        assertEquals(1.0F, slowest(state, 100));
+        assertEquals(0.2F, ended(state, 110, SimItemStack.EMPTY));
+        assertEquals(1.0F, ended(state, 111, SimItemStack.EMPTY));
+    }
+
+    private static ClientItemUseState stopped() {
+        var state = new ClientItemUseState();
+        var food = food();
+        state.start(Hand.MAIN_HAND, food, ClientItemUseState.duration(food), true);
+        state.claimedSlotChanged(0);
+        return state;
+    }
+
+    private static float slowest(ClientItemUseState state, int tick) {
+        return state.prepare(tick, 1, MODERN, SimItemStack.EMPTY, SimItemStack.EMPTY, hotbar())
+                .slowestMultiplier();
     }
 
     @Test

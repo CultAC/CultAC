@@ -480,7 +480,7 @@ final class JavaTickFixture implements AutoCloseable {
         var packet = new ServerboundSetCarriedItem(slot);
         var event = event(ServerboundPackets.SET_CARRIED_ITEM, packet);
         digging.onSetCarriedItem(event, player, packet);
-        CheckManagerListener.receiveGeneric(event, player);
+        listener.onSetCarriedItem(event, player, packet);
     }
 
     /** The client answers every ping up to {@code transaction}. */

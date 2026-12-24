@@ -113,11 +113,11 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         }
     }
 
-    @CultPacketHandler
+    /** A set_carried_item that reaches the server, before {@code serverSelectedSlot} takes it. */
     public void onSetCarriedItem(
             PacketReceiveEvent<ServerboundSetCarriedItem> event, CultPlayer player, ServerboundSetCarriedItem packet) {
         if (player.usesModernJavaItemUse())
-            view.selectSlot(packet.slot(), player.packetStateData.lastSlotSelected, now.getAsLong());
+            view.selectSlot(packet.slot(), player.packetStateData.serverSelectedSlot, now.getAsLong());
     }
 
     /** ClientboundSetHeldSlot, at send: the server's own selected slot changed. */

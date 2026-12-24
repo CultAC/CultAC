@@ -57,6 +57,8 @@ public class PacketStateData {
     public int localPlayerDeathTime;
     public boolean localPlayerRemoved;
     public int lastSlotSelected;
+    // The server's selected hotbar slot: the last it sent, or took from a set_carried_item.
+    public int serverSelectedSlot;
     // Block state MultiPlayerGameMode#startDestroyBlock reads for the last START_DESTROY_BLOCK, before its predicted break.
     public int startDestroyBlockState;
     // MultiPlayerGameMode#startDestroyBlock sent ABORT_DESTROY_BLOCK for the dig it replaces, whose destroyProgress its
