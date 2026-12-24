@@ -185,7 +185,7 @@ public final class SneakEdgeBackoff {
                 longestInput = input;
                 // Entity#move can record a horizontal collision without calling setPos. For that stationary
                 // target the position shift removes the whole attempted move, including the gap to the wall.
-                boolean stationaryContact = player.getClientVersion() == ClientVersion.V_1_21_11
+                boolean stationaryContact = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                         && end.lengthSqr() == 0.0D
                         && moved.lengthSqr() == 0.0D
                         && (collided.x != 0.0D && !CultMath.equal(backedOff.x, collided.x)

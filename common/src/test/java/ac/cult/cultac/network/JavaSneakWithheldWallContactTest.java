@@ -15,14 +15,18 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * A 1.21.11 client sneaking forward-right on a floor's edge, which holds Z, walks along a wall on X and stops 1.6E-4
+ * A client sneaking forward-right on a floor's edge, which holds Z, walks along a wall on X and stops 1.6E-4
  * short of it. Entity#collide clips X at the wall. Entity#move skips setPos, so the player stays within
  * LocalPlayer#sendPosition's 2.0E-4 threshold and the client sends only its status, with a horizontal collision.
  */
 class JavaSneakWithheldWallContactTest {
+    private static final List<ClientVersion> CLIENTS =
+            List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3);
+
     private static final double DX = 323.0;
     private static final double DY = FLOOR_Y + 19.0;
     private static final double DZ = -111.0;
@@ -41,47 +45,60 @@ class JavaSneakWithheldWallContactTest {
 
     @Test
     void theWithheldTickAgainstTheWallIsSneakSlowed() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            approach(f, 0.0D);
-            f.statusTick(true, true);
-            PredictionResult withheld = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-            assertTrue(exact(withheld), "withheld: " + describe(withheld));
-            f.tickEnd();
-            PredictionResult held = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-            assertTrue(exact(held), "held: " + describe(held));
+        for (ClientVersion client : CLIENTS) {
+            try (var f = fixture(client)) {
+                approach(f, 0.0D);
+                f.statusTick(true, true);
+                PredictionResult withheld = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertTrue(exact(withheld), client + " withheld: " + describe(withheld));
+                f.tickEnd();
+                PredictionResult held = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertTrue(exact(held), client + " held: " + describe(held));
+            }
         }
     }
 
     @Test
     void rotationOnlyContactWithTheZWallIsSneakSlowed() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            double initialGap = X[5] + DX - 0.3F;
-            approach(f, 0.000257505 - initialGap, true);
-            rotate(f, YAW - 90.0F, PITCH + 1.0F);
-            PredictionResult contact = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-            assertTrue(exact(contact), "Z contact: " + describe(contact));
-            f.tickEnd();
-            PredictionResult held = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-            assertTrue(exact(held), "Z hold: " + describe(held));
+        for (ClientVersion client : CLIENTS) {
+            try (var f = fixture(client)) {
+                double initialGap = X[5] + DX - 0.3F;
+                approach(f, 0.000257505 - initialGap, true);
+                rotate(f, YAW - 90.0F, PITCH + 1.0F);
+                PredictionResult contact = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertTrue(exact(contact), client + " Z contact: " + describe(contact));
+                f.tickEnd();
+                PredictionResult held = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertTrue(exact(held), client + " Z hold: " + describe(held));
+            }
         }
     }
 
     @Test
     void excessMovementAwayFromTheWallStillFlags() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            approach(f, 0.0D);
-            f.input(new ServerboundPlayerInput(false, true, true, false, false, true, true));
-            assertRejected(f.tick(at(X[5] + 0.09, Z), true), "NoSneakSlow");
+        for (ClientVersion client : CLIENTS) {
+            try (var f = fixture(client)) {
+                approach(f, 0.0D);
+                f.input(new ServerboundPlayerInput(false, true, true, false, false, true, true));
+                assertRejected(f.tick(at(X[5] + 0.09, Z), true), "NoSneakSlow");
+            }
         }
     }
 
     @Test
     void aStatusOnlyClaimWhereTheClientWouldMoveStillFlags() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            approach(f, 0.001D);
-            f.statusTick(true, true);
-            assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "NoSneakSlow");
+        for (ClientVersion client : CLIENTS) {
+            try (var f = fixture(client)) {
+                approach(f, 0.001D);
+                f.statusTick(true, true);
+                assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "NoSneakSlow");
+            }
         }
+    }
+
+    private static JavaTickFixture fixture(ClientVersion client) throws Exception {
+        return new JavaTickFixture(
+                client == ClientVersion.V_1_21_11 ? ProtocolVersion.V1_21_11 : ProtocolVersion.MODEL, client);
     }
 
     /** A fixed translation of the approach varies only the distance left to the wall. */
