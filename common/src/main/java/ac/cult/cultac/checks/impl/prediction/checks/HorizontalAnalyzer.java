@@ -240,9 +240,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         }
 
         final Check angleCheck = player.checkManager.getAngleCheck();
-        if (result.getValidMovements()
-                .getCollisionIgnoredMaxStartingVelExtents()
-                .isHorizEmpty()) {
+        if (starts.isHorizEmpty()) {
             double absX = Math.abs(minimumInputX);
             double absZ = Math.abs(minimumInputZ);
 
@@ -533,8 +531,8 @@ public class HorizontalAnalyzer implements EngineCheck {
     }
 
     /**
-     * {@code starts}, reaching back by one tick's input on an axis LivingEntity#handleOnClimbable clamped: the clamp
-     * takes any further input toward its side away, so the move shows only the least input there.
+     * {@code starts} with the part of the input that LivingEntity#handleOnClimbable's clamp hides, which it takes off the
+     * sum of the starting velocity and the input.
      */
     private static SimpleCollisionBox withClampedInput(
             PredictionResult result, SimpleCollisionBox starts, double inputSpeed) {
@@ -546,10 +544,12 @@ public class HorizontalAnalyzer implements EngineCheck {
         int z = climbClampedSide(removed, result.getTarget().z);
         if (x == 0 && z == 0) return starts;
         SimpleCollisionBox widened = starts.copy();
-        if (x > 0) widened.minX -= inputSpeed;
-        if (x < 0) widened.maxX += inputSpeed;
-        if (z > 0) widened.minZ -= inputSpeed;
-        if (z < 0) widened.maxZ += inputSpeed;
+        double awayX = x == 0 ? 0.0D : Math.min(Math.abs(removed.x), inputSpeed);
+        double awayZ = z == 0 ? 0.0D : Math.min(Math.abs(removed.z), inputSpeed);
+        widened.minX -= x > 0 ? inputSpeed : awayX;
+        widened.maxX += x < 0 ? inputSpeed : awayX;
+        widened.minZ -= z > 0 ? inputSpeed : awayZ;
+        widened.maxZ += z < 0 ? inputSpeed : awayZ;
         return widened;
     }
 
