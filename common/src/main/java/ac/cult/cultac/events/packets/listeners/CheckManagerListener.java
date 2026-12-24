@@ -758,13 +758,16 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
         }
 
-        // The first move of a client tick an earlier setback withholds still ran its tick; a move rejected on its own
-        // ran none, and LocalPlayer#tick sends one vehicle move per tick.
-        boolean withheldTick = tickMove && firstTickMove && setbackBlocksVehicleMovement(player);
+        // LocalPlayer#tick sends one vehicle move per client tick, after the root's own tick.
+        boolean ranTick = tickMove && firstTickMove;
         player.checkManager.dispatchPrePredictionReceive(event);
         // A timer rejection must take effect before interpolation, boat state, or pig/strider boost advances.
         if (event.isCancelled() && !teleport.isTeleport()) {
-            if (withheldTick && root.isBoat()) BoatTransform.turnWithheldTick(player);
+            if (ranTick && root.isBoat()) {
+                BoatTransform.turnWithheldTick(player);
+                // A setback in flight snaps the boat's yaw.
+                if (!setbackBlocksVehicleMovement(player)) root.clientPhysicalYaw += player.boatData.deltaRotation;
+            }
             if (startedOnGround && root instanceof PacketEntityHorse horse && horse.horseJump > 0.0D) {
                 horse.takeRidingJump();
             }
