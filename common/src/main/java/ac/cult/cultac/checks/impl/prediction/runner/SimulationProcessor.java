@@ -153,6 +153,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     EvictingQueue<Long> lastMovementTime = new EvictingQueue(3);
     private boolean predictingStationaryTick;
     Set<Vec3> validPlayerStartingVels = new HashSet<>();
+    // The horizontal part of the player's carried velocity that only flagged reports explain.
+    private Vec3 carriedDifference = Vec3.ZERO;
     PredictionResult lastPrediction = null;
     /** The supporting block an accepted correction set after {@link #lastPrediction}; null when none did. */
     private MainSupportingBlockData supportAfterCorrection;
@@ -1051,6 +1053,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.pushesWhileLoadingLevel = inheritedRange(teleportData, this.pushesWhileLoadingLevel);
                 if (this.pushesWhileLoadingLevel == null) this.ticksWhileLoadingLevel = 0;
             }
+            this.carriedDifference = teleportData.transformInheritedVelocity(this.carriedDifference);
             Set<Vec3> existingVectors = this.validPlayerStartingVels;
             this.validPlayerStartingVels = new HashSet<>();
 
@@ -1777,15 +1780,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
             this.validPlayerStartingVels.clear();
             PredictionCommit commit = preparedCommit;
-            if (commit == null) {
+            if (commit == null || !this.player.isBedrockMovement()) {
                 // The movement's end state is resolved in the world it was predicted in.
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
                 this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
                 this.player.compensatedWorld.setRestView(result.isClientRestWorld());
                 this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
                 try {
-                    commit = MovementEngines.requireForProfile(movementProfile)
-                            .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry);
+                    if (commit == null)
+                        commit = MovementEngines.requireForProfile(movementProfile)
+                                .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry);
+                    this.carriedDifference = this.player.isBedrockMovement()
+                            ? Vec3.ZERO
+                            : JavaMovementEngine.carriedDifference(
+                                    this.player, result, this.lastPrediction, this.carriedDifference(result));
                 } finally {
                     this.player.compensatedWorld.setInFlightView(false);
                     this.player.compensatedWorld.setClientOnlyView(false);
@@ -1800,7 +1808,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             if (!this.player.isBedrockMovement()) {
                 this.worldStageBuilder.commitJavaNetherPortalContact(this.player, result);
                 this.commitPassAfterTravel(result);
-                this.player.getSetbackTeleportUtil().onJavaPredictionCommitted(result, commit.startingVelocities());
+                this.player
+                        .getSetbackTeleportUtil()
+                        .onJavaPredictionCommitted(result, commit.startingVelocities(), this.carriedDifference);
             }
             this.player.checkManager.getDebugHandler().onPredictionCommitted(result, this.validPlayerStartingVels);
             if (!this.player.isBedrockMovement()
@@ -2296,6 +2306,21 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     public void seedStartingVelocities(Collection<Vec3> velocities) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
+        this.carriedDifference = Vec3.ZERO;
+    }
+
+    /**
+     * The horizontal part of {@code result}'s start that only earlier flagged reports explain, as its travel moved with
+     * it: zero once a set_entity_motion replaced deltaMovement, and damped by Player#causeExtraKnockback's 0.6.
+     */
+    public Vec3 carriedDifference(PredictionResult result) {
+        PredVector start = result.getInitialStartingVel();
+        if (this.carriedDifference.equals(Vec3.ZERO)
+                || start == null
+                || start.isKnockback()
+                || start.isEntityMotion()
+                || result.getSimulationContext().getVehicle() != null) return Vec3.ZERO;
+        return this.carriedDifference.scale(Math.pow(0.6D, start.getAttackSlows()));
     }
 
     /**
@@ -2377,7 +2402,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** Seeds the delta movements the last Entity#rideTick can have left, which a dismount with no velocity resync keeps. */
     public void seedRideTickVelocity() {
         if (!this.rideTicked) {
-            if (this.startingVelsBeforeRide != null) this.seedStartingVelocities(this.startingVelsBeforeRide);
+            if (this.startingVelsBeforeRide != null) {
+                Vec3 difference = this.carriedDifference;
+                this.seedStartingVelocities(this.startingVelsBeforeRide);
+                this.carriedDifference = difference;
+            }
             return;
         }
         List<Vec3> velocities = this.passengerRideTick.velocities();

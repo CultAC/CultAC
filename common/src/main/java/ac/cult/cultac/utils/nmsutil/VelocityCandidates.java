@@ -82,6 +82,12 @@ public final class VelocityCandidates {
 
     /** Entity#move's stored deltaMovement, before block speed and travel drag, in the climbable branch order. */
     static List<Moved> engineCandidates(PredictionResult result, PredictionResult lastPrediction) {
+        return engineCandidates(result, lastPrediction, reportedDifference(result));
+    }
+
+    /** As {@link #engineCandidates(PredictionResult, PredictionResult)}, moving {@code difference} further. */
+    static List<Moved> engineCandidates(
+            PredictionResult result, PredictionResult lastPrediction, Vec3 difference) {
         if (result.getSimulationContext().isNoPhysics()) {
             // Entity#move's early noPhysics branch changes position only; it never clips or clears deltaMovement.
             // The reported move is that deltaMovement.
@@ -99,7 +105,7 @@ public final class VelocityCandidates {
         // The report of a root still interpolating is the path the server authored, never deltaMovement.
         if (result.isAcceptedInPlaceOfSetback() && result.getJavaReportedMovement() == null)
             return afterAcceptedMove(result);
-        Vec3 carried = preCollisionVelocity(result).add(reportedDifference(result));
+        Vec3 carried = preCollisionVelocity(result).add(difference);
         Vec3 input = acceptedInput(result);
         CultPlayer player = result.getPlayer();
         SimulationContext context = result.getSimulationContext();
@@ -163,9 +169,9 @@ public final class VelocityCandidates {
      * How far the client's own move carries past a flagged travel. Entity#move leaves the move the client reports as its
      * deltaMovement whatever the engine predicted, and no setback replaces it. Only the horizontal part within one
      * tick's input allowance of the travel before its input counts: a move beyond that keeps the engine's velocity for
-     * the rest.
+     * the rest. The setback budget is charged for what this carries: SimulationProcessor#carriedDifference.
      */
-    private static Vec3 reportedDifference(PredictionResult result) {
+    static Vec3 reportedDifference(PredictionResult result) {
         if (!result.hasEffectiveFlags() || result.isAcceptedInPlaceOfSetback()) return Vec3.ZERO;
         PredVector start = result.getInitialStartingVel();
         SimulationContext context = result.getSimulationContext();

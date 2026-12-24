@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaInsideBlockEffects;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
@@ -54,6 +55,48 @@ public final class NextTickVelocityDeriver {
     public static Set<Vec3> beforeBlockEffects(
             CultPlayer player, PredictionResult result, PredictionResult lastPrediction, Scratch scratch) {
         return findVelocities(player, result, lastPrediction, false, scratch);
+    }
+
+    /**
+     * The horizontal part of the deltaMovement {@code result} carries into the next client tick that its own prediction
+     * does not explain: {@code entering}, the part its travel started with, and what a flagged report adds, through the
+     * same collisions and friction.
+     */
+    public static Vec3 carriedDifference(
+            CultPlayer player, PredictionResult result, PredictionResult lastPrediction, Vec3 entering) {
+        if (result.getSimulationContext().getVehicle() != null
+                || result.isAcceptedInPlaceOfSetback()
+                || !VelocityCandidates.hasEngineTrace(result)) return Vec3.ZERO;
+        Vec3 reported = VelocityCandidates.reportedDifference(result);
+        if (entering.equals(Vec3.ZERO) && reported.equals(Vec3.ZERO)) return Vec3.ZERO;
+        float blockSpeedFactor = result.getSimulationContext().isNoPhysics()
+                ? 1.0F
+                : BlockSpeedFactors.nextTickForResult(player, result);
+        Vec3 carried = travelled(player, result, lastPrediction, reported, blockSpeedFactor);
+        Vec3 predicted = travelled(player, result, lastPrediction, entering.scale(-1.0D), blockSpeedFactor);
+        return new Vec3(carried.x - predicted.x, 0, carried.z - predicted.z);
+    }
+
+    /** The first velocity {@code result}'s travel leaves when it moves {@code difference} further. */
+    private static Vec3 travelled(
+            CultPlayer player,
+            PredictionResult result,
+            PredictionResult lastPrediction,
+            Vec3 difference,
+            float blockSpeedFactor) {
+        VelocityCandidates.Moved moved =
+                VelocityCandidates.engineCandidates(result, lastPrediction, difference).getFirst();
+        SimulationContext context = result.getSimulationContext();
+        return TravelVelocityTransformer.transform(
+                        player,
+                        context.getLastOnGround().getStates().getFirst(),
+                        context.getStart(),
+                        moved.velocity(),
+                        moved.horizontalCollision(),
+                        result,
+                        blockSpeedFactor,
+                        false)
+                .getFirst();
     }
 
     private static Set<Vec3> findVelocities(

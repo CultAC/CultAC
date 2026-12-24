@@ -200,16 +200,17 @@ public final class SafePositionCapture {
     /**
      * SimulationProcessor committed {@code result}, carrying {@code carried} into the next client tick, the selected
      * travel's first. That is the deltaMovement LivingEntity#travel left after Entity#move cleared each collided axis
-     * and the travel's friction: the velocity of a safe state taken from this prediction.
+     * and the travel's friction: the velocity of a safe state taken from this prediction, without the
+     * {@code difference} only flagged reports explain.
      */
-    public void onJavaPredictionCommitted(PredictionResult result, Collection<Vec3> carried) {
+    public void onJavaPredictionCommitted(PredictionResult result, Collection<Vec3> carried, Vec3 difference) {
         SetbackPosWithVector state = uncommittedSafeState;
         if (uncommittedSafeCarry != result) return;
         uncommittedSafeCarry = null;
         uncommittedSafeState = null;
         // A setback sent from this state in the meantime keeps the velocity it sent.
         if (!safePositions.holds(state) || corrections.isPending() || carried.isEmpty()) return;
-        state.setVector(carried.iterator().next());
+        state.setVector(carried.iterator().next().subtract(difference));
     }
 
     /** Movements stage no safe position until the client answers {@code transaction}. */

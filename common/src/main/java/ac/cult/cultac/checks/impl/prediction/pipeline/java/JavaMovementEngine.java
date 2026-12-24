@@ -291,6 +291,19 @@ public final class JavaMovementEngine implements MovementEngine {
         }
     }
 
+    /** {@link NextTickVelocityDeriver#carriedDifference} in the fluids and positions the commit read. */
+    public static Vec3 carriedDifference(
+            CultPlayer player, PredictionResult result, PredictionResult lastPrediction, Vec3 entering) {
+        player.compensatedEntities.beginMovementPositionReads();
+        boolean simulatedBuild = player.loaderFluids.select(result.getSimulationContext().isLoaderWithoutCurrent());
+        try {
+            return NextTickVelocityDeriver.carriedDifference(player, result, lastPrediction, entering);
+        } finally {
+            player.loaderFluids.restore(simulatedBuild);
+            player.compensatedEntities.endMovementPositionReads();
+        }
+    }
+
     private static PredictionCommit commitNextTick(
             CultPlayer player,
             PredictionResult result,

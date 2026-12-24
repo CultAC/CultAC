@@ -76,8 +76,8 @@ public class SetbackTeleportUtil extends CultProcessor
      * travel's first. That is the deltaMovement LivingEntity#travel left after Entity#move cleared each collided axis
      * and the travel's friction: the velocity of a safe state taken from this prediction.
      */
-    public void onJavaPredictionCommitted(PredictionResult result, Collection<Vec3> carried) {
-        capture.onJavaPredictionCommitted(result, carried);
+    public void onJavaPredictionCommitted(PredictionResult result, Collection<Vec3> carried, Vec3 difference) {
+        capture.onJavaPredictionCommitted(result, carried, difference);
     }
 
     /** The entity a setback moves now. */
