@@ -850,7 +850,7 @@ class SteeringItemChangeTest {
             m.ride(5);
             m.select(ITEM);
             m.select(OTHER);
-            assertTrue(m.refused());
+            assertTrue(m.withheld(0));
             assertTrue(m.isCorrected());
         }
         try (var m = new Mount(type, version)) {
@@ -876,7 +876,7 @@ class SteeringItemChangeTest {
                 m.ride(3);
                 m.act(act);
                 if (act.claims) {
-                    assertTrue(m.refused(), act.name());
+                    assertTrue(m.withheld(0), act.name());
                     assertTrue(m.isCorrected(), act.name());
                 } else {
                     m.ride(1);
@@ -889,7 +889,7 @@ class SteeringItemChangeTest {
                 m.select(OTHER);
                 m.act(act);
                 m.select(ITEM);
-                assertTrue(m.refused(), act + " before the claim");
+                assertTrue(m.withheld(0), act + " before the claim");
             }
             try (var m = new Mount(type, version)) {
                 m.ride(5);
@@ -1034,7 +1034,7 @@ class SteeringItemChangeTest {
             VehicleC check = m.f.player.checkManager.getCheck(VehicleC.class);
             check.setEnabled(true);
             for (int tick = 1; tick <= 4; tick++) {
-                assertTrue(m.refused());
+                assertTrue(m.withheld(0));
                 assertEquals(tick, check.violations);
             }
         }
@@ -1237,7 +1237,7 @@ class SteeringItemChangeTest {
             return near;
         }
 
-        /** A steered client tick whose move a correction withholds; whether it did. */
+        /** A steered client tick, {@code further} than the mount travels; whether its move stays from the server. */
         private boolean withheld(double further) {
             withholds = true;
             step(further);
@@ -1312,22 +1312,6 @@ class SteeringItemChangeTest {
                                     * VanillaMath.sin(
                                             f.player.getClientVersion(),
                                             (float) boostTime / boostTotal * (float) Math.PI);
-        }
-
-        /** One steered client tick; whether its move stays from the server. */
-        private boolean refused() {
-            var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, onGround, false, false, true);
-            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-            boolean cancelled = f.moveVehicle(at, 0, 0, onGround).isCancelled();
-            f.tickEnd();
-            return cancelled;
-        }
-
-        /** An answer to the correction, which ClientPacketListener#handleMoveVehicle gives for a mount the rider steers. */
-        private void answerCorrection() {
-            f.pongThrough(f.player.lastTransactionSent.get());
-            Vec3d to = corrections.getLast().position();
-            f.moveVehicle(new Vec3(to.x(), to.y(), to.z()), 0, 0, onGround);
         }
 
         private boolean isCorrected() {
