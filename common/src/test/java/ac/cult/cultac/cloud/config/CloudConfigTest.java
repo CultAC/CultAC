@@ -989,7 +989,9 @@ class CloudConfigTest {
             poll();
             server.looks = 0;
             if (!came.get()) continue;
-            boolean runs = lines().stream().anyMatch(line -> line.contains("running version 2"));
+            List<String> said = lines();
+            assertTrue(said.stream().noneMatch(line -> line.contains("could not be applied")), said.toString());
+            boolean runs = said.stream().anyMatch(line -> line.contains("running version 2"));
             assertTrue(kept.get() || !runs, "after look " + look);
             then.accept("after look " + look);
         }
