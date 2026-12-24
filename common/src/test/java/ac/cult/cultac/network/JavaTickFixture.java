@@ -1,5 +1,6 @@
 package ac.cult.cultac.network;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -124,6 +125,18 @@ final class JavaTickFixture implements AutoCloseable {
     }
 
     /** Gives the timer checks ten seconds of client ticks ahead of the wall clock. */
+    /** Runs {@code tick}, whose tick end is over TimerCheck's budget and below the violations that set back. */
+    void rejectedTickEnd(Runnable tick) throws Exception {
+        TimerCheck timer = player.checkManager.getCheck(TimerCheck.class);
+        int ticks = player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        tick.run();
+        timer.setEnabled(false);
+        resetTimerBalances();
+        assertEquals(ticks, player.packetStateData.acceptedClientTick, "the tick end was accepted");
+    }
+
     void resetTimerBalances() throws Exception {
         // These synchronous fixtures exercise packet ordering, not wall-clock pacing.
         setField(

@@ -587,6 +587,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (transformTick - rejectedStepTick < REJECTED_STEP_TICKS) return;
         tickEntityInterpolationAtClientTickEnd(false, true);
         player.compensatedEntities.tickUntrackedRiderInterpolations();
+        // A rejected movement's correction replaces the velocity the pushes of its tick went to.
+        if (!player.packetStateData.receivedMovementThisClientTick) recountPushersAfterPlayer();
         player.compensatedEntities.vehicles.onClientTickEnd();
         rejectedStepTick = ++transformTick;
     }

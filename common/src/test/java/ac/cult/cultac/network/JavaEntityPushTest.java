@@ -11,6 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
@@ -50,6 +52,8 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.nio.ByteBuffer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** ClientLevel#tickEntities order: an entity ticking before the player pushes this travel, one after it the next. */
 class JavaEntityPushTest {
@@ -123,6 +127,43 @@ class JavaEntityPushTest {
             assertEquals(0, first.getSimulationContext().getWorldData().getNumPushing());
             assertExact(f.tick(START.add(0, FIRST_FALL + SECOND_FALL, PUSH), false));
         }
+    }
+
+    /** A player that stands still sends no movement in the tick a pusher steps up to it, whatever its end's fate. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPusherThatArrivesInATickWithoutAMovementPushesTheNext(ClientVersion version) throws Exception {
+        for (boolean rejected : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                Vec3 at = new Vec3(0.5, FLOOR_Y, 0.5);
+                f.place(at, GROUNDED);
+                f.input(NONE);
+                PacketEntity pusher = entity(f, 100, at.add(0, 0, 0.9));
+                assertExact(f.tick(at, true));
+                f.tickEnd();
+                pusher.onBundleFirstTransaction(true, true, 0, 0, STEPPING_DZ, f.player);
+                pusher.onSecondTransaction();
+
+                if (rejected) rejectedTickEnd(f);
+                else f.tickEnd();
+                PredictionResult pushed = f.tick(at.add(0, 0, PUSH), true);
+                assertTrue(exact(pushed), "rejected " + rejected + ": " + describe(pushed));
+            }
+        }
+    }
+
+    private static void rejectedTickEnd(JavaTickFixture f) throws Exception {
+        TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
+        int ticks = f.player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        f.tickEnd();
+        timer.setEnabled(false);
+        f.resetTimerBalances();
+        assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
     }
 
     @Test
