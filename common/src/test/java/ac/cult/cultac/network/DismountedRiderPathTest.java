@@ -331,15 +331,17 @@ class DismountedRiderPathTest {
     void aRiderTheLocalPlayerLeavesTurnsOnItsSeat(ClientVersion version) throws Exception {
         for (boolean turnsOn : new boolean[] {false, true}) {
             for (int idle = 4; idle < 8; idle++) {
-                aStayingRiderTurns(version, turnsOn, idle, false);
-                aStayingRiderTurns(version, turnsOn, idle, true);
+                for (boolean switches : new boolean[] {false, true}) {
+                    aStayingRiderTurns(version, turnsOn, idle, switches, false);
+                    aStayingRiderTurns(version, turnsOn, idle, switches, true);
+                }
             }
         }
     }
 
-    /** The local player leaves for the floor, or straight for a minecart. */
-    private static void aStayingRiderTurns(ClientVersion version, boolean turnsOn, int idle, boolean switches)
-            throws Exception {
+    /** The local player leaves the seat in front or behind for the floor, or straight for a minecart. */
+    private static void aStayingRiderTurns(
+            ClientVersion version, boolean turnsOn, int idle, boolean switches, boolean inFront) throws Exception {
         for (Vec3 spawned : List.of(new Vec3(0, 0, 3), new Vec3(0, 0, 60))) {
             try (var f = new JavaTickFixture()) {
                 JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -352,7 +354,8 @@ class DismountedRiderPathTest {
                 f.player.packetEntityReplication.addEntity(
                         CART, EntityTypeIds.MINECART, boat.add(0, 0, -4), 0, 0, 0, -1);
                 f.pongThrough(f.player.lastTransactionSent.get());
-                f.setPassengers(BOAT, List.of(TARGET, f.player.entityID));
+                f.setPassengers(
+                        BOAT, inFront ? List.of(f.player.entityID, TARGET) : List.of(TARGET, f.player.entityID));
                 f.pongThrough(f.player.lastTransactionSent.get());
                 for (int tick = 0; tick < 4; tick++) f.rideTick();
                 if (turnsOn) turn(f, 10);
@@ -371,7 +374,9 @@ class DismountedRiderPathTest {
                                 seat.toString(),
                                 f.player.compensatedEntities.untrackedRiderPushBox(rider).toString(),
                                 "turn " + turn + " after " + idle + " ticks, answered " + (answered - sent)
-                                        + ", turns on the ride " + turnsOn + ", switches " + switches + ", spawned " + spawned);
+                                        + ", turns on the ride " + turnsOn + ", switches " + switches
+                                        + ", in front " + inFront
+                                        + ", spawned " + spawned);
                     }
                     ownTick(f, switches);
                 }

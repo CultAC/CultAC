@@ -1081,13 +1081,6 @@ public class PacketEntity {
                 new ClientRiderInterpolation(this, player.compensatedEntities.untrackedRiderPacketBox(this));
     }
 
-    /** The local player left the riding tree this rider stays in, and Entity#rideTick goes on with a running path. */
-    public void continueRiderInterpolation(CultPlayer player) {
-        if (newPacketLocation == null || !newPacketLocation.hasActiveInterpolationTarget()) return;
-        prepareRiderInterpolation(player);
-        if (hasRiderInterpolation() && tracker != null) tracker.replayRiderInterpolation(this);
-    }
-
     /** Active packet interpolation only; this never runs the rider's entity tick or commits its position. */
     public boolean hasRiderInterpolation() {
         return riderInterpolation != null && riderInterpolation.active();
