@@ -2003,6 +2003,23 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return nearest;
     }
 
+    /**
+     * What Entity#collide leaves of {@code movement} where that still ends within LocalPlayer#sendPosition's movement
+     * threshold of xLast, else null. The client can stand up to the threshold away from xLast, so a wall between the two
+     * keeps it on the near side.
+     */
+    private @Nullable Vec3 stoppedWithinMovementThreshold(
+            PredictionResult travelled, Vec3 position, Vec3 movement, Vec3 sent) {
+        SimulationContext context = travelled.getSimulationContext();
+        if (context == null || context.getVehicle() != null || this.player.isBedrockMovement()) return null;
+        Vec3 stopped = Collisions.collide(
+                this.player, context.getFromActualPose(), movement.x, movement.y, movement.z, false);
+        double threshold = this.player.getMovementThreshold();
+        return stopped.equals(movement) || sent.distanceToSqr(position.add(stopped)) > threshold * threshold
+                ? null
+                : stopped;
+    }
+
     /** A probe between client ticks: the eye the last tick left stands. */
     public PredictionResult tryToAchievePointThree(Vec3 withPos, float xRot, float yRot) {
         boolean tickEyeInWater = this.lastWorldEyeInWater;
@@ -2079,6 +2096,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     committed = withheld;
                     movement = withheld.getLegacyLikePredictionVector();
                     end = position.add(movement);
+                }
+                Vec3 stopped = this.stoppedWithinMovementThreshold(travelled, position, movement, sent);
+                if (stopped != null) {
+                    movement = stopped;
+                    end = position.add(stopped);
                 }
                 this.commitPlayerPosition(end);
             }
