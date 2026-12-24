@@ -683,6 +683,54 @@ class ItemUseBurstTest {
         }
     }
 
+    /**
+     * The client's packets stall on their way right behind the press. It finishes the new use at the event meanwhile and
+     * walks on with an empty hand, so its answer arrives late and its ticks with it.
+     */
+    private static void eventFinishesTheNextUseOnAStalledConnection(Fixture f, int stall) {
+        f.serverSlot(f.apple.copy());
+        f.start();
+        f.ticks(32);
+        f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+        f.check.serverFlags((byte) 0, null);
+        f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+        f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(201, null));
+        f.now.addAndGet(stall * TICK);
+        f.check.acknowledge(200);
+        f.clickAppleOut();
+        f.check.clientCompleted(f.apple, SimItemStack.EMPTY);
+        f.check.flagsResent(new CultPlayer.TrackedTransaction(202, null));
+        for (int i = 0; i < stall; i++) {
+            f.now.addAndGet(-TICK);
+            f.unslowedTicks(1);
+        }
+    }
+
+    @Test
+    void anItemLostOnAStalledConnectionReturns() {
+        run(f -> {
+            for (int i = 0; i < 5; i++) {
+                eventFinishesTheNextUseOnAStalledConnection(f, 20);
+                f.unslowedTicks(1);
+                itemReturns(f);
+                f.ticks(11);
+                finish(f);
+            }
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void ticksPastTheAnswerToTheReturnedItemOnAStalledConnectionAreFlagged() {
+        run(f -> {
+            eventFinishesTheNextUseOnAStalledConnection(f, 12);
+            itemReturns(f);
+            f.unslowedTicks(20);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
     @Test
     void unslowedTicksAfterTheItemReturnedAreFlagged() {
         run(f -> {
