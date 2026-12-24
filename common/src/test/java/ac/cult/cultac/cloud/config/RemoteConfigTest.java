@@ -12,6 +12,7 @@ import ac.cult.cultac.manager.config.TestConfigFiles;
 import ac.cult.cultac.manager.config.managed.RevisionStore;
 import ac.cult.cultac.manager.config.managed.TestRevisions;
 import com.sun.net.httpserver.HttpServer;
+import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +41,10 @@ class RemoteConfigTest {
 
     @BeforeEach
     void start() throws Exception {
+        // A test that hands this process over to a newer generation ends its polls for good.
+        Field superseded = CloudConfig.class.getDeclaredField("superseded");
+        superseded.setAccessible(true);
+        superseded.setBoolean(null, false);
         service = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         service.createContext("/", exchange -> {
             try (exchange) {
