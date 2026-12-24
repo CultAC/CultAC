@@ -1,6 +1,7 @@
 package ac.cult.cultac.events.packets.listeners;
 
 import ac.cult.blocksim.data.ItemComponents;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.packet.InventoryPackets.CreativeSlot;
@@ -145,6 +146,10 @@ public class PacketPlayerAttack {
         OptionalInt dragon = entities.enderDragonOfPart(entityId);
         if (dragon.isPresent()) {
             onLocalAttack(player, AttackReset.NONE, entities.getEntity(dragon.getAsInt()) != null);
+            return;
+        }
+        if (player.clientSideCrystals.isShownCrystal(entityId, player.packetStateData.acceptedClientTick)) {
+            onLocalAttack(player, possibleHurt(EntityTypeIds.END_CRYSTAL), false);
         }
     }
 
