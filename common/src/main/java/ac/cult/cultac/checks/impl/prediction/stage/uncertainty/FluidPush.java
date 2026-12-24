@@ -131,6 +131,16 @@ public class FluidPush implements UncertaintyHandler {
      * before LocalPlayer#aiStep toggles it.
      */
     public static Vec3 resolvedCurrent(CultPlayer player, SimulationContext context, Current current) {
+        if (context.getWorldData().getInFlowingLiquid() != DesyncStatus.TRUE
+                && !FlightToggle.flyingBeforeAiStep(player)) return null;
+        return resolvedCurrent(player, context, current.before().carriedStart());
+    }
+
+    /**
+     * {@link #resolvedCurrent(CultPlayer, SimulationContext, Current)} for the {@code velocity} baseTick pushes,
+     * whether or not a lower pose would touch the flow too.
+     */
+    static Vec3 resolvedCurrent(CultPlayer player, SimulationContext context, Vec3 velocity) {
         Vec3 start = context.getStart();
         if (start == null
                 || context.getVehicle() != null
@@ -140,7 +150,6 @@ public class FluidPush implements UncertaintyHandler {
             return null;
         }
         if (FlightToggle.flyingBeforeAiStep(player)) return Vec3.ZERO;
-        if (context.getWorldData().getInFlowingLiquid() != DesyncStatus.TRUE) return null;
         SimpleCollisionBox box = WaterCurrent.getWaterCurrentInteractionBox(player, context, start);
         // FlowingFluid#getFlow reads each touched cell's horizontal neighbours, the cells below and above them.
         if (!settled(
@@ -153,7 +162,6 @@ public class FluidPush implements UncertaintyHandler {
                 (int) Math.ceil(box.maxZ - 0.001D))) {
             return null;
         }
-        Vec3 velocity = current.before().carriedStart();
         if (WaterCurrent.sumsImpulses(player)) {
             Vec3 impulse = WaterCurrent.calculateImpulse(player, context, start);
             return impulse == null ? Vec3.ZERO : FluidCurrent.pushedImpulse(velocity.x, velocity.z, impulse);

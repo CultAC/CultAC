@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.prediction.stage;
 
+import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
@@ -8,6 +9,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -19,6 +21,7 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
+import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.FluidCurrent;
@@ -110,17 +113,21 @@ public class VelocityTransformer {
 
     /**
      * LivingEntity#aiStep adds jumpInLiquid's 0.04F to the delta movement while jump is held in water or lava off the
-     * ground, after its movement threshold and before travel moves the entity, so the collision sees the jump.
+     * ground, after its movement threshold and before travel moves the entity, so the collision sees the jump. Where
+     * only a lower pose than the client's leaves the lava, both velocities stay.
      */
     private List<PredVector> applyLiquidJump(CultPlayer player, List<PredVector> velocities) {
-        if (!jumpsInLiquid(player, simulationContext)) return velocities;
-        List<PredVector> outputs = new ArrayList<>(velocities.size());
+        boolean jumps = jumpsInLiquid(player, simulationContext);
+        if (!jumps && !poseJumpsInLava(player, simulationContext)) return velocities;
+        List<PredVector> outputs = new ArrayList<>(jumps ? velocities.size() : 2 * velocities.size());
+        if (!jumps) outputs.addAll(velocities);
         for (int i = 0, size = velocities.size(); i < size; i++) {
             PredVector velocity = velocities.get(i);
-            outputs.add(
-                    Riptide.pushed(simulationContext, velocity)
-                            ? velocity
-                            : velocity.add(0, 0.04F, 0, LIQUID_JUMP_REASON));
+            if (!Riptide.pushed(simulationContext, velocity)) {
+                outputs.add(velocity.add(0, 0.04F, 0, LIQUID_JUMP_REASON));
+            } else if (jumps) {
+                outputs.add(velocity);
+            }
         }
         return outputs;
     }
@@ -130,13 +137,26 @@ public class VelocityTransformer {
      * in the player_input preceding this tick's move, the player was off the ground and is in water or lava.
      */
     public static boolean jumpsInLiquid(CultPlayer player, SimulationContext context) {
+        return jumpsOffGround(player, context) && context.getWorldData().mustBeInLiquid();
+    }
+
+    /** {@link #jumpsInLiquid} for lava that the client's pose box touches and the box of a lower pose does not. */
+    private static boolean poseJumpsInLava(CultPlayer player, SimulationContext context) {
+        if (context.getWorldData().getInLava() != DesyncStatus.UNKNOWN || !jumpsOffGround(player, context)) {
+            return false;
+        }
+        SimpleCollisionBox box = context.getFromActualPose();
+        return !player.compensatedWorld.hasRecentClientLavaChanges(box)
+                && ClientFluidQueries.depth(player, box, FluidTags.LAVA) > 0.0D;
+    }
+
+    private static boolean jumpsOffGround(CultPlayer player, SimulationContext context) {
         return !player.isBedrockMovement()
                 && context.getVehicle() == null
                 && !player.isFlying
                 && context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
                 && player.packetStateData.knownInput.jump()
-                && context.getLastOnGround() == DesyncStatus.FALSE
-                && context.getWorldData().mustBeInLiquid();
+                && context.getLastOnGround() == DesyncStatus.FALSE;
     }
 
     /**

@@ -71,10 +71,11 @@ public class SwimSpaceShift implements UncertaintyHandler {
     }
 
     /**
-     * The most jumpInLiquid adds to {@code vector}: nothing to the y LivingEntity#jumpOutOfFluid set while the reported
-     * keys hold no jump.
+     * The most jumpInLiquid adds to {@code vector}: nothing to one that already holds it, nor to the y
+     * LivingEntity#jumpOutOfFluid set while the reported keys hold no jump.
      */
     private static double maxJump(CultPlayer player, SimulationContext context, PredVector vector) {
+        if (vector.hasReason(LIQUID_JUMP_REASON)) return 0.0D;
         return vector.hasReason(MovementModifiers.FLUID_HOP_REASON)
                         && VelocityTransformer.reportsJumping(player, context)
                         && !player.packetStateData.knownInput.jump()

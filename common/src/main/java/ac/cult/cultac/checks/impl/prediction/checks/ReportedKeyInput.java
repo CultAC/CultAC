@@ -164,7 +164,7 @@ public final class ReportedKeyInput {
         boolean lava = world.getInLava() != DesyncStatus.FALSE;
         float[] speeds = Arrays.copyOf(water, water.length + (lava ? 1 : 0));
         if (lava) speeds[water.length] = context.getMoveRelativeSpeed(player, false, false, true);
-        return travelInputs(player, context, speeds);
+        return travelInputs(player, context, speeds, world.getInWater() == DesyncStatus.FALSE);
     }
 
     private static float[] groundSpeeds(CultPlayer player, PredictionResult result) {
@@ -213,6 +213,12 @@ public final class ReportedKeyInput {
     }
 
     private static List<Vec3> travelInputs(CultPlayer player, SimulationContext context, float[] speeds) {
+        return travelInputs(player, context, speeds, false);
+    }
+
+    /** {@code onFoot} selects {@link ClientKeyInput#onFootTravelInput}, which decides the input of a crouched player. */
+    private static List<Vec3> travelInputs(
+            CultPlayer player, SimulationContext context, float[] speeds, boolean onFoot) {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = new float[2];
@@ -231,7 +237,9 @@ public final class ReportedKeyInput {
                 for (int u = 0; u < itemUses.length; u++) {
                     float itemUse = itemUses[u];
                     if (repeats(itemUses, u)) continue;
-                    Vec3 input = ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
+                    Vec3 input = onFoot
+                            ? ClientKeyInput.onFootTravelInput(player, context, keys, itemUse, slow, speed)
+                            : ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
                     if (input == null) return null;
                     inputs.add(input);
                 }

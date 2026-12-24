@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -81,6 +82,8 @@ public class CollisionModifier implements UncertaintyHandler {
     private static final int GATHER_MEMO_LIMIT = 256;
     /** Shapes#collide's distance below which any collider in the swept box stops the move. */
     private static final double SHAPES_COLLIDE_MIN_DISTANCE = 1.0E-7;
+    /** The most a water current, 0.014, and a lava current, 0.007, add to an axis. */
+    private static final double MAX_CURRENT = 0.014D + 0.007D;
     // The last block gather while the memo is open: its arguments' raw bits and its colliders, voxels in owned copies.
     private boolean gatherMemoOpen;
     private boolean gatherMemoValid;
@@ -945,7 +948,8 @@ public class CollisionModifier implements UncertaintyHandler {
     /**
      * Shapes#collide returns 0 for a distance under 1.0E-7 once Entity#collide's swept box holds a shape, and
      * Entity#move sets verticalCollisionBelow from it. Entity#collide sweeps the box along the one movement it
-     * collides, {@code candidate} plus the travel input the keys give, so only a shape that box intersects stops it.
+     * collides, {@code candidate} plus the fluid current Entity#baseTick added, which FluidPush leaves out of it, and
+     * the travel input the keys give, so only a shape that box intersects stops it.
      * Without known keys only the start box swept along Y counts: every such movement's swept box contains it.
      */
     private boolean shapesCollideStopsFall(
@@ -956,25 +960,39 @@ public class CollisionModifier implements UncertaintyHandler {
             Vec3 stuckSpeed,
             ProbeDimensions dimensions,
             JavaCollisionState actor) {
-        if (candidate == null) return false;
-        double y = candidate.y * stuckSpeed.y;
-        if (!(y < 0.0D) || y <= -SHAPES_COLLIDE_MIN_DISTANCE) return false;
+        if (candidate == null || !(Math.abs(candidate.y) <= MAX_CURRENT + SHAPES_COLLIDE_MIN_DISTANCE)) return false;
         if (context.getVehicle() != null || player.isBedrockMovement()) return false;
+        Vec3 current = travelledCurrent(player, context, candidate);
+        double y = (candidate.y + current.y) * stuckSpeed.y;
+        if (!(y < 0.0D) || y <= -SHAPES_COLLIDE_MIN_DISTANCE) return false;
         List<Vec3> inputs = ReportedKeyInput.liquidTravelInputs(player, context, candidate);
         if (inputs == null || inputs.isEmpty()) {
-            return sweptBoxHoldsShape(player, playerPos, 0.0D, y, 0.0D, dimensions, actor);
+            return sweptBoxHoldsShape(player, context, playerPos, 0.0D, y, 0.0D, dimensions, actor);
         }
         for (int i = 0, size = inputs.size(); i < size; i++) {
             Vec3 input = inputs.get(i);
-            double x = (candidate.x + input.x) * stuckSpeed.x;
-            double z = (candidate.z + input.z) * stuckSpeed.z;
-            if (sweptBoxHoldsShape(player, playerPos, x, y, z, dimensions, actor)) return true;
+            double x = (candidate.x + current.x + input.x) * stuckSpeed.x;
+            double z = (candidate.z + current.z + input.z) * stuckSpeed.z;
+            if (sweptBoxHoldsShape(player, context, playerPos, x, y, z, dimensions, actor)) return true;
         }
         return false;
     }
 
+    /** The fluid current LivingEntity#aiStep's movement threshold leaves in the delta of {@code candidate}'s travel. */
+    private static Vec3 travelledCurrent(CultPlayer player, SimulationContext context, PredVector candidate) {
+        if (context.getWorldData().getInFlowingLiquid() == DesyncStatus.FALSE) return Vec3.ZERO;
+        Vec3 carried = candidate.carriedStart();
+        Vec3 current = FluidPush.resolvedCurrent(player, context, carried);
+        if (current == null) return Vec3.ZERO;
+        double x = carried.x + current.x;
+        double z = carried.z + current.z;
+        return x * x + z * z < 9.0E-6D ? new Vec3(0.0D, current.y, 0.0D) : current;
+    }
+
+    /** Entity#collide sweeps the box of the pose the client ticks in; the probe starts from the lowest one. */
     private boolean sweptBoxHoldsShape(
             CultPlayer player,
+            SimulationContext context,
             Vec3 playerPos,
             double x,
             double y,
@@ -987,7 +1005,10 @@ public class CollisionModifier implements UncertaintyHandler {
                 playerPos.y,
                 playerPos.z,
                 dimensions.width(),
-                dimensions.initialHeight());
+                CultMath.clamp(
+                        context.getPose().height * context.getScale(),
+                        dimensions.initialHeight(),
+                        dimensions.maxHeight()));
         swept.expandToCoordinate(x, y, z);
         probeShortFallShapes.clear();
         return Collisions.getCollisionBoxes(player, swept, probeShortFallShapes, true, playerPos.y, actor);
