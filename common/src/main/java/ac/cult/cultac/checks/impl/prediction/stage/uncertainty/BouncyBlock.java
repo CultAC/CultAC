@@ -21,7 +21,7 @@ public class BouncyBlock implements UncertaintyHandler {
         int onBlock = lastResult.getSimulationContext().getWorldData().getOnBlock();
         return !BlockIds.is(onBlock, BlockIds.SLIME_BLOCK)
                 && (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)
-                        || carriesBounce(player, lastResult, onBlock)
+                        || carriesBounce(player, lastResult)
                         || !ClientBlockProperties.isBed(onBlock));
     }
 
@@ -60,7 +60,7 @@ public class BouncyBlock implements UncertaintyHandler {
         // a separate mechanic and still applies in 26.2.
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)) return start;
 
-        if (carriesBounce(player, lastContext, onBlock)) return start;
+        if (carriesBounce(player, lastContext)) return start;
 
         // restrict bouncing upwards
         if (start.isJump()) return start;
@@ -95,11 +95,9 @@ public class BouncyBlock implements UncertaintyHandler {
         return start.withY(bounceY, "bounce");
     }
 
-    /** Whether the carried velocity already holds BedBlock#bounceUp of a player that landed on {@code onBlock}. */
-    private static boolean carriesBounce(CultPlayer player, PredictionResult last, int onBlock) {
-        return last.getSimulationContext().getVehicle() == null
-                && VelocityCandidates.carriesBedBounce(player)
-                && ClientBlockProperties.isBed(onBlock);
+    /** Whether the carried velocity already holds SlimeBlock#bounceUp or BedBlock#bounceUp of a player that landed. */
+    private static boolean carriesBounce(CultPlayer player, PredictionResult last) {
+        return last.getSimulationContext().getVehicle() == null && VelocityCandidates.carriesBedBounce(player);
     }
 
     private float getBouncyBlockLevel(int onBlock) {
