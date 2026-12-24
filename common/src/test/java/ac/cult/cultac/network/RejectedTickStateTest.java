@@ -154,6 +154,98 @@ class RejectedTickStateTest {
         }
     }
 
+    /** LocalPlayer#aiStep starts a glide when jump is pressed and the tick before, rejected or not, had it released. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aJumpReleasedInARejectedTickMayStartAGlideInTheNext(ClientVersion version) throws Exception {
+        for (boolean movement : new boolean[] {true, false}) {
+            assertEquals(0, glideAfterARejectedTick(version, JUMP, NONE, movement), "movement: " + movement);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aJumpHeldInARejectedTickMayNotStartAGlideInTheNext(ClientVersion version) throws Exception {
+        for (boolean movement : new boolean[] {true, false}) {
+            assertEquals(1, glideAfterARejectedTick(version, JUMP, JUMP, movement), "movement: " + movement);
+            assertEquals(1, glideAfterARejectedTick(version, NONE, JUMP, movement), "movement: " + movement);
+        }
+    }
+
+    /** ElytraB's violations for a glide started after an accepted tick and a rejected one with the given keys. */
+    private static double glideAfterARejectedTick(
+            ClientVersion version, ServerboundPlayerInput accepted, ServerboundPlayerInput rejected, boolean movement)
+            throws Exception {
+        try (Client c = new Client(version, ElytraB.class)) {
+            c.f.input(accepted);
+            c.move(true);
+            c.tickEnd();
+            c.f.input(rejected);
+            if (movement) c.rejectedTick(() -> c.move(true));
+            else c.rejected(c::tickEnd);
+            c.glide();
+            c.f.input(JUMP);
+            c.move(true);
+            c.tickEnd();
+            return c.violations(ElytraB.class);
+        }
+    }
+
+    /**
+     * The first press of a double-tap arms Player#jumpTriggerTime in the tick the timer rejects, and the second starts
+     * flight on the ground with LocalPlayer#jumpFromGround.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPressInARejectedTickArmsTheFlightToggle(ClientVersion version) throws Exception {
+        assertEquals(0, takeoffAfterARejectedTick(version, JUMP, 0));
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aTakeoffJumpWithoutAnArmedToggleFlagsAfterRejectedTicks(ClientVersion version) throws Exception {
+        assertTrue(takeoffAfterARejectedTick(version, NONE, 0) > 0, "no press");
+        assertTrue(takeoffAfterARejectedTick(version, JUMP, 7) > 0, "the press ran out");
+    }
+
+    /**
+     * AntiKB's violations for a grounded flight start with its jump under a knockback, after a rejected tick with the
+     * given keys and {@code more} rejected ticks.
+     */
+    private static double takeoffAfterARejectedTick(ClientVersion version, ServerboundPlayerInput keys, int more)
+            throws Exception {
+        try (Client c = new Client(version, BadPacketsE.class)) {
+            JavaTickFixture f = c.f;
+            var knockback = f.player.checkManager.getKnockbackHandler();
+            knockback.setEnabled(true);
+            CreativeFlightTest.grantFlight(f, false);
+            f.tick(Client.AT, true);
+            f.input(keys);
+            c.rejectedTick(() -> f.move(Client.AT.add(0, 0.42F, 0), false));
+            c.acceptCorrection();
+            f.input(NONE);
+            for (int tick = 0; tick < more; tick++) {
+                c.rejectedTick(() -> {});
+                c.acceptCorrection();
+            }
+            f.tick(Client.AT, true);
+
+            f.pongThrough(f.velocity(new Vec3(0.21, -0.078, -0.34)));
+            f.abilities(true);
+            f.input(JUMP);
+            f.tick(Client.AT.add(0.21, 0.42F + 0.05F * 3.0F, -0.34), false);
+            return knockback.violations;
+        }
+    }
+
     /** Minecraft#tick picks once, so an attack is judged by the look its own tick sent and not by later ones. */
     @ParameterizedTest
     @EnumSource(
