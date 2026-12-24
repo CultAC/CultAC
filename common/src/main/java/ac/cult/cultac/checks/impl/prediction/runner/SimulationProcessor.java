@@ -1610,6 +1610,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.riptideSpinAttackTicks = Math.max(0, this.player.riptideSpinAttackTicks - 1);
             this.couldPotentiallyTickSkip = false;
             this.player.compensatedEntities.fishingRodPulls.clear();
+            Pose heldPoseOutOfSwim = null;
             if (!this.player.isBedrockMovement()) {
                 WorldData worldData = result.getSimulationContext().getWorldData();
                 boolean swimming = worldData.isSwimming();
@@ -1619,13 +1620,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     swimming &= water.determineOptimistically();
                     swimMayHaveEnded = swimming && water == DesyncStatus.UNKNOWN;
                 }
+                heldPoseOutOfSwim = this.player.swimState.poseOutOfSwim();
                 this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
             }
             this.player.refreshPlayerPose();
-            this.player.swimState.onPoseUpdated(
-                    this.player.swimState.mayHaveEnded()
-                            ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
-                            : null);
+            // Player#updatePlayerPose changes no pose while not even the swimming box fits.
+            boolean keepsPose = heldPoseOutOfSwim != null
+                    && !this.player.canPlayerFitWithinBlocksAndEntitiesWhen(
+                            Pose.SWIMMING, this.player.x, this.player.y, this.player.z);
+            if (keepsPose) {
+                this.player.swimState.onPoseUpdated(heldPoseOutOfSwim);
+            } else {
+                this.player.swimState.onPoseUpdated(
+                        this.player.swimState.mayHaveEnded()
+                                ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
+                                : null);
+            }
         } else {
             this.applyProfileCommit(preparedCommit);
         }

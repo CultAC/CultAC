@@ -37,7 +37,10 @@ public final class ClientSwimState {
         this.poseOutOfSwim = null;
     }
 
-    /** The pose the tick's Player#updatePlayerPose left if its swim ended, or null when the swim certainly held. */
+    /**
+     * The pose the tick's Player#updatePlayerPose left if its swim or, for a player no pose fits since, an earlier one
+     * ended, or null when the client certainly holds the tracked pose.
+     */
     public void onPoseUpdated(@Nullable Pose outOfSwim) {
         poseOutOfSwim = outOfSwim;
     }
