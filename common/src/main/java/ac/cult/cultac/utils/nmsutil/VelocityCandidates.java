@@ -947,12 +947,14 @@ public final class VelocityCandidates {
         }
 
         if (deltaY < 0.0D) {
+            // SlimeBlock#bounceUp, BedBlock#bounceUp: LivingEntity 1.0, any other entity 0.8.
+            double factor = living ? 1.0D : 0.8D;
             if (BlockIds.is(onBlock, BlockIds.SLIME_BLOCK)) {
-                return -deltaY;
+                return -deltaY * factor;
             }
 
             if (ClientBlockProperties.isBed(onBlock)) {
-                return -deltaY * 0.66F;
+                return -deltaY * 0.66F * factor;
             }
         }
 
