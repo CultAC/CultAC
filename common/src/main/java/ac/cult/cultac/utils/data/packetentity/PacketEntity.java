@@ -766,7 +766,10 @@ public class PacketEntity {
             CultPlayer player) {
         prepareRiderInterpolation(player);
         if (runPhysicsPaths(() -> onPositionPath(path, hasPosition, hasYaw, yaw, hasPitch, pitch, player))) return;
-        if (hasPosition) desyncClientPos = path.endPosition();
+        if (hasPosition) {
+            desyncClientPos = path.endPosition();
+            seatedOffCodecBase = false;
+        }
         if (ignoresLerp(player)) return;
         if (skipsInterpolation(player)) {
             setPositionRaw(
@@ -829,15 +832,16 @@ public class PacketEntity {
      * LivingEntity#lerpTargetX through 1.21.4 and InterpolationHandler#position from 1.21.9 (the running target, else
      * the entity's position), and Entity#position from 1.21.5 through 1.21.8. On 1.21.11 and 26.2 every entity
      * takes it: a far sync's Entity#snapTo moves the codec base without ending the interpolation, which can then
-     * finish elsewhere. Other clients take it for a replayed rider, whose codec base never follows the seat
-     * Entity#positionRider gives it, and the codec base for an ordinary entity, which the running target or a
-     * completed interpolation leaves on it.
+     * finish elsewhere. Other clients take it for a rider, whose codec base never follows the seat
+     * Entity#positionRider gives it, until a packet moves it off its vehicle, and the codec base for an ordinary
+     * entity, which the running target or a completed interpolation leaves on it.
      */
     private Vec3 rotationOnlyTarget(CultPlayer player) {
         if (player.isBedrockMovement()) return desyncClientPos;
         ClientVersion version = player.getClientVersion();
         boolean everyEntity = version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_2;
-        if (!everyEntity && (riderInterpolation == null || !riderInterpolation.running())) return desyncClientPos;
+        if (!everyEntity && !seatedOffCodecBase && (riderInterpolation == null || !riderInterpolation.running()))
+            return desyncClientPos;
         boolean keepsRunningTarget =
                 version.isOlderThan(ClientVersion.V_1_21_5) || version.isNewerThanOrEquals(ClientVersion.V_1_21_9);
         if (!keepsRunningTarget || newPacketLocation == null || !newPacketLocation.hasActiveInterpolationTarget()) {
@@ -850,10 +854,14 @@ public class PacketEntity {
                 : target.targetPosition();
     }
 
+    // Entity#positionRider moved this entity since the last packet position, which holds the codec base.
+    private boolean seatedOffCodecBase;
+
     private void applyEntityPositionUpdate(boolean relative, boolean hasPos, double relX, double relY, double relZ) {
         if (!hasPos) {
             return;
         }
+        seatedOffCodecBase = false;
         desyncClientPos = relative
                 ? PacketCodecUtil.decodeRelativeEntityPosition(desyncClientPos, relX, relY, relZ)
                 : new Vec3(relX, relY, relZ);
@@ -916,6 +924,7 @@ public class PacketEntity {
                 () -> onBundleTransaction(relative, hasPos, relX, relY, relZ, hasYaw, yaw, hasPitch, pitch, player)))
             return;
         if (hasPos) {
+            seatedOffCodecBase = false;
             if (relative) {
                 desyncClientPos = PacketCodecUtil.decodeRelativeEntityPosition(desyncClientPos, relX, relY, relZ);
             } else {
@@ -1060,7 +1069,7 @@ public class PacketEntity {
         if (riderInterpolation != null && !riderInterpolation.running() && !riderInterpolation.active()) {
             // Read the committed seat or shove before replay switches position readers to the expired path.
             SimpleCollisionBox physical = player.compensatedEntities.untrackedRiderPacketBox(this);
-            riderInterpolation.run(this, () -> setRiderReplayPosition(physical));
+            riderInterpolation.run(this, () -> startRiderReplayAt(physical));
         }
         if (riderInterpolation != null
                 || player.isBedrockMovement()
@@ -1070,6 +1079,13 @@ public class PacketEntity {
                 || !player.compensatedEntities.isUntrackedRider(this)) return;
         riderInterpolation =
                 new ClientRiderInterpolation(this, player.compensatedEntities.untrackedRiderPacketBox(this));
+    }
+
+    /** The local player left the riding tree this rider stays in, and Entity#rideTick goes on with a running path. */
+    public void continueRiderInterpolation(CultPlayer player) {
+        if (newPacketLocation == null || !newPacketLocation.hasActiveInterpolationTarget()) return;
+        prepareRiderInterpolation(player);
+        if (hasRiderInterpolation() && tracker != null) tracker.replayRiderInterpolation(this);
     }
 
     /** Active packet interpolation only; this never runs the rider's entity tick or commits its position. */
@@ -1094,6 +1110,14 @@ public class PacketEntity {
     public void recordRiderInterpolationPass(
             SimpleCollisionBox box, ReachInterpolationData path, ReachInterpolationData oldPath) {
         if (riderInterpolation != null) riderInterpolation.afterPass(this, box, path, oldPath);
+    }
+
+    /** A rider without a running path starts its next one at {@code box}, wherever a packet last placed it. */
+    void startRiderReplayAt(SimpleCollisionBox box) {
+        setRiderReplayPosition(box);
+        if (newPacketLocation.hasActiveInterpolationTarget()) return;
+        oldPacketLocation = null;
+        newPacketLocation = new ReachInterpolationData(box.copy());
     }
 
     void setRiderReplayPosition(SimpleCollisionBox box) {
@@ -1471,6 +1495,14 @@ public class PacketEntity {
 
     public void onMovement(CultPlayer player) {
         resumeTrackedRiderInterpolation();
+        // A path the rider followed in the local player's riding tree goes on once that player rides elsewhere.
+        if (riderInterpolation == null
+                && newPacketLocation != null
+                && newPacketLocation.hasActiveInterpolationTarget()
+                && lazyRiderPosition()) {
+            prepareRiderInterpolation(player);
+            if (hasRiderInterpolation()) tracker.replayRiderInterpolation(this);
+        }
         // Remote riders keep their packet interpolation in ClientRiderInterpolation. Their ordinary state tick
         // still runs, at the seat they held before their root's tick; no interpolation snapshot is rebuilt here.
         if (lazyRiderPosition()) return;
@@ -2011,6 +2043,7 @@ public class PacketEntity {
                 ? positionFromCollisionBox(box, clientPhysicalPosition)
                 : position(position.x, position.y, position.z, clientPhysicalPosition);
         this.desyncClientPos = snappedPosition;
+        this.seatedOffCodecBase = false;
         this.clientPhysicalPosition = snappedPosition;
         this.clientPhysicalPositionExact = true;
         // Snapping to an exact position means interpolation is disabled
@@ -2169,12 +2202,21 @@ public class PacketEntity {
     }
 
     public void setPassengerPosition(CultPlayer player, SimpleCollisionBox box) {
-        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) {
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) {
+            setPositionRaw(box);
+            return;
+        }
+        // Before 26.3 a rider without a running path holds its seat as its packet location, where its next path starts.
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                && (newPacketLocation == null || !newPacketLocation.hasActiveInterpolationTarget())) {
+            oldPacketLocation = null;
+            passengerPhysicalBox = null;
             setPositionRaw(box);
             return;
         }
         // Entity#positionRider uses setPos, not snapTo: neither the codec nor
         // the pending interpolation path is replaced by the attachment position.
+        seatedOffCodecBase = true;
         if (passengerPhysicalBox == null) passengerPhysicalBox = box.copy();
         else passengerPhysicalBox.set(box);
         blockEntityPhysicalBox = null;
@@ -2186,7 +2228,7 @@ public class PacketEntity {
     /**
      * Leaves a rider whose seat was not simulated where Entity#stopRiding leaves it: on {@code seat}, its seat right
      * now. A finished interpolation drops every location it still holds, and the next server position interpolates
-     * from the seat. Keeps the 26.3 codec base, which riding does not move.
+     * from the seat. Keeps the codec base, which riding does not move.
      */
     public void settleAtSeat(CultPlayer player, SimpleCollisionBox seat) {
         // Entity#stopRiding does not touch a running InterpolationHandler: the rider's own ticks take its remaining
@@ -2197,6 +2239,10 @@ public class PacketEntity {
             riderInterpolation.resumeTracked(this);
             if (tracker != null) tracker.stopRiderInterpolation(this);
             riderInterpolation = null;
+            seatedOffCodecBase = true;
+            // Until its next tick the rider stands where the last Entity#positionRider or shove left it.
+            Vec3 at = clientPhysicalPosition;
+            blockEntityPhysicalBox = GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this);
             markPositionInexact();
             clientPositionChanged();
             return;
@@ -2211,8 +2257,9 @@ public class PacketEntity {
         oldPacketLocation = null;
         setPositionRaw(seat, clientPhysicalYaw, clientPhysicalPitch);
         markPositionInexact();
-        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
+        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
             desyncClientPos = codecBase;
+            seatedOffCodecBase = true;
         }
     }
 

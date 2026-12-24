@@ -18,7 +18,7 @@ final class ClientRiderInterpolation {
 
     ClientRiderInterpolation(PacketEntity entity, SimpleCollisionBox physical) {
         state = entity.capturePhysics(true);
-        run(entity, () -> entity.setRiderReplayPosition(physical));
+        run(entity, () -> entity.startRiderReplayAt(physical));
     }
 
     boolean running() {
