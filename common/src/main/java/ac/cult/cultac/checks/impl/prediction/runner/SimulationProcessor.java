@@ -2397,8 +2397,18 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void seedStartingVelocities(Collection<Vec3> velocities) {
+        this.seedStartingVelocities(velocities, Vec3.ZERO);
+    }
+
+    /** As {@link #seedStartingVelocities(Collection)}, {@code difference} being the part only flagged reports explain. */
+    public void seedStartingVelocities(Collection<Vec3> velocities, Vec3 difference) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
-        this.carriedDifference = Vec3.ZERO;
+        this.carriedDifference = difference;
+    }
+
+    /** The part of the starting velocities only flagged reports explain. */
+    public Vec3 getCarriedDifference() {
+        return this.carriedDifference;
     }
 
     /**

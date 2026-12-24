@@ -5,6 +5,7 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
@@ -20,6 +21,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * A flagged move's velocity carries into the next travel, so that travel is no second violation. The distance it covers
@@ -37,6 +39,9 @@ class CarriedMoveBudgetTest {
     private static final double WATER = 0.8F;
     /** AbstractBoat#floatBoat's invFriction in water. */
     private static final double BOAT = 0.9F;
+    /** Pig#getRiddenInput's forward 1 through LivingEntity#moveRelative at Pig#getRiddenSpeed on ice. */
+    private static final double PIG_INPUT = (float) (0.25 * 0.225) * (0.21600002F / (0.98F * 0.98F * 0.98F));
+
     private static final int ICE_BLOCK =
             DataTables.defaults().registry().block("minecraft:ice").defaultState();
     private static final int TICKS = 40;
@@ -127,6 +132,22 @@ class CarriedMoveBudgetTest {
                 z *= boat ? BOAT : STONE;
             }
         }
+    }
+
+    /**
+     * LivingEntity#aiStep damps a pig whose rider lets go of the carrot on a stick, and Entity#removePassenger leaves its
+     * delta movement alone: the velocity a wrong move left is still in it when the rider takes control again.
+     */
+    @ParameterizedTest
+    @CsvSource({"0.03,4,21", "0.095,4,12", "0.06,12,17"})
+    void losingControlOfAPigKeepsTheCharge(double push, int period, int setback) throws Exception {
+        assertEquals(setback, slidingPig(push, period, Break.ITEM, 0));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Break.class)
+    void aLeftPigKeepsTheChargeAndOneWrongTickIsNotSetBack(Break kind) throws Exception {
+        assertEquals(-1, slidingPig(0.012, TICKS, kind, PIG_INPUT));
     }
 
     @Test
@@ -231,6 +252,65 @@ class CarriedMoveBudgetTest {
         f.water(new BlockPos(-8, FLOOR_Y, -8), new BlockPos(8, FLOOR_Y + 2, 8));
         double surface = FLOOR_Y + 2 + 8.0F / 9.0F;
         return mounted(f, "minecraft:oak_boat", new Vec3(0.5, surface - 0.65 * 0.5625F, -6.5));
+    }
+
+    /** How the rider loses control of its mount for a tick. */
+    private enum Break {
+        ITEM,
+        OTHER_MOUNT,
+        DISMOUNT
+    }
+
+    /**
+     * The tick that set back the rider of a pig on ice, which gains {@code input} each tick and {@code push} once each
+     * period, after which the rider loses control of it; -1 for none.
+     */
+    private static int slidingPig(double push, int period, Break kind, double input) throws Exception {
+        try (var f = fixture()) {
+            for (int x = -8; x <= 8; x++)
+                for (int z = -8; z <= 24; z++)
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), ICE_BLOCK);
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
+            Vec3 at = mounted(f, "minecraft:pig", new Vec3(0.5, FLOOR_Y, -6.5));
+            // Standing still was no move of a pig its rider drives on: start from rest with nothing carried over.
+            if (input != 0)
+                f.player
+                        .checkManager
+                        .getSimulationProcessor()
+                        .seedStartingVelocity(new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+            f.addEntity(MOUNT + 1, "minecraft:pig", at.add(4, 0, 0));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            double z = 0;
+            for (int tick = 0; tick < TICKS; tick++) {
+                z = z * ICE + (tick % period == 0 ? push : 0) + input;
+                if (z < 0.003) z = 0;
+                at = at.add(0, 0, z);
+                f.rideTick(at, true);
+                if (f.player.getSetbackTeleportUtil().isPendingSetback()) return tick;
+                if (tick % period != 0) continue;
+                f.selectHotbarSlot(1);
+                f.rideTick();
+                z *= (double) 0.98F;
+                var simulation = f.player.checkManager.getSimulationProcessor();
+                Vec3 charged = simulation.getCarriedDifference();
+                assertNotEquals(Vec3.ZERO, charged);
+                if (kind == Break.OTHER_MOUNT) ride(f, MOUNT + 1, List.of(f.player.entityID));
+                if (kind == Break.DISMOUNT) ride(f, MOUNT, List.of());
+                if (kind != Break.ITEM) {
+                    assertEquals(Vec3.ZERO, simulation.getCarriedDifference());
+                    ride(f, MOUNT, List.of(f.player.entityID));
+                }
+                assertEquals(charged, simulation.getCarriedDifference());
+                f.selectHotbarSlot(0);
+            }
+            return -1;
+        }
+    }
+
+    private static void ride(JavaTickFixture f, int vehicle, List<Integer> passengers) {
+        f.setPassengers(vehicle, passengers);
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     private static JavaTickFixture fixture() throws Exception {

@@ -8,9 +8,11 @@ import ac.cult.cultac.checks.impl.bedrock.BedrockMovement;
 import ac.cult.cultac.checks.impl.prediction.DebugHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaLivingEntityPushes;
+import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.anticheat.StringReturner;
@@ -172,11 +174,17 @@ public final class CompensatedVehicleState implements Debuggable {
         boolean buoyed = strider != null && !surfaced;
         root.deltaMovement = uncontrolledTick(root, root.deltaMovement, interpolating, buoyed);
         List<Vec3> velocities = new ArrayList<>();
-        for (Vec3 velocity : player.checkManager.getSimulationProcessor().getValidPlayerStartingVels()) {
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        Vec3 difference = simulation.getCarriedDifference();
+        boolean differs = !difference.equals(Vec3.ZERO);
+        for (Vec3 velocity : simulation.getValidPlayerStartingVels()) {
             Vec3 ticked = uncontrolledTick(root, velocity, interpolating, buoyed);
+            if (differs && velocities.isEmpty())
+                difference = ticked.subtract(
+                        uncontrolledTick(root, velocity.subtract(difference), interpolating, buoyed));
             if (!velocities.contains(ticked)) velocities.add(ticked);
         }
-        player.checkManager.getSimulationProcessor().seedStartingVelocities(velocities);
+        simulation.seedStartingVelocities(velocities, difference);
         if (surfaced) {
             root.onGround = true;
             player.checkManager.getSimulationProcessor().applyVehiclePacketGround(root, true);
@@ -197,7 +205,14 @@ public final class CompensatedVehicleState implements Debuggable {
                 || velocity.equals(Vec3.ZERO)
                 || entity.getRiding() != null
                 || !entity.passengers.isEmpty()) return;
-        entity.deltaMovement = uncontrolledLivingAiStep(velocity, aiStepInterpolates(entity));
+        boolean interpolating = aiStepInterpolates(entity);
+        entity.deltaMovement = uncontrolledLivingAiStep(velocity, interpolating);
+        Vec3 reported = entity.reportedDeltaMovement;
+        if (!reported.equals(Vec3.ZERO))
+            entity.reportedDeltaMovement = entity.deltaMovement.equals(Vec3.ZERO)
+                    ? Vec3.ZERO
+                    : entity.deltaMovement.subtract(
+                            uncontrolledLivingAiStep(velocity.subtract(reported), interpolating));
     }
 
     /**
@@ -326,23 +341,23 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     public boolean applyClientboundVehicleVelocity(@Nullable PacketEntity vehicle, Vec3 velocity) {
-        return applyClientboundVehicleVelocity(vehicle, velocity, List.of(velocity));
+        return applyClientboundVehicleVelocity(vehicle, velocity, List.of(velocity), Vec3.ZERO);
     }
 
     /** Each velocity the client can hold, the first standing for the vehicle's own delta movement. */
     public boolean applyClientboundVehicleVelocities(@Nullable PacketEntity vehicle, List<Vec3> velocities) {
-        return applyClientboundVehicleVelocity(vehicle, velocities.getFirst(), velocities);
+        return applyClientboundVehicleVelocity(vehicle, velocities.getFirst(), velocities, Vec3.ZERO);
     }
 
     private boolean applyClientboundVehicleVelocity(
-            @Nullable PacketEntity vehicle, Vec3 velocity, Collection<Vec3> startingVelocities) {
+            @Nullable PacketEntity vehicle, Vec3 velocity, Collection<Vec3> startingVelocities, Vec3 difference) {
         if (vehicle == null || vehicle != getVelocityMovementVehicle()) return false;
         vehicle.deltaMovement = velocity;
         if (player.isBedrockMovement()
                 && BedrockVehicleControl.isSupported(vehicle)) {
             BedrockVehiclePredictionState.applyVelocity(vehicle, velocity);
         } else {
-            player.checkManager.getSimulationProcessor().seedStartingVelocities(startingVelocities);
+            player.checkManager.getSimulationProcessor().seedStartingVelocities(startingVelocities, difference);
         }
         return true;
     }
@@ -356,7 +371,11 @@ public final class CompensatedVehicleState implements Debuggable {
         var startingVelocities = player.checkManager.getSimulationProcessor().getValidPlayerStartingVels().stream()
                 .map(candidate -> candidate.add(impulse))
                 .toList();
-        return applyClientboundVehicleVelocity(vehicle, vehicle.deltaMovement.add(impulse), startingVelocities);
+        return applyClientboundVehicleVelocity(
+                vehicle,
+                vehicle.deltaMovement.add(impulse),
+                startingVelocities,
+                player.checkManager.getSimulationProcessor().getCarriedDifference());
     }
 
     /** Apply at the acknowledged event boundary, after earlier passenger updates. */
@@ -376,7 +395,9 @@ public final class CompensatedVehicleState implements Debuggable {
         var startingVelocities = player.checkManager.getSimulationProcessor().getValidPlayerStartingVels().stream()
                 .map(candidate -> bubbleColumnVelocity(candidate, event))
                 .toList();
-        if (!applyClientboundVehicleVelocity(boat, velocity, startingVelocities)) {
+        Vec3 difference = player.checkManager.getSimulationProcessor().getCarriedDifference();
+        if (event == 72) difference = difference.with(Direction.Axis.Y, 0.0D);
+        if (!applyClientboundVehicleVelocity(boat, velocity, startingVelocities, difference)) {
             boat.deltaMovement = velocity;
         }
     }
@@ -412,6 +433,7 @@ public final class CompensatedVehicleState implements Debuggable {
             }
             entity.onBundleTransaction(false, true, position.x, position.y, position.z, yaw, pitch, player);
             entity.deltaMovement = deltaMovement;
+            entity.reportedDeltaMovement = Vec3.ZERO;
             if (onGround != null) {
                 entity.onGround = onGround;
             }
@@ -449,6 +471,7 @@ public final class CompensatedVehicleState implements Debuggable {
                 pitch);
         if (entity == getVelocityMovementVehicle()) {
             entity.deltaMovement = deltaMovement;
+            entity.reportedDeltaMovement = Vec3.ZERO;
         }
     }
 
@@ -1264,8 +1287,15 @@ public final class CompensatedVehicleState implements Debuggable {
 
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
         keepLeftRootVelocity(previousRoot);
-        Vec3 rootDeltaMovement = currentRoot == null ? entities.playerEntity.deltaMovement : currentRoot.deltaMovement;
-        player.checkManager.getSimulationProcessor().seedStartingVelocity(rootDeltaMovement);
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        // The left root keeps the charged part with the velocity it leaves with; any other velocity it holds has none.
+        if (previousRoot != null)
+            previousRoot.reportedDeltaMovement =
+                    simulation.getValidPlayerStartingVels().contains(previousRoot.deltaMovement)
+                            ? simulation.getCarriedDifference()
+                            : Vec3.ZERO;
+        if (currentRoot == null) simulation.seedStartingVelocity(entities.playerEntity.deltaMovement);
+        else simulation.seedStartingVelocities(List.of(currentRoot.deltaMovement), currentRoot.reportedDeltaMovement);
         if (player.isBedrockMovement() && previousRoot != null && currentRoot == null) {
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()
