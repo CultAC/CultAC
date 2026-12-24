@@ -59,6 +59,11 @@ public final class ClientItemUseState {
 
     public record ActiveUse(Hand hand, String itemKey) {}
 
+    /** Whether LocalPlayer#isUsingItem may be set: a use the client may hold, or one the server still requires. */
+    public boolean possiblyUsing() {
+        return !candidates.isEmpty() || obligation != null;
+    }
+
     private record Use(Hand hand, SimItemStack stack, int remaining, SimItemStack boundStack) {}
 
     /**

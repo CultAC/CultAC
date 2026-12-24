@@ -83,6 +83,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import ac.cult.cultac.utils.nmsutil.SprintKeyStart;
 import ac.cult.cultac.utils.nmsutil.TraverseBlocks;
 import java.util.ArrayList;
 import java.util.List;
@@ -589,7 +590,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         }
         if (player.compensatedEntities.getSelf().inVehicle()) return;
         player.onFootClientTick();
-        player.sprintState.onClientTick(player.isSprinting);
+        // The sprint key can start sprinting and a stop check end it within one aiStep.
+        boolean keyStart =
+                player.sprintState.unannouncedStartPossible(player.isSprinting) && SprintKeyStart.certain(player);
+        player.sprintState.onClientTick(player.isSprinting, keyStart);
     }
 
     // Player#tick advances the attack ticker every client tick, including Entity#rideTick.
