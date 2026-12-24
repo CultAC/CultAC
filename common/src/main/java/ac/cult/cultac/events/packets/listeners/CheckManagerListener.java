@@ -1458,6 +1458,16 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.compensatedEntities.onRejectedTickEnd();
             PlayerObserver observer = player.observer;
             if (observer != null) observer.tickRejected();
+            // The client's next packets belong to its next tick.
+            player.compensatedEntities.vehicles.onRejectedTickEnd();
+            player.openWindow.onClientTick();
+            state.receivedMovementThisClientTick = false;
+            state.localPlayerTickInputOrCommandThisClientTick = false;
+            state.carriedItemClaimedThisClientTick = false;
+            state.heldSlotEcho = -1;
+            state.vehicleMovedThisClientTick = false;
+            state.clientTickVehicleMoveThisClientTick = false;
+            state.clearMountedMovementTickState();
             return false;
         }
         // Where a loaded client's LocalPlayer#sendChanges would have sent this tick's MoveVehicle.

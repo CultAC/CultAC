@@ -121,6 +121,46 @@ class JavaServerHandItemControlTest {
         }
     }
 
+    /** The timer rejects the end of the tick that changed the item; the hands of that tick's end decide after it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void anItemPutAwayInARejectedTickInterpolatesTheNextEntityMove(ClientVersion version) throws Exception {
+        try (var f = mounted(version)) {
+            hotbar(f, 0, fungus());
+            assertVehicleExact(f.rideTick(FIRST_CONTROLLED, false), 0);
+            assertTrue(controls(f));
+
+            f.selectHotbarSlot(FUNGUS_SLOT);
+            RejectedRideTickTest.rot(f);
+            RejectedRideTickTest.rejectedTickEnd(f);
+            assertFalse(controls(f));
+            moveStrider(f);
+            assertTrue(interpolating(f));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void anItemTakenOutInARejectedTickKeepsTheNextEntityMoveOff(ClientVersion version) throws Exception {
+        try (var f = mounted(version)) {
+            hotbar(f, FUNGUS_SLOT, fungus());
+            f.rideTick();
+            assertFalse(controls(f));
+
+            f.selectHotbarSlot(FUNGUS_SLOT);
+            RejectedRideTickTest.rot(f);
+            f.moveVehicle(FIRST_CONTROLLED, 0, 0, false);
+            RejectedRideTickTest.rejectedTickEnd(f);
+            assertTrue(controls(f));
+            moveStrider(f);
+            assertFalse(interpolating(f));
+        }
+    }
+
     private static boolean controls(JavaTickFixture f) {
         return f.player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(strider(f));
     }

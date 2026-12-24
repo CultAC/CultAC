@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
@@ -9,16 +10,23 @@ import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
+import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -80,6 +88,58 @@ class RejectedRideTickTest {
         }
     }
 
+    /** Past the mount, only a move right after the tick's Rot is LocalPlayer#tick's. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aRotOfARejectedTickCoversNoMoveOfTheNext(ClientVersion version) throws Exception {
+        try (JavaTickFixture f = mount(version)) {
+            for (int tick = 0; tick < 20; tick++) tick(f, AT);
+            rot(f);
+            assertFalse(move(f, AT).isCancelled());
+            rejectedTickEnd(f);
+            assertTrue(move(f, AT).isCancelled(), "a move without a Rot was a tick's own");
+        }
+    }
+
+    /**
+     * ServerboundMoveVehiclePacket#fromEntity reports the target of a horse's path while the path runs, which it does
+     * for three client ticks after the server's teleport. The first travel after it meets no floor.
+     */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aHorseReportsItsTeleportsTargetPastARejectedTick(ClientVersion version) throws Exception {
+        for (int rejected = 0; rejected < 3; rejected++) {
+            try (JavaTickFixture f = mount(version)) {
+                for (int tick = 0; tick < 20; tick++) tick(f, AT);
+                Vec3 target = AT.add(0, 0, 0.6);
+                teleportHorse(f, target);
+                for (int tick = 0; tick < 6; tick++) {
+                    rot(f);
+                    f.moveVehicle(target, 0, 0, tick > 0);
+                    var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                    if (tick == rejected) rejectedTickEnd(f);
+                    else f.tickEnd();
+                    assertTrue(
+                            !prediction.hasEffectiveFlags() && !prediction.isExempt(),
+                            "rejected " + rejected + ", tick " + tick + ": " + JavaTickFixture.describe(prediction));
+                }
+            }
+        }
+    }
+
+    /** A tick without a vehicle move leaves a vehicle the server moves where the server put it. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aVehicleMoveEndsWithItsRejectedTick(ClientVersion version) throws Exception {
+        try (JavaTickFixture f = mount(version)) {
+            rot(f);
+            move(f, AT);
+            assertTrue(f.player.packetStateData.vehicleMovedThisClientTick);
+            rejectedTickEnd(f);
+            assertFalse(f.player.packetStateData.vehicleMovedThisClientTick);
+        }
+    }
+
     private static JavaTickFixture mount(ClientVersion version) throws Exception {
         var f = new JavaTickFixture(
                 switch (version) {
@@ -90,6 +150,8 @@ class RejectedRideTickTest {
                 version);
         f.place(AT, Vec3.ZERO);
         f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.HORSE, AT, 0, 0, 0);
+        f.player.compensatedEntities.serverPositionsMap.put(
+                HORSE, new TrackerData(AT.x, AT.y, AT.z, 0, 0, EntityTypeIds.HORSE, 0));
         horse(f).hasSaddle = true;
         horse(f).isTame = true;
         f.setPassengers(HORSE, List.of(f.player.entityID));
@@ -106,7 +168,13 @@ class RejectedRideTickTest {
         return (PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE);
     }
 
-    private static void rot(JavaTickFixture f) {
+    private static void tick(JavaTickFixture f, Vec3 at) {
+        rot(f);
+        move(f, at);
+        f.tickEnd();
+    }
+
+    static void rot(JavaTickFixture f) {
         var packet = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
     }
@@ -115,8 +183,18 @@ class RejectedRideTickTest {
         return f.moveVehicle(at, 0, 0, true);
     }
 
+    private static void teleportHorse(JavaTickFixture f, Vec3 to) {
+        var packet = new ClientboundTeleportEntity(
+                HORSE, new Vec3d(to.x, to.y, to.z), Vec3d.ZERO, 0, 0, Set.of(), true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
+        f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
     /** TimerCheck counts a ridden tick at its end, so it rejects the end of a tick whose move it accepted. */
-    private static void rejectedTickEnd(JavaTickFixture f) throws Exception {
+    static void rejectedTickEnd(JavaTickFixture f) throws Exception {
         TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
         int ticks = f.player.packetStateData.acceptedClientTick;
         timer.setEnabled(true);
