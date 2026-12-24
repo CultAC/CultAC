@@ -167,6 +167,22 @@ public final class ReportedKeyInput {
         return travelInputs(player, context, speeds, world.getInWater() == DesyncStatus.FALSE);
     }
 
+    /**
+     * Every moveRelative addition the client's latest PLAYER_INPUT keys can give this candidate's
+     * LivingEntity#travelInAir, before Entity#move scales the delta by the stuck speed. Null when the tick's state does
+     * not decide that input.
+     */
+    public static List<Vec3> unscaledTravelInputs(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        if (!keysDecideDelta(player, result, lastResult)) return null;
+        SimulationContext context = result.getSimulationContext();
+        return switch (context.getWorldData().getLastOnGround()) {
+            case TRUE -> travelInputs(player, context, groundSpeeds(player, result));
+            case FALSE -> travelInputs(player, context, flyingSpeeds(player, context));
+            case UNKNOWN -> null;
+        };
+    }
+
     private static float[] groundSpeeds(CultPlayer player, PredictionResult result) {
         SimulationContext context = result.getSimulationContext();
         float walk = context.getMoveRelativeSpeed(player, true, false, false);
@@ -523,6 +539,13 @@ public final class ReportedKeyInput {
      * whatever Entity#onGround is.
      */
     private static boolean keysDecideTravel(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        // Entity#move scales the delta by the stuck speed before Entity#collide.
+        return NO_STUCK_SPEED.equals(result.getSimulationContext().getLastStuckSpeed())
+                && keysDecideDelta(player, result, lastResult);
+    }
+
+    /** Whether the keys alone decide the input LivingEntity#travelInAir adds this tick to the delta of Entity#move. */
+    private static boolean keysDecideDelta(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         SimulationContext context = result.getSimulationContext();
         WorldData world = context.getWorldData();
         StuckEdgeData edge = world.getSneak();
@@ -542,8 +565,6 @@ public final class ReportedKeyInput {
                 && world.getInWater() == DesyncStatus.FALSE
                 && world.getInLava() == DesyncStatus.FALSE
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
-                // Entity#move scales the delta by the stuck speed before Entity#collide.
-                && NO_STUCK_SPEED.equals(context.getLastStuckSpeed())
                 && world.getStuckSpeed().getUnknownStuckSpeedMultiplier() == null
                 // A shift edge shortens the delta through Player#maybeBackOffFromEdge; Sneaking models that movement.
                 && !edge.isOnEdge()

@@ -123,7 +123,14 @@ public class CollisionModifier implements UncertaintyHandler {
                         ? trace.position()
                         : trace.position().multiply(stuckSpeed));
         List<CompensatedBlockEntities.ShulkerShove> shoves = shulkerBoxShovesAfterTravel(context);
-        if (shoves == null || trace.shulkerBoxShove() != null) return collide(result, context, trace, end);
+        if (shoves == null || trace.shulkerBoxShove() != null) {
+            MovementTrace collided = collide(result, context, trace, end);
+            return end.equals(Vec3.ZERO)
+                            && javaTravelInput
+                            && keptInPlace(player, result, context, lastContext, collided)
+                    ? collided.withPosition(collided.position().with(Vec3.ZERO, SET_POS_GUARD))
+                    : collided;
+        }
         List<Vec3> inputs = javaTravelInput ? travelInputs(player, context, result, lastContext) : null;
         if (inputs == null) {
             inputs = undecidedInputs(player, context, inputSource(result), trace, end, shoves);
@@ -144,6 +151,30 @@ public class CollisionModifier implements UncertaintyHandler {
             }
         }
         return collide(result, context, nearest, end);
+    }
+
+    /**
+     * Whether Entity#move's setPos guard drops the short move of {@code collided} for the reported keys' input: walls
+     * take that input whole, so the reported move shows none of it.
+     */
+    private static boolean keptInPlace(
+            CultPlayer player,
+            PredictionResult result,
+            SimulationContext context,
+            PredictionResult lastContext,
+            MovementTrace collided) {
+        Vec3 stuckSpeed = collided.position().collisionStuckSpeedMultiplier(context);
+        Vec3 moved = stuckSpeed == null ? collided.position() : collided.position().multiply(stuckSpeed);
+        if (collided.collisionBaseOffset().lengthSqr() > 1.0E-14
+                || moved.lengthSqr() == 0.0D
+                || moved.lengthSqr() > 1.0E-7D) return false;
+        List<Vec3> inputs = ReportedKeyInput.unscaledTravelInputs(player, result, lastContext);
+        if (inputs == null) return false;
+        for (Vec3 input : inputs) {
+            Vec3 delta = collided.preCollisionMovement().add(stuckSpeed == null ? input : input.multiply(stuckSpeed));
+            if (travelEnd(context, delta, travel(player, context, delta)).equals(context.getStart())) return true;
+        }
+        return false;
     }
 
     /**
