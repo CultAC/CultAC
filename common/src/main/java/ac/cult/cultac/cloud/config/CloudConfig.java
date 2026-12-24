@@ -345,6 +345,7 @@ public final class CloudConfig {
                 tellFiles(answer.get("report") instanceof JsonPrimitive asked && asked.isBoolean() && asked.getAsBoolean());
             } else {
                 memory.files = "";
+                memory.reported = null;
             }
             followed = follow(enabled ? answer.get("config") : null, have);
         } catch (RuntimeException failure) {

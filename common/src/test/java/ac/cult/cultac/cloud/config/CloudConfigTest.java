@@ -1352,4 +1352,19 @@ class CloudConfigTest {
         assertEquals("0.1.0-feat-abc1234+no_relocate", CloudConfig.build("0.1.0-feat-abc1234+no_relocate"));
         assertEquals("", CloudConfig.build("@@"));
     }
+
+    @Test
+    void aRefusalTheServiceDidNotTakeIsToldAgainOnceSwitchedBackOn() throws Exception {
+        String bad = push(FIRST, 1, Map.of("al:Timer", -1));
+        resultStatuses.add(409);
+        pending = bad;
+        poll();
+        await(() -> posts("/result").size() == 1);
+        pending = "{\"pollSeconds\":5,\"enabled\":false,\"report\":false,\"config\":null}";
+        poll();
+        pending = bad;
+        poll();
+        poll();
+        await(() -> posts("/result").size() == 2);
+    }
 }
