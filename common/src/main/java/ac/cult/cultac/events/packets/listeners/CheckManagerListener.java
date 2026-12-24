@@ -1437,7 +1437,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (useRotation != null) useRotation.onRejectedTickEnd();
             player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
             // LocalPlayer#aiStep read this tick's jump key, and the next one reads it as wasJumping.
-            if (player.localPlayerTicks()) FlightToggle.onClientTick(player);
+            if (player.localPlayerTicks()) {
+                FlightToggle.onClientTick(player);
+                if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+                    player.ridingJumpCharge.onClientTick(
+                            player.compensatedEntities.vehicles.ridingJumpable(), player.boatData.nextVehicleJump);
+                }
+            }
             state.flyingStartBeforeTravel = false;
             state.flightStopThisClientTick = false;
             TickTimer tickTimer = player.checkManager.getCheck(TickTimer.class);

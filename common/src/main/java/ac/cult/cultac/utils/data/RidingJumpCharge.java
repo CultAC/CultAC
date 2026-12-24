@@ -49,7 +49,7 @@ public final class RidingJumpCharge {
         return ticks == -1 ? 0 : (int) Math.floor(scale * 100.0F);
     }
 
-    /** LocalPlayer#aiStep for a tick whose jump key is {@code jump}. */
+    /** LocalPlayer#aiStep for a tick whose jump key is {@code jump}, one whose end the timer rejected included. */
     public void onClientTick(Jumpable jumpable, boolean jump) {
         boolean wasJumping = lastJump;
         boolean releasedThisTick = released;
