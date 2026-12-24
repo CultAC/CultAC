@@ -8,7 +8,6 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.player.CultPlayer;
@@ -110,23 +109,8 @@ public class OffsetHandler extends Check implements PostPredictionListener {
      * none.
      */
     private double unexplainedOffset(PredictionResult result) {
-        Vec3 difference = player.checkManager.getSimulationProcessor().carriedDifference(result);
-        if (difference.equals(Vec3.ZERO)) return 0;
-        Vec3 predicted = result.getLegacyLikePredictionVector();
-        JavaMoveCollision move = result.getCollideAxisData() instanceof JavaMoveCollision forward ? forward : null;
-        boolean x = move != null && move.collidedX();
-        boolean z = move != null && move.collidedZ();
-        Vec3 without = new Vec3(
-                x ? shorterStop(move.attempted().x, difference.x, predicted.x) : predicted.x - difference.x,
-                predicted.y,
-                z ? shorterStop(move.attempted().z, difference.z, predicted.z) : predicted.z - difference.z);
-        return without.distanceTo(result.getTarget());
-    }
-
-    /** Where an axis stopped at {@code stop} ends when it is attempted {@code difference} shorter. */
-    private static double shorterStop(double attempted, double difference, double stop) {
-        double without = attempted - difference;
-        return stop < 0 || stop == 0 && attempted < 0 ? Math.max(without, stop) : Math.min(without, stop);
+        Vec3 without = player.checkManager.getSimulationProcessor().moveWithoutCarriedDifference(result);
+        return without == null ? 0 : without.distanceTo(result.getTarget());
     }
 
     /** Whether this move is explained within the flag threshold, so that onPredictionComplete neither flags it. */

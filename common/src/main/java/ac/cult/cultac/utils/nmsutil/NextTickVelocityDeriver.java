@@ -11,8 +11,12 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 public final class NextTickVelocityDeriver {
+    /** The square of a velocity whose whole coasting distance is far below any reported one. */
+    private static final double NEGLIGIBLE = 1.0E-14D;
+
     private NextTickVelocityDeriver() {}
 
     /**
@@ -58,12 +62,16 @@ public final class NextTickVelocityDeriver {
     }
 
     /**
-     * The horizontal part of the deltaMovement {@code result} carries into the next client tick that its own prediction
-     * does not explain: {@code entering}, the part its travel started with, and what a flagged report adds, through the
-     * same collisions and friction.
+     * The part of the deltaMovement {@code result} carries into the next client tick that its own prediction does not
+     * explain: {@code entering}, the part its Entity#move started with, and what a flagged report adds, through the same
+     * collisions, friction and {@code afterTravel}, the rest of the client tick.
      */
     public static Vec3 carriedDifference(
-            CultPlayer player, PredictionResult result, PredictionResult lastPrediction, Vec3 entering) {
+            CultPlayer player,
+            PredictionResult result,
+            PredictionResult lastPrediction,
+            Vec3 entering,
+            UnaryOperator<Vec3> afterTravel) {
         if (result.getSimulationContext().getVehicle() != null
                 || result.isAcceptedInPlaceOfSetback()
                 || !VelocityCandidates.hasEngineTrace(result)) return Vec3.ZERO;
@@ -74,7 +82,9 @@ public final class NextTickVelocityDeriver {
                 : BlockSpeedFactors.nextTickForResult(player, result);
         Vec3 carried = travelled(player, result, lastPrediction, reported, blockSpeedFactor);
         Vec3 predicted = travelled(player, result, lastPrediction, entering.scale(-1.0D), blockSpeedFactor);
-        return new Vec3(carried.x - predicted.x, 0, carried.z - predicted.z);
+        if (carried.equals(predicted)) return Vec3.ZERO;
+        Vec3 difference = afterTravel.apply(carried).subtract(afterTravel.apply(predicted));
+        return difference.lengthSqr() < NEGLIGIBLE ? Vec3.ZERO : difference;
     }
 
     /** The first velocity {@code result}'s travel leaves when it moves {@code difference} further. */
@@ -131,6 +141,11 @@ public final class NextTickVelocityDeriver {
 
     private static int bubbleBranches(CultPlayer player, PredictionResult result) {
         return JavaBubbleColumnVelocity.hasPrecisionAlternatives(player, result.getSimulationContext()) ? 2 : 1;
+    }
+
+    /** The rest of the client tick before 1.21.2, whose block callbacks run inside the travel's Entity#move. */
+    public static Vec3 afterTravelBeforeExactEffects(CultPlayer player, PredictionResult result, Vec3 velocity) {
+        return postTravelPoint(player, result, velocity, true, false);
     }
 
     private static Vec3 postTravelPoint(

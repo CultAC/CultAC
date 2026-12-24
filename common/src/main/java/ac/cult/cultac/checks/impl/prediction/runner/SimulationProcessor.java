@@ -42,6 +42,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngines;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint.SprintBlock;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaBlockEntityPass;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaCarriedDifference;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaEntityVelocityTicks;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaInsideBlockEffects;
@@ -125,6 +126,7 @@ import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.PassengerRideTick;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
 import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
+import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -153,7 +155,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     EvictingQueue<Long> lastMovementTime = new EvictingQueue(3);
     private boolean predictingStationaryTick;
     Set<Vec3> validPlayerStartingVels = new HashSet<>();
-    // The horizontal part of the player's carried velocity that only flagged reports explain.
+    // The part of the player's carried velocity that only flagged reports explain.
     private Vec3 carriedDifference = Vec3.ZERO;
     PredictionResult lastPrediction = null;
     /** The supporting block an accepted correction set after {@link #lastPrediction}; null when none did. */
@@ -925,6 +927,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     if (!states.contains(next)) states.add(next);
                 }
             }
+        }
+        if (root == null && !this.carriedDifference.equals(Vec3.ZERO)) {
+            var late = JavaEntityVelocityTicks.afterPlayerTick(
+                    this.player,
+                    context,
+                    this.lastPrediction.getInitialStartingVel(),
+                    end,
+                    List.of(this.carriedDifference, Vec3.ZERO));
+            this.carriedDifference = late.get(0).getFirst().subtract(late.get(1).getFirst());
         }
         // No late entity reached the root: its carried states stand as its travel left them.
         if (root != null && new HashSet<>(states).equals(new HashSet<>(carry.states()))) return;
@@ -1782,10 +1793,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             PredictionCommit commit = preparedCommit;
             if (commit == null || !this.player.isBedrockMovement()) {
                 // The movement's end state is resolved in the world it was predicted in.
-                this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
-                this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
-                this.player.compensatedWorld.setRestView(result.isClientRestWorld());
-                this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
+                this.showWorldOf(result);
                 try {
                     if (commit == null)
                         commit = MovementEngines.requireForProfile(movementProfile)
@@ -1795,10 +1803,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             : JavaMovementEngine.carriedDifference(
                                     this.player, result, this.lastPrediction, this.carriedDifference(result));
                 } finally {
-                    this.player.compensatedWorld.setInFlightView(false);
-                    this.player.compensatedWorld.setClientOnlyView(false);
-                    this.player.compensatedWorld.setRestView(false);
-                    this.player.compensatedWorld.setServerStateView(false);
+                    this.showPacketWorld();
                 }
             }
             PredictionCarry carryBefore = this.profileCarry;
@@ -2276,6 +2281,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == self)
             this.profileCarry = carry.withVelocityY(0);
         if (this.startingVelsBeforeRide != null) this.startingVelsBeforeRide = withZeroY(this.startingVelsBeforeRide);
+        this.carriedDifference = this.carriedDifference.with(Direction.Axis.Y, 0);
         this.passengerRideTick.setMotionY(0);
         self.deltaMovement = self.deltaMovement.with(Direction.Axis.Y, 0);
         // Pending packet modifiers are a decomposition of that same delta. Zero only the contributions already
@@ -2310,17 +2316,44 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     /**
-     * The horizontal part of {@code result}'s start that only earlier flagged reports explain, as its travel moved with
-     * it: zero once a set_entity_motion replaced deltaMovement, and damped by Player#causeExtraKnockback's 0.6.
+     * The part of the deltaMovement {@code result}'s travel hands Entity#move that only earlier flagged reports explain:
+     * zero once a set_entity_motion replaced deltaMovement.
      */
-    public Vec3 carriedDifference(PredictionResult result) {
+    private Vec3 carriedDifference(PredictionResult result) {
         PredVector start = result.getInitialStartingVel();
         if (this.carriedDifference.equals(Vec3.ZERO)
                 || start == null
                 || start.isKnockback()
                 || start.isEntityMotion()
-                || result.getSimulationContext().getVehicle() != null) return Vec3.ZERO;
-        return this.carriedDifference.scale(Math.pow(0.6D, start.getAttackSlows()));
+                || result.getSimulationContext().getVehicle() != null
+                || !VelocityCandidates.hasEngineTrace(result)) return Vec3.ZERO;
+        return JavaCarriedDifference.beforeMove(this.player, result, this.carriedDifference);
+    }
+
+    /** {@code result}'s move without the velocity only earlier flagged reports explain, or null when it carried none. */
+    public Vec3 moveWithoutCarriedDifference(PredictionResult result) {
+        Vec3 difference = this.carriedDifference(result);
+        if (difference.lengthSqr() == 0) return null;
+        this.showWorldOf(result);
+        try {
+            return JavaCarriedDifference.moveWithout(this.player, result, difference);
+        } finally {
+            this.showPacketWorld();
+        }
+    }
+
+    private void showWorldOf(PredictionResult result) {
+        this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
+        this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
+        this.player.compensatedWorld.setRestView(result.isClientRestWorld());
+        this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
+    }
+
+    private void showPacketWorld() {
+        this.player.compensatedWorld.setInFlightView(false);
+        this.player.compensatedWorld.setClientOnlyView(false);
+        this.player.compensatedWorld.setRestView(false);
+        this.player.compensatedWorld.setServerStateView(false);
     }
 
     /**

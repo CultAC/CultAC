@@ -59,6 +59,20 @@ public class ElytraTransform implements UncertaintyHandler {
         return atSwitch != null ? atSwitch : JavaVelocityRange.mapped(start, glided, glide);
     }
 
+    /** What {@code difference}, a part of {@code start}, is in the velocity the glide turns {@code start} into. */
+    public static Vec3 glideDifference(
+            CultPlayer player, SimulationContext context, PredictionResult result, PredVector start, Vec3 difference) {
+        Candidate candidate = start.firstInLineage(Candidate.class);
+        double gravity =
+                candidate == null ? result.getPossibleGravity(start.y, start.y).getFirst() : candidate.gravity;
+        var elytra = new ElytraTransform();
+        return JavaMovementMath.calculate(
+                player,
+                start,
+                () -> elytra.transformElytra(player, context, start, gravity)
+                        .subtract(elytra.transformElytra(player, context, start.subtract(difference), gravity)));
+    }
+
     /**
      * The glide of a ranged {@link #candidates} start, ranged over the glide of its range; null for a start without a
      * range or a glide gravity.

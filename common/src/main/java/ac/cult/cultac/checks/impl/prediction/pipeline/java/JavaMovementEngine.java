@@ -294,13 +294,51 @@ public final class JavaMovementEngine implements MovementEngine {
     /** {@link NextTickVelocityDeriver#carriedDifference} in the fluids and positions the commit read. */
     public static Vec3 carriedDifference(
             CultPlayer player, PredictionResult result, PredictionResult lastPrediction, Vec3 entering) {
+        if (entering.equals(Vec3.ZERO) && !result.hasEffectiveFlags()) return Vec3.ZERO;
         player.compensatedEntities.beginMovementPositionReads();
-        boolean simulatedBuild = player.loaderFluids.select(result.getSimulationContext().isLoaderWithoutCurrent());
-        try {
-            return NextTickVelocityDeriver.carriedDifference(player, result, lastPrediction, entering);
+        boolean simulatedBuild =
+                player.loaderFluids.select(result.getSimulationContext().isLoaderWithoutCurrent());
+        boolean previousMath = JavaMovementMath.select(player, result.getInitialStartingVel());
+        try (var ignored =
+                ClientFluidTagOrder.use(player, result.getSimulationContext().getFluidTagOrder())) {
+            return NextTickVelocityDeriver.carriedDifference(
+                    player, result, lastPrediction, entering, velocity -> afterTravel(player, result, velocity));
         } finally {
+            JavaMovementMath.restore(player, previousMath);
             player.loaderFluids.restore(simulatedBuild);
             player.compensatedEntities.endMovementPositionReads();
+        }
+    }
+
+    /** The deltaMovement the client tick of {@code result} ends with when its travel leaves {@code velocity}. */
+    private static Vec3 afterTravel(CultPlayer player, PredictionResult result, Vec3 velocity) {
+        SimulationContext context = result.getSimulationContext();
+        if (!contextUsesExactEffects(context))
+            return JavaEntityVelocityTicks.afterPlayerTick(
+                            player,
+                            context,
+                            result.getInitialStartingVel(),
+                            context.getEnd(),
+                            NextTickVelocityDeriver.afterTravelBeforeExactEffects(player, result, velocity))
+                    .getFirst();
+        JavaFallDistance.Moved moved = result.getJavaCommittedMove();
+        if (moved == null) return velocity;
+        boolean clientLevel = player.compensatedWorld.holdsClientOnly()
+                && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
+        try {
+            return carriedStates(
+                            player,
+                            result,
+                            moved,
+                            JavaInsideBlockEffects.scan(player, result, moved.movement()),
+                            context.getStart().add(moved.movement()),
+                            Set.of(velocity),
+                            0.0D,
+                            tickGround(player, context, moved))
+                    .getFirst()
+                    .velocity();
+        } finally {
+            if (clientLevel) player.compensatedWorld.setClientOnlyView(false);
         }
     }
 
