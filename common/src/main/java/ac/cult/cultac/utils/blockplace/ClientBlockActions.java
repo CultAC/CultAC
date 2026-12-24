@@ -3,6 +3,8 @@ package ac.cult.cultac.utils.blockplace;
 import ac.cult.blocksim.SimAction;
 import ac.cult.blocksim.SimInput;
 import ac.cult.blocksim.SimResult;
+import ac.cult.blocksim.data.BlockDefinition;
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
@@ -20,6 +22,7 @@ import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
@@ -29,6 +32,8 @@ import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.latency.BlockSimulatorInventory;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
+import ac.cult.cultac.utils.latency.ClientPlacedBlock;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.nmsutil.ClientMiningState;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import java.util.ArrayList;
@@ -40,6 +45,11 @@ import org.jetbrains.annotations.Nullable;
 
 /** Compensated action boundary. The bundled simulator owns all client action behavior. */
 public final class ClientBlockActions {
+    private static final BlockDefinition REDSTONE_ORE =
+            DataTables.defaults().registry().block("minecraft:redstone_ore");
+    private static final BlockDefinition DEEPSLATE_REDSTONE_ORE =
+            DataTables.defaults().registry().block("minecraft:deepslate_redstone_ore");
+
     private ClientBlockActions() {}
 
     /** Prepared host changes allow validation before any compensated state is mutated. */
@@ -314,6 +324,42 @@ public final class ClientBlockActions {
         var prediction = predict(player, new SimAction.DestroyBlock(position(pos)), player.xRot, player.yRot);
         apply(player, prediction, null);
         return prediction.result().decline() == null && prediction.result().accepted();
+    }
+
+    /**
+     * BlockState#attack, which MultiPlayerGameMode#startDestroyBlock runs inside the prediction of a START that leaves
+     * the block standing, for the only block whose attack writes to the client's level: RedStoneOreBlock lights up, so
+     * the client keeps the ore until the START is acknowledged. NoteBlock and DragonEggBlock act on the server alone.
+     * The attack needs a destroyProgress of 0, which a START that replaces a running dig may not have.
+     */
+    public static void attackBlock(CultPlayer player, ServerboundPlayerAction start) {
+        if (player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
+                || player.packetStateData.digAbortedThisClientTick) return;
+        var world = player.compensatedWorld;
+        BlockPos pos = start.position();
+        int state = world.clientLevelStateAt(pos);
+        if (!BlockIds.is(state, REDSTONE_ORE) && !BlockIds.is(state, DEEPSLATE_REDSTONE_ORE)) return;
+        int lit = DataTables.defaults().registry().with(state, "lit", "true");
+        if (lit == state || stepsOn(player, pos)) return;
+        if (world.declaredPlacements().listedAt(pos) != ClientPlacedBlock.NONE) return;
+        world.setClientOnlyView(true);
+        world.startPredicting();
+        try {
+            world.updateBlock(pos, lit);
+        } finally {
+            world.stopPredicting(start.sequence());
+            world.setClientOnlyView(false);
+        }
+    }
+
+    /** RedStoneOreBlock#stepOn, outside any prediction, has lit the ore under a player who does not hold shift. */
+    private static boolean stepsOn(CultPlayer player, BlockPos pos) {
+        return player.packetStateData.packetPlayerOnGround
+                && !player.packetStateData.knownInput.shift()
+                && pos.getX() == CultMath.floor(player.x)
+                && pos.getY() == CultMath.floor(player.y - 0.2F)
+                && pos.getZ() == CultMath.floor(player.z);
     }
 
     /** The block writes of {@link #breakBlock}, none when it declines; nothing is applied. */
