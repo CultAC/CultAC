@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -25,9 +26,11 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
@@ -37,6 +40,8 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.lang.reflect.Field;
@@ -57,6 +62,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 class SteeringItemChangeTest {
     private static final int MOUNT = 100;
     private static final int SHULKER = 99;
+    private static final int SECOND = 98;
+    private static final int CART = 97;
     private static final int ITEM = 0;
     private static final int OTHER = 1;
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
@@ -487,6 +494,72 @@ class SteeringItemChangeTest {
         }
     }
 
+    /**
+     * Entity#positionRider seats a second rider on the mount the client has, whichever state the engine takes it to be
+     * in: over a sync, a teleport, the item's return in the same gap and the local player leaving.
+     */
+    @ParameterizedTest
+    @CsvSource({"V_1_21_9", "V_1_21_11", "V_26_2", "V_26_3"})
+    void aSecondRiderSitsOnTheMountInEveryState(ClientVersion version) throws Exception {
+        for (boolean followed : new boolean[] {false, true})
+            for (boolean dismounts : new boolean[] {false, true}) {
+                try (var m = new Mount("pig", version)) {
+                    m.secondRider();
+                    m.ride(8);
+                    m.assertSeated();
+                    Vec3 near = m.at.subtract(0.05, 0, 0.25);
+                    m.sync(near, true);
+                    if (followed) m.path(near);
+                    m.turn(SECOND, 30);
+                    m.assertSeated();
+                    m.select(OTHER);
+                    m.away();
+                    m.assertSeated();
+                    m.turn(SECOND, 60);
+                    m.teleport(m.at.subtract(0, 0, 0.5), false, true);
+                    if (dismounts) {
+                        m.f.setPassengers(MOUNT, List.of(SECOND));
+                        m.f.pongThrough(m.f.player.lastTransactionSent.get());
+                        for (int tick = 0; tick < 5; tick++) {
+                            m.f.tick(new Vec3(m.f.player.x, m.f.player.y, m.f.player.z), false);
+                            m.assertSeated();
+                        }
+                        continue;
+                    }
+                    m.select(ITEM);
+                    for (int tick = 0; tick < 6; tick++) {
+                        m.ride(1);
+                        m.assertSeated();
+                    }
+                    m.assertClean();
+                }
+            }
+    }
+
+    /**
+     * ClientboundMoveEntityPacket.Rot turns the mount where it stands. A mount that rode before stands off the position
+     * the last packet gave it, also after a sync the client left out while the rider steered.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11,true", "V_26_2,true", "V_26_3,true", "V_1_21_11,false", "V_26_2,false", "V_26_3,false"
+    })
+    void aTurnLeavesTheMountWhereTheRiderSteeredIt(ClientVersion version, boolean rodeBefore) throws Exception {
+        try (var m = new Mount("pig", version)) {
+            if (rodeBefore) m.leaveCart();
+            m.ride(8);
+            m.sync(m.at.subtract(0, 0, 0.25), true);
+            m.ride(1);
+            m.select(OTHER);
+            m.away();
+            m.turn(MOUNT, 0);
+            Vec3 stands = m.f.player.compensatedEntities.getEntity(MOUNT).clientPhysicalPosition;
+            for (int tick = 0; tick < 4; tick++) m.away();
+            assertEquals(stands, m.f.player.compensatedEntities.getEntity(MOUNT).clientPhysicalPosition);
+            assertTrue(stands.distanceTo(m.at) < 1.0E-6);
+        }
+    }
+
     /** A sync the client {@code followed} or not, then a teleport, whose path hides where each state is. */
     private static void twoStatesOneTarget(Mount m, boolean followed) throws Exception {
         m.ride(8);
@@ -590,6 +663,52 @@ class SteeringItemChangeTest {
                     EquipmentSlot.SADDLE,
                     on ? ItemUtil.modelItems().stack("minecraft:saddle", 1) : SimItemStack.EMPTY);
             f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        private void secondRider() {
+            f.player.compensatedEntities.addEntity(SECOND, EntityTypeIds.PLAYER, at.add(0, 1, 0), 0, 0, 0);
+            f.setPassengers(MOUNT, List.of(f.player.entityID, SECOND));
+            f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        private void assertSeated() {
+            var entities = f.player.compensatedEntities;
+            var mount = entities.getEntity(MOUNT);
+            var second = entities.getEntity(SECOND);
+            Vec3 seat = BoundingBoxSize.getRidingOffsetFromVehicle(
+                    mount,
+                    second,
+                    f.player,
+                    GetBoundingBox.getPacketEntityBoundingBox(
+                            f.player,
+                            mount.clientPhysicalPosition.x,
+                            mount.clientPhysicalPosition.y,
+                            mount.clientPhysicalPosition.z,
+                            mount));
+            var box = second.getPossibleMovementCollisionBoxes();
+            Vec3 at = new Vec3((box.minX + box.maxX) / 2, box.minY, (box.minZ + box.maxZ) / 2);
+            assertTrue(seat.distanceTo(at) < 1.0E-6, seat + " " + at);
+        }
+
+        /** The mount sits in a cart, with its rider, until the cart lets it go; Entity#positionRider keeps its codec base. */
+        private void leaveCart() {
+            select(OTHER);
+            f.addEntity(CART, "minecraft:minecart", at.add(0.2, 0, 0));
+            f.setPassengers(CART, List.of(MOUNT));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 3; tick++) f.rideTick();
+            f.setPassengers(CART, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            motion(Vec3.ZERO);
+            f.rideTick();
+            at = f.player.compensatedEntities.getEntity(MOUNT).clientPhysicalPosition;
+            select(ITEM);
+        }
+
+        private void turn(int entity, float yaw) {
+            send(
+                    ClientboundPackets.MOVE_ENTITY,
+                    new ClientboundMoveEntity(entity, new EntityDelta.Linear((short) 0, (short) 0, (short) 0), yaw, 0, true, false, true));
         }
 
         private void peek() {
@@ -851,6 +970,8 @@ class SteeringItemChangeTest {
                 f.player.packetEntityReplication.onSetEntityMotion(cast(event), f.player, motion);
             else if (raw instanceof ClientboundEntityPositionSync sync)
                 f.player.packetEntityReplication.onEntityPositionSync(cast(event), f.player, sync);
+            else if (raw instanceof ClientboundMoveEntity move)
+                f.player.packetEntityReplication.onMoveEntity(cast(event), f.player, move);
             else if (raw instanceof ClientboundTeleportEntity teleport)
                 f.player.packetEntityReplication.onTeleportEntity(cast(event), f.player, teleport);
             event.tasksAfter().forEach(Runnable::run);
