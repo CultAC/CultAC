@@ -1425,6 +1425,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
             TickTimer tickTimer = player.checkManager.getCheck(TickTimer.class);
             if (tickTimer != null) tickTimer.onRejectedTickEnd();
+            player.compensatedEntities.onRejectedTickEnd();
             PlayerObserver observer = player.observer;
             if (observer != null) observer.tickRejected();
             return false;

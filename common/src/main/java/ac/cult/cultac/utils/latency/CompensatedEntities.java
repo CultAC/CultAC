@@ -1317,6 +1317,11 @@ public class CompensatedEntities {
                 : player.packetStateData.clientSidePosition;
     }
 
+    /** The client ran the tick whose end the timer rejects: its Entity#rideTick seated the player on what it rides. */
+    public void onRejectedTickEnd() {
+        if (!player.isBedrockMovement() && playerEntity.getRiding() != null) recordRideTickSeat();
+    }
+
     /**
      * The local player rides nothing any more. Entity#stopRiding moves nothing either: a ride no Entity#rideTick was
      * part of leaves the player where its mount found it.
