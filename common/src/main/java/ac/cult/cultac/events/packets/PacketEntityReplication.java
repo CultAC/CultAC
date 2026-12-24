@@ -80,6 +80,7 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
@@ -1591,9 +1592,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     PacketEntity owner = player.compensatedEntities.getEntity(hookEntity.owner);
                     if (owner == null) return;
 
-                    player.compensatedEntities.fishingRodPulls.add(new FishingRodPull(
+                    player.compensatedEntities.fishingRodPulls.add(FishingRodPull.of(
                             player.compensatedEntities.currentMovementBox(owner),
-                            hookEntity.pullPositions(player)));
+                            hookEntity.pullPositions(player),
+                            BoundingBoxSize.getWidth(player, owner),
+                            BoundingBoxSize.getHeight(player, owner)));
                 }
             };
             whenHandled(event, Proof.BEFORE_NEXT_TICK, applyHookPull);

@@ -11,6 +11,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.FishingRodPull;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
@@ -204,6 +205,8 @@ public class MovementModifiers {
             }
         }
 
+        addRodPulls(player, start, state);
+
         // The legacy launch happened in the preceding block-entity pass,
         // before this tick's queued velocity/explosion packets were processed.
         if (includeSlimePistonLaunches) {
@@ -237,6 +240,23 @@ public class MovementModifiers {
             }
             player.trigHandler.toggleShitMath();
         }
+    }
+
+    /**
+     * FishingHook#pullEntity adds its whole pull to deltaMovement while the client handles the packet, so Entity#move
+     * collides, bounces and slows with the part a floor hides from the reported move.
+     */
+    private static void addRodPulls(CultPlayer player, List<PredVector> start, SimulationContext state) {
+        List<FishingRodPull> pulls = player.compensatedEntities.fishingRodPulls;
+        if (pulls.isEmpty() || player.isBedrockMovement() || state.getVehicle() != null) return;
+        SimpleCollisionBox hooked = state.getFromActualPose();
+        Vec3 pulled = Vec3.ZERO;
+        for (FishingRodPull pull : pulls) {
+            Vec3 delta = pull.delta(hooked);
+            if (delta == null) return;
+            pulled = pulled.add(delta);
+        }
+        for (int i = 0, size = start.size(); i < size; i++) start.add(start.get(i).withRodPull(pulled));
     }
 
     /**

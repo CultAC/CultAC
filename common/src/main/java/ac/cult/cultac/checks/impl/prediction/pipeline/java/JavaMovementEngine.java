@@ -204,6 +204,10 @@ public final class JavaMovementEngine implements MovementEngine {
             // whose input is slowed.
             boolean unslowed = movesUnslowedDuringUse(candidate);
             if (unslowed != movesUnslowedDuringUse(currentBest)) return !unslowed;
+            // The client handled the hook's pull before this tick, so of two clean moves it ran the one that starts
+            // from the whole pull.
+            boolean pulled = candidate.getInitialStartingVel().isRodPulled();
+            if (pulled != currentBest.getInitialStartingVel().isRodPulled()) return pulled;
         }
         return candidate.selectionOffset() < currentBest.selectionOffset();
     }
