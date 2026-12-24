@@ -276,15 +276,20 @@ class ItemUseFluidCurrentTest {
         }
     }
 
-    /** A 26.4 client's summed impulses keep the current in the measure after a zeroed carry. */
+    /**
+     * A 26.4 client's Entity#baseTick adds EntityFluidInteraction#applyCurrentsTo's one sum before LivingEntity#aiStep's
+     * threshold too: a carry it leaves under the threshold holds none of the current, and one it leaves above keeps it.
+     */
     @Test
-    void aSummedImpulseClientKeepsTheCurrentAfterAZeroedCarry() {
+    void aSummedImpulseTheMovementThresholdZeroesLeavesTheShieldsInputAlone() {
         try (var fixture = fixture()) {
             var player = blocking(fixture);
             flowingWest(player);
             Vec3 slowed = forward(0.02 * 0.98F * 0.2F);
-            assertFalse(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed.add(WEST_CURRENT)));
-            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed));
+            assertFalse(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed));
+            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed.add(WEST_CURRENT)));
+            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, forward(0.02 * 0.98F)));
+            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, new Vec3(0.02, 0.0, 0.0), slowed));
         }
     }
 

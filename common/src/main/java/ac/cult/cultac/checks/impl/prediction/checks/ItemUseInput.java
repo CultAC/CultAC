@@ -10,7 +10,6 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UncertaintyHelper
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
-import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,7 +61,7 @@ public final class ItemUseInput {
      */
     private static Vec3 unthresholded(PredictionResult result, PredVector before, Vec3 push) {
         ClientVersion version = result.getSimulationContext().getVersion();
-        if (version.isOlderThan(ClientVersion.V_1_21_5) || WaterCurrent.sumsImpulses(result.getPlayer())) return push;
+        if (version.isOlderThan(ClientVersion.V_1_21_5)) return push;
         if (!before.reasonMovedAxisSince(INERTIA_THRESHOLD, null, true)
                 && !before.reasonMovedAxisSince(INERTIA_THRESHOLD, null, false)) {
             return push;
