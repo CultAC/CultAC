@@ -8,6 +8,8 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityEnderDragon;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityEnderDragon;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
@@ -47,6 +49,7 @@ class EntityViewCountInvariantTest {
         accept.put(
                 "POSE_COLLISION",
                 e -> e.isBoat() || e.isMinecart() || e.type == EntityTypeIds.SHULKER || e.isHappyGhast());
+        accept.put("ENDER_DRAGONS", e -> e instanceof PacketEntityEnderDragon);
         accept.put("UNKNOWN_COLLISION", unknown);
         accept.put("COLLISION_OR_PLAYER", unknown.or(e -> e instanceof PacketEntityPlayer));
         int[] index = new int[accept.size()];
