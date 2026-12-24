@@ -188,6 +188,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     boolean lastMovementWasSetback = false;
     CarriedPush carriedPush = CarriedPush.IDENTITY;
     SimpleCollisionBox pushesWhileLoadingLevel = null;
+    // Until the travel after the teleport that turned the velocity; null when the packets show the turn.
+    private @Nullable KeptVelocityTurn keptVelocityTurn;
     int ticksWhileLoadingLevel = 0;
     PredictionCarry profileCarry;
     // Entity#pistonDeltas of the local player, which every block-entity pass the model commits updates.
@@ -1075,6 +1077,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 GetBoundingBox.getCollisionBoxForPlayer(this.player, position.x, position.y, position.z);
         if (!this.player.compensatedEntities.getSelf().inVehicle()) {
             this.carriedPush = this.carriedPush.after(teleportData);
+            this.keptVelocityTurn = this.player.isBedrockMovement() ? null : KeptVelocityTurn.of(teleportData);
             if (this.pushesWhileLoadingLevel != null) {
                 this.pushesWhileLoadingLevel = inheritedRange(teleportData, this.pushesWhileLoadingLevel);
                 if (this.pushesWhileLoadingLevel == null) this.ticksWhileLoadingLevel = 0;
@@ -1929,6 +1932,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.lastPredictionOfReplacedPlayer = false;
             this.cameraTickClearedStuckSpeed = false;
             this.pushesWhileLoadingLevel = null;
+            this.keptVelocityTurn = null;
             this.ticksWhileLoadingLevel = 0;
             this.lastXRot = xRot;
             this.lastYRot = yRot;
@@ -2404,6 +2408,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** As {@link #seedStartingVelocities(Collection)}, {@code difference} being the part only flagged reports explain. */
     public void seedStartingVelocities(Collection<Vec3> velocities, Vec3 difference) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
+        this.keptVelocityTurn = null;
         this.carriedDifference = difference;
     }
 
@@ -3127,6 +3132,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void handleRespawn() {
+        this.keptVelocityTurn = null;
         this.leftInAir = false;
         this.groundHold.reset();
         this.lastOnGround = DesyncStatus.FALSE;
@@ -4756,6 +4762,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     public CarriedPush getCarriedPush() {
         return this.carriedPush;
+    }
+
+    public @Nullable KeptVelocityTurn getKeptVelocityTurn() {
+        return this.keptVelocityTurn;
     }
 
     /**
