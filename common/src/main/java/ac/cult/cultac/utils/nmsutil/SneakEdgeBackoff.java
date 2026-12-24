@@ -771,7 +771,7 @@ public final class SneakEdgeBackoff {
      * Player#travel's pull of a swimming player's vertical delta toward its look, after LocalPlayer#aiStep's
      * goDownInWater and before LivingEntity#travelInWater's move.
      */
-    static double swimPull(CultPlayer player, SimulationContext context, double deltaY) {
+    public static double swimPull(CultPlayer player, SimulationContext context, double deltaY) {
         double lookY =
                 ReachUtils.getLook(player, context.getXRot(), context.getYRot()).getY();
         Vec3 from = context.getStart();

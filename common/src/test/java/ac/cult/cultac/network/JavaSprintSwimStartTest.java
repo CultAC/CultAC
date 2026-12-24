@@ -30,6 +30,8 @@ import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * A client in deep water starts sprinting while its eye is under the surface. Entity#updateSwimming swims it on the next
@@ -148,6 +150,58 @@ class JavaSprintSwimStartTest {
         double gravity = 0.08 / 16.0;
         if (falling && Math.abs(y - 0.005) >= 0.003 && Math.abs(y - gravity) < 0.003) return -0.003;
         return y - gravity;
+    }
+
+    /**
+     * A sprinter whose first tick shoots it out of the water swims on the next one: LocalPlayer#isUnderWater is the eye
+     * of the last tick and Entity#updateSwimming's block fluid is that of the feet. Player#travel pulls it toward a
+     * level or falling look, and toward a rising one while jump is held.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, 30, false", "V_26_2, 30, false", "V_26_3, 30, false",
+        "V_1_21_11, -37, true", "V_26_2, -37, true", "V_26_3, -37, true"
+    })
+    void aSwimThatStartsOverTheSurfacePullsTowardTheLook(ClientVersion version, float pitch, boolean jump)
+            throws Exception {
+        PredictionResult pulled = leaveTheWater(version, pitch, jump, true, 1.0);
+        assertExact(pulled, version + " pitch " + pitch);
+        assertFalse(
+                leaveTheWater(version, pitch, jump, true, 1.5).getOffset() < 1.0E-3, "a pull half again as strong");
+        assertFalse(leaveTheWater(version, pitch, jump, false, 1.0).getOffset() < 1.0E-3, "a pull without a sprint");
+    }
+
+    /** Player#travel leaves a swimmer that looks up alone while no jump is held and its head is out of the water. */
+    @Test
+    void aRisingLookOverTheSurfaceDoesNotPullWithoutJump() throws Exception {
+        assertExact(leaveTheWater(ClientVersion.V_26_3, -37, false, true, 0.0), "no pull");
+        assertFalse(leaveTheWater(ClientVersion.V_26_3, -37, false, true, 1.0).getOffset() < 1.0E-3, "a pull");
+    }
+
+    /** The tick after a rise out of the water, moved by {@code pull} times Player#travel's pull. */
+    private static PredictionResult leaveTheWater(
+            ClientVersion version, float pitch, boolean jump, boolean sprints, double pull) throws Exception {
+        try (var f = pool(FLOOR_Y + 2, version)) {
+            f.player.xRot = 0.0F;
+            f.player.yRot = pitch;
+            double lookY = -f.player.trigHandler.sin(pitch * ((float) Math.PI / 180F));
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 1.05, 0.5);
+            Vec3 velocity = new Vec3(0.0, 1.9, 0.0);
+            f.place(position, velocity);
+            if (sprints) command(f, PlayerCommandAction.START_SPRINTING);
+            f.input(sprints ? FORWARD_SPRINT : FORWARD);
+            Vec3 delta = velocity.add(ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, 0.0F));
+            position = position.add(delta);
+            assertExact(f.tick(position, false), "the rise");
+
+            if (sprints) command(f, PlayerCommandAction.STOP_SPRINTING);
+            f.input(new ServerboundPlayerInput(true, false, false, false, jump, false, false));
+            double y = delta.y * 0.8F - (sprints ? 0.0 : 0.005);
+            y += (lookY - y) * (lookY < -0.2 ? 0.085 : 0.06) * pull;
+            Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, 0.0F);
+            position = position.add(input.x, y, delta.z * (sprints ? 0.9F : 0.8F) + input.z);
+            return f.tick(position, false);
+        }
     }
 
     /**
