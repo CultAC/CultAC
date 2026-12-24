@@ -1816,6 +1816,22 @@ public class CompensatedWorld {
                 .toList();
     }
 
+    /**
+     * A block the client's own level sets without a prediction or a server update, as PistonBaseBlock#triggerEvent and
+     * PistonMovingBlockEntity do. ClientLevel#setBlock writes it over a pending prediction and leaves the state the
+     * server verified there, which BlockStatePredictionHandler#endPredictionsUpTo puts back at the acknowledgement.
+     */
+    int updateClientLevelBlock(int x, int y, int z, int newState) {
+        long position = BlockPos.asLong(x, y, z);
+        BlockPrediction pending =
+                isCurrentlyPredicting || player.isBedrockMovement() ? null : originalServerBlocks.remove(position);
+        try {
+            return updateBlock(x, y, z, newState);
+        } finally {
+            if (pending != null) originalServerBlocks.put(position, pending);
+        }
+    }
+
     public int updateBlock(int x, int y, int z, int newState) {
         newState = ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(newState));
         BlockPos asVector = new BlockPos(x, y, z);
