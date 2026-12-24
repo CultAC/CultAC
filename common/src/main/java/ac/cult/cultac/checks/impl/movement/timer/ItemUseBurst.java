@@ -40,9 +40,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
  *
  * <p>The client's real-time span of a use contains the span observed here: it sent the use
  * before it arrived, and processes the server's stop after it was sent. Minecraft#runTick runs at
- * most 10 due ticks per frame and drops the rest, so a use that ends in a late frame is not charged
- * for the due ticks that follow its end, and a longer stall is charged by the client ticks sent for
- * it, not its wall time.
+ * most 10 due ticks per frame and drops the rest.
  */
 @RunsUnheld
 public final class ItemUseBurst extends Check implements PostPredictionListener, ClientTickEndListener {
@@ -143,7 +141,7 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     /**
      * The client handled entity event 9. {@code main} and {@code off} are the client-view hand stacks before it.
      * Player#handleEntityEvent finishes the client's current use, so a use pressed before the event arrived loses a
-     * single item the server still uses. Observe-only sends the client nothing, so its use stays charged.
+     * single item the server still uses.
      */
     public void clientCompleted(SimItemStack main, SimItemStack off) {
         if (!player.usesModernJavaItemUse() || player.isObserveOnly()) return;
