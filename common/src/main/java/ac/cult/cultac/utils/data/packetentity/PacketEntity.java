@@ -1719,6 +1719,15 @@ public class PacketEntity {
         return localInterpolationClientTick == player.packetStateData.acceptedClientTick;
     }
 
+    /**
+     * Ends the tick this root ran for the local player when the timer rejects its end. acceptedClientTick stays, and
+     * the root's next tick runs all of its own steps.
+     */
+    public void onRejectedTickEnd(CultPlayer player) {
+        localInterpolationClientTick = Integer.MIN_VALUE;
+        activeInterpolationClientTick = Integer.MIN_VALUE;
+    }
+
     /** Where the root stood before {@link #interpolateBeforeLocalTravel} stepped it this client tick, if it did. */
     public @Nullable Vec3 positionBeforeLocalInterpolation(CultPlayer player) {
         return interpolatedBeforeLocalTravel(player) ? positionBeforeLocalInterpolation : null;

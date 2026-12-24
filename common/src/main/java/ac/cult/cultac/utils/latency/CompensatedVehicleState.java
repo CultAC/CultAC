@@ -815,6 +815,8 @@ public final class CompensatedVehicleState implements Debuggable {
         interpolationReportTravel = null;
         // The count stays the same for the next tick, so the decision counts as one of the tick before.
         recordItemControlDecision(player.packetStateData.acceptedClientTick - 1);
+        PacketEntity root = entities.playerEntity.getRiding();
+        if (root != null) root.onRejectedTickEnd(player);
     }
 
     private boolean hasCurrentInterpolationReport(PacketEntity vehicle) {

@@ -76,6 +76,13 @@ public class PacketEntityRideable extends PacketEntity {
         if (baseTickPosition != null) onBaseTick(player, baseTickPosition);
     }
 
+    @Override
+    public void onRejectedTickEnd(CultPlayer player) {
+        super.onRejectedTickEnd(player);
+        baseTickClientTick = Integer.MIN_VALUE;
+        boost.onRejectedTickEnd();
+    }
+
     /** The state this type's own tick updates around its Entity#baseTick at {@code at}. */
     protected void onBaseTick(CultPlayer player, Vec3 at) {}
 

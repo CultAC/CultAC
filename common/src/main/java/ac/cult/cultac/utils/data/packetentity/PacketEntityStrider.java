@@ -56,6 +56,13 @@ public class PacketEntityStrider extends PacketEntityRideable {
         super.interpolateBeforeLocalTravel(player);
     }
 
+    @Override
+    public void onRejectedTickEnd(CultPlayer player) {
+        super.onRejectedTickEnd(player);
+        if (localTick == player.packetStateData.acceptedClientTick) calculateLocalWalkAnimation(player);
+        localTick = Integer.MIN_VALUE;
+    }
+
     /**
      * From 26.3 the report of this tick's travel, at {@code reported}, follows the block-entity pass, which shoved the
      * root by {@code shove} after LivingEntity#aiStep updated its walk animation.
