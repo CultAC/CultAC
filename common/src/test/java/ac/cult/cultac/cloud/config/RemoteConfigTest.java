@@ -54,7 +54,7 @@ class RemoteConfigTest {
                 byte[] answer = (path.endsWith("/cloud-flags/pending")
                                 ? "{\"pollSeconds\":5,\"flags\":[]}"
                                 : path.endsWith("/config/pending")
-                                        ? "{\"pollSeconds\":5,\"report\":true,\"config\":null}"
+                                        ? "{\"pollSeconds\":5,\"enabled\":true,\"report\":true,\"config\":null}"
                                         : "{}")
                         .getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, answer.length);
@@ -97,8 +97,8 @@ class RemoteConfigTest {
     }
 
     @Test
-    void asShippedTheServerAsksForNoConfigAndTellsNothingOfItsFiles() throws Exception {
-        CloudModule.configReloaded();
+    void explicitOptOutNeverPollsOrReports() throws Exception {
+        reload(false);
         await("/api/v1/cloud-flags/pending?server=smp&exact=1");
         Thread.sleep(QUIET_MILLIS);
         assertFalse(config(), asked.toString());
@@ -106,8 +106,8 @@ class RemoteConfigTest {
     }
 
     @Test
-    void onItAsksAndTellsAndOffAgainItStops() throws Exception {
-        reload(true);
+    void defaultAllowsThePanelAndOneServerCanStillOptOut() throws Exception {
+        CloudModule.configReloaded();
         await("/api/v1/config/pending?server=smp&");
         await("/api/v1/config/files");
         await("/api/v1/cloud-flags/pending?server=smp&exact=1&config=1");

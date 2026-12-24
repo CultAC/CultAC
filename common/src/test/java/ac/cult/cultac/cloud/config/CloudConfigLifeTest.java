@@ -729,7 +729,7 @@ class CloudConfigLifeTest {
                 status,
                 nonsense
                         ? "<html>"
-                        : "{\"pollSeconds\":5,\"report\":" + asksForFiles + ",\"config\":" + config(have) + "}");
+                        : "{\"pollSeconds\":5,\"enabled\":true,\"report\":" + asksForFiles + ",\"config\":" + config(have) + "}");
         if (slowAnswers) {
             CompletableFuture<Answer> answer = new CompletableFuture<>();
             late.add(new Late(answer, then, wanted, pollers, step));

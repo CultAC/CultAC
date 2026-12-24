@@ -275,8 +275,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true: folosește setările din pagina Config a portalului cloud. false: contează doar aceste fișiere.
-  remote-config: false
+  # Permite setările activate în portal. Cu false se folosesc doar fișierele locale.
+  remote-config: true
   # Ce hotărăște acest server: setări (Simulation.threshold, alerts), on:<check> sau punishments.
   remote-config-keep: []
   # Ce pot executa aici grupurile de pedepse ale portalului în afară de kick și ban.

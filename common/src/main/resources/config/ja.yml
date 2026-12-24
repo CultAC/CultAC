@@ -279,8 +279,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true: クラウドポータルの Config ページの設定を使います。false: ここのファイルだけが有効です。
-  remote-config: false
+  # ポータルで有効にした場合に設定を使用します。false なら常にローカルファイルを使います。
+  remote-config: true
   # このサーバー自身が決めるもの: 設定 (Simulation.threshold, alerts)、on:<check>、または punishments。
   remote-config-keep: []
   # クラウドポータルの処罰グループがキックと BAN のほかにここで実行できるコマンド。

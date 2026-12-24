@@ -273,8 +273,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true: gebruik de instellingen van de Config-pagina in het cloudportaal. false: alleen deze bestanden tellen.
-  remote-config: false
+  # Sta instellingen toe als ze in het portaal zijn ingeschakeld. Gebruik false voor alleen lokale bestanden.
+  remote-config: true
   # Wat deze server zelf bepaalt: instellingen (Simulation.threshold, alerts), on:<check> of punishments.
   remote-config-keep: []
   # Wat strafgroepen van het cloudportaal hier naast kicks en bans mogen uitvoeren.

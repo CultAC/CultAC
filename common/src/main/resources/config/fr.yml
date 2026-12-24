@@ -272,8 +272,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true : utiliser les réglages de la page Config du portail cloud. false : seuls ces fichiers comptent.
-  remote-config: false
+  # Autorise les réglages activés dans le portail. Avec false, seuls les fichiers locaux sont utilisés.
+  remote-config: true
   # Ce que ce serveur décide lui-même : réglages (Simulation.threshold, alerts), on:<check> ou punishments.
   remote-config-keep: []
   # Ce que les groupes de sanctions du portail peuvent exécuter ici en plus des expulsions et des bannissements.

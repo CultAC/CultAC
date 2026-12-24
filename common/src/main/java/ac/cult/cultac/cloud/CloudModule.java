@@ -47,7 +47,7 @@ public final class CloudModule {
 
     /** Whether {@code config}, the server's own files, lets the cloud portal set this server's config. */
     public static boolean remoteConfig(ConfigManager config) {
-        return config.getBooleanElse("cloud.remote-config", false);
+        return config.getBooleanElse("cloud.remote-config", true);
     }
 
     /** Whether the cloud portal sets this server's config: its own files let it, and the upload is configured. */

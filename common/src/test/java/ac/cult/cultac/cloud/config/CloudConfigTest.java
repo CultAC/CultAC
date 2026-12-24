@@ -73,7 +73,7 @@ class CloudConfigTest {
     private static final String KEY = "intake-secret-123";
     private static final String FIRST = "a".repeat(64);
     private static final String SECOND = "b".repeat(64);
-    private static final String NOTHING = "{\"pollSeconds\":5,\"report\":false,\"config\":null}";
+    private static final String NOTHING = "{\"pollSeconds\":5,\"enabled\":true,\"report\":false,\"config\":null}";
 
     private record Seen(String method, String uri, String authorization, String body) {}
 
@@ -192,7 +192,6 @@ class CloudConfigTest {
         service.start();
         TestConfigFiles.read(folder, "en");
         edit("config.yml", "  url: \"\"\n  api-key: \"\"", "  url: \"" + base() + "\"\n  api-key: \"" + KEY + "\"");
-        edit("config.yml", "  remote-config: false", "  remote-config: true");
         startServer();
         // A logger nobody refers to is collected with its handlers.
         logger = LogUtil.getLogger();
@@ -255,7 +254,7 @@ class CloudConfigTest {
     }
 
     private static String push(String id, int number, boolean files, Map<String, Object> values) {
-        return "{\"pollSeconds\":5,\"report\":false,\"config\":" + TestRevisions.config(id, number, files, values)
+        return "{\"pollSeconds\":5,\"enabled\":true,\"report\":false,\"config\":" + TestRevisions.config(id, number, files, values)
                 + "}";
     }
 
@@ -381,7 +380,7 @@ class CloudConfigTest {
         assertEquals("[]", result.get("kept").toString());
         assertTrue(lastGet().uri().contains("&have=" + FIRST + "&"), lastGet().uri());
 
-        pending = "{\"pollSeconds\":5,\"config\":{\"revision\":\"" + FIRST + "\",\"number\":2,\"base\":\"files\"}}";
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"config\":{\"revision\":\"" + FIRST + "\",\"number\":2,\"base\":\"files\"}}";
         poll();
         result = results(2).getLast();
         assertEquals("applied", result.get("state").getAsString());
@@ -458,7 +457,7 @@ class CloudConfigTest {
         assertEquals(FIRST, TestRevisions.saved(Files.readString(saved())).id());
         assertEquals(1, lines().size());
 
-        pending = "{\"pollSeconds\":5,\"config\":{\"revision\":\"" + FIRST + "\",\"number\":7,\"base\":\"files\"}}";
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"config\":{\"revision\":\"" + FIRST + "\",\"number\":7,\"base\":\"files\"}}";
         poll();
         poll();
         assertTrue(lastGet().uri().contains("&have=" + FIRST + "&"));
@@ -467,7 +466,7 @@ class CloudConfigTest {
         assertEquals(List.of(), lines());
 
         // The same values as another version, such as an undo of an undo, change nothing but the number.
-        pending = "{\"pollSeconds\":5,\"config\":{\"revision\":\"" + FIRST + "\",\"number\":9,\"base\":\"files\"}}";
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"config\":{\"revision\":\"" + FIRST + "\",\"number\":9,\"base\":\"files\"}}";
         poll();
         assertEquals(9, results(2).getLast().get("number").getAsInt());
         assertEquals(9, TestRevisions.saved(Files.readString(saved())).number());
@@ -1217,10 +1216,33 @@ class CloudConfigTest {
     // ---------------------------------------------------------------- the files
 
     @Test
+    void thePanelMustExplicitlyAllowReportsAndRevisionsAndCanSwitchBackWithoutARestart() throws Exception {
+        String active = push(FIRST, 1, Map.of("prefix", "first")).replace("\"report\":false", "\"report\":true");
+        pending = active.replace("\"enabled\":true,", "");
+        poll();
+        assertEquals(0, posts("/files").size());
+        assertEquals(0, server.reloads);
+        pending = active;
+        poll();
+        await(() -> posts("/files").size() == 1);
+        assertEquals("first", prefix());
+
+        pending = active.replace("\"enabled\":true", "\"enabled\":false");
+        poll();
+        assertEquals("&bCult &8»", prefix());
+        assertFalse(Files.exists(saved()));
+        assertEquals(1, posts("/files").size());
+        pending = active;
+        poll();
+        assertEquals("first", prefix());
+        assertEquals(3, server.reloads);
+    }
+
+    @Test
     void theFilesAreToldWhenTheServiceAsksAndWhenTheyChanged() throws Exception {
         poll();
         assertEquals(0, posts("/files").size());
-        pending = "{\"pollSeconds\":5,\"report\":true,\"config\":null}";
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"report\":true,\"config\":null}";
         poll();
         await(() -> posts("/files").size() == 1);
         FilesReport report = FilesReport.of(server.files().serverFiles());
@@ -1249,7 +1271,7 @@ class CloudConfigTest {
 
         filesStatus = 400;
         pending =
-                "{\"pollSeconds\":5,\"report\":true,\"config\":" + TestRevisions.config(FIRST, 1, true, Map.of()) + "}";
+                "{\"pollSeconds\":5,\"enabled\":true,\"report\":true,\"config\":" + TestRevisions.config(FIRST, 1, true, Map.of()) + "}";
         poll();
         poll();
         await(() -> posts("/files").size() == 4);
@@ -1279,7 +1301,7 @@ class CloudConfigTest {
                 folder.resolve("punishments.yml"),
                 groups + "punishment-check-name-version: 5\ncult-config-version: 7\n");
         startServer();
-        pending = "{\"pollSeconds\":5,\"report\":true,\"config\":"
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"report\":true,\"config\":"
                 + TestRevisions.config(FIRST, 1, true, Map.of("prefix", "first")) + "}";
         poll();
         poll();
@@ -1298,7 +1320,7 @@ class CloudConfigTest {
         startServer();
         lines();
         for (String answer : List.of(
-                "{\"pollSeconds\":5,\"report\":true,\"config\":null}",
+                "{\"pollSeconds\":5,\"enabled\":true,\"report\":true,\"config\":null}",
                 push(FIRST, 1, Map.of("prefix", "first", "g:mine:on", true)),
                 push(SECOND, 2, Map.of("webhook", "x", "bridge.secret", "y", "al:Timer", -1)),
                 push(SECOND, 3, false, Map.of("prefix", "second", "no.such.key", 1)))) {
