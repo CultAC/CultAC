@@ -52,7 +52,7 @@ public final class EntityPositionWorlds {
             if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) continue;
             if (vehicle != null && entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
             if (!UnknownCollisionProvider.collidesAtPossiblePositions(
-                    player.compensatedEntities.getSelf(), vehicle, playerPos, entity, envelope, scratch)) {
+                    player, vehicle, playerPos, entity, envelope, scratch)) {
                 continue;
             }
             SimpleCollisionBox stepped = boxAfterItsTick(player, vehicle, entity);

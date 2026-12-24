@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UnknownCollisionProvider;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -17,6 +18,7 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.enums.Pose;
@@ -107,20 +109,91 @@ class JavaEntityScaleTickTest {
                         f.place(START, Vec3.ZERO);
                         f.input(NONE);
                         var entities = f.player.compensatedEntities;
-                        double beside = type == EntityTypeIds.SHULKER ? 1 : 2.5;
+                        // HappyGhast#sanitizeScale caps the scale at 1.
+                        double small = type == EntityTypeIds.SHULKER ? 1 : .5;
+                        double beside = type == EntityTypeIds.SHULKER ? 1 : 1.9;
                         entities.addEntity(ENTITY, type, START.add(0, 1.6, beside), 0, 0, 0);
                         PacketEntity entity = entities.getEntity(ENTITY);
                         if (entity instanceof PacketEntityHappyGhast ghast) ghast.staysStill = true;
-                        scale(f, ENTITY, grows ? 1 : 2);
+                        scale(f, ENTITY, grows ? small : 2 * small);
                         entity.refreshDimensions(f.player);
                         if (respawned) entities.appendSelfToClientTickOrder();
                         assertEquals(grows, standingFits(f));
-                        scale(f, ENTITY, grows ? 2 : 1);
+                        scale(f, ENTITY, grows ? 2 * small : small);
                         assertEquals(grows != respawned, standingFits(f), type + " " + respawned + " " + grows);
                         assertTrue(f.player.canPlayerFitWithinBlocksAndEntitiesWhen(
                                 Pose.CROUCHING, START.x, START.y, START.z));
                     }
                 }
+            }
+        }
+    }
+
+    /** The player starts inside the old box, which HappyGhast#canBeCollidedWith refuses, and above the new top. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    void aFallOntoAHappyGhastThatShrankBeforeThePlayerTickedEndsThere(ProtocolVersion protocol, ClientVersion client)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, client)) {
+            f.place(START, Vec3.ZERO);
+            f.input(NONE);
+            var entities = f.player.compensatedEntities;
+            Vec3 landing = START.add(0, -0.04, 0);
+            entities.addEntity(ENTITY, EntityTypeIds.HAPPY_GHAST, landing.add(0, -2, 0), 0, 0, 0);
+            entities.appendSelfToClientTickOrder();
+            assertExact(f.tick(START, false));
+            scale(f, ENTITY, .5);
+            assertExact(f.tick(landing, true));
+        }
+    }
+
+    /** A player on the old top is below the new one, which HappyGhast#canBeCollidedWith refuses, and falls inside. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    void aPlayerOnAHappyGhastThatGrewFallsOnceTheGhastHasTicked(ProtocolVersion protocol, ClientVersion client)
+            throws Exception {
+        for (boolean respawned : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture(protocol, client)) {
+                f.place(START, new Vec3(0, FIRST_FALL, 0));
+                f.input(NONE);
+                var entities = f.player.compensatedEntities;
+                entities.addEntity(ENTITY, EntityTypeIds.HAPPY_GHAST, START.add(0, -2, 0), 0, 0, 0);
+                scale(f, ENTITY, .5);
+                entities.getEntity(ENTITY).refreshDimensions(f.player);
+                if (respawned) entities.appendSelfToClientTickOrder();
+                assertExact(f.tick(START, true));
+                assertExact(f.tick(START, true));
+                scale(f, ENTITY, 1);
+                if (!respawned) assertExact(f.tick(START, true));
+                assertExact(f.tick(CONTACT, false));
+                assertExact(f.tick(SECOND, false));
+            }
+        }
+    }
+
+    /** HappyGhast#canBeCollidedWith admits a player whose feet are at or above its top, here only at its old size. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    void aGrownHappyGhastAdmitsThePlayerByItsTopInThePlayersTick(ProtocolVersion protocol, ClientVersion client)
+            throws Exception {
+        for (boolean respawned : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture(protocol, client)) {
+                f.place(START, Vec3.ZERO);
+                var entities = f.player.compensatedEntities;
+                entities.addEntity(ENTITY, EntityTypeIds.HAPPY_GHAST, START.add(0, -3, 0), 0, 0, 0);
+                scale(f, ENTITY, .5);
+                entities.getEntity(ENTITY).refreshDimensions(f.player);
+                if (respawned) entities.appendSelfToClientTickOrder();
+                scale(f, ENTITY, 1);
+                assertEquals(
+                        !respawned,
+                        UnknownCollisionProvider.collidesAtPossiblePositions(
+                                f.player,
+                                null,
+                                START,
+                                entities.getEntity(ENTITY),
+                                new SimpleCollisionBox(),
+                                new SimpleCollisionBox()));
             }
         }
     }
