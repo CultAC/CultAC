@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -15,7 +17,9 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -28,6 +32,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 class PistonMovedPusherTest {
     private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
     private static final int PUSHER = 71;
+    private static final float HORSE_SPEED = 0.145F;
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final BlockPos PISTON = new BlockPos(3, FLOOR_Y + 1, -1);
     /** Flush with the piston's front face. */
     private static final Vec3 SPAWN = new Vec3(3.5, FLOOR_Y, (double) (0.6F / 2.0F));
@@ -77,6 +84,71 @@ class PistonMovedPusherTest {
         }
     }
 
+    /**
+     * ClientLevel#tickEntities runs the pusher's LivingEntity#pushEntities before Level#tickBlockEntities moves it, so a
+     * piston that takes it out of the player's reach leaves that tick's push.
+     */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2"})
+    void aPlayerAPistonTakesAwayStillPushesInThatTick(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            Vec3 pusher = new Vec3(2.8, FLOOR_Y, SPAWN.z);
+            Vec3 beside = new Vec3(2.45, FLOOR_Y, -0.01);
+            f.place(beside, Vec3.ZERO);
+            PredictionResult stood = f.tick(beside, true);
+            assertTrue(exact(stood), describe(stood));
+
+            f.addRemotePlayer(PUSHER + 1, pusher, GameMode.SURVIVAL);
+            startExtending(f);
+            stood = f.tick(beside, true);
+            assertTrue(exact(stood), describe(stood));
+            double reach = 0.6 + 0.2;
+            assertTrue(f.player.compensatedEntities.getEntity(PUSHER + 1).clientPhysicalPosition.z - beside.z > reach);
+
+            PredictionResult pushed = f.tick(beside.add(push(pusher, beside)), true);
+            assertTrue(exact(pushed), describe(pushed));
+        }
+    }
+
+    /**
+     * Entity#move with MoverType.PISTON clears the ground of a horse its rider controls, so the travel after the shove
+     * takes AbstractHorse's air speed, a tenth of its ground speed, and moves on from the shoved place. The seat of the
+     * shoving tick is the one Entity#rideTick gave the rider before the pistons ran.
+     */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2"})
+    void aPistonLiftsTheGroundFromTheHorseThePlayerSteers(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            Vec3 start = new Vec3(3.2, FLOOR_Y, (double) (1.3964844F / 2.0F));
+            f.player.compensatedEntities.addEntity(90, EntityTypeIds.HORSE, start, 0, 0, 0);
+            var horse = (PacketEntityHorse) f.player.compensatedEntities.getEntity(90);
+            horse.hasSaddle = true;
+            horse.isTame = true;
+            horse.movementSpeedAttribute = HORSE_SPEED;
+            horse.onGround = true;
+            f.setPassengers(90, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var processor = f.player.checkManager.getSimulationProcessor();
+            processor.setLastOnGround(DesyncStatus.TRUE);
+            processor.seedStartingVelocity(new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+            f.player.xRot = -90.0F;
+            f.input(FORWARD);
+            f.tickEnd();
+
+            startExtending(f);
+            Vec3 walked = start.add(HORSE_SPEED, 0, 0);
+            f.input(FORWARD);
+            PredictionResult walk = f.rideTick(walked, true);
+            assertTrue(exact(walk), describe(walk));
+            assertEquals(walked.z, f.player.compensatedEntities.lastRideTickSeat().z, 1.0E-6);
+
+            Vec3 shoved = walked.add((0.6F * 0.91F + 0.1F) * HORSE_SPEED, 0, 0.51);
+            f.input(FORWARD);
+            PredictionResult pushed = f.rideTick(shoved, true);
+            assertTrue(exact(pushed), describe(pushed));
+        }
+    }
+
     /** The server's next relative move adds to the last position it sent, which the piston leaves alone. */
     @Test
     void theCodecBaseStaysWhereTheServerPutIt() throws Exception {
@@ -90,16 +162,20 @@ class PistonMovedPusherTest {
 
     /** Two ticks sweep the head out, and the third runs the pushes that the next travel moves by. */
     private static void extend(JavaTickFixture f) {
+        startExtending(f);
+        for (int tick = 0; tick < 3; tick++) {
+            PredictionResult stood = f.tick(PLAYER, true);
+            assertTrue(exact(stood), describe(stood));
+        }
+    }
+
+    private static void startExtending(JavaTickFixture f) {
         JavaPistonSlimeLaunchTest.blockEvent(
                 f,
                 PISTON,
                 0,
                 Direction.SOUTH.get3DDataValue(),
                 f.player.compensatedWorld.getBlockStateIdAt(PISTON));
-        for (int tick = 0; tick < 3; tick++) {
-            PredictionResult stood = f.tick(PLAYER, true);
-            assertTrue(exact(stood), describe(stood));
-        }
     }
 
     private static JavaTickFixture fixture(ClientVersion version) throws Exception {
@@ -118,8 +194,12 @@ class PistonMovedPusherTest {
 
     /** Entity#push from {@link #SHOVED}. */
     private static Vec3 push() {
-        double x = PLAYER.x - SHOVED.x;
-        double z = PLAYER.z - SHOVED.z;
+        return push(SHOVED, PLAYER);
+    }
+
+    private static Vec3 push(Vec3 pusher, Vec3 pushed) {
+        double x = pushed.x - pusher.x;
+        double z = pushed.z - pusher.z;
         double root = Math.sqrt(Math.max(Math.abs(x), Math.abs(z)));
         return new Vec3(x / root * 0.05F, 0, z / root * 0.05F);
     }

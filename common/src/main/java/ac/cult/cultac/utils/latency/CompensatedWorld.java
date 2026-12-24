@@ -2310,6 +2310,7 @@ public class CompensatedWorld {
         } else {
             clientBlockEntities.skipTick();
         }
+        pistons.settleShovedEntities();
     }
 
     /**

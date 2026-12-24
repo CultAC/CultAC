@@ -51,6 +51,8 @@ public final class CompensatedWorldPistons {
     private Direction noClip;
     // The last block-entity pass's shoves of the local player; null when it had none or the position was set since.
     private UnreportedShove unreportedShove;
+    // The last pass's remote entities, until settleShovedEntities.
+    private List<EntityPass> shovedEntities = List.of();
 
     // Entity#pistonDeltas and pistonDeltasGameTime of the local player
     private final double[] pistonDeltas = new double[3];
@@ -361,6 +363,7 @@ public final class CompensatedWorldPistons {
 
     void tickClientTickEnd() {
         unreportedShove = null;
+        shovedEntities = List.of();
         if (!activePistons.isEmpty()) {
             captureClientTickPistonMovement();
             activePistons.removeIf(PistonData::tickIfGuaranteedFinished);
@@ -371,6 +374,7 @@ public final class CompensatedWorldPistons {
     void clear() {
         activePistons.clear();
         movingPistonStates.clear();
+        shovedEntities = List.of();
         newLocalPlayer();
     }
 
@@ -749,13 +753,24 @@ public final class CompensatedWorldPistons {
         if (pass != null && pass.moved) {
             unreportedShove = new UnreportedShove(pass.from, pass.position, pass.onGround);
         }
-        for (EntityPass entityPass : entityPasses) entityPass.settle();
+        shovedEntities = entityPasses;
+    }
+
+    /**
+     * Places the entities this tick's pass shoved. Level#tickBlockEntities follows ClientLevel#tickEntities, where they
+     * pushed from their old places, so it must run after the tick-end handlers.
+     */
+    void settleShovedEntities() {
+        List<EntityPass> shoved = shovedEntities;
+        shovedEntities = List.of();
+        for (EntityPass entityPass : shoved) entityPass.settle();
     }
 
     /**
      * The resting entities around the moving pistons that can push the player: PistonMovingBlockEntity shoves every
      * entity on the client too, and one the server never moves stays where the shove left it. Only for the clients whose
-     * look packets {@link PacketEntity} interpolates to the entity's own position.
+     * look packets {@link PacketEntity} interpolates to the entity's own position. The vehicle the local player rides is
+     * left to {@link #tickPlayerInPistonPushingArea}: its next travel takes the shove from the place it reported.
      */
     private List<EntityPass> entityPasses() {
         ClientVersion version = player.getClientVersion();
@@ -764,9 +779,15 @@ public final class CompensatedWorldPistons {
                 || !world.clientRunsNormally()) {
             return List.of();
         }
+        PacketEntity selfRoot = player.compensatedEntities.selfRidingRoot();
+        PacketEntity serverRoot = player.compensatedEntities.serverVehicleRoot();
         List<EntityPass> passes = null;
         for (PacketEntity entity : player.compensatedEntities.pushOrCollideCandidates()) {
-            if (!entity.isLivingEntity() || entity.type == EntityTypeIds.SHULKER || !nearMovingPiston(entity)) continue;
+            if (!entity.isLivingEntity()
+                    || entity.type == EntityTypeIds.SHULKER
+                    || entity == selfRoot
+                    || entity == serverRoot
+                    || !nearMovingPiston(entity)) continue;
             SimpleCollisionBox box = entity.restingBox();
             if (box == null) continue;
             if (passes == null) passes = new ArrayList<>();
@@ -780,7 +801,8 @@ public final class CompensatedWorldPistons {
         if (position == null) return false;
         for (MovingPistonState state : movingPistonStates.values()) {
             BlockPos pos = state.pos();
-            if (Math.abs(position.x - pos.getX()) < 4.0D
+            if (state.progress() < 1.0F
+                    && Math.abs(position.x - pos.getX()) < 4.0D
                     && Math.abs(position.y - pos.getY()) < 6.0D
                     && Math.abs(position.z - pos.getZ()) < 4.0D) return true;
         }
@@ -1000,7 +1022,7 @@ public final class CompensatedWorldPistons {
         }
 
         private void settle() {
-            if (!moved) return;
+            if (!moved || entity.getRiding() != null) return;
             entity.moveResting(
                     resting.copy().offset(position.x - from.x, position.y - from.y, position.z - from.z));
         }
