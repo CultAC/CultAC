@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.movement;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.CultProcessor;
+import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaStriderFloat;
@@ -90,6 +91,20 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
 
     @Override
     public void onPlayerTickEnd(final PacketReceiveEvent event) {
+        endClientTick(false);
+    }
+
+    /** The client ran the tick whose end the timer rejects, which acceptedClientTick does not count. */
+    public void onRejectedTickEnd() {
+        zeroVerticalCarryTick--;
+        endClientTick(true);
+    }
+
+    private void endClientTick(boolean rejected) {
+        long period = ItemUseBurst.periodNanos(player.packetStateData.serverTickRate, false);
+        player.vehicleData.tickClock = Math.min(
+                System.nanoTime(),
+                Math.max(player.vehicleData.tickClock + period, player.getPlayerClockAtLeast()));
         // LocalPlayer#sendChanges ends a controlling rider's tick with its sprint flag equal to the last command sent.
         // LocalPlayer#aiStep ends a passenger's tick with the flag cleared unless the input it sent holds forward
         // impulse (LocalPlayer#canStartSprinting, LocalPlayer#shouldStopRunSprinting).
@@ -102,28 +117,15 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         player.vehicleData.camelSprintingState = riderSprinting ? SprintingState.STARTED : SprintingState.STOPPED;
         PacketEntity root = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
         if (root instanceof PacketEntityNautilus nautilus) {
-            nautilus.tickClientState();
+            nautilus.tickClientState(rejected);
         }
         // ClientLevel#tickEntities runs Camel#tick for every camel, ridden or not.
         List<PacketEntityCamel> camels = player.compensatedEntities.camels();
         for (int i = 0, size = camels.size(); i < size; i++) {
-            camels.get(i).tickDashCooldown();
+            camels.get(i).tickDashCooldown(rejected);
         }
         endHorseTick();
 
-        promoteInputAfterClientTickEnd();
-    }
-
-    /** A horse or camel and its rider ran the tick whose end the timer rejects. */
-    public void onRejectedHorseTickEnd() {
-        PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
-        if (horse == null) return;
-        // A jump that only the cooldown counted here holds back stays staged for the next tick end.
-        boolean held = horse instanceof PacketEntityCamel camel
-                && camel.dashCooldown > 0
-                && tickEndedOnGround(camel)
-                && !camel.refuseToMove(player.compensatedWorld.endedTickGameTime());
-        if (!held) endHorseTick();
         promoteInputAfterClientTickEnd();
     }
 
@@ -170,11 +172,6 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // The same onPlayerJump calls standIfPossible(), which only stands a horse the client ticks itself.
             horse.promoteClientRidingJumpStand(locallyTicked);
         }
-    }
-
-    /** The client ran the tick whose end the timer rejects, which acceptedClientTick does not count. */
-    public void onRejectedTickEnd() {
-        zeroVerticalCarryTick--;
     }
 
     @Override
@@ -412,8 +409,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             }
             if (nautilus.pendingJumpScale > 0.0D) {
                 nautilus.pendingJumpScale = 0.0D;
-                nautilus.dashCooldown = 40;
-                nautilus.dashing = true;
+                nautilus.startDash();
             }
         }
 
@@ -468,11 +464,6 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         } else {
             vehicleC.flag();
         }
-    }
-
-    /** LocalPlayer#rideTick handed the boat its keys in the tick whose end the timer rejected. */
-    public void onRejectedBoatTickEnd() {
-        promoteInputAfterClientTickEnd();
     }
 
     private void promoteInputAfterClientTickEnd() {

@@ -91,6 +91,20 @@ class HappyGhastRiddenTurnTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("scenarios")
     void aTurningPlayerSteersTheGhastAlongItsTurnedYaw(Scenario s) throws Exception {
+        steer(s, -1);
+    }
+
+    /** The timer rejects the end of one tick, any of them, after which the ghast has its rider's keys all the same. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("scenarios")
+    void aRejectedTickHandsTheGhastItsRidersKeysAndTurn(Scenario s) throws Exception {
+        int ticks = s.settleTicks() + s.keylessTicks() + 1 + s.movingTicks();
+        for (int rejected = 0; rejected < ticks; rejected++) steer(s, rejected);
+    }
+
+    private static void steer(Scenario s, int rejected) throws Exception {
+        int settled = s.settleTicks();
+        int input = settled + s.keylessTicks();
         Vec3 seat = new Vec3(0.5, FLOOR_Y, 0.5);
         try (var f = new JavaTickFixture()) {
             f.place(seat, Vec3.ZERO);
@@ -103,19 +117,25 @@ class HappyGhastRiddenTurnTest {
             VanillaGhast ghast = new VanillaGhast(seat, s.ghastYaw());
             for (int tick = 0; tick < s.settleTicks(); tick++) {
                 ghast.tick(s.ghastYaw(), 0.0F);
-                assertPredicted(clientTick(f, ghast, s.ghastYaw(), 0.0F), s, "settle " + tick);
+                PredictionResult result = clientTick(f, ghast, s.ghastYaw(), 0.0F, tick == rejected);
+                assertPredicted(result, s, "settle " + tick + ", rejected " + rejected);
             }
             for (int tick = 0; tick < s.keylessTicks(); tick++) {
                 ghast.tick(s.riderYaw(), s.riderPitch());
-                assertPredicted(clientTick(f, ghast, s.riderYaw(), s.riderPitch()), s, "keyless " + tick);
+                PredictionResult result =
+                        clientTick(f, ghast, s.riderYaw(), s.riderPitch(), settled + tick == rejected);
+                assertPredicted(result, s, "keyless " + tick + ", rejected " + rejected);
             }
             f.input(s.keys());
             ghast.tick(s.riderYaw(), s.riderPitch());
             ghast.press(s.keys());
-            assertPredicted(clientTick(f, ghast, s.riderYaw(), s.riderPitch()), s, "input tick");
+            PredictionResult pressed = clientTick(f, ghast, s.riderYaw(), s.riderPitch(), input == rejected);
+            assertPredicted(pressed, s, "input tick" + ", rejected " + rejected);
             for (int tick = 0; tick < s.movingTicks(); tick++) {
                 ghast.tick(s.riderYaw(), s.riderPitch());
-                assertPredicted(clientTick(f, ghast, s.riderYaw(), s.riderPitch()), s, "moving " + tick);
+                PredictionResult result =
+                        clientTick(f, ghast, s.riderYaw(), s.riderPitch(), input + 1 + tick == rejected);
+                assertPredicted(result, s, "moving " + tick + ", rejected " + rejected);
             }
         }
     }
@@ -228,6 +248,15 @@ class HappyGhastRiddenTurnTest {
         PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertTrue(result != null && result != before, "the tick committed no prediction");
         return result;
+    }
+
+    /** {@link #clientTick}, whose end the timer rejects if {@code rejected}. */
+    private static PredictionResult clientTick(
+            JavaTickFixture f, VanillaGhast ghast, float riderYaw, float riderPitch, boolean rejected)
+            throws Exception {
+        if (!rejected) return clientTick(f, ghast, riderYaw, riderPitch);
+        f.rejectedTickEnd(() -> clientTick(f, ghast, riderYaw, riderPitch));
+        return f.player.checkManager.getSimulationProcessor().getLastPrediction();
     }
 
     /** Exact, with the engine's closest movement equal to the client's, below any flag threshold. */

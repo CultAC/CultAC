@@ -1339,12 +1339,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
                 if (useRotation != null) useRotation.onRejectedTickEnd();
                 player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
-                player.checkManager.getListener(VehiclePredictionRunner.class).onRejectedHorseTickEnd();
+                player.checkManager.getListener(VehiclePredictionRunner.class).onRejectedTickEnd();
                 player.packetEntityReplication.onRejectedTickEnd();
                 player.compensatedEntities.refreshTickedResizing();
                 endRejectedBoatTick(player);
                 player.compensatedEntities.vehicles.onRejectedTickEnd();
-                player.checkManager.getListener(VehiclePredictionRunner.class).onRejectedTickEnd();
                 // LocalPlayer#aiStep read this tick's jump key, and the next one reads it as wasJumping.
                 if (player.localPlayerTicks() && !player.localPlayerRemovedThisTick()) {
                     FlightToggle.onClientTick(player);
@@ -1430,7 +1429,6 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     private static void endRejectedBoatTick(CultPlayer player) {
         PacketEntity riding = player.compensatedEntities.getSelf().getRiding();
         if (riding == null || !riding.isBoat()) return;
-        player.checkManager.getListener(VehiclePredictionRunner.class).onRejectedBoatTickEnd();
         player.boatData.onClientTickEnd(player);
         player.tickHeadYaw();
     }

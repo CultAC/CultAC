@@ -2,9 +2,13 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
+import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypes;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
@@ -52,6 +56,28 @@ class JavaNautilusDashReleaseTest {
             drift.dash();
             assertVehicleExact(f.rideTick(drift.next(), false), DASH_COOLDOWN + 1);
             assertVehicleExact(f.rideTick(drift.next(), false), DASH_COOLDOWN + 2);
+        }
+    }
+
+    /** The timer rejects the end of one tick of that ride, from the first release to the second dash. */
+    @Test
+    void theDashIsReadyAsManyClientTicksAfterADashWithARejectedOne() throws Exception {
+        for (int rejected : new int[] {0, 1, 2, 20, DASH_COOLDOWN - 1, DASH_COOLDOWN, DASH_COOLDOWN + 1}) {
+            try (var f = mounted()) {
+                Drift drift = new Drift();
+                for (int tick = 0; tick <= DASH_COOLDOWN + 2; tick++) {
+                    if (tick == 0 || tick == DASH_COOLDOWN) f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+                    if (tick == 1 || tick == DASH_COOLDOWN + 1) drift.dash();
+                    Vec3 to = drift.next();
+                    if (tick == rejected) f.rejectedTickEnd(() -> f.rideTick(to, false));
+                    else f.rideTick(to, false);
+                    // The fixture runs the ticks faster than a client.
+                    if (tick == 1) f.passDashTime(nautilus(f), 10_000_000_000L);
+                    PredictionResult result =
+                            f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                    assertTrue(exact(result), "rejected " + rejected + ", tick " + tick + ": " + describe(result));
+                }
+            }
         }
     }
 
