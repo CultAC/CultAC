@@ -2,8 +2,10 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.RESTING_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
+import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -36,6 +38,11 @@ class JavaStriderLeavingLavaTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
     void aStriderStepsOntoTheShore(String release, ClientVersion version) throws Exception {
+        // The timer rejects the end of none of the ticks, or of one.
+        for (int rejected = -1; rejected < 4; rejected++) stepOntoTheShore(version, rejected);
+    }
+
+    private static void stepOntoTheShore(ClientVersion version, int rejected) throws Exception {
         try (var f = new JavaTickFixture()) {
             for (int z = -3; z <= 5; z++) {
                 fill(f, z, (z < 2 ? BlockIds.LAVA : BlockIds.STONE).defaultState());
@@ -43,16 +50,16 @@ class JavaStriderLeavingLavaTest {
             Vec3 at = new Vec3(0.5, FLOOR_Y + 0.5, 2 - 0.45 - 0.01);
             mount(f, version, at, 0);
 
-            at = ride(f, at.add(0, 0.5, WARM), true, 0);
+            at = ride(f, at.add(0, 0.5, WARM), true, 0, rejected);
             double y = RESTING_Y * 0.5 + 0.05;
             double z = WARM * GROUND_FRICTION * 0.5;
-            at = ride(f, at.add(0, y, z + WARM), false, 1);
+            at = ride(f, at.add(0, y, z + WARM), false, 1, rejected);
             y = (y - 0.08) * 0.98F;
             z = (z + WARM) * GROUND_FRICTION;
             // Off the ground, the block under the strider's feet is the pool's again.
-            at = ride(f, new Vec3(at.x, FLOOR_Y + 1, at.z + z + WARM * 0.1F), true, 2);
+            at = ride(f, new Vec3(at.x, FLOOR_Y + 1, at.z + z + WARM * 0.1F), true, 2, rejected);
             z = (z + WARM * 0.1F) * 0.91F;
-            ride(f, at.add(0, 0, z + COLD), true, 3);
+            ride(f, at.add(0, 0, z + COLD), true, 3, rejected);
         }
     }
 
@@ -60,24 +67,32 @@ class JavaStriderLeavingLavaTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
     void aStriderWalksOffTheSideOfALavaBlock(String release, ClientVersion version) throws Exception {
+        // The timer rejects the end of none of the ticks, or of one.
+        for (int rejected = -1; rejected < 3; rejected++) walkOffTheSide(version, rejected);
+    }
+
+    private static void walkOffTheSide(ClientVersion version, int rejected) throws Exception {
         try (var f = new JavaTickFixture()) {
             for (int z = 1; z <= 3; z++) fill(f, z, BlockIds.LAVA.defaultState());
             Vec3 at = new Vec3(0.5, FLOOR_Y, 1 - 0.45 + 0.01);
             mount(f, version, at, 180);
 
-            at = ride(f, at.add(0, 0, -(double) 0.02F), true, 0);
+            at = ride(f, at.add(0, 0, -(double) 0.02F), true, 0, rejected);
             // LivingEntity#travelInLava halves the velocity and adds a quarter of the gravity, then floatStrider.
             double y = -0.02 * 0.5 + 0.05;
             double z = 0.02F * 0.5 * 0.5;
-            at = ride(f, at.add(0, y, -(z + WARM)), false, 1);
+            at = ride(f, at.add(0, y, -(z + WARM)), false, 1, rejected);
             y = (y - 0.08) * 0.98F;
             z = (z + WARM) * GROUND_FRICTION;
-            ride(f, at.add(0, y, -(z + COLD * 0.1F)), false, 2);
+            ride(f, at.add(0, y, -(z + COLD * 0.1F)), false, 2, rejected);
         }
     }
 
-    private static Vec3 ride(JavaTickFixture f, Vec3 to, boolean onGround, int tick) {
-        assertVehicleExact(f.rideTick(to, onGround), tick);
+    private static Vec3 ride(JavaTickFixture f, Vec3 to, boolean onGround, int tick, int rejected) throws Exception {
+        if (tick == rejected) f.rejectedTickEnd(() -> f.rideTick(to, onGround));
+        else f.rideTick(to, onGround);
+        var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+        assertTrue(exact(prediction), "rejected " + rejected + ", tick " + tick + ": " + describe(prediction));
         assertEquals(0.0D, f.player.checkManager.getCheck(VehicleGround.class).violations, "tick " + tick);
         return to;
     }
