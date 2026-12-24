@@ -280,8 +280,9 @@ public final class BlockActionReconciler {
     /** A use of the client's changes {@code stack} in the player storage slot {@code storageSlot}. */
     public void stackUsed(int storageSlot, SimItemStack stack) {
         UsedStack earlier = usedStacks.get(storageSlot);
-        if (earlier == null && !BlockPlace.places(stack)) return;
-        usedStacks.put(storageSlot, new UsedStack(earlier == null ? stack : earlier.stack(), ++stacksUsed));
+        boolean places = BlockPlace.places(stack);
+        if (earlier == null && !places) return;
+        usedStacks.put(storageSlot, new UsedStack(places ? stack : earlier.stack(), ++stacksUsed));
     }
 
     /** The changes {@link #stackUsed} has seen; a slot value the server sends answers those before it. */
@@ -294,7 +295,7 @@ public final class BlockActionReconciler {
         usedStacks.computeIfPresent(storageSlot, (slot, used) -> used.change() <= through ? null : used);
     }
 
-    /** The placeable stack a slot held before its first unanswered use, and the last change to the slot since. */
+    /** The last placeable stack an unanswered use took from a slot, and the last use that changed the slot. */
     private record UsedStack(SimItemStack stack, int change) {}
 
     private int handSlot(Hand hand) {
