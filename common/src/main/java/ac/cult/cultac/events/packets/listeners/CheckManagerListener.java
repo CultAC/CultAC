@@ -1455,11 +1455,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (tickTimer != null) tickTimer.onRejectedTickEnd();
             player.checkManager.getCheck(VehicleTimer.class).onRejectedTickEnd();
             player.checkManager.getListener(DumbTimer.class).onRejectedTickEnd();
+            // ClientLevel#tickNonPassenger ticks the mount before Entity#rideTick seats the player on it.
+            player.compensatedEntities.vehicles.onRejectedTickEnd();
             player.compensatedEntities.onRejectedTickEnd();
             PlayerObserver observer = player.observer;
             if (observer != null) observer.tickRejected();
             // The client's next packets belong to its next tick.
-            player.compensatedEntities.vehicles.onRejectedTickEnd();
             player.openWindow.onClientTick();
             state.receivedMovementThisClientTick = false;
             state.localPlayerTickInputOrCommandThisClientTick = false;

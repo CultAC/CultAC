@@ -4,11 +4,13 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -23,6 +25,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Strider#getPassengerAttachmentPoint raises the client's passenger point by
@@ -35,6 +39,17 @@ class JavaStriderSeatBobTest {
 
     @Test
     void aDrivenStridersSeatFollowsItsWalkAnimationUntilItDies() throws Exception {
+        drive(-1);
+    }
+
+    /** The strider's Entity#baseTick and walk animation run in a client tick whose end the timer rejects, and after. */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 5})
+    void aRejectedTickCountsForAStrider(int rejected) throws Exception {
+        drive(rejected);
+    }
+
+    private static void drive(int rejected) throws Exception {
         try (var f = new JavaTickFixture()) {
             for (int x = -3; x <= 3; x++) {
                 for (int z = -3; z <= 3; z++) {
@@ -74,8 +89,19 @@ class JavaStriderSeatBobTest {
                 boolean landed = y < 0 && movement.y == 0;
                 Vec3 from = position;
                 position = position.add(movement);
-                var result = f.rideTick(position, landed);
+                PredictionResult result;
+                if (tick == rejected) {
+                    RejectedRideTickTest.rot(f);
+                    f.moveVehicle(position, 0, 0, landed);
+                    result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                    RejectedRideTickTest.rejectedTickEnd(f);
+                } else {
+                    result = f.rideTick(position, landed);
+                }
                 assertTrue(exact(result), "tick " + tick + ": " + describe(result));
+                assertFalse(strider.isSuffocating(), "tick " + tick);
+                // The server's metadata; the next Strider#tick reads the lava again.
+                strider.onSuffocatingMetadata(true);
 
                 // LivingEntity#updateWalkAnimation and WalkAnimationState#update(target, 0.4F, 1.0F).
                 double dx = position.x - from.x;
