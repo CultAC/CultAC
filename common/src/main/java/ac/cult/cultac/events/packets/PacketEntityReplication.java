@@ -1688,6 +1688,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     leftVehicle(dismountSeat, hadRideTick, resync);
                 }
                 player.compensatedEntities.vehicles.clearServerVehicle(vehicleId, transaction);
+                // A mount on another vehicle sent since then keeps the answers queued.
+                Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
+                if (!player.isBedrockMovement() && serverVehicle != null && serverVehicle != vehicleId) {
+                    player.getSetbackTeleportUtil()
+                            .vehicleTeleports()
+                            .dropAnswersOf(left -> left == vehicleId, transaction);
+                }
                 // Vehicle-switch state changes at the passenger transaction boundary.
                 player.vehicleData.wasVehicleSwitch = true;
             });
@@ -2007,7 +2014,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 }
                 // A sent dismount stays pending until its own transaction; the client ejected the player before this.
                 if (!player.compensatedEntities.vehicles.hasPendingServerDismount()) {
-                    player.compensatedEntities.vehicles.clearServerVehicle();
+                    player.compensatedEntities.vehicles.serverVehicleRemovalSent();
                 }
             }
             TrackerData tracked = player.compensatedEntities.serverPositionsMap.remove(entityID);
@@ -2025,11 +2032,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     ? null
                     : player.compensatedEntities.dismountSeat(riding);
             boolean hadRideTick = player.checkManager.getSimulationProcessor().hasRideTick();
+            if (!player.isBedrockMovement()) {
+                player.getSetbackTeleportUtil()
+                        .vehicleTeleports()
+                        .dropAnswersOf(destroyEntityIds::contains, removedAt);
+            }
             for (int integer : destroyEntityIds) {
                 player.compensatedEntities.onRemovalProven(integer, removedAt);
                 player.compensatedEntities.clientItems.handled(integer);
                 if (!player.isBedrockMovement() && level == player.compensatedWorld.level())
                     player.compensatedEntities.removeEntity(integer);
+            }
+            if (riding == null && !player.isBedrockMovement()) {
+                player.getSetbackTeleportUtil().vehicleTeleports().reissueDroppedVehicleSetback();
             }
             if (riding != null && !player.compensatedEntities.getSelf().inVehicle()) {
                 leftVehicle(dismountSeat, hadRideTick, resync);

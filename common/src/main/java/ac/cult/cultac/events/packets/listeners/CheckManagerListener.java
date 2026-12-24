@@ -685,10 +685,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         boolean firstTickMove = !state.clientTickVehicleMoveThisClientTick;
         boolean fromClientTick = paired || (state.hasPassengerRotationThisClientTick() && firstTickMove);
         PacketEntity root = currentVehicleRoot(player, fromClientTick);
-        if (!fromClientTick && firstTickMove) {
+        if (!fromClientTick) {
             // While the vehicle-switch buffer covers a root this client controls, its move counts as this tick's.
-            PacketEntity buffered = bufferedLocalAuthoritativeRoot(player, root);
-            if (buffered != null) {
+            PacketEntity buffered = firstTickMove ? bufferedLocalAuthoritativeRoot(player, root) : null;
+            PacketEntity answering = answeringVehicle(player, buffered != null ? buffered : root, newPos);
+            if (answering != null) {
+                root = answering;
+            } else if (buffered != null) {
                 fromClientTick = true;
                 root = buffered;
             }
@@ -836,6 +839,14 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         }
 
         player.checkManager.dispatchReceiveHandlers(event);
+        // The server would apply an answer from another vehicle to the one it has the player on.
+        Integer serverVehicle = vehicles.serverPlayerVehicle;
+        if (teleport.isTeleport()
+                && !player.isDisabled()
+                && root != null
+                && (serverVehicle == null || serverVehicle != root.getEntityId())) {
+            event.setCancelled(true);
+        }
     }
 
     /** Entity#commonTick steps the root once per client tick, before its travel; a handler's answer takes no step. */
@@ -982,6 +993,19 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                                                 || vehicles.isVehicleSwitchBufferActiveFor(serverVehicle)))
                 ? serverVehicle
                 : null;
+    }
+
+    /**
+     * The vehicle whose move the client answers from {@code at}, when that is not {@code root}. The client answers in
+     * packet order, so with mounts in flight it answers from vehicles the server already took the player off.
+     */
+    @Nullable
+    private static PacketEntity answeringVehicle(CultPlayer player, @Nullable PacketEntity root, Vec3 at) {
+        Integer next = player.getSetbackTeleportUtil().vehicleTeleports().nextAnswerFrom(at);
+        if (next == null || root != null && root.getEntityId() == next) return null;
+        // Without a root the queue is matched as it is; only an answer the server must not get needs one.
+        if (root == null && next.equals(player.compensatedEntities.vehicles.serverPlayerVehicle)) return null;
+        return player.compensatedEntities.getEntity(next);
     }
 
     @Nullable

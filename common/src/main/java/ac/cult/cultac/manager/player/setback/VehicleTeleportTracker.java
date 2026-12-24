@@ -12,7 +12,9 @@ import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.IntPredicate;
 import java.util.function.Supplier;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Vehicle teleports and their answers. ClientPacketListener#handleMoveVehicle answers a move_vehicle for the vehicle
@@ -26,8 +28,10 @@ import java.util.function.Supplier;
  *       a nudge answered alone returns the vehicle to the last safe position.
  *   <li>A Cult vehicle correction the client can no longer answer, because it left the vehicle, moves the player
  *       instead, with no vehicle velocity.
- *   <li>A Cult vehicle correction of a Java passenger that does not control the vehicle needs no answer; it ends at
- *       the ping after it.
+ *   <li>A Cult vehicle correction of a Java passenger behind the vehicle's first needs no answer; it ends at the ping
+ *       after it.
+ *   <li>A Cult vehicle correction ignored until the server had the player on another vehicle is not sent again for
+ *       that vehicle; it moves the player once the client is off.
  *   <li>A Bedrock vehicle correction interrupted by a dismount moves the player to where it rode the corrected
  *       vehicle.
  * </ul>
@@ -89,15 +93,14 @@ public final class VehicleTeleportTracker {
             if (teleportPos.rewind()) break;
             if (vehicleId != null && teleportPos.vehicleId() != vehicleId) {
                 if (lastTransaction >= teleportPos.transaction()) {
-                    final VehicleTeleport staleEntry = vehicleTeleports.poll();
+                    keepRequired(List.of(vehicleTeleports.poll()));
                     continue;
                 }
                 break;
             }
 
             Vec3 position = teleportPos.position();
-            double tolerance =
-                    lastTransaction < teleportPos.unsnappedFrom() ? 0.0D : teleportPos.responseDistanceTolerance();
+            double tolerance = answerTolerance(teleportPos);
 
             // A set_passengers that carries a mount resync takes a ping of its own written after the resync packets,
             // so ClientPacketListener#handleMoveVehicle answers the nudge and the resync behind it before that ping.
@@ -107,7 +110,7 @@ public final class VehicleTeleportTracker {
                 if (!tickMove && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
                     return completeVehicleTeleport(teleportPos);
                 }
-                reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
+                if (!serverMovedOnFrom(teleportPos)) reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
                 return acceptData;
             }
             if (teleportPos.snapNudge() && !tickMove && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
@@ -118,7 +121,7 @@ public final class VehicleTeleportTracker {
                         && resync.transaction() == teleportPos.transaction();
                 if (lastTransaction >= teleportPos.transaction()) {
                     if (paired) vehicleTeleports.poll();
-                    reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
+                    if (!serverMovedOnFrom(teleportPos)) reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
                     return acceptData;
                 }
                 if (paired) resyncAfterNudge = resync;
@@ -163,7 +166,10 @@ public final class VehicleTeleportTracker {
                 boolean ignoredRequiredSetbackVehicleTeleport = isRequiredSetbackVehicleTeleport(teleportPos);
                 final VehicleTeleport ignoredEntry = vehicleTeleports.poll();
 
-                if (ignoredRequiredSetbackVehicleTeleport) {
+                // A correction written now places the vehicle the server has the player on, not the one this was for.
+                if (serverMovedOnFrom(ignoredEntry)) {
+                    if (ignoredRequiredSetbackVehicleTeleport) droppedVehicleSetback = corrections.required();
+                } else if (ignoredRequiredSetbackVehicleTeleport) {
                     reissue.resendIgnored("vehicle-position-ignored");
                 }
 
@@ -177,6 +183,39 @@ public final class VehicleTeleportTracker {
         }
 
         return acceptData;
+    }
+
+    /** The vehicle of the next move the client has to answer, if it answers that move from this position. */
+    @Nullable
+    public Integer nextAnswerFrom(Vec3 at) {
+        int lastTransaction = player.lastTransactionReceived.get();
+        for (VehicleTeleport next : vehicleTeleports) {
+            if (next.rewind()) return null;
+            if (matchesVehicleTeleportPosition(next.position(), at.x, at.y, at.z, answerTolerance(next)))
+                return next.vehicleId();
+            // Past the ping after it, the client has handled a move it does not answer.
+            if (lastTransaction <= next.transaction() + 1) return null;
+        }
+        return null;
+    }
+
+    /** Whether the server sent a mount on another vehicle, or the removal of this one, behind {@code teleport}. */
+    private boolean serverMovedOnFrom(VehicleTeleport teleport) {
+        Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
+        return !player.isBedrockMovement() && (serverVehicle == null || serverVehicle != teleport.vehicleId());
+    }
+
+    /** A required correction among {@code dropped} stays pending until the client is off its vehicle. */
+    private void keepRequired(List<VehicleTeleport> dropped) {
+        if (!player.isBedrockMovement() && dropped.stream().anyMatch(this::isRequiredSetbackVehicleTeleport)) {
+            droppedVehicleSetback = corrections.required();
+        }
+    }
+
+    private double answerTolerance(VehicleTeleport teleport) {
+        return player.lastTransactionReceived.get() < teleport.unsnappedFrom()
+                ? 0.0D
+                : teleport.responseDistanceTolerance();
     }
 
     private TeleportAcceptData completeVehicleTeleport(VehicleTeleport teleport) {
@@ -366,6 +405,20 @@ public final class VehicleTeleportTracker {
     /** The client read the correction behind the ping {@code transaction} in a seat that answers no vehicle move. */
     public void correctionNeedsNoAnswer(int transaction) {
         if (corrections.isAwaiting(transaction)) corrections.complete(corrections.required());
+    }
+
+    /**
+     * Drops the unanswered moves of the vehicles {@code left} accepts. Called once the client has handled the passenger
+     * change or removal at {@code transaction} that took it off them: until then it answers every move sent before.
+     */
+    public void dropAnswersOf(IntPredicate left, int transaction) {
+        List<VehicleTeleport> unanswered = vehicleTeleports.stream()
+                .filter(teleport -> teleport.transaction() <= transaction && left.test(teleport.vehicleId()))
+                .toList();
+        if (unanswered.isEmpty()) return;
+        keepRequired(unanswered);
+        vehicleTeleports.removeAll(unanswered);
+        if (resyncAfterNudge != null && unanswered.contains(resyncAfterNudge)) resyncAfterNudge = null;
     }
 
     /**

@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
+import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -528,7 +529,13 @@ public final class CompensatedVehicleState implements Debuggable {
         serverVehicleSends++;
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (serverPlayerVehicle == null || serverPlayerVehicle != vehicleId) {
-            player.getSetbackTeleportUtil().vehicleTeleports().clearVehicleTeleports();
+            VehicleTeleportTracker answers = player.getSetbackTeleportUtil().vehicleTeleports();
+            if (player.isBedrockMovement()) {
+                answers.clearVehicleTeleports();
+            } else {
+                player.latencyUtils.addRealTimeTask(
+                        transaction, () -> answers.dropAnswersOf(left -> left != vehicleId, transaction));
+            }
         }
         // Rebuilding passengers does not interrupt the same first passenger's control of this root.
         // Keep its attachment proof; the full passenger graph still updates at this packet's receipt boundary.
@@ -576,11 +583,24 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     public void clearServerVehicle() {
+        forgetServerVehicle();
+        player.getSetbackTeleportUtil().vehicleTeleports().clearVehicleTeleports();
+    }
+
+    /**
+     * The server sent the removal of the vehicle it last seated the player on. A Java client answers the moves sent
+     * before it until it handles the removal, which then calls {@link VehicleTeleportTracker#dropAnswersOf}.
+     */
+    public void serverVehicleRemovalSent() {
+        if (player.isBedrockMovement()) clearServerVehicle();
+        else forgetServerVehicle();
+    }
+
+    private void forgetServerVehicle() {
         serverPlayerVehicle = null;
         serverPlayerVehiclePassengers = null;
         serverPlayerVehicleTransaction = null;
         dismountedMountTransaction = null;
-        player.getSetbackTeleportUtil().vehicleTeleports().clearVehicleTeleports();
     }
 
     /** The tracked entity the server last seated the player on. */
