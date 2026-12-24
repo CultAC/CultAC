@@ -123,7 +123,8 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 null);
     }
 
-    public void applySlotCorrection(InventoryPackets.Slot correction) {
+    /** {@code stacksUsed} is {@link BlockActionReconciler#stacksUsed} as the correction was sent. */
+    public void applySlotCorrection(InventoryPackets.Slot correction, int stacksUsed) {
         Slot slot;
         if (correction.windowId() == 0) {
             stateID = correction.stateId();
@@ -133,8 +134,14 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         } else return;
         if (slot != null) {
             slot.set(ItemUtil.copy(correction.item()));
+            stackAnswered(slot, stacksUsed);
             confirmHotbarSlot(slot);
         }
+    }
+
+    private void stackAnswered(Slot slot, int stacksUsed) {
+        if (slot.isBackedBy(inventory.getInventoryStorage()))
+            player.blockActionReconciler.stackAnswered(slot.getContainerSlot(), stacksUsed);
     }
 
     public void applyCursorCorrection(SimItemStack item) {
@@ -1498,12 +1505,14 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
             serverView.carried(items.carriedItem());
         }
 
+        int stacksUsed = player.blockActionReconciler.stacksUsed();
         if (items.windowId() == 0) { // Player inventory
             deferServerInventoryTask(event, () -> {
                 stateID = items.stateId();
                 for (int i = 0; i < slots.size(); i++) {
                     Slot slot = inventory.getSlot(i);
                     slot.set(slots.get(i));
+                    stackAnswered(slot, stacksUsed);
                     confirmHotbarSlot(slot);
                 }
                 setClientCarried(items.carriedItem());
@@ -1521,6 +1530,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                     Slot menuSlot = menu.getSlot(i);
                     if (menuSlot != null) {
                         menuSlot.set(slots.get(i));
+                        stackAnswered(menuSlot, stacksUsed);
                         confirmHotbarSlot(menuSlot);
                     }
                 }
@@ -1541,8 +1551,10 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         if (storageSlot != -1) {
             serverView.playerSlot(storageSlot, packet.item());
             player.itemUseBurst.serverSlotSent(storageSlot, packet.item(), event);
+            int stacksUsed = player.blockActionReconciler.stacksUsed();
             deferServerInventoryTask(event, () -> {
                 inventory.getInventoryStorage().setItem(storageSlot, packet.item());
+                player.blockActionReconciler.stackAnswered(storageSlot, stacksUsed);
                 player.attackStrength.confirmHotbarSlot(storageSlot - Inventory.HOTBAR_OFFSET);
             });
         }
@@ -1582,6 +1594,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
             serverView.containerStateId(slotData.stateId());
             observeSentServerSlot(event, true, slotData.slot(), observedMenu.getSlot(slotData.slot()), slotData.item());
         }
+        int stacksUsed = player.blockActionReconciler.stacksUsed();
         Runnable task = () -> {
             if (!isApplicableContainerMirror(slotData.windowId())) {
                 return;
@@ -1597,12 +1610,14 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 if (slotData.slot() >= 0 && slotData.slot() <= 45) {
                     Slot slot = inventory.getSlot(slotData.slot());
                     slot.set(slotData.item());
+                    stackAnswered(slot, stacksUsed);
                     confirmHotbarSlot(slot);
                 }
             } else if (slotData.windowId() == openWindowID) { // Opened inventory (if not valid, client crashes)
                 Slot s = menu.getSlot(slotData.slot());
                 if (s != null) {
                     s.set(slotData.item());
+                    stackAnswered(s, stacksUsed);
                     confirmHotbarSlot(s);
                     if (serverContainerType == MenuType.MERCHANT && (slotData.slot() == 0 || slotData.slot() == 1)) {
                         PredictedMerchantInventory.mirrorTrade(menu, merchantOffers, selectedMerchantOffer);

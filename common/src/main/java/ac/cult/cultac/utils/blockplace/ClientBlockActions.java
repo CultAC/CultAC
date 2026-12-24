@@ -505,9 +505,11 @@ public final class ClientBlockActions {
     public static void applyInventory(CultPlayer player, Prediction prediction) {
         if (prediction.result().decline() != null) return;
         var storage = player.getInventory().inventory.getInventoryStorage();
-        prediction
-                .inventory()
-                .forEach((slot, stack) -> storage.setItem(BlockSimulatorInventory.storageSlot(slot), stack));
+        prediction.inventory().forEach((slot, stack) -> {
+            int storageSlot = BlockSimulatorInventory.storageSlot(slot);
+            player.blockActionReconciler.stackUsed(storageSlot, storage.getItem(storageSlot));
+            storage.setItem(storageSlot, stack);
+        });
     }
 
     private static void applyPlayerState(CultPlayer player, Prediction prediction) {

@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
 import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
@@ -251,6 +252,65 @@ class VisibilityRejectionRollbackTest {
         }
     }
 
+    /**
+     * Two stones: a withheld use takes one from the client, a legal one the other, and the server still holds one. A
+     * third use is the server's placement, whatever the client's hand shows.
+     */
+    @Test
+    void theUseAfterAWithheldAndALegalOneIsJudgedWithTheServersStack() throws Exception {
+        try (var setup = new Setup()) {
+            setup.serverHeld("stone", 2);
+            BlockPos legal = new BlockPos(2, 63, -2);
+            setup.block(legal, "stone");
+            setup.reject(place(TARGET, Direction.NORTH, 1));
+            setup.visibilityOff();
+            assertTrue(setup.use(Hand.MAIN_HAND, legal, Direction.UP, new Vec3d(.5, 1, .5), 2));
+            assertTrue(setup.player.getInventory().getHeldItem().isEmpty(), "the client's");
+            setup.assertAirFlags(3);
+        }
+    }
+
+    /** The same after the server refused the legal one: only its slot packet says that it is done with the stack. */
+    @Test
+    void aUseBeforeTheServerAnsweredTheLastBlockIsJudgedWithIt() throws Exception {
+        try (var setup = new Setup()) {
+            setup.serverHeld("stone", 1);
+            BlockPos legal = new BlockPos(2, 63, -2);
+            setup.block(legal, "stone");
+            assertTrue(setup.use(Hand.MAIN_HAND, legal, Direction.UP, new Vec3d(.5, 1, .5), 1));
+            setup.assertAirFlags(2);
+        }
+    }
+
+    /** SolidBucketItem#useOn leaves the client a bucket, and the server a powder snow bucket. */
+    @Test
+    void aUseWithTheBucketAWithheldPowderSnowLeftIsJudgedAsThePowderSnow() throws Exception {
+        try (var setup = new Setup()) {
+            setup.serverHeld("powder_snow_bucket", 1);
+            setup.reject(place(TARGET, Direction.NORTH, 1));
+            assertEquals("minecraft:bucket", setup.player.getInventory().getHeldItem().itemKey());
+            setup.assertAirFlags(2);
+        }
+    }
+
+    /** Once the client has applied the server's empty slot, a click with the empty hand places nothing. */
+    @Test
+    void theServersSlotEndsTheJudgementWithTheUsedStack() throws Exception {
+        try (var setup = new Setup()) {
+            setup.serverHeld("stone", 1);
+            setup.reject(place(TARGET, Direction.NORTH, 1));
+            setup.confirm(setup.output());
+            assertEquals(1, setup.player.getInventory().getHeldItem().count());
+            setup.serverHeld("air", 0);
+            setup.visibilityOff();
+            var air = setup.player.checkManager.getCheck(AirLiquidPlace.class);
+            air.setEnabled(true);
+
+            assertTrue(setup.use(Hand.MAIN_HAND, new BlockPos(1, 65, -3), Direction.UP, new Vec3d(.5, 1, .5), 2));
+            assertEquals(0, air.violations);
+        }
+    }
+
     private static final BlockPos SNOW = new BlockPos(2, 64, -3);
 
     @Test
@@ -472,6 +532,26 @@ class VisibilityRejectionRollbackTest {
 
         void tickEnd() {
             fixture.forward(fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+        }
+
+        /** The server sets the selected slot, and the client applies it. */
+        void serverHeld(String item, int count) {
+            var stack = count == 0 ? SimItemStack.EMPTY : ItemUtil.modelItems().stack("minecraft:" + item, count);
+            fixture.user.write(new InventoryPackets.Slot(0, 7, 36, stack));
+            confirm(output());
+        }
+
+        void visibilityOff() {
+            player.checkManager.getCheck(PlaceVisibility.class).setEnabled(false);
+        }
+
+        /** A main hand use on air is judged as a placement and stays from the server. */
+        void assertAirFlags(int sequence) {
+            visibilityOff();
+            var air = player.checkManager.getCheck(AirLiquidPlace.class);
+            air.setEnabled(true);
+            assertFalse(use(Hand.MAIN_HAND, new BlockPos(1, 65, -3), Direction.UP, new Vec3d(.5, 1, .5), sequence));
+            assertTrue(air.violations > 0);
         }
 
         void held(String item, int count) {

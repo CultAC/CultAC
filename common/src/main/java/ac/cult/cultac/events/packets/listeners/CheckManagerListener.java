@@ -1097,7 +1097,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             Hand hand = packet.hand();
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
 
-            SimItemStack placedWith = player.blockActionReconciler.serverHandItem(hand);
+            SimItemStack placedWith = player.blockActionReconciler.judgedHandItem(hand);
             if (player.getInventory().getHandItem(hand).getItem() == ItemTypes.END_CRYSTAL
                     && EndCrystals.isCrystalBase(player, packet.blockPosition())) {
                 player.clientSideCrystals.placed(packet.sequence());
@@ -1124,9 +1124,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // Should we call the anticheat placing checks?
             if (!clientsBlock
                     && !ghostBlockMitigator.isDesyncPos(placedAgainst)
-                    && (blockPlace.isBlock()
-                            || placedWith.getItem() == ItemTypes.FIRE_CHARGE
-                            || placedWith.getItem() == ItemTypes.END_CRYSTAL)
+                    && BlockPlace.places(placedWith)
                     && !player.compensatedEntities.getSelf().inVehicle()) {
                 player.checkManager.onBlockPlace(blockPlace);
                 player.checkManager.queuePostFlyingBlockPlace(blockPlace);

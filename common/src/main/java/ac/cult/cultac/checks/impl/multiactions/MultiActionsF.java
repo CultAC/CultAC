@@ -101,7 +101,7 @@ public class MultiActionsF extends BlockPlaceCheck
                 && (!crystalUse || crystalUseTarget == packet.entityId())
                 && EndCrystals.isEndCrystal(player, packet.entityId())
                 && player.getInventory().getHandItem(Hand.MAIN_HAND).getItem() != ItemTypes.END_CRYSTAL
-                && player.getInventory().getHandItem(Hand.OFF_HAND).getItem() == ItemTypes.END_CRYSTAL;
+                && player.blockActionReconciler.judgedHandItem(Hand.OFF_HAND).getItem() == ItemTypes.END_CRYSTAL;
     }
 
     /** The off hand's turn: an end crystal used on a block EndCrystalItem#useOn accepts. */
