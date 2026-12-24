@@ -1381,11 +1381,18 @@ public class CompensatedEntities {
     }
 
     /**
-     * Whether a mounted player's attacks and sight start from {@link #pickPositions}: the clients whose
+     * Whether a mounted player's attacks, uses and sight start from {@link #pickPositions}: the clients whose
      * Entity#startRiding, handlers and Minecraft#tick order were read, from 1.21.11.
      */
     public boolean picksFromHeldSeat() {
         return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
+    /** Where Minecraft#handleKeybinds finds the riding local player when it uses an item or a block. */
+    public Vec3 riderActionPosition() {
+        return picksFromHeldSeat()
+                ? pickPositions().getFirst()
+                : BoundingBoxSize.getRidingOffsetFromVehicle(playerEntity.getRiding(), player);
     }
 
     /** Whether the local player was a passenger at the end of the last client tick. */
