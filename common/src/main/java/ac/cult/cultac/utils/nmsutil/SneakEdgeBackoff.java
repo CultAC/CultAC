@@ -674,7 +674,8 @@ public final class SneakEdgeBackoff {
 
     /**
      * Player#maybeBackOffFromEdge leaves the delta of a player off the ground whole when its fallDistance is at least
-     * maxUpStep or Player#isAboveGround finds nothing within maxUpStep less its fallDistance below the box.
+     * maxUpStep or Player#isAboveGround finds nothing within maxUpStep less its fallDistance below the box. A player
+     * that may be in water, which resets the fallDistance, needs nothing within the whole maxUpStep.
      */
     private static boolean fallsWhole(CultPlayer player, PredVector initial, SimulationContext context) {
         WorldData world = context.getWorldData();
@@ -682,10 +683,17 @@ public final class SneakEdgeBackoff {
                 && !initial.isKnockback()
                 && !initial.isTickSkip()
                 && world.getLastOnGround() == DesyncStatus.FALSE
-                && world.getInWater() == DesyncStatus.FALSE
                 && (world.getInLava() == DesyncStatus.FALSE || inStillLava(player, world))
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
-                && !isAboveGround(player, initial, context);
+                && (world.getInWater() == DesyncStatus.FALSE
+                        ? !isAboveGround(player, initial, context)
+                        : canFallAtLeast(
+                                player,
+                                context.getFromActualPose(),
+                                new SimpleCollisionBox(),
+                                0.0,
+                                0.0,
+                                player.getMaxUpStep()));
     }
 
     /**
