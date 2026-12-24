@@ -3886,7 +3886,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean clientEndsEveryTick() {
         ClientVersion version = this.player.getClientVersion();
         return !this.player.isBedrockMovement()
-                && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3))
+                && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_2))
                 && CultAPI.INSTANCE
                         .getNetworkManager()
                         .dispatcher()
