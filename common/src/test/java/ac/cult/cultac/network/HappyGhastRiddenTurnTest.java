@@ -7,15 +7,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.WorldPackets;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -26,6 +35,10 @@ import org.junit.jupiter.params.provider.MethodSource;
  */
 class HappyGhastRiddenTurnTest {
     private static final int VEHICLE = 100;
+    private static final Vec3 GHAST_AT = new Vec3(0.5, FLOOR_Y + 8, 0.5);
+    private static final float STEP_YAW = 45.0F;
+    private static final float RIDER_YAW = 170.0F;
+    private static final float RIDER_PITCH = -20.0F;
 
     /**
      * A ridden ghast spawned at {@code ghastYaw}, settled for {@code settleTicks} with the rider facing it, then
@@ -102,13 +115,77 @@ class HappyGhastRiddenTurnTest {
         }
     }
 
+    /**
+     * A ghast mounted while it lerps to a server place turns the same 8% from the yaw InterpolationHandler#interpolate
+     * gave it. While steps are left the move reports their target, which each step shifts by the last travel and turn.
+     */
+    @Test
+    void aGhastMountedDuringItsStepsTurnsFromTheYawTheyGiveIt() throws Exception {
+        try (var ignored = JavaTickFixture.observeOnly();
+                var f = mountedDuringSteps()) {
+            VanillaGhast ghast = new VanillaGhast(GHAST_AT, 0.0F);
+            ghast.interpolateTo(GHAST_AT, STEP_YAW, 0.0F);
+            var keys = keys(true, false, false, true);
+            f.input(keys);
+            for (int tick = 0; tick < 8; tick++) {
+                ghast.interpolate();
+                ghast.tick(RIDER_YAW, RIDER_PITCH);
+                if (tick == 0) ghast.press(keys);
+                PredictionResult result = clientTick(f, ghast, RIDER_YAW, RIDER_PITCH);
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + ": " + describe(result));
+                if (tick > 2) assertTrue(exact(result), "tick " + tick + ": " + describe(result));
+            }
+        }
+    }
+
+    @Test
+    void aGhastMountedDuringItsStepsAlongTheRidersYawIsRejected() throws Exception {
+        try (var ignored = JavaTickFixture.observeOnly();
+                var f = mountedDuringSteps()) {
+            VanillaGhast ghast = new VanillaGhast(GHAST_AT, 0.0F);
+            ghast.interpolateTo(GHAST_AT, STEP_YAW, 0.0F);
+            var keys = keys(true, false, false, true);
+            f.input(keys);
+            PredictionResult result = null;
+            for (int tick = 0; tick < 3; tick++) {
+                ghast.interpolate();
+                if (tick == 2) ghast.yaw = RIDER_YAW;
+                ghast.tick(RIDER_YAW, RIDER_PITCH);
+                if (tick == 0) ghast.press(keys);
+                result = clientTick(f, ghast, RIDER_YAW, RIDER_PITCH);
+            }
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /** A harnessed ghast at rest at yaw 0, turned by the server in the bundle that seats the player on it. */
+    private static JavaTickFixture mountedDuringSteps() throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
+        f.player.checkManager.getCheck(VehicleOffset.class).setEnabled(true);
+        f.place(GHAST_AT.add(3, 0, 0), Vec3.ZERO);
+        f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
+        f.addEntity(VEHICLE, "minecraft:happy_ghast", GHAST_AT);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        ((PacketEntityHappyGhast) f.player.compensatedEntities.getEntity(VEHICLE)).hasBodyArmor = true;
+        for (int tick = 0; tick < 5; tick++) f.tickEnd();
+        var packet = new ClientboundMoveEntity(VEHICLE, EntityDelta.ZERO, STEP_YAW, 0.0F, false, false, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, packet, false);
+        f.player.packetEntityReplication.onMoveEntity(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        f.setPassengers(VEHICLE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
+        return f;
+    }
+
     /** A client tick of the rider's Rot and the ghast's MoveVehicle, as LocalPlayer sends them after the root ticks. */
     private static PredictionResult clientTick(
             JavaTickFixture f, VanillaGhast ghast, float riderYaw, float riderPitch) {
         PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         var rot = new ServerboundMovePlayer(0, 0, 0, riderYaw, riderPitch, true, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-        f.moveVehicle(new Vec3(ghast.x, ghast.y, ghast.z), ghast.yaw, ghast.pitch, false);
+        f.moveVehicle(ghast.reportedPosition(), ghast.reportedYaw(), ghast.reportedPitch(), false);
         f.tickEnd();
         PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertTrue(result != null && result != before, "the tick committed no prediction");
@@ -148,11 +225,62 @@ class HappyGhastRiddenTurnTest {
 
         float zza;
 
+        /** InterpolationHandler's data and the place and rotation its last step left. */
+        int steps;
+
+        Vec3 target;
+        float targetYaw;
+        float targetPitch;
+        Vec3 stepped;
+        float steppedYaw;
+        float steppedPitch;
+
         VanillaGhast(Vec3 at, float yaw) {
             this.x = at.x;
             this.y = at.y;
             this.z = at.z;
             this.yaw = yaw;
+        }
+
+        void interpolateTo(Vec3 at, float yaw, float pitch) {
+            steps = 3;
+            target = at;
+            targetYaw = yaw;
+            targetPitch = pitch;
+            stepped = new Vec3(x, y, z);
+            steppedYaw = this.yaw;
+            steppedPitch = this.pitch;
+        }
+
+        /** InterpolationHandler#interpolate through 26.2, with nothing in the way of the shifted target. */
+        void interpolate() {
+            if (steps == 0) return;
+            double part = 1.0 / steps;
+            target = target.add(x - stepped.x, y - stepped.y, z - stepped.z);
+            targetYaw += yaw - steppedYaw;
+            targetPitch += pitch - steppedPitch;
+            x += part * (target.x - x);
+            y += part * (target.y - y);
+            z += part * (target.z - z);
+            yaw = (float) (yaw + part * wrapDegrees(targetYaw - yaw)) % 360.0F;
+            pitch = (float) (pitch + part * (targetPitch - pitch)) % 360.0F;
+            steps--;
+            stepped = new Vec3(x, y, z);
+            steppedYaw = yaw;
+            steppedPitch = pitch;
+        }
+
+        /** ServerboundMoveVehiclePacket#fromEntity. */
+        Vec3 reportedPosition() {
+            return steps > 0 ? target : new Vec3(x, y, z);
+        }
+
+        float reportedYaw() {
+            return steps > 0 ? targetYaw : yaw;
+        }
+
+        float reportedPitch() {
+            return steps > 0 ? targetPitch : pitch;
         }
 
         /** The root's tick: LivingEntity#aiStep's small-motion cut, then LivingEntity#travelRidden. */
