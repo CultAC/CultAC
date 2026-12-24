@@ -24,9 +24,11 @@ import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundL
 
 final class GeyserFloatingPointsAdapter {
     private final GeyserSession session;
+    private final GfpAdapterLock lock = new GfpAdapterLock();
     private final GfpSessionHooks hooks;
     private final BedrockOriginDispatch dispatch = new BedrockOriginDispatch();
-    private boolean closed;
+    private volatile boolean closed;
+    private volatile boolean disconnecting;
     private long operationSequence;
     private TeleportCache teleportCache;
     private BedrockTeleportOperation cacheOperation;
@@ -66,30 +68,37 @@ final class GeyserFloatingPointsAdapter {
                     || offset.getZ() != dispatch.frame().originZ())
                 throw new IllegalStateException("GFP origin changed during hand-off");
         }
-        synchronized (this) {
+        lock.lock();
+        try {
+            hooks.attach();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            closed = true;
             try {
-                hooks.attach();
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-                closed = true;
-                try {
-                    hooks.detach();
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError cleanup) {
-                    failure.addSuppressed(cleanup);
-                }
-                throw failure;
+                hooks.detach();
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError cleanup) {
+                failure.addSuppressed(cleanup);
             }
+            throw failure;
+        } finally {
+            lock.unlock();
         }
     }
 
-    synchronized void refresh(boolean requireJavaHook) throws ReflectiveOperationException {
-        if (closed) throw new IllegalStateException("GFP adapter is closed");
-        hooks.refresh(requireJavaHook);
+    void refresh(boolean requireJavaHook) throws ReflectiveOperationException {
+        lock.lock();
+        try {
+            if (closed) throw new IllegalStateException("GFP adapter is closed");
+            hooks.refresh(requireJavaHook);
+        } finally {
+            lock.unlock();
+        }
     }
 
     void receive(GfpSessionHooks.JavaHook hook, Session downstream, Packet packet) {
         session.ensureInEventLoop(() -> {
             Packet stateSwitch = null;
-            synchronized (this) {
+            lock.lock();
+            try {
                 if (closed) return;
                 TeleportCache beforeCache = session.getUnconfirmedTeleport();
                 BedrockTeleportOperation operation = newOperation(BedrockTeleportProvenance.GEYSER);
@@ -111,10 +120,12 @@ final class GeyserFloatingPointsAdapter {
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                     fail(failure);
                 }
+            } finally {
+                lock.unlock();
             }
             // ClientListener answers these with Session#switchOutboundState, which waits for the
             // channel's event loop to write the acknowledgement. That write passes through send(),
-            // so delivering them under this monitor deadlocks. They carry no coordinates to rebase.
+            // so delivering them under this lock deadlocks. They carry no coordinates to rebase.
             if (stateSwitch != null) {
                 Packet switched = stateSwitch;
                 hook.delegates.forEach(listener -> listener.packetReceived(downstream, switched));
@@ -128,14 +139,16 @@ final class GeyserFloatingPointsAdapter {
                 || packet instanceof ClientboundFinishConfigurationPacket;
     }
 
-    synchronized void send(GfpSessionHooks.JavaHook hook, PacketSendingEvent event) {
-        if (closed) {
-            event.setCancelled(true);
-            return;
-        }
-        TeleportCache beforeCache = session.getUnconfirmedTeleport();
-        dispatch.begin();
+    void send(GfpSessionHooks.JavaHook hook, PacketSendingEvent event) {
+        // This is the channel's event loop, and a translator that disconnects the session waits for it.
+        boolean locked = lock.lockUnless(() -> disconnecting || closed);
         try {
+            if (!locked || closed) {
+                event.setCancelled(true);
+                return;
+            }
+            TeleportCache beforeCache = session.getUnconfirmedTeleport();
+            dispatch.begin();
             Packet originalPacket = event.getPacket();
             Vector3i beforeOffset = hooks.offset();
             var rewritten = hook.rewriter.send(event);
@@ -148,6 +161,8 @@ final class GeyserFloatingPointsAdapter {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             event.setCancelled(true);
             fail(failure);
+        } finally {
+            if (locked) lock.unlock();
         }
     }
 
@@ -173,55 +188,106 @@ final class GeyserFloatingPointsAdapter {
         }
     }
 
-    synchronized void withTeleportRetry(Runnable action) {
-        TeleportCache current = session.getUnconfirmedTeleport();
-        if (current != teleportCache) {
-            teleportCache = null;
-            cacheOperation = null;
-        }
-        dispatch.withOperation(current == null ? null : cacheOperation, action);
-        if (session.getUnconfirmedTeleport() == null) {
-            teleportCache = null;
-            cacheOperation = null;
+    void withTeleportRetry(Runnable action) {
+        lock.lock();
+        try {
+            TeleportCache current = session.getUnconfirmedTeleport();
+            if (current != teleportCache) {
+                teleportCache = null;
+                cacheOperation = null;
+            }
+            dispatch.withOperation(current == null ? null : cacheOperation, action);
+            if (session.getUnconfirmedTeleport() == null) {
+                teleportCache = null;
+                cacheOperation = null;
+            }
+        } finally {
+            lock.unlock();
         }
     }
 
-    synchronized void enqueue(BedrockPacket packet, Runnable write) {
+    /**
+     * Runs a Bedrock emission under the lock. Only the tick loop waits for it: Geyser's other threads send while they
+     * hold a lock its translators take.
+     */
+    void emit(Runnable emission) {
+        if (!session.getTickEventLoop().inEventLoop()) {
+            lock.handOver(emission);
+            return;
+        }
+        lock.lock();
+        try {
+            emission.run();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Call under the lock. */
+    void enqueue(BedrockPacket packet, Runnable write) {
         if (closed) write.run();
         else dispatch.enqueue(packet, write);
     }
 
-    synchronized boolean isClosed() {
+    boolean isClosed() {
         return closed;
     }
 
-    synchronized BedrockOriginDispatch.Emission takeEmission(BedrockPacket packet) {
-        return dispatch.take(packet);
+    void disconnecting() {
+        disconnecting = true;
     }
 
-    synchronized BedrockCoordinateFrame coordinateFrame() {
-        return dispatch.frame();
-    }
-
-    synchronized Map<String, Object> continuation() {
-        return Map.of("dispatch", dispatch.continuation(), "operation-sequence", operationSequence);
-    }
-
-    synchronized void close() {
-        closed = true;
-        clear();
+    BedrockOriginDispatch.Emission takeEmission(BedrockPacket packet) {
+        lock.lock();
         try {
-            hooks.detach();
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-            fail(failure);
+            return dispatch.take(packet);
+        } finally {
+            lock.unlock();
         }
     }
 
-    synchronized void fail(Throwable failure) {
-        closed = true;
-        clear();
-        LogUtil.warn("GeyserFloatingPoints compatibility failure: " + failure);
-        session.disconnect("CultAC: incompatible GeyserFloatingPoints hooks. Use oryxel1 2.0 Build 5 and reconnect.");
+    BedrockCoordinateFrame coordinateFrame() {
+        lock.lock();
+        try {
+            return dispatch.frame();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    Map<String, Object> continuation() {
+        lock.lock();
+        try {
+            return Map.of("dispatch", dispatch.continuation(), "operation-sequence", operationSequence);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void close() {
+        lock.lock();
+        try {
+            closed = true;
+            clear();
+            hooks.detach();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            fail(failure);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void fail(Throwable failure) {
+        lock.lock();
+        try {
+            closed = true;
+            clear();
+            LogUtil.warn("GeyserFloatingPoints compatibility failure: " + failure);
+            session.disconnect(
+                    "CultAC: incompatible GeyserFloatingPoints hooks. Use oryxel1 2.0 Build 5 and reconnect.");
+        } finally {
+            lock.unlock();
+        }
     }
 
     private void clear() {

@@ -13,7 +13,7 @@ import org.geysermc.mcprotocollib.network.Session;
 import org.geysermc.mcprotocollib.network.event.session.*;
 import org.geysermc.mcprotocollib.network.packet.Packet;
 
-/** Attaches/restores the Java listener and all Bedrock emission paths. Owned by the adapter monitor. */
+/** Attaches/restores the Java listener and all Bedrock emission paths. Owned by the adapter lock. */
 final class GfpSessionHooks {
     private final GeyserFloatingPointsAdapter owner;
     private final GeyserSession session;
@@ -42,7 +42,8 @@ final class GfpSessionHooks {
         immediatePackets = session.getQueuedImmediatelyPackets();
         if (!continued && !immediatePackets.isEmpty())
             throw new IllegalStateException("GFP tick-end packets queued before CultAC attached");
-        immediateHook = new GeyserImmediatePacketQueue(immediatePackets, owner::enqueue);
+        immediateHook = new GeyserImmediatePacketQueue(
+                immediatePackets, (packet, write) -> owner.emit(() -> owner.enqueue(packet, write)));
     }
 
     void attach() throws ReflectiveOperationException {
@@ -136,22 +137,22 @@ final class GfpSessionHooks {
         }
 
         private void enqueue(BedrockPacket packet, boolean immediate) {
-            synchronized (owner) {
-                Runnable write = () -> {
-                    if (immediate) delegate.sendPacketImmediately(packet);
-                    else delegate.sendPacket(packet);
-                    // GFP installs its Java wrapper during this call to its upstream wrapper.
-                    if (packet instanceof StartGamePacket && !owner.isClosed() && upstreamHook == this) {
-                        try {
-                            owner.refresh(true);
-                        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-                            owner.fail(failure);
-                        }
+            Runnable write = () -> {
+                if (immediate) delegate.sendPacketImmediately(packet);
+                else delegate.sendPacket(packet);
+                // GFP installs its Java wrapper during this call to its upstream wrapper.
+                if (packet instanceof StartGamePacket && !owner.isClosed() && upstreamHook == this) {
+                    try {
+                        owner.refresh(true);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+                        owner.fail(failure);
                     }
-                };
+                }
+            };
+            owner.emit(() -> {
                 if (upstreamHook != this) write.run();
                 else owner.enqueue(packet, write);
-            }
+            });
         }
 
         @Override
@@ -182,7 +183,7 @@ final class GfpSessionHooks {
         @SuppressWarnings("unchecked")
         @Override
         public void sendPostStartGamePackets() {
-            synchronized (owner) {
+            owner.emit(() -> {
                 if (isClosed()) return;
                 try {
                     // Geyser normally sends this queue directly to BedrockServerSession, bypassing us.
@@ -193,7 +194,7 @@ final class GfpSessionHooks {
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                     owner.fail(failure);
                 }
-            }
+            });
         }
     }
 
@@ -227,6 +228,12 @@ final class GfpSessionHooks {
         @Override
         public void connected(ConnectedEvent event) {
             original.connected(event);
+        }
+
+        @Override
+        public void disconnecting(DisconnectingEvent event) {
+            owner.disconnecting();
+            original.disconnecting(event);
         }
 
         @Override
