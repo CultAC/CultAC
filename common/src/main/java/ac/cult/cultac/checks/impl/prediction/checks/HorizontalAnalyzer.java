@@ -481,20 +481,37 @@ public class HorizontalAnalyzer implements EngineCheck {
     /**
      * The faces on {@code axis}, bit {@link #POSITIVE_FACE} and bit {@link #NEGATIVE_FACE}, that the box of the
      * accepted move ends against and that the move on that axis goes toward, when the probe likely collides on that
-     * axis without a side or at a wall the accepted move passes. Entity#collide clips any further move into such a face
-     * to nothing, and clips a move toward a face to no less than -1.0E-7 (VoxelShape#collideX, VoxelShape.java:265-266).
+     * axis without a side, or at a face the move passes. Entity#collide clips any further move into such a face to
+     * nothing, and clips a move toward a face to no less than -1.0E-7 (VoxelShape#collideX, VoxelShape.java:265-266).
+     * It clips x and z in the box it has moved on y, so a rise takes the move over a face the probe meets at the
+     * start's height, to a wall that the later of the two axes may leave before the move ends.
      */
     static int touchedFaces(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
         CollideAxisData collide = result.getCollideAxisData();
         CollideAxisData.CollideResult axisCollide =
                 collide == null ? null : axis == Collisions.Axis.X ? collide.getX() : collide.getZ();
         if (axisCollide == null || !axisCollide.isLikelyCollide()) return 0;
+        if (axisCollide.getSide() == 0) return flushFaces(player, result, axis);
         double moved = axis == Collisions.Axis.X ? result.getTarget().x : result.getTarget().z;
-        // Entity#collide moves along Y first, so the accepted move may pass over the wall the probe met and stop at the
-        // next one.
         double past = axisCollide.getSide() * (moved - axisCollide.getResult());
-        if (axisCollide.getSide() != 0 && !(past > SimpleCollisionBox.COLLISION_EPSILON)) return 0;
-        return flushFaces(player, result, axis);
+        if (!(past > SimpleCollisionBox.COLLISION_EPSILON)) return 0;
+        int clipped = endsPast(axisCollide, result, axis) ? faces(axisCollide.getSide()) : 0;
+        return clipped | flushFaces(player, result, axis);
+    }
+
+    /** Whether the target passes the probed face and ends with the accepted move, which Entity#collide clipped. */
+    private static boolean endsPast(
+            CollideAxisData.CollideResult collide, PredictionResult result, Collisions.Axis axis) {
+        Vec3 end = result.getAcceptedClosestToTarget();
+        Vec3 whole = preCollisionMovement(result);
+        if (end == null || whole == null) return false;
+        Vec3 target = result.getTarget();
+        double moved = axis == Collisions.Axis.X ? target.x : target.z;
+        double accepted = axis == Collisions.Axis.X ? end.x : end.z;
+        double wanted = axis == Collisions.Axis.X ? whole.x : whole.z;
+        return reachesPast(collide, moved)
+                && Math.abs(moved - accepted) <= SimpleCollisionBox.COLLISION_EPSILON
+                && collide.getSide() * (wanted - accepted) > SimpleCollisionBox.COLLISION_EPSILON;
     }
 
     /**
