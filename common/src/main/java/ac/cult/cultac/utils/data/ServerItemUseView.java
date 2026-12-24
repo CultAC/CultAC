@@ -41,7 +41,9 @@ import java.util.function.Supplier;
  * rightClickDelay expires, or the confirming flag restarts it (LocalPlayer#onSyncedDataUpdated) at its
  * proof. Packets reach the client in send order, so the pause excludes at most the server's send gap
  * between that clear and the confirming flag; time past it is charged. A release during the pause,
- * which a vanilla client that is not using never sends, refutes it.
+ * which a vanilla client that is not using never sends, refutes it. An entity event 9 processed after the next press
+ * likewise finishes the client's new use (LivingEntity#completeUsingItem), and a single item is then gone from the
+ * client's hand: {@link #clientCompletedNext}.
  *
  * <p>A use the client's own stack cannot start at its press (Item#use without a use component, a crossbow the
  * client still sees charged, or a cooldown the client still has), and a use the server starts without a use
@@ -182,6 +184,8 @@ public final class ServerItemUseView {
         long pauseCap;
         int pausedTicks;
         int pausedUnslowed;
+        // The client's hand is empty until it processes the returned item and the flag resent behind it.
+        boolean awaitsResentFlag;
         // Uncharged stall time: the stalls before the latest, then the latest stall's span less the periods its
         // tick ends charged back.
         long stalledEarlier;
@@ -265,6 +269,17 @@ public final class ServerItemUseView {
                 clientHeld = false;
             }
             unstarted = false;
+        }
+
+        /**
+         * An earlier use's end finished this one on the client and took its item. The confirming flag starts nothing
+         * from an empty hand, so the use restarts at the flag resent behind the returned item.
+         */
+        void pauseUntilResent(long at, long endSentAt, long now) {
+            pause(at, endSentAt);
+            pauseCap = Math.max(0, now - endSentAt);
+            startProof = NO_PROOF;
+            awaitsResentFlag = true;
         }
 
         void endAtPause(long at) {
@@ -361,6 +376,8 @@ public final class ServerItemUseView {
     private long lastTickEnd = Long.MIN_VALUE;
     private DroppedTicks droppedTicks;
     private boolean pendingClear;
+    // When the newest entity event 9 was sent.
+    private long completionSentAt = Long.MIN_VALUE;
     // The newest flag clear the client has not acknowledged yet.
     private int clearProof = NO_PROOF;
     private long clearSentAt;
@@ -598,6 +615,7 @@ public final class ServerItemUseView {
      * ticks after its start.
      */
     public void serverComplete(int proof, long now, long serverTickNanos) {
+        completionSentAt = now;
         if (session == null || !session.serverActive()) return;
         int duration = session.profile.duration();
         if (duration > 1 && (now - session.begun) * 2 < (long) (duration - 1) * serverTickNanos) {
@@ -732,6 +750,48 @@ public final class ServerItemUseView {
         return disturbed;
     }
 
+    /**
+     * The client processed the newest entity event 9 and lost the item in {@code offhand}'s hand to it.
+     * LivingEntity#completeUsingItem finishes whatever the client uses then: a use pressed while the event was under
+     * way ends on the client although the server only starts it. Returns whether such a use is open. The caller then
+     * returns the item and resends the server's use flags behind it, which restart the client's use. The pause until
+     * then excludes at most the time from the event to that flag; time past it is charged.
+     */
+    public boolean clientCompletedNext(boolean offhand, long now) {
+        if (completionSentAt == Long.MIN_VALUE) return false;
+        localUse = null;
+        Candidate pressed = null;
+        for (Candidate candidate : candidates)
+            if (candidate.offhand == offhand
+                    && candidate.clientCanStart
+                    && candidate.endedAt == Long.MIN_VALUE
+                    && candidate.start >= completionSentAt) pressed = candidate;
+        if (pressed != null) {
+            pressed.pausedAt = Math.max(pressed.start, lastTickEnd);
+            pressed.pausedTick = Math.max(pressed.firstTick, tick);
+            pressed.pauseClearSentAt = completionSentAt;
+        } else if (session != null
+                && session.serverActive()
+                && session.offhand == offhand
+                && session.pressed
+                && session.clientStarted
+                && session.begun >= completionSentAt) {
+            if (session.paused()) session.resume(session.pausedAt);
+            session.pauseUntilResent(Math.max(session.start, lastTickEnd), completionSentAt, now);
+        } else return false;
+        trace(() -> "event 9 finished the client's next use: client pauses until its item and flag return");
+        return true;
+    }
+
+    /** The server's use flags are resent, at send, with the proof the client processes them at. */
+    public void flagsResent(int proof, long now) {
+        if (session == null || !session.awaitsResentFlag || !session.paused()) return;
+        session.awaitsResentFlag = false;
+        session.startProof = proof;
+        session.pauseCap = Math.max(session.pauseCap, now - completionSentAt);
+        if (proof == NO_PROOF) session.clientStarts(now);
+    }
+
     /** A transaction the client acknowledged, in client order, at its arrival. */
     public void acknowledge(int transaction, long now) {
         if (transaction == clearProof) {
@@ -836,6 +896,7 @@ public final class ServerItemUseView {
     public void reset() {
         if (tracking()) trace(() -> "reset");
         droppedTicks = null;
+        completionSentAt = Long.MIN_VALUE;
         candidates.clear();
         localUse = null;
         session = null;

@@ -139,6 +139,31 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     }
 
     /**
+     * The client handled entity event 9. {@code main} and {@code off} are the client-view hand stacks before it.
+     * Player#handleEntityEvent finishes the client's current use, so a use pressed before the event arrived loses a
+     * single item the server still uses. Observe-only sends the client nothing, so its use stays charged.
+     */
+    public void clientCompleted(SimItemStack main, SimItemStack off) {
+        if (!player.usesModernJavaItemUse() || player.isObserveOnly()) return;
+        for (Hand hand : HANDS) {
+            int slot = storageSlot(hand);
+            SimItemStack server = player.getInventory().serverViewSlot(slot);
+            SimItemStack before = hand == Hand.OFF_HAND ? off : main;
+            if (server == null || server.isEmpty() || !server.itemKey().equals(before.itemKey())) continue;
+            SimItemStack held = player.getInventory().getHandItem(hand);
+            if (server.itemKey().equals(held.itemKey()) && !player.clientItemUse.possiblyEmpty(held)) continue;
+            if (!view.clientCompletedNext(hand == Hand.OFF_HAND, now.getAsLong())) continue;
+            player.getInventory().correctPlayerSlot(slot);
+            player.resyncItemUse();
+        }
+    }
+
+    /** {@link CultPlayer#resyncItemUse}'s flags, at send, with the proof the client processes them at. */
+    public void flagsResent(CultPlayer.TrackedTransaction proof) {
+        if (player.usesModernJavaItemUse()) view.flagsResent(transaction(proof), now.getAsLong());
+    }
+
+    /**
      * A player slot the server sent (never a click claim it accepted). The server still holding
      * the used item in the used hand refutes a tentative local stop.
      *

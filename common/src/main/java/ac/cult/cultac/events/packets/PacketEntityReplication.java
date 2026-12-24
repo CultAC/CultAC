@@ -54,6 +54,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateMobEffect;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.EntityDelta;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
@@ -1782,7 +1783,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             Runnable apply = () -> {
                 if (player.usesModernJavaItemUse()) {
                     player.clientItemUse.completionHandled();
+                    var main = player.getInventory().getHandItem(Hand.MAIN_HAND);
+                    var off = player.getInventory().getHandItem(Hand.OFF_HAND);
                     ClientBlockActions.completeUse(player);
+                    player.itemUseBurst.clientCompleted(main, off);
                     player.clientItemUse.release();
                 }
                 var storage = player.getInventory().inventory.getInventoryStorage();

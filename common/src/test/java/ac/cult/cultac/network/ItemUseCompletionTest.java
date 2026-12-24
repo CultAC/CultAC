@@ -14,14 +14,17 @@ import ac.cult.cultac.events.packets.PacketServerRegistries;
 import ac.cult.cultac.events.packets.blockplace.PlaceHandler;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerCooldown;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCooldown;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
@@ -411,6 +414,55 @@ class ItemUseCompletionTest {
         assertTrue(player.addTransactionResponse(proof));
         assertEquals(9, player.food);
         assertFalse(sprintAFlags());
+    }
+
+    @Test
+    void anItemTheCompletionOfTheEarlierUseTookReturnsToTheHandTheServerUsesItIn() {
+        SimItemStack snacks = snack(3);
+        SimItemStack last = snack(1);
+        serverHotbarSlot(0, snacks);
+        serverHotbarSlot(1, last);
+        press(Hand.MAIN_HAND);
+        player.itemUseBurst.serverFlags((byte) 1, null);
+        tick();
+        int completion = sendCompletion();
+        // Minecraft#handleKeybinds: the client released, chose the last snack and pressed before the event arrived.
+        player.clientItemUse.clientReleased();
+        var select = new ServerboundSetCarriedItem(1);
+        player.itemUseBurst.onSetCarriedItem(null, player, select);
+        player.packetStateData.lastSlotSelected = 1;
+        player.getInventory().selectHotbarSlot(1);
+        press(Hand.MAIN_HAND);
+        tick();
+        assertTrue(player.addTransactionResponse(completion));
+        // LivingEntity#completeUsingItem ate it on the client; the server starts to use it only now.
+        acknowledge(player, player.lastTransactionSent.get());
+        var held = player.getInventory().getHandItem(Hand.MAIN_HAND);
+        assertEquals("minecraft:apple", held.itemKey());
+        assertEquals(1, player.clientItemUse.lowestCount(held));
+    }
+
+    private static SimItemStack snack(int count) {
+        var stack = item("minecraft:apple", count);
+        stack.setComponent("minecraft:consumable", CanonicalSnbt.parse("{consume_seconds:0.05f}"));
+        return stack;
+    }
+
+    private void press(Hand hand) {
+        use(hand);
+        player.itemUseBurst.onUseItem(null, player, new ServerboundUseItem(hand, sequence, 0, 0));
+    }
+
+    private void serverHotbarSlot(int slot, SimItemStack stack) {
+        var packet = new InventoryPackets.Slot(0, 1, 36 + slot, stack);
+        @SuppressWarnings("unchecked")
+        var type = (PacketType<InventoryPackets.Slot>)
+                fixture.registrar.runtime().typeForKey("clientbound.container_set_slot");
+        int start = player.lastTransactionSent.get();
+        var event = sendEvent(player, type, packet);
+        player.getInventory().onContainerSetSlot(event, player, packet);
+        ackTrailingProof(player, Sent.of(player, event, start));
+        assertEquals(stack.count(), storage.getItem(Inventory.HOTBAR_OFFSET + slot).count());
     }
 
     private static SimItemStack food(String key, int count, double seconds) {

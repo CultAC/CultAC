@@ -413,6 +413,139 @@ class ItemUseBurstTest {
         });
     }
 
+    private static final int ROUND_TRIP = 5;
+
+    /**
+     * A finished first use whose event 9 is under way when the client presses its last apple. The client answers the
+     * event {@code answerAfter} ticks later and its hand is then empty (LivingEntity#completeUsingItem). The server's
+     * flag for the new use is sent one tick after the press.
+     */
+    private static void eventFinishesTheNextUse(Fixture f, int answerAfter) {
+        f.serverSlot(f.apple.copy());
+        f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, f.apple.copy());
+        f.start();
+        f.ticks(32);
+        f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+        f.check.serverFlags((byte) 0, null);
+        f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+        f.ticks(1);
+        if (answerAfter > 1) f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(201, null));
+        f.ticks(answerAfter - 1);
+        f.check.acknowledge(200);
+        f.clickAppleOut();
+        f.check.clientCompleted(f.apple, SimItemStack.EMPTY);
+        if (answerAfter > 1) f.check.flagsResent(new CultPlayer.TrackedTransaction(202, null));
+        else f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(202, null));
+    }
+
+    /** The client handles the returned item and the flag behind it. */
+    private static void itemReturns(Fixture f) {
+        f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, f.apple.copy());
+        f.check.acknowledge(201);
+        f.check.acknowledge(202);
+    }
+
+    private static void finish(Fixture f) {
+        f.check.serverComplete(null);
+        f.check.serverFlags((byte) 0, null);
+        f.ticks(5);
+    }
+
+    @Test
+    void theNextUseRestartsWhenItsItemReturns() {
+        for (int answerAfter : new int[] {1, ROUND_TRIP}) {
+            run(f -> {
+                for (int i = 1; i <= 10; i++) {
+                    eventFinishesTheNextUse(f, answerAfter);
+                    verify(f.player, times(i)).resyncItemUse();
+                    f.unslowedTicks(answerAfter);
+                    itemReturns(f);
+                    f.ticks(32 - 2 * answerAfter);
+                    finish(f);
+                }
+                assertEquals(0, f.check.violations);
+            });
+        }
+    }
+
+    @Test
+    void unslowedTicksAfterTheItemReturnedAreFlagged() {
+        run(f -> {
+            eventFinishesTheNextUse(f, ROUND_TRIP);
+            f.unslowedTicks(ROUND_TRIP);
+            itemReturns(f);
+            f.unslowedTicks(32 - 2 * ROUND_TRIP);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void aClientThatNeverAnswersTheReturnedItemIsFlagged() {
+        run(f -> {
+            eventFinishesTheNextUse(f, ROUND_TRIP);
+            f.unslowedTicks(32 - ROUND_TRIP);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void unslowedTicksBeforeTheClientAnswersTheEventAreFlagged() {
+        run(f -> {
+            f.serverSlot(f.apple.copy());
+            f.start();
+            f.ticks(32);
+            f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+            f.check.serverFlags((byte) 0, null);
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+            f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(201, null));
+            f.unslowedTicks(16);
+            f.check.acknowledge(200);
+            f.clickAppleOut();
+            f.check.clientCompleted(f.apple, SimItemStack.EMPTY);
+            f.unslowedTicks(16);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void anEventThatLeavesTheUsedItemInTheHandReturnsNothing() {
+        run(f -> {
+            var apples = ItemUtil.modelItems().stack("minecraft:golden_apple", 2);
+            f.serverSlot(apples);
+            f.start();
+            f.ticks(32);
+            f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+            f.check.serverFlags((byte) 0, null);
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+            f.check.acknowledge(200);
+            f.check.clientCompleted(apples, SimItemStack.EMPTY);
+            verify(f.player, never()).resyncItemUse();
+        });
+    }
+
+    @Test
+    void aHandTheClientEmptiedItselfBeforeTheEventOwesTheUse() {
+        run(f -> {
+            f.serverSlot(f.apple.copy());
+            f.start();
+            f.ticks(32);
+            f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+            f.check.serverFlags((byte) 0, null);
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+            f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(201, null));
+            f.clickAppleOut();
+            f.check.acknowledge(200);
+            f.check.clientCompleted(SimItemStack.EMPTY, SimItemStack.EMPTY);
+            verify(f.player, never()).resyncItemUse();
+            f.now.addAndGet(32 * TICK);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
     @Test
     void theRepressOfACrossbowTheClientStillSawChargedPaysFromItsPress() {
         run(f -> {
