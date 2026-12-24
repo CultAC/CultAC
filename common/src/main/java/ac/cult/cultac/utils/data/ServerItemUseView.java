@@ -200,6 +200,10 @@ public final class ServerItemUseView {
         long pauseClearSentAt;
         int pausedTicks;
         int pausedUnslowed;
+        // The due ticks the client had not sent when the pause began; the pause itself makes none due.
+        double pausedDue;
+        // Where the time the latest pause moved out of the use ends.
+        long excludedUntil = Long.MIN_VALUE;
         // When the used hand's item broke; its empty stack then ends the use.
         long brokeAt = Long.MIN_VALUE;
         // The client's hand is empty until it processes the returned item and the flag resent behind it.
@@ -249,6 +253,7 @@ public final class ServerItemUseView {
             pauseCap = Math.max(0, flagSentAt - clearSentAt);
             pausedTicks = ticks;
             pausedUnslowed = unslowed;
+            pausedDue = due;
         }
 
         /** The client has not started: it starts when it processes the confirming flag at its proof. */
@@ -257,6 +262,7 @@ public final class ServerItemUseView {
             pauseCap = Long.MAX_VALUE;
             pausedTicks = 0;
             pausedUnslowed = 0;
+            pausedDue = 0;
             unstarted = true;
             flagStart = flagSentAt;
         }
@@ -272,7 +278,10 @@ public final class ServerItemUseView {
         }
 
         void resume(long at) {
-            start += Math.min(Math.max(0, at - pausedAt), pauseCap);
+            long excluded = Math.min(Math.max(0, at - pausedAt), pauseCap);
+            start += excluded;
+            excludedUntil = pausedAt + excluded;
+            due = Math.min(due, pausedDue);
             ticks = pausedTicks;
             unslowed = pausedUnslowed;
             lastUnslowed = false;
@@ -309,17 +318,22 @@ public final class ServerItemUseView {
             lastUnslowed = false;
         }
 
+        /** The start of the use's time in the gap since {@code previous}, past any pause already moved out of it. */
+        long usingFrom(long previous) {
+            return Math.max(Math.max(previous, start), excludedUntil);
+        }
+
         /** A counted client tick end arriving {@code gap} after the previous one, at {@code previous}. */
         void arrival(long previous, long gap, long now) {
             if (previous == Long.MIN_VALUE) return;
             if (gap > STALL_PERIODS * maxPeriod) {
                 stalledEarlier = stalled(Long.MAX_VALUE);
-                stallFrom = Math.max(previous, start);
+                stallFrom = usingFrom(previous);
                 stallTo = serverActive() ? now : Math.min(now, serverEnd);
                 stallCharged = maxPeriod;
             } else if (stallFrom != Long.MIN_VALUE) {
                 long end = serverActive() ? now : Math.min(now, serverEnd);
-                stallCharged += maxPeriod - Math.min(maxPeriod, Math.max(0, end - Math.max(previous, start)));
+                stallCharged += maxPeriod - Math.min(maxPeriod, Math.max(0, end - usingFrom(previous)));
             }
         }
 
@@ -327,7 +341,7 @@ public final class ServerItemUseView {
         double dueAfter(long waited, long now) {
             if (waited > STALL_PERIODS * maxPeriod) return 0;
             long end = serverActive() ? now : Math.min(now, serverEnd);
-            double passed = (double) Math.max(0, end - Math.max(now - waited, start)) / maxPeriod;
+            double passed = (double) Math.max(0, end - usingFrom(now - waited)) / maxPeriod;
             return Math.clamp(due + passed - 1, 0, STALL_PERIODS - 1);
         }
 
@@ -678,10 +692,10 @@ public final class ServerItemUseView {
         for (int i = candidate.firstTick + 1; i <= end; i++) {
             if (stalePause && i == candidate.pausedTick + 1)
                 session.pause(candidate.pausedAt, candidate.pauseClearSentAt);
-            if (!session.paused() && i - 1 > tick - ARRIVALS) {
+            if (i - 1 > tick - ARRIVALS) {
                 long previous = arrivals[Math.floorMod(i - 1, ARRIVALS)];
                 long arrived = arrivals[Math.floorMod(i, ARRIVALS)];
-                session.arrival(previous, arrived - previous, arrived);
+                if (!session.paused()) session.arrival(previous, arrived - previous, arrived);
                 session.due = session.dueAfter(waits[Math.floorMod(i, ARRIVALS)], arrived);
             }
             count(session, i > tick - HISTORY ? history[Math.floorMod(i, HISTORY)] : null);
@@ -1033,10 +1047,8 @@ public final class ServerItemUseView {
             count(open, evidence);
         }
         if (session == null) return;
-        if (!session.paused()) {
-            session.arrival(previous, gap, now);
-            session.due = session.dueAfter(waited, now);
-        }
+        if (!session.paused()) session.arrival(previous, gap, now);
+        session.due = session.dueAfter(waited, now);
         count(session, evidence);
         // An unresolved local stop is settled by the server's next packets, not provisionally.
         if (!session.serverActive()

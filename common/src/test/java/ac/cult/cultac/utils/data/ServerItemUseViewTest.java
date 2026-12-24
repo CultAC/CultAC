@@ -1366,6 +1366,92 @@ class ServerItemUseViewTest {
         return h;
     }
 
+    /**
+     * A use of {@code before} ticks that a stale clear then pauses. No tick arrives for {@code gap} periods, and the next
+     * packet answers the confirming flag, sent {@code sendGap} periods after that clear.
+     */
+    private static Harness restartedBehindAGap(
+            int before, ServerItemUseView.Evidence using, int sendGap, double gap) {
+        var h = new Harness();
+        h.profile = CROSSBOW;
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.view.release(h.now);
+        h.view.serverFlags(false, false, 5, h.now);
+        h.now += sendGap * TICK;
+        h.view.tickEnd(SLOWED, 0, h.now);
+        h.view.use(false, 2, h.now, List.of());
+        h.view.serverFlags(true, false, 6, h.now);
+        h.ticks(before, using, false);
+        h.view.acknowledge(5, h.now);
+        h.now += (long) (gap * TICK);
+        h.view.acknowledge(6, h.now);
+        return h;
+    }
+
+    private static void frame(Harness h, int ticks, ServerItemUseView.Evidence evidence) {
+        for (int i = 0; i < ticks; i++) h.view.tickEnd(evidence, 0, h.now);
+    }
+
+    private static ServerItemUseView.Outcome releasedIntoTheFrame(Harness h, int behind) {
+        h.view.release(h.now);
+        frame(h, behind, UNSLOWED);
+        return h.ticksThen(2);
+    }
+
+    @Test
+    void aPauseWithoutTicksLeavesNoDueTicksBehindTheUsesEnd() {
+        // The pause took its 8 periods out of the use: the ticks due in them pay for no other time of it.
+        var h = restartedBehindAGap(9, UNSLOWED, 8, 8);
+        frame(h, 1, SLOWED);
+        var outcome = releasedIntoTheFrame(h, 8);
+        assertEquals(9, outcome.expected(), 1e-9);
+        assertEquals(8, outcome.debt(), 1e-9);
+    }
+
+    @Test
+    void aPauseWithoutTicksIsNotAlsoAStall() {
+        var h = restartedBehindAGap(20, UNSLOWED, 15, 15);
+        h.now += TICK;
+        frame(h, 1, SLOWED);
+        var outcome = releasedIntoTheFrame(h, 0);
+        assertEquals(21, outcome.expected(), 1e-9);
+        assertEquals(20, outcome.debt(), 1e-9);
+    }
+
+    @Test
+    void aLateFrameLongerThanThePause() {
+        // 3 of 8 periods are the pause. The frame then releases in its first tick and runs the other due ticks.
+        var outcome = releasedIntoTheFrame(restartedBehindAGap(9, SLOWED, 3, 8), 8);
+        assertEquals(9, outcome.ticks());
+        assertEquals(1, outcome.debt(), 1e-9);
+    }
+
+    /** A stall of 20 periods that began in the pause, a full frame behind it and a tick the frame's leftover made due. */
+    private static Harness fullFrameBehindAStallInThePause() {
+        var h = restartedBehindAGap(9, SLOWED, 3, 20);
+        frame(h, 10, SLOWED);
+        h.now += 3 * TICK / 10;
+        frame(h, 1, SLOWED);
+        h.now += 7 * TICK / 10;
+        frame(h, 1, SLOWED);
+        return h;
+    }
+
+    @Test
+    void aFullFrameBehindAStallInThePause() {
+        var h = fullFrameBehindAStallInThePause();
+        h.ticks(3, SLOWED, false);
+        assertEquals(0, releasedIntoTheFrame(h, 0).debt(), 1e-9);
+    }
+
+    @Test
+    void unslowedTicksBehindAStallInThePauseAreOwed() {
+        var h = restartedBehindAGap(9, SLOWED, 3, 20);
+        frame(h, 10, UNSLOWED);
+        assertTrue(releasedIntoTheFrame(h, 0).debt() >= 9);
+    }
+
     @Test
     void theConfirmingFlagRestartsAUsePausedByAStaleClear() {
         var h = pausedThreeTicksAfterTheClear(CROSSBOW);
