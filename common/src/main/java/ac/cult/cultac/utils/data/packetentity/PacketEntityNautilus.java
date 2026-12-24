@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.data.packetentity;
 
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.math.CultMath;
 
 /** Client-visible state used by AbstractNautilus#travelRidden. */
 public final class PacketEntityNautilus extends PacketEntityTrackXRot {
@@ -15,6 +16,11 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
     public PacketEntityNautilus(CultPlayer player, int entityId, int type, double x, double y, double z, float xRot) {
         super(player, entityId, type, x, y, z, xRot);
         this.stepHeightAttribute = 1.0D;
+    }
+
+    /** AbstractNautilus#tickRidden's turn toward the controller. */
+    public float getRiddenTickYaw(float controllerYaw) {
+        return (clientPhysicalYaw + CultMath.wrapDegrees(controllerYaw - clientPhysicalYaw) * 0.5F) % 360.0F;
     }
 
     /**

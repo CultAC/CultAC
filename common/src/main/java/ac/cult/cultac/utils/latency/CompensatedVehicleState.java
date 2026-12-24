@@ -671,14 +671,16 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /**
      * The yaw the root travels at: a living root's tickRidden turns it to the controller's yaw before
-     * LivingEntity#travel, a happy ghast's a part of the way, while a move sent during the hand-over carries the
-     * interpolation target's rotation. A boat has no tickRidden.
+     * LivingEntity#travel, a happy ghast's and a nautilus' a part of the way, while a move sent during the hand-over
+     * carries the interpolation target's rotation. A boat has no tickRidden.
      */
     public float saddleHandOverTravelYaw(@Nullable PacketEntity vehicle, float reportedYaw) {
         if (!isSaddleHandOverActiveFor(vehicle) || isHandOverBoat(vehicle) || !hasActiveServerPath(vehicle)) {
             return reportedYaw;
         }
-        return vehicle instanceof PacketEntityHappyGhast ghast ? ghast.getRiddenTickYaw(player.xRot) : player.xRot;
+        if (vehicle instanceof PacketEntityHappyGhast ghast) return ghast.getRiddenTickYaw(player.xRot);
+        if (vehicle instanceof PacketEntityNautilus nautilus) return nautilus.getRiddenTickYaw(player.xRot);
+        return player.xRot;
     }
 
     /** The pitch a living root's tickRidden turns it to before travel: getRiddenRotation's half of the rider's. */
