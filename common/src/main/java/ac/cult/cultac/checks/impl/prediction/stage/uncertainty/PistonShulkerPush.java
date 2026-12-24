@@ -190,12 +190,15 @@ public class PistonShulkerPush implements UncertaintyHandler {
     private record Shove(Vec3 aim, SimpleCollisionBox envelope) {}
 
     /**
-     * The end less the travel's key input nearest {@code end}, with the envelope that holds the shove to it on every
-     * axis it shoves; null when none does. From 26.3 Minecraft#tick shoves after LivingEntity#travel, so the shove is
-     * the end less the whole travel, input included, and Entity#move with MoverType.PISTON leaves that input in
-     * Entity#deltaMovement. PistonMovingBlockEntity#moveCollidedEntities sizes the shove from Entity#getBoundingBox
-     * where the travel ends, so with {@code atTravelEnd} an aim {@code envelope} misses is held to the piston pushes
-     * at that travel's end, and an aim past them to the pushes at the travel's end of their cut.
+     * The end less one of the travel's key inputs, with the envelope that holds the shove to it on every axis it shoves;
+     * null when none does. The keys give one input for each speed and slowdown the client may move at, and the one taken
+     * leaves the least of the move unexplained on the axis no shove moves, then is the shortest, or the longest of a
+     * client that holds the sprint flag and its speed modifier. From 26.3 Minecraft#tick shoves after
+     * LivingEntity#travel, so the shove is the end less the whole travel, input included, and Entity#move with
+     * MoverType.PISTON leaves that input in Entity#deltaMovement. PistonMovingBlockEntity#moveCollidedEntities sizes the
+     * shove from Entity#getBoundingBox where the travel ends, so with {@code atTravelEnd} an aim {@code envelope} misses
+     * is held to the piston pushes at that travel's end, and an aim past them to the pushes at the travel's end of their
+     * cut.
      */
     private static Shove travelledShove(
             CultPlayer player,
@@ -208,13 +211,13 @@ public class PistonShulkerPush implements UncertaintyHandler {
             boolean atTravelEnd) {
         List<Vec3> inputs = CollisionModifier.travelInputs(player, context, result, lastResult);
         if (inputs == null) return null;
-        Shove nearest = null;
-        double nearestSqr = Double.POSITIVE_INFINITY;
+        Shove best = null;
+        boolean sprints = context.isSprintModifier() && context.getIsSprinting() == DesyncStatus.TRUE;
+        double bestMiss = 0.0D;
+        double bestSqr = 0.0D;
         for (int i = 0, size = inputs.size(); i < size; i++) {
             Vec3 input = inputs.get(i);
             if (input.x == 0.0D && input.z == 0.0D) continue;
-            double sqr = input.x * input.x + input.z * input.z;
-            if (sqr >= nearestSqr) continue;
             Vec3 aim = new Vec3(end.x - input.x, end.y, end.z - input.z);
             SimpleCollisionBox held = null;
             if (holdsShovedAxes(envelope, aim)) {
@@ -226,12 +229,18 @@ public class PistonShulkerPush implements UncertaintyHandler {
                 }
                 held = pushes;
             }
-            if (held != null) {
-                nearest = new Shove(aim, held);
-                nearestSqr = sqr;
+            if (held == null) continue;
+            double miss = missOffShovedAxes(held, aim);
+            double sqr = input.x * input.x + input.z * input.z;
+            if (best == null
+                    || miss < bestMiss - EXACT
+                    || miss <= bestMiss + EXACT && (sprints ? sqr > bestSqr : sqr < bestSqr)) {
+                best = new Shove(aim, held);
+                bestMiss = miss;
+                bestSqr = sqr;
             }
         }
-        return nearest;
+        return best;
     }
 
     /**
@@ -256,6 +265,13 @@ public class PistonShulkerPush implements UncertaintyHandler {
         return (shovesX || shovesZ)
                 && (!shovesX || aim.x >= envelope.minX && aim.x <= envelope.maxX)
                 && (!shovesZ || aim.z >= envelope.minZ && aim.z <= envelope.maxZ);
+    }
+
+    /** How far {@code aim} lies from {@code envelope} on X or Z where {@code envelope} does not shove along it. */
+    private static double missOffShovedAxes(SimpleCollisionBox envelope, Vec3 aim) {
+        double missX = envelope.maxX > envelope.minX ? 0.0D : Math.abs(aim.x - envelope.minX);
+        double missZ = envelope.maxZ > envelope.minZ ? 0.0D : Math.abs(aim.z - envelope.minZ);
+        return Math.max(missX, missZ);
     }
 
     /**
