@@ -515,6 +515,39 @@ class ItemUseBurstTest {
         });
     }
 
+    /**
+     * A server that ends and restarts the use with its flags every six ticks, one round trip, for the press the client
+     * sends each time it processed them: the client is slowed throughout.
+     */
+    private static void flagRestarts(Fixture f, int restarts, Runnable tick) {
+        f.serverSlot(f.apple.copy());
+        for (int i = 0; i < restarts; i++) {
+            f.check.serverFlags((byte) 0, new CultPlayer.TrackedTransaction(1000 + 2 * i, null));
+            f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(1001 + 2 * i, null));
+            for (int j = 0; j < 5; j++) tick.run();
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, i + 1, 0, 0));
+            tick.run();
+            f.check.acknowledge(1000 + 2 * i);
+            f.check.acknowledge(1001 + 2 * i);
+        }
+    }
+
+    @Test
+    void aSlowedClientOwesNothingForAUseTheServersFlagsKeepRestarting() {
+        run(f -> {
+            flagRestarts(f, 20, () -> f.ticks(1));
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void anUnslowedClientOwesAUseTheServersFlagsKeepRestarting() {
+        run(f -> {
+            flagRestarts(f, 20, () -> f.unslowedTicks(1));
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
     private static final int ROUND_TRIP = 5;
 
     /**
