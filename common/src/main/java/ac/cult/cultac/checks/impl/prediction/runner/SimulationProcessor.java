@@ -2523,13 +2523,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /** {@code result}'s move without the velocity only earlier flagged reports explain, or null when it carried none. */
     public Vec3 moveWithoutCarriedDifference(PredictionResult result) {
-        // The report of a root still interpolating is the path the server authored, whatever its own travel carries.
-        if (result.getJavaReportedMovement() != null) return null;
         Vec3 difference = this.carriedDifference(result);
         if (difference.lengthSqr() == 0) return null;
         this.showWorldOf(result);
         try {
-            return JavaCarriedDifference.moveWithout(this.player, result, difference);
+            Vec3 without = JavaCarriedDifference.moveWithout(this.player, result, difference);
+            // A root still interpolating reports the path the server authored, but moves by its own travel all the same:
+            // the path's target takes that travel on the next tick.
+            return result.getJavaReportedMovement() == null
+                    ? without
+                    : result.getTarget().subtract(result.getLegacyLikePredictionVector().subtract(without));
         } finally {
             this.showPacketWorld();
         }

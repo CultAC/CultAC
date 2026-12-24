@@ -25,6 +25,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import java.lang.reflect.Field;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -181,6 +182,33 @@ class SteeringItemChangeTest {
             PredictionResult result = m.step(0);
             assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
             assertTrue(m.f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    /**
+     * The travel hidden behind the path's target moves the mount all the same, so the velocity only a flagged step
+     * explains is charged for it as on a mount without a path.
+     */
+    @ParameterizedTest
+    @CsvSource({"pig", "strider"})
+    void aPathDoesNotHideWhatAWrongStepCarries(String type) throws Exception {
+        assertEquals(chargedAfterAWrongStep(type, false), chargedAfterAWrongStep(type, true), 1.0E-4);
+    }
+
+    private static double chargedAfterAWrongStep(String type, boolean path) throws Exception {
+        try (var m = new Mount(type, ClientVersion.V_1_21_11)) {
+            m.ride(8);
+            m.step(0.03);
+            if (path) {
+                Vec3 behind = m.at.subtract(0, 0, 0.25);
+                m.sync(behind, true);
+                m.path(behind);
+            }
+            m.ride(4);
+            m.assertClean();
+            Field charged = OffsetHandler.class.getDeclaredField("advantageGained");
+            charged.setAccessible(true);
+            return charged.getDouble(m.f.player.checkManager.getOffsetHandler());
         }
     }
 
