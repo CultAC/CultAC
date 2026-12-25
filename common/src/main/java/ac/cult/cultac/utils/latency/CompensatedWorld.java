@@ -2355,7 +2355,8 @@ public class CompensatedWorld {
     }
 
     private int blockStateIdAt(int x, int y, int z, boolean ownerRead) {
-        if (readingSelectionSnapshot) {
+        // A view opened inside a pick exchanges the states of the world, which the pick's originals only hide.
+        if (readingSelectionSnapshot && !viewWrite) {
             long position = new BlockPos(x, y, z).asLong();
             if (selectionOriginalStates.containsKey(position)) return selectionOriginalStates.get(position);
         }
