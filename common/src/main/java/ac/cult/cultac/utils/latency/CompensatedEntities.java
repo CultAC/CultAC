@@ -2304,6 +2304,13 @@ public class CompensatedEntities {
         return moves;
     }
 
+    /** Whether {@code travel} comes near a shulker lid whose box depends on the client's trig table. */
+    public boolean lidReadsTable(SimpleCollisionBox travel) {
+        for (PacketEntity entity : unknownCollisionCandidates())
+            if (entity instanceof PacketEntityShulker shulker && shulker.lidReadsTable(travel)) return true;
+        return false;
+    }
+
     /** Gives every tracked living entity LinearInterpolationHandler. */
     public void useLinearInterpolationHandlers() {
         PacketEntity self = getSelf();
