@@ -307,7 +307,7 @@ class JavaBoatRiddenInMinecartTest {
             var shulker = (PacketEntityShulker) f.player.compensatedEntities.getEntity(102);
             shulker.onShapeData(Direction.SOUTH, (byte) 100);
             if (early) shulker.setClientTickOrder(-100);
-            double push = shulker.peekMove().movement().z;
+            double push = shulker.peekMove().vanilla().movement().z;
             assertTrue(push < 0);
             f.rideTick();
             Vec3 shoved = early ? seat : seat.add(0, 0, push);

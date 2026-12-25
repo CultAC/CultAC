@@ -377,9 +377,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      */
     private void replayPassBeforeTravel(ClientBlockEntityPass pass, boolean sneaking) {
         boolean simulatedBuild = this.player.loaderFluids.simulatesWithoutCurrent();
+        boolean previousMath = this.player.trigHandler.isVanillaMath();
         try {
             this.replayPassBeforeTravel(pass, sneaking, simulatedBuild);
         } finally {
+            this.player.trigHandler.setVanillaMath(previousMath);
             this.player.loaderFluids.restore(simulatedBuild);
         }
     }
@@ -426,18 +428,27 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         if (starts.isEmpty()) return;
         boolean reaches = false;
+        // A shulker's lid opens by each trig table's own height: a state no table left yet is shoved by both.
+        boolean tables = false;
+        List<JavaPredictionCarry.State> shoved = new ArrayList<>(starts.size());
         for (var state : starts) {
             Vec3 from =
                     state.pistonStart() == null ? position : state.pistonStart().position();
             SimpleCollisionBox box = vehicle == null
                     ? GetBoundingBox.getCollisionBoxForPlayer(this.player, from.x, from.y, from.z)
                     : GetBoundingBox.getPacketEntityBoundingBox(this.player, from.x, from.y, from.z, actor);
-            if (pass.mayReach(box)) {
-                reaches = true;
-                break;
-            }
+            reaches |= pass.mayReach(box);
+            boolean apart = pass.readsTable(box);
+            tables |= apart;
+            if (state.vanillaMath() == null && apart) {
+                boolean preferred = this.player.trigHandler.isPreferredVanillaMath();
+                shoved.add(state.withVanillaMath(preferred));
+                shoved.add(state.withVanillaMath(!preferred));
+            } else shoved.add(state);
         }
         if (!reaches) return;
+        if (tables) starts = shoved;
+        boolean defaultMath = this.player.trigHandler.isVanillaMath();
 
         Boolean waterAfterTick = JavaMovementEngine.touchingWaterAfterTick(this.lastPrediction);
         Boolean lavaAfterTick = JavaMovementEngine.touchingLavaAfterTick(this.lastPrediction);
@@ -457,6 +468,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 fluids.select(!simulatedBuild);
             }
             JavaPredictionCarry.State state = starts.get(index % starts.size());
+            this.player.trigHandler.setVanillaMath(state.vanillaMath() == null ? defaultMath : state.vanillaMath());
             JavaPredictionCarry.PistonStart anchored = state.pistonStart();
             var start = new JavaPassState(
                     anchored == null ? position : anchored.position(),
@@ -538,7 +550,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 end.fallDistance(),
                                 end.stuckSpeed(),
                                 patch,
-                                patch == null && state.pistonStart() == null
+                                patch == null && state.pistonStart() == null && !tables
                                         ? null
                                         : new JavaPredictionCarry.PistonStart(
                                                 end.position(), end.onGround(), end.support(), end.pistonDeltas()),
@@ -2127,6 +2139,18 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     vehicle.newPacketLocation = pass.result().interpolation();
             }
         }
+        this.placePath(result.getSimulationContext());
+    }
+
+    /** From 26.3 a pushing Entity#move takes the path along: the one of a start apart from the vehicle's position. */
+    private void placePath(SimulationContext context) {
+        PacketEntity vehicle = context.getVehicle();
+        if (vehicle == null
+                || vehicle.clientPhysicalPosition == null
+                || !vehicle.hasActiveLocalRootInterpolation()
+                || context.getVersion().isOlderThan(ClientVersion.V_26_3)) return;
+        vehicle.newPacketLocation.applyPredictedMovement(
+                this.player, vehicle, context.getStart().subtract(vehicle.clientPhysicalPosition));
     }
 
     /**
@@ -4278,12 +4302,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             PacketEntity vehicle = this.currentPredictionVehicle();
             var firstAnchor = carried.states().getFirst().pistonStart();
             Vec3 sharedAnchorPosition = firstAnchor == null ? null : firstAnchor.position();
-            boolean sharedVehicleStart = vehicle != null
+            boolean vehicleStarts = vehicle != null
                     && vehicle.clientPhysicalPositionExact
                     && sharedAnchorPosition != null
-                    && carried.states().stream()
-                            .allMatch(state -> state.pistonStart() != null
-                                    && state.pistonStart().position().equals(sharedAnchorPosition));
+                    && carried.states().stream().allMatch(state -> state.pistonStart() != null);
             // Every state's context is built from the same inputs before the state is applied to it.
             CarryWorld world = null;
             boolean worldSpinRebound = false;
@@ -4293,11 +4315,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 var state = states.get(stateIndex);
                 if (world != null && stateIndex == stateCount - 1) world.handOff = true;
                 JavaPredictionCarry.PistonStart anchored = state.pistonStart();
-                // Packet processing/interpolation placed a shared vehicle start before travel.
-                // Preserve distinct physical alternatives; a common old anchor must not undo that placement.
-                if (sharedVehicleStart)
+                // Packet processing/interpolation placed the vehicle after the pass whose first end is its position:
+                // the other ends keep their distance from it.
+                if (vehicleStarts)
                     anchored = new JavaPredictionCarry.PistonStart(
-                            start, anchored.onGround(), anchored.support(), anchored.pistonDeltas());
+                            this.placedStart(vehicle, sharedAnchorPosition, anchored.position(), start),
+                            anchored.onGround(),
+                            anchored.support(),
+                            anchored.pistonDeltas());
                 Vec3 stateStart = anchored == null ? start : anchored.position();
                 CarryWorld stateWorld = anchored == null && state.spinRebound() == worldSpinRebound ? world : null;
                 if (state.fluidTagOrder() != null) stateWorld = null;
@@ -4353,6 +4378,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             primary.setMovementPatch(JavaMovementPatch.assumed(player.provenMovementPatch));
         }
         return List.of(primary);
+    }
+
+    /** Where {@code anchor} is once {@code vehicle}, which the pass left at {@code first}, travels from {@code start}. */
+    private Vec3 placedStart(PacketEntity vehicle, Vec3 first, Vec3 anchor, Vec3 start) {
+        if (anchor.equals(first)) return start;
+        if (start.equals(first)) return anchor;
+        Vec3 apart = anchor.subtract(first);
+        // Through 1.21.4 LivingEntity#aiStep lerps to a fixed place, and each step takes its share of the distance.
+        if (this.player.getClientVersion().isOlderThan(ClientVersion.V_1_21_5)
+                && vehicle.interpolatedBeforeLocalTravel(this.player)) {
+            int left = vehicle.hasActiveLocalRootInterpolation() ? vehicle.newPacketLocation.remainingLerpSteps() : 0;
+            apart = apart.scale((double) left / (left + 1));
+        }
+        return start.add(apart);
     }
 
     /**

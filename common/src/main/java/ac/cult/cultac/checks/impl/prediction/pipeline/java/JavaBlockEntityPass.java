@@ -818,8 +818,9 @@ public final class JavaBlockEntityPass {
          * Entity#move moves it with MoverType.SHULKER.
          */
         private void shulkerPeek(ClientBlockEntityPass.ShulkerPeek peek) {
-            if (!intersects(box(), peek.area())) return;
-            Vec3 movement = peek.movement();
+            ClientBlockEntityPass.Opening opening = peek.opening(env.player().trigHandler.isVanillaMath());
+            if (opening == null || !intersects(box(), opening.area())) return;
+            Vec3 movement = opening.movement();
             Vec3 from = state.position();
             JavaBlockEntityMove.Moved result =
                     JavaBlockEntityMove.move(env, state, JavaBlockEntityMove.Mover.SHULKER, movement);

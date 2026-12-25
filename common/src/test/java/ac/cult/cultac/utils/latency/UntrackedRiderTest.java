@@ -355,9 +355,9 @@ class UntrackedRiderTest {
             assertEquals(1, opening.size(), "an opening rider moved nothing");
             assertEquals(
                     seatBox(player, SHULKER_MOUNT, OPEN_SHULKER).maxY,
-                    opening.getFirst().area().minY,
+                    opening.getFirst().vanilla().area().minY,
                     1.0E-6);
-            assertTrue(opening.getFirst().movement().y > 0.0D);
+            assertTrue(opening.getFirst().vanilla().movement().y > 0.0D);
             for (int tick = 1; tick <= 25; tick++) step(player, tick, VEHICLE);
             assertShell(
                     2.0, seatBox(player, SHULKER_MOUNT, OPEN_SHULKER), entities.untrackedRiderCollisionBox(shulker));

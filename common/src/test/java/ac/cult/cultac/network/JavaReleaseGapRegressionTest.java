@@ -103,10 +103,10 @@ class JavaReleaseGapRegressionTest {
             var peek = shulker.peekMove();
             assertNotNull(peek);
             double minimum = version.isOlderThan(ClientVersion.V_1_21_4) ? 8 : 7.5;
-            assertEquals(minimum, peek.area().minX, 0);
-            assertEquals(minimum + 2, peek.area().maxX, 0);
-            assertEquals(minimum, peek.area().minZ, 0);
-            assertEquals(minimum + 2, peek.area().maxZ, 0);
+            assertEquals(minimum, peek.vanilla().area().minX, 0);
+            assertEquals(minimum + 2, peek.vanilla().area().maxX, 0);
+            assertEquals(minimum, peek.vanilla().area().minZ, 0);
+            assertEquals(minimum + 2, peek.vanilla().area().maxZ, 0);
         }
     }
 

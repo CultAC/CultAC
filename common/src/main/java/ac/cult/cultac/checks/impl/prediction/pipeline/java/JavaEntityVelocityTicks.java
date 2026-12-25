@@ -87,7 +87,7 @@ public final class JavaEntityVelocityTicks {
     /** Before 26.3, late entity ticks follow the report and are committed by CLIENT_TICK_END. */
     public static List<Vec3> afterPlayerTick(
             CultPlayer player, SimulationContext context, PredVector candidate, Vec3 end, Vec3 velocity) {
-        var branches = branches(player, context, end, false);
+        var branches = lateBranches(player, context, candidate, end);
         if (branches.size() == 1) return afterPlayerTick(player, context, candidate, branches.getFirst(), velocity);
         var moved = new ArrayList<Vec3>();
         for (List<Tick> ticks : branches) moved.addAll(afterPlayerTick(player, context, candidate, ticks, velocity));
@@ -101,7 +101,7 @@ public final class JavaEntityVelocityTicks {
     public static List<List<Vec3>> afterPlayerTick(
             CultPlayer player, SimulationContext context, PredVector candidate, Vec3 end, List<Vec3> velocities) {
         if (velocities.isEmpty()) return List.of();
-        var branches = branches(player, context, end, false);
+        var branches = lateBranches(player, context, candidate, end);
         var moved = new ArrayList<List<Vec3>>(velocities.size());
         for (Vec3 velocity : velocities) {
             if (branches.size() == 1) {
@@ -153,6 +153,12 @@ public final class JavaEntityVelocityTicks {
         if (entities.selfCertainlyCarriesPassenger() || !entities.selfPossiblyCarriesPassenger()) return List.of(pushed);
         var unpushed = ticks(player, context, position, before, null, false);
         return unpushed.size() == pushed.size() ? List.of(pushed) : List.of(pushed, unpushed);
+    }
+
+    /** A Shulker pushes from the lid that {@code candidate}'s trig table opens. */
+    private static List<List<Tick>> lateBranches(
+            CultPlayer player, SimulationContext context, PredVector candidate, Vec3 end) {
+        return JavaMovementMath.calculate(player, candidate, () -> branches(player, context, end, false));
     }
 
     static List<Tick> passengerTicks(CultPlayer player, SimulationContext context, Vec3 position, Pose pose) {

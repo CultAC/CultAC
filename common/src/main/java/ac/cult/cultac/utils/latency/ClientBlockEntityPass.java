@@ -10,6 +10,8 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * One client Level#tickBlockEntities over the block entities that move entities, in Level#blockEntityTickers order,
@@ -188,14 +190,31 @@ public record ClientBlockEntityPass(List<Mover> movers, List<Lid> lids, List<Fin
         }
     }
 
+    /** Whether a {@link ShulkerPeek} that may reach {@code box} depends on the client's trig table. */
+    public boolean readsTable(SimpleCollisionBox box) {
+        for (Mover mover : movers)
+            if (mover instanceof ShulkerPeek peek
+                    && !Objects.equals(peek.vanilla, peek.fast)
+                    && peek.reach().isIntersected(box)) return true;
+        return false;
+    }
+
     /**
-     * One Shulker#onPeekAmountChange, at {@code tickOrder} in ClientLevel#tickEntities: every entity box intersecting
-     * {@code area}, the part the growing peek opened, moves by {@code movement} with MoverType.SHULKER.
+     * One Shulker#onPeekAmountChange, at {@code tickOrder} in ClientLevel#tickEntities, as a client with vanilla's
+     * Mth#sin and one with OptiFine's fast math runs it: null for the one whose lid does not open.
      */
-    public record ShulkerPeek(SimpleCollisionBox area, Vec3 movement, long tickOrder) implements Mover {
+    public record ShulkerPeek(@Nullable Opening vanilla, @Nullable Opening fast, long tickOrder) implements Mover {
+        public @Nullable Opening opening(boolean vanillaMath) {
+            return vanillaMath ? vanilla : fast;
+        }
+
         @Override
         public SimpleCollisionBox reach() {
-            return area;
+            if (vanilla == null || fast == null) return (vanilla == null ? fast : vanilla).area;
+            return vanilla.equals(fast) ? vanilla.area : vanilla.area.union(fast.area);
         }
     }
+
+    /** Every entity box intersecting {@code area}, the part the growing peek opened, moves by {@code movement}. */
+    public record Opening(SimpleCollisionBox area, Vec3 movement) {}
 }
