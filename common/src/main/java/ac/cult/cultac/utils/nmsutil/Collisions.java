@@ -619,8 +619,8 @@ public class Collisions {
         return getCollisionBoxes(player, wantedBB, listOfBlocks, onlyCheckCollide, entityBottom, CURRENT_ACTOR);
     }
 
-    // Resolved to JavaCollisionState.current at the first powder snow block, the only block whose shape reads it.
-    private static final JavaCollisionState CURRENT_ACTOR = new JavaCollisionState(0.0, false, false, false);
+    // Resolved to JavaCollisionState.current at the first block whose shape reads it (JavaCollisionState#readsActor).
+    private static final JavaCollisionState CURRENT_ACTOR = new JavaCollisionState(0.0, false, false, false, false);
 
     public static boolean getCollisionBoxes(
             CultPlayer player,
@@ -775,7 +775,7 @@ public class Collisions {
                                             && wantedBB.maxZ > z) return true;
                                     continue;
                                 }
-                                if (actor == CURRENT_ACTOR && BlockIds.is(data, BlockIds.POWDER_SNOW))
+                                if (actor == CURRENT_ACTOR && JavaCollisionState.readsActor(data))
                                     actor = JavaCollisionState.current(player);
                                 VoxelShape shape = null;
                                 Optional<CollisionBox> alternative = null;

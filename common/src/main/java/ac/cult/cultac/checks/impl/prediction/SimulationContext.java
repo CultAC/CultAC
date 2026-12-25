@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction;
 
 import ac.cult.blocksim.data.BlockTags;
+import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.protocol.BedrockAuthInputFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockProtocolVersion;
@@ -24,6 +25,7 @@ import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
+import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Friction;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.List;
@@ -94,6 +96,11 @@ public class SimulationContext implements DebugText.Recordable {
     /** The slow falling amplifier of the entity in control while this tick travels, or null. */
     @Setter
     Integer slowFallingAmplifier;
+
+    /** The lava contact a ridden strider's last tick left; UNKNOWN when that tick was not simulated. */
+    @Setter
+    DesyncStatus striderInLavaBeforeTick = DesyncStatus.UNKNOWN;
+
     /** The levitation amplifier of the entity in control while this tick travels, or null. */
     @Setter
     Integer levitationAmplifier;
@@ -688,7 +695,8 @@ public class SimulationContext implements DebugText.Recordable {
         }
 
         // Player#isAffectedByFluids is false in flight, so LivingEntity#travel takes travelInAir in water and lava.
-        boolean fluidTravel = vehicle != null || !player.isFlying;
+        boolean fluidTravel =
+                (water || lava) && (vehicle != null || !player.isFlying) && !worldData.isStandsOnStartFluid();
         if (water && fluidTravel) {
             if (waterMovementEfficiency <= 0) return 0.02f;
             // A player's getSpeed carries minecraft:sprinting only while applied; a vehicle's is getRiddenSpeed
@@ -769,8 +777,10 @@ public class SimulationContext implements DebugText.Recordable {
             double speed = rideable.movementSpeedAttribute;
             if (vehicle.type == EntityTypeIds.PIG) {
                 speed *= 0.225D;
-            } else if (vehicle.type == EntityTypeIds.STRIDER) {
-                speed *= isMountedStriderSuffocating(player) ? 0.35F : 0.55F;
+            } else if (vehicle instanceof PacketEntityStrider strider) {
+                boolean suffocating = isMountedStriderSuffocating(player);
+                if (!player.isBedrockMovement()) speed = strider.movementSpeed(suffocating);
+                speed *= suffocating ? 0.35F : 0.55F;
             }
             return (float) (speed * rideable.boost.factor(player.getClientVersion()));
         }
@@ -788,8 +798,14 @@ public class SimulationContext implements DebugText.Recordable {
         int legacyBlock = BlockProperties.getOnPos(player, lastTickMainSupportingBlockData, start);
         boolean warm = BlockTags.STRIDER_WARM_BLOCKS.test(currentBlock)
                 || BlockTags.STRIDER_WARM_BLOCKS.test(legacyBlock)
-                || player.compensatedWorld.getLavaFluidLevelAt(blockPos) > 0.0D;
+                || touchedLavaBeforeTick(player, blockPos);
         return !warm;
+    }
+
+    private boolean touchedLavaBeforeTick(CultPlayer player, BlockPos at) {
+        if (player.isBedrockMovement()) return player.compensatedWorld.getLavaFluidLevelAt(at) > 0.0D;
+        if (!striderInLavaBeforeTick.isDesync()) return striderInLavaBeforeTick.determinePessimistically();
+        return ClientFluidQueries.depth(player, getFromActualPose(), FluidTags.LAVA) > 0.0D;
     }
 
     public boolean isBedrockTeleportTick() {
@@ -819,6 +835,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", gliding=").append(gliding);
         sb.append(", jumpAmplifier=").append(jumpAmplifier);
         sb.append(", slowFallingAmplifier=").append(slowFallingAmplifier);
+        sb.append(", striderInLavaBeforeTick=").append(striderInLavaBeforeTick);
         sb.append(", levitationAmplifier=").append(levitationAmplifier);
         sb.append(", depthStriderLevel=").append(depthStriderLevel);
         sb.append(", swiftSneakLevel=").append(swiftSneakLevel);

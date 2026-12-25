@@ -85,6 +85,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.lists.EvictingQueue;
@@ -3679,6 +3680,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         context.setSprintModifier(this.sprintModifierAtTravel(player, riding));
         context.setSlowFallingAmplifier(player.compensatedEntities.getSlowFallingAmplifier());
+        if (riding instanceof PacketEntityStrider strider)
+            context.setStriderInLavaBeforeTick(
+                    strider.inLavaBeforeTick(player.packetStateData.acceptedClientTick));
         context.setLevitationAmplifier(player.compensatedEntities.getLevitationAmplifier());
         DesyncStatus contextLastOnGround = riding == null
                 ? this.lastOnGround

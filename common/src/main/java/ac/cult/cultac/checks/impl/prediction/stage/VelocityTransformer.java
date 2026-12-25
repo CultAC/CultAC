@@ -485,8 +485,11 @@ public class VelocityTransformer {
         List<Boolean> riderSprintStates = horse instanceof PacketEntityCamel
                 ? simulationContext.getCamelRiderSprinting(player).getStates()
                 : List.of(true);
+        WorldData world = simulationContext.getWorldData();
+        DesyncStatus waterTravel = world.isStandsOnStartFluid() ? DesyncStatus.FALSE : world.getInWater();
+        DesyncStatus lavaTravel = world.isStandsOnStartFluid() ? DesyncStatus.FALSE : world.getInLava();
         for (boolean riderSprinting : riderSprintStates) {
-            for (boolean water : simulationContext.getWorldData().getInWater().getStates()) {
+            for (boolean water : waterTravel.getStates()) {
                 if (water) {
                     addDistinctInputVector(
                             vectors,
@@ -498,7 +501,7 @@ public class VelocityTransformer {
                 }
             }
 
-            for (boolean lava : simulationContext.getWorldData().getInLava().getStates()) {
+            for (boolean lava : lavaTravel.getStates()) {
                 if (lava) {
                     addDistinctInputVector(
                             vectors,
@@ -510,12 +513,8 @@ public class VelocityTransformer {
                 }
             }
 
-            boolean canBeNonFluid = simulationContext
-                            .getWorldData()
-                            .getInWater()
-                            .getStates()
-                            .contains(false)
-                    && simulationContext.getWorldData().getInLava().getStates().contains(false);
+            boolean canBeNonFluid = waterTravel.getStates().contains(false)
+                    && lavaTravel.getStates().contains(false);
             if (canBeNonFluid) {
                 // LivingEntity#travelInFluid branches on exact isInWater()/isInLava(). When Cult can
                 // only narrow the mount to maybe-fluid, preserve the non-fluid travel branch too.

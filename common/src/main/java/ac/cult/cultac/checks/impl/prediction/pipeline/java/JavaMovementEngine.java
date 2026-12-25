@@ -24,6 +24,7 @@ import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.Vec3;
@@ -280,7 +281,10 @@ public final class JavaMovementEngine implements MovementEngine {
         NextTickVelocityDeriver.Scratch scratch =
                 player.checkManager.getSimulationProcessor().velocityScratch().take();
         try {
-            return commitNextTick(player, result, lastPrediction, acceptedDiff, currentCarry, scratch);
+            PredictionCommit commit =
+                    commitNextTick(player, result, lastPrediction, acceptedDiff, currentCarry, scratch);
+            settleStriderTick(player, result, acceptedDiff);
+            return commit;
         } finally {
             scratch.release();
         }
@@ -404,6 +408,23 @@ public final class JavaMovementEngine implements MovementEngine {
     }
 
     /**
+     * Strider#floatStrider's Entity#setOnGround(true) after the travel and its callbacks: checkSupportingBlock then
+     * keeps the block the travel left, which is none unless it landed. The strider's next tick reads the lava contact
+     * this one leaves.
+     */
+    private static void settleStriderTick(CultPlayer player, PredictionResult result, Vec3 acceptedDiff) {
+        SimulationContext context = result.getSimulationContext();
+        if (!(context.getVehicle() instanceof PacketEntityStrider strider)) return;
+        Vec3 end = context.getStart().add(JavaFallDistance.movement(result, acceptedDiff));
+        strider.leaveTick(player.packetStateData.acceptedClientTick, JavaStriderFloat.inLava(player, context, end));
+        WorldData world = context.getWorldData();
+        MainSupportingBlockData support = world.getMainSupportingBlockPos();
+        if (!support.isOnGround()
+                && JavaStriderFloat.grounds(player, context, end).determinePessimistically())
+            world.setMainSupportingBlockPos(new MainSupportingBlockData(support.getBlockPos(), true));
+    }
+
+    /**
      * {@code carry} plus, for each state, the stuck state that {@code last}'s move resolves against the current
      * world: LivingEntity#aiStep's applyEffectsFromBlocks sets Entity#stuckSpeedMultiplier from the world the client
      * has when it ends that tick, which can hold a block update the model applies only after it.
@@ -431,21 +452,9 @@ public final class JavaMovementEngine implements MovementEngine {
     private static JavaInsideBlockEffects.State afterActorTick(
             CultPlayer player, SimulationContext context, Vec3 movement, JavaInsideBlockEffects.State state) {
         // Strider#tick -> floatStrider is AFTER LivingEntity's inside-block callbacks.
-        if (context.getVehicle() != null
-                && context.getVehicle().isStrider()
-                && context.getWorldData().getInLava().determinePessimistically()) {
-            Vec3 end = context.getStart().add(movement);
-            boolean onSurface = ac.cult.cultac.utils.nmsutil.Above.isAbove(end.y)
-                    && !ac.cult.blocksim.data.FluidTags.LAVA.test(
-                            ac.cult.cultac.utils.nmsutil.ClientFluidQueries.fluidAt(
-                                    player.compensatedWorld,
-                                    ac.cult.cultac.protocol.value.BlockPos.containing(end.x, end.y, end.z)
-                                            .above()));
-            if (!onSurface)
-                return new JavaInsideBlockEffects.State(
-                        state.fallDistance(), state.velocity().scale(0.5).add(0, 0.05, 0), state.stuckSpeed());
-        }
-        return state;
+        if (!JavaStriderFloat.buoys(player, context, context.getStart().add(movement))) return state;
+        return new JavaInsideBlockEffects.State(
+                state.fallDistance(), state.velocity().scale(0.5).add(0, 0.05, 0), state.stuckSpeed());
     }
 
     private static boolean hasMatchingVelocity(JavaPredictionCarry carry, Set<Vec3> velocities) {

@@ -152,6 +152,12 @@ public class WorldData implements DebugText.Recordable {
      */
     boolean aboveWaterJumpThreshold;
 
+    /**
+     * LivingEntity#canStandOnFluid for the fluid at the actor's starting block, for which LivingEntity#travel takes
+     * travelInAir whatever fluid the body touches.
+     */
+    boolean standsOnStartFluid;
+
     /** Every field, as the Cult Log prints them. A new field belongs here too; CultLogContentTest checks. */
     @Override
     public void appendTo(DebugText.Builder sb) {
@@ -202,6 +208,7 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", spinAttackPlayer=").append(spinAttackPlayer);
         sb.append(", inPowderSnow=").append(inPowderSnow);
         sb.append(", aboveWaterJumpThreshold=").append(aboveWaterJumpThreshold);
+        sb.append(", standsOnStartFluid=").append(standsOnStartFluid);
         sb.append(')');
     }
 
@@ -259,7 +266,8 @@ public class WorldData implements DebugText.Recordable {
                 spinAttackTarget,
                 spinAttackPlayer,
                 inPowderSnow,
-                aboveWaterJumpThreshold);
+                aboveWaterJumpThreshold,
+                standsOnStartFluid);
     }
 
     public boolean mustBeInLiquid() {

@@ -5,6 +5,7 @@ import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
@@ -395,7 +396,18 @@ public class WorldStageBuilder {
                 javaPowderSnowContact(player, simulationContext),
                 isInWater == DesyncStatus.TRUE
                         && minFluidState.getMaxWaterHeight() > 0.4D
-                        && maxFluidState.getMaxWaterHeight() > 0.4D);
+                        && maxFluidState.getMaxWaterHeight() > 0.4D,
+                standsOnStartFluid(player, simulationContext));
+    }
+
+    /** Strider#canStandOnFluid accepts lava, flowing or still, also with the strider submerged in it. */
+    private static boolean standsOnStartFluid(CultPlayer player, SimulationContext context) {
+        if (player.isBedrockMovement() || !(context.getVehicle() instanceof PacketEntityStrider)) return false;
+        Vec3 start = context.getStart();
+        return ClientFluidQueries.is(
+                player,
+                ClientFluidQueries.fluidAt(player.compensatedWorld, BlockPos.containing(start.x, start.y, start.z)),
+                FluidTags.LAVA);
     }
 
     /**
@@ -1733,7 +1745,7 @@ public class WorldStageBuilder {
                             y,
                             z,
                             entityBottom,
-                            BlockIds.is(block, BlockIds.POWDER_SNOW) ? JavaCollisionState.current(player) : null);
+                            JavaCollisionState.readsActor(block) ? JavaCollisionState.current(player) : null);
                     if (shape.isEmpty()) return false;
                     intersects = shape == Shapes.block()
                             ? searchBox.maxX - SimpleCollisionBox.COLLISION_EPSILON > x
@@ -1751,9 +1763,7 @@ public class WorldStageBuilder {
                                     y,
                                     z,
                                     entityBottom,
-                                    BlockIds.is(block, BlockIds.POWDER_SNOW)
-                                            ? JavaCollisionState.current(player)
-                                            : null,
+                                    JavaCollisionState.readsActor(block) ? JavaCollisionState.current(player) : null,
                                     alternative)
                             .isIntersected(searchBox);
                 }

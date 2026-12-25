@@ -4,6 +4,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaStriderFloat;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
@@ -163,7 +164,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
 
         evaluateItemControlledVehicle(riding);
 
-        boolean isStriderInLava = riding != null
+        boolean isStriderInLava = player.isBedrockMovement()
+                && riding != null
                 && riding.isStrider()
                 && result.getSimulationContext().getWorldData().getInLava().determineOptimistically();
 
@@ -256,6 +258,14 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // sets onGround from its requested Y, so a zero request and a downward move clipped to
             // zero have the same packet position. Geometry alone cannot distinguish those requests.
             nextLastOnGround = DesyncStatus.UNKNOWN;
+        }
+        // Strider#tick runs floatStrider after the travel's Entity#move, so its ground replaces the collision's.
+        DesyncStatus floated = JavaStriderFloat.grounds(
+                player,
+                result.getSimulationContext(),
+                result.getSimulationContext().getEnd());
+        if (floated == DesyncStatus.TRUE || floated.isDesync() && nextLastOnGround == DesyncStatus.FALSE) {
+            nextLastOnGround = floated;
         }
         if (riding != null && vehicleUpdate.isHasOnGround()) {
             boolean reported = vehicleUpdate.isOnGround();

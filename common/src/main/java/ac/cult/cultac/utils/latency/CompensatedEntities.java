@@ -1056,6 +1056,9 @@ public class CompensatedEntities {
             for (AttributeSnapshot snapshot : objects) {
                 if (matchesAttribute(snapshot, "movement_speed")) {
                     ((PacketEntityRideable) entity).movementSpeedAttribute = calculateAttribute(snapshot, 0.0, 1024.0);
+                    if (entity instanceof PacketEntityStrider strider) {
+                        strider.onMovementSpeed(snapshot, value -> calculateAttribute(value, 0.0, 1024.0));
+                    }
                 }
 
                 if (matchesAttribute(snapshot, "flying_speed")) {

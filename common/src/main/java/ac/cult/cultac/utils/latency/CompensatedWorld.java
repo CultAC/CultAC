@@ -2051,13 +2051,13 @@ public class CompensatedWorld {
 
     private boolean collisionShapesMatch(BlockPos pos, int oldState, int newState) {
         if (oldState == newState) return true;
+        boolean readsActor = JavaCollisionState.readsActor(oldState) || JavaCollisionState.readsActor(newState);
         var oldFixed = geometry().staticCollision(oldState);
         var newFixed = geometry().staticCollision(newState);
-        if (oldFixed != null && newFixed != null) return ClientShapeBoxes.sameCachedShape(oldFixed, newFixed);
+        if (!readsActor && oldFixed != null && newFixed != null)
+            return ClientShapeBoxes.sameCachedShape(oldFixed, newFixed);
         var point = new ac.cult.blocksim.engine.BlockPos(pos.getX(), pos.getY(), pos.getZ());
-        var actor = BlockIds.is(oldState, BlockIds.POWDER_SNOW) || BlockIds.is(newState, BlockIds.POWDER_SNOW)
-                ? JavaCollisionState.current(player)
-                : null;
+        var actor = readsActor ? JavaCollisionState.current(player) : null;
         var context = NativeBlockCollisionHelper.entityContext(player, player.y);
         var comparison = ClientShapeBoxes.comparison(
                 NativeBlockCollisionHelper.getCollisionShape(player, oldState, point, player.y, actor, context));
