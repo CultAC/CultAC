@@ -2772,6 +2772,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.passengerRideTick.record(this.player);
     }
 
+    /** The riding local player's positions after a client tick that seated it on {@code seats}. */
+    public List<Vec3> riderPositionsAfterBlockEntities(List<Vec3> seats) {
+        return this.passengerRideTick.afterBlockEntities(this.player, seats);
+    }
+
     /** Whether the current ride has executed Entity#rideTick, rather than only passenger packet handlers. */
     public boolean hasRideTick() {
         return this.rideTicked;

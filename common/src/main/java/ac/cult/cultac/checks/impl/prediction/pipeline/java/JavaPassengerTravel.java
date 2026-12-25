@@ -237,6 +237,19 @@ public final class JavaPassengerTravel {
         return applyPass(player, context, states, pass, pose, tickStart);
     }
 
+    /** Where {@code pass} leaves a passenger that Entity#positionRider put on {@code seat}. */
+    public static List<Vec3> afterPass(
+            CultPlayer player, SimulationContext context, JavaPassState state, Vec3 seat, Pose pose,
+            ClientBlockEntityPass pass) {
+        var seated = new Pass(state.withPosition(seat).withVelocity(Vec3.ZERO), List.of());
+        var positions = new ArrayList<Vec3>();
+        for (var moved : applyPass(player, context, List.of(seated), pass, pose, seat)) {
+            Vec3 position = moved.state().position();
+            if (!positions.contains(position)) positions.add(position);
+        }
+        return positions;
+    }
+
     private static List<Pass> applyLateVelocities(
             CultPlayer player, SimulationContext context, List<Pass> states, Pose pose, long after, long through) {
         var result = new ArrayList<Pass>();

@@ -29,6 +29,7 @@ import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -158,6 +159,42 @@ class PistonPickEyeTest {
             var reach = s.f.player.checkManager.getCheck(PlayerReach.class);
             assertPick(
                     new Vec3(0.5, FLOOR_Y, SECOND_Z), reach.getAttackOrigins().get(0));
+        }
+    }
+
+    /**
+     * Level#tickBlockEntities runs after Entity#positionRider: a piston shoves the rider off its seat until the next
+     * ride tick, in a tick whose end the timer rejects as in any other.
+     */
+    @Test
+    void aRejectedRideTickLeavesTheRiderWhereThePistonShovedIt() throws Exception {
+        for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
+            List<List<Vec3>> accepted = shovedRider(version, -1);
+            assertPick(new Vec3(0.5, FLOOR_Y, FIRST_Z), accepted.get(0).getFirst());
+            for (int rejected = 0; rejected < 5; rejected++)
+                assertEquals(
+                        accepted.get(rejected), shovedRider(version, rejected).get(rejected), version + " " + rejected);
+        }
+    }
+
+    /** A rider's attack origins after each ride tick from the piston's event on, up to the rejected one. */
+    private static List<List<Vec3>> shovedRider(ClientVersion version, int rejected) throws Exception {
+        try (var s = session(version, START, SECOND_ROW, 0)) {
+            s.f.player.packetEntityReplication.addEntity(
+                    STAND, EntityTypeIds.BLOCK_DISPLAY, START.add(0, 0.6, 0), 0, 0, 0, -1);
+            s.f.setPassengers(STAND, List.of(s.f.player.entityID));
+            s.f.pongThrough(s.f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 3; tick++) s.f.rideTick();
+            var reach = s.f.player.checkManager.getCheck(PlayerReach.class);
+            assertPick(START, reach.getAttackOrigins().getFirst());
+            extend(s, PISTON, Direction.SOUTH);
+            var origins = new ArrayList<List<Vec3>>();
+            for (int tick = 0; tick < (rejected < 0 ? 5 : rejected + 1); tick++) {
+                if (tick == rejected) RiderPickSeatTest.rejectRideTick(s.f);
+                else s.f.rideTick();
+                origins.add(List.copyOf(reach.getAttackOrigins()));
+            }
+            return origins;
         }
     }
 

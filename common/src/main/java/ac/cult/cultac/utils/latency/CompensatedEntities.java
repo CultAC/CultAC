@@ -1344,9 +1344,14 @@ public class CompensatedEntities {
                 : player.packetStateData.clientSidePosition;
     }
 
-    /** The client ran the tick whose end the timer rejects: its Entity#rideTick seated the player on what it rides. */
+    /**
+     * The client ran the tick whose end the timer rejects: Entity#positionRider seated the player on the vehicle, and
+     * Level#tickBlockEntities may have shoved the player off the seat.
+     */
     public void onRejectedTickEnd() {
-        if (!player.isBedrockMovement() && playerEntity.getRiding() != null) recordRideTickSeat();
+        if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
+        recordRideTickSeat();
+        recordRideTickSeats(player.checkManager.getSimulationProcessor().riderPositionsAfterBlockEntities(rideTickSeats));
     }
 
     /**

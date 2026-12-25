@@ -222,6 +222,24 @@ public final class PassengerRideTick {
         }
     }
 
+    /**
+     * Where the passenger is after a client tick that left it on {@code seats} and then ran the Level#tickBlockEntities
+     * of the tick in progress. The recorded states do not change.
+     */
+    public List<Vec3> afterBlockEntities(CultPlayer player, List<Vec3> seats) {
+        var pass = player.compensatedWorld.nextBlockEntityPass();
+        if (pass.isEmpty() || states.isEmpty()) return seats;
+        var positions = new ArrayList<Vec3>();
+        for (State state : states) {
+            for (Vec3 seat : seats) {
+                for (Vec3 position : JavaPassengerTravel.afterPass(
+                        player, context(player, seat, state), state.move(), seat, state.pose(), pass))
+                    if (!positions.contains(position)) positions.add(position);
+            }
+        }
+        return positions;
+    }
+
     private void updateInput(
             CultPlayer player, SimulationContext context, @Nullable PredictionResult move, boolean passenger) {
         if (player.cameraEntity.isSelf()) {
