@@ -687,6 +687,100 @@ class BoatAtWorldBorderTest {
         return (velocity - 0.04 + buoyancy * (0.04 / 0.65)) * 0.75;
     }
 
+    /** Rests here with a fall of 7.2E-8 a tick from 0; floatBoat makes 1.27E-7 of that one. */
+    private static final double RESTING_Y = 62.5232652;
+
+    private static final ClientVersion[] CORRECTED = {ClientVersion.V_1_21_11, ClientVersion.V_26_3};
+
+    private static JavaTickFixture resting(ClientVersion client) throws Exception {
+        return new JavaTickFixture(
+                client == ClientVersion.V_26_3 ? ProtocolVersion.MODEL : ProtocolVersion.V1_21_11, client);
+    }
+
+    /**
+     * 2.0 from the border's edge every tick clips and zeroes the fall. ClientPacketListener#handleMoveVehicle snaps
+     * position and rotation alone, so after a correction the fall still starts from 0 and the boat reports ground.
+     */
+    @Test
+    void aRestingBoatKeepsItsZeroFallAcrossACorrection() throws Exception {
+        for (ClientVersion client : CORRECTED) {
+            for (double shift : new double[] {0.0, 0.25}) {
+                for (boolean denies : new boolean[] {false, true}) {
+                    try (var f = resting(client)) {
+                        String name = client + " shift " + shift + " denies " + denies;
+                        initializeBorder(f, SIZE);
+                        Vec3 at = mount(f, 62, new Vec3(X, RESTING_Y, 798.0));
+                        for (int tick = 0; tick < 3; tick++) assertVehicleExact(f.rideTick(at, true), tick);
+                        assertEquals(0.0, groundViolations(f), name);
+                        at = at.add(shift, 0.0, 0.0);
+                        correct(f, at);
+                        if (denies) {
+                            f.rideTick(at, false);
+                            assertTrue(groundViolations(f) > 0, name);
+                            continue;
+                        }
+                        for (int tick = 0; tick < 5; tick++) {
+                            assertVehicleExact(f.rideTick(at, true), tick);
+                            assertEquals(0.0, groundViolations(f), name + " tick " + tick);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Below its rest height a boat rises. A correction leaves it that speed, and a motion packet gives it one: it moves
+     * by it, exactly, and cannot report ground.
+     */
+    @Test
+    void aBoatWithAVerticalSpeedIsJudgedByItAfterACorrection() throws Exception {
+        for (ClientVersion client : CORRECTED) {
+            for (boolean motion : new boolean[] {false, true}) {
+                for (boolean claim : new boolean[] {false, true}) {
+                    try (var f = resting(client)) {
+                        String name = client + " motion " + motion + " claim " + claim;
+                        initializeBorder(f, SIZE);
+                        double y = motion ? RESTING_Y : RESTING_Y - 0.1;
+                        Vec3 at = mount(f, 62, new Vec3(X, y, 798.0));
+                        double velocity = 0.0;
+                        for (int tick = 0; tick < 3; tick++) {
+                            if (!motion) {
+                                velocity = floatFrom(at.y, velocity);
+                                at = at.add(0.0, velocity, 0.0);
+                            }
+                            assertVehicleExact(f.rideTick(at, motion), tick);
+                        }
+                        if (motion) {
+                            velocity = 0.125;
+                            f.entityMotion(BOAT, new Vec3(0.0, velocity, 0.0));
+                            f.pongThrough(f.player.lastTransactionSent.get());
+                            f.player.sendTransaction();
+                            f.pongThrough(f.player.lastTransactionSent.get());
+                        } else {
+                            correct(f, at);
+                        }
+                        assertEquals(0.0, groundViolations(f), name);
+                        velocity = floatFrom(at.y, velocity);
+                        at = at.add(0.0, velocity, 0.0);
+                        PredictionResult moved = f.rideTick(at, claim);
+                        if (!motion) assertVehicleExact(moved, 3);
+                        assertEquals(claim, groundViolations(f) > 0, name);
+                    }
+                }
+            }
+        }
+    }
+
+    /** A move_vehicle to {@code at} and the client's answer to it. */
+    private static void correct(JavaTickFixture f, Vec3 at) {
+        f.serverMoveVehicle(at, f.player.xRot, f.player.yRot);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.moveVehicle(at, f.player.xRot, f.player.yRot, true);
+        f.player.sendTransaction();
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
     /**
      * Placed against the border while it bobs, a boat whose last upward move vanilla clips stays 6.8E-7 below its rest
      * height: floatBoat lifts it by under 1.0E-7, which the gathered border clips to 0, so vanilla sends onGround false

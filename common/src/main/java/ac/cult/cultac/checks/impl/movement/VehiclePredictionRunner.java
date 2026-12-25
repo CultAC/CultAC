@@ -45,7 +45,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     // A vehicle velocity the client applies by this transaction's answer.
     private int vehicleVelocitySettledTransaction;
 
-    /** The vehicle's position or deltaMovement changed outside Entity#move. */
+    /** The vehicle's deltaMovement changed outside Entity#move. */
     public void dropZeroVerticalCarry() {
         zeroVerticalCarry = null;
     }
