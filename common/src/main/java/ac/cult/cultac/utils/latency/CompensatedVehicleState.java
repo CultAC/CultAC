@@ -877,7 +877,11 @@ public final class CompensatedVehicleState implements Debuggable {
         interpolationReportTravel = null;
         // The count stays the same for the next tick, so the decision counts as one of the tick before.
         PacketEntity steered = recordItemControlDecision(player.packetStateData.acceptedClientTick - 1);
-        if (steered != null && !itemControlDecision) tickUncontrolled(steered);
+        if (steered != null && !itemControlDecision) {
+            Vec3 tickStart = steered.clientPhysicalPosition;
+            tickUncontrolled(steered);
+            if (steered instanceof PacketEntityStrider strider) strider.walkUnsteered(tickStart);
+        }
         endRootPathsTick(steered, () -> tickUncontrolled(steered));
         mountedRoot = null;
         firstClaimedTick = Integer.MIN_VALUE;

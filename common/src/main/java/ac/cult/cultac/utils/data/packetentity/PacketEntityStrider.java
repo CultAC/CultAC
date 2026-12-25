@@ -57,6 +57,11 @@ public class PacketEntityStrider extends PacketEntityRideable {
         super.interpolateBeforeLocalTravel(player);
     }
 
+    /** LivingEntity#aiStep's walk animation for a tick nobody steered that moved the strider from {@code tickStart}. */
+    public void walkUnsteered(@Nullable Vec3 tickStart) {
+        calculateWalkAnimation(tickStart, clientPhysicalPosition);
+    }
+
     @Override
     public void onRejectedTickEnd(CultPlayer player) {
         super.onRejectedTickEnd(player);
