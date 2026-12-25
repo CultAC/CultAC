@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.BedrockSupported;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.CultPacketHandler;
@@ -20,6 +21,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -46,12 +48,15 @@ public class Phase extends Check implements PostPredictionListener {
         boolean bedrock = player.isBedrockMovement();
         oldBox = bedrock ? null : boxAt(new Vec3(player.x, player.y, player.z), 1.8f, false);
         travelScale = Float.NaN;
+        travelActor = null;
         if (!bedrock) seatTaken = player.compensatedEntities.lastRideTickSeat();
     }
 
     SimpleCollisionBox oldBox = null;
     /** The scale of the box the last Java prediction travelled with; NaN once its move is checked. */
     float travelScale = Float.NaN;
+    /** The entity state that prediction collided with, held as long; null where none owns the next move. */
+    private JavaCollisionState travelActor;
     // Read only within one checkMovement call; never stored.
     private final SimpleCollisionBox newBoxScratch = new SimpleCollisionBox();
     // The ride-tick seat oldBox last started from or an accepted teleport replaced; each seat is a fresh Vec3.
@@ -76,6 +81,7 @@ public class Phase extends Check implements PostPredictionListener {
     @Override
     public void onPredictionComplete(PredictionComplete complete) {
         travelScale = Float.NaN;
+        travelActor = null;
         var result = complete.getPredictionResult();
         if (result == null) return;
         if (result.isTeleport()) {
@@ -96,6 +102,10 @@ public class Phase extends Check implements PostPredictionListener {
             // only after this travel, which moved the box of the scale before it.
             if (context != null) {
                 travelScale = context.getScale();
+                // PowderSnowBlock#getCollisionShape reads Entity#fallDistance, which Entity#move adds the travel to only
+                // after Entity#collide.
+                if (context.getVehicle() == null && result.getInitialStartingVel() != null)
+                    travelActor = JavaFallDistance.beforeMove(player, context, result.getInitialStartingVel());
                 oldBox = boxAt(new SimpleCollisionBox(), context.getStart(), 1.8f, false, travelScale);
             }
             // LocalPlayer#sendPosition withholds a position within 2.0E-4 of xLast, which
@@ -115,7 +125,9 @@ public class Phase extends Check implements PostPredictionListener {
     private void checkMovement(Vec3 location, boolean bedrock, boolean teleportOrExempt) {
         SimpleCollisionBox historyBox = boxAt(location, 1.8f, bedrock);
         float travelled = travelScale;
+        JavaCollisionState actor = travelActor;
         travelScale = Float.NaN;
+        travelActor = null;
         if (bedrock && oldBox == null) {
             oldBox = historyBox;
             return;
@@ -149,7 +161,9 @@ public class Phase extends Check implements PostPredictionListener {
         try {
             // Bedrock callbacks run before position commit; query dynamic shapes at the destination.
             if (bedrock) player.boundingBox = boxAt(location, 1.8f, false);
-            Collisions.getCollisionBoxes(player, newBox, boxes, false, bedrock ? location.y : player.y);
+            double bottom = bedrock ? location.y : player.y;
+            if (actor == null) Collisions.getCollisionBoxes(player, newBox, boxes, false, bottom);
+            else Collisions.getCollisionBoxes(player, newBox, boxes, false, bottom, actor);
         } finally {
             player.boundingBox = savedBox;
         }

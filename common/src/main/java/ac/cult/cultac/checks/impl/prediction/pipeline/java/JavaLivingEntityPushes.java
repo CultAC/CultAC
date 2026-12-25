@@ -80,12 +80,14 @@ public final class JavaLivingEntityPushes {
             CultPlayer player, PacketEntity entity, SimpleCollisionBox position, SimpleCollisionBox out) {
         float scale = entity.scaleBeforeTickRefresh(player);
         if (scale != scale) {
-            return entity.isAvatar()
-                    ? avatarBox(entity, position, out, entity.scale)
-                    : pushBox(player, entity, entity.toBoundingBox(player, out.set(position)));
+            if (entity.isAvatar()) return avatarBox(entity, position, out, entity.scale);
+            out.set(position);
+            // A position read behind the entity's tick has the size that tick's end gives it.
+            if (entity.hasDirtyScale()) entity.positionBoxBeforeTickRefresh(player, out);
+            return pushBox(player, entity, entity.toBoundingBox(player, out));
         }
         if (entity.isAvatar()) return avatarBox(entity, position, out, scale);
-        SimpleCollisionBox before = entity.positionBoxBeforeTickRefresh(out.set(position));
+        SimpleCollisionBox before = entity.positionBoxBeforeTickRefresh(player, out.set(position));
         return pushBox(player, entity, entity.toBoundingBox(player, before));
     }
 

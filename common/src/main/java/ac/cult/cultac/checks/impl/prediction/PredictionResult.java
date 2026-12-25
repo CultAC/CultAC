@@ -146,6 +146,11 @@ public class PredictionResult {
     @Setter
     boolean endedOffFloor;
 
+    /** Whether the client claimed the ground above the floor its travel could have landed on. */
+    @Getter
+    @Setter
+    boolean claimedAboveFloor;
+
     /** Whether the position the client sent rises though the accepted move does not. */
     @Getter
     @Setter

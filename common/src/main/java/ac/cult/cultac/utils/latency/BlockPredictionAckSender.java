@@ -60,10 +60,11 @@ public final class BlockPredictionAckSender {
             player.compensatedWorld.handleServerBlockUpdate(update.pos(), update.state(), transaction);
         }
 
+        int stacksUsed = player.blockActionReconciler.stacksUsed();
         for (var slot : slots) {
             packets.add(new CultWrite(slot, true));
             player.latencyUtils.addRealTimeTask(
-                    transaction.transaction(), () -> player.getInventory().applySlotCorrection(slot));
+                    transaction.transaction(), () -> player.getInventory().applySlotCorrection(slot, stacksUsed));
         }
         if (cursor != null) {
             packets.add(new CultWrite(new InventoryPackets.Cursor(cursor), true));

@@ -60,6 +60,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRootGround;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiddenTravel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiptideRelease;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaSpinAttack;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaTravelInputs;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaUnreportedTravel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaVehicleReport;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaVelocityRange;
@@ -69,6 +70,7 @@ import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldStageBuilder;
@@ -123,8 +125,10 @@ import ac.cult.cultac.utils.math.VectorUtils;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.ClientFluidTagOrder;
+import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import ac.cult.cultac.utils.nmsutil.Friction;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.PassengerRideTick;
@@ -222,6 +226,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean debugUncertaintyOnTick;
     // Whether lastOnGround is false only because the last move left the client over the floor the engine landed it on.
     private boolean leftInAir;
+    // The last reported move, when it ended above the floor its fall reached.
+    private @Nullable MoveAboveFloor moveAboveFloor;
+
+    /**
+     * A reported move that ended above the floor its fall reached, whether it claimed the ground there, and the friction
+     * LivingEntity#travelInAir leaves of its speed.
+     */
+    private record MoveAboveFloor(Vec3 travel, boolean claimed, double friction) {}
+
     /** Whether the last client tick ended with the local player a passenger. */
     private boolean rideTicked;
     /** The on-foot candidates a mount temporarily replaces before the first actual passenger tick. */
@@ -1078,6 +1091,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.player.checkManager.getNoFall().executeViolationSetback();
             }
             this.stageUnsentLanding(result);
+            this.moveAboveFloor = result != null
+                            && !result.isExempt()
+                            && (result.isEndedOffFloor() || result.isClaimedAboveFloor())
+                    ? new MoveAboveFloor(
+                            result.getTarget(), result.isClaimedAboveFloor(), this.frictionAboveFloor(result))
+                    : null;
 
             this.player.onGround = packetOnGround;
         }
@@ -1085,6 +1104,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     private void handleTeleport(TeleportAcceptData teleportAcceptData) {
         this.leftInAir = false;
+        this.moveAboveFloor = null;
         TeleportData teleportData = teleportAcceptData.getTeleportData();
         if (!this.player.isBedrockMovement())
             this.player.compensatedEntities.ravagerRoars.afterTeleport(
@@ -2150,10 +2170,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             int eyeContactBefore) {
         ClientSwimState swim = this.player.swimState;
         SimulationContext context = result.getSimulationContext();
-        if (context.getVehicle() != null
-                || !this.player.knowsActingPose()
-                || !context.getWorldData().isSwimming()) {
+        if (context.getVehicle() != null || !this.player.knowsActingPose()) {
             swim.endExit();
+            return;
+        }
+        if (!context.getWorldData().isSwimming()) {
+            Pose kept = swim.exitPose();
+            // Player#updatePlayerPose changes neither client's pose while not even the swimming box fits.
+            if (kept == null || this.fitsSwimming(this.travelEnd(posePass))) swim.endExit();
+            else swim.onPossibleExit(kept, false, true, this.exitEyeInWater(context.getStart(), kept));
             return;
         }
         boolean sprintAnnounced = this.player.isSprinting;
@@ -2234,14 +2259,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     // Player#updatePlayerPose out of the swim; without room to swim it keeps the pose the tick started in.
     private Pose exitPose(SimulationContext context, @Nullable JavaPassAfterTravel posePass, Pose current) {
-        Vec3 end = posePass == null
-                ? new Vec3(this.player.x, this.player.y, this.player.z)
-                : posePass.travel().position();
+        Vec3 end = this.travelEnd(posePass);
         boolean gliding = posePass == null
                 ? this.player.isGliding
                 : context.isGliding() && !context.stopsFallFlyingAfterTravel();
-        if (!this.player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, end.x, end.y, end.z)) return current;
+        if (!this.fitsSwimming(end)) return current;
         return this.player.updatedPose(false, gliding, end.x, end.y, end.z);
+    }
+
+    private Vec3 travelEnd(@Nullable JavaPassAfterTravel posePass) {
+        return posePass == null
+                ? new Vec3(this.player.x, this.player.y, this.player.z)
+                : posePass.travel().position();
+    }
+
+    private boolean fitsSwimming(Vec3 at) {
+        return this.player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, at.x, at.y, at.z);
     }
 
     /**
@@ -2615,6 +2648,60 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return JavaCarriedDifference.beforeMove(this.player, result, this.carriedDifference);
     }
 
+    /**
+     * The friction of a move that ended above the floor. LivingEntity#travelInAir reads the block and the ground the move
+     * started on, and a client whose move before also ended above the floor its fall reached started on that floor.
+     */
+    private double frictionAboveFloor(PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        return Friction.getPlayerFriction(
+                this.player,
+                context.getStart(),
+                context.getLastTickMainSupportingBlockData(),
+                this.moveAboveFloor != null || context.getLastOnGround() == DesyncStatus.TRUE);
+    }
+
+    /**
+     * How much further {@code result} goes than any client on the floor, when it and the move before it both ended above the
+     * floor their falls reached and one of them claimed the ground there. Entity#move ends the first fall on the floor, so
+     * the second move starts with what {@link #frictionAboveFloor} leaves and has only the ground's input and what
+     * entities push. A wall, or a block that slows the client, can only shorten that.
+     */
+    public double glideAboveFloor(PredictionResult result) {
+        MoveAboveFloor before = this.moveAboveFloor;
+        if (before == null
+                || !result.isEndedOffFloor() && !result.isClaimedAboveFloor()
+                || !before.claimed() && !result.isClaimedAboveFloor()) return 0;
+        SimulationContext context = result.getSimulationContext();
+        PredVector start = result.getInitialStartingVel();
+        if (context.getVehicle() != null
+                || context.getWorldData().isInLiquid()
+                || context.isGliding()
+                || this.player.isFlying
+                || start == null
+                || start.isKnockback()
+                || start.isEntityMotion()
+                || !start.getPacketModifiers().isEmpty()
+                || start.isJump()) return 0;
+        Vec3 move = result.getTarget();
+        double x = before.travel().x * before.friction();
+        double z = before.travel().z * before.friction();
+        double onFloor = 0;
+        if (JavaTravelInputs.usesReportedKeys(this.player, context)) {
+            for (Vec3 keys : ClientKeyInput.groundInputs(this.player, context)) {
+                // Entity#move leaves no speed on an axis a wall stopped.
+                for (double keptX : new double[] {0, x})
+                    for (double keptZ : new double[] {0, z})
+                        onFloor = Math.max(onFloor, Math.hypot(keptX + keys.x, keptZ + keys.z));
+            }
+        } else {
+            for (float speed : context.getGroundMoveRelativeSpeeds(this.player, ClientSprintState.Outcome.ANY))
+                onFloor = Math.max(onFloor, Math.hypot(x, z) + speed);
+        }
+        double pushed = EntityPush.maxHorizontalImpulse(context.getWorldData().getNumPushing());
+        return Math.max(0, Math.hypot(move.x, move.z) - onFloor - pushed);
+    }
+
     /** {@code result}'s move without the velocity only earlier flagged reports explain, or null when it carried none. */
     public Vec3 moveWithoutCarriedDifference(PredictionResult result) {
         Vec3 difference = this.carriedDifference(result);
@@ -2884,6 +2971,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.leftInAir = false;
         // Minecraft#handleKeybinds of the next tick reads the ground this travel ends on.
         this.player.packetStateData.packetPlayerOnGround = reportedOnGround;
+        this.moveAboveFloor = null;
         boolean flyingThroughTravel = this.keepsFlyingThroughTravel(this.player.onGround);
         // LocalPlayer#sendPosition withholds a move within 2.0E-4 of xLast; no travel reaches one past the guard.
         Vec3 sent = this.player.packetStateData.lastSentTickPosition;

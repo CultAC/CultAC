@@ -85,6 +85,8 @@ public final class JavaRemoteBlockEntityPass {
         }
         if (selfRoot != null && !entities.vehicles.isLocallyTickedVelocityRoot(selfRoot))
             entities.vehicles.replayOnOtherRootStates(selfRoot, () -> moveState(player, selfRoot, pass));
+        PacketEntity left = entities.vehicles.leftRoot();
+        if (left != null) entities.vehicles.replayOnOtherRootStates(left, () -> moveState(player, left, pass));
     }
 
     private static boolean startsPass(PacketEntity actor) {

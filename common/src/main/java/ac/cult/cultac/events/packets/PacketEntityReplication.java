@@ -722,6 +722,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (entity.deltaMovement != Vec3.ZERO) {
             vehicles.tickRemoteLivingVelocity(entity);
         }
+        vehicles.tickLeftRootStates(entity);
         // LivingEntity#aiStep replaces frost after interpolating, for remote entities too.
         entity.tickClientFrost(player);
         vehicles.pushRiderlessHorseByLocalPlayer(entity);
@@ -911,6 +912,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (entity != null) {
                 if (!player.compensatedEntities.vehicles.applyClientboundVehicleVelocity(entity, movement)) {
                     entity.setPacketDeltaMovement(movement);
+                    if (entity == player.compensatedEntities.vehicles.leftRoot())
+                        player.compensatedEntities.vehicles.replayOnOtherRootStates(
+                                entity, () -> entity.setPacketDeltaMovement(movement));
                 }
                 if (entity == player.compensatedEntities.playerEntity) {
                     player.checkManager.getSimulationProcessor().replaceRideTickVelocity(movement);
@@ -1890,6 +1894,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     leftVehicle(dismountSeat, hadRideTick, resync);
                 }
                 player.compensatedEntities.vehicles.clearServerVehicle(vehicleId, transaction);
+                if (!player.isBedrockMovement() && player.compensatedEntities.vehicles.serverPlayerVehicle == null)
+                    player.getSetbackTeleportUtil().vehicleTeleports().reissueDroppedVehicleSetback();
                 PacketEntity left = player.compensatedEntities.getEntity(vehicleId);
                 if (left != null) for (PacketEntity rider : left.passengers) rider.keepPathOfLocalRidingTree(player);
                 // Vehicle-switch state changes at the passenger transaction boundary.

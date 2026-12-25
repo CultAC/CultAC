@@ -11,6 +11,7 @@ import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
@@ -102,6 +103,58 @@ class ClientOnlyBlockVisibilityTest {
         }
     }
 
+    /**
+     * The first use places the client's last block, so the second passes with an empty hand and MultiPlayerGameMode
+     * places nothing: the block behind stays in view.
+     */
+    @Test
+    void aUseWithTheStackAWithheldUseEmptiedPlacesNothing() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold(1);
+            setup.withholdUses();
+            setup.use(SUPPORT, Direction.NORTH, 1);
+            setup.tickEnd();
+            setup.use(PLACED, Direction.NORTH, 2);
+            setup.tickEnd();
+
+            setup.use(PLACED, Direction.NORTH, 3);
+
+            assertEquals(0, setup.visibility().violations);
+        }
+    }
+
+    @Test
+    void aUseBehindTheBlockASecondWithheldUsePlacedFlags() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold(2);
+            setup.withholdUses();
+            setup.use(SUPPORT, Direction.NORTH, 1);
+            setup.tickEnd();
+            setup.use(PLACED, Direction.NORTH, 2);
+            setup.tickEnd();
+
+            setup.use(PLACED, Direction.NORTH, 3);
+
+            assertTrue(setup.visibility().violations > 0);
+        }
+    }
+
+    /** The answer to the withheld use gives the client its block back. */
+    @Test
+    void theCorrectionRestoresTheStack() throws Exception {
+        try (var setup = new Setup()) {
+            setup.fixture.user.write(
+                    new InventoryPackets.Slot(0, 1, 36, ItemUtil.modelItems().stack("minecraft:stone", 1)));
+            setup.confirm(setup.output());
+            setup.withholdUses();
+            setup.use(SUPPORT, Direction.NORTH, 1);
+            assertTrue(setup.player.getInventory().getHeldItem().isEmpty());
+            setup.confirm(setup.output());
+
+            assertEquals(1, setup.player.getInventory().getHeldItem().count());
+        }
+    }
+
     private static int water(int level) {
         var registry = DataTables.defaults().registry();
         return registry.with(registry.block("minecraft:water").defaultState(), "level", Integer.toString(level));
@@ -157,6 +210,10 @@ class ClientOnlyBlockVisibilityTest {
 
         PlaceVisibility visibility() {
             return player.checkManager.getCheck(PlaceVisibility.class);
+        }
+
+        void hold(int count) {
+            player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:stone", count));
         }
 
         void block(BlockPos pos, String name) {

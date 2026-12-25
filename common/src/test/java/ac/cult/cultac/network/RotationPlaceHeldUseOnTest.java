@@ -82,6 +82,29 @@ class RotationPlaceHeldUseOnTest {
         }
     }
 
+    /** The dropped use emptied the client's hand and never reached the server, which still places with the stone. */
+    @Test
+    void aUseAfterADroppedOneThatTookTheLastBlockIsJudgedToo() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var t = new Ticks(f);
+            t.flag();
+            f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:stone", 1));
+
+            t.useOn(WEST, Direction.EAST);
+            t.useOn(WEST, Direction.EAST);
+            t.rot(EAST_YAW);
+            assertEquals(List.of("move_player"), t.forwarded(), "both of one tick");
+            t.tickEnd();
+            t.forwarded();
+            assertEquals(3, t.check.getViolations());
+
+            t.useOn(WEST, Direction.EAST);
+            t.rot(SOUTH_YAW);
+            assertEquals(List.of("move_player"), t.forwarded(), "the tick after");
+            assertEquals(4, t.check.getViolations());
+        }
+    }
+
     private static final class Ticks {
         final JavaTickFixture f;
         final RotationPlace check;

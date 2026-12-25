@@ -300,7 +300,10 @@ public class PacketServerTeleport {
         // The client handles the add_entity and set_passengers written before this packet before it answers.
         Integer unprovenVehicle = player.compensatedEntities.vehicles.unprovenServerVehicleOfFirstPassenger();
         PacketEntity controlledRoot = unprovenVehicle != null ? null : clientVisibleVehicleCorrectionRoot(player);
-        if (unprovenVehicle == null && controlledRoot == null) return;
+        if (unprovenVehicle == null && controlledRoot == null) {
+            if (player.getSetbackTeleportUtil().isSendingSetback()) endUnansweredCorrection(player);
+            return;
+        }
 
         Vec3 finalPos = new Vec3(
                 vehicleMove.position().x(),
@@ -358,6 +361,14 @@ public class PacketServerTeleport {
                         // Entity#absSnapRotationTo keeps the yaw within one turn.
                         VehicleTeleportData.correction(
                                 rootVehicleId, finalPos, finalYaw % 360.0F, finalPitch, snaps));
+    }
+
+    /** The client answers no move from a seat behind another passenger; the next pong shows it read the move. */
+    private static void endUnansweredCorrection(CultPlayer player) {
+        if (player.isBedrockMovement() || !player.compensatedEntities.vehicles.isServerSeatBehindAnother()) return;
+        int transaction = player.lastTransactionSent.get();
+        player.latencyUtils.addRealTimeTaskNext(
+                () -> player.getSetbackTeleportUtil().vehicleTeleports().correctionNeedsNoAnswer(transaction));
     }
 
     private PacketEntity clientVisibleVehicleCorrectionRoot(CultPlayer player) {

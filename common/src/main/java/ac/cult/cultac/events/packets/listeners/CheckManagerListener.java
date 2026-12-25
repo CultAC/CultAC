@@ -1201,8 +1201,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 }
             } else if (action == PlayerAction.START_DESTROY_BLOCK) {
                 int sequence = player.compensatedWorld.clientPredictionSequence();
-                player.compensatedWorld.unsentSlotStart().started(packet, sequence);
                 player.compensatedWorld.declaredPlacements().started(packet, sequence);
+                ClientBlockActions.attackBlock(player, packet);
+                player.compensatedWorld.unsentSlotStart().started(packet, sequence);
+            } else if (action == PlayerAction.ABORT_DESTROY_BLOCK) {
+                player.packetStateData.digAbortedThisClientTick = true;
             }
             player.checkManager.dispatchReceiveHandlers(event);
             var reconciler = player.blockActionReconciler;
@@ -1267,8 +1270,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             Hand hand = packet.hand();
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
 
-            SimItemStack placedWith = player.getInventory().getHandItem(hand);
-            if (placedWith.getItem() == ItemTypes.END_CRYSTAL
+            SimItemStack placedWith = player.blockActionReconciler.judgedHandItem(hand);
+            if (player.getInventory().getHandItem(hand).getItem() == ItemTypes.END_CRYSTAL
                     && EndCrystals.isCrystalBase(player, packet.blockPosition())) {
                 player.clientSideCrystals.placed(packet.sequence());
             }
@@ -1292,9 +1295,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // Should we call the anticheat placing checks?
             if (!clientsBlock
                     && !ghostBlockMitigator.isDesyncPos(placedAgainst)
-                    && (blockPlace.isBlock()
-                            || placedWith.getItem() == ItemTypes.FIRE_CHARGE
-                            || placedWith.getItem() == ItemTypes.END_CRYSTAL)) {
+                    && BlockPlace.places(placedWith)) {
                 player.checkManager.onBlockPlace(blockPlace);
                 player.checkManager.queuePostFlyingBlockPlace(blockPlace);
             }
@@ -1412,6 +1413,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.compensatedWorld.unsentSlotStart().tickEnded();
         player.compensatedWorld.declaredPlacements().tickEnded();
         player.compensatedEntities.vehicles.tickEnded();
+        player.packetStateData.digAbortedThisClientTick = false;
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         player.modProbe.clientTickEnded();

@@ -257,9 +257,16 @@ public final class VelocityCandidates {
         CultPlayer player = result.getPlayer();
         if (player == null) return afterMove(result, velocity, velocity, input, cleared, hidden);
         JavaLoaderFluids fluids = player.loaderFluids;
-        if (!fluids.buildsApart())
-            return afterMove(
-                    result, velocity, applyPostMoveLivingFluidCurrent(player, result, velocity), input, cleared, hidden);
+        if (!fluids.buildsApart()) {
+            Vec3 pushed = applyPostMoveLivingFluidCurrent(player, result, velocity);
+            List<Moved> moved = afterMove(result, velocity, pushed, input, cleared, hidden);
+            Vec3 lava = forgeLavaCurrent(player, result, pushed);
+            if (lava == null) return moved;
+            List<Moved> either = new ArrayList<>(moved);
+            for (Moved other : afterMove(result, velocity, pushed.add(lava), input, cleared, hidden))
+                if (!either.contains(other)) either.add(other);
+            return either;
+        }
         // The move ends where it does on either build of the claimed loader, so no report has told them apart when
         // checkFallDamage refreshes the fluids: carry what each leaves, the simulated build's first.
         boolean simulated = fluids.select(false);
@@ -275,6 +282,16 @@ public final class VelocityCandidates {
         List<Moved> either = new ArrayList<>(simulated ? dry : wet);
         for (Moved other : simulated ? wet : dry) if (!either.contains(other)) either.add(other);
         return either;
+    }
+
+    /** The lava current {@link JavaLoaderFluids#mayPushByLavaAfterMove} adds behind the move, or null. */
+    private static Vec3 forgeLavaCurrent(CultPlayer player, PredictionResult result, Vec3 moving) {
+        SimulationContext context = result.getSimulationContext();
+        if (!player.loaderFluids.mayPushByLavaAfterMove()
+                || context.getVehicle() != null
+                || !context.getWorldData().isInLava()
+                || context.getWorldData().isInWater()) return null;
+        return WaterCurrent.calculateLavaCurrent(player, context, context.getEnd(), moving);
     }
 
     /** {@link #afterMove} for the deltaMovement checkFallDamage left {@code velocity}, from {@code beforeCurrent}. */

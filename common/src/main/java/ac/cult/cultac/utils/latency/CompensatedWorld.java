@@ -1624,7 +1624,12 @@ public class CompensatedWorld {
 
     private void predictPastAction(
             int localSequence, int wireSequence, int answeredBy, boolean earlierTick, Runnable action) {
-        if (isCurrentlyPredicting || serverIsCurrentlyProcessingThesePredictions.containsKey(localSequence)) return;
+        if (isCurrentlyPredicting) return;
+        PredictionBatch pending = serverIsCurrentlyProcessingThesePredictions.get(localSequence);
+        if (pending != null) {
+            predictInto(pending.blocks(), wireSequence, earlierTick, action);
+            return;
+        }
         List<BlockPos> blocks = new LinkedList<>();
         predictInto(blocks, wireSequence, earlierTick, action);
         if (blocks.isEmpty()) return;
@@ -2350,7 +2355,8 @@ public class CompensatedWorld {
     }
 
     private int blockStateIdAt(int x, int y, int z, boolean ownerRead) {
-        if (readingSelectionSnapshot) {
+        // A view opened inside a pick exchanges the states of the world, which the pick's originals only hide.
+        if (readingSelectionSnapshot && !viewWrite) {
             long position = new BlockPos(x, y, z).asLong();
             if (selectionOriginalStates.containsKey(position)) return selectionOriginalStates.get(position);
         }

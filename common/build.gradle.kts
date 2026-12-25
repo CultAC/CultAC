@@ -222,7 +222,7 @@ tasks.test {
     // The combined transport/replay fixtures share the offline worker heap.
     maxHeapSize = "2g"
     // One JVM for the whole suite runs out of compressed class space part-way and silently skips the rest.
-    forkEvery = 100
+    forkEvery = 50
     // Run with -PtestForks=<n> to share the classes among n JVMs, each with a heap of its own.
     maxParallelForks = providers.gradleProperty("testForks").map(String::toInt).getOrElse(1)
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")

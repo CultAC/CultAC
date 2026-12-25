@@ -50,6 +50,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
@@ -1364,6 +1365,42 @@ class JavaEntityPushTest {
             PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
             assertFalse(exact(claimed), describe(claimed));
             assertEquals(0, claimed.getSimulationContext().getWorldData().getNumPushing());
+        }
+    }
+
+    /**
+     * ClientLevel#tickPassenger seats a vehicle that rides another before it ticks that vehicle's riders, so a rider's
+     * seat follows the root in the same tick, also in the riding tree of the local player. It pushes from there once
+     * the player got off.
+     */
+    @Test
+    void aRiderOfAVehicleThatRidesAnotherTakesItsSeatInTheTickTheRootMoves() throws Exception {
+        try (var f = standingBesideARemoteRider(ROT_MOUNTED_FROM, ROT_TARGET)) {
+            PacketEntity root = entity(f, 101, FAR_VEHICLE);
+            f.setPassengers(101, List.of(100));
+            f.setPassengers(100, List.of(f.player.entityID, RIDER_PLAYER));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int i = 0; i < 4; i++) f.rideTick();
+            PacketEntity rider = f.player.compensatedEntities.getEntity(RIDER_PLAYER);
+            Vec3 seat = Collisions.feet(f.player.compensatedEntities.currentMovementBox(rider));
+
+            snap(f, root, FAR_VEHICLE.add(0, 0, 2));
+            f.rideTick();
+            assertEquals(
+                    0,
+                    Collisions.feet(f.player.compensatedEntities.currentMovementBox(rider))
+                            .distanceTo(seat.add(0, 0, 2)),
+                    1.0E-9);
+
+            f.setPassengers(100, List.of(RIDER_PLAYER));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var pushes = f.player.compensatedEntities.untrackedRiderPushBoxes(
+                    rider,
+                    new SimpleCollisionBox(seat, seat).expand(8),
+                    new SimpleCollisionBox(),
+                    new SimpleCollisionBox());
+            assertEquals(1, pushes.size());
+            assertEquals(0, Collisions.feet(pushes.getFirst()).distanceTo(seat.add(0, 0, 2)), 1.0E-9);
         }
     }
 

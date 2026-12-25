@@ -21,18 +21,24 @@ public final class ClientRootPaths {
 
     /**
      * A state. {@code changes}: how often the hand changed between the packets handled since the last tick end, the last
-     * of which it took when {@code took}, or null before the first.
+     * of which it took when {@code took}, or null before the first. {@code start} is null while the rider is off.
      */
     private record Path(
-            PacketEntity.RootState root, SimulationProcessor.RootStart start, int changes, @Nullable Boolean took) {
+            PacketEntity.RootState root,
+            @Nullable SimulationProcessor.RootStart start,
+            int changes,
+            @Nullable Boolean took) {
         Path met(boolean takes) {
             return new Path(root, start, took != null && took != takes ? changes + 1 : changes, takes);
         }
 
         boolean same(Path other) {
             ClientPhysicsSnapshot physics = root.physics(), otherPhysics = other.root.physics();
-            return Set.copyOf(start.velocities()).equals(Set.copyOf(other.start.velocities()))
-                    && start.onGround() == other.start.onGround()
+            boolean sameStart = start == null || other.start == null
+                    ? physics.velocity().equals(otherPhysics.velocity())
+                    : Set.copyOf(start.velocities()).equals(Set.copyOf(other.start.velocities()))
+                            && start.onGround() == other.start.onGround();
+            return sameStart
                     && physics.ground() == otherPhysics.ground()
                     && physics.physicalPosition() != null
                     && physics.physicalPosition().equals(otherPhysics.physicalPosition())
@@ -67,6 +73,8 @@ public final class ClientRootPaths {
     private @Nullable Boolean took;
 
     private boolean running;
+    /** Whether the rider is off the root, which it may mount again. */
+    private boolean left;
 
     public ClientRootPaths(CultPlayer player) {
         this.player = player;
@@ -77,6 +85,51 @@ public final class ClientRootPaths {
         kept = earlier = List.of();
         startTick();
         entity = null;
+        left = false;
+    }
+
+    /**
+     * The rider gets off the root, and {@code leave} leaves it the velocity a state has. Entity#removeVehicle moves no
+     * vehicle, and the server's movement reaches one nobody rides in every state.
+     */
+    public void leave(PacketEntity root, Runnable leave) {
+        if (root != entity || left) {
+            clear();
+            return;
+        }
+        kept = fewestChanges(kept, with.isEmpty() ? without : with);
+        startTick();
+        kept = each(kept, root, leave);
+        left = true;
+        kept = apart(kept.stream()
+                .map(path -> new Path(path.root(), null, 0, null))
+                .toList(), capture(root));
+        if (kept.isEmpty()) clear();
+    }
+
+    /** The client tick of the root while its rider is off, which {@code tick} runs on a state. */
+    public void tickLeft(PacketEntity root, Runnable tick) {
+        if (!left || root != entity) return;
+        kept = apart(each(kept, root, tick), capture(root));
+        if (kept.isEmpty()) clear();
+    }
+
+    /** The rider mounts {@code root}, whose next travel {@code mount} starts from what the root has. */
+    public void mount(@Nullable PacketEntity root, Runnable mount) {
+        if (!left || root != entity) {
+            clear();
+            return;
+        }
+        left = false;
+        SimulationProcessor.RootStart start = simulation().captureRootStart();
+        kept = kept.stream().map(path -> new Path(path.root(), start, 0, null)).toList();
+        kept = apart(each(kept, root, mount), capture(root));
+        if (kept.isEmpty()) clear();
+    }
+
+    /** The root whose rider is off while it can be in other states. */
+    public @Nullable PacketEntity left() {
+        return left ? entity : null;
     }
 
     /** Before the engine applies a movement packet to a root the rider did not control at the last tick end. */
@@ -204,14 +257,14 @@ public final class ClientRootPaths {
     }
 
     private Path capture(PacketEntity root) {
-        return new Path(root.captureRootState(), simulation().captureRootStart(), 0, null);
+        return new Path(root.captureRootState(), left ? null : simulation().captureRootStart(), 0, null);
     }
 
     /** Puts the root in {@code path}, whose own interpolation stays as it is while the root's moves on. */
     private void restore(PacketEntity root, Path path) {
         root.restoreRootState(path.root());
         root.restoreRootState(root.captureRootState());
-        simulation().restoreRootStart(path.start());
+        if (path.start() != null) simulation().restoreRootStart(path.start());
     }
 
     private List<Path> each(List<Path> paths, PacketEntity root, Runnable operation) {

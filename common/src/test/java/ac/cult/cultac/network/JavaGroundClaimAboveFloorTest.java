@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -18,6 +19,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -279,6 +281,176 @@ class JavaGroundClaimAboveFloorTest {
             assertEquals(
                     DesyncStatus.FALSE,
                     f.player.checkManager.getSimulationProcessor().getLastOnGround());
+        }
+    }
+
+    /** The air's 0.91 against stone's 0.546: a client that claims the ground above the floor does not glide on. */
+    @Test
+    void aClientThatClaimsTheGroundAboveTheFloorCoastsNoFurther() throws Exception {
+        for (double offset : new double[] {0.0015, 0.005, 0.01}) {
+            for (boolean alternating : new boolean[] {false, true}) {
+                try (var f = falling()) {
+                    f.place(HOVER, new Vec3(0, FALL.y, 0.5));
+                    double z = HOVER.z, speed = 0.5;
+                    int setback = -1;
+                    for (int tick = 0; tick < 20 && setback < 0; tick++) {
+                        z += speed;
+                        f.tick(new Vec3(HOVER.x, FLOOR_Y + offset, z), !alternating || tick % 2 == 0);
+                        if (f.player.getSetbackTeleportUtil().isPendingSetback()) setback = tick;
+                        speed *= 0.91F;
+                    }
+                    assertEquals(2, setback, offset + " over the floor, alternating " + alternating);
+                }
+            }
+        }
+    }
+
+    /** A key across or against the glide pushes the client there, not along: the ground's friction still slows it. */
+    @Test
+    void aKeyHeldBesideTheGlideCoastsNoFurther() throws Exception {
+        for (boolean back : new boolean[] {false, true}) {
+            try (var f = falling()) {
+                f.input(new ServerboundPlayerInput(false, back, false, !back, false, false, false));
+                f.player.xRot = 0;
+                f.place(HOVER, new Vec3(0, FALL.y, 0.5));
+                double x = HOVER.x, z = HOVER.z, across = 0, along = 0.5;
+                int setback = -1;
+                for (int tick = 0; tick < 20 && setback < 0; tick++) {
+                    if (back) along -= 0.02F * 0.98F;
+                    else across -= 0.02F * 0.98F;
+                    x += across;
+                    z += along;
+                    f.tick(new Vec3(x, FLOOR_Y + 0.01, z), true);
+                    if (f.player.getSetbackTeleportUtil().isPendingSetback()) setback = tick;
+                    across *= 0.91F;
+                    along *= 0.91F;
+                }
+                assertEquals(2, setback, "against " + back);
+            }
+        }
+    }
+
+    /**
+     * A client on a floor the engine holds a little lower. LivingEntity#travelInAir reads the friction and the ground
+     * before its move: the landing keeps the air's, and the first step onto stone keeps the ice's.
+     */
+    @Test
+    void aFloorTheEngineHoldsLowerKeepsTheFrictionEachMoveStartedOn() throws Exception {
+        for (boolean ice : new boolean[] {false, true}) {
+            for (double height : new double[] {0.0015, 0.01}) {
+                try (var f = falling()) {
+                    if (ice) {
+                        for (int x = -2; x <= 2; x++)
+                            for (int z = -10; z < 0; z++)
+                                f.player.compensatedWorld.updateBlock(
+                                        new BlockPos(x, FLOOR_Y - 1, z), block("ice"));
+                        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+                    }
+                    f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+                    f.player.xRot = 0;
+                    double y = 0.3, z = -2.3, fall = -0.25, speed = ice ? 0.4 : 0.28;
+                    f.place(new Vec3(HOVER.x, FLOOR_Y + y, z), new Vec3(0, fall, speed));
+                    boolean ground = false;
+                    for (int tick = 0; tick < 14; tick++) {
+                        float slip = ice && z < 0 ? 0.98F : 0.6F;
+                        speed += (ground ? 0.1F * (0.21600002F / (slip * slip * slip)) : 0.02F) * 0.98F;
+                        boolean lands = y + fall <= height;
+                        y = lands ? height : y + fall;
+                        z += speed;
+                        f.tick(new Vec3(HOVER.x, FLOOR_Y + y, z), lands);
+                        assertFalse(
+                                f.player.getSetbackTeleportUtil().isPendingSetback(),
+                                "ice " + ice + " height " + height + " tick " + tick);
+                        speed *= ground ? slip * 0.91F : 0.91F;
+                        fall = ((lands ? 0 : fall) - 0.08) * 0.98F;
+                        ground = lands;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * On a floor the engine holds a little lower a wall, a corner or the edge a sneaking client holds back from
+     * (Player#maybeBackOffFromEdge) ends the walk: it goes less far and glides nowhere.
+     */
+    @Test
+    void aWalkThatIsStoppedOnAFloorTheEngineHoldsLowerIsNoGlide() throws Exception {
+        for (String stop : new String[] {"wall", "corner", "edge"})
+            for (boolean ice : new boolean[] {false, true})
+                for (double height : new double[] {0.0015, 0.01}) aStoppedWalk(stop, ice, height);
+    }
+
+    private static void aStoppedWalk(String stop, boolean ice, double height) throws Exception {
+        boolean corner = stop.equals("corner"), edge = stop.equals("edge");
+        try (var f = falling()) {
+            for (int x = -3; x <= 6; x++) {
+                for (int z = -4; z < 8; z++) {
+                    String floor = edge && z >= 2 ? "air" : ice ? "ice" : "stone";
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), block(floor));
+                    for (int y = 0; y < 3; y++)
+                        if (z == 2 && !edge || corner && x == 1)
+                            f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y + y, z), block("stone"));
+                }
+            }
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            // LocalPlayer#modifyInput slows a sneaking client's keys to 0.3 and leaves two held keys their length.
+            f.input(new ServerboundPlayerInput(true, false, corner, false, false, edge, false));
+            f.player.xRot = 0;
+            float slip = ice ? 0.98F : 0.6F;
+            double input = 0.1F * (0.21600002F / (slip * slip * slip)) * 0.98F * (edge ? 0.3 : 1);
+            double side = corner ? 0.1F * (0.21600002F / (slip * slip * slip)) / Math.sqrt(2) : 0;
+            double x = 0.5, z = 0.5, vx = 0, vz = 0.12;
+            f.place(new Vec3(x, FLOOR_Y, z), new Vec3(0, -0.0784, vz));
+            for (int tick = 0; tick < 40; tick++) {
+                vx += side;
+                vz += corner ? side : input;
+                double dx = Math.min(vx, 1 - 0.3F - x), dz = vz;
+                if (edge) while (dz != 0 && z + dz - 0.3F >= 2) dz = Math.abs(dz) < 0.05 ? 0 : dz - 0.05;
+                else dz = Math.min(vz, 2 - 0.3F - z);
+                x += dx;
+                z += dz;
+                f.tick(new Vec3(x, FLOOR_Y + height, z), ice || tick % 2 == 0);
+                assertFalse(
+                        f.player.getSetbackTeleportUtil().isPendingSetback(),
+                        stop + " ice " + ice + " height " + height + " tick " + tick);
+                vx = dx == vx ? vx * slip * 0.91F : 0;
+                vz = dz == vz ? vz * slip * 0.91F : 0;
+            }
+        }
+    }
+
+    private static int block(String name) {
+        return DataTables.defaults().registry().block("minecraft:" + name).defaultState();
+    }
+
+    /** At the ground's own friction and input the claim gains no distance: only its height is counted. */
+    @Test
+    void aWalkClaimedAboveTheFloorIsNoGlide() throws Exception {
+        try (var f = falling()) {
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.player.xRot = 0;
+            f.place(HOVER, new Vec3(0, FALL.y, 0.1));
+            double z = HOVER.z, speed = 0.1 + 0.02F * 0.98F;
+            for (int tick = 0; tick < 40; tick++) {
+                z += speed;
+                f.tick(new Vec3(HOVER.x, FLOOR_Y + 0.0015, z), true);
+                assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "tick " + tick);
+                speed = speed * (0.6F * 0.91F) + 0.1F * 0.98F;
+            }
+        }
+    }
+
+    /** The honest landing one tick after a claim above the floor still falls through the air. */
+    @Test
+    void aLandingAfterAClaimAboveTheFloorKeepsTheAirsSpeed() throws Exception {
+        try (var f = falling()) {
+            f.place(HOVER, new Vec3(0, FALL.y, 0.1));
+            f.tick(new Vec3(HOVER.x, FLOOR_Y + 0.01, HOVER.z + 0.1), true);
+            double landed = HOVER.z + 0.1 + 0.1 * 0.91F;
+            PredictionResult landing = f.tick(new Vec3(HOVER.x, FLOOR_Y, landed), true);
+            assertTrue(exact(landing), describe(landing));
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
         }
     }
 

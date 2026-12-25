@@ -3,7 +3,6 @@ package ac.cult.cultac.utils.data.packetentity;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ReachInterpolationData;
-import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.AbstractList;
 import java.util.ArrayList;
@@ -98,20 +97,22 @@ final class ClientTickPositions {
             ClientPhysicsSnapshot state,
             List<SimpleCollisionBox> boxes) {
         ReachInterpolationData next = state.location().copy();
+        float width = entity.widthAfterTickRefresh(player), height = entity.heightAfterTickRefresh(player);
         entity.carryInterpolationTargetForPreview(player, next, state);
         SimpleCollisionBox exact = null;
         if (state.oldLocation() == null && next.interpolatesFromPhysicalAfterClientTick() && state.exact()) {
             var at = next.exactPositionAfterClientTickFromPhysical(state.physicalPosition());
-            exact = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                    at.x, at.y, at.z,
-                    BoundingBoxSize.getWidth(player, entity), BoundingBoxSize.getHeight(player, entity));
+            exact = GetBoundingBox.getBoundingBoxFromPosAndSize(at.x, at.y, at.z, width, height);
         } else if (next.hasExactMovementLocationAfterClientTick()) {
             exact = next.exactMovementLocationAfterClientTick(new SimpleCollisionBox());
         }
         next.tickMovement(state.oldLocation() == null);
         if (exact != null) next.setExactMovementLocation(exact);
+        // LivingEntity#tick ends with refreshDirtyAttributes, which sizes the box by the new scale.
+        if (entity.hasDirtyScale()) next.resize(width, height);
         if (state.oldLocation() != null) {
             ReachInterpolationData old = state.oldLocation().copyAdvancedForClientTick(true);
+            if (entity.hasDirtyScale()) old.resize(width, height);
             next.updatePossibleStartingLocation(old.getPossibleMovementLocationCombined());
             boxes.addAll(old.getPossibleMovementLocations());
         }

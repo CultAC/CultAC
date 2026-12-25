@@ -58,11 +58,21 @@ public final class CultNetworkManager {
 
     public synchronized void configureTransport(
             ProtocolRuntime runtime, Runnable install, Runnable start, Supplier<CompletionStage<Void>> remove) {
-        if (dispatcher != null) throw new IllegalStateException("Transport already configured");
-        dispatcher = new PacketDispatcher(runtime);
+        requireUnconfigured();
+        configureTransport(new PacketDispatcher(runtime), install, start, remove);
+    }
+
+    synchronized void configureTransport(
+            PacketDispatcher routes, Runnable install, Runnable start, Supplier<CompletionStage<Void>> remove) {
+        requireUnconfigured();
+        dispatcher = routes;
         installChannels = Objects.requireNonNull(install);
         startPlatform = Objects.requireNonNull(start);
         removeChannels = Objects.requireNonNull(remove);
+    }
+
+    private void requireUnconfigured() {
+        if (dispatcher != null) throw new IllegalStateException("Transport already configured");
     }
 
     public CultConnection createConnection(PlatformConnection platform, Channel channel) {

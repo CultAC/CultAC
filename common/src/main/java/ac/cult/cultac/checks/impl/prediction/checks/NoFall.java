@@ -86,6 +86,7 @@ public class NoFall implements EngineCheck {
                 // that move's, and Entity#checkFallDamage would clear the server's fall distance for it.
                 result.addFlag(noFallPseudo, () -> "true", 0.1);
                 flaggedNoFall = true;
+                result.setClaimedAboveFloor(true);
                 desiredOnGround = false;
             }
         } else if (result.getSimulationContext().isOnGround()
@@ -93,6 +94,7 @@ public class NoFall implements EngineCheck {
                 && !canStandAtDestination(player, result)) {
             result.addFlag(noFallPseudo, () -> "true", 0.1);
             flaggedNoFall = true;
+            result.setClaimedAboveFloor(true);
             desiredOnGround = false;
         }
 
