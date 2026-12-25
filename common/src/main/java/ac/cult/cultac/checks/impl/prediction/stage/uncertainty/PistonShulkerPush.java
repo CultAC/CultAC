@@ -95,6 +95,20 @@ public class PistonShulkerPush implements UncertaintyHandler {
         if (shulkerBoxShove == null && (valid == null || !valid.isTestingMaxStartingVelExtents(end))) {
             Vec3 shove = computedShove(player, result, context, snapshot, start, end);
             if (shove != null) return trace.addPositionOnlyDelta(shove).addCollisionBaseOffset(shove);
+            boolean certain = player.compensatedWorld == null
+                    || !player.compensatedWorld.pistons.mayHaveMetEntity(context.getStart());
+            if (certain && movesWithoutShove(player, result, context, snapshot, start, end)) return trace;
+            Vec3 pass = certain ? computedPass(player, context, snapshot) : null;
+            Vec3 held = context.getPistonShoveBeforeTravel();
+            if (pass != null && held != null) {
+                expanded.minX = expanded.maxX = held.x;
+                expanded.minZ = expanded.maxZ = held.z;
+            }
+            if (pass != null && (pass.y > 0.0D || player.compensatedWorld.pistons.endedFall(context.getStart()))) {
+                // The travel starts where the pass left the client.
+                expanded.minY = expanded.maxY =
+                        ExternalMovementUncertainty.holdsShoveUp(player, context, pass, start.y, end) ? pass.y : 0.0D;
+            }
         }
 
         expanded.offset(start);
@@ -159,18 +173,51 @@ public class PistonShulkerPush implements UncertaintyHandler {
             ExternalMovementUncertainty.Snapshot snapshot,
             PredVector start,
             Vec3 end) {
-        if (player.compensatedWorld == null
-                || context.getVehicle() != null
-                || !snapshot.lastShulkerTargetEnvelope().isEmpty()
-                || !snapshot.currentShulkerTargetEnvelope().isEmpty()
-                || !NO_STUCK_SPEED.equals(context.getLastStuckSpeed())) return null;
-        Vec3 shove = player.compensatedWorld.pistons.unreportedMovement(context.getStart());
+        Vec3 shove = computedPass(player, context, snapshot);
         if (shove == null) return null;
         Vec3 rest = end.subtract(shove);
         double input = result.getHorizontalInputRadius() + EXACT;
-        return travels(start.x, rest.x, input) && travels(start.z, rest.z, input) && travels(start.y, rest.y, EXACT)
-                ? shove
+        // Entity#collide steps a falling travel up what it meets.
+        boolean travelsY = shove.y > 0.0D
+                ? ExternalMovementUncertainty.holdsShoveUp(player, context, shove, start.y, end)
+                : travels(start.y, rest.y, EXACT)
+                        || start.y < 0.0D && rest.y > 0.0D && rest.y <= player.getMaxUpStep() + EXACT;
+        return travels(start.x, rest.x, input) && travels(start.z, rest.z, input) && travelsY ? shove : null;
+    }
+
+    private static Vec3 computedPass(
+            CultPlayer player, SimulationContext context, ExternalMovementUncertainty.Snapshot snapshot) {
+        return computesPass(player, context, snapshot)
+                ? player.compensatedWorld.pistons.unreportedMovement(context.getStart())
                 : null;
+    }
+
+    private static boolean computesPass(
+            CultPlayer player, SimulationContext context, ExternalMovementUncertainty.Snapshot snapshot) {
+        return player.compensatedWorld != null
+                && player.compensatedWorld.pistons.shovesUnreported()
+                && context.getVehicle() == null
+                && snapshot.lastShulkerTargetEnvelope().isEmpty()
+                && snapshot.currentShulkerTargetEnvelope().isEmpty()
+                && NO_STUCK_SPEED.equals(context.getLastStuckSpeed());
+    }
+
+    /**
+     * Whether a travel from {@code start} alone gives the move, whose key input then stays in Entity#deltaMovement:
+     * where the pass is computed, a client that does not have it was not shoved.
+     */
+    private static boolean movesWithoutShove(
+            CultPlayer player,
+            PredictionResult result,
+            SimulationContext context,
+            ExternalMovementUncertainty.Snapshot snapshot,
+            PredVector start,
+            Vec3 end) {
+        if (!computesPass(player, context, snapshot) || start.hasReason(MovementModifiers.SLIME_BLOCK_LAUNCH)) {
+            return false;
+        }
+        double input = result.getHorizontalInputRadius() + EXACT;
+        return travels(start.x, end.x, input) && travels(start.z, end.z, input) && travels(start.y, end.y, EXACT);
     }
 
     /** Whether Entity#collide can leave {@code moved} of {@code velocity} and up to {@code added} either way. */

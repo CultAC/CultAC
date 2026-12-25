@@ -1,8 +1,10 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -42,6 +44,9 @@ public class StepTransform implements UncertaintyHandler {
             Vec3 end) {
         // The player isn't allowed to step here
         if (!valid.isCanStep()) return start;
+        // Entity#collide steps up from the ground or from a fall that lands.
+        if (start.hasReason(MovementModifiers.WITHOUT_FALL)
+                && result.getSimulationContext().getLastOnGround() == DesyncStatus.FALSE) return start;
 
         double maxUpStep = start.maxUpStep(player);
         if (maxUpStep <= 0.0F) {

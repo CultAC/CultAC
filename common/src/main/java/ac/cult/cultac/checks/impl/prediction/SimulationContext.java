@@ -113,6 +113,7 @@ public class SimulationContext implements DebugText.Recordable {
     @Setter
     boolean sprintModifier = true;
     private float[][] groundMoveRelativeSpeeds;
+    private Vec3 pistonShoveBeforeTravel;
     // The movement_efficiency attribute during travel; LivingEntity#getBlockSpeedFactor lerps the block's factor to 1
     @Setter
     float movementEfficiency;
@@ -320,6 +321,15 @@ public class SimulationContext implements DebugText.Recordable {
 
     public double getTargetScalarVert() {
         return 1 / lastStuckSpeed.y;
+    }
+
+    /** The computed piston pass this move holds, which moved the player before its travel; null when none. */
+    public Vec3 getPistonShoveBeforeTravel() {
+        return pistonShoveBeforeTravel;
+    }
+
+    public void setPistonShoveBeforeTravel(Vec3 shove) {
+        pistonShoveBeforeTravel = shove;
     }
 
     public DesyncStatus getLastOnGround() {
@@ -842,6 +852,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", isSprinting=").append(isSprinting);
         sb.append(", sprintModifier=").append(sprintModifier);
         appendSpeeds(sb.append(", groundMoveRelativeSpeeds="), groundMoveRelativeSpeeds);
+        sb.append(", pistonShoveBeforeTravel=").append(pistonShoveBeforeTravel);
         sb.append(", movementEfficiency=").append(movementEfficiency);
         sb.append(", waterMovementEfficiency=").append(waterMovementEfficiency);
         sb.append(", minAttackSlow=").append(minAttackSlow);

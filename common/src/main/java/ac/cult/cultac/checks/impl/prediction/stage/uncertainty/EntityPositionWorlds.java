@@ -103,6 +103,20 @@ public final class EntityPositionWorlds {
         return result;
     }
 
+    /** Whether a player on foot at {@code playerPos} may collide with an entity in {@code region}. */
+    public static boolean mayMeetEntity(CultPlayer player, Vec3 playerPos, SimpleCollisionBox region) {
+        CompensatedEntities entities = player.compensatedEntities;
+        SimpleCollisionBox envelope = new SimpleCollisionBox();
+        SimpleCollisionBox scratch = new SimpleCollisionBox();
+        for (PacketEntity entity : entities.unknownCollisionCandidates()) {
+            if (UnknownCollisionProvider.collidesAtPossiblePositions(
+                            player, null, playerPos, entity, envelope, scratch)
+                    && boundingBox(player, entity, entity.getPossibleMovementCollisionBoxes(envelope, scratch))
+                            .isIntersected(region)) return true;
+        }
+        return false;
+    }
+
     /**
      * The position box {@code entity} holds while the ridden root {@code vehicle} moves, when ClientLevel#tickEntities
      * ticks it earlier in the same tick: where that tick's interpolation step leaves it. Null for an entity that ticks

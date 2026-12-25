@@ -669,7 +669,15 @@ public class CollisionModifier implements UncertaintyHandler {
         WorldData worldData = context.getWorldData();
         PistonPushes pushes = worldData == null ? null : worldData.getPistonPushes();
         ShulkerBoxShoveResult shove = pushes == null ? null : pushes.getShulkerBoxShoveResult();
-        return shove == null || shove.movement().lengthSqr() == 0.0D ? null : shove.movement();
+        if (shove != null) return shove.movement().lengthSqr() == 0.0D ? null : shove.movement();
+        Vec3 stuckSpeed = context.getLastStuckSpeed();
+        return pushes == null
+                        || present(pushes.getShulkerPush())
+                        || stuckSpeed.x != 1.0D
+                        || stuckSpeed.y != 1.0D
+                        || stuckSpeed.z != 1.0D
+                ? null
+                : context.getPistonShoveBeforeTravel();
     }
 
     /**
@@ -805,7 +813,7 @@ public class CollisionModifier implements UncertaintyHandler {
         Vec3 shove = shoveBeforeTravel(context);
         Vec3 clientShove = shove == null ? null : shove.multiply(stuckSpeed.x, stuckSpeed.y, stuckSpeed.z);
         if (shove != null) {
-            // The travel's Entity#move starts where the shulker box shove left the player.
+            // The travel's Entity#move starts where the shove left the player.
             playerPos = playerPos.add(clientShove);
             grabBoxesBB.offset(clientShove);
             target = target.subtract(shove);

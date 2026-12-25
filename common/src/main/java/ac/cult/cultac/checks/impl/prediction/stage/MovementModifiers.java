@@ -23,6 +23,8 @@ import java.util.Set;
 public class MovementModifiers {
     public static final String FLUID_HOP_REASON = "swim hop";
     public static final String SLIME_BLOCK_LAUNCH = "Slime Block";
+    /** A start whose fall a piston pass ended. */
+    public static final String WITHOUT_FALL = "Piston Step";
     public static final String RIPTIDE_ATTACK = "riptide attack";
     public static final double FLUID_HOP_Y = (double) 0.3F;
 
@@ -262,18 +264,29 @@ public class MovementModifiers {
     /**
      * PistonMovingBlockEntity#moveEntityByPiston shoves with no y, so an Entity#move that steps the player up collides
      * vertically and, before 26.2, Block#updateEntityMovementAfterFallOn zeroes the y of deltaMovement before this
-     * travel. From 26.2 Entity#move changes deltaMovement only where the requested y or a horizontal axis was cut.
+     * travel. From 26.2 Entity#move changes deltaMovement only where the requested y or a horizontal axis was cut. A
+     * shove up or down that a block cuts zeroes it in every version.
      */
     private static void addPistonStep(CultPlayer player, List<PredVector> start, SimulationContext state) {
-        if (player.isBedrockMovement()
-                || state.getVehicle() != null
-                || state.getEnd().y <= state.getStart().y
+        if (player.isBedrockMovement() || state.getVehicle() != null) return;
+        if (player.compensatedWorld.pistons.endedFall(state.getStart())) {
+            addWithoutFall(start);
+            return;
+        }
+        if (state.getEnd().y <= state.getStart().y
                 || state.getVersion().isNewerThanOrEquals(ClientVersion.V_26_2)) return;
         SimpleCollisionBox shove = state.getWorldData().getPistonPushes().getPistonPush();
         if (shove.minX == 0.0D && shove.maxX == 0.0D && shove.minZ == 0.0D && shove.maxZ == 0.0D) return;
+        // A computed pass that only shoved sideways and lifted nothing stepped the player up nowhere.
+        Vec3 computed = player.compensatedWorld.pistons.unreportedMovement(state.getStart());
+        if (computed != null && computed.y == 0.0D && shove.minY == 0.0D && shove.maxY == 0.0D) return;
+        addWithoutFall(start);
+    }
+
+    private static void addWithoutFall(List<PredVector> start) {
         for (int i = 0, size = start.size(); i < size; i++) {
             PredVector vector = start.get(i);
-            if (vector.y != 0.0D) start.add(vector.withY(0.0D, "Piston Step"));
+            if (vector.y != 0.0D) start.add(vector.withY(0.0D, WITHOUT_FALL));
         }
     }
 

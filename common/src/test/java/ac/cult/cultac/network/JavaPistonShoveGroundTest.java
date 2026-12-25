@@ -4,10 +4,12 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
@@ -18,6 +20,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
@@ -30,6 +33,8 @@ import org.mockito.Mockito;
 class JavaPistonShoveGroundTest {
     private static final ServerboundPlayerInput JUMP =
             new ServerboundPlayerInput(false, false, false, false, true, false, false);
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final double SHOVE = 0.51;
     private static final double FIRST_FALL = -0.08 * (double) 0.98F;
     private static final double SECOND_FALL = (FIRST_FALL - 0.08) * (double) 0.98F;
@@ -57,13 +62,185 @@ class JavaPistonShoveGroundTest {
             names = {"V_1_21_11", "V_26_1"})
     void aJumpOutOfTheShoveNeedsGroundTheShoveCleared(ClientVersion version) throws Exception {
         try (var f = shoved(version)) {
-            assertRejected(f.tick(AT.add(0, SHOVE + 0.42F, 0), false), "GroundSpoof");
+            assertRejected(f.tick(AT.add(0, SHOVE + 0.42F, 0), false), "VerticalOffset");
         }
+    }
+
+    /** The pass lifts a client that was off the ground, which cannot jump or rise from where it was either. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11,0.42", "V_1_21_11,0.3", "V_1_21_11,0.6",
+        "V_26_1,0.42", "V_26_1,0.6",
+        "V_26_2,0.42", "V_26_2,0.3", "V_26_2,0.6"
+    })
+    void aJumpFromTheAirUnderAShoveFlags(ClientVersion version, float rise) throws Exception {
+        for (boolean onGround : new boolean[] {false, true}) {
+            try (var f = shoved(version)) {
+                PredictionResult jump = f.tick(AT.add(0, rise, 0), onGround);
+                assertFalse(jump.getFlags().isEmpty(), onGround + " " + describe(jump));
+            }
+        }
+    }
+
+    /** A client that was off the ground before the pass does not jump below a boat either. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aJumpFromTheAirBelowABoatFlags(ClientVersion version) throws Exception {
+        try (var f = shoved(version, true)) {
+            double velocity = 0.42F;
+            PredictionResult jump = f.tick(AT.add(0, velocity, 0), false);
+            double risen = velocity + (velocity - 0.08) * (double) 0.98F;
+            PredictionResult rise = f.tick(AT.add(0, risen, 0), false);
+            assertTrue(
+                    !jump.getFlags().isEmpty() || !rise.getFlags().isEmpty(),
+                    describe(jump) + " / " + describe(rise));
+        }
+    }
+
+    /**
+     * A ceiling two blocks above the floor cuts the lift, and Entity#move zeroes the y of deltaMovement with it. The
+     * next travel starts without a fall and ends where the pass left the client, off the ground. The second pass moves
+     * nothing and zeroes the fall again.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aCeilingEndsTheLiftAndTheFall(ClientVersion version) throws Exception {
+        try (var f = underACeiling(version)) {
+            for (int pass = 0; pass < 2; pass++) {
+                PredictionResult lifted = f.tick(FLOOR.add(0, UNDER_CEILING, 0), false);
+                assertTrue(exact(lifted), "pass " + pass + " " + describe(lifted));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aRiseIntoTheCeilingFlags(ClientVersion version) throws Exception {
+        for (int pass = 0; pass < 2; pass++) {
+            for (boolean onGround : new boolean[] {false, true}) {
+                try (var f = underACeiling(version)) {
+                    if (pass == 1) f.tick(FLOOR.add(0, UNDER_CEILING, 0), false);
+                    PredictionResult risen = f.tick(FLOOR.add(0, pass * UNDER_CEILING + 0.3, 0), onGround);
+                    assertFalse(risen.getFlags().isEmpty(), pass + " " + onGround + " " + describe(risen));
+                }
+            }
+        }
+    }
+
+    private static final Vec3 FLOOR = new Vec3(0.5, FLOOR_Y, 0.5);
+    private static final double UNDER_CEILING = 2.0 - (double) 1.8F;
+
+    /** The client standing in a room two blocks high at the end of the tick whose pass lifts its floor. */
+    private static JavaTickFixture underACeiling(ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        var registry = DataTables.defaults().registry();
+        BlockPos base = new BlockPos(0, FLOOR_Y - 2, 0);
+        int piston = registry.with(registry.block("minecraft:piston").defaultState(), "facing", "up");
+        f.player.compensatedWorld.updateBlock(base, piston);
+        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y - 1, 0), BlockIds.STONE.defaultState());
+        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y + 2, 0), BlockIds.STONE.defaultState());
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        f.place(FLOOR, new Vec3(0, FIRST_FALL, 0));
+        f.player.onGround = f.player.lastOnGround = true;
+        PredictionResult still = f.tick(FLOOR, true);
+        assertTrue(exact(still), "still " + describe(still));
+        JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, Direction.UP.get3DDataValue(), piston);
+        PredictionResult before = f.tick(FLOOR, true);
+        assertTrue(exact(before), "before " + describe(before));
+        return f;
+    }
+
+    /**
+     * A pass clears the Entity#onGround of a client it lifts. A client it leaves where it stood starts the next travel
+     * with the Entity#onGround of its last one, so with ground friction.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aClientWithoutTheShoveWalksOnTheGroundItReported(ClientVersion version) throws Exception {
+        try (var f = standing(version)) {
+            f.input(FORWARD);
+            double step = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, 0.0F).z;
+            PredictionResult walked = f.tick(STAND.add(0, 0, step), true);
+            assertTrue(exact(walked), "walked " + describe(walked));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aJumpOnTopOfTheShoveFlagsWhereTheClientStood(ClientVersion version) throws Exception {
+        try (var f = standing(version)) {
+            assertRejected(f.tick(STAND.add(0, SHOVE + 0.42F, 0), false), "VerticalOffset");
+        }
+    }
+
+    /** A lifted client falls back onto the block that lifted it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aRiseThatIsNoLiftFlags(ClientVersion version) throws Exception {
+        for (double rise : new double[] {0.1, 0.3, 0.45, 0.55, 0.6}) {
+            for (boolean onGround : new boolean[] {true, false}) {
+                try (var f = standing(version)) {
+                    PredictionResult risen = f.tick(STAND.add(0, rise, 0), onGround);
+                    assertFalse(risen.getFlags().isEmpty(), rise + " " + onGround);
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void theLiftedClientLandsOnTheBlock(ClientVersion version) throws Exception {
+        try (var f = standing(version)) {
+            for (double lifted : new double[] {0.5, 1.0}) {
+                PredictionResult result = f.tick(STAND.add(0, lifted, 0), true);
+                assertTrue(exact(result), lifted + " " + describe(result));
+            }
+        }
+    }
+
+    private static final Vec3 STAND = new Vec3(0.5, FLOOR_Y + 1, 0.5);
+
+    /** The client standing on the block an up piston lifts, with jump held, at the end of the first pass. */
+    private static JavaTickFixture standing(ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        var registry = DataTables.defaults().registry();
+        BlockPos base = new BlockPos(0, FLOOR_Y - 1, 0);
+        int piston = registry.with(registry.block("minecraft:piston").defaultState(), "facing", "up");
+        f.player.compensatedWorld.updateBlock(base, piston);
+        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), BlockIds.STONE.defaultState());
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        f.place(STAND, new Vec3(0, FIRST_FALL, 0));
+        f.player.onGround = f.player.lastOnGround = true;
+        JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, Direction.UP.get3DDataValue(), piston);
+        PredictionResult before = f.tick(STAND, true);
+        assertTrue(exact(before), "before " + describe(before));
+        assertTrue(f.player.compensatedWorld.pistons.shovedUp(), "the pass shoves the player up");
+        f.input(JUMP);
+        return f;
     }
 
     /** The client at rest at {@link #AT}, in the air, at the end of the tick whose pass finishes the lift. */
     private static JavaTickFixture shoved(ClientVersion version) throws Exception {
+        return shoved(version, false);
+    }
+
+    private static JavaTickFixture shoved(ClientVersion version, boolean boat) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        if (boat) f.player.compensatedEntities.addEntity(100, EntityTypeIds.OAK_BOAT, AT.add(0, 2, 0), 0, 0, 0);
         var registry = DataTables.defaults().registry();
         BlockPos base = new BlockPos(0, FLOOR_Y - 1, 0);
         int piston = registry.with(registry.block("minecraft:piston").defaultState(), "facing", "up");

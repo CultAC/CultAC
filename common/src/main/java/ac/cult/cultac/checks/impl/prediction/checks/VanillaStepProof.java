@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityWorldCollisions;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.player.CultPlayer;
@@ -99,6 +100,10 @@ final class VanillaStepProof {
     private boolean proveSourceStep(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         TravelInputMovements withInput = new TravelInputMovements(player, result, lastResult);
         if (!(result.getCollideAxisData() instanceof EntityWorldCollisions worlds)) {
+            Vec3 shove = computedShove(player, result);
+            if (shove != null) {
+                return stepsFrom(player, result, shove) || proveSourceStep(player, result, List.of(), true, withInput);
+            }
             return proveSourceStep(player, result, List.of(), !hasUnknownCollisionAtDestination(result), withInput);
         }
         // The client collides with each entity at the one position it holds it.
@@ -106,6 +111,27 @@ final class VanillaStepProof {
             if (proveSourceStep(player, result, colliders, true, withInput)) return true;
         }
         return false;
+    }
+
+    /** The piston pass computed before this move, null when there is none or a stuck multiplier scales the move. */
+    private static Vec3 computedShove(CultPlayer player, PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        return player.compensatedWorld == null
+                        || context.getVehicle() != null
+                        || player.compensatedWorld.pistons.mayHaveMetEntity(context.getStart())
+                        || !context.getLastStuckSpeed().equals(new Vec3(1.0D, 1.0D, 1.0D))
+                ? null
+                : player.compensatedWorld.pistons.unreportedMovement(context.getStart());
+    }
+
+    /** Whether Entity#collide steps the travel up to the reported end from where {@code shove} left the box. */
+    private static boolean stepsFrom(CultPlayer player, PredictionResult result, Vec3 shove) {
+        SimulationContext context = result.getSimulationContext();
+        SimpleCollisionBox shoved = context.getFromActualPose().offset(shove.x, shove.y, shove.z);
+        Vec3 travel = result.getTarget().subtract(shove);
+        Vec3 moved = Collisions.collide(
+                player, shoved, travel.x, result.getInitialStartingVel().y, travel.z, false);
+        return Math.abs(moved.y - travel.y) <= STEP_Y_MATCH_EPSILON;
     }
 
     /**

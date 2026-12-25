@@ -19,6 +19,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
@@ -73,6 +74,33 @@ class JavaPistonShoveTravelTest {
         try (var f = shoved(version)) {
             PredictionResult longer = f.tick(AT.add(SHOVE + east(f, 0.1F) + 0.01, 0, 0), true);
             assertFalse(longer.getFlags().isEmpty(), "longer " + describe(longer));
+        }
+    }
+
+    /** Entity#collide steps a travel up only what it meets, and the shove leaves this client on open floor. */
+    @ParameterizedTest
+    @CsvSource({"V_1_21_11, 0.3", "V_1_21_11, 0.5", "V_1_21_11, 0.6", "V_26_2, 0.3", "V_26_2, 0.5", "V_26_2, 0.6"})
+    void aRiseOnOpenFloorAfterTheShoveFlags(ClientVersion version, double rise) throws Exception {
+        for (boolean onGround : new boolean[] {true, false}) {
+            try (var f = shoved(version)) {
+                PredictionResult risen = f.tick(AT.add(SHOVE + east(f, 0.02F), rise, 0), onGround);
+                assertFalse(risen.getFlags().isEmpty(), "ground " + onGround + " " + describe(risen));
+            }
+        }
+    }
+
+    /** A client pushed aside in the air was off the ground before the pass and cannot jump after it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aJumpInTheAirUnderASidewaysShoveFlags(ClientVersion version) throws Exception {
+        for (double pushed : new double[] {0, SHOVE}) {
+            try (var f = shoved(version, FLOOR_Y + 1, AT.add(0, 1.2, 0), false)) {
+                f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+                PredictionResult jump = f.tick(AT.add(pushed, 1.2 + 0.42F, 0), false);
+                assertFalse(jump.getFlags().isEmpty(), pushed + " " + describe(jump));
+            }
         }
     }
 
@@ -166,6 +194,11 @@ class JavaPistonShoveTravelTest {
 
     /** The client standing at {@code stand} at the end of the tick whose pass, of a piston at {@code y}, shoves it. */
     private static JavaTickFixture shoved(ClientVersion version, int y, Vec3 stand) throws Exception {
+        return shoved(version, y, stand, true);
+    }
+
+    private static JavaTickFixture shoved(ClientVersion version, int y, Vec3 stand, boolean onGround)
+            throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         var registry = DataTables.defaults().registry();
         BlockPos base = new BlockPos(-1, y, 0);
@@ -175,7 +208,7 @@ class JavaPistonShoveTravelTest {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.player.xRot = 90.0F;
         f.input(NONE);
-        Vec3 away = stand.add(0, 0, 4);
+        Vec3 away = new Vec3(stand.x, onGround ? stand.y : FLOOR_Y, stand.z + 4);
         f.place(away, new Vec3(0, -0.08 * (double) 0.98F, 0));
         f.player.onGround = f.player.lastOnGround = true;
         JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, Direction.EAST.get3DDataValue(), piston);
@@ -183,7 +216,7 @@ class JavaPistonShoveTravelTest {
         assertTrue(exact(before), "before " + describe(before));
         Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
         f.playerPosition(stand, Vec3.ZERO, Set.of());
-        PredictionResult accepted = f.tick(stand, true);
+        PredictionResult accepted = f.tick(stand, onGround);
         assertTrue(exact(accepted), "accepted " + describe(accepted));
         return f;
     }

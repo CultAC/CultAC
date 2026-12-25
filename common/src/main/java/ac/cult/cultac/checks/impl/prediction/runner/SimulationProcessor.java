@@ -47,6 +47,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -164,6 +165,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     // Whether the prediction under way is judged against a position the client sent.
     private boolean predictingReportedMove;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
+    /** {@link #lastOnGround} as the last client tick's travel left it, before that tick's piston pass. */
+    private DesyncStatus groundBeforePistonPass = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
     float lastXRot = 0.0F;
@@ -515,14 +518,18 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // Do this after idle travel too, so it affects the following tick.
                 // From 26.3 Minecraft#tick sends changes after block entities, so a shove that changes onGround
                 // always sends a movement packet.
+                this.groundBeforePistonPass = this.lastOnGround;
                 if (this.currentPredictionVehicle() == null
-                        && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
-                        && this.player.compensatedWorld.pistons.mayHavePushedOnLastClientTick(
-                                GetBoundingBox.getCollisionBoxForPlayer(
-                                        this.player, this.player.x, this.player.y, this.player.z))) {
-                    this.lastOnGround = this.player.compensatedWorld.pistons.shovedUp()
-                            ? DesyncStatus.FALSE
-                            : DesyncStatus.UNKNOWN;
+                        && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()) {
+                    SimpleCollisionBox push = this.player.compensatedWorld.pistons.pushOnLastClientTick(
+                            GetBoundingBox.getCollisionBoxForPlayer(
+                                    this.player, this.player.x, this.player.y, this.player.z));
+                    if (!push.isEmpty()) {
+                        boolean staysOff = this.lastOnGround == DesyncStatus.FALSE && push.minY >= 0.0D;
+                        this.lastOnGround = staysOff || this.player.compensatedWorld.pistons.shovedUp()
+                                ? DesyncStatus.FALSE
+                                : DesyncStatus.UNKNOWN;
+                    }
                 }
             }
         }
@@ -3685,7 +3692,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     strider.inLavaBeforeTick(player.packetStateData.acceptedClientTick));
         context.setLevitationAmplifier(player.compensatedEntities.getLevitationAmplifier());
         DesyncStatus contextLastOnGround = riding == null
-                ? this.lastOnGround
+                ? ExternalMovementUncertainty.groundAfterShove(
+                        player, context, this.lastOnGround, this.groundBeforePistonPass, this.validPlayerStartingVels)
                 : (player.packetStateData.vehicleMovementOnGroundPresent
                         ? DesyncStatus.fromBoolean(player.packetStateData.vehicleMovementStartOnGround)
                         : this.lastOnGround);

@@ -9,6 +9,9 @@ import ac.cult.cultac.utils.math.Vec3;
 
 // Entity#collide uses collision-derived step heights, not a continuous range.
 public class VerticalAnalyzer implements EngineCheck {
+    /** The blocks a move may differ from the prediction vertically. */
+    public static final double ALLOWED_OFFSET = 0.001D;
+
     private static final VanillaStepProof VANILLA_STEP_PROOF = new VanillaStepProof();
 
     public void handleResult(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
@@ -32,7 +35,7 @@ public class VerticalAnalyzer implements EngineCheck {
         // Calculate offset between valid and target vertically, accounting for collisions
         double offset = closest.y - target.y;
         double absOffset = Math.abs(offset);
-        if (absOffset > 0.001) {
+        if (absOffset > ALLOWED_OFFSET) {
             final VerticalOffset verticalOffset = player.checkManager.getVerticalOffset();
             result.addFlag(verticalOffset, () -> NumFormatter.formatNumberStandard(offset), absOffset);
         }
