@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
@@ -37,6 +38,7 @@ import org.mockito.Mockito;
 class DroppedCoRiderPushTest {
     private static final int SEAT = 100;
     private static final int RIDER = 101;
+    private static final int OTHER_SEAT = 102;
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final Vec3 DROP = new Vec3(0.5, FLOOR_Y + 20, 0.5);
@@ -116,6 +118,55 @@ class DroppedCoRiderPushTest {
             f.pongThrough(f.player.lastTransactionSent.get());
             assertPush(f, c);
         }
+    }
+
+    /**
+     * The player goes straight to another seat and leaves it again before its next tick. The rider that stays on the
+     * first seat still takes its step and pushes, whether or not that seat's own list follows.
+     */
+    @ParameterizedTest
+    @EnumSource(Case.class)
+    void coRiderLeftForAnotherSeatPushesFromItsSteppedPacketPosition(Case c) throws Exception {
+        for (boolean sendsLeftSeat : new boolean[] {true, false}) {
+            try (var f = new JavaTickFixture()) {
+                Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+                switchSeat(f, c, sendsLeftSeat);
+                f.setPassengers(OTHER_SEAT, List.of());
+                f.entityMotion(f.player.entityID, Vec3.ZERO);
+                f.playerPosition(DROP, Vec3.ZERO, Set.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertPush(f, c);
+            }
+        }
+    }
+
+    /** In the first tick on the other seat the rider left behind pushes from its step, and then sits on its seat again. */
+    @Test
+    void coRiderLeftForAnotherSeatStepsForOneTick() throws Exception {
+        for (boolean sendsLeftSeat : new boolean[] {true, false}) {
+            try (var f = new JavaTickFixture()) {
+                Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+                switchSeat(f, Case.PUSHED, sendsLeftSeat);
+                f.pongThrough(f.player.lastTransactionSent.get());
+                var entities = f.player.compensatedEntities;
+                var rider = entities.getEntity(RIDER);
+                double stepped = SEAT_AT.z + Math.round(packetDelta(Case.PUSHED).z * 4096) / 4096.0;
+                var box = entities.untrackedRiderPushBox(rider);
+                assertEquals(stepped, (box.minZ + box.maxZ) / 2, 1e-9);
+                f.rideTick();
+                box = entities.untrackedRiderPushBox(rider);
+                assertEquals(SEAT_AT.z, (box.minZ + box.maxZ) / 2, 1e-9);
+            }
+        }
+    }
+
+    private static void switchSeat(JavaTickFixture f, Case c, boolean sendsLeftSeat) throws Exception {
+        seatTogether(f);
+        f.addEntity(OTHER_SEAT, "minecraft:item_display", DROP.add(0, 0.6, 0));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        moveRider(f, c);
+        f.setPassengers(OTHER_SEAT, List.of(f.player.entityID));
+        if (sendsLeftSeat) f.setPassengers(SEAT, List.of(RIDER));
     }
 
     /**
