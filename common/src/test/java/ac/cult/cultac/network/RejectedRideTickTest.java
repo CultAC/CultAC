@@ -101,24 +101,31 @@ class RejectedRideTickTest {
         }
     }
 
-    /** Entity#commonTick steps a ridden horse toward the server's teleport in each of the next three client ticks. */
+    /**
+     * ServerboundMoveVehiclePacket#fromEntity reports the target of a horse's path while the path runs, which it does
+     * for three client ticks after the server's teleport. The first travel after it meets no floor.
+     */
     @ParameterizedTest
     @MethodSource("versions")
-    void aHorseStepsTowardItsTeleportInTheTickAfterARejectedOne(ClientVersion version) throws Exception {
+    void aHorseReportsItsTeleportsTargetPastARejectedTick(ClientVersion version) throws Exception {
         for (int rejected = 0; rejected < 3; rejected++) {
             try (JavaTickFixture f = mount(version)) {
                 for (int tick = 0; tick < 20; tick++) tick(f, AT);
                 Vec3 target = AT.add(0, 0, 0.6);
                 teleportHorse(f, target);
-                Vec3 at = AT;
                 for (int tick = 0; tick < 6; tick++) {
-                    if (tick < 3) at = at.lerp(target, 1.0 / (3 - tick));
                     rot(f);
-                    move(f, at);
+                    f.moveVehicle(target, 0, 0, tick > 0);
                     var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
                     if (tick == rejected) rejectedTickEnd(f);
                     else f.tickEnd();
-                    JavaTickFixture.assertVehicleExact(prediction, tick);
+                    assertTrue(
+                            !prediction.hasEffectiveFlags() && !prediction.isExempt(),
+                            "rejected " + rejected + ", tick " + tick + ": " + JavaTickFixture.describe(prediction));
+                    assertEquals(
+                            tick < 2,
+                            horse(f).newPacketLocation.hasActiveInterpolationTarget(),
+                            "path running, rejected " + rejected + ", tick " + tick);
                 }
             }
         }

@@ -691,6 +691,13 @@ public final class CompensatedVehicleState implements Debuggable {
                 : player.yRot * 0.5F;
     }
 
+    /** The client ran the tick whose end the timer rejected, which acceptedClientTick does not count. */
+    public void onRejectedTickEnd() {
+        if (saddleHandOverVehicleId == null) return;
+        saddleHandOverLastClientTick--;
+        saddleHandOverTravelClientTick--;
+    }
+
     private boolean isSaddleHandOverActiveFor(@Nullable PacketEntity vehicle) {
         return vehicle != null
                 && saddleHandOverVehicleId != null
