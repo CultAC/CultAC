@@ -440,6 +440,33 @@ class DeadPlayerSetbackTest {
         }
     }
 
+    /** The old LocalPlayer sends its ticks until it reads the respawn; the new one sends none while its level loads. */
+    @ParameterizedTest(name = "riding {0}")
+    @CsvSource({"true", "false"})
+    void ticksSentBeforeTheRespawnIsReadStartNoLatencyLimit(boolean riding) throws Exception {
+        try (var f = groundedPlayer(Vec3.ZERO)) {
+            if (riding) {
+                f.player.compensatedEntities.addEntity(100, EntityTypeIds.MINECART, STANDING, 0, 0, 0);
+                f.setPassengers(100, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
+            }
+            respawn(f);
+            if (riding) f.rideTick();
+            else f.tick(STANDING, true);
+            var movements = f.player.checkManager.getSimulationProcessor().getLastMovementTime();
+            assertFalse(movements.isEmpty());
+
+            placeAt(f, SPAWN);
+            acceptInOrder(f);
+            assertFalse(f.player.compensatedEntities.getSelf().inVehicle());
+            assertTrue(movements.isEmpty());
+
+            f.tick(SPAWN, true);
+            assertFalse(movements.isEmpty());
+        }
+    }
+
     @Test
     void aMoveAfterTheRespawnIsReadWaitsForThePlacement() throws Exception {
         try (var f = fallingPlayer()) {

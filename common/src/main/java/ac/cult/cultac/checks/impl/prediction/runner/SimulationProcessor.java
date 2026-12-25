@@ -388,6 +388,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.lastSneaking);
     }
 
+    /** The timer rejected the end of the client's tick; acceptedClientTick stays, and the next tick has its own moves. */
+    public void onTickAfterRejected() {
+        this.entityMovesTick = Integer.MIN_VALUE;
+    }
+
     /**
      * Replays {@code pass} on every state the next travel may start from, and starts that travel where the pass left
      * the player. {@code sneaking} is the shift key Player#isSuppressingBounce reads during the pass.
@@ -2148,9 +2153,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.player.swimState.onClientTick(result.getSimulationContext().getWorldData().isSwimming());
             }
             JavaPassAfterTravel posePass = JavaMovementEngine.passAfterTravel(result);
-            this.commitSwimExit(result, posePass, possibleAttackReset, carryBefore, eyeContactBefore);
-            if (posePass == null) this.player.refreshPlayerPose();
-            else this.player.refreshPlayerPose(posePass.pose());
+            // Player#updatePlayerPose meets every entity at its place in the player's own tick.
+            this.player.compensatedEntities.beginMovementPositionReads();
+            try {
+                this.commitSwimExit(result, posePass, possibleAttackReset, carryBefore, eyeContactBefore);
+                if (posePass == null) this.player.refreshPlayerPose();
+                else this.player.refreshPlayerPose(posePass.pose());
+            } finally {
+                this.player.compensatedEntities.endMovementPositionReads();
+            }
         } else {
             this.applyProfileCommit(preparedCommit);
         }

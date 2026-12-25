@@ -38,6 +38,12 @@ public final class PacketEntityFirework extends PacketEntity {
     }
 
     @Override
+    public void onTickAfterRejected(CultPlayer player) {
+        super.onTickAfterRejected(player);
+        if (discardedAt == player.packetStateData.acceptedClientTick) discardedAt--;
+    }
+
+    @Override
     public void onMovement(CultPlayer player) {
         if (discardedAt != PRESENT) return;
         // Entity#baseTick: Entity#checkBelowWorld discards the rocket from the position it starts its tick at,

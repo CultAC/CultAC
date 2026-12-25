@@ -56,6 +56,31 @@ class JavaBoatPushPoseTest {
         }
     }
 
+    /** The boat ticks first, as every entity does after a respawn that keeps the level. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aBoatThatStepsFirstLeavesThePlayerNoRoomToStand(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "observeOnlySet", true);
+            f.place(START, new Vec3(0, -0.1, 0));
+            f.addEntity(BOAT, "minecraft:oak_boat", START.add(1.5, BOAT_ABOVE, 0));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.player.compensatedEntities.appendSelfToClientTickOrder();
+            sync(f, START.add(0.6, BOAT_ABOVE, 0));
+            // The step to 0.9 pushes the standing player, who then swims in the air: the last step finds no one.
+            Vec3 at = START;
+            Vec3 velocity = new Vec3(0, -0.1, 0);
+            for (int tick = 0; tick < 4; tick++) {
+                if (tick == 1) velocity = velocity.add(push(at.x - (START.x + 0.9)), 0, 0);
+                at = at.add(velocity.x, velocity.y, velocity.z);
+                PredictionResult result = f.tick(at, false);
+                assertFalse(result.isExempt(), describe(result));
+                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
+                velocity = new Vec3(velocity.x * 0.91F, (velocity.y - 0.08) * 0.98F, 0);
+            }
+        }
+    }
+
     /** Entity#push along one axis for a distance below 1. */
     private static double push(double x) {
         return x / Math.sqrt(Math.abs(x)) * 0.05F;

@@ -398,6 +398,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
             return;
         }
+        // LocalPlayer#tick sends a passenger this in place of a position, which alone reaches prediction.
+        if (!teleport.isTeleport() && player.compensatedEntities.getSelf().inVehicle())
+            player.checkManager.getSimulationProcessor().getLastMovementTime().add(player.lastClientTickArrivedAt);
         // A client tick's further movement advances no tick.
         if (laterMovementThisClientTick && packet.hasPosition()) state.sentPositionCache.onPositionSent(sentPosition);
 
@@ -1498,6 +1501,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.packetEntityReplication.onRejectedTickEnd();
             player.compensatedEntities.vehicles.onRejectedTickEnd();
             player.compensatedEntities.onRejectedTickEnd();
+            player.checkManager.getSimulationProcessor().onTickAfterRejected();
             PlayerObserver observer = player.observer;
             if (observer != null) observer.tickRejected();
             // The client's next packets belong to its next tick.
