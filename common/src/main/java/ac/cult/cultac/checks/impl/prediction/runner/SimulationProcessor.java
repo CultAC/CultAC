@@ -155,6 +155,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private final UnsentLook unsentLook = new UnsentLook();
     /** Whether the last accepted movement in a teleport's window was predicted with the sent columns. */
     private boolean preferInFlight;
+    // Above the rounding of a travel that ends where it started, below any move of a falling client.
+    private static final double SILENT_TRAVEL_OFFSET = 1.0E-9;
     // A tick without a position is judged by the prediction that probes it.
     private boolean judgesProbe;
     /** The travels the last vehicle move may hide, and the starting velocities it left. */
@@ -2163,6 +2165,62 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
 
         return result;
+    }
+
+    /**
+     * LocalPlayer#travel of a tick in the air that sent no movement and whose end the timer rejected. A client at rest
+     * starts to fall in it and moves only in the next tick. A travel that does not end where it started is not one the
+     * client kept to itself, and changes nothing.
+     */
+    public void travelRejectedSilentTick() {
+        if (this.player.isBedrockMovement()
+                || this.player.packetStateData.lastSendPositionOnGround
+                || this.player.packetStateData.receivedMovementThisClientTick
+                || this.player.packetStateData.hasPassengerRotationThisClientTick()
+                || !this.player.localPlayerTicks()
+                || this.player.localPlayerRemovedThisTick()
+                || !this.player.cameraEntity.isSelf()
+                || this.player.compensatedEntities.getSelf().inVehicle()
+                || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
+                || this.player.getSetbackTeleportUtil().isPendingSetback()) return;
+        Vec3 position = new Vec3(this.player.x, this.player.y, this.player.z);
+        // LocalPlayer#sendPosition sends a position that is not the one it last sent.
+        Vec3 sent = this.player.packetStateData.lastSentTickPosition;
+        if (sent != null && sent.distanceTo(position) > this.player.getMovementThreshold()) return;
+        // A client with a vertical speed moves by it, or lands and sends its onGround.
+        boolean startsAtRest = false;
+        for (Vec3 speed : this.validPlayerStartingVels)
+            startsAtRest |= Math.abs(speed.y) <= this.player.getMovementThreshold();
+        if (!startsAtRest) return;
+        MovementProfile profile = MovementProfiles.forPlayer(this.player);
+        boolean groundBefore = this.player.onGround;
+        boolean tickEyeInWater = this.lastWorldEyeInWater;
+        this.player.onGround = false;
+        boolean stopsFlying = this.player.packetStateData.flyingStopAfterTravel;
+        this.keepsFlyingThroughTravel(false);
+        this.judgesProbe = true;
+        try {
+            PredictionResult travel = this.callPrediction(
+                    Vec3.ZERO, position, position, true, this.player.xRot, this.player.yRot, null, profile);
+            // A view of the world other than the packets' lasts only through the prediction.
+            if (!travel.getFlags().isEmpty()
+                    || travel.getOffset() >= SILENT_TRAVEL_OFFSET
+                    || travel.isInFlightWorld()
+                    || travel.isClientOnlyWorld()
+                    || travel.isClientLevelEnd()
+                    || travel.isClientRestWorld()
+                    || travel.isServerStateWorld()) return;
+            this.applyProfileCommit(MovementEngines.requireForProfile(profile)
+                    .commitNextTick(this.player, travel, this.lastPrediction, Vec3.ZERO, this.profileCarry));
+            this.lastPrediction = travel;
+            this.lastOnGround = DesyncStatus.FALSE;
+        } finally {
+            this.lastWorldEyeInWater = tickEyeInWater;
+            this.judgesProbe = false;
+            this.player.onGround = groundBefore;
+            // Player#updatePlayerPose ends every tick, whether or not its travel is the client's.
+            if (stopsFlying) this.player.refreshPlayerPose();
+        }
     }
 
     // LocalPlayer#aiStep stops flight after a grounded travel; any other stop is the double-jump toggle before it.

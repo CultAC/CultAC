@@ -1364,6 +1364,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
                 if (useRotation != null) useRotation.onRejectedTickEnd();
                 player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
+                player.checkManager.getSimulationProcessor().travelRejectedSilentTick();
                 player.checkManager.getListener(VehiclePredictionRunner.class).onRejectedTickEnd();
                 player.packetEntityReplication.onRejectedTickEnd();
                 player.compensatedEntities.refreshTickedResizing();
