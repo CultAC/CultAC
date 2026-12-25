@@ -2882,6 +2882,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         // A client in the air falls: one that stays where it is was not left there by its own travel.
         if (this.leftInAir && !reportedOnGround) this.lastOnGround = DesyncStatus.TRUE;
         this.leftInAir = false;
+        // Minecraft#handleKeybinds of the next tick reads the ground this travel ends on.
+        this.player.packetStateData.packetPlayerOnGround = reportedOnGround;
         boolean flyingThroughTravel = this.keepsFlyingThroughTravel(this.player.onGround);
         // LocalPlayer#sendPosition withholds a move within 2.0E-4 of xLast; no travel reaches one past the guard.
         Vec3 sent = this.player.packetStateData.lastSentTickPosition;
