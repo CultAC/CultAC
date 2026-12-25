@@ -8,6 +8,7 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.World;
 import ac.cult.cultac.checks.CheckPermissions;
 import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.cloud.bans.reports.BanPlugins;
+import ac.cult.cultac.cloud.bans.reports.BanReporter;
 import ac.cult.cultac.manager.init.start.StartableInitable;
 import ac.cult.cultac.network.DormancyController;
 import ac.cult.cultac.network.DormantWatch;
@@ -180,11 +181,6 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
     public void start() {
         load();
         CloudModule.platformHooks(this::cloudTurnedOn, this::cloudTurnedOff);
-        CloudModule.banSource(new BanPlugins(
-                this::pluginLoader,
-                name -> null,
-                () -> CultAPI.INSTANCE.getGrimPlugin().getDataFolder().toPath(),
-                () -> null));
         NetworkModule.platform(network);
         DormancyController.platform(dormancy);
         network.listen();
@@ -245,6 +241,11 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
 
     private synchronized void cloudTurnedOn() {
         cloudOn = true;
+        BanReporter.plugins(new BanPlugins(
+                this::pluginLoader,
+                name -> null,
+                () -> CultAPI.INSTANCE.getGrimPlugin().getDataFolder().toPath(),
+                () -> null));
         startCloudBackends();
     }
 
