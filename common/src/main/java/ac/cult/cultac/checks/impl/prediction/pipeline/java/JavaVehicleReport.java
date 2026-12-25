@@ -33,8 +33,12 @@ public final class JavaVehicleReport {
     public static Vec3 expectedMovement(CultPlayer player, PredictionResult result) {
         var context = result.getSimulationContext();
         if (!followsTarget(player, context)) return null;
+        // From 1.21.5 InterpolationHandler#interpolate moves the target by what moved the root before the step, so a
+        // start apart from the root's position has its target as far apart.
+        Vec3 root = context.getVehicle().clientPhysicalPosition;
+        boolean carries = root != null && context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5);
         return targetPosition(context, JavaMovementEngine.passAfterTravel(result))
-                .subtract(context.getStart());
+                .subtract(carries ? root : context.getStart());
     }
 
     static Vec3 targetPosition(SimulationContext context, JavaPassAfterTravel pass) {

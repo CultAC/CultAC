@@ -15,9 +15,16 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.PositionPath;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
+import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -179,6 +186,139 @@ class JavaShulkerLidPushTableTest {
                 }
             }
         }
+    }
+
+    static List<Arguments> pathClients() {
+        var rows = new ArrayList<Arguments>();
+        for (var version : List.of(
+                ClientVersion.V_1_21_4, ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3))
+            for (boolean fast : new boolean[] {false, true})
+                for (boolean expected : new boolean[] {false, true})
+                    for (boolean after : new boolean[] {false, true})
+                        for (int type : new int[] {EntityTypeIds.HORSE, EntityTypeIds.OAK_BOAT, EntityTypeIds.PIG})
+                            // Through 1.21.4 AbstractBoat#tickLerp drops the path of a boat the client drives.
+                            if (type != EntityTypeIds.OAK_BOAT || version != ClientVersion.V_1_21_4)
+                                rows.add(Arguments.of(version, fast, expected, after, type));
+        return rows;
+    }
+
+    /** The vehicle still follows the server's path from before the mount while the lid pushes it across. */
+    @ParameterizedTest
+    @MethodSource("pathClients")
+    void aLidPushesAVehicleOnItsPath(ClientVersion version, boolean fast, boolean expected, boolean after, int type)
+            throws Exception {
+        boolean pig = type == EntityTypeIds.PIG;
+        double x = 1.0 + GAP + (pig ? 0.9F : type == EntityTypeIds.HORSE ? 1.3964844F : 1.375F) / 2.0;
+        for (double path : new double[] {0.3, -0.3}) {
+            for (int opens = 1; opens < 3; opens++) {
+                try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                    f.place(new Vec3(x, FLOOR_Y, 0.5), Vec3.ZERO);
+                    f.input(NONE);
+                    f.player.xRot = f.player.yRot = 0.0F;
+                    f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
+                    if (!after) shulker(f, Direction.WEST);
+                    f.player.compensatedEntities.addEntity(VEHICLE, type, new Vec3(x, FLOOR_Y, 0.5), 0, 0, 0);
+                    if (after) shulker(f, Direction.WEST);
+                    var root = f.player.compensatedEntities.getEntity(VEHICLE);
+                    if (root instanceof PacketEntityHorse horse) horse.hasSaddle = true;
+                    if (root instanceof PacketEntityRideable mount) mount.hasSaddle = true;
+                    f.player.getInventory()
+                            .inventory
+                            .getInventoryStorage()
+                            .setItem(
+                                    Inventory.HOTBAR_OFFSET,
+                                    ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
+                    f.selectHotbarSlot(0);
+                    f.player.trigHandler.preferVanillaMath(!expected);
+                    sync(f, new Vec3(x, FLOOR_Y, 0.5 + path));
+                    f.pongThrough(f.player.lastTransactionSent.get());
+                    root.deltaMovement = new Vec3(0, FALL, 0);
+                    f.setPassengers(VEHICLE, List.of(f.player.entityID));
+                    f.pongThrough(f.player.lastTransactionSent.get());
+                    var ride = new PathRide(f, version, fast, after, pig, x, 0.5 + path);
+                    for (int tick = 0; tick < 7; tick++) {
+                        if (tick == opens) {
+                            f.pongThrough(peek(f, (byte) 100));
+                            ride.opening = true;
+                        }
+                        ride.tick("path " + path + " opens " + opens + " tick " + tick);
+                    }
+                    PredictionResult behind = f.rideTick(new Vec3(ride.x, FLOOR_Y, ride.z - 0.1), true);
+                    assertFalse(behind.getFlags().isEmpty(), "a step behind the path");
+                }
+            }
+        }
+    }
+
+    /** A driven vehicle on a server path beside the lid. */
+    private static final class PathRide {
+        final JavaTickFixture f;
+        final ClientVersion version;
+        final boolean fast, after, pig, late;
+        double x, z = 0.5, targetX, targetZ, steppedX, steppedZ, velocity, pending;
+        int steps = 3;
+        boolean opening;
+        float peek;
+
+        PathRide(JavaTickFixture f, ClientVersion version, boolean fast, boolean after, boolean pig, double x, double to) {
+            this.f = f;
+            this.version = version;
+            this.fast = fast;
+            this.after = after;
+            this.pig = pig;
+            this.late = after && version.isOlderThan(ClientVersion.V_26_3);
+            this.x = steppedX = targetX = x;
+            steppedZ = z;
+            targetZ = to;
+        }
+
+        void tick(String name) throws Exception {
+            float opened = opening ? Math.min(1.0F, peek + 0.05F) : peek;
+            double push = physical(version, fast, opened) - physical(version, fast, peek);
+            if (late) x += pending;
+            else if (!after) x += push;
+            boolean legacy = version.isOlderThan(ClientVersion.V_1_21_5);
+            // Through 1.21.4 LivingEntity#isEffectiveAi is false for a mob, whoever steers it.
+            if (legacy && steps == 0) velocity *= 0.98;
+            if (Math.abs(velocity) < 0.003) velocity = 0;
+            if (steps > 0) {
+                if (version.isNewerThanOrEquals(ClientVersion.V_1_21_5)) carry();
+                x += (targetX - x) / steps;
+                z += (targetZ - z) / steps--;
+                steppedX = x;
+                steppedZ = z;
+            }
+            if (pig) {
+                // The lid's sideways push finds no floor: the travel behind it is one in the air.
+                boolean grounded = (after ? pending : push) <= 0;
+                float speed = (float) (0.25 * 0.225);
+                velocity += grounded ? speed * (0.21600002F / (0.6F * 0.6F * 0.6F)) : speed * 0.1F;
+                z += velocity;
+                velocity *= grounded ? 0.6F * 0.91F : 0.91F;
+            }
+            if (after && !late) x += push;
+            // From 26.3 the target takes a pushing Entity#move at once.
+            Vec3 at = new Vec3(x, FLOOR_Y, z);
+            if (steps > 0) at = new Vec3(targetX + (after && !late ? push : 0), FLOOR_Y, targetZ);
+            PredictionResult result = f.rideTick(at, !after || late || push <= 0);
+            assertTrue(result.getOffset() < 1.0E-5, name + ": " + describe(result));
+            pending = push;
+            peek = opened;
+        }
+
+        private void carry() {
+            targetX += x - steppedX;
+            targetZ += z - steppedZ;
+        }
+    }
+
+    private static void sync(JavaTickFixture f, Vec3 to) {
+        var packet = new ClientboundEntityPositionSync(
+                VEHICLE, new PositionPath.Linear(new Vec3d(to.x, to.y, to.z)), 0, 0, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
+        f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
     }
 
     private static void vehicle(JavaTickFixture f, double x, boolean onGround, String name) throws Exception {
