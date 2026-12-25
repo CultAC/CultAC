@@ -314,12 +314,15 @@ public class PistonShulkerPush implements UncertaintyHandler {
         return pushes.offset(start);
     }
 
-    /** Whether {@code envelope} holds {@code aim} on X and Z wherever it shoves along them, and shoves along one. */
+    /**
+     * Whether {@code envelope} holds {@code aim} on X and Z wherever it shoves along them, and shoves along one. An aim
+     * without a shove is the start less a rounding error, at the envelope's edge.
+     */
     private static boolean holdsShovedAxes(SimpleCollisionBox envelope, Vec3 aim) {
         boolean shovesX = envelope.maxX > envelope.minX, shovesZ = envelope.maxZ > envelope.minZ;
         return (shovesX || shovesZ)
-                && (!shovesX || aim.x >= envelope.minX && aim.x <= envelope.maxX)
-                && (!shovesZ || aim.z >= envelope.minZ && aim.z <= envelope.maxZ);
+                && (!shovesX || aim.x >= envelope.minX - EXACT && aim.x <= envelope.maxX + EXACT)
+                && (!shovesZ || aim.z >= envelope.minZ - EXACT && aim.z <= envelope.maxZ + EXACT);
     }
 
     /**
