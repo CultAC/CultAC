@@ -1344,9 +1344,14 @@ public class CompensatedEntities {
                 : player.packetStateData.clientSidePosition;
     }
 
-    /** The client ran the tick whose end the timer rejects: its Entity#rideTick seated the player on what it rides. */
+    /**
+     * The client ran the tick whose end the timer rejects: Entity#positionRider seated the player on the vehicle, and
+     * Level#tickBlockEntities may have shoved the player off the seat.
+     */
     public void onRejectedTickEnd() {
-        if (!player.isBedrockMovement() && playerEntity.getRiding() != null) recordRideTickSeat();
+        if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
+        recordRideTickSeat();
+        recordRideTickSeats(player.checkManager.getSimulationProcessor().riderPositionsAfterBlockEntities(rideTickSeats));
     }
 
     /**
@@ -2062,6 +2067,11 @@ public class CompensatedEntities {
     }
 
     public void tickClientEntities(Consumer<PacketEntity> tick) {
+        tickClientEntities(tick, null);
+    }
+
+    /** As {@link #tickClientEntities(Consumer)}, without the tree of {@code left}. */
+    public void tickClientEntities(Consumer<PacketEntity> tick, @Nullable PacketEntity left) {
         boolean owned = !tickRootsInUse;
         PacketEntity selfRoot = selfRidingRoot();
         boolean outerInTickingChunk = selfVehicleInTickingChunk;
@@ -2081,7 +2091,7 @@ public class CompensatedEntities {
         tickRootsInUse = true;
         try {
             for (PacketEntity root : roots) {
-                if (frozen && !containsPlayer(root)) continue;
+                if (root == left || frozen && !containsPlayer(root)) continue;
                 tickEntityTree(root, tick);
             }
         } finally {

@@ -13,6 +13,7 @@ import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -23,6 +24,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TrackerData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -30,6 +32,7 @@ import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -250,6 +253,57 @@ class RejectedRideTickTest {
             rejectedTickEnd(f);
             assertFalse(f.player.packetStateData.vehicleMovedThisClientTick);
         }
+    }
+
+    /** ClientLevel#tickEntities steps a vehicle the server moves, and Entity#rideTick seats its rider, in every tick. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aVehicleTheServerMovesStepsInARejectedTick(ClientVersion version) throws Exception {
+        for (String type : List.of("minecart", "armor_stand", "horse", "camel", "happy_ghast")) {
+            try (JavaTickFixture accepted = passenger(version, type);
+                    JavaTickFixture rejected = passenger(version, type)) {
+                Vec3 start = vehicle(accepted).clientPhysicalPosition;
+                for (int tick = 0; tick < 6; tick++) {
+                    String when = type + ", tick " + tick;
+                    rot(accepted);
+                    accepted.tickEnd();
+                    rot(rejected);
+                    if (tick == 1) rejectedTickEnd(rejected);
+                    else rejected.tickEnd();
+                    assertEquals(
+                            vehicle(accepted).clientPhysicalPosition, vehicle(rejected).clientPhysicalPosition, when);
+                    assertEquals(vehicle(accepted).deltaMovement, vehicle(rejected).deltaMovement, when);
+                    assertEquals(
+                            accepted.player.compensatedEntities.lastRideTickSeats(),
+                            rejected.player.compensatedEntities.lastRideTickSeats(),
+                            when);
+                }
+                assertTrue(vehicle(rejected).clientPhysicalPosition.distanceTo(start) > 0.5, type + " did not move");
+            }
+        }
+    }
+
+    /** The rider of a vehicle the server moves toward {@link #AT} and a little on. */
+    private static JavaTickFixture passenger(ClientVersion version, String type) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        // Past the time a camel takes to stand up after it spawned.
+        f.player.compensatedWorld.applyClientTime(new TimeUpdate(24_000L, Map.of()));
+        f.place(AT, Vec3.ZERO);
+        f.addEntity(HORSE, "minecraft:" + type, AT);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.setPassengers(HORSE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.pongThrough(f.player.sendTrailingTransaction());
+        for (int tick = 0; tick < 3; tick++) {
+            rot(f);
+            f.tickEnd();
+        }
+        teleportHorse(f, AT.add(0.4, 0, 0.8));
+        return f;
+    }
+
+    private static PacketEntity vehicle(JavaTickFixture f) {
+        return f.player.compensatedEntities.getEntity(HORSE);
     }
 
     private static JavaTickFixture mount(ClientVersion version) throws Exception {

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsE;
@@ -34,6 +35,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMountScreenOpen;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
@@ -46,6 +48,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
@@ -478,6 +481,75 @@ class RejectedTickStateTest {
         }
     }
 
+    /** ClientLevel#tickEntities stepped the target in the rejected tick too: each hit is just inside what it shows. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aHitOnAMovingTargetAfterARejectedTickDoesNotFlag(ClientVersion version) throws Exception {
+        for (boolean approaching : new boolean[] {true, false}) {
+            for (int later = 0; later < 6; later++) {
+                double inside = insideBy(version, approaching, later, 0.01);
+                String when = "approaching: " + approaching + ", ticks later: " + later;
+                assertEquals(0, hitAfter(version, approaching, 0, later, inside), when + ", accepted");
+                assertEquals(0, hitAfter(version, approaching, 1, later, inside), when);
+            }
+        }
+    }
+
+    /** Where a target starts so that a client whose one more tick was accepted hits it {@code by} blocks inside. */
+    private static double insideBy(ClientVersion version, boolean approaching, int later, double by) throws Exception {
+        try (Client c = moving(version, approaching, 0)) {
+            c.tickEnd();
+            Vec3 at = follow(c, approaching, later);
+            // The near side lies 3 blocks from the eye, or the look along Z at x 0.5 meets the side it leads with.
+            return approaching ? 3.8 - by - at.z : 0.2 + by - at.x;
+        }
+    }
+
+    /** The reach checks' violations for a hit {@code later} ticks after {@code rejected} ticks, or an accepted one. */
+    private static double hitAfter(
+            ClientVersion version, boolean approaching, int rejected, int later, double shift) throws Exception {
+        try (Client c = moving(version, approaching, shift)) {
+            if (rejected == 0) c.tickEnd();
+            for (int tick = 0; tick < rejected; tick++) c.rejectedTick(() -> {});
+            follow(c, approaching, later);
+            c.attack(TARGET);
+            c.tickEnd();
+            return c.violations(PlayerReach.class) + c.violations(PlayerHitboxes.class);
+        }
+    }
+
+    /** A player sprinting toward the client or past it for eight ticks, and the server's next move of it. */
+    private static Client moving(ClientVersion version, boolean approaching, double shift) throws Exception {
+        Client c = new Client(version, PlayerReach.class);
+        c.f.player.checkManager.getCheck(PlayerHitboxes.class).setEnabled(true);
+        c.yaw = -1;
+        c.lookTick();
+        c.yaw = -1;
+        c.lookTick();
+        Vec3 spawn = approaching
+                ? new Vec3(0.5, JavaTickFixture.FLOOR_Y, 6 + shift)
+                : new Vec3(-2.5 + shift, JavaTickFixture.FLOOR_Y, 2.5);
+        c.f.player.packetEntityReplication.addEntity(TARGET, EntityTypeIds.PLAYER, spawn, 0, 0, 0, -1);
+        c.f.pongThrough(c.f.player.lastTransactionSent.get());
+        for (int tick = 0; tick < 8; tick++) {
+            c.sprintTarget(approaching);
+            c.tickEnd();
+        }
+        c.sprintTarget(approaching);
+        return c;
+    }
+
+    /** The target moves on for {@code ticks} ticks; its position in the client when the next one's keys are read. */
+    private static Vec3 follow(Client c, boolean approaching, int ticks) throws Exception {
+        for (int tick = 0; tick < ticks; tick++) {
+            c.sprintTarget(approaching);
+            c.tickEnd();
+        }
+        return c.f.player.compensatedEntities.getEntity(TARGET).clientPhysicalPosition;
+    }
+
     private static final class Client implements AutoCloseable {
         private static final Vec3 AT = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
 
@@ -609,6 +681,19 @@ class RejectedTickStateTest {
             var event = f.event(ServerboundPackets.PONG, packet);
             event.setAcceptedTransactionResponse(true);
             check.onPong(event, f.player, packet);
+        }
+
+        void sprintTarget(boolean approaching) {
+            short step = (short) (0.28 * 4096);
+            var delta = approaching
+                    ? new EntityDelta.Linear((short) 0, (short) 0, (short) -step)
+                    : new EntityDelta.Linear(step, (short) 0, (short) 0);
+            var packet = new ClientboundMoveEntity(TARGET, delta, 0, 0, true, true, false);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, packet, false);
+            f.player.packetEntityReplication.onMoveEntity(event, f.player, packet);
+            event.tasksAfter().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
         }
 
         /** {@code packet} is over DumbTimer's backlog limit. */

@@ -1480,6 +1480,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.checkManager.getCheck(VehicleTimer.class).onRejectedTickEnd();
             player.checkManager.getListener(DumbTimer.class).onRejectedTickEnd();
             // ClientLevel#tickNonPassenger ticks the mount before Entity#rideTick seats the player on it.
+            player.packetEntityReplication.onRejectedTickEnd();
             player.compensatedEntities.vehicles.onRejectedTickEnd();
             player.compensatedEntities.onRejectedTickEnd();
             PlayerObserver observer = player.observer;

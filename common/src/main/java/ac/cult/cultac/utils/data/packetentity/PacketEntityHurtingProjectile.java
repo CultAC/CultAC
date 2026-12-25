@@ -340,4 +340,9 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
     private static boolean stopsAtDragonParts(ClientVersion version) {
         return version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_2 || version == ClientVersion.V_26_3;
     }
+
+    @Override
+    public boolean movesItself() {
+        return true;
+    }
 }
