@@ -45,7 +45,7 @@ class BoatAtWorldBorderTest {
     /** A border of 1600 around 0, 0: its south edge is at z 800. */
     private static final double SIZE = 1600.0;
 
-    private static final double X = -82.58901773473536;
+    private static final double X = -82.5;
     /** The boat's south face touches the border. */
     private static final double Z = 799.3125;
     /** Water at y 62: floatBoat from rest moves by -4.683753385137379E-16. */
