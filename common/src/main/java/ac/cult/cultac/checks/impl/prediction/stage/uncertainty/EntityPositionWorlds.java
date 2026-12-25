@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.checks.VerticalAnalyzer;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -133,6 +134,27 @@ public final class EntityPositionWorlds {
         return position == null
                 ? null
                 : GetBoundingBox.getPacketEntityBoundingBox(player, position.x, position.y, position.z, entity);
+    }
+
+    /** Whether {@code box} may stand on an entity that collides with a player on foot at {@code playerPos}. */
+    public static boolean mayStandOnEntity(CultPlayer player, Vec3 playerPos, SimpleCollisionBox box) {
+        CompensatedEntities entities = player.compensatedEntities;
+        SimpleCollisionBox envelope = new SimpleCollisionBox();
+        SimpleCollisionBox scratch = new SimpleCollisionBox();
+        for (PacketEntity entity : entities.unknownCollisionCandidates()) {
+            if (!UnknownCollisionProvider.collidesAtPossiblePositions(
+                    player, null, playerPos, entity, envelope, scratch)) continue;
+            for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
+                SimpleCollisionBox below =
+                        boundingBox(player, entity, entity.possibleMovementCollisionBoxCandidate(i, scratch));
+                if (Math.abs(below.maxY - box.minY) <= VerticalAnalyzer.ALLOWED_OFFSET
+                        && below.minX < box.maxX
+                        && below.maxX > box.minX
+                        && below.minZ < box.maxZ
+                        && below.maxZ > box.minZ) return true;
+            }
+        }
+        return false;
     }
 
     /**
