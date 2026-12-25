@@ -811,6 +811,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 }
                 VehiclePredictionRunner runner = player.checkManager.getListener(VehiclePredictionRunner.class);
                 Boolean correctedOnGround = runner.takeCorrectedOnGround();
+                boolean onEntity = runner.takeOnEntity();
                 float correctedYaw = runner.takeCorrectedYaw();
                 if (setbackBlocksVehicleMovement(player)) {
                     event.setCancelled(true);
@@ -831,7 +832,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                         ? correctedOnGround
                         : clientReportsOnGround ? packet.onGround() : root.onGround;
                 if (correctedOnGround != null) correctOnGroundClaim(event, player, packet, onGround);
-                vehicles.applyControlledVehicleMove(root, newPos, onGround, yaw, pitch);
+                // The server gets the claim. AbstractBoat's travel reads no ground, so the next tick starts from the
+                // block collision's, as it does for a boat in the air.
+                vehicles.applyControlledVehicleMove(root, newPos, onGround && !onEntity, yaw, pitch);
             } else {
                 float snappedYaw = applyAcceptedVehicleTeleportState(player, root, newPos, packet, teleport);
                 if (!Float.isNaN(snappedYaw)) packet = correctYawClaim(event, player, packet, snappedYaw);

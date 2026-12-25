@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.movement;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
@@ -9,6 +10,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
@@ -165,6 +167,59 @@ final class VehicleColliderGather {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether Entity#collide may stop the ridden boat's descent on top of an entity AbstractBoat#canVehicleCollide
+     * admits. Shapes#collide meets it on the y axis first, at the ridden boat's starting x and z.
+     */
+    static boolean mayLandOnEntity(CultPlayer player, PredictionResult result) {
+        double landing = result.getTarget().y;
+        boolean mayDescend = false;
+        for (PredictionResult reality : result.getRealities()) {
+            SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
+            mayDescend |= valid.minY < Math.min(landing, 0.0D);
+        }
+        if (!mayDescend) return false;
+
+        CompensatedEntities entities = player.compensatedEntities;
+        SimpleCollisionBox box = result.getSimulationContext().getFromActualPose();
+        PacketEntity rootOfSelf = entities.rootOfSelf();
+        SimpleCollisionBox scratch = new SimpleCollisionBox();
+        for (PacketEntity entity : entities.entityMap.values()) {
+            if (!canVehicleCollide(entity)
+                    || entities.isUntrackedRider(entity)
+                    || entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
+            for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
+                SimpleCollisionBox floor = entity.possibleMovementCollisionBoxCandidate(i, scratch);
+                if (entity instanceof PacketEntityShulker shulker) floor = shulker.boundingBox(floor);
+                if (stopsDescent(floor, box, landing)) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * AbstractBoat#canVehicleCollide: Entity#canBeCollidedWith holds for boats and shulkers, Entity#isPushable for
+     * minecarts and every living entity but bats and armor stands.
+     */
+    private static boolean canVehicleCollide(PacketEntity entity) {
+        return entity.isBoat()
+                || entity.isMinecart()
+                || entity.isLivingEntity()
+                        && entity.type != EntityTypeIds.BAT
+                        && entity.type != EntityTypeIds.ARMOR_STAND;
+    }
+
+    /** Whether the top of {@code floor} is under {@code box} and ends its descent after {@code landing}. */
+    private static boolean stopsDescent(SimpleCollisionBox floor, SimpleCollisionBox box, double landing) {
+        double epsilon = SimpleCollisionBox.COLLISION_EPSILON;
+        return floor.maxX - epsilon > box.minX
+                && floor.minX + epsilon < box.maxX
+                && floor.maxZ - epsilon > box.minZ
+                && floor.minZ + epsilon < box.maxZ
+                && floor.maxY - box.minY < epsilon
+                && Math.abs(floor.maxY - box.minY - landing) < epsilon;
     }
 
     /**

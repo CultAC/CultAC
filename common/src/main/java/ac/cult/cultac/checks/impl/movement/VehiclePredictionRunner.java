@@ -33,6 +33,8 @@ import java.util.Set;
 public class VehiclePredictionRunner extends CultProcessor implements VehicleListener, ClientTickEndListener {
     // The collision result that replaced this packet's disproven onGround claim.
     private Boolean correctedOnGround;
+    // This packet's onGround claim fits a landing on another entity.
+    private boolean onEntity;
     // The vehicle tick whose Entity#move left a known vertical deltaMovement, its vehicle and its client tick.
     private PredictionResult zeroVerticalCarry;
     private PacketEntity zeroVerticalCarryVehicle;
@@ -64,6 +66,13 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         Boolean corrected = correctedOnGround;
         correctedOnGround = null;
         return corrected;
+    }
+
+    /** Whether the last processed packet's ground came from an entity under the ridden boat, once. */
+    public boolean takeOnEntity() {
+        boolean taken = onEntity;
+        onEntity = false;
+        return taken;
     }
 
     /** The yaw the root's tick gave it for the last processed packet when that packet claimed another, once. */
@@ -140,6 +149,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     @Override
     public void process(final VehiclePositionUpdate vehicleUpdate) {
         correctedOnGround = null;
+        onEntity = false;
         PredictionResult previous = player.checkManager.getSimulationProcessor().getLastPrediction();
         PredictionResult carried = zeroVerticalCarry;
         Carry carriedKind = zeroVerticalCarryKind;
@@ -269,17 +279,24 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
         if (riding != null && vehicleUpdate.isHasOnGround()) {
             boolean reported = vehicleUpdate.isOnGround();
-            player.checkManager.getCheck(VehicleGround.class).onGroundClaim(reported, nextLastOnGround);
+            // The down collision holds block shapes only.
+            onEntity = reported
+                    && riding.isBoat()
+                    && nextLastOnGround == DesyncStatus.FALSE
+                    && !player.isBedrockMovement()
+                    && VehicleColliderGather.mayLandOnEntity(player, result);
+            DesyncStatus ground = onEntity ? DesyncStatus.UNKNOWN : nextLastOnGround;
+            player.checkManager.getCheck(VehicleGround.class).onGroundClaim(reported, ground);
             // Every locally authoritative root sends Entity#move's post-tick onGround, so a claim disproven
             // by the collision is neither the state Paper should read nor the state the next tick starts from.
-            if (VehicleGround.disproves(reported, nextLastOnGround)) {
+            if (VehicleGround.disproves(reported, ground)) {
                 correctedOnGround = nextLastOnGround.determinePessimistically();
             }
             // MCP-Reborn LocalPlayer#tick sends ServerboundMoveVehiclePacket.fromEntity(rootVehicle)
             // after the root tick, and ServerboundMoveVehiclePacket#fromEntity copies the
             // root entity's post-tick Entity#onGround exactly on protocol versions
             // which carry that field. The next tick starts from this carried state.
-            if (correctedOnGround == null) {
+            if (correctedOnGround == null && !onEntity) {
                 nextLastOnGround = DesyncStatus.fromBoolean(reported);
             }
         }
