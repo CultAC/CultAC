@@ -1,7 +1,6 @@
 package ac.cult.cultac.bedrock.bridge;
 
 import ac.cult.cultac.runtime.RuntimeEnvironment;
-import ac.cult.reload.integrations.GeyserDownstreams;
 import ac.cult.reload.integrations.GeyserTranslatorRouter;
 import org.geysermc.geyser.registry.Registries;
 import org.geysermc.geyser.session.GeyserSession;

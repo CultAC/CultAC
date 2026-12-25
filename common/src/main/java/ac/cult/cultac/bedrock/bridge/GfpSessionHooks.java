@@ -1,6 +1,5 @@
 package ac.cult.cultac.bedrock.bridge;
 
-import ac.cult.reload.integrations.GeyserDownstreams;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;

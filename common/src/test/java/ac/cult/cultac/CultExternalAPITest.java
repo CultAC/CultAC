@@ -60,6 +60,11 @@ class CultExternalAPITest {
     private BaseConfigManager before;
     private CommandRecorder platform;
 
+    /** A loader's host API from before a reload could keep counts. */
+    interface OlderHost {
+        String build();
+    }
+
     @BeforeEach
     void start() throws ReflectiveOperationException {
         OfflineCultTestBootstrap.installConfig();
@@ -278,6 +283,12 @@ class CultExternalAPITest {
         } finally {
             set(RuntimeEnvironment.class, null, "context", null);
         }
+    }
+
+    @Test
+    void aLoaderFromBeforeTheMethodIsToldApart() {
+        assertTrue(CultExternalAPI.keepsCounts(HostContext.class));
+        assertFalse(CultExternalAPI.keepsCounts(OlderHost.class));
     }
 
     private void group(String name, String check, String... commands) {

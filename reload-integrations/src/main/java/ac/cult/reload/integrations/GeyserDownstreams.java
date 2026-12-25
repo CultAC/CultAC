@@ -7,8 +7,9 @@ import org.geysermc.geyser.session.DownstreamSession;
 import org.geysermc.mcprotocollib.network.ClientSession;
 
 /**
- * Reads the Java transport of a Geyser session. Geyser 2.13 narrowed the return type of DownstreamSession#getSession
- * from ClientSession to ClientNetworkSession, so a compiled call links against only one side of that change.
+ * Reads the Java transport of a Geyser session. Geyser's networking API narrowed the return type of
+ * DownstreamSession#getSession from ClientSession to ClientNetworkSession, so a compiled call links against only one
+ * side of that change.
  */
 public final class GeyserDownstreams {
     private static final MethodHandle SESSION;

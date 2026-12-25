@@ -47,7 +47,6 @@ import ac.cult.cultac.utils.floodgate.GeyserPresence;
 import ac.cult.cultac.utils.floodgate.GeyserUtil;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.reload.integrations.GeyserDownstreams;
 import ac.cult.reload.integrations.GeyserQueue;
 import com.viaversion.viaversion.api.Via;
 import io.netty.channel.Channel;
