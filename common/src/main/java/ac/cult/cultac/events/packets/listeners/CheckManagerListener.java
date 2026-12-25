@@ -1479,6 +1479,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
             if (useRotation != null) useRotation.onRejectedTickEnd();
             player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
+            player.checkManager.getSimulationProcessor().travelRejectedSilentTick();
             endRejectedBoatTick(player);
             // LocalPlayer#aiStep read this tick's jump key, and the next one reads it as wasJumping.
             if (player.localPlayerTicks()) {

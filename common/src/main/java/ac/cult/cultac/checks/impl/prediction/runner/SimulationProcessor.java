@@ -186,6 +186,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private final UnsentLook unsentLook = new UnsentLook();
     /** Whether the last accepted movement in a teleport's window was predicted with the sent columns. */
     private boolean preferInFlight;
+    // Above the rounding of a travel that ends where it started, below any move of a falling client.
+    private static final double SILENT_TRAVEL_OFFSET = 1.0E-9;
     // A tick without a position is judged by the prediction that probes it.
     private boolean judgesProbe;
     private PredictionResult lastSentLookProbe;
@@ -2974,6 +2976,52 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 || this.player.getSetbackTeleportUtil().isPendingSetback()) return;
         this.landedUnsent = false;
         this.player.packetStateData.stageDesiredOnGround(true);
+    }
+
+    /**
+     * LocalPlayer#travel of a tick in the air that sent no movement and whose end the timer rejected. A client at rest
+     * starts to fall in it and moves only in the next tick. A travel that does not end where it started is not one the
+     * client kept to itself, and changes nothing.
+     */
+    public void travelRejectedSilentTick() {
+        boolean reportedOnGround = this.player.packetStateData.lastSendPositionOnGround;
+        if (this.player.isBedrockMovement()
+                || reportedOnGround
+                || this.player.packetStateData.receivedMovementThisClientTick
+                || this.player.packetStateData.hasPassengerRotationThisClientTick()
+                || !this.player.localPlayerTicks()
+                || !this.player.cameraEntity.isSelf()
+                || this.player.compensatedEntities.getSelf().isRemovedFromLevel()
+                || this.player.compensatedEntities.getSelf().inVehicle()
+                || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
+                || this.player.getSetbackTeleportUtil().isPendingSetback()) return;
+        Vec3 position = new Vec3(this.player.x, this.player.y, this.player.z);
+        // LocalPlayer#sendPosition sends a position that is not the one it last sent.
+        Vec3 sent = this.player.packetStateData.lastSentTickPosition;
+        if (sent != null && sent.distanceTo(position) > this.player.getMovementThreshold()) return;
+        boolean groundBefore = this.player.onGround;
+        this.player.onGround = false;
+        boolean stopsFlying = this.player.packetStateData.flyingStopAfterTravel;
+        this.keepsFlyingThroughTravel(false);
+        this.judgesProbe = true;
+        try {
+            PredictionResult travel = this.callPrediction(
+                    Vec3.ZERO,
+                    position,
+                    position,
+                    true,
+                    this.player.xRot,
+                    this.player.yRot,
+                    null,
+                    MovementProfiles.forPlayer(this.player));
+            if (travel.getFlags().isEmpty() && travel.getOffset() < SILENT_TRAVEL_OFFSET)
+                this.commitProbe(travel, Vec3.ZERO, false);
+        } finally {
+            this.judgesProbe = false;
+            this.player.onGround = groundBefore;
+            // Player#updatePlayerPose ends every tick, whether or not its travel is the client's.
+            if (stopsFlying) this.player.refreshPlayerPose();
+        }
     }
 
     private PredictionResult advanceNoPositionClientTick(Vec3 position, float xRot, float yRot) {
