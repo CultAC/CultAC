@@ -1230,12 +1230,15 @@ public final class CompensatedVehicleState implements Debuggable {
         for (PacketEntity passenger : vehicle.passengers) {
             if (!containsId(passengerIds, passenger.getEntityId())) entities.settleDroppedRider(passenger);
         }
-        PacketEntity.HeldSeat[] stood = null;
-        if (!player.isBedrockMovement() && entities.seatsNoPassengers(vehicle)) {
-            stood = new PacketEntity.HeldSeat[passengerIds.length];
+        PacketEntity.HeldSeat[] stood = new PacketEntity.HeldSeat[passengerIds.length];
+        if (!player.isBedrockMovement()) {
+            // Entity#startRiding moves nobody: who rides on keeps its place until the vehicle's next tick seats it.
+            boolean seatsNone = entities.seatsNoPassengers(vehicle);
             for (int i = 0; i < passengerIds.length; i++) {
                 PacketEntity passenger = entities.getEntity(passengerIds[i]);
-                if (passenger != null) stood[i] = entities.placeOf(passenger);
+                if (passenger != null && (seatsNone || vehicle.passengers.contains(passenger))) {
+                    stood[i] = entities.placeOf(passenger);
+                }
             }
         }
         List<Vec3> held = entities.heldPositions();
@@ -1252,7 +1255,7 @@ public final class CompensatedVehicleState implements Debuggable {
             if (fromRidingNothing) entities.startUntrackedRiderInterpolation(passenger);
             // The seat is placed before the client's next ride tick confirms it.
             passenger.markPositionInexact();
-            if (stood != null && stood[i] != null) entities.holdWhereItStood(passenger, stood[i]);
+            if (stood[i] != null) entities.holdWhereItStood(passenger, stood[i]);
         }
         PacketEntity riding = entities.playerEntity.getRiding();
         if (riding != null && riding != previousRoot) {
