@@ -271,7 +271,7 @@ class JavaBoatMountWhileGlidingTest {
         }
     }
 
-    private static int transactionOf(JavaTickFixture f, int wireId) {
+    static int transactionOf(JavaTickFixture f, int wireId) {
         for (int transaction = f.player.lastTransactionSent.get(); transaction > 0; transaction--) {
             Integer id = f.player.wireIdOf(transaction);
             if (id != null && id == wireId) return transaction;
@@ -280,7 +280,7 @@ class JavaBoatMountWhileGlidingTest {
     }
 
     /** CultEncoder: each write CultAC appends goes through CultAC's send handlers unless it is silent. */
-    private static void write(JavaTickFixture f, List<Object> wire, List<CultWrite> writes) {
+    static void write(JavaTickFixture f, List<Object> wire, List<CultWrite> writes) {
         for (CultWrite write : List.copyOf(writes)) {
             Object packet = write.packet();
             if (!write.silent() && packet instanceof ClientboundMoveVehicle move) {
@@ -326,7 +326,7 @@ class JavaBoatMountWhileGlidingTest {
         event.tasksAfter().forEach(Runnable::run);
     }
 
-    private static PlatformPlayer inWorld() {
+    static PlatformPlayer inWorld() {
         PlatformWorld world = Mockito.mock(PlatformWorld.class);
         Mockito.when(world.getName()).thenReturn("world");
         PlatformPlayer player = Mockito.mock(PlatformPlayer.class);

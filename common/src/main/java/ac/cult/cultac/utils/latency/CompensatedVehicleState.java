@@ -254,6 +254,9 @@ public final class CompensatedVehicleState implements Debuggable {
                 : null;
         boat.deltaMovement = push == null ? Vec3.ZERO : push;
         boat.reportedDeltaMovement = Vec3.ZERO;
+        // A rider who steers the boat from its next tick on starts from that motion as well.
+        if (boat == getVelocityMovementVehicle())
+            player.checkManager.getSimulationProcessor().seedVehicleStartingVelocity(boat.deltaMovement);
     }
 
     /**
