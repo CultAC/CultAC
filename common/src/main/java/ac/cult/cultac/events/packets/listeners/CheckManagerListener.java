@@ -53,6 +53,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
@@ -199,6 +200,20 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // The teleport ID acknowledgement interrupts a Rot -> MoveVehicle pair.
         player.packetStateData.clearPendingVehicleMoveAfterPassengerRotation();
         receiveGeneric(event, player);
+    }
+
+    @CultPacketHandler
+    public void onSetCarriedItem(
+            PacketReceiveEvent<ServerboundSetCarriedItem> event, CultPlayer player, ServerboundSetCarriedItem packet) {
+        receiveGeneric(event, player);
+        int slot = packet.slot();
+        if (event.getPhase() != ConnectionPhase.PLAY || slot < 0 || slot > 8 || !reachesServer(event, player)) return;
+        player.itemUseBurst.onSetCarriedItem(event, player, packet);
+        // ServerGamePacketListenerImpl#handleSetCarriedItem stops a main-hand use on a slot other than its own.
+        PacketStateData state = player.packetStateData;
+        if (state.serverSelectedSlot != slot && player.usesModernJavaItemUse())
+            player.clientItemUse.claimedSlotChanged(state.acceptedClientTick);
+        state.serverSelectedSlot = slot;
     }
 
     @CultPacketHandler

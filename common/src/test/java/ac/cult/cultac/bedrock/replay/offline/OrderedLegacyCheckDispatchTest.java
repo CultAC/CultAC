@@ -427,7 +427,7 @@ public final class OrderedLegacyCheckDispatchTest {
 
             // Same-item slot changes stop the SERVER main-hand obligation, but
             // LivingEntity.updatingUsingItem preserves the client's local use.
-            player.clientItemUse.claimedSlotChanged();
+            player.clientItemUse.claimedSlotChanged(0);
             player.clientItemUse.prepare(0, 0, player.getClientVersion(), food, food, Collections.nCopies(9, food));
             assertTrue(invokeBoolean(check, "isActivelyUsingItem"));
             assertFalse(player.clientItemUse.hasObligation());
@@ -436,7 +436,7 @@ public final class OrderedLegacyCheckDispatchTest {
             // no RELEASE packet was emitted, so the obligation remains outstanding.
             player.clientItemUse.release();
             player.clientItemUse.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
-            player.clientItemUse.claimedSlotChanged();
+            player.clientItemUse.claimedSlotChanged(0);
             assertTrue(invokeBoolean(check, "isActivelyUsingItem"));
             assertTrue(player.clientItemUse.hasObligation());
             player.clientItemUse.prepare(

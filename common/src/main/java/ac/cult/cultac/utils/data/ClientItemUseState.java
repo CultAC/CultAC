@@ -142,6 +142,9 @@ public final class ClientItemUseState {
     /** Client ticks, from the first one after the end, that an ended use's multiplier stays possible. */
     private static final int ENDED_USE_TICKS = 11;
 
+    /** Client ticks a use stopped at a slot change waits for the server's clear. */
+    private static final int STOPPED_USE_TICKS = 100;
+
     /** One LivingEntity.completeUsingItem outcome: the used hand and its native inventory slot. */
     public record Completion(Hand hand, int slot) {}
 
@@ -156,6 +159,10 @@ public final class ClientItemUseState {
     private Use obligation;
     private boolean serverReplacedMain;
     private boolean serverReplacedOff;
+    // The main-hand use the server stopped at a slot change. The client may slow by it until it has handled the
+    // server's clear. A use the server never started has none.
+    private Use stopped;
+    private int stoppedFrom;
     private long session;
     private int lastPreparedTick = Integer.MIN_VALUE;
     private Snapshot prepared = Snapshot.NONE;
@@ -177,13 +184,15 @@ public final class ClientItemUseState {
     public void start(Hand hand, SimItemStack stack, int remainingTicks, boolean certain) {
         if (stack.isEmpty()) return;
         // A predicted successful use is LocalPlayer.startUsingItem, not a server flag assignment.
-        if (!inactive) return;
+        // After a slot change the server uses nothing, so it starts a use the client sends then.
+        if (!inactive && obligation != null) return;
         Use use = new Use(hand, stack.copy(), remainingTicks, stack);
         candidates = List.of(use);
         inactive = !certain;
         openUntilSwing = false;
         if (!certain) return;
         obligation = use;
+        stopped = null;
         session++;
     }
 
@@ -227,15 +236,17 @@ public final class ClientItemUseState {
         SimItemStack held = hand == Hand.MAIN_HAND ? main : off;
         if (obligation == null && !held.isEmpty()) {
             obligation = new Use(hand, held.copy(), duration(held), held);
+            stopped = null;
             session++;
         }
     }
 
     public void release() {
-        if (holdsUse()) {
+        if (holdsUse() || stopped != null) {
             var held = new ArrayList<SimItemStack>(candidates.size() + 1);
             if (!inactive) for (Use use : candidates) held.add(use.stack());
             if (obligation != null) held.add(obligation.stack());
+            if (stopped != null) held.add(stopped.stack());
             ended = List.copyOf(held);
             endedPending = true;
         }
@@ -243,6 +254,7 @@ public final class ClientItemUseState {
         inactive = true;
         openUntilSwing = false;
         obligation = null;
+        stopped = null;
         // Do not rewrite prepared: a later release cannot excuse this tick's earlier movement.
     }
 
@@ -255,12 +267,14 @@ public final class ClientItemUseState {
         if (!restarts.isEmpty()) restarts.removeIf(restart -> !restart.cappedByItsDuration());
     }
 
-    public void claimedSlotChanged() {
+    /** A set_carried_item with another slot reached the server in client tick {@code tick}. */
+    public void claimedSlotChanged(int tick) {
         // ServerGamePacketListenerImpl.handleSetCarriedItem stops MAIN_HAND use only.
         // The local client compares item types at its entity tick, not slot numbers.
-        if (obligation != null && obligation.hand() == Hand.MAIN_HAND) obligation = null;
-        if (!restarts.isEmpty())
-            restarts.removeIf(restart -> restart.hand() == Hand.MAIN_HAND && !restart.cappedByItsDuration());
+        if (obligation == null || obligation.hand() != Hand.MAIN_HAND) return;
+        stopped = obligation;
+        stoppedFrom = tick;
+        obligation = null;
     }
 
     /**
@@ -295,7 +309,7 @@ public final class ClientItemUseState {
      * the use the model still holds: Minecraft#handleKeybinds starts a use only while the client is not using one.
      */
     public boolean restartsBeforeCompletion() {
-        return completionsInFlight > 0 && (!candidates.isEmpty() || obligation != null);
+        return completionsInFlight > 0 && (!candidates.isEmpty() || obligation != null || stopped != null);
     }
 
     /**
@@ -337,6 +351,11 @@ public final class ClientItemUseState {
             List<SimItemStack> hotbar) {
         if (lastPreparedTick == tick) return prepared;
         lastPreparedTick = tick;
+        if (stopped != null && tick - stoppedFrom >= STOPPED_USE_TICKS) {
+            ended = List.of(stopped.stack());
+            endedPending = true;
+            stopped = null;
+        }
         if (candidates.isEmpty()) {
             candidates = List.of();
         } else {
@@ -387,6 +406,12 @@ public final class ClientItemUseState {
         float required =
                 obligation == null ? 1 : effects(obligation.stack(), version).speedMultiplier();
         if (!multipliers.contains(required)) multipliers.add(required);
+        if (stopped != null) {
+            var effects = effects(stopped.stack(), version);
+            slowest = Math.min(slowest, effects.speedMultiplier());
+            blocksSprint |= !effects.canSprint();
+            if (!multipliers.contains(effects.speedMultiplier())) multipliers.add(effects.speedMultiplier());
+        }
         float fastest = Collections.max(multipliers);
         if (!restarts.isEmpty()) restarts.removeIf(restart -> restart.ranItsDuration(tick));
         for (Restart restart : restarts) {
@@ -408,7 +433,7 @@ public final class ClientItemUseState {
                 canSprint,
                 obligation != null && required < 1,
                 !inactive && !candidates.isEmpty(),
-                !candidates.isEmpty(),
+                !candidates.isEmpty() || stopped != null,
                 blocksSprint,
                 multipliers,
                 endedMultiplier(tick, version));
@@ -422,7 +447,7 @@ public final class ClientItemUseState {
      */
     private float endedMultiplier(int tick, ClientVersion version) {
         if (ended.isEmpty()) return 1;
-        if (holdsUse()) {
+        if (holdsUse() || stopped != null) {
             ended = List.of();
             return 1;
         }

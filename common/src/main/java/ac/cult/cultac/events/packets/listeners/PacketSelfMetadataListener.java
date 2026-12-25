@@ -186,7 +186,8 @@ public class PacketSelfMetadataListener {
 
                 if (player.usesModernJavaItemUse()) {
                     var proof = player.appendTrailingProofTransaction(event);
-                    if (!resent) player.itemUseBurst.serverFlags((byte) handValue, proof);
+                    if (resent) player.itemUseBurst.flagsResent(proof);
+                    else player.itemUseBurst.serverFlags((byte) handValue, proof);
                     if (proof != null) {
                         if (!event.isInsideBundle()) event.bundle();
                         player.latencyUtils.addRealTimeTask(proof.transaction(), () -> {

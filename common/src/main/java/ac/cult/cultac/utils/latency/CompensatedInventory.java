@@ -226,6 +226,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
 
     /** Called after all click checks for a click forwarded to the server. */
     public void onClickForwarded(InventoryClick click) {
+        player.itemUseBurst.clickForwarded();
         if (player.isBedrockMovement() || click.windowId() != observedWindowId) return;
         if (serverIgnoresClickedSlot(click)) return;
         // ServerGamePacketListenerImpl#handleContainerClick records the client's claimed slots as the
@@ -1179,8 +1180,6 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         if (slot < 0 || slot > 8) return;
         if (inventory.selected != slot) player.packetStateData.carriedItemChangedThisClientTick = true;
         inventory.selected = slot;
-        if (player.usesModernJavaItemUse() && player.packetStateData.lastSlotSelected != slot)
-            player.clientItemUse.claimedSlotChanged();
         player.packetStateData.lastSlotSelected = slot;
         player.compensatedEntities.vehicles.markItemControlledVehicleControlSwitch();
     }

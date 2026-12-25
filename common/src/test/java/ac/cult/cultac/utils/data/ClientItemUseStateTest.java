@@ -190,7 +190,7 @@ class ClientItemUseStateTest {
         var state = new ClientItemUseState();
         var food = food();
         state.start(Hand.MAIN_HAND, food, ClientItemUseState.duration(food), true);
-        state.claimedSlotChanged();
+        state.claimedSlotChanged(0);
         var snapshot = state.prepare(0, 3, ClientVersion.V_1_21_2, food, SimItemStack.EMPTY, hotbar(food));
         assertTrue(snapshot.definitelyUsing());
         assertEquals(0.2F, snapshot.legalMultiplier());
@@ -198,11 +198,29 @@ class ClientItemUseStateTest {
     }
 
     @Test
+    void aUseOfTheSameItemInTheNewSlotIsRequiredHoweverLongTheChangeWasAgo() {
+        // Every hotbar slot holds the same food, so the client's use goes on through the change.
+        for (int wait : new int[] {0, 1, 50, 150}) {
+            var state = new ClientItemUseState();
+            var food = food();
+            state.start(Hand.MAIN_HAND, food, ClientItemUseState.duration(food), true);
+            state.claimedSlotChanged(0);
+            int tick = 0;
+            for (; tick < wait; tick++)
+                state.prepare(tick, 3, ClientVersion.V_1_21_11, food, SimItemStack.EMPTY, hotbar(food));
+            state.start(Hand.MAIN_HAND, food, ClientItemUseState.duration(food), true);
+            assertTrue(state.hasObligation(), wait + " ticks");
+            assertTrue(state.prepare(tick, 3, ClientVersion.V_1_21_11, food, SimItemStack.EMPTY, hotbar(food))
+                    .required());
+        }
+    }
+
+    @Test
     void mainHandSlotChangesDoNotReleaseOffhandUse() {
         var state = new ClientItemUseState();
         var food = food();
         state.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
-        state.claimedSlotChanged();
+        state.claimedSlotChanged(0);
         assertTrue(state.prepare(0, 3, ClientVersion.V_1_21_2, SimItemStack.EMPTY, food, hotbar(SimItemStack.EMPTY))
                 .required());
     }
