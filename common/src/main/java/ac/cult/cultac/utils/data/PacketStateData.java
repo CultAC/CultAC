@@ -61,6 +61,9 @@ public class PacketStateData {
     public int lastSlotSelected;
     // The block state MultiPlayerGameMode#startDestroyBlock judged for the last START_DESTROY_BLOCK, before its own break.
     public int startDestroyBlockState;
+    // MultiPlayerGameMode#startDestroyBlock sent ABORT_DESTROY_BLOCK for the dig it replaces, whose destroyProgress its
+    // START still reads; Minecraft#handleKeybinds sends no START after stopDestroyBlock's ABORT in the same tick.
+    public boolean digAbortedThisClientTick;
     // Packet-ordered mirror of LocalPlayer's active item state.  Checks must not
     // read Bukkit's server-thread active item because the attack/use ordering is
     // decided on the Netty packet stream.

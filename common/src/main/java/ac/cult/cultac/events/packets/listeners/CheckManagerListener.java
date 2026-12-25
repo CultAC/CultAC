@@ -1201,8 +1201,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 }
             } else if (action == PlayerAction.START_DESTROY_BLOCK) {
                 int sequence = player.compensatedWorld.clientPredictionSequence();
-                player.compensatedWorld.unsentSlotStart().started(packet, sequence);
                 player.compensatedWorld.declaredPlacements().started(packet, sequence);
+                ClientBlockActions.attackBlock(player, packet);
+                player.compensatedWorld.unsentSlotStart().started(packet, sequence);
+            } else if (action == PlayerAction.ABORT_DESTROY_BLOCK) {
+                player.packetStateData.digAbortedThisClientTick = true;
             }
             player.checkManager.dispatchReceiveHandlers(event);
             var reconciler = player.blockActionReconciler;
@@ -1412,6 +1415,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.compensatedWorld.unsentSlotStart().tickEnded();
         player.compensatedWorld.declaredPlacements().tickEnded();
         player.compensatedEntities.vehicles.tickEnded();
+        player.packetStateData.digAbortedThisClientTick = false;
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         player.modProbe.clientTickEnded();

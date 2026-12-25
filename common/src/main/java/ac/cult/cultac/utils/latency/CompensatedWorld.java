@@ -1624,7 +1624,12 @@ public class CompensatedWorld {
 
     private void predictPastAction(
             int localSequence, int wireSequence, int answeredBy, boolean earlierTick, Runnable action) {
-        if (isCurrentlyPredicting || serverIsCurrentlyProcessingThesePredictions.containsKey(localSequence)) return;
+        if (isCurrentlyPredicting) return;
+        PredictionBatch pending = serverIsCurrentlyProcessingThesePredictions.get(localSequence);
+        if (pending != null) {
+            predictInto(pending.blocks(), wireSequence, earlierTick, action);
+            return;
+        }
         List<BlockPos> blocks = new LinkedList<>();
         predictInto(blocks, wireSequence, earlierTick, action);
         if (blocks.isEmpty()) return;
