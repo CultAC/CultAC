@@ -219,16 +219,17 @@ public class PacketEntity {
                 && cultPlayer.getClientVersion().isOlderThan(ClientVersion.V_26_3);
         SimpleCollisionBox spawnBox = GetBoundingBox.getPacketEntityBoundingBox(cultPlayer, x, y, z, this);
         this.newPacketLocation = ReachInterpolationData.takingStart(
-                cultPlayer,
-                spawnBox,
-                x,
-                y,
-                z,
-                clientPhysicalYaw,
-                clientPhysicalPitch,
-                clientPhysicalYaw,
-                clientPhysicalPitch,
-                this);
+                        cultPlayer,
+                        spawnBox,
+                        x,
+                        y,
+                        z,
+                        clientPhysicalYaw,
+                        clientPhysicalPitch,
+                        clientPhysicalYaw,
+                        clientPhysicalPitch,
+                        this)
+                .atRest();
         this.spawnInterpolation = this.newPacketLocation;
     }
 
@@ -274,16 +275,17 @@ public class PacketEntity {
         Vec3 at = clientPhysicalPosition;
         oldPacketLocation = null;
         newPacketLocation = ReachInterpolationData.takingStart(
-                player,
-                GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this),
-                at.x,
-                at.y,
-                at.z,
-                clientPhysicalYaw,
-                clientPhysicalPitch,
-                clientPhysicalYaw,
-                clientPhysicalPitch,
-                this);
+                        player,
+                        GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this),
+                        at.x,
+                        at.y,
+                        at.z,
+                        clientPhysicalYaw,
+                        clientPhysicalPitch,
+                        clientPhysicalYaw,
+                        clientPhysicalPitch,
+                        this)
+                .atRest();
         if (target != null) {
             newPacketLocation = nextInterpolation(
                     player,
@@ -630,16 +632,17 @@ public class PacketEntity {
             SimpleCollisionBox start = interpolationStartingLocation(player);
             Vec3 current = positionFromCollisionBox(start);
             newPacketLocation = ReachInterpolationData.takingStart(
-                    player,
-                    start,
-                    current.x,
-                    current.y,
-                    current.z,
-                    clientPhysicalYaw,
-                    clientPhysicalPitch,
-                    clientPhysicalYaw,
-                    clientPhysicalPitch,
-                    this);
+                            player,
+                            start,
+                            current.x,
+                            current.y,
+                            current.z,
+                            clientPhysicalYaw,
+                            clientPhysicalPitch,
+                            clientPhysicalYaw,
+                            clientPhysicalPitch,
+                            this)
+                    .atRest();
         }
         if (newPacketLocation != null && newPacketLocation.usesSteppedInterpolation()) {
             float targetYaw = interpolationTargetYaw(hasYaw, yaw);

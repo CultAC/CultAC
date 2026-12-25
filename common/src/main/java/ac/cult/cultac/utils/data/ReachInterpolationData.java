@@ -177,6 +177,17 @@ public class ReachInterpolationData {
                 startingLocation, player, x, y, z, currentYaw, currentPitch, targetYaw, targetPitch, entity);
     }
 
+    /**
+     * This for an entity that stands at its start: a start rebuilt from its box can round to a place beside it, which
+     * is no step the client queues.
+     */
+    public ReachInterpolationData atRest() {
+        if (interpolationQueue == null) return this;
+        cancelSteppedInterpolation();
+        steppedTarget = new Transform(Vec3.ZERO, 0.0F, 0.0F);
+        return this;
+    }
+
     private ReachInterpolationData(
             SimpleCollisionBox startingLocation,
             CultPlayer player,
