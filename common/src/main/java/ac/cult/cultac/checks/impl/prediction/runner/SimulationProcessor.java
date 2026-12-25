@@ -2153,9 +2153,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.player.swimState.onClientTick(result.getSimulationContext().getWorldData().isSwimming());
             }
             JavaPassAfterTravel posePass = JavaMovementEngine.passAfterTravel(result);
-            this.commitSwimExit(result, posePass, possibleAttackReset, carryBefore, eyeContactBefore);
-            if (posePass == null) this.player.refreshPlayerPose();
-            else this.player.refreshPlayerPose(posePass.pose());
+            // Player#updatePlayerPose meets every entity at its place in the player's own tick.
+            this.player.compensatedEntities.beginMovementPositionReads();
+            try {
+                this.commitSwimExit(result, posePass, possibleAttackReset, carryBefore, eyeContactBefore);
+                if (posePass == null) this.player.refreshPlayerPose();
+                else this.player.refreshPlayerPose(posePass.pose());
+            } finally {
+                this.player.compensatedEntities.endMovementPositionReads();
+            }
         } else {
             this.applyProfileCommit(preparedCommit);
         }
