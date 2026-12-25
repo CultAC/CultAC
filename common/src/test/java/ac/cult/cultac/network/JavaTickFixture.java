@@ -194,7 +194,7 @@ final class JavaTickFixture implements AutoCloseable {
                 ? new Vec3((float) raw.x * 0.98F, 0.0, (float) raw.z * 0.98F)
                 : VelocityTransformer.getExactControllerModifiedInputStatic(raw, 1.0F);
         setField(ride.getClass(), ride, "observedSelf", player.compensatedEntities.getSelf());
-        setField(ride.getClass(), ride, "movementInput", stored);
+        setField(ride.getClass(), ride, "movementInputs", List.of(stored));
         setField(ride.getClass(), ride, "jumping", keys.jump());
     }
 

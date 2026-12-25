@@ -344,8 +344,15 @@ public class PacketEntity {
     private boolean loadedChunk;
 
     public HashMap<MovementEffect, Integer> potionsMap = null;
-    /** Where a boat the player did not drive took its status last tick; null when driven or not known. */
+    /** Whether this boat ticked without the player's control since it was last driven. */
+    private boolean boatTickedUndriven;
+    /** Where the last such tick took the boat's status, or null where that is not known. */
     private @Nullable Vec3 boatStatusPosition;
+    /** The status of that tick; null for a boat too far for the player to reach. */
+    private @Nullable BoatEntityStatus undrivenBoatStatus;
+    /** CompensatedWorld#changes in that tick. */
+    private long boatStatusWorldChanges;
+    private static final double BOAT_REACH = 16.0;
     private BoatEntityStatus boatTickStatus;
     private int boatTickStatusAt = Integer.MIN_VALUE;
     // AbstractBoat#deltaRotation of this boat as the player's control moved to another boat.
@@ -1545,7 +1552,9 @@ public class PacketEntity {
         // Remote riders keep their packet interpolation in ClientRiderInterpolation. Their ordinary state tick
         // still runs, at the seat they held before their root's tick; no interpolation snapshot is rebuilt here.
         if (lazyRiderPosition()) {
+            boatTickedUndriven = boat;
             boatStatusPosition = null;
+            undrivenBoatStatus = null;
             return;
         }
         if (!player.isBedrockMovement()) {
@@ -1624,7 +1633,6 @@ public class PacketEntity {
         boolean idleProbe = false;
         boolean takesStatus = boat && !player.isBedrockMovement();
         boolean undriven = takesStatus && player.boatData.statusThisTick(player, this) == null;
-        if (takesStatus) boatStatusPosition = undriven && clientPhysicalPositionExact ? physicalBefore : null;
         if (oldPacketLocation == null
                 && interpolation != null
                 && clientPhysicalPositionExact
@@ -1632,17 +1640,21 @@ public class PacketEntity {
             // A settled state with the inputs it settled on makes this tick a no-op.
             if (interpolation == settledInterpolation
                     && physicalBefore == settledPhysicalPosition
-                    && settledFlag) return;
+                    && settledFlag) {
+                if (takesStatus) recordBoatStatus(player, undriven);
+                return;
+            }
             idleProbe = interpolation.beginIdleProbe();
         }
         // The local passenger's Entity#baseTick reads its boat's status after the boat's tick. Through 26.2
         // AbstractBoat#tick takes it before its own interpolation step; from 26.3 Entity#commonTick steps first.
         boolean ridden = takesStatus && this == player.compensatedEntities.getSelf().getRiding();
         boolean stepsBeforeStatus = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
+        if (takesStatus && !stepsBeforeStatus) recordBoatStatus(player, undriven);
         if (ridden && !stepsBeforeStatus) updateBoatStatus(player);
         stepInterpolation(player);
         if (takesStatus && stepsBeforeStatus) {
-            boatStatusPosition = undriven && clientPhysicalPositionExact ? clientPhysicalPosition : null;
+            recordBoatStatus(player, undriven);
             if (ridden) updateBoatStatus(player);
         }
 
@@ -2054,14 +2066,43 @@ public class PacketEntity {
         }
     }
 
-    /** AbstractBoat#status as this boat's last undriven tick left it, once, for the tick that drives it; else null. */
-    public @Nullable BoatEntityStatus takeUndrivenBoatStatus(CultPlayer player) {
+    /**
+     * AbstractBoat#status as this boat's last undriven tick left it, once, for the tick that drives it; null when it
+     * did not tick since it was added or driven. One sampled only now is certain only while the world stayed the same.
+     */
+    public @Nullable UndrivenBoatStatus takeUndrivenBoatStatus(CultPlayer player) {
+        if (!boatTickedUndriven) return null;
+        boatTickedUndriven = false;
         Vec3 at = boatStatusPosition;
-        if (at == null) return null;
         boatStatusPosition = null;
-        return BoatData.sampleStatus(player, GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this))
-                .status();
+        if (at == null) return new UndrivenBoatStatus(null, false);
+        if (undrivenBoatStatus != null) return new UndrivenBoatStatus(undrivenBoatStatus, true);
+        return new UndrivenBoatStatus(
+                sampleBoatStatus(player, at), boatStatusWorldChanges == player.compensatedWorld.changes());
     }
+
+    /** AbstractBoat#tick takes the status of every boat; only one the player can reach is sampled at once. */
+    private void recordBoatStatus(CultPlayer player, boolean undriven) {
+        boatTickedUndriven = undriven;
+        Vec3 at = undriven && clientPhysicalPositionExact ? clientPhysicalPosition : null;
+        long worldChanges = player.compensatedWorld.changes();
+        if (at == null || at.distanceToSqr(player.x, player.y, player.z) > BOAT_REACH * BOAT_REACH) {
+            undrivenBoatStatus = null;
+        } else if (undrivenBoatStatus == null
+                || worldChanges != boatStatusWorldChanges
+                || !at.equals(boatStatusPosition)) {
+            undrivenBoatStatus = sampleBoatStatus(player, at);
+        }
+        boatStatusPosition = at;
+        boatStatusWorldChanges = worldChanges;
+    }
+
+    private BoatEntityStatus sampleBoatStatus(CultPlayer player, Vec3 at) {
+        var box = GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this);
+        return BoatData.sampleStatus(player, box).status();
+    }
+
+    public record UndrivenBoatStatus(@Nullable BoatEntityStatus status, boolean certain) {}
 
     /** The status this client tick's AbstractBoat#tick took, else null. */
     public @Nullable BoatEntityStatus boatStatusThisTick(CultPlayer player) {

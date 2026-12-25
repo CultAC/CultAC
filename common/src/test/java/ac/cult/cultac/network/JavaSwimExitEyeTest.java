@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.cultac.checks.impl.misc.ClientBrand;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
@@ -16,8 +17,10 @@ import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
@@ -37,6 +40,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * A client sprint-swimming in deep water attacks a player it may not hold. Minecraft#tick's handleKeybinds runs
@@ -58,17 +63,28 @@ class JavaSwimExitEyeTest {
     @Test
     void aPossibleAttackResetActsFromTheSwimOrTheStandingEyeUntilTheSwimResumes() throws Exception {
         try (var f = new JavaTickFixture()) {
-            Vec3 velocity = swim(f);
+            swim(f);
             assertEquals(List.of(SWIM), f.player.getPossibleEyeHeights());
 
-            attack(f);
-            Vec3 delta = new Vec3(velocity.x * 0.6, 0.0, velocity.z * 0.6).add(input(f));
-            position = position.add(delta.x, 0.0, delta.z);
-            PredictionResult attacked = f.tick(position, false);
-            assertTrue(exact(attacked), describe(attacked));
+            Vec3 velocity = attacked(f, rest(f));
             assertEquals(List.of(SWIM, STAND), f.player.getPossibleEyeHeights());
 
-            delta = slowed(delta).add(input(f));
+            Vec3 delta = velocity.add(input(f));
+            position = position.add(delta.x, 0.0, delta.z);
+            PredictionResult next = f.tick(position, false);
+            assertTrue(exact(next), describe(next));
+            assertEquals(List.of(SWIM), f.player.getPossibleEyeHeights());
+        }
+    }
+
+    /** Only the client the attack took out of the swim moves with the damping. */
+    @Test
+    void aDampedSwimmerActsFromTheStandingEyeUntilTheSwimResumes() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 velocity = attacked(f, swim(f));
+            assertEquals(List.of(STAND), f.player.getPossibleEyeHeights());
+
+            Vec3 delta = velocity.add(input(f));
             position = position.add(delta.x, 0.0, delta.z);
             PredictionResult next = f.tick(position, false);
             assertTrue(exact(next), describe(next));
@@ -79,7 +95,8 @@ class JavaSwimExitEyeTest {
     @Test
     void theServersSharedFlagsKeepThePoseTheLastTickLeft() throws Exception {
         try (var f = new JavaTickFixture()) {
-            attacked(f, swim(f));
+            swim(f);
+            attacked(f, rest(f));
             assertEquals(List.of(SWIM, STAND), f.player.getPossibleEyeHeights());
 
             sharedFlags(f, (byte) 0);
@@ -90,7 +107,8 @@ class JavaSwimExitEyeTest {
     @Test
     void theStandingEyeStaysWhileAnyCarriedEyeLeavesTheClientOutOfTheSwim() throws Exception {
         try (var f = new JavaTickFixture()) {
-            Vec3 velocity = attacked(f, swim(f));
+            swim(f);
+            Vec3 velocity = attacked(f, rest(f));
             SimulationProcessor processor = f.player.checkManager.getSimulationProcessor();
             Field carried = SimulationProcessor.class.getDeclaredField("profileCarry");
             carried.setAccessible(true);
@@ -126,11 +144,36 @@ class JavaSwimExitEyeTest {
     @Test
     void atTheSurfaceAPossibleAttackResetWithASprintStopActsFromEitherEye() throws Exception {
         try (var f = new JavaTickFixture()) {
-            Vec3 velocity = surface(f);
+            surface(f);
             // LocalPlayer#aiStep cannot sprint again out of the swim with the eye out of the water.
             f.command(PlayerCommandAction.STOP_SPRINTING);
-            attacked(f, velocity);
+            attacked(f, rest(f));
             assertEquals(List.of(SWIM, STAND), f.player.getPossibleEyeHeights());
+        }
+    }
+
+    /**
+     * The attack stood the client up under a surface between the swimming and the standing eye. Where
+     * Entity#updateSwimming reads the standing eye the tick just sampled, which is out of the water, the client stays
+     * out of the swim. Where it reads the eye of the tick before, which swam under water, the client swims on.
+     */
+    @ParameterizedTest
+    @CsvSource({"neoforge,true", "forge,false", "fabric,false"})
+    void aSampledEyeOverTheSurfaceDecidesTheNextSwimPerLoader(String brand, boolean staysOut)
+            throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
+            f.player.checkManager.getCheck(ClientBrand.class).restore(brand);
+            surface(f, FLOOR_Y + 1.2);
+            Vec3 velocity = attacked(f, rest(f));
+            assertEquals(List.of(SWIM, STAND), f.player.getPossibleEyeHeights());
+
+            // The standing client is in shallow water, so LocalPlayer#aiStep ends the sprint.
+            f.command(PlayerCommandAction.STOP_SPRINTING);
+            Vec3 delta = velocity.add(input(f));
+            position = position.add(delta.x, 0.0, delta.z);
+            PredictionResult next = f.tick(position, false);
+            assertTrue(exact(next), describe(next));
+            assertEquals(staysOut ? List.of(SWIM, STAND) : List.of(SWIM), f.player.getPossibleEyeHeights());
         }
     }
 
@@ -201,11 +244,16 @@ class JavaSwimExitEyeTest {
 
     /** A sprint-swim whose water then ends below the swimming eye, and one tick there; the velocity carried on. */
     private Vec3 surface(JavaTickFixture f) {
-        Vec3 velocity = swim(f, FLOOR_Y + 1.6);
+        return surface(f, FLOOR_Y + 1.6);
+    }
+
+    /** A sprint-swim at {@code y} whose water then ends at FLOOR_Y + 2, and one tick there; the velocity carried on. */
+    private Vec3 surface(JavaTickFixture f, double y) {
+        Vec3 velocity = swim(f, y);
         for (int x = -8; x <= 8; x++) {
-            for (int y = FLOOR_Y + 2; y <= FLOOR_Y + 3; y++) {
+            for (int layer = FLOOR_Y + 2; layer <= FLOOR_Y + 3; layer++) {
                 for (int z = -4; z <= 8; z++) {
-                    f.player.compensatedWorld.updateBlock(new BlockPos(x, y, z), BlockIds.AIR.defaultState());
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, layer, z), BlockIds.AIR.defaultState());
                 }
             }
         }
@@ -216,6 +264,12 @@ class JavaSwimExitEyeTest {
         assertTrue(exact(result), describe(result));
         assertTrue(f.player.swimState.swimming());
         return slowed(delta);
+    }
+
+    /** The swimmer at rest where it is: a damping leaves no trace in its next movement. */
+    private Vec3 rest(JavaTickFixture f) {
+        f.place(position, Vec3.ZERO);
+        return Vec3.ZERO;
     }
 
     private static JavaPredictionCarry.State dryEye(JavaPredictionCarry.State state) {

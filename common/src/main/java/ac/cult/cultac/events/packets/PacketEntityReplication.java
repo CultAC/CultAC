@@ -1946,7 +1946,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     && !player.compensatedEntities.getSelf().inVehicle()) {
                 player.checkManager.getSimulationProcessor().beginRide();
             }
+            PacketEntity left = player.compensatedEntities.playerEntity.getRiding();
             player.compensatedEntities.vehicles.applyVehiclePassengers(vehicleId, passengers);
+            if (left != null && left != player.compensatedEntities.playerEntity.getRiding())
+                for (PacketEntity rider : left.passengers) rider.keepPathOfLocalRidingTree(player);
             if (mountsLocalPlayer) {
                 player.vehicleData.wasVehicleSwitch = true;
                 // A velocity the client handled before this mount was for the player; Entity#rideTick zeroes it.

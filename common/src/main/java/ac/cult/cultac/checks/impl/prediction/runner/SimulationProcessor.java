@@ -2187,7 +2187,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             } else {
                 stayed = !swim.exitSwimming()
                         && !sprintAnnounced
-                        && !swim.exitUnderwaterInEvery(this.wasUnderwater(result, carryBefore, eyeContactBefore, true));
+                        && !this.player.loaderFluids.mustStartSwim(
+                                swim.exitUnderwaterInEvery(
+                                        this.wasUnderwater(result, carryBefore, eyeContactBefore, true)),
+                                this.exitEyeInWater(from, exit),
+                                true);
             }
         }
         if (!left && !stayed) {
@@ -2700,6 +2704,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return List.of(this.player.compensatedEntities.getSelf().deltaMovement);
     }
 
+    /** The xxa/zza a ridden root's getRiddenInput may read before the rider ticks, the context's own first. */
+    public List<Vec3> riderMovementInputs() {
+        return this.passengerRideTick.movementInputs();
+    }
+
     /** LivingEntity#jumping of the local player, which a ridden root's getRiddenInput reads before the rider ticks. */
     public boolean riderJumping() {
         return this.passengerRideTick.jumping();
@@ -2873,6 +2882,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         // A client in the air falls: one that stays where it is was not left there by its own travel.
         if (this.leftInAir && !reportedOnGround) this.lastOnGround = DesyncStatus.TRUE;
         this.leftInAir = false;
+        // Minecraft#handleKeybinds of the next tick reads the ground this travel ends on.
+        this.player.packetStateData.packetPlayerOnGround = reportedOnGround;
         boolean flyingThroughTravel = this.keepsFlyingThroughTravel(this.player.onGround);
         // LocalPlayer#sendPosition withholds a move within 2.0E-4 of xLast; no travel reaches one past the guard.
         Vec3 sent = this.player.packetStateData.lastSentTickPosition;
@@ -3085,7 +3096,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * Entity#onGround; nothing is committed.
      */
     public JavaUnreportedTravel.End unreportedVehicleTravel(PacketEntity root, Vec3 from, float yaw, float pitch) {
-        if (!this.passengerRideTick.movementInput().equals(Vec3.ZERO) || this.passengerRideTick.jumping()) return null;
+        if (!this.passengerRideTick.movementInputs().getFirst().equals(Vec3.ZERO) || this.passengerRideTick.jumping())
+            return null;
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
         boolean onGround = this.player.onGround;
         this.player.onGround = this.movementStartOnGround(onGround);
@@ -3811,7 +3823,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         var border = player.checkManager.getWorldBorder();
         boolean preferred = border.getUncertainGather();
         border.watchUncertainGather();
-        PredictionResult selected = predict(
+        PredictionResult selected = predictSwimStarts(
                 player,
                 startingVel,
                 lastPrediction,
@@ -3829,7 +3841,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             stepCollisionMemo.clear();
             border.setUncertainGather(!preferred);
             try {
-                PredictionResult other = predict(
+                PredictionResult other = predictSwimStarts(
                         player,
                         startingVel,
                         lastPrediction,
@@ -3853,6 +3865,138 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         selected.getSimulationContext().setLoaderBuildShown(false);
         selected.getSimulationContext().setOpenBorderGather(true);
         return selected;
+    }
+
+    /**
+     * The prediction by the rule the player last started a swim on, and by the other one the client may follow when that
+     * one fails in a tick whose swim they disagree on. An accepted movement keeps its rule for the next predictions.
+     */
+    private PredictionResult predictSwimStarts(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile) {
+        var fluids = player.loaderFluids;
+        boolean preferred = fluids.prefersOtherSwimStart();
+        try {
+            fluids.selectSwimStart(preferred);
+            PredictionResult selected = predictSwimEnds(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            if (!fluids.swimStartOpen() || selected.getFlags().isEmpty() || selected.isExempt()) return selected;
+            fluids.selectSwimStart(!preferred);
+            PredictionResult other = predictSwimEnds(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            if (!JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) return selected;
+            if (!testing && other.getFlags().isEmpty()) fluids.preferSwimStart(!preferred);
+            return other;
+        } finally {
+            fluids.selectSwimStart(fluids.prefersOtherSwimStart());
+        }
+    }
+
+    /**
+     * The prediction of a swimmer an attack may have taken out of the swim. Player#causeExtraKnockback damps
+     * deltaMovement and clears the sprint together, before Entity#baseTick's updateSwimming, so the client that was
+     * damped travels this tick out of the swim. Only a movement that client makes and no undamped swimmer does ends
+     * the engine's swim.
+     */
+    private PredictionResult predictSwimEnds(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile) {
+        PredictionResult selected = predict(
+                player,
+                startingVel,
+                lastPrediction,
+                target,
+                start,
+                end,
+                testing,
+                xRot,
+                yRot,
+                authoredMovementFrame,
+                movementProfile);
+        int certain = player.minPlayerAttackSlow;
+        int possible = player.maxPlayerAttackSlow;
+        if (possible <= certain
+                || !player.knowsActingPose()
+                || selected.isExempt()
+                || !selected.getSimulationContext().getWorldData().isSwimming()) return selected;
+        // Out of the swim with its eye out of the water, LocalPlayer#aiStep cannot sprint again: that client would have
+        // announced STOP_SPRINTING.
+        if (player.isSprinting
+                && !selected.getSimulationContext().getWorldData().isUnderwater()
+                && !this.isLastWorldEyeInWater()) return selected;
+        try {
+            player.sprintState.assumeAttackReset(true);
+            PredictionResult ended = predict(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            player.sprintState.assumeAttackReset(false);
+            if (!ended.getFlags().isEmpty()) return selected;
+            if (!selected.getFlags().isEmpty()) return ended;
+            player.maxPlayerAttackSlow = certain;
+            PredictionResult kept = predict(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            return kept.getFlags().isEmpty() ? selected : ended;
+        } finally {
+            player.sprintState.assumeAttackReset(false);
+            player.maxPlayerAttackSlow = possible;
+        }
     }
 
     /**
@@ -4747,7 +4891,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         // the rider's last LocalPlayer#applyInput stored, with the sneak and item-use scale of that tick. Bedrock
         // keeps the staged raw keys.
         Vec3 vehicleInputs = !player.isBedrockMovement()
-                ? this.passengerRideTick.movementInput()
+                ? this.passengerRideTick.movementInputs().getFirst()
                 : vehicleInputs(player.boatData.vehicleHoriz, player.boatData.vehicleForward);
         MainSupportingBlockData lastTickSupport = this.lastTickSupport(lastPrediction);
         SimulationContext context = new SimulationContext(

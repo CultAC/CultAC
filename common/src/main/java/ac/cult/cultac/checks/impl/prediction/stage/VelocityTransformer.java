@@ -379,12 +379,21 @@ public class VelocityTransformer {
             return input;
         }
 
-        Vec3 riddenInput = getExactControlledRideableInput(player, vehicle);
+        Vec3 riddenInput = getExactControlledRideableInput(player, vehicle, simulationContext.getHorseInputs());
         if (riddenInput == null) {
             return input;
         }
 
         List<Vec3> inputVectors = exactRideableInputVectors(player, riddenInput);
+        if (!player.isBedrockMovement()) {
+            List<Vec3> riderInputs =
+                    player.checkManager.getSimulationProcessor().riderMovementInputs();
+            for (int i = 1; i < riderInputs.size(); i++) {
+                Vec3 other = getExactControlledRideableInput(player, vehicle, riderInputs.get(i));
+                for (Vec3 vector : exactRideableInputVectors(player, other))
+                    addDistinctInputVector(inputVectors, vector);
+            }
+        }
         if (inputVectors.isEmpty()) {
             return input;
         }
@@ -416,7 +425,8 @@ public class VelocityTransformer {
         vectors.add(candidate);
     }
 
-    private Vec3 getExactControlledRideableInput(CultPlayer player, PacketEntity vehicle) {
+    /** The travel input {@code vehicle} makes of its rider's {@code inputs}. */
+    private Vec3 getExactControlledRideableInput(CultPlayer player, PacketEntity vehicle, Vec3 inputs) {
         if (vehicle.type == EntityTypeIds.PIG || vehicle.type == EntityTypeIds.STRIDER) {
             // Pig#getRiddenInput and Strider#getRiddenInput ignore controller selfInput and return
             // Vec3(0, 0, 1) once the saddled first passenger can control the mount.
@@ -424,7 +434,6 @@ public class VelocityTransformer {
         }
 
         // A Java context carries the rider's xxa/zza themselves; a Bedrock one the raw keys.
-        Vec3 inputs = simulationContext.getHorseInputs();
         boolean rawKeys = player.isBedrockMovement();
         if (vehicle instanceof PacketEntityHorse) {
             return getExactHorseFamilyRiddenInput(inputs, rawKeys);
@@ -701,16 +710,17 @@ public class VelocityTransformer {
     /**
      * Minecraft#tick runs handleKeybinds, whose MultiPlayerGameMode#attack reaches Player#attack's X/Z damping, before
      * ClientLevel#tickEntities: the entities ticking before the player push the damped velocity, and the player's own
-     * Entity#baseTick current follows.
+     * Entity#baseTick current follows. {@code reset}: only with the damping of a possible attack.
      */
-    public List<PredVector> applyAttackSlow(List<PredVector> input) {
+    public List<PredVector> applyAttackSlow(List<PredVector> input, boolean reset) {
         if (simulationContext.getMaxAttackSlow() == 0 || simulationContext.getVehicle() != null)
             return input; // Do nothing
 
         List<PredVector> output = new ArrayList<>();
 
+        int first = reset ? simulationContext.getMinAttackSlow() + 1 : 0;
         for (PredVector vector : input) {
-            for (int i = 0; i <= Math.min(5, simulationContext.getMaxAttackSlow()); i++) {
+            for (int i = first; i <= Math.min(5, simulationContext.getMaxAttackSlow()); i++) {
                 Vec3 multVector = new Vec3(1, 1, 1);
                 for (int j = 0; j < i; j++) {
                     multVector = multVector.multiply(attackSlowMultiplier);

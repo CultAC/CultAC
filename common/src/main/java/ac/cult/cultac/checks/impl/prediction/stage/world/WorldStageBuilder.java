@@ -246,18 +246,12 @@ public class WorldStageBuilder {
                                 ClientFluidQueries.fluidAt(
                                         player.compensatedWorld, BlockPos.containing(from.x, from.y, from.z)),
                                 FluidTags.WATER);
-        // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
-        // isUnderWater is the eye the previous one left.
-        boolean swimStartEye =
-                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
-                        ? eyeInWater
-                        : underwater;
         boolean swimming = simulationContext.getVehicle() == null
                 && (player.isBedrockMovement() || !FlightToggle.flyingBeforeAiStep(player))
                 && player.sprintState.flagBeforeAiStep()
                 && (player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR
                         ? (bedrockFluidBounds == null ? isInWater : bedrockFluidBounds.water())
-                        : swimStartEye && waterAtFeet);
+                        : startsSwim(player, simulationContext, underwater, eyeInWater, waterAtFeet));
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(
@@ -371,6 +365,17 @@ public class WorldStageBuilder {
             return;
         player.intersectedWithNetherPortal =
                 javaNetherPortalInReach(player, context) && JavaInsideBlockEffects.visitsNetherPortal(player, result);
+    }
+
+    /**
+     * Entity#updateSwimming of a sprinting player out of the swim. From 26.4 it reads isEyeInFluid, the eye this
+     * Entity#baseTick just sampled, where LocalPlayer's isUnderWater is the eye the previous one left.
+     */
+    private static boolean startsSwim(
+            CultPlayer player, SimulationContext context, boolean underwater, boolean eyeInWater, boolean waterAtFeet) {
+        return !player.isBedrockMovement() && context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                ? eyeInWater && waterAtFeet
+                : player.loaderFluids.startsSwim(underwater, eyeInWater, waterAtFeet);
     }
 
     private boolean javaNetherPortalInReach(CultPlayer player, SimulationContext context) {

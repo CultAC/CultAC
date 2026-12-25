@@ -158,7 +158,10 @@ public final class JavaMovementEngine implements MovementEngine {
                                     transformer.generateMovementVectors(
                                             player,
                                             JavaEntityVelocityTicks.beforeTravel(
-                                                    player, context, transformer.applyAttackSlow(starts)))))));
+                                                    player,
+                                                    context,
+                                                    transformer.applyAttackSlow(
+                                                            starts, player.sprintState.attackResetAssumed())))))));
         }
         List<PredVector> routed = JavaMathRouter.route(context, candidates);
         List<PredVector> gliding = ElytraTransform.candidates(context, routed);

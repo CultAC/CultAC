@@ -1391,7 +1391,12 @@ class JavaEntityPushTest {
 
     private static JavaTickFixture standingBesideARemoteRider(Vec3 vehicle, Vec3 mountedFrom, Vec3 target)
             throws Exception {
-        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        return standingBesideARemoteRider(ClientVersion.V_1_21_11, vehicle, mountedFrom, target);
+    }
+
+    private static JavaTickFixture standingBesideARemoteRider(
+            ClientVersion client, Vec3 vehicle, Vec3 mountedFrom, Vec3 target) throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.of(client.getProtocolVersion()), client);
         f.place(STANDING, Vec3.ZERO);
         f.input(NONE);
         assertExact(f.tick(STANDING, true));
@@ -1401,6 +1406,111 @@ class JavaEntityPushTest {
         f.setPassengers(100, List.of(RIDER_PLAYER));
         f.pongThrough(f.player.lastTransactionSent.get());
         return f;
+    }
+
+    /**
+     * A mob in a boat takes a third of the way from its seat to the position the server sent before it pushes, and
+     * Entity#positionRider seats it again after the push: a zombie's update interval is 3 ticks.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aMobInABoatPushesFromItsInterpolationStep(ClientVersion client) throws Exception {
+        try (var f = standingBesideAMobInABoat(client)) {
+            move(f, RIDER_MOB, (short) 0, (short) 0);
+            assertExact(f.tick(STANDING, true));
+            assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aMobInABoatWithoutAPacketPushesNobody(ClientVersion client) throws Exception {
+        try (var f = standingBesideAMobInABoat(client)) {
+            assertExact(f.tick(STANDING, true));
+            PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
+            assertFalse(exact(claimed), describe(claimed));
+        }
+    }
+
+    private static final int BOAT = 110;
+    private static final int RIDER_MOB = 111;
+
+    /** The mob's last synced position is {@link #ROT_TARGET}; it sits at rest in a boat at {@link #FAR_VEHICLE}. */
+    private static JavaTickFixture standingBesideAMobInABoat(ClientVersion client) throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.of(client.getProtocolVersion()), client);
+        f.place(STANDING, Vec3.ZERO);
+        f.input(NONE);
+        assertExact(f.tick(STANDING, true));
+        f.player.packetEntityReplication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, FAR_VEHICLE, 0, 0, 0, -1);
+        f.player.packetEntityReplication.addEntity(RIDER_MOB, EntityTypeIds.ZOMBIE, ROT_MOUNTED_FROM, 0, 0, 0, -1);
+        positionSync(f, RIDER_MOB, ROT_TARGET);
+        f.setPassengers(BOAT, List.of(RIDER_MOB));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        for (int i = 0; i < 6; i++) assertExact(f.tick(STANDING, true));
+        return f;
+    }
+
+    /** Half of the way to it from the seat on {@link #FAR_VEHICLE} lands the rider 0.5 along Z from STANDING. */
+    private static final Vec3 STEPPED_TARGET = new Vec3(0.5, FLOOR_Y + 1, 2 * 1.0 - FAR_VEHICLE.z);
+
+    private static Vec3 firstStepTarget(ClientVersion client) {
+        return client == ClientVersion.V_26_3 ? STEPPED_TARGET : ROT_TARGET;
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aPositionMoveStepsARemoteRiderFromItsSeat(ClientVersion client) throws Exception {
+        try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, firstStepTarget(client))) {
+            for (int i = 0; i < 6; i++) assertExact(f.tick(STANDING, true));
+            move(f, RIDER_PLAYER, (short) 0, (short) 0);
+            assertExact(f.tick(STANDING, true));
+            assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aRiderOfTheVehicleThePlayerLeavesPushesFromItsInterpolationStep(ClientVersion client) throws Exception {
+        try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, firstStepTarget(client))) {
+            f.setPassengers(100, List.of(f.player.entityID, RIDER_PLAYER));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int i = 0; i < 6; i++) f.rideTick();
+            f.setPassengers(100, List.of(RIDER_PLAYER));
+            move(f, RIDER_PLAYER, (short) 0, (short) 0);
+            f.place(STANDING, Vec3.ZERO);
+            assertExact(f.tick(STANDING, true));
+            assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aRemoteRiderWithoutAPacketStaysAtItsSeat(ClientVersion client) throws Exception {
+        try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, firstStepTarget(client))) {
+            for (int i = 0; i < 7; i++) assertExact(f.tick(STANDING, true));
+            PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
+            assertFalse(exact(claimed), describe(claimed));
+        }
+    }
+
+    private static void move(JavaTickFixture f, int id, short dx, short dz) {
+        var move = new ClientboundMoveEntity(
+                id, new EntityDelta.Linear(dx, (short) 0, dz), 0.0F, 0.0F, false, true, false);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, move, false);
+        f.player.packetEntityReplication.onMoveEntity(event, f.player, move);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     /** ClientPacketListener#handleMoveEntity of a rotation-only move turning entity {@code id} to {@code yaw}. */
