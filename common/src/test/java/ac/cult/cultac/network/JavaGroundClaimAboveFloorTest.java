@@ -305,6 +305,31 @@ class JavaGroundClaimAboveFloorTest {
         }
     }
 
+    /** A key across or against the glide pushes the client there, not along: the ground's friction still slows it. */
+    @Test
+    void aKeyHeldBesideTheGlideCoastsNoFurther() throws Exception {
+        for (boolean back : new boolean[] {false, true}) {
+            try (var f = falling()) {
+                f.input(new ServerboundPlayerInput(false, back, false, !back, false, false, false));
+                f.player.xRot = 0;
+                f.place(HOVER, new Vec3(0, FALL.y, 0.5));
+                double x = HOVER.x, z = HOVER.z, across = 0, along = 0.5;
+                int setback = -1;
+                for (int tick = 0; tick < 20 && setback < 0; tick++) {
+                    if (back) along -= 0.02F * 0.98F;
+                    else across -= 0.02F * 0.98F;
+                    x += across;
+                    z += along;
+                    f.tick(new Vec3(x, FLOOR_Y + 0.01, z), true);
+                    if (f.player.getSetbackTeleportUtil().isPendingSetback()) setback = tick;
+                    across *= 0.91F;
+                    along *= 0.91F;
+                }
+                assertEquals(2, setback, "against " + back);
+            }
+        }
+    }
+
     /**
      * A client on a floor the engine holds a little lower. LivingEntity#travelInAir reads the friction and the ground
      * before its move: the landing keeps the air's, and the first step onto stone keeps the ice's.

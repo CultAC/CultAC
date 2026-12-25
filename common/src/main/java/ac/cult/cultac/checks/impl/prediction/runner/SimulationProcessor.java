@@ -2671,20 +2671,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 || !start.getPacketModifiers().isEmpty()
                 || start.isJump()) return 0;
         Vec3 move = result.getTarget();
-        double input = 0;
+        double x = before.travel().x * before.friction();
+        double z = before.travel().z * before.friction();
+        double onFloor = 0;
         if (JavaTravelInputs.usesReportedKeys(this.player, context)) {
-            for (Vec3 keys : ClientKeyInput.groundInputs(this.player, context))
-                input = Math.max(input, Math.hypot(keys.x, keys.z));
+            for (Vec3 keys : ClientKeyInput.groundInputs(this.player, context)) {
+                // Entity#move leaves no speed on an axis a wall stopped.
+                for (double keptX : new double[] {0, x})
+                    for (double keptZ : new double[] {0, z})
+                        onFloor = Math.max(onFloor, Math.hypot(keptX + keys.x, keptZ + keys.z));
+            }
         } else {
             for (float speed : context.getGroundMoveRelativeSpeeds(this.player, ClientSprintState.Outcome.ANY))
-                input = Math.max(input, speed);
+                onFloor = Math.max(onFloor, Math.hypot(x, z) + speed);
         }
-        return Math.max(
-                0,
-                Math.hypot(move.x, move.z)
-                        - Math.hypot(before.travel().x, before.travel().z) * before.friction()
-                        - input
-                        - EntityPush.maxHorizontalImpulse(context.getWorldData().getNumPushing()));
+        double pushed = EntityPush.maxHorizontalImpulse(context.getWorldData().getNumPushing());
+        return Math.max(0, Math.hypot(move.x, move.z) - onFloor - pushed);
     }
 
     /** {@code result}'s move without the velocity only earlier flagged reports explain, or null when it carried none. */
