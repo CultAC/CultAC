@@ -23,6 +23,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TrackerData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -30,6 +31,7 @@ import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -132,7 +134,7 @@ class RejectedRideTickTest {
             if (walks) f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
             tick(f, AT);
             double target = AT.z + 0.6;
-            teleportHorse(f, new Vec3(AT.x, AT.y, target));
+            teleportHorse(f, HORSE, new Vec3(AT.x, AT.y, target));
             double z = AT.z;
             double last = z;
             double velocity = 0;
@@ -290,6 +292,38 @@ class RejectedRideTickTest {
         assertEquals(spent[0], spent[1], 1.0E-9);
     }
 
+    /** The path of the horse the player steers and that of a horse beside it both take one step in a rejected tick. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aRejectedTickStepsTheRidersHorseAndTheOneBesideItOnce(ClientVersion version) throws Exception {
+        List<String> accepted = horsePaths(version, -1);
+        for (int rejected = 0; rejected < 3; rejected++)
+            assertEquals(accepted, horsePaths(version, rejected), "rejected " + rejected);
+    }
+
+    private static List<String> horsePaths(ClientVersion version, int rejected) throws Exception {
+        try (JavaTickFixture f = mount(version)) {
+            Vec3 beside = AT.add(3, 0, 0);
+            f.addEntity(HORSE + 1, "minecraft:horse", beside);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 20; tick++) tick(f, AT);
+            Vec3 target = AT.add(0, 0, 0.6);
+            teleportHorse(f, HORSE, target);
+            teleportHorse(f, HORSE + 1, beside.add(0, 0, 0.6));
+            List<String> paths = new ArrayList<>();
+            for (int tick = 0; tick < 4; tick++) {
+                rot(f);
+                f.moveVehicle(target, 0, 0, tick > 0);
+                if (tick == rejected) rejectedTickEnd(f);
+                else f.tickEnd();
+                PacketEntity other = f.player.compensatedEntities.getEntity(HORSE + 1);
+                paths.add(horse(f).newPacketLocation.hasActiveInterpolationTarget() + " "
+                        + horse(f).clientPhysicalPosition + " " + other.clientPhysicalPosition);
+            }
+            return paths;
+        }
+    }
+
     /** A tick without a vehicle move leaves a vehicle the server moves where the server put it. */
     @ParameterizedTest
     @MethodSource("versions")
@@ -346,9 +380,9 @@ class RejectedRideTickTest {
         return f.moveVehicle(at, 0, 0, true);
     }
 
-    private static void teleportHorse(JavaTickFixture f, Vec3 to) {
+    private static void teleportHorse(JavaTickFixture f, int horse, Vec3 to) {
         var packet = new ClientboundTeleportEntity(
-                HORSE, new Vec3d(to.x, to.y, to.z), Vec3d.ZERO, 0, 0, Set.of(), true);
+                horse, new Vec3d(to.x, to.y, to.z), Vec3d.ZERO, 0, 0, Set.of(), true);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
         f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);

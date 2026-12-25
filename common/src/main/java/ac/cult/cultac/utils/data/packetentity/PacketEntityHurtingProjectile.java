@@ -135,6 +135,11 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         return type == EntityTypeIds.WIND_CHARGE || type == EntityTypeIds.BREEZE_WIND_CHARGE;
     }
 
+    @Override
+    public boolean movesItself() {
+        return true;
+    }
+
     /**
      * {@code AbstractHurtingProjectile#tick} on 1.21.2+ clients: {@code applyInertia}, then {@code setPos} to the first
      * hit of {@code ProjectileUtil#getHitResultOnMoveVector} or one delta movement on, then

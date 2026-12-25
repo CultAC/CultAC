@@ -2145,8 +2145,13 @@ public class CompensatedEntities {
 
     /** Ticks and seats the local player's own riding tree, unless the player steers its root. */
     public void tickOwnTree(Consumer<PacketEntity> tick) {
+        if (ticksOwnTree()) tickEntityTree(selfRidingRoot(), tick);
+    }
+
+    /** Whether the local player rides a ticking vehicle it does not steer. */
+    public boolean ticksOwnTree() {
         PacketEntity root = selfRidingRoot();
-        if (root != null && isTicking(root) && !vehicles.isLocallyTickedVelocityRoot(root)) tickEntityTree(root, tick);
+        return root != null && isTicking(root) && !vehicles.isLocallyTickedVelocityRoot(root);
     }
 
     private void tickEntityTree(PacketEntity entity, Consumer<PacketEntity> tick) {

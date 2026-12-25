@@ -16,9 +16,9 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
@@ -40,6 +40,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
@@ -605,6 +606,132 @@ class RiderPickSeatTest {
             }
             return origins;
         }
+    }
+
+    /** The server moves a player beside the rider's cart as it moves the cart: rejected ticks move both alike. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aRiderReachesAPlayerMovedBesideItsCartAfterRejectedTicks(ClientVersion version) throws Exception {
+        assertTrue(reachBesideTheCart(version, 1, false, 3.0));
+        assertFalse(reachBesideTheCart(version, 1, false, 4.0));
+        for (int ticks = 1; ticks <= 3; ticks++) {
+            for (double gap : new double[] {3.0, 4.0}) {
+                assertEquals(
+                        reachBesideTheCart(version, ticks, false, gap),
+                        reachBesideTheCart(version, ticks, true, gap),
+                        ticks + " ticks, gap " + gap);
+            }
+        }
+    }
+
+    /** Whether an attack on the player {@code gap} beside the cart passes after {@code ticks} ticks of both moves. */
+    private static boolean reachBesideTheCart(ClientVersion version, int ticks, boolean rejected, double gap)
+            throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            Vec3 beside = DISPLAY_AT.add(-gap, 0, 0);
+            mount(f, VEHICLE, EntityTypeIds.MINECART, beside);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 4; tick++) f.rideTick();
+            place(f, VEHICLE, DISPLAY_AT.add(3.0, 0, 0), true);
+            place(f, TARGET, beside.add(3.0, 0, 0), true);
+            for (int tick = 0; tick < ticks; tick++) {
+                if (rejected) rejectRideTick(f);
+                else f.rideTick();
+            }
+
+            PlayerHitboxes hitboxes = attack(f, 90.0F, 0.0F);
+            return hitboxes.violations + f.player.checkManager.getCheck(PlayerReach.class).violations == 0;
+        }
+    }
+
+    /** No server position ends the way of a bullet beside the cart: rejected ticks in a row move it once. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void rejectedTicksInARowMoveABulletBesideTheCartOnce(ClientVersion version) throws Exception {
+        for (int rejected = 1; rejected <= 3; rejected++) {
+            try (var f = new JavaTickFixture()) {
+                JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+                mount(f, VEHICLE, EntityTypeIds.MINECART, DISPLAY_AT.add(0, 0, 5));
+                f.addEntity(UPPER_STAND, "minecraft:shulker_bullet", DISPLAY_AT.add(5, 0, 0));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.entityMotion(UPPER_STAND, new Vec3(0, 0, 0.25));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.rideTick();
+                PacketEntity bullet = f.player.compensatedEntities.getEntity(UPPER_STAND);
+                double z = bullet.clientPhysicalPosition.z;
+                for (int tick = 0; tick < rejected; tick++) rejectRideTick(f);
+                assertEquals(z + 0.25, bullet.clientPhysicalPosition.z, 1.0E-9, rejected + " rejected");
+            }
+        }
+    }
+
+    /** A vehicle that follows the server ends on the last position the client answered after three steps. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void tenRejectedTicksMoveTheRiderAsTenAcceptedOnes(ClientVersion version) throws Exception {
+        List<List<Vec3>> accepted = tenTicks(version, false);
+        assertEquals(accepted, tenTicks(version, true));
+        assertEquals(accepted.getFirst().getFirst().x + 3.0, accepted.get(3).getFirst().x, 1.0E-6);
+        assertEquals(accepted.get(3), accepted.getLast());
+    }
+
+    private static List<List<Vec3>> tenTicks(ClientVersion version, boolean rejected) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mount(f, VEHICLE, EntityTypeIds.ARMOR_STAND, DISPLAY_AT.add(0, 20.0, 0));
+            for (int tick = 0; tick < 4; tick++) f.rideTick();
+            place(f, VEHICLE, DISPLAY_AT.add(3.0, 0, 0), true);
+            List<List<Vec3>> origins = new ArrayList<>(List.of(origins(f)));
+            for (int tick = 0; tick < 10; tick++) {
+                if (rejected) rejectRideTick(f);
+                else f.rideTick();
+                origins.add(origins(f));
+            }
+            return origins;
+        }
+    }
+
+    /** One client tick moves the rider's cart, its seat and the cart beside it one step each. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aRejectedRideTickStepsBothCartsOnce(ClientVersion version) throws Exception {
+        List<Vec3> accepted = cartsAfterATick(version, false);
+        assertEquals(accepted, cartsAfterATick(version, true));
+        assertEquals(DISPLAY_AT.x + 1.0, accepted.getFirst().x, 1.0E-6);
+    }
+
+    private static List<Vec3> cartsAfterATick(ClientVersion version, boolean rejected) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mountCartBeside(f, DISPLAY_AT.add(-3.2, 1.2, 0));
+            if (rejected) rejectRideTick(f);
+            else f.rideTick();
+            var entities = f.player.compensatedEntities;
+            List<Vec3> at = new ArrayList<>(List.of(
+                    entities.getEntity(VEHICLE).clientPhysicalPosition,
+                    entities.getEntity(UPPER_STAND).clientPhysicalPosition));
+            at.addAll(origins(f));
+            return at;
+        }
+    }
+
+    /** The player rides a cart, and the server moves it and one at {@code beside} three blocks along X. */
+    private static void mountCartBeside(JavaTickFixture f, Vec3 beside) throws Exception {
+        mount(f, VEHICLE, EntityTypeIds.MINECART, DISPLAY_AT.add(0, 20.0, 0));
+        f.player.packetEntityReplication.addEntity(UPPER_STAND, EntityTypeIds.MINECART, beside, 0, 0, 0, -1);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        for (int tick = 0; tick < 4; tick++) f.rideTick();
+        place(f, VEHICLE, DISPLAY_AT.add(3.0, 0, 0), true);
+        place(f, UPPER_STAND, beside.add(3.0, 0, 0), true);
     }
 
     /** A passive ride tick whose end is over the timer's budget, below the violations that set back. */

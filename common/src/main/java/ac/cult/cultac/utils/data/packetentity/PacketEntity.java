@@ -2070,6 +2070,11 @@ public class PacketEntity {
         return riding != null && firstRideTick == clientTick;
     }
 
+    /** Whether the client moves this entity on by its own delta movement between two server positions. */
+    public boolean movesItself() {
+        return false;
+    }
+
     /** The client ran the tick whose end the timer rejects, which acceptedClientTick does not count. */
     public void onRejectedTickEnd(int clientTick) {
         if (firstRideTick == clientTick) firstRideTick = Integer.MIN_VALUE;
