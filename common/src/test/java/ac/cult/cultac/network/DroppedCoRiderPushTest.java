@@ -94,6 +94,17 @@ class DroppedCoRiderPushTest {
     @ParameterizedTest
     @EnumSource(Case.class)
     void coRiderDroppedInTheSameTickPushesFromItsSteppedPacketPosition(Case c) throws Exception {
+        pushFromRiderMovedBeforeTheDrop(c, true);
+    }
+
+    /** The rider got its packet position while the player still sat beside it, and stays seated. */
+    @ParameterizedTest
+    @EnumSource(Case.class)
+    void coRiderMovedBeforeThePlayerIsDroppedPushesFromItsSteppedPacketPosition(Case c) throws Exception {
+        pushFromRiderMovedBeforeTheDrop(c, false);
+    }
+
+    private static void pushFromRiderMovedBeforeTheDrop(Case c, boolean dropsRider) throws Exception {
         try (var f = new JavaTickFixture()) {
             Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
             seatTogether(f);
@@ -101,7 +112,7 @@ class DroppedCoRiderPushTest {
             f.setPassengers(SEAT, List.of(RIDER));
             f.entityMotion(f.player.entityID, Vec3.ZERO);
             f.playerPosition(DROP, Vec3.ZERO, Set.of());
-            f.setPassengers(SEAT, List.of());
+            if (dropsRider) f.setPassengers(SEAT, List.of());
             f.pongThrough(f.player.lastTransactionSent.get());
             assertPush(f, c);
         }
