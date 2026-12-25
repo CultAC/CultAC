@@ -116,16 +116,18 @@ public final class FlightToggle {
         if (data.swimmingPossible)
             return prediction.getSimulationContext().getWorldData().mayBeInWater();
         Vec3 start = prediction.getSimulationContext().getStart();
+        boolean sampledEye = prediction.getSimulationContext().getWorldData().isEyeInWater();
+        boolean waterAtFeet = ClientFluidQueries.is(
+                player,
+                ClientFluidQueries.fluidAt(player.compensatedWorld, BlockPos.containing(start.x, start.y, start.z)),
+                FluidTags.WATER);
         // From 26.4 the start reads isEyeInFluid: the eye of the baseTick it runs in.
-        boolean eye = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
-                ? prediction.getSimulationContext().getWorldData().isEyeInWater()
-                : ClientFluidQueries.eyeContactInWater(player, data.eyeFluidContactBeforeTick);
-        return eye
-                && ClientFluidQueries.is(
-                        player,
-                        ClientFluidQueries.fluidAt(
-                                player.compensatedWorld, BlockPos.containing(start.x, start.y, start.z)),
-                        FluidTags.WATER);
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                ? sampledEye && waterAtFeet
+                : player.loaderFluids.mayStartSwim(
+                        ClientFluidQueries.eyeContactInWater(player, data.eyeFluidContactBeforeTick),
+                        sampledEye,
+                        waterAtFeet);
     }
 
     // LocalPlayer#move runs updateAutoJump after the move, with the client option open.

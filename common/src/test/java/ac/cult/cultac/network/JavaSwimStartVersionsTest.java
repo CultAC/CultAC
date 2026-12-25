@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.cultac.checks.impl.misc.ClientBrand;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.sprint.SprintI;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
@@ -31,12 +32,14 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * The eye a swim and a sprint start on. Through 26.3 Entity#updateSwimming and LocalPlayer#canStartSprinting read
  * LocalPlayer#isUnderWater, the eye the previous Entity#baseTick left; from 26.4 they read isEyeInFluid, the eye of the
- * baseTick they run in. LocalPlayer#isInShallowWater keeps isUnderWater in both.
+ * baseTick they run in. LocalPlayer#isInShallowWater keeps isUnderWater in both. Mod loaders patch
+ * canStartSwimming, which reads the later eye, into Entity#updateSwimming before 26.4 too.
  */
 class JavaSwimStartVersionsTest {
     private static final ServerboundPlayerInput FORWARD =
@@ -48,6 +51,10 @@ class JavaSwimStartVersionsTest {
     private static final ServerboundPlayerInput SNEAK_FORWARD_SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, true, true);
     private static final float YAW = 30.0F;
+    /** From an eye 0.031 over the surface: one that ends under it, and one that does not. */
+    private static final double SINK = 0.08;
+
+    private static final double SHALLOW_SINK = 0.03;
     private static final double SWIM = Pose.SWIMMING.eyeHeight;
     private static final double STAND = Pose.STANDING.eyeHeight;
 
@@ -61,13 +68,223 @@ class JavaSwimStartVersionsTest {
             names = {"V_26_3", "V_26_4"})
     void aSwimStartsOnTheEyeItsVersionReads(ClientVersion version) throws Exception {
         boolean sameTick = version == ClientVersion.V_26_4;
-        assertEquals(0.0D, sinkOffset(version, sameTick), 1.0E-9D);
-        assertTrue(sinkOffset(version, !sameTick) > 0.003D);
+        assertEquals(0.0D, sinkOffset(ProtocolVersion.MODEL, version, null, SINK, sameTick ? 1 : 0), 1.0E-9D);
+        assertTrue(sinkOffset(ProtocolVersion.MODEL, version, null, SINK, sameTick ? 0 : 1) > 0.003D);
     }
 
-    /** The offset of the tick that starts with the eye newly under water, moved as a swimmer or not. */
-    private static double sinkOffset(ClientVersion version, boolean swims) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+    @ParameterizedTest
+    @CsvSource({"V1_21_11,V_1_21_11,forge", "V1_21_11,V_1_21_11,neoforge", "V26_4,V_26_3,forge", "V26_4,V_26_3,neoforge"
+    })
+    void aLoadersSwimStartsOnTheEyeOfTheSameTick(ProtocolVersion protocol, ClientVersion version, String brand)
+            throws Exception {
+        assertEquals(0.0D, sinkOffset(protocol, version, brand, SINK, 1), 1.0E-9D);
+        assertTrue(sinkOffset(protocol, version, brand, SINK, 0) > 0.003D);
+    }
+
+    /**
+     * A sprinting fall through the surface so fast that the feet and the eye go under in one tick. The loader's client
+     * swims at once and keeps its sprint, while vanilla's older eye is still dry, so isInShallowWater ends the sprint.
+     */
+    @ParameterizedTest
+    @CsvSource({"forge,true", "neoforge,true", "fabric,false"})
+    void aFastFallIntoWaterKeepsOnlyALoadersSprint(String brand, boolean swims) throws Exception {
+        assertEquals(0.0D, fallOffset(brand, swims), 1.0E-9D);
+        assertTrue(fallOffset(brand, !swims) > 0.1D);
+    }
+
+    private static double fallOffset(String brand, boolean swims) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            claim(f, brand);
+            pool(f, FLOOR_Y + 9);
+            f.player.xRot = 0.0F;
+            f.player.yRot = 0.0F;
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 10.9, 0.5);
+            f.place(position, new Vec3(0, -3.0, 0.3));
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.input(FORWARD_SPRINT);
+            Vec3 delta = new Vec3(0, -3.0, 0.3).add(ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.025999999F, 0.0F));
+            position = position.add(delta);
+            var fell = f.tick(position, false);
+            assertEquals(0.0D, fell.getOffset(), 1.0E-9D, describe(fell));
+
+            double y = (delta.y - 0.08) * (double) 0.98F;
+            if (swims) y += (0.0 - y) * 0.06;
+            else f.command(PlayerCommandAction.STOP_SPRINTING);
+            Vec3 input = ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.02F, 0.0F);
+            return f.tick(position.add(delta.x * 0.91F + input.x, y, delta.z * 0.91F + input.z), false)
+                    .getOffset();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V1_21_11,V_1_21_11,fabric", "V26_4,V_26_3,fabric"})
+    void anotherBrandsSwimPullInThatTickIsFlagged(ProtocolVersion protocol, ClientVersion version, String brand)
+            throws Exception {
+        assertEquals(0.0D, sinkOffset(protocol, version, brand, SINK, 0), 1.0E-9D);
+        assertTrue(sinkOffset(protocol, version, brand, SINK, 1) > 0.003D);
+    }
+
+    /** The eye stays over the surface, so no client swims yet. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11,V_1_21_11,forge", "V1_21_11,V_1_21_11,neoforge", "V26_4,V_26_3,forge", "V26_4,V_26_3,neoforge"
+    })
+    void aLoadersSwimPullWithTheEyeOverTheWaterIsFlagged(ProtocolVersion protocol, ClientVersion version, String brand)
+            throws Exception {
+        assertEquals(0.0D, sinkOffset(protocol, version, brand, SHALLOW_SINK, 0), 1.0E-9D);
+        assertTrue(sinkOffset(protocol, version, brand, SHALLOW_SINK, 1) > 0.001D);
+    }
+
+    /**
+     * The water rises over a standing player's eye while the server's sprint flag is set and no key is held. The client
+     * announces that sprint only where Entity#updateSwimming started the swim on the new eye, as shouldStopSwimSprinting
+     * keeps it on the ground without forward impulse.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11,V_1_21_11,forge,false",
+        "V26_4,V_26_3,neoforge,false",
+        "V26_4,V_26_3,fabric forge:handshake,false",
+        "V1_21_11,V_1_21_11,fabric,true",
+        "V26_4,V_26_3,fabric,true"
+    })
+    void aServerSprintIsAnnouncedOnTheEyeTheSwimStartsOn(
+            ProtocolVersion protocol, ClientVersion version, String brand, boolean refused) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            claim(f, brand);
+            pool(f, FLOOR_Y);
+            Vec3 at = new Vec3(0.5, FLOOR_Y, 0.5);
+            f.place(at, Vec3.ZERO);
+            for (int tick = 0; tick < 3; tick++) {
+                PredictionResult rest = f.tick(at, true);
+                assertTrue(exact(rest), "tick " + tick + ": " + describe(rest));
+            }
+            layer(f, FLOOR_Y + 1, BlockIds.WATER.defaultState());
+            f.player.sprintState.onServerFlag(true);
+            assertStart(f, refused);
+        }
+    }
+
+    /**
+     * Where the client leaves its loader open it may start the swim on either eye, and moves no other way.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11,V_1_21_11,forge:handshake",
+        "V1_21_11,V_1_21_11,neoforge:register",
+        "V26_4,V_26_3,forge:handshake",
+        "V26_4,V_26_3,neoforge:register"
+    })
+    void aClientWhoseLoaderIsOpenMayUseEitherEye(ProtocolVersion protocol, ClientVersion version, String channel)
+            throws Exception {
+        String claim = "fabric " + channel;
+        assertEquals(0.0D, sinkOffset(protocol, version, claim, SINK, 0), 1.0E-9D);
+        assertEquals(0.0D, sinkOffset(protocol, version, claim, SINK, 1), 1.0E-9D);
+        assertTrue(sinkOffset(protocol, version, claim, SINK, 2) > 0.003D);
+        assertTrue(sinkOffset(protocol, version, claim, SHALLOW_SINK, 1) > 0.001D);
+    }
+
+    /**
+     * A sprinter whose eye is in water over a dry block at its feet: only a loader that leaves out
+     * vanilla's test of that block swims there and is pulled toward the straight up look.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11,V_1_21_11,forge,true",
+        "V26_4,V_26_3,forge,true",
+        "V1_21_11,V_1_21_11,neoforge,false",
+        "V26_4,V_26_3,neoforge,false",
+        "V1_21_11,V_1_21_11,fabric,false",
+        "V26_4,V_26_3,fabric,false"
+    })
+    void aSwimOverDryFeetFollowsTheLoader(ProtocolVersion protocol, ClientVersion version, String brand, boolean swims)
+            throws Exception {
+        assertEquals(0.0D, dryFeetOffset(protocol, version, brand, swims), 1.0E-9D);
+        assertTrue(dryFeetOffset(protocol, version, brand, !swims) > 0.03D);
+    }
+
+    private static double dryFeetOffset(ProtocolVersion protocol, ClientVersion version, String brand, boolean swims)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            claim(f, brand);
+            layer(f, FLOOR_Y + 1, BlockIds.WATER.defaultState());
+            layer(f, FLOOR_Y + 2, BlockIds.WATER.defaultState());
+            f.player.xRot = 0.0F;
+            f.player.yRot = -90.0F;
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 0.5, 0.5);
+            f.place(position, Vec3.ZERO);
+            var hung = f.tick(position, false);
+            assertEquals(0.0D, hung.getOffset(), 1.0E-9D, describe(hung));
+
+            // LivingEntity#getFluidFallingAdjustedMovement's fall; no key is held, so aiStep ends the server's sprint.
+            f.player.sprintState.onServerFlag(true);
+            double y = swims ? -0.005 + (1.0 + 0.005) * 0.06 : -0.005;
+            return f.tick(position.add(0.0, y, 0.0), false).getOffset();
+        }
+    }
+
+    /**
+     * A sprinter whose eye was under the surface a tick ago and is over it now. The older eye starts the swim, except
+     * where the loader reads the new eye alone.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_9,V_1_21_9,neoforge,true,true",
+        "V1_21_11,V_1_21_11,neoforge,false,true",
+        "V26_4,V_26_3,neoforge,false,true",
+        "V1_21_11,V_1_21_11,forge,true,false",
+        "V26_4,V_26_3,forge,true,false",
+        "V1_21_11,V_1_21_11,fabric,true,false",
+        "V26_4,V_26_3,fabric,true,false"
+    })
+    void anEyeThatLeftTheWaterStartsASwimPerLoader(
+            ProtocolVersion protocol, ClientVersion version, String brand, boolean swims, boolean stays)
+            throws Exception {
+        assertOffset(swims, riseOffset(protocol, version, brand, true));
+        assertOffset(stays, riseOffset(protocol, version, brand, false));
+    }
+
+    private static void assertOffset(boolean possible, double offset) {
+        if (possible) assertEquals(0.0D, offset, 1.0E-9D);
+        else assertTrue(offset > 0.001D, "offset " + offset);
+    }
+
+    private static double riseOffset(ProtocolVersion protocol, ClientVersion version, String brand, boolean swims)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            claim(f, brand);
+            pool(f, FLOOR_Y + 2);
+            f.player.xRot = 0.0F;
+            f.player.yRot = 0.0F;
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 1.25, 0.5);
+            f.place(position, new Vec3(0, 0.05, 0));
+            f.input(FORWARD);
+            Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, 0.0F);
+            position = position.add(input.x, 0.05, input.z);
+            var rose = f.tick(position, false);
+            assertEquals(0.0D, rose.getOffset(), 1.0E-9D, describe(rose));
+
+            // The server's flag is set before the tick: a swimmer announces the sprint aiStep keeps, any other ends it.
+            f.player.sprintState.onServerFlag(true);
+            if (swims) f.command(PlayerCommandAction.START_SPRINTING);
+            Vec3 velocity = new Vec3(input.x * 0.8F, (double) 0.05 * 0.8F - 0.005, input.z * 0.8F);
+            double y = swims ? velocity.y + (0.0 - velocity.y) * 0.06 : velocity.y;
+            return f.tick(position.add(velocity.x + input.x, y, velocity.z + input.z), false)
+                    .getOffset();
+        }
+    }
+
+    /** The client's brand, and a channel it registers after a space. */
+    static void claim(JavaTickFixture f, String claim) {
+        String[] parts = claim.split(" ");
+        f.player.checkManager.getCheck(ClientBrand.class).restore(parts[0]);
+        if (parts.length > 1) f.player.pluginChannelManager.handleChannelRegistered(parts[1]);
+    }
+
+    /** The offset of the tick after the eye sank by {@code sink}, moved by {@code pulls} of a swimmer's pull. */
+    private static double sinkOffset(
+            ProtocolVersion protocol, ClientVersion version, String claim, double sink, int pulls) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            if (claim != null) claim(f, claim);
             pool(f, FLOOR_Y + 2);
             f.player.xRot = 0.0F;
             f.player.yRot = 0.0F;
@@ -82,24 +299,25 @@ class JavaSwimStartVersionsTest {
             assertEquals(0.0D, rose.getOffset(), 1.0E-9D, describe(rose));
 
             // LocalPlayer#isUnderWater still holds, so the sprint starts; the server's velocity sinks the eye again.
-            f.pongThrough(f.velocity(new Vec3(0, -0.08, 0)));
+            f.pongThrough(f.velocity(new Vec3(0, -sink, 0)));
             f.command(PlayerCommandAction.START_SPRINTING);
             f.input(FORWARD_SPRINT);
             input = ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.02F, 0.0F);
-            Vec3 delta = new Vec3(input.x, -0.08, input.z);
+            Vec3 delta = new Vec3(input.x, -sink, input.z);
             position = position.add(delta);
             var sank = f.tick(position, false);
             assertEquals(0.0D, sank.getOffset(), 1.0E-9D, describe(sank));
 
             // The sprinting 0.9F slowDown without fluid gravity, then Player#travel's level-look pull for a swimmer.
             Vec3 velocity = new Vec3(delta.x * 0.9F, delta.y * 0.8F, delta.z * 0.9F);
-            double y = swims ? velocity.y + (0.0 - velocity.y) * 0.06 : velocity.y;
+            double y = pulls == 0 ? velocity.y : velocity.y + (0.0 - velocity.y) * 0.06 * pulls;
             // Out of the swim LocalPlayer#aiStep ends the sprint of a player in shallow water before the travel.
-            if (!swims) f.command(PlayerCommandAction.STOP_SPRINTING);
+            if (pulls == 0) f.command(PlayerCommandAction.STOP_SPRINTING);
             position = position.add(velocity.x + input.x, y, velocity.z + input.z);
             double offset = f.tick(position, false).getOffset();
-            // LocalPlayer#aiStep's flight toggle reads the swim this tick's Entity#updateSwimming left.
-            if (offset < 1.0E-9D) assertEquals(swims, f.player.packetStateData.swimmingPossible);
+            // LocalPlayer#aiStep's flight toggle reads the swim this tick's Entity#updateSwimming may have left.
+            boolean either = claim != null && claim.contains(" ") && sink == SINK;
+            if (offset < 1.0E-9D) assertEquals(pulls > 0 || either, f.player.packetStateData.swimmingPossible);
             return offset;
         }
     }
@@ -129,18 +347,21 @@ class JavaSwimStartVersionsTest {
 
             // The water now ends under the crouching eye; the last Entity#baseTick sampled it in the deeper water.
             layer(f, FLOOR_Y + 1, BlockIds.AIR.defaultState());
-            SprintI check = f.player.checkManager.getCheck(SprintI.class);
-            check.setEnabled(true);
-            check.reload();
-            check.violations = 0;
             f.input(SNEAK_FORWARD_SPRINT);
-            var start = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_SPRINTING, 0);
-            var event = f.event(ServerboundPackets.PLAYER_COMMAND, start);
-            new PacketEntityAction().onPlayerCommand(event, f.player, start);
-            boolean refused = version == ClientVersion.V_26_4;
-            assertEquals(refused, event.isCancelled());
-            assertEquals(refused ? 1 : 0, check.violations);
+            assertStart(f, version == ClientVersion.V_26_4);
         }
+    }
+
+    private static void assertStart(JavaTickFixture f, boolean refused) throws Exception {
+        SprintI check = f.player.checkManager.getCheck(SprintI.class);
+        check.setEnabled(true);
+        check.reload();
+        check.violations = 0;
+        var start = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_SPRINTING, 0);
+        var event = f.event(ServerboundPackets.PLAYER_COMMAND, start);
+        new PacketEntityAction().onPlayerCommand(event, f.player, start);
+        assertEquals(refused, event.isCancelled());
+        assertEquals(refused ? 1 : 0, check.violations);
     }
 
     /**

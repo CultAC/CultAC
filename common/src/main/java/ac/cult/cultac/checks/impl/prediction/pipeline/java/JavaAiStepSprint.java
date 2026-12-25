@@ -19,6 +19,7 @@ import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.JavaLoaderFluids;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -217,15 +218,17 @@ public final class JavaAiStepSprint {
 
     /**
      * Whether Entity#updateSwimming may leave the player swimming before this tick's aiStep: a swimmer keeps the swim in
-     * water, and a set flag starts one with the eye in water. From 26.4 that eye is sampled where the tick starts, which
-     * a shove before the travel leaves open.
+     * water, and a set flag starts one with the eye in water. From 26.4, and with a mod loader's
+     * {@link JavaLoaderFluids#mayStartSwimOnSampledEye}, that eye is sampled where the tick starts, which a shove before
+     * the travel leaves open.
      */
     private static boolean maySwim(CultPlayer player) {
         SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        boolean onSampledEye = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                || player.loaderFluids.mayStartSwimOnSampledEye();
         return player.swimState.swimming() && simulation.mayBeLastInWater()
                 || eyeInWaterBeforeAiStep(player)
-                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
-                        && !simulation.nextAiStepStartsAtPlayer();
+                || onSampledEye && (!simulation.nextAiStepStartsAtPlayer() || sampledEyeInWater(player));
     }
 
     /**
@@ -236,6 +239,11 @@ public final class JavaAiStepSprint {
     private static boolean eyeInWaterBeforeAiStep(CultPlayer player) {
         if (player.getClientVersion().isOlderThan(ClientVersion.V_26_4))
             return player.checkManager.getSimulationProcessor().isLastWorldEyeInWater();
+        return sampledEyeInWater(player);
+    }
+
+    /** The eye the next Entity#baseTick samples where the previous tick left the player. */
+    private static boolean sampledEyeInWater(CultPlayer player) {
         float scale = player.dimensionScale;
         SimpleCollisionBox body = GetBoundingBox.getBoundingBoxFromPosAndSize(
                 new SimpleCollisionBox(),

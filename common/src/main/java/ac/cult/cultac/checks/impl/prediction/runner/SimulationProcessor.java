@@ -2187,7 +2187,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             } else {
                 stayed = !swim.exitSwimming()
                         && !sprintAnnounced
-                        && !swim.exitUnderwaterInEvery(this.wasUnderwater(result, carryBefore, eyeContactBefore, true));
+                        && !this.player.loaderFluids.mustStartSwim(
+                                swim.exitUnderwaterInEvery(
+                                        this.wasUnderwater(result, carryBefore, eyeContactBefore, true)),
+                                this.exitEyeInWater(from, exit),
+                                true);
             }
         }
         if (!left && !stayed) {
@@ -3811,7 +3815,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         var border = player.checkManager.getWorldBorder();
         boolean preferred = border.getUncertainGather();
         border.watchUncertainGather();
-        PredictionResult selected = predict(
+        PredictionResult selected = predictSwimStarts(
                 player,
                 startingVel,
                 lastPrediction,
@@ -3829,7 +3833,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             stepCollisionMemo.clear();
             border.setUncertainGather(!preferred);
             try {
-                PredictionResult other = predict(
+                PredictionResult other = predictSwimStarts(
                         player,
                         startingVel,
                         lastPrediction,
@@ -3853,6 +3857,60 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         selected.getSimulationContext().setLoaderBuildShown(false);
         selected.getSimulationContext().setOpenBorderGather(true);
         return selected;
+    }
+
+    /**
+     * The prediction by the rule the player last started a swim on, and by the other one the client may follow when that
+     * one fails in a tick whose swim they disagree on. An accepted movement keeps its rule for the next predictions.
+     */
+    private PredictionResult predictSwimStarts(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile) {
+        var fluids = player.loaderFluids;
+        boolean preferred = fluids.prefersOtherSwimStart();
+        try {
+            fluids.selectSwimStart(preferred);
+            PredictionResult selected = predict(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            if (!fluids.swimStartOpen() || selected.getFlags().isEmpty() || selected.isExempt()) return selected;
+            fluids.selectSwimStart(!preferred);
+            PredictionResult other = predict(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            if (!JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) return selected;
+            if (!testing && other.getFlags().isEmpty()) fluids.preferSwimStart(!preferred);
+            return other;
+        } finally {
+            fluids.selectSwimStart(fluids.prefersOtherSwimStart());
+        }
     }
 
     /**

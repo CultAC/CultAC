@@ -4,14 +4,15 @@ import ac.cult.cultac.checks.impl.misc.ClientBrand;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.CultPlayer;
+import org.jetbrains.annotations.Nullable;
 
 /**
- * The fluid currents a mod loader's own Entity patches leave out. The loader is the one the client claims by its brand
- * or its registered channels, and no packet it sends unasked tells its build. So a claimed loader is simulated as one
- * of two builds, the vanilla one and the one without the current, the way {@link ac.cult.cultac.utils.math.TrigHandler}
- * holds one of two trig tables: the build the player's last telling movement followed runs first, and the other only
- * when that one fails. A client runs one build for its whole session, so the first accepted movement only one build
- * explains ends the choice, as a build the client reported would.
+ * The fluid currents a mod loader's own Entity patches leave out, and the eye they start a swim on. The loader is the
+ * one the client claims by its brand or its registered channels, and no packet it sends unasked tells its build. So a
+ * claimed loader is simulated as one of two builds, the vanilla one and the one without the current, the way
+ * {@link ac.cult.cultac.utils.math.TrigHandler} holds one of two trig tables: the build the player's last telling
+ * movement followed runs first, and the other only when that one fails. A client runs one build for its whole session,
+ * so the first accepted movement only one build explains ends the choice, as a build the client reported would.
  */
 public final class JavaLoaderFluids {
     private final CultPlayer player;
@@ -23,6 +24,12 @@ public final class JavaLoaderFluids {
     private boolean decided;
     /** Whether the client's build is the one without the current; null while neither a report nor a move named it. */
     private Boolean known;
+    /** Whether the second swim start rule the client may follow is the one being simulated. */
+    private boolean otherSwimStart;
+    /** Whether the client followed its second swim start rule when only one of the two explained its movement. */
+    private boolean preferredOtherSwimStart;
+    /** Whether the two rules started a different swim since {@link #selectSwimStart}. */
+    private boolean swimStartOpen;
 
     public JavaLoaderFluids(CultPlayer player) {
         this.player = player;
@@ -52,10 +59,110 @@ public final class JavaLoaderFluids {
                 && claims(ClientClassification.Type.FORGE);
     }
 
+    /** What Entity#updateSwimming starts the swim of a sprinting player on. */
+    private enum SwimStart {
+        /** LocalPlayer#isUnderWater, the eye of the baseTick before, and water at Entity#blockPosition. */
+        OLDER_EYE,
+        /** That eye, or the one the same baseTick just sampled, and water at the feet. */
+        EITHER_EYE,
+        /** Either eye, without a test of the fluid at Entity#blockPosition. */
+        EITHER_EYE_OVER_ANY_FEET,
+        /** The newly sampled eye alone, and water at the feet. */
+        SAMPLED_EYE;
+
+        boolean starts(boolean olderEye, boolean sampledEye, boolean waterAtFeet) {
+            return switch (this) {
+                case OLDER_EYE -> olderEye && waterAtFeet;
+                case EITHER_EYE -> (olderEye || sampledEye) && waterAtFeet;
+                case EITHER_EYE_OVER_ANY_FEET -> olderEye || sampledEye;
+                case SAMPLED_EYE -> sampledEye && waterAtFeet;
+            };
+        }
+    }
+
+    /**
+     * The rule the client may start a swim by, or with {@code other} the second one it may, where what it reports
+     * leaves its loader or its build open.
+     */
+    private SwimStart swimStart(boolean other) {
+        ClientVersion version = player.getClientVersion();
+        if (player.isBedrockMovement()
+                || version.isOlderThan(ClientVersion.V_1_21)
+                || version.isNewerThanOrEquals(ClientVersion.V_26_4)) return SwimStart.OLDER_EYE;
+        ClientClassification.Type loader = brandLoader();
+        if (loader == null) {
+            loader = channelLoader();
+            if (loader == null || !other) return SwimStart.OLDER_EYE;
+        }
+        if (loader == ClientClassification.Type.FORGE) return SwimStart.EITHER_EYE_OVER_ANY_FEET;
+        // Two builds with different rules share protocol 773.
+        return version.isOlderThan(ClientVersion.V_1_21_9) || version == ClientVersion.V_1_21_9 && !other
+                ? SwimStart.EITHER_EYE
+                : SwimStart.SAMPLED_EYE;
+    }
+
+    /**
+     * Whether Entity#updateSwimming starts a swim through 26.3, by the simulated one of the rules the client may follow.
+     * Mod loaders patch canStartSwimming into it, which reads the eye vanilla reads from 26.4.
+     */
+    public boolean startsSwim(boolean olderEye, boolean sampledEye, boolean waterAtFeet) {
+        boolean starts = swimStart(otherSwimStart).starts(olderEye, sampledEye, waterAtFeet);
+        swimStartOpen |= starts != swimStart(!otherSwimStart).starts(olderEye, sampledEye, waterAtFeet);
+        return starts;
+    }
+
+    /** {@link #startsSwim} by any rule the client may follow. */
+    public boolean mayStartSwim(boolean olderEye, boolean sampledEye, boolean waterAtFeet) {
+        return swimStart(false).starts(olderEye, sampledEye, waterAtFeet)
+                || swimStart(true).starts(olderEye, sampledEye, waterAtFeet);
+    }
+
+    /** {@link #startsSwim} by every rule the client may follow. */
+    public boolean mustStartSwim(boolean olderEye, boolean sampledEye, boolean waterAtFeet) {
+        return swimStart(false).starts(olderEye, sampledEye, waterAtFeet)
+                && swimStart(true).starts(olderEye, sampledEye, waterAtFeet);
+    }
+
+    /** Whether the eye a baseTick just sampled may start the swim. */
+    public boolean mayStartSwimOnSampledEye() {
+        return mayStartSwim(false, true, true);
+    }
+
+    /** Simulates the client's first swim start rule, or its second one with {@code other}. */
+    public void selectSwimStart(boolean other) {
+        otherSwimStart = other;
+        swimStartOpen = false;
+    }
+
+    /** Whether the client's two rules started a different swim since {@link #selectSwimStart}. */
+    public boolean swimStartOpen() {
+        return swimStartOpen;
+    }
+
+    public boolean prefersOtherSwimStart() {
+        return preferredOtherSwimStart;
+    }
+
+    /** Keeps the swim start rule an accepted movement followed. */
+    public void preferSwimStart(boolean other) {
+        preferredOtherSwimStart = other;
+    }
+
     private boolean claims(ClientClassification.Type loader) {
-        if (player.pluginChannelManager.getChannelType() == loader) return true;
+        return brandLoader() == loader || channelLoader() == loader;
+    }
+
+    private ClientClassification.@Nullable Type channelLoader() {
+        return loader(player.pluginChannelManager.getChannelType());
+    }
+
+    private ClientClassification.@Nullable Type brandLoader() {
         ClientBrand brand = player.checkManager.getCheck(ClientBrand.class);
-        return brand != null && brand.isHasBrand() && brand.getBrandType() == loader;
+        return brand != null && brand.isHasBrand() ? loader(brand.getBrandType()) : null;
+    }
+
+    private static ClientClassification.@Nullable Type loader(ClientClassification.Type type) {
+        return type == ClientClassification.Type.FORGE || type == ClientClassification.Type.NEOFORGE ? type : null;
     }
 
     /** Whether the claimed loader may be either build: no version it reported names one. */
