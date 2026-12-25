@@ -971,7 +971,7 @@ class CreativeFlightTest {
         grantFlight(f, true);
     }
 
-    private static void grantFlight(JavaTickFixture f, boolean flying) {
+    static void grantFlight(JavaTickFixture f, boolean flying) {
         grantFlight(f, flying, FLYING_SPEED);
     }
 

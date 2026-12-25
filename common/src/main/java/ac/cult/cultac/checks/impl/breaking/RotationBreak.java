@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.EyePositions;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.PostFlyingBlockBreakListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -27,7 +28,8 @@ import java.util.List;
         stableKey = "cult.breaking.rotation_break",
         description = "Tried to break a block without looking at it",
         experimental = true)
-public class RotationBreak extends Check implements BlockBreakListener, PostFlyingBlockBreakListener {
+public class RotationBreak extends Check
+        implements BlockBreakListener, PostFlyingBlockBreakListener, RejectedTickListener {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying], action={digging}");
 
     // Once the player has flagged, its digs wait for the look they were made with and reach the server only if it hits.
@@ -77,6 +79,15 @@ public class RotationBreak extends Check implements BlockBreakListener, PostFlyi
         if (!held) return;
         hold().settle(blockBreak, !drop);
         if (drop) player.onPacketCancel();
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    /** The next tick picks again, with acceptedClientTick still this one's. */
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        unreportedPick = null;
     }
 
     // Minecraft#tick ends every client tick with ServerboundClientTickEndPacket, which bounds the hold

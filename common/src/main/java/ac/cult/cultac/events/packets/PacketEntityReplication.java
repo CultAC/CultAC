@@ -95,6 +95,8 @@ import java.util.function.Consumer;
 import org.jetbrains.annotations.Nullable;
 
 public class PacketEntityReplication extends CultProcessor implements CheckListener, ClientTickEndListener {
+    private static final int REJECTED_STEP_TICKS = 20;
+
     private static final int VIA_INTERPOLATION_STEP_TICKS = 3;
     private static final Vec3 SELF_DISMOUNT_VELOCITY = Vec3.ZERO;
     /**
@@ -115,6 +117,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private final PacketHandlerEntityTransform transformScratch = new PacketHandlerEntityTransform();
     // Client ticks ended; a TrackerData handler transform holds only in the tick it was written in.
     private long transformTick;
+    private long rejectedStepTick = -REJECTED_STEP_TICKS;
     // Whether the entities after the local player wait for the tick-end travel of this client tick.
     private boolean entitiesHeldAfterTravel;
     // Reused by tickInEntityMapOrder.
@@ -565,7 +568,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         if (player.checkManager.isDispatchingTickEnd()) player.compensatedEntities.findTickedResizing();
-        tickEntityInterpolationAtClientTickEnd(holdsEntitiesAfterUnsentTravel());
+        tickEntityInterpolationAtClientTickEnd(holdsEntitiesAfterUnsentTravel(), receivedClientTickEnd());
         player.compensatedEntities.tickUntrackedRiderInterpolations();
         if (!entitiesHeldAfterTravel) recountPushersAfterPlayer();
         player.compensatedEntities.vehicles.onClientTickEnd();
@@ -573,6 +576,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         player.compensatedEntities.recordRideTickSeat();
         player.compensatedEntities.vehicles.updateServerControlledSafeSetbackPositionOnTickEnd();
         transformTick++;
+    }
+
+    /**
+     * The client ran the tick whose end the timer rejected, and its ClientLevel#tickEntities stepped every entity. The
+     * tick's attacks were picked before that step. A vehicle the player steers steps with its own travel.
+     */
+    public void onRejectedTickEnd() {
+        if (player.isBedrockMovement() || player.inVehicle()) return;
+        if (transformTick - rejectedStepTick < REJECTED_STEP_TICKS) return;
+        tickEntityInterpolationAtClientTickEnd(false, true);
+        player.compensatedEntities.tickUntrackedRiderInterpolations();
+        player.compensatedEntities.vehicles.onClientTickEnd();
+        rejectedStepTick = ++transformTick;
     }
 
     /**
@@ -599,7 +615,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     /** A Bedrock client tick's lerp step for every remote actor, taken when its PlayerAuthInput is handled. */
     public void tickBedrockClient() {
-        tickEntityInterpolationAtClientTickEnd(false);
+        tickEntityInterpolationAtClientTickEnd(false, false);
         transformTick++;
     }
 
@@ -616,10 +632,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (lastPrediction != null) WorldStageBuilder.recountCollidingTickingAfterPlayer(player, lastPrediction);
     }
 
-    private void tickEntityInterpolationAtClientTickEnd(boolean holdAfterSelf) {
+    private void tickEntityInterpolationAtClientTickEnd(boolean holdAfterSelf, boolean receivedClientTickEnd) {
         tickEntitiesAfterTravel();
         player.compensatedEntities.onClientTick();
-        boolean tickingReliably = receivedClientTickEnd() || player.isTickingReliablyFor(3);
+        boolean tickingReliably = receivedClientTickEnd || player.isTickingReliablyFor(3);
         if (player.isBedrockMovement()) {
             PacketEntity controlledVehicle = BedrockVehicleControl.controlledVehicle(player);
             player.compensatedEntities.forEachTrackedEntity(

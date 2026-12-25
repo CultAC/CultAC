@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.FormerName;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.checks.type.RotationListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -21,7 +22,8 @@ import org.jetbrains.annotations.NotNull;
         formerNames = @FormerName(name = "MultiActionsO", until = 2),
         stableKey = "cult.multiactions.inventory_rotation",
         description = "Rotating while in an inventory")
-public class MultiActionsO extends Check implements RotationListener, ClientTickEndListener {
+public class MultiActionsO extends Check
+        implements RotationListener, ClientTickEndListener, RejectedTickListener {
     private static final float MAX_YAW_ROUNDING = 0.01F;
 
     // The look LocalPlayer#sendPosition last sent.
@@ -127,6 +129,10 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
+        endTick();
+    }
+
+    private void endTick() {
         boatLookSeen = false;
         if (boatLookPending) {
             boatLookPending = false;
@@ -140,6 +146,21 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
         rideTickFromYaw = player.xRot;
         rideTickYaw = rideTickBoat == null ? Float.NaN : player.yawAfterRideTick();
         rideTickKnown = true;
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        if (player.boatYawFollowsTurn() || !player.packetStateData.clientTickVehicleMoveThisClientTick) {
+            endTick();
+            return;
+        }
+        // The turn the boat gave its rider is read from its move.
+        boatLookSeen = false;
+        boatLookPending = false;
+        rideTickKnown = false;
     }
 
     // The yaw a Rot before 26.3 sends without a mouse turn. ClientPacketListener#handleSetEntityPassengersPacket
