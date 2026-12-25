@@ -12,6 +12,7 @@ import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -32,6 +33,8 @@ import org.jetbrains.annotations.Nullable;
  *       instead, with no vehicle velocity.
  *   <li>A Cult vehicle correction of a Java passenger behind the vehicle's first needs no answer; it ends at the ping
  *       after it.
+ *   <li>A Cult vehicle correction ignored until the server had the player on another vehicle is not sent again for
+ *       that vehicle; it moves the player once the client is off.
  *   <li>A Bedrock vehicle correction interrupted by a dismount moves the player to where it rode the corrected
  *       vehicle.
  * </ul>
@@ -94,7 +97,7 @@ public final class VehicleTeleportTracker {
                 && (vehicleId == null || lateNudge.vehicleId() == vehicleId)
                 && matchesVehicleTeleportPosition(lateNudge.position(), x, y, z, 0.0D)) {
             retiredNudge = null;
-            reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
+            resyncVehicleOf(lateNudge);
             return acceptData;
         }
 
@@ -106,6 +109,7 @@ public final class VehicleTeleportTracker {
             if (vehicleId != null && teleportPos.vehicleId() != vehicleId) {
                 if (lastTransaction >= teleportPos.transaction()) {
                     vehicleTeleports.poll();
+                    if (isRequiredSetbackVehicleTeleport(teleportPos)) keepRequired();
                     continue;
                 }
                 break;
@@ -123,7 +127,7 @@ public final class VehicleTeleportTracker {
                 if (!tickMove && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
                     return completeMountMove(teleportPos, x, y, z);
                 }
-                reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
+                resyncVehicleOf(teleportPos);
                 return acceptData;
             }
             if (teleportPos.snapNudge() && !tickMove && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
@@ -134,7 +138,7 @@ public final class VehicleTeleportTracker {
                         && resync.transaction() == teleportPos.transaction();
                 if (lastTransaction >= teleportPos.transaction()) {
                     if (paired) vehicleTeleports.poll();
-                    reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
+                    resyncVehicleOf(teleportPos);
                     return acceptData;
                 }
                 if (paired) resyncAfterNudge = resync;
@@ -198,7 +202,10 @@ public final class VehicleTeleportTracker {
                 boolean ignoredRequiredSetbackVehicleTeleport = isRequiredSetbackVehicleTeleport(teleportPos);
                 vehicleTeleports.poll();
 
-                if (ignoredRequiredSetbackVehicleTeleport) {
+                // A correction written now places the vehicle the server has the player on, not the one this was for.
+                if (ignoredRequiredSetbackVehicleTeleport && serverMovedOnFrom(teleportPos)) {
+                    keepRequired();
+                } else if (ignoredRequiredSetbackVehicleTeleport) {
                     reissue.resendIgnored("vehicle-position-ignored");
                 }
 
@@ -212,6 +219,25 @@ public final class VehicleTeleportTracker {
         }
 
         return acceptData;
+    }
+
+    /** Whether the server sent a mount, or the removal of this vehicle, behind {@code teleport}. */
+    private boolean serverMovedOnFrom(VehicleTeleport teleport) {
+        if (player.isBedrockMovement()) return false;
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+        Integer serverVehicle = vehicles.serverPlayerVehicle;
+        return serverVehicle == null
+                || serverVehicle != teleport.vehicleId()
+                || vehicles.seatedAgainAfter(teleport.transaction());
+    }
+
+    /** A required correction the client passed over stays pending until it is off its vehicle. */
+    private void keepRequired() {
+        if (!player.isBedrockMovement()) droppedVehicleSetback = corrections.required();
+    }
+
+    private void resyncVehicleOf(VehicleTeleport nudge) {
+        if (!serverMovedOnFrom(nudge)) reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
     }
 
     /** What ServerboundMoveVehiclePacket#fromEntity reports for the vehicle now, or null while it is not known. */
@@ -426,7 +452,7 @@ public final class VehicleTeleportTracker {
 
     /** A trailing passenger proof follows every correction response in that mount/dismount sequence. */
     public void retireVehicleTeleports(int transaction) {
-        boolean halfAnswered = false;
+        VehicleTeleport halfAnswered = null;
         for (var iterator = vehicleTeleports.iterator(); iterator.hasNext(); ) {
             VehicleTeleport teleport = iterator.next();
             if (teleport.rewind()
@@ -435,12 +461,12 @@ public final class VehicleTeleportTracker {
             iterator.remove();
             if (teleport == resyncAfterNudge) {
                 resyncAfterNudge = null;
-                halfAnswered = true;
+                halfAnswered = teleport;
             } else if (teleport.snapNudge()) {
                 retiredNudge = teleport;
             }
         }
-        if (halfAnswered) reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
+        if (halfAnswered != null) resyncVehicleOf(halfAnswered);
     }
 
     public void clearVehicleTeleports() {

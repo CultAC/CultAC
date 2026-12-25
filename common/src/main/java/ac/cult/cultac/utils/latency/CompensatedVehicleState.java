@@ -1302,6 +1302,13 @@ public final class CompensatedVehicleState implements Debuggable {
                 && serverPlayerVehiclePassengers[0] == player.entityID;
     }
 
+    /** Whether the ping of the mount the server now has the player in follows the ping {@code transaction}. */
+    public boolean seatedAgainAfter(int transaction) {
+        return containsLocalPlayer(serverPlayerVehiclePassengers)
+                && serverPlayerVehicleTransaction != null
+                && serverPlayerVehicleTransaction > transaction;
+    }
+
     /** Whether the server last seated the local player behind another passenger. */
     public boolean isServerSeatBehindAnother() {
         return containsLocalPlayer(serverPlayerVehiclePassengers) && serverPlayerVehiclePassengers[0] != player.entityID;

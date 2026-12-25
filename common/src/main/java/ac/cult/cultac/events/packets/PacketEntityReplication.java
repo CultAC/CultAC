@@ -1890,6 +1890,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     leftVehicle(dismountSeat, hadRideTick, resync);
                 }
                 player.compensatedEntities.vehicles.clearServerVehicle(vehicleId, transaction);
+                if (!player.isBedrockMovement() && player.compensatedEntities.vehicles.serverPlayerVehicle == null)
+                    player.getSetbackTeleportUtil().vehicleTeleports().reissueDroppedVehicleSetback();
                 PacketEntity left = player.compensatedEntities.getEntity(vehicleId);
                 if (left != null) for (PacketEntity rider : left.passengers) rider.keepPathOfLocalRidingTree(player);
                 // Vehicle-switch state changes at the passenger transaction boundary.
