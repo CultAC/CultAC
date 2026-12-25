@@ -12,6 +12,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsQ;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -35,12 +36,15 @@ import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
+import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -71,10 +75,21 @@ class HorseJumpChargeTest {
         return Stream.of(ClientVersion.V_1_21_2, ClientVersion.V_1_21_9, ClientVersion.V_26_3);
     }
 
+    static Stream<ClientVersion> tickEndClients() {
+        return Stream.of(
+                ClientVersion.V_1_21_2,
+                ClientVersion.V_1_21_9,
+                ClientVersion.V_1_21_11,
+                ClientVersion.V_26_2,
+                ClientVersion.V_26_3);
+    }
+
     private static JavaTickFixture fixture(ClientVersion client) throws Exception {
         ProtocolVersion protocol = switch (client) {
             case V_1_21_2 -> ProtocolVersion.V1_21_3;
             case V_1_21_9 -> ProtocolVersion.V1_21_9;
+            case V_1_21_11 -> ProtocolVersion.V1_21_11;
+            case V_26_2 -> ProtocolVersion.V26_2;
             default -> ProtocolVersion.MODEL;
         };
         JavaTickFixture f = new JavaTickFixture(protocol, client);
@@ -511,6 +526,148 @@ class HorseJumpChargeTest {
             assertEquals(1.0, nautilus.nextPendingJumpScale, 0.0);
             assertEquals(0, violations(f));
         }
+    }
+
+    /** LocalPlayer#aiStep of a tick the timer rejects still starts the charge on the key going down. */
+    @ParameterizedTest
+    @MethodSource("tickEndClients")
+    void aJumpPressedInARejectedTickMayBeReleasedInTheNext(ClientVersion client) throws Exception {
+        try (JavaTickFixture f = mount(client)) {
+            idle(f, 20);
+            f.input(JUMP_HELD);
+            rejectedTick(f);
+            var sent = release(f, chargeData(0));
+            assertFalse(sent.isCancelled(), client + ": the release was dropped");
+            assertEquals(0, violations(f), client.name());
+            assertEquals(scale(0), horse(f).nextHorseJump, client.name());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("tickEndClients")
+    void aRejectedTickOfAChargeCountsAsTheTickItWas(ClientVersion client) throws Exception {
+        for (int rejected : new int[] {1, 4}) {
+            for (boolean honest : new boolean[] {true, false}) {
+                try (JavaTickFixture f = mount(client)) {
+                    idle(f, 20);
+                    charge(f, 2);
+                    for (int i = 0; i < rejected; i++) rejectedTick(f);
+                    int charged = chargeData(2 + rejected);
+                    String what = client + ", " + rejected + " rejected, honest " + honest;
+                    var sent = release(f, honest ? charged : charged + 10);
+                    assertEquals(charged, sent.getPacket().data(), what);
+                    assertEquals(honest ? 0 : 1, violations(f), what);
+                }
+            }
+        }
+    }
+
+    /** A client that catches up on a stall runs its owed ticks at once, and each of them charges the held key. */
+    @ParameterizedTest
+    @MethodSource("tickEndClients")
+    void rejectedTicksThatArriveAtOnceEachCharge(ClientVersion client) throws Exception {
+        for (boolean honest : new boolean[] {true, false}) {
+            try (JavaTickFixture f = mount(client)) {
+                idle(f, 20);
+                charge(f, 2);
+                for (int i = 0; i < 7; i++) rejectedTick(f);
+                int charged = chargeData(9);
+                String what = client + ", honest " + honest;
+                var sent = release(f, honest ? charged : charged + 10);
+                assertEquals(charged, sent.getPacket().data(), what);
+                assertEquals(honest ? 0 : 1, violations(f), what);
+            }
+        }
+    }
+
+    /** A press, eight held ticks and the release in one burst, of which the timer rejects some of the tick ends. */
+    @ParameterizedTest
+    @MethodSource("tickEndClients")
+    void aBurstWithRejectedTicksJumpsByItsWholeCharge(ClientVersion client) throws Exception {
+        for (Set<Integer> rejected : List.of(
+                Set.of(0), Set.of(8), Set.of(1, 3, 5, 7), Set.of(4, 5, 6, 7, 8), Set.of(0, 1, 2, 3, 4, 5, 6, 7, 8))) {
+            try (JavaTickFixture f = mount(client)) {
+                burst(f, rejected);
+                releaseAndJump(f, 80);
+                assertEquals(0, violations(f), client + ", rejected " + rejected);
+            }
+            try (JavaTickFixture f = mount(client)) {
+                burst(f, rejected);
+                var sent = release(f, 90);
+                assertEquals(80, sent.getPacket().data(), client + ", rejected " + rejected);
+                assertEquals(1, violations(f), client + ", rejected " + rejected);
+                assertEquals(scale(80), horse(f).nextHorseJump, client + ", rejected " + rejected);
+            }
+        }
+    }
+
+    private static void burst(JavaTickFixture f, Set<Integer> rejected) throws Exception {
+        idle(f, 20);
+        for (int i = 0; i <= 8; i++) {
+            if (!rejected.contains(i)) {
+                assertVehicleExact(tick(f, GROUND, true, null, i == 0 ? JUMP_HELD : null), i);
+                continue;
+            }
+            if (i == 0) f.input(JUMP_HELD);
+            var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            var move = new ServerboundMoveVehicle(new Vec3d(GROUND.x, GROUND.y, GROUND.z), 0, 0, true, true);
+            var event = f.event(ServerboundPackets.MOVE_VEHICLE, move);
+            f.listener.onMoveVehicle(event, f.player, move);
+            assertFalse(event.isCancelled(), "move " + i);
+            rejectedEnd(f);
+        }
+    }
+
+    /** LivingEntity#tick skips aiStep once LocalPlayer#tickDeath removed the player. */
+    @ParameterizedTest
+    @MethodSource("tickEndClients")
+    void aRejectedTickOfARemovedPlayerChargesNothing(ClientVersion client) throws Exception {
+        for (boolean removed : new boolean[] {false, true}) {
+            try (JavaTickFixture f = mount(client)) {
+                idle(f, 20);
+                charge(f, 2);
+                if (removed) {
+                    PacketEntitySelf self = f.player.compensatedEntities.getSelf();
+                    self.actionAlive = false;
+                    for (int tick = 0; tick < 20; tick++) self.tickDeath();
+                    assertTrue(self.isRemovedFromLevel());
+                }
+                rejectedTick(f);
+                Field ticks = RidingJumpCharge.class.getDeclaredField("ticks");
+                ticks.setAccessible(true);
+                assertEquals(removed ? 2 : 3, ticks.getInt(f.player.ridingJumpCharge), client + ", removed " + removed);
+            }
+        }
+    }
+
+    /** The rider's Rot and the tick end, both rejected by the timer. */
+    private static void rejectedTick(JavaTickFixture f) throws Exception {
+        TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
+        int ticks = f.player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+        f.tickEnd();
+        timer.setEnabled(false);
+        resetTimers(f);
+        assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick was accepted");
+    }
+
+    /** The end of a tick whose movements the timer accepted. */
+    private static void rejectedEnd(JavaTickFixture f) throws Exception {
+        TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
+        int ticks = f.player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        f.tickEnd();
+        timer.setEnabled(false);
+        timer.violations = 0;
+        resetTimers(f);
+        assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
     }
 
     /** A set_equipment putting {@code saddle} in the horse's SADDLE slot, with the ping bundled after it. */

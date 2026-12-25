@@ -4,27 +4,36 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsE;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
+import ac.cult.cultac.checks.impl.combat.MultiInteractB;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.elytra.ElytraB;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
+import ac.cult.cultac.checks.impl.multiactions.MultiActionsT;
+import ac.cult.cultac.checks.impl.packetorder.PacketOrderM;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderO;
+import ac.cult.cultac.checks.impl.scaffolding.MultiPlace;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMountScreenOpen;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
@@ -32,6 +41,11 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
@@ -39,15 +53,21 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.InventoryClick;
+import ac.cult.cultac.utils.inventory.ItemUtil;
+import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
 
 /**
@@ -154,6 +174,287 @@ class RejectedTickStateTest {
         }
     }
 
+    /** LocalPlayer#aiStep starts a glide when jump is pressed and the tick before, rejected or not, had it released. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aJumpReleasedInARejectedTickMayStartAGlideInTheNext(ClientVersion version) throws Exception {
+        for (boolean movement : new boolean[] {true, false}) {
+            assertEquals(0, glideAfterARejectedTick(version, JUMP, NONE, movement), "movement: " + movement);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aJumpHeldInARejectedTickMayNotStartAGlideInTheNext(ClientVersion version) throws Exception {
+        for (boolean movement : new boolean[] {true, false}) {
+            assertEquals(1, glideAfterARejectedTick(version, JUMP, JUMP, movement), "movement: " + movement);
+            assertEquals(1, glideAfterARejectedTick(version, NONE, JUMP, movement), "movement: " + movement);
+        }
+    }
+
+    /** ElytraB's violations for a glide started after an accepted tick and a rejected one with the given keys. */
+    private static double glideAfterARejectedTick(
+            ClientVersion version, ServerboundPlayerInput accepted, ServerboundPlayerInput rejected, boolean movement)
+            throws Exception {
+        try (Client c = new Client(version, ElytraB.class)) {
+            c.f.input(accepted);
+            c.move(true);
+            c.tickEnd();
+            c.f.input(rejected);
+            if (movement) c.rejectedTick(() -> c.move(true));
+            else c.rejected(c::tickEnd);
+            c.glide();
+            c.f.input(JUMP);
+            c.move(true);
+            c.tickEnd();
+            return c.violations(ElytraB.class);
+        }
+    }
+
+    /**
+     * The first press of a double-tap arms Player#jumpTriggerTime in the tick the timer rejects, and the second starts
+     * flight on the ground with LocalPlayer#jumpFromGround.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPressInARejectedTickArmsTheFlightToggle(ClientVersion version) throws Exception {
+        assertEquals(0, takeoffAfterARejectedTick(version, JUMP, 0));
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aTakeoffJumpWithoutAnArmedToggleFlagsAfterRejectedTicks(ClientVersion version) throws Exception {
+        assertTrue(takeoffAfterARejectedTick(version, NONE, 0) > 0, "no press");
+        assertTrue(takeoffAfterARejectedTick(version, JUMP, 7) > 0, "the press ran out");
+    }
+
+    /**
+     * AntiKB's violations for a grounded flight start with its jump under a knockback, after a rejected tick with the
+     * given keys and {@code more} rejected ticks.
+     */
+    private static double takeoffAfterARejectedTick(ClientVersion version, ServerboundPlayerInput keys, int more)
+            throws Exception {
+        try (Client c = new Client(version, BadPacketsE.class)) {
+            JavaTickFixture f = c.f;
+            var knockback = f.player.checkManager.getKnockbackHandler();
+            knockback.setEnabled(true);
+            CreativeFlightTest.grantFlight(f, false);
+            f.tick(Client.AT, true);
+            f.input(keys);
+            c.rejectedTick(() -> f.move(Client.AT.add(0, 0.42F, 0), false));
+            c.acceptCorrection();
+            f.input(NONE);
+            for (int tick = 0; tick < more; tick++) {
+                c.rejectedTick(() -> {});
+                c.acceptCorrection();
+            }
+            f.tick(Client.AT, true);
+
+            f.pongThrough(f.velocity(new Vec3(0.21, -0.078, -0.34)));
+            f.abilities(true);
+            f.input(JUMP);
+            f.tick(Client.AT.add(0.21, 0.42F + 0.05F * 3.0F, -0.34), false);
+            return knockback.violations;
+        }
+    }
+
+    /** LocalPlayer#aiStep stops flight on landing, so an armed press in the next tick starts it anew with its jump. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aLandingInARejectedTickEndsTheFlight(ClientVersion version) throws Exception {
+        try (Client c = new Client(version, BadPacketsE.class)) {
+            JavaTickFixture f = c.f;
+            var knockback = f.player.checkManager.getKnockbackHandler();
+            knockback.setEnabled(true);
+            flyAndLandInRejectedTicks(c);
+
+            f.pongThrough(f.velocity(new Vec3(0.21, -0.078, -0.34)));
+            f.abilities(true);
+            f.input(JUMP);
+            f.tick(Client.AT.add(0.21, 0.42F + 0.05F * 3.0F, -0.34), false);
+            assertEquals(0, knockback.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void flyingOnAfterALandingInARejectedTickFlags(ClientVersion version) throws Exception {
+        try (Client c = new Client(version, BadPacketsE.class)) {
+            JavaTickFixture f = c.f;
+            flyAndLandInRejectedTicks(c);
+
+            f.tick(Client.AT, true);
+            f.input(JUMP);
+            var rise = f.tick(Client.AT.add(0, 0.05F * 3.0F, 0), false);
+            assertFalse(rise.isExempt(), "the rise was not judged");
+            assertFalse(rise.getFlags().isEmpty(), "the rise was accepted");
+        }
+    }
+
+    /**
+     * A double-tap from the ground, a further press in flight and the landing, all rejected, and the correction back
+     * onto the ground.
+     */
+    private static void flyAndLandInRejectedTicks(Client c) throws Exception {
+        JavaTickFixture f = c.f;
+        CreativeFlightTest.grantFlight(f, false);
+        for (int tick = 0; tick < 3; tick++) f.tick(Client.AT, true);
+        f.input(JUMP);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 0.42F, 0), false));
+        f.input(NONE);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 0.75, 0), false));
+        f.abilities(true);
+        f.input(JUMP);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 1.2, 0), false));
+        f.input(NONE);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 1.4, 0), false));
+        f.input(JUMP);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 0.9, 0), false));
+        f.input(NONE);
+        c.rejectedTick(() -> f.move(Client.AT.add(0, 0.4, 0), false));
+        f.abilities(false);
+        c.rejectedTick(() -> f.move(Client.AT, true));
+        c.acceptCorrection();
+        assertEquals(Client.AT, new Vec3(f.player.x, f.player.y, f.player.z));
+    }
+
+    /** A client that stands still sends one action in each of two ticks after a rejected one. */
+    @ParameterizedTest
+    @MethodSource("pairs")
+    void actionsInTheTwoTicksAfterARejectedMovementAreNotInOneTick(Pair pair, ClientVersion version) throws Exception {
+        try (Client c = pair.client(version)) {
+            c.rejectedTick(() -> c.move(true));
+            pair.first.act(c);
+            c.tickEnd();
+            pair.second.act(c);
+            c.tickEnd();
+            assertEquals(0, c.violations(pair.check));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("pairs")
+    void actionsInOneTickAfterARejectedMovementFlag(Pair pair, ClientVersion version) throws Exception {
+        try (Client c = pair.client(version)) {
+            c.rejectedTick(() -> c.move(true));
+            pair.first.act(c);
+            pair.second.act(c);
+            c.tickEnd();
+            assertEquals(1, c.violations(pair.check));
+        }
+    }
+
+    /** Timer flags the tick end it rejects, and DumbTimer's correction withholds what follows. */
+    @ParameterizedTest
+    @MethodSource("pairs")
+    void aRejectedTickEndBetweenTwoActionsIsFlaggedItself(Pair pair, ClientVersion version) throws Exception {
+        try (Client c = pair.client(version)) {
+            pair.first.act(c);
+            double before = c.violations(TimerCheck.class);
+            c.rejectedTick(() -> {});
+            pair.second.act(c);
+            assertEquals(before + 1, c.violations(TimerCheck.class));
+        }
+        try (Client c = pair.client(version)) {
+            pair.first.act(c);
+            c.rejected(c::tickEnd);
+            assertTrue(pair.second.act(c), pair + " was not withheld");
+        }
+    }
+
+    /** A screen opened after the rejected tick, so the next tick's first slot is one picked before it opened. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void theFirstSlotAfterARejectedTickMayPredateTheScreen(ClientVersion version) throws Exception {
+        for (boolean slot : new boolean[] {false, true}) {
+            try (Client c = new Client(version, MultiActionsT.class)) {
+                if (slot) c.carry(3);
+                c.f.input(JUMP);
+                c.rejectedTick(() -> c.move(true));
+                c.openScreen();
+                c.carry(6);
+                assertEquals(0, c.violations(MultiActionsT.class), "slot in the rejected tick: " + slot);
+                c.carry(7);
+                assertEquals(1, c.violations(MultiActionsT.class), "slot in the rejected tick: " + slot);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aSlotAfterARejectedTickWithTheScreenOpenFlags(ClientVersion version) throws Exception {
+        for (boolean movement : new boolean[] {true, false}) {
+            try (Client c = new Client(version, MultiActionsT.class)) {
+                c.openScreen();
+                c.f.input(JUMP);
+                c.rejectedTick(movement ? () -> c.move(true) : () -> {});
+                c.carry(6);
+                assertEquals(1, c.violations(MultiActionsT.class), "movement: " + movement);
+            }
+        }
+    }
+
+    private static Stream<Arguments> pairs() {
+        return Stream.of(Pair.values())
+                .flatMap(pair -> Stream.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)
+                        .map(version -> Arguments.of(pair, version)));
+    }
+
+    /** Whether the action was dropped. */
+    private interface Action {
+        boolean act(Client c);
+    }
+
+    /** Two actions Minecraft#handleKeybinds sends in no single tick, and the check that says so. */
+    private enum Pair {
+        INTERACT(MultiInteractB.class, c -> c.interactAt(1.0), c -> c.interactAt(1.1)),
+        PLACE(MultiPlace.class, c -> c.place(2), c -> c.place(-2)),
+        USE(PacketOrderM.class, Client::use, c -> c.interactAt(1.0));
+
+        final Class<? extends Check> check;
+        final Action first;
+        final Action second;
+
+        Pair(Class<? extends Check> check, Action first, Action second) {
+            this.check = check;
+            this.first = first;
+            this.second = second;
+        }
+
+        Client client(ClientVersion version) throws Exception {
+            Client c = new Client(version, check);
+            c.f.addRemotePlayer(TARGET, new Vec3(0.5, JavaTickFixture.FLOOR_Y, 2.5), GameMode.SURVIVAL);
+            for (int x : new int[] {2, -2})
+                c.f.player.compensatedWorld.updateBlock(
+                        new BlockPos(x, JavaTickFixture.FLOOR_Y, 0), BlockIds.STONE.defaultState());
+            c.f
+                    .player
+                    .getInventory()
+                    .inventory
+                    .getInventoryStorage()
+                    .setItem(Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:stone", 16));
+            c.f.player.getInventory().selectHotbarSlot(0);
+            c.f.pongThrough(c.f.player.lastTransactionSent.get());
+            return c;
+        }
+    }
+
     /** Minecraft#tick picks once, so an attack is judged by the look its own tick sent and not by later ones. */
     @ParameterizedTest
     @EnumSource(
@@ -182,6 +483,7 @@ class RejectedTickStateTest {
 
         final JavaTickFixture f;
         private float yaw;
+        private int sequence;
 
         Client(ClientVersion version, Class<? extends Check> type) throws Exception {
             f = new JavaTickFixture(ProtocolVersion.MODEL, version);
@@ -211,6 +513,52 @@ class RejectedTickStateTest {
             var packet =
                     new ServerboundInteract(target, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
             CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.INTERACT, packet), f.player);
+        }
+
+        boolean interactAt(double y) {
+            var packet = new ServerboundInteract(
+                    TARGET, InteractAction.INTERACT_AT, Hand.MAIN_HAND, Optional.of(new Vec3d(0, y, 0)), false);
+            var event = f.event(ServerboundPackets.INTERACT, packet);
+            CheckManagerListener.receiveGeneric(event, f.player);
+            return event.isCancelled();
+        }
+
+        boolean place(int x) {
+            var packet = new ServerboundUseItemOn(
+                    Hand.MAIN_HAND,
+                    new BlockPos(x, JavaTickFixture.FLOOR_Y, 0),
+                    x > 0 ? Direction.WEST : Direction.EAST,
+                    new Vec3d(x > 0 ? 0 : 1, 0.5, 0.5),
+                    false,
+                    false,
+                    ++sequence);
+            var event = f.event(ServerboundPackets.USE_ITEM_ON, packet);
+            f.listener.onUseItemOn(event, f.player, packet);
+            return event.isCancelled();
+        }
+
+        boolean use() {
+            var packet = new ServerboundUseItem(Hand.MAIN_HAND, ++sequence, yaw, 0);
+            var event = f.event(ServerboundPackets.USE_ITEM, packet);
+            f.listener.onUseItem(event, f.player, packet);
+            return event.isCancelled();
+        }
+
+        void carry(int slot) {
+            var packet = new ServerboundSetCarriedItem(slot);
+            var event = f.event(ServerboundPackets.SET_CARRIED_ITEM, packet);
+            f.player.checkManager.dispatchEarlyReceive(event);
+            CheckManagerListener.receiveGeneric(event, f.player);
+        }
+
+        /** open_screen, answered before the client's next tick. */
+        void openScreen() {
+            var screen = new ClientboundMountScreenOpen(26, 0, TARGET);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOUNT_SCREEN_OPEN, screen, false);
+            f.player.openWindow.onServerWindow(event, 26, MenuType.UNKNOWN);
+            event.getTasksAfterSend().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
         }
 
         void lookTick() {

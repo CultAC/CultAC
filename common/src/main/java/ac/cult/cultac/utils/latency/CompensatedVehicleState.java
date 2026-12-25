@@ -128,6 +128,21 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     public void onClientTickEnd() {
+        recordItemControlDecision(player.packetStateData.acceptedClientTick);
+        PacketEntity root = getVelocityMovementVehicle();
+        boolean rootTicked = root != null && entities.ticksInClientTick(root);
+        if (!player.isBedrockMovement()
+                && rootTicked
+                && root.isLivingEntity()
+                && !canClientAuthoritativelyMoveVisibleRoot(root)) {
+            tickUncontrolledRootVelocity(root);
+        }
+
+        entities.updatePassengerPositions();
+    }
+
+    /** Notes whether the client tick that ends moved an item-controlled root; {@code tick} is the one it counts for. */
+    private void recordItemControlDecision(int tick) {
         PacketEntity root = getVelocityMovementVehicle();
         boolean loadingLevel = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4)
                 && !player.packetStateData.playerLoadedIntoLevel;
@@ -137,18 +152,10 @@ public final class CompensatedVehicleState implements Debuggable {
         boolean rootTicked = root != null && entities.ticksInClientTick(root);
         if (!player.isBedrockMovement() && !loadingLevel && rootTicked && isItemControlledVehicleType(root)) {
             // Only a loaded player's sendChanges guarantees a MoveVehicle for an item-controlled root.
-            itemControlDecisionTick = player.packetStateData.acceptedClientTick;
+            itemControlDecisionTick = tick;
             itemControlRoot = root;
             itemControlDecision = player.packetStateData.clientTickVehicleMoveThisClientTick;
         }
-        if (!player.isBedrockMovement()
-                && rootTicked
-                && root.isLivingEntity()
-                && !canClientAuthoritativelyMoveVisibleRoot(root)) {
-            tickUncontrolledRootVelocity(root);
-        }
-
-        entities.updatePassengerPositions();
     }
 
     /**
@@ -801,6 +808,15 @@ public final class CompensatedVehicleState implements Debuggable {
         interpolationReportVehicleId = vehicle.getEntityId();
         interpolationReportTravel = new Vec3(travel.x, travel.y, travel.z);
         interpolationReportPhysicalEnd = start.add(interpolationReportTravel);
+    }
+
+    /** The client ran the tick whose end the timer rejects: its next tick starts with none of that tick's state. */
+    public void onRejectedTickEnd() {
+        interpolationReportTravel = null;
+        // The count stays the same for the next tick, so the decision counts as one of the tick before.
+        recordItemControlDecision(player.packetStateData.acceptedClientTick - 1);
+        PacketEntity root = entities.playerEntity.getRiding();
+        if (root != null) root.onRejectedTickEnd(player);
     }
 
     private boolean hasCurrentInterpolationReport(PacketEntity vehicle) {

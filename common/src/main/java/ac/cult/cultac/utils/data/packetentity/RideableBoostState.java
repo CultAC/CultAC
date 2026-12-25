@@ -36,6 +36,11 @@ public final class RideableBoostState {
         if (boosting && elapsed++ > duration) boosting = false;
     }
 
+    /** The next client tick advances the boost with the client tick count still at this one's. */
+    void onRejectedTickEnd() {
+        hasTicked = false;
+    }
+
     public float factor(ClientVersion version) {
         // Pig/Strider#tickRidden has already advanced before getRiddenSpeed.
         return boosting ? 1.0F + 1.15F * VanillaMath.sin(version, (float) elapsed / duration * (float) Math.PI) : 1.0F;

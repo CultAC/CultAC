@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.movement.SetbackBlocker;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
+import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
@@ -1436,11 +1437,38 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
             if (useRotation != null) useRotation.onRejectedTickEnd();
             player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
+            endRejectedBoatTick(player);
+            // LocalPlayer#aiStep read this tick's jump key, and the next one reads it as wasJumping.
+            if (player.localPlayerTicks()) {
+                FlightToggle.onClientTick(player);
+                if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+                    player.ridingJumpCharge.onClientTick(
+                            player.compensatedEntities.vehicles.ridingJumpable(), player.boatData.nextVehicleJump);
+                }
+                if (state.flyingStopAfterTravel) {
+                    player.checkManager.getSimulationProcessor().stopFlyingAfterTravel();
+                }
+            }
+            state.flyingStartBeforeTravel = false;
+            state.flightStopThisClientTick = false;
             TickTimer tickTimer = player.checkManager.getCheck(TickTimer.class);
             if (tickTimer != null) tickTimer.onRejectedTickEnd();
+            player.checkManager.getCheck(VehicleTimer.class).onRejectedTickEnd();
+            player.checkManager.getListener(DumbTimer.class).onRejectedTickEnd();
+            // ClientLevel#tickNonPassenger ticks the mount before Entity#rideTick seats the player on it.
+            player.compensatedEntities.vehicles.onRejectedTickEnd();
             player.compensatedEntities.onRejectedTickEnd();
             PlayerObserver observer = player.observer;
             if (observer != null) observer.tickRejected();
+            // The client's next packets belong to its next tick.
+            player.openWindow.onClientTick();
+            state.receivedMovementThisClientTick = false;
+            state.localPlayerTickInputOrCommandThisClientTick = false;
+            state.carriedItemClaimedThisClientTick = false;
+            state.heldSlotEcho = -1;
+            state.vehicleMovedThisClientTick = false;
+            state.clientTickVehicleMoveThisClientTick = false;
+            state.clearMountedMovementTickState();
             return false;
         }
         // Where a loaded client's LocalPlayer#sendChanges would have sent this tick's MoveVehicle.
@@ -1495,6 +1523,15 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         state.vehicleMovedThisClientTick = false;
         state.clientTickVehicleMoveThisClientTick = false;
         return true;
+    }
+
+    // The boat turned by the move the client sent before the rejected tick end, and its next turn starts from there.
+    private static void endRejectedBoatTick(CultPlayer player) {
+        PacketEntity riding = player.compensatedEntities.getSelf().getRiding();
+        if (riding == null || !riding.isBoat()) return;
+        player.checkManager.getListener(VehiclePredictionRunner.class).onRejectedBoatTickEnd();
+        player.boatData.onClientTickEnd(player);
+        player.tickHeadYaw();
     }
 
     /**
