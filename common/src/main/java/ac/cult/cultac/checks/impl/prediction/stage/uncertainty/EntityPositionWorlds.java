@@ -1,5 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
+import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -101,6 +103,63 @@ public final class EntityPositionWorlds {
             result.add(world);
         }
         return result;
+    }
+
+    /**
+     * The entities AbstractBoat#canVehicleCollide may admit: Entity#canBeCollidedWith holds for boats and shulkers,
+     * Entity#isPushable for minecarts and, by its state, every living entity but bats and armor stands.
+     */
+    public static boolean boatMayCollideWith(PacketEntity entity) {
+        return entity.isBoat()
+                || entity.isMinecart()
+                || entity.isLivingEntity()
+                        && entity.type != EntityTypeIds.BAT
+                        && entity.type != EntityTypeIds.ARMOR_STAND;
+    }
+
+    /**
+     * Whether EntityGetter#getEntityCollisions finds an entity for the ridden boat in {@code box}. TRUE only for a boat
+     * or minecart, which no state of its own keeps from colliding, whose box is certain and lies there both before and
+     * after its own tick; UNKNOWN for any other entity that may lie there.
+     */
+    static DesyncStatus boatMeetsEntity(CultPlayer player, SimpleCollisionBox box) {
+        if (player.isBedrockMovement()) return DesyncStatus.FALSE;
+        CompensatedEntities entities = player.compensatedEntities;
+        PacketEntity rootOfSelf = entities.rootOfSelf();
+        // getEntityCollisions inflates the box by 1.0E-7, which isIntersected takes off again.
+        SimpleCollisionBox query = box.copy().expand(2.0D * SimpleCollisionBox.COLLISION_EPSILON);
+        SimpleCollisionBox scratch = new SimpleCollisionBox();
+        DesyncStatus meets = DesyncStatus.FALSE;
+        for (PacketEntity entity : entities.entityMap.values()) {
+            if (!boatMayCollideWith(entity) || entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
+            if (entities.isUntrackedRider(entity)) {
+                SimpleCollisionBox seat = entities.untrackedRiderPushBox(entity);
+                if (seat == null || boundingBox(player, entity, seat).isIntersected(query)) {
+                    meets = DesyncStatus.UNKNOWN;
+                }
+                continue;
+            }
+            Vec3 after = entity.exactPositionAfterClientTick(player);
+            boolean certain = (entity.isBoat() || entity.isMinecart())
+                    && after != null
+                    && entity.hasCertainBox(player.lastTransactionReceived.get());
+            boolean inside = false;
+            boolean outside = false;
+            if (after != null) {
+                SimpleCollisionBox stepped =
+                        GetBoundingBox.getPacketEntityBoundingBox(player, after.x, after.y, after.z, entity);
+                if (boundingBox(player, entity, stepped).isIntersected(query)) inside = true;
+                else outside = true;
+            }
+            for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
+                SimpleCollisionBox held = entity.possibleMovementCollisionBoxCandidate(i, scratch);
+                if (boundingBox(player, entity, held).isIntersected(query)) inside = true;
+                else outside = true;
+            }
+            if (inside && !outside && certain) return DesyncStatus.TRUE;
+            if (inside) meets = DesyncStatus.UNKNOWN;
+        }
+        return meets;
     }
 
     /** Whether a player on foot at {@code playerPos} may collide with an entity in {@code region}. */

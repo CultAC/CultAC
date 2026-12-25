@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -154,7 +155,7 @@ public class BoatTransform implements UncertaintyHandler {
         BoatTickState state = BoatTickState.capture(player);
         String waterEntryProbe = debugWaterEntryProbe(player, context, state);
         Vec3 withCurrent = applyBoatWaterCurrent(player, context, vector);
-        FloatBoatResult floated = floatBoat(player, context, withCurrent, state);
+        FloatBoatResult floated = floatBoat(player, context, withCurrent, state, false);
         BoatControlResult controlled = controlBoat(player, context, floated.vector(), floated.state());
         return "Boat tick debug: start=" + vector
                 + " withCurrent=" + withCurrent
@@ -186,16 +187,14 @@ public class BoatTransform implements UncertaintyHandler {
             return false;
         }
 
-        SimpleCollisionBox boatBox = context.getFromMaximumExtent();
-        float boatHeight = context.getMaxHeight();
-        double targetY = getWaterLevelAbove(player, boatBox, state.lastYd()) - boatHeight + 0.101D;
-        SimpleCollisionBox movedBox = boatBox.copy().offset(0.0D, targetY - context.getStart().y, 0.0D);
+        SimpleCollisionBox movedBox = waterEntryBox(player, context, state);
 
         // MCP-Reborn AbstractBoat#floatBoat only zeroes deltaMovement.y when
         // the IN_AIR -> water snap path actually executes the noCollision-
         // guarded setPos/setDeltaMovement block. Without that proven snap, the
         // later Entity#move still consumes the full carried stuck-speed vector.
-        return waterEntrySnapHasNoCollision(player, context, movedBox);
+        return waterEntrySnapHasNoCollision(player, context, movedBox)
+                && waterEntryMeetsEntity(player, context, state) == DesyncStatus.FALSE;
     }
 
     private static Vec3 applyBoatWaterCurrent(CultPlayer player, SimulationContext context, Vec3 vector) {
@@ -221,7 +220,7 @@ public class BoatTransform implements UncertaintyHandler {
     }
 
     private static FloatBoatResult floatBoat(
-            CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state) {
+            CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state, boolean entityBlocks) {
         SimpleCollisionBox boatBox = context.getFromMaximumExtent();
         double boatY = context.getStart().y;
         float boatHeight = context.getMaxHeight();
@@ -235,16 +234,17 @@ public class BoatTransform implements UncertaintyHandler {
                 && state.status() != BoatEntityStatus.IN_AIR
                 && state.status() != BoatEntityStatus.ON_LAND) {
             double waterLevel = boatY + boatHeight;
-            double targetY = getWaterLevelAbove(player, boatBox, state.lastYd()) - boatHeight + 0.101D;
-            Vec3 snapVector = new Vec3(vector.x, targetY - boatY, vector.z);
-            SimpleCollisionBox movedBox = boatBox.copy().offset(0.0D, targetY - boatY, 0.0D);
+            SimpleCollisionBox movedBox = waterEntryBox(player, context, state);
+            Vec3 snapVector = new Vec3(vector.x, waterEntryY(player, context, state) - boatY, vector.z);
 
             // MCP-Reborn AbstractBoat#floatBoat only applies the water-entry
             // position snap and Y-velocity nullification when Level#noCollision
             // accepts the boat's moved bounding box. CollisionGetter#noCollision
             // checks block, entity, and border collisions; a boat cannot snap down
             // through a collidable passenger-external entity.
-            if (waterEntrySnapHasNoCollision(player, context, movedBox)) {
+            if (!entityBlocks
+                    && waterEntrySnapHasNoCollision(player, context, movedBox)
+                    && waterEntryMeetsEntity(player, context, state) != DesyncStatus.TRUE) {
                 return new FloatBoatResult(snapVector, state.withWaterEntrySnap(waterLevel), true);
             }
 
@@ -275,7 +275,7 @@ public class BoatTransform implements UncertaintyHandler {
 
     private static BoatTickResult selectBoatTick(
             CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state, Vec3 target) {
-        BoatTickResult selected = computeBoatTick(player, context, vector, state);
+        BoatTickResult selected = nearestBoatTick(player, context, vector, state, target);
         if (state.oldStatusMayBeInAir()
                 && state.oldStatus() != BoatEntityStatus.IN_AIR
                 && state.status() != BoatEntityStatus.IN_AIR
@@ -286,7 +286,7 @@ public class BoatTransform implements UncertaintyHandler {
             // a pre-packet IN_AIR status into oldStatus and take the exact
             // AbstractBoat#floatBoat water-entry snap branch.
             BoatTickResult airOldStatus =
-                    computeBoatTick(player, context, vector, state.withOldStatus(BoatEntityStatus.IN_AIR));
+                    nearestBoatTick(player, context, vector, state.withOldStatus(BoatEntityStatus.IN_AIR), target);
             if (airOldStatus.vector().distanceToSqr(target) < selected.vector().distanceToSqr(target)) {
                 selected = airOldStatus;
             }
@@ -311,13 +311,27 @@ public class BoatTransform implements UncertaintyHandler {
         return selected;
     }
 
+    /** The boat tick from {@code state}; the nearer one to {@code target} where an entity may block its water entry. */
+    private static BoatTickResult nearestBoatTick(
+            CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state, Vec3 target) {
+        BoatTickResult lands = computeBoatTick(player, context, vector, state);
+        if (!lands.landed() || waterEntryMeetsEntity(player, context, state) == DesyncStatus.FALSE) return lands;
+        BoatTickResult blocked = computeBoatTick(player, context, vector, state, true);
+        return blocked.vector().distanceToSqr(target) < lands.vector().distanceToSqr(target) ? blocked : lands;
+    }
+
     private static BoatTickResult computeBoatTick(
             CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state) {
+        return computeBoatTick(player, context, vector, state, false);
+    }
+
+    private static BoatTickResult computeBoatTick(
+            CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state, boolean entityBlocks) {
         vector = applyBoatWaterCurrent(player, context, vector);
         // MCP-Reborn AbstractBoat#getWaterLevelAbove uses AbstractBoat.lastYd.
         // checkFallDamage stores that from getDeltaMovement().y, not from the
         // actual position delta; water-entry snaps can move Y while lastYd is 0.
-        FloatBoatResult floated = floatBoat(player, context, vector, state);
+        FloatBoatResult floated = floatBoat(player, context, vector, state, entityBlocks);
         BoatTickState postFloatState = floated.state();
         BoatControlResult controlled = controlBoat(player, context, floated.vector(), postFloatState);
         return new BoatTickResult(
@@ -325,6 +339,26 @@ public class BoatTransform implements UncertaintyHandler {
                 postFloatState.withDeltaRotation(controlled.deltaRotation()),
                 controlled.postControlYaw(),
                 floated.landed());
+    }
+
+    /** The height AbstractBoat#floatBoat puts a boat entering the water at. */
+    private static double waterEntryY(CultPlayer player, SimulationContext context, BoatTickState state) {
+        return getWaterLevelAbove(player, context.getFromMaximumExtent(), state.lastYd())
+                - context.getMaxHeight()
+                + 0.101D;
+    }
+
+    /** The box Level#noCollision asks for there. */
+    private static SimpleCollisionBox waterEntryBox(CultPlayer player, SimulationContext context, BoatTickState state) {
+        return context.getFromMaximumExtent()
+                .copy()
+                .offset(0.0D, waterEntryY(player, context, state) - context.getStart().y, 0.0D);
+    }
+
+    /** Whether Level#noCollision finds an entity in {@link #waterEntryBox}; UNKNOWN where its place decides. */
+    private static DesyncStatus waterEntryMeetsEntity(
+            CultPlayer player, SimulationContext context, BoatTickState state) {
+        return EntityPositionWorlds.boatMeetsEntity(player, waterEntryBox(player, context, state));
     }
 
     private static boolean waterEntrySnapHasNoCollision(
@@ -339,10 +373,7 @@ public class BoatTransform implements UncertaintyHandler {
             return "n/a";
         }
 
-        SimpleCollisionBox boatBox = context.getFromMaximumExtent();
-        float boatHeight = context.getMaxHeight();
-        double targetY = getWaterLevelAbove(player, boatBox, state.lastYd()) - boatHeight + 0.101D;
-        SimpleCollisionBox movedBox = boatBox.copy().offset(0.0D, targetY - context.getStart().y, 0.0D);
+        SimpleCollisionBox movedBox = waterEntryBox(player, context, state);
         SimpleCollisionBox blocker = findFirstWaterEntryIntersection(player, context, movedBox);
         return blocker == null ? "clear" : blocker.toString();
     }

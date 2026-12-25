@@ -1,7 +1,6 @@
 package ac.cult.cultac.checks.impl.movement;
 
 import ac.cult.blocksim.data.BlockIds;
-import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPositionWorlds;
@@ -192,7 +191,7 @@ final class VehicleColliderGather {
         PacketEntity rootOfSelf = entities.rootOfSelf();
         SimpleCollisionBox scratch = new SimpleCollisionBox();
         for (PacketEntity entity : entities.entityMap.values()) {
-            if (!canVehicleCollide(entity)
+            if (!EntityPositionWorlds.boatMayCollideWith(entity)
                     || entities.isUntrackedRider(entity)
                     || entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
             // An entity that ticks before the ridden boat has stepped when the boat moves.
@@ -209,18 +208,6 @@ final class VehicleColliderGather {
             }
         }
         return false;
-    }
-
-    /**
-     * AbstractBoat#canVehicleCollide: Entity#canBeCollidedWith holds for boats and shulkers, Entity#isPushable for
-     * minecarts and every living entity but bats and armor stands.
-     */
-    private static boolean canVehicleCollide(PacketEntity entity) {
-        return entity.isBoat()
-                || entity.isMinecart()
-                || entity.isLivingEntity()
-                        && entity.type != EntityTypeIds.BAT
-                        && entity.type != EntityTypeIds.ARMOR_STAND;
     }
 
     /**
