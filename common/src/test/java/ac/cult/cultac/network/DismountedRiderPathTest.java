@@ -676,8 +676,46 @@ class DismountedRiderPathTest {
         else f.tickEnd();
     }
 
+    /**
+     * ClientPacketListener#handleEntityPositionSync snaps an entity over 64 blocks from its Entity#position, which for a
+     * rider is its seat. A rider carried further than that from where it mounted still interpolates to a sync beside its
+     * vehicle, and stands on its seat until the tick after it leaves.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aRiderCarriedFarFromWhereItMountedInterpolatesToASyncBesideIt(ClientVersion version) throws Exception {
+        try (var f = eastbound(version, new Vec3(TURNS_BEGAN - 100, FLOOR_Y, EAST_Z))) {
+            double seat = centerX(box(f));
+            assertEquals(TURNS_BEGAN, seat, 2.0);
+            Vec3d beside = new Vec3d(TURNS_BEGAN - 1.5, FLOOR_Y, EAST_Z);
+            sync(f, TARGET, beside);
+            f.setPassengers(BOAT, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(seat, centerX(box(f)), 1.0E-6);
+            f.tickEnd();
+            double step = version == ClientVersion.V_26_3 ? 1.0 : 1.0 / 3.0;
+            assertEquals(seat + step * (beside.x() - seat), centerX(box(f)), 1.0E-6);
+        }
+    }
+
+    private static void sync(JavaTickFixture f, int entity, Vec3d position) {
+        var path = new PositionPath.Stepped(List.of(new PositionPath.Step(position, 1)));
+        var packet = new ClientboundEntityPositionSync(entity, path, 20.0F, 0.0F, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
+        f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+    }
+
     /** The target on a boat that rests in the last loaded chunk. */
     private static JavaTickFixture eastbound(ClientVersion version) throws Exception {
+        return eastbound(version, new Vec3(TURNS_BEGAN, FLOOR_Y, EAST_Z));
+    }
+
+    /** {@link #eastbound(ClientVersion)} with the target mounting from {@code mountedFrom}. */
+    private static JavaTickFixture eastbound(ClientVersion version, Vec3 mountedFrom) throws Exception {
         JavaTickFixture f = new JavaTickFixture();
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.player.observer = new PlayerObserver() {};
@@ -691,7 +729,7 @@ class DismountedRiderPathTest {
         f.place(new Vec3(TURNS_BEGAN, FLOOR_Y, EAST_Z + 2), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
         Vec3 start = new Vec3(TURNS_BEGAN, FLOOR_Y, EAST_Z);
         f.player.packetEntityReplication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, start, 0, 0, 0, -1);
-        f.player.packetEntityReplication.addEntity(TARGET, EntityTypeIds.PLAYER, start, 0, 0, 0, -1);
+        f.player.packetEntityReplication.addEntity(TARGET, EntityTypeIds.PLAYER, mountedFrom, 0, 0, 0, -1);
         f.setPassengers(BOAT, List.of(TARGET));
         f.pongThrough(f.player.lastTransactionSent.get());
         f.tickEnd();
