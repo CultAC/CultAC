@@ -134,6 +134,14 @@ class AdoptedFilesTest {
         assertTrue(events > 15_000, events + " events");
     }
 
+    /** Whether a group of the file waits for flags of different checks. */
+    private static boolean waitsForChecks(Map<String, Object> file) {
+        return ((Map<?, ?>) file.get("Punishments"))
+                .values().stream()
+                        .anyMatch(group ->
+                                ((Map<?, ?>) group).get("minimum-checks") instanceof Integer minimum && minimum > 1);
+    }
+
     /** The file with every command run once. */
     private static void once(Map<String, Object> file) {
         for (Object group : ((Map<?, ?>) file.get("Punishments")).values()) {
@@ -150,12 +158,15 @@ class AdoptedFilesTest {
 
     /**
      * A repeated command of the files waits for its old high while some of its flags are in the window, and a managed one
-     * runs again from the count it fell back to. So with those a window keeps all its flags or none here.
+     * counts on with each flag. So with those a window keeps all its flags or none here. After a run that waited for
+     * another check, one of the files keeps to its boundaries and a managed one leaves a whole interval, so that one never
+     * runs ahead.
      */
     @Test
     void theReportedValuesInPlaceOfTheFilesKickAndBanAsTheyDid() throws Exception {
         messages();
         int adopted = 0;
+        int late = 0;
         int ran = 0;
         for (int seed = 0; seed < 500; seed++) {
             SplittableRandom random = new SplittableRandom(seed);
@@ -179,6 +190,16 @@ class AdoptedFilesTest {
             // A command that runs once runs again for a player who comes back a window later, and so does a step.
             List<List<String>> before = run(files, flags, true);
             List<List<String>> after = run(managed, flags, seed % 2 == 0);
+            if (repeated && waitsForChecks(file)) {
+                int ahead = 0;
+                for (int i = 0; i < flags.size(); i++) {
+                    ahead += kicksAndBans(after.get(i)).size()
+                            - kicksAndBans(before.get(i)).size();
+                    assertTrue(ahead <= 0, "seed " + seed + " flag " + i + "\n" + new Yaml().dump(file));
+                }
+                late++;
+                continue;
+            }
             for (int i = 0; i < flags.size(); i++) {
                 assertEquals(
                         kicksAndBans(before.get(i)),
@@ -188,6 +209,7 @@ class AdoptedFilesTest {
             }
         }
         assertTrue(adopted > 250, adopted + " files adopted");
+        assertTrue(late > 10, late + " files with a group that waits for different checks");
         assertTrue(ran > 10_000, ran + " kicks and bans");
         System.out.println(adopted + " files adopted, " + ran + " kicks and bans alike");
     }
