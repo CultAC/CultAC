@@ -476,6 +476,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         this.player.checkManager.getExplosionHandler().beforeNoPositionTravel(from);
                         PredictionResult result;
                         this.predictingSyntheticTickEnd = event.isSynthetic();
+                        this.player.compensatedWorld.pistons.judgeEndedTravel(true);
                         try {
                             result = this.advanceNoPositionClientTick(
                                     from,
@@ -483,6 +484,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                     this.player.yRot,
                                     this.player.cameraEntity.mayLeaveTicksUnreported());
                         } finally {
+                            this.player.compensatedWorld.pistons.judgeEndedTravel(false);
                             this.predictingSyntheticTickEnd = false;
                         }
                         if (this.isAcceptedNoPositionTick(result)) {

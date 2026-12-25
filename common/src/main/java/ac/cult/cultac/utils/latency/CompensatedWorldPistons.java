@@ -52,6 +52,9 @@ public final class CompensatedWorldPistons {
     private Direction noClip;
     // The last block-entity pass's shoves of the local player; null when it had none or the position was set since.
     private UnreportedShove unreportedShove;
+    // The unreportedShove of the pass before the one that ended this client tick.
+    private UnreportedShove shoveBeforeTick;
+    private boolean judgesEndedTravel;
     // The last pass's remote entities, until settleShovedEntities.
     private List<EntityPass> shovedEntities = List.of();
 
@@ -364,6 +367,7 @@ public final class CompensatedWorldPistons {
     }
 
     void tickClientTickEnd() {
+        shoveBeforeTick = unreportedShove;
         unreportedShove = null;
         shovedEntities = List.of();
         if (!activePistons.isEmpty()) {
@@ -383,6 +387,7 @@ public final class CompensatedWorldPistons {
     /** A new LocalPlayer starts with empty Entity#pistonDeltas where the server places it. */
     public void newLocalPlayer() {
         unreportedShove = null;
+        shoveBeforeTick = null;
         Arrays.fill(pistonDeltas, 0.0D);
         pistonDeltasGameTime = 0L;
     }
@@ -427,17 +432,30 @@ public final class CompensatedWorldPistons {
     }
 
     /**
+     * Whether the travel judged next is the one of the client tick whose pass has run already, as at a tick end without
+     * a movement packet: it started from the pass before.
+     */
+    public void judgeEndedTravel(boolean ended) {
+        judgesEndedTravel = ended;
+    }
+
+    private UnreportedShove shoveBeforeTravel() {
+        return judgesEndedTravel ? shoveBeforeTick : unreportedShove;
+    }
+
+    /**
      * Whether the pass that ended this client tick left the player higher than it reported and off the ground: an
      * Entity#move with MoverType.PISTON that goes up clears Entity#onGround.
      */
     public boolean shovedUp() {
-        UnreportedShove shove = unreportedShove;
+        UnreportedShove shove = shoveBeforeTravel();
         return shove != null && shove.to().y > shove.from().y && !shove.onGround();
     }
 
     /** Whether the pass that ended this client tick moved the player and its last Entity#move met nothing below. */
     public boolean clearedGround() {
-        return unreportedShove != null && !unreportedShove.onGround();
+        UnreportedShove shove = shoveBeforeTravel();
+        return shove != null && !shove.onGround();
     }
 
     /**
@@ -445,7 +463,7 @@ public final class CompensatedWorldPistons {
      * have: Entity#move then zeroes the y of deltaMovement, also where the shove moves nothing.
      */
     public boolean endedFall(Vec3 reported) {
-        UnreportedShove shove = unreportedShove;
+        UnreportedShove shove = shoveBeforeTravel();
         return shove != null && shove.cutVertically() && shove.from().equals(reported);
     }
 
@@ -454,7 +472,7 @@ public final class CompensatedWorldPistons {
      * {@code reported}. Entity#collide ends the pass at the bounding box of such an entity.
      */
     public boolean mayHaveMetEntity(Vec3 reported) {
-        UnreportedShove shove = unreportedShove;
+        UnreportedShove shove = shoveBeforeTravel();
         return shove != null && shove.mayMeetEntity() && shove.from().equals(reported);
     }
 
@@ -463,7 +481,7 @@ public final class CompensatedWorldPistons {
      * travel; null when none did or the pass is not modeled for the client.
      */
     public Vec3 unreportedMovement(Vec3 reported) {
-        UnreportedShove shove = unreportedShove;
+        UnreportedShove shove = shoveBeforeTravel();
         return shove != null && shove.from().equals(reported) ? shove.to().subtract(reported) : null;
     }
 
@@ -846,6 +864,7 @@ public final class CompensatedWorldPistons {
     /** The client was placed at a position of the server's, which replaces the one a shove left. */
     void positionSet() {
         unreportedShove = null;
+        shoveBeforeTick = null;
     }
 
     /**
