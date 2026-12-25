@@ -561,6 +561,35 @@ class CloudConfigTest {
         assertEquals("applied", results(3).getLast().get("state").getAsString());
     }
 
+    /** The loader says yes to a reload of a server that is still starting, and reads nothing. */
+    @Test
+    void aConfigThatComesWhileTheServerStartsIsTakenOnceItHasStarted() throws Exception {
+        Runnable starting = () -> {};
+        pending = push(FIRST, 1, Map.of("prefix", "first"));
+        for (int round = 1; round <= 2; round++) {
+            server.instead = starting;
+            assertEquals(5, poll());
+            assertEquals(round, server.reloads);
+            assertNull(server.files().managed());
+            assertFalse(Files.exists(saved()));
+        }
+        assertEquals(List.of(), lines());
+
+        poll();
+        assertEquals("first", prefix());
+        assertEquals("applied", results(1).getFirst().get("state").getAsString());
+        assertEquals(FIRST, TestRevisions.saved(Files.readString(saved())).id());
+
+        pending = NOTHING;
+        server.instead = starting;
+        poll();
+        assertEquals("first", prefix());
+        assertTrue(Files.exists(saved()));
+        poll();
+        assertEquals("&bCult &8»", prefix());
+        assertFalse(Files.exists(saved()));
+    }
+
     @Test
     void aValueThatDoesNotReadBackTakesTheRevisionBack() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));

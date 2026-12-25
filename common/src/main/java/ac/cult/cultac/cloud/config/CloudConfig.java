@@ -511,12 +511,14 @@ public final class CloudConfig {
             }
         }
         Map<String, Object> before = values(applying(JOIN), files);
+        ServerFiles read = files.serverFiles();
         Revision over = candidate == null || candidate.setsNothing() ? null : candidate;
         store.attempt(over, host::now);
         return host.reload()
                 .handleAsync(
                         (reloaded, error) -> {
                             boolean loaded = error == null && reloaded;
+                            if (loaded && starting(read)) return CompletableFuture.<Void>completedFuture(null);
                             Map<String, String> wrong = loaded
                                     ? unread(over)
                                     : Map.of(WHOLE, "This server could not reload its config. Its console says why.");
@@ -590,6 +592,14 @@ public final class CloudConfig {
                 + (back ? ", and this server runs " + now + ": " : ", but the reload back to " + now + " failed: ")
                 + text(wrong));
         if (candidate != null) report(candidate, result(ROLLED_BACK, candidate, null, wrong), millis(started));
+    }
+
+    /**
+     * Whether a reload that went well read nothing, {@code read} being what the server had read before it: the loader
+     * reloads no runtime that is still starting. The next round tries again.
+     */
+    private boolean starting(ServerFiles read) {
+        return host.running() instanceof ConfigManagerFileImpl files && files.serverFiles() == read;
     }
 
     /** Runs what ran before again, unless the failed reload already left it running. */
