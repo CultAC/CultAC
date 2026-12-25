@@ -74,6 +74,7 @@ public class CompensatedWorld {
     private final LongSet chunkPositions;
     // Changes whenever a chunk is added to or removed from chunks; every write to chunks bumps it.
     private long chunkEpoch;
+    private long blockChanges;
     // 2x2 direct-mapped getChunk cache (null included), indexed by (chunkX & 1) | ((chunkZ & 1) << 1).
     private final long[] chunkCachePositions = new long[4];
     private final CachedChunk[] chunkCache = new CachedChunk[4];
@@ -2011,6 +2012,7 @@ public class CompensatedWorld {
                                 motionBlockingPredicate());
             queuePendingReintern(chunkX, sectionIndex, chunkZ, section);
             if (viewWrite) return;
+            blockChanges++;
             pistons.handleBlockStateApplied(position, combinedState);
             if (terrainListener != null) terrainListener.blockChanged(x, y, z, combinedState);
         }
@@ -2782,6 +2784,11 @@ public class CompensatedWorld {
     /** The positions of the received chunks, read-only, in the map's iteration order. */
     public LongSet chunkPositions() {
         return chunkPositions;
+    }
+
+    /** Two equal readings enclose no change of a block and no chunk that came or went. */
+    public long changes() {
+        return blockChanges + chunkEpoch;
     }
 
     public long chunkEpoch() {

@@ -72,7 +72,7 @@ class JavaBoatMountWhileGlidingTest {
             double start = waterY + (later ? server : SPAWN);
             double target = waterY + (later ? 0.683737124297664 : server);
             f.addEntity(BOAT, "minecraft:oak_boat", new Vec3(0.5, start, 0.5));
-            sync(f, target);
+            sync(f, 0.5, target);
             f.pongThrough(f.player.lastTransactionSent.get());
             Boat boat = new Boat(version, waterY, start, target);
             waitBeside(f, boat, glided);
@@ -96,7 +96,7 @@ class JavaBoatMountWhileGlidingTest {
             assertRidesAsVanilla(f, boat, 3);
 
             f.setPassengers(BOAT, List.of());
-            sync(f, afloat);
+            sync(f, 0.5, afloat);
             f.pongThrough(f.player.lastTransactionSent.get());
             boat.sync(afloat);
             waitBeside(f, boat, 5);
@@ -126,6 +126,119 @@ class JavaBoatMountWhileGlidingTest {
             f.pongThrough(f.player.lastTransactionSent.get());
             mount(f, boat, new Vec3(0.5, afloat + SEAT, 0.5), 7, true);
             assertRidesAsVanilla(f, boat, 12);
+        }
+    }
+
+    /** Water reaches a boat in the air before the client's next tick, or a tick before the boat is mounted. */
+    @ParameterizedTest(name = "{0} ticks between {1}")
+    @CsvSource({"V_1_21_11, 0", "V_1_21_11, 1", "V_26_2, 0", "V_26_2, 1", "V_26_3, 0", "V_26_3, 1"})
+    void aBoatThatWaterReachesIsPutOnItOnlyFromTheAir(ClientVersion version, int between) throws Exception {
+        try (var f = overWater(version, 60, true)) {
+            double at = 62 + 0.683737124297664;
+            f.addEntity(BOAT, "minecraft:oak_boat", new Vec3(0.5, at, 0.5));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Boat boat = new Boat(version, 62, at, at);
+            waitBeside(f, boat, 4);
+            f.water(new BlockPos(-4, 61, -4), new BlockPos(4, 62, 4));
+            boat.floats = false;
+            waitBeside(f, boat, between);
+            mount(f, boat, new Vec3(0.5, at + SEAT, 0.5), 7, true);
+            assertRidesAsVanilla(f, boat, 12);
+        }
+    }
+
+    /** A block set back without an update from the server, as GhostBlockMitigator does, reaches a still boat's status. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void waterSetBackAroundAStillBoatIsInItsStatus(ClientVersion version) throws Exception {
+        try (var f = overWater(version, 60, true)) {
+            double at = 62 + 0.683737124297664;
+            f.addEntity(BOAT, "minecraft:oak_boat", new Vec3(0.5, at, 0.5));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Boat boat = new Boat(version, 62, at, at);
+            boat.steps = 0;
+            waitBeside(f, boat, 4);
+            for (int x = -4; x <= 4; x++) {
+                for (int z = -4; z <= 4; z++) {
+                    for (int y = 61; y <= 62; y++) {
+                        f.player.compensatedWorld.applyBlockChangeRawDANGER(
+                                x, y, z, BlockIds.WATER.defaultState());
+                    }
+                }
+            }
+            waitBeside(f, boat, 2);
+            mount(f, boat, new Vec3(0.5, at + SEAT, 0.5), 7, true);
+            assertRidesAsVanilla(f, boat, 12);
+        }
+    }
+
+    /** A minecart takes a boat the player drove before to other surroundings: the drive's last status is gone. */
+    @ParameterizedTest(name = "{0} into water {1}")
+    @CsvSource({
+        "V_1_21_11, true",
+        "V_1_21_11, false",
+        "V_26_2, true",
+        "V_26_2, false",
+        "V_26_3, true",
+        "V_26_3, false"
+    })
+    void aDrivenBoatAMinecartTookForgetsItsLastStatus(ClientVersion version, boolean intoWater) throws Exception {
+        try (var f = overWater(version, 62, true)) {
+            double air = 62 + 4.0;
+            double afloat = 62 + 0.683737124297664;
+            double first = intoWater ? air : afloat;
+            double second = intoWater ? afloat : air;
+            f.addEntity(BOAT, "minecraft:oak_boat", new Vec3(0.5, first, 0.5));
+            f.addEntity(MINECART, "minecraft:minecart", new Vec3(0.5, second - 0.1875F, 0.5));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Boat boat = new Boat(version, 62, first, first);
+            waitBeside(f, boat, 4);
+            mount(f, boat, new Vec3(0.5, first + SEAT, 0.5), 7, true);
+            assertRidesAsVanilla(f, boat, 3);
+            f.setPassengers(BOAT, List.of());
+            f.setPassengers(MINECART, List.of(BOAT));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            boat = new Boat(version, 62, second, second);
+            waitBeside(f, boat, 5);
+            f.setPassengers(MINECART, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            mount(f, boat, new Vec3(0.5, second + SEAT, 0.5), 8, true);
+            assertRidesAsVanilla(f, boat, 14);
+        }
+    }
+
+    /** A boat sent far away as its old place unloads keeps the status it took there. */
+    @ParameterizedTest(name = "{0} unloaded {1}")
+    @CsvSource({
+        "V_1_21_11, false",
+        "V_1_21_11, true",
+        "V_26_2, false",
+        "V_26_2, true",
+        "V_26_3, false",
+        "V_26_3, true"
+    })
+    void aBoatSentFarAwayKeepsItsOldStatus(ClientVersion version, boolean unloaded) throws Exception {
+        try (var f = overWater(version, 62, true)) {
+            for (int x = 4; x <= 6; x++) {
+                for (int z = -1; z <= 1; z++) f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+            }
+            f.water(new BlockPos(76, 56, -4), new BlockPos(84, 62, 4));
+            double afloat = 62 + 0.683737124297664;
+            f.addEntity(BOAT, "minecraft:oak_boat", new Vec3(0.5, afloat, 0.5));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Boat boat = new Boat(version, 62, afloat, afloat);
+            waitBeside(f, boat, 5);
+            if (unloaded) {
+                for (int x = -1; x <= 0; x++) {
+                    for (int z = -1; z <= 0; z++) f.player.compensatedWorld.removeChunkLater(x, z, 0);
+                }
+            }
+            sync(f, 80.5, afloat);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            boat.x = 80.5;
+            boat.last = afloat;
+            mount(f, boat, new Vec3(80.5, afloat + SEAT, 0.5), 7, true);
+            assertRidesAsVanilla(f, boat, 6);
         }
     }
 
@@ -318,8 +431,8 @@ class JavaBoatMountWhileGlidingTest {
         return new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, type, packet, false);
     }
 
-    private static void sync(JavaTickFixture f, double y) {
-        var packet = new ClientboundEntityPositionSync(BOAT, new PositionPath.Linear(new Vec3d(0.5, y, 0.5)), 0F, 0F, false);
+    private static void sync(JavaTickFixture f, double x, double y) {
+        var packet = new ClientboundEntityPositionSync(BOAT, new PositionPath.Linear(new Vec3d(x, y, 0.5)), 0F, 0F, false);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
         f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);

@@ -185,7 +185,7 @@ public class BoatData {
         if (vehicle != null && EntityTypeUtil.isBoat(vehicle.type)) {
             SimpleCollisionBox boatBox = getControlledBoatCurrentBox(player, vehicle);
             fluidInteractionBox = boatBox.copy();
-            BoatEntityStatus undriven = vehicle.takeUndrivenBoatStatus(player);
+            var undriven = vehicle.takeUndrivenBoatStatus(player);
             if (controlledBoat != vehicle) {
                 // MCP-Reborn AbstractBoat stores deltaRotation, status, oldStatus,
                 // waterLevel, landFriction, and lastYd on the boat entity. When
@@ -205,18 +205,18 @@ public class BoatData {
                 turningBoats.remove(vehicle);
                 controlledBoat = vehicle;
                 deltaRotation = vehicle.boatDeltaRotation;
-                status = undriven;
+                status = undriven == null ? null : undriven.status();
                 oldStatus = null;
                 waterLevel = 0.0D;
                 landFriction = 0.0F;
                 lastYd = 0.0D;
             } else if (undriven != null) {
-                status = undriven;
+                status = undriven.status();
             }
 
             controlledBoatTickedAt = player.packetStateData.acceptedClientTick;
             nullifyNextY = false;
-            oldStatusMayBeInAir = false;
+            oldStatusMayBeInAir = undriven != null && !undriven.certain();
 
             // MCP-Reborn AbstractBoat#tick copies status to oldStatus, then
             // samples getStatus() from the current pre-move bounding box.
