@@ -61,9 +61,30 @@ public final class ExternalMovementUncertainty {
             context.setPistonShoveBeforeTravel(
                     player.compensatedWorld.pistons.unreportedMovement(context.getStart()));
         }
+        if (sideways && before != DesyncStatus.FALSE && steppedUpBesideEntity(player, context)) {
+            return DesyncStatus.UNKNOWN;
+        }
         return sideways && player.compensatedWorld.pistons.clearedGround()
                 ? DesyncStatus.FALSE
                 : groundAfterShoveUp(player, context, ground, before, velocities);
+    }
+
+    /**
+     * Whether the last piston pass may have met an entity and the move is as high as the pass, or as an entity below
+     * the box where the pass or the travel after it ends. The pass collides with blocks alone, and Entity#collide steps
+     * a client on the ground up onto either.
+     */
+    public static boolean steppedUpBesideEntity(CultPlayer player, SimulationContext context) {
+        double rise = context.getPacketMovement().y;
+        Vec3 start = context.getStart();
+        if (rise <= 0.0D || !player.compensatedWorld.pistons.mayHaveMetEntity(start)) return false;
+        Vec3 pass = player.compensatedWorld.pistons.unreportedMovement(start);
+        SimpleCollisionBox ends = context.getToActualPose();
+        if (pass != null) {
+            if (Math.abs(rise - pass.y) <= VerticalAnalyzer.ALLOWED_OFFSET) return true;
+            ends.union(context.getFromActualPose().offset(pass.x, rise, pass.z));
+        }
+        return EntityPositionWorlds.mayStandOnEntity(player, start, ends);
     }
 
     /** Whether the move goes further along a horizontal axis of the computed shove than a travel alone. */

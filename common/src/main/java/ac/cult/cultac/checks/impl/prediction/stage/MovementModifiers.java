@@ -7,6 +7,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext.SpinRebound;
 import ac.cult.cultac.checks.impl.prediction.runner.KeptVelocityTurn;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
@@ -277,9 +278,13 @@ public class MovementModifiers {
                 || state.getVersion().isNewerThanOrEquals(ClientVersion.V_26_2)) return;
         SimpleCollisionBox shove = state.getWorldData().getPistonPushes().getPistonPush();
         if (shove.minX == 0.0D && shove.maxX == 0.0D && shove.minZ == 0.0D && shove.maxZ == 0.0D) return;
-        // A computed pass that only shoved sideways and lifted nothing stepped the player up nowhere.
+        // A computed pass that only shoved sideways and lifted nothing stepped the player up onto an entity at most.
         Vec3 computed = player.compensatedWorld.pistons.unreportedMovement(state.getStart());
-        if (computed != null && computed.y == 0.0D && shove.minY == 0.0D && shove.maxY == 0.0D) return;
+        if (computed != null
+                && computed.y == 0.0D
+                && shove.minY == 0.0D
+                && shove.maxY == 0.0D
+                && !ExternalMovementUncertainty.steppedUpBesideEntity(player, state)) return;
         addWithoutFall(start);
     }
 
