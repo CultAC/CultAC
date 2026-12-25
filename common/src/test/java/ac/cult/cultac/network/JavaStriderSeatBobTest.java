@@ -23,6 +23,9 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
+import ac.cult.cultac.protocol.value.PositionPath;
+import ac.cult.cultac.protocol.value.Vec3d;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,6 +50,46 @@ class JavaStriderSeatBobTest {
     @ValueSource(ints = {0, 1, 2, 3, 5})
     void aRejectedTickCountsForAStrider(int rejected) throws Exception {
         drive(rejected);
+    }
+
+    /** Without the item in hand the strider follows the server's path, which moves its walk animation as well. */
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 0, 1, 2, 3})
+    void aRejectedTickCountsForAStriderNobodySteers(int rejected) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 position = new Vec3(0.5, FLOOR_Y, 0.5);
+            f.place(position, Vec3.ZERO);
+            f.player.compensatedEntities.addEntity(STRIDER, EntityTypeIds.STRIDER, position, 0, 0, 0);
+            ((PacketEntityStrider) f.player.compensatedEntities.getEntity(STRIDER)).hasSaddle = true;
+            f.setPassengers(STRIDER, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var packet = new ClientboundEntityPositionSync(
+                    STRIDER, new PositionPath.Linear(new Vec3d(0.5, FLOOR_Y, 1.1)), 0, 0, 0, false, true);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
+            f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+            event.tasksAfter().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            damage(f);
+            // LivingEntity#handleDamageEvent.
+            float walkSpeed = 1.5F;
+            float walkPosition = 0.0F;
+            for (int tick = 0; tick < 6; tick++) {
+                if (tick == rejected) {
+                    RejectedRideTickTest.rot(f);
+                    RejectedRideTickTest.rejectedTickEnd(f);
+                } else {
+                    f.rideTick();
+                }
+                float target = tick < 3 ? Math.min((float) 0.2 * 4.0F, 1.0F) : 0.0F;
+                walkSpeed += (target - walkSpeed) * 0.4F;
+                walkPosition += walkSpeed;
+                Vec3 seat = f.player.compensatedEntities.lastRideTickSeat();
+                assertEquals(0.5 + Math.min(tick + 1, 3) * 0.2, seat.z, 1.0E-6, "tick " + tick);
+                double bob = bob(f, walkSpeed, walkPosition);
+                assertEquals(FLOOR_Y + (1.7F + bob) - 0.6D, seat.y, 1.0E-6, "tick " + tick);
+            }
+        }
     }
 
     private static void drive(int rejected) throws Exception {

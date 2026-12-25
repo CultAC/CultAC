@@ -295,6 +295,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             if (ground != null) nextLastOnGround = DesyncStatus.fromBoolean(ground);
         }
         player.checkManager.getSimulationProcessor().setLastOnGround(nextLastOnGround);
+        if (riding != null && nextLastOnGround == DesyncStatus.FALSE)
+            player.checkManager.getSimulationProcessor().leaveSupport();
         if (riding instanceof PacketEntityHorse && vehicleUpdate.isHasOnGround()) {
             player.getSetbackTeleportUtil().setStagedHorseOnGround(nextLastOnGround);
         }
@@ -390,7 +392,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         return ground;
     }
 
-    void evaluateItemControlledVehicle(PacketEntity riding) {
+    public void evaluateItemControlledVehicle(PacketEntity riding) {
         // VehicleC is a Java-only check. This direct callback bypasses the
         // CheckManager dispatch routes, so preserve their Bedrock support gate
         // explicitly here.

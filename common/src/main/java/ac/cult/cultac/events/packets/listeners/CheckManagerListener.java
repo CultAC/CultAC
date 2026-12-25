@@ -774,6 +774,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // another entity, even one the player controls.
         boolean clientRoot = root != null && root.getRiding() == null;
         boolean tickMove = fromClientTick && clientRoot && canMove && !teleport.isTeleport();
+        if (tickMove && !vehicles.steersWithItem(root)) {
+            player.checkManager.getListener(VehiclePredictionRunner.class).evaluateItemControlledVehicle(root);
+            setbacks.executeForceResync("mount steered without its item");
+            tickMove = false;
+        }
         if (!teleport.isTeleport() && !tickMove) {
             rejectVehicleMove(event, player, packet, clientRoot ? root : null, root, fromClientTick);
             return;
@@ -814,6 +819,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
 
         // LocalPlayer#tick sends one vehicle move per client tick, after the root's own tick.
         boolean ranTick = tickMove && firstTickMove;
+        boolean withheldTick = ranTick && setbackBlocksVehicleMovement(player);
         player.checkManager.dispatchPrePredictionReceive(event);
         // 1.21.2/1.21.3 MoveVehicle has no on-ground field. ViaBackwards
         // 1.21.4 -> 1.21.2 appends literal true when upgrading that packet,
@@ -824,7 +830,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 packet.hasOnGround() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4);
         // A timer rejection must take effect before interpolation, boat state, or pig/strider boost advances.
         if (event.isCancelled() && !teleport.isTeleport()) {
-            if (tickMove && clientReportsOnGround && setbackBlocksVehicleMovement(player)) {
+            if (withheldTick && paired) tickBoost(player, root);
+            state.vehicleMovementOnGroundPresent = clientReportsOnGround;
+            state.vehicleMovementReportedOnGround = clientReportsOnGround && packet.onGround();
+            boolean ranWithheldTick = withheldTick
+                    && vehicles.runWithheldTick(
+                            root, newPos, state.vehicleMovementReportedOnGround, packet.yaw(), packet.pitch());
+            if (!ranWithheldTick && tickMove && clientReportsOnGround && setbackBlocksVehicleMovement(player)) {
                 vehicles.applyWithheldTickGround(root, packet.onGround());
             }
             if (ranTick && root.isBoat()) {
@@ -835,18 +847,14 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             return;
         }
         // A paired move is a client tick move, never a teleport answer, so it has a root.
-        if (paired
-                && root instanceof PacketEntityRideable rideable
-                // Pig#tickRidden and Strider#tickRidden tick the boost inside travelRidden, gated on isAlive().
-                && rideable.actionAlive
-                && rideable.hasSaddle
-                && vehicles.passengerIndex(rideable) == 0) {
-            // Count even if its prediction subsequently requires a correction.
-            rideable.boost.tick(state.acceptedClientTick);
-        }
-        state.vehicleMovementStartOnGround = root == null ? packet.onGround() : root.onGround;
+        // Count even if its prediction subsequently requires a correction.
+        if (paired) tickBoost(player, root);
         state.vehicleMovementOnGroundPresent = clientReportsOnGround;
         state.vehicleMovementReportedOnGround = clientReportsOnGround && packet.onGround();
+        if (tickMove && firstTickMove)
+            vehicles.settleRootPaths(
+                    root, newPos, state.vehicleMovementReportedOnGround, packet.yaw(), packet.pitch());
+        state.vehicleMovementStartOnGround = root == null ? packet.onGround() : root.onGround;
         if (root != null) {
             // Through 26.2 AbstractBoat#tick takes getStatus() and runs super.tick()'s fluid update before its own
             // InterpolationHandler#interpolate moves the boat. From 26.3 Entity#commonTick interpolates before tick().
@@ -923,6 +931,16 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (!vehicles.serverMovesVehicleFor(root)) event.setCancelled(true);
 
         player.checkManager.dispatchReceiveHandlers(event);
+    }
+
+    /** Pig#tickRidden and Strider#tickRidden tick the boost inside travelRidden, gated on isAlive(). */
+    private static void tickBoost(CultPlayer player, PacketEntity root) {
+        if (root instanceof PacketEntityRideable rideable
+                && rideable.actionAlive
+                && rideable.hasSaddle
+                && player.compensatedEntities.vehicles.passengerIndex(rideable) == 0) {
+            rideable.boost.tick(player.packetStateData.acceptedClientTick);
+        }
     }
 
     /**
@@ -1058,7 +1076,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 // with the onGround of the move that reached its position, for every version's next tick.
                 onGround = horseOnGround == null ? packetRoot.onGround : horseOnGround.determinePessimistically();
                 if (horseOnGround != null) {
-                    player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(onGround));
+                    player.checkManager.getSimulationProcessor().setCorrectedRootGround(onGround);
                 }
             }
             player.compensatedEntities.vehicles.applyVehiclePacketPosition(
@@ -1393,6 +1411,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (!event.isSynthetic()) player.bundleDrops.clientTickEnded(player);
         player.compensatedWorld.unsentSlotStart().tickEnded();
         player.compensatedWorld.declaredPlacements().tickEnded();
+        player.compensatedEntities.vehicles.tickEnded();
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         player.modProbe.clientTickEnded();

@@ -56,6 +56,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassAfterTravel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassState;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRemoteBlockEntityPass;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRootGround;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiddenTravel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiptideRelease;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaSpinAttack;
@@ -105,6 +106,7 @@ import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.data.packetentity.ClientMovementSpeed;
+import ac.cult.cultac.utils.data.packetentity.ClientRootPaths;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
@@ -149,6 +151,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private static final AtomicInteger flags = new AtomicInteger(0);
     private static final MovementModifiers MOVEMENT_MODIFIERS = new MovementModifiers();
     private static final double TRAVEL_FLAG_DISTANCE_SQR = 400.0;
+    /** Java clients move in doubles, so the travel that made a reported move leaves no offset above this. */
+    private static final double EXPLAINED_VEHICLE_OFFSET = 1.0E-5;
     // LevelLoadTracker stops waiting after CLIENT_WAIT_TIMEOUT_MS (30 s) and LEVEL_LOAD_CLOSE_DELAY_MS (0.5 s).
     private static final int MAX_LOADING_LEVEL_TICKS = 610;
     /** Vehicle inputs by {@link #unitIndex} of strafe times three plus that of forward. */
@@ -160,7 +164,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     // The part of the carried velocity of the player, or of the root it controls, that only flagged reports explain.
     private Vec3 carriedDifference = Vec3.ZERO;
     PredictionResult lastPrediction = null;
-    /** The supporting block an accepted correction set after {@link #lastPrediction}; null when none did. */
+    /** The supporting block a correction or a root's ground set after {@link #lastPrediction}; null when none did. */
     private MainSupportingBlockData supportAfterCorrection;
     /** The committed tick's LivingEntity#checkAutoSpinAttack certainly hit, so the next tick starts from the rebound. */
     private boolean certainSpinHit;
@@ -376,6 +380,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * the player. {@code sneaking} is the shift key Player#isSuppressingBounce reads during the pass.
      */
     private void replayPassBeforeTravel(ClientBlockEntityPass pass, boolean sneaking) {
+        this.replayPassOnState(pass, sneaking);
+        PacketEntity root = this.currentPredictionVehicle();
+        if (root != null && !pass.isEmpty())
+            this.player.compensatedEntities.vehicles.replayOnOtherRootStates(
+                    root, () -> this.replayPassOnState(pass, sneaking));
+    }
+
+    private void replayPassOnState(ClientBlockEntityPass pass, boolean sneaking) {
         boolean simulatedBuild = this.player.loaderFluids.simulatesWithoutCurrent();
         boolean previousMath = this.player.trigHandler.isVanillaMath();
         try {
@@ -408,11 +420,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.profileCarry instanceof JavaPredictionCarry javaCarry && javaCarry.actor() == actor
                         ? javaCarry
                         : null;
-        boolean perState = carry != null && !carry.states().isEmpty();
         List<JavaPredictionCarry.State> starts = new ArrayList<>();
-        if (perState) {
-            starts.addAll(carry.states());
-        } else {
+        // A packet or a tick nobody steered can have set another velocity than the carried states hold.
+        if (carry != null)
+            for (var state : carry.states())
+                if (this.validPlayerStartingVels.contains(state.velocity())) starts.add(state);
+        boolean perState = !starts.isEmpty();
+        if (!perState) {
             double fallDistance = carry == null ? actor.keptFallDistance : carry.fallDistance();
             Vec3 stuck =
                     world.getStuckSpeed() == null ? null : world.getStuckSpeed().getStuckSpeedMultiplier();
@@ -474,7 +488,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     anchored == null ? position : anchored.position(),
                     state.velocity(),
                     anchored == null ? onGround : anchored.onGround(),
-                    anchored == null ? world.getMainSupportingBlockPos() : anchored.support(),
+                    anchored == null ? this.lastTickSupport(this.lastPrediction) : anchored.support(),
                     state.stuckSpeed(),
                     state.fallDistance(),
                     anchored == null ? this.getPistonDeltas(actor) : anchored.pistonDeltas(),
@@ -605,6 +619,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         if (first.moved() && vehicle != null) {
             this.lastOnGround = DesyncStatus.fromBoolean(end.onGround());
+            this.supportAfterCorrection = null;
             world.setMainSupportingBlockPos(end.support());
         }
         this.validPlayerStartingVels = new HashSet<>(after.size());
@@ -1201,6 +1216,115 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.applyAcceptedBedrockTeleport(accepted);
     }
 
+    /** What a root's next travel starts from beside the root's own fields; see {@link ClientRootPaths}. */
+    public record RootStart(
+            Set<Vec3> velocities,
+            Vec3 difference,
+            DesyncStatus onGround,
+            MainSupportingBlockData support,
+            PredictionCarry carry,
+            @Nullable PredictionResult last,
+            @Nullable PassEnd pass) {}
+
+    /** What a replayed pass of the block entities or of opening shulkers writes beside the root's own fields. */
+    private record PassEnd(
+            @Nullable JavaPassState state,
+            MainSupportingBlockData support,
+            StuckSpeedData stuckSpeed,
+            int playerEyeFluidContact,
+            PacketEntity movedActor,
+            List<JavaInsideBlockEffects.RecordedMove> moves) {}
+
+    public RootStart captureRootStart() {
+        PassEnd pass = null;
+        if (this.lastPrediction != null
+                && this.lastPrediction.getSimulationContext() != null
+                && this.lastPrediction.getSimulationContext().getWorldData() != null) {
+            WorldData world = this.lastPrediction.getSimulationContext().getWorldData();
+            pass = new PassEnd(
+                    this.lastPrediction.getJavaReplayedPassState(),
+                    world.getMainSupportingBlockPos(),
+                    world.getStuckSpeed(),
+                    this.lastWorldEyeFluidContact,
+                    this.recordedMovesActor,
+                    this.recordedMoves);
+        }
+        return new RootStart(
+                Set.copyOf(this.validPlayerStartingVels),
+                this.carriedDifference,
+                this.lastOnGround,
+                this.supportAfterCorrection,
+                this.profileCarry,
+                this.lastPrediction,
+                pass);
+    }
+
+    public void restoreRootStart(RootStart start) {
+        this.validPlayerStartingVels = new HashSet<>(start.velocities());
+        this.carriedDifference = start.difference();
+        this.lastOnGround = start.onGround();
+        this.supportAfterCorrection = start.support();
+        this.profileCarry = start.carry();
+        this.lastPrediction = start.last();
+        PassEnd pass = start.pass();
+        if (pass == null) return;
+        WorldData world = this.lastPrediction.getSimulationContext().getWorldData();
+        this.lastPrediction.setJavaReplayedPassState(pass.state());
+        world.setMainSupportingBlockPos(pass.support());
+        world.setStuckSpeed(pass.stuckSpeed());
+        this.lastWorldEyeFluidContact = pass.playerEyeFluidContact();
+        this.recordedMovesActor = pass.movedActor();
+        this.recordedMoves = pass.moves();
+    }
+
+    /** The travel of the controlled root's tick from {@code from} against its reported move to {@code to}, not committed. */
+    public PredictionResult probeVehicleMove(Vec3 from, Vec3 to, float xRot, float yRot) {
+        this.judgesProbe = true;
+        try {
+            return this.callPrediction(
+                    to.subtract(from), from, to, true, xRot, yRot, null, MovementProfiles.forPlayer(this.player));
+        } finally {
+            this.judgesProbe = false;
+        }
+    }
+
+    /**
+     * Whether {@code probe} makes exactly the move and the ground the root reported, without the room a withheld position
+     * leaves: ServerboundMoveVehiclePacket reports every tick.
+     */
+    public boolean explainsVehicleMove(PredictionResult probe, boolean onGround) {
+        double offset = probe.getOffset();
+        if (probe.getJavaReportedMovement() == null
+                && probe.getLegacyLikePredictionVector() instanceof PredVector travel
+                && travel.hasReason(ValidMovements.WITHHELD_POSITION_REASON))
+            offset = travel.vectorBeforeFirstReason(ValidMovements.WITHHELD_POSITION_REASON)
+                    .distanceTo(probe.getTarget());
+        if (offset >= EXPLAINED_VEHICLE_OFFSET) return false;
+        Boolean ground = this.player.packetStateData.vehicleMovementOnGroundPresent
+                ? JavaRootGround.after(this.player, probe)
+                : null;
+        return ground == null || ground == onGround;
+    }
+
+    /** What the root's next travel starts from after {@code probe}'s travel. */
+    public void commitProbe(PredictionResult probe, Vec3 diff, boolean onGround) {
+        this.showWorldOf(probe);
+        try {
+            PredictionCommit commit = MovementEngines.requireForProfile(MovementProfiles.forPlayer(this.player))
+                    .commitNextTick(this.player, probe, this.lastPrediction, diff, this.profileCarry);
+            this.carriedDifference = JavaMovementEngine.carriedDifference(
+                    this.player, probe, this.lastPrediction, this.carriedDifference(probe));
+            this.validPlayerStartingVels = new HashSet<>(commit.startingVelocities());
+            this.profileCarry = commit.carry();
+            this.commitPassAfterTravel(probe);
+        } finally {
+            this.showPacketWorld();
+        }
+        this.lastPrediction = probe;
+        this.lastOnGround = DesyncStatus.fromBoolean(onGround);
+        this.supportAfterCorrection = onGround ? null : new MainSupportingBlockData(null, false);
+    }
+
     /** A passive root's movement packet can overwrite ground before its rider takes control again. */
     public void applyVehiclePacketGround(PacketEntity vehicle, boolean ground) {
         if (this.player.isBedrockMovement() || this.currentPredictionVehicle() != vehicle) return;
@@ -1208,9 +1332,40 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && this.lastPrediction.getSimulationContext() != null
                 && this.lastPrediction.getSimulationContext().getVehicle() == vehicle) {
             this.lastOnGround = DesyncStatus.fromBoolean(ground);
+            this.supportAfterCorrection = this.supportAfterPacketGround(vehicle, ground);
         }
         if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == vehicle)
             this.profileCarry = carry.withPacketGround(ground);
+    }
+
+    /** Entity#setOnGroundWithMovement's checkSupportingBlock empties the supporting block of a root it leaves off the ground. */
+    public void leaveSupport() {
+        this.supportAfterCorrection = new MainSupportingBlockData(null, false);
+    }
+
+    /**
+     * The onGround a corrected root's next travel starts with. The supporting block of a withheld tick belongs to the
+     * place that tick ended at, not to the corrected one.
+     */
+    public void setCorrectedRootGround(boolean ground) {
+        this.setLastOnGround(DesyncStatus.fromBoolean(ground));
+        if (!ground) this.leaveSupport();
+        else if (this.supportAfterCorrection != null && this.supportAfterCorrection.getBlockPos() == null)
+            this.supportAfterCorrection = null;
+    }
+
+    /** Entity#setOnGround's checkSupportingBlock(ground, null) at the position the packet handler left {@code vehicle}. */
+    private MainSupportingBlockData supportAfterPacketGround(PacketEntity vehicle, boolean ground) {
+        MainSupportingBlockData previous = this.lastTickSupport(this.lastPrediction);
+        Vec3 position = vehicle.clientPhysicalPosition;
+        if (!ground) return new MainSupportingBlockData(null, false);
+        if (previous == null || position == null) return previous;
+        return this.worldStageBuilder.findMainSupportingBlockPosWithoutMovement(
+                this.player,
+                previous,
+                GetBoundingBox.getPacketEntityBoundingBox(
+                        this.player, position.x, position.y, position.z, vehicle),
+                position);
     }
 
     public PredictionResult onVehiclePositionUpdate(VehiclePositionUpdate positionUpdate) {
@@ -2458,13 +2613,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /** {@code result}'s move without the velocity only earlier flagged reports explain, or null when it carried none. */
     public Vec3 moveWithoutCarriedDifference(PredictionResult result) {
-        // The report of a root still interpolating is the path the server authored, whatever its own travel carries.
-        if (result.getJavaReportedMovement() != null) return null;
         Vec3 difference = this.carriedDifference(result);
         if (difference.lengthSqr() == 0) return null;
         this.showWorldOf(result);
         try {
-            return JavaCarriedDifference.moveWithout(this.player, result, difference);
+            Vec3 without = JavaCarriedDifference.moveWithout(this.player, result, difference);
+            // A root still interpolating reports the path the server authored, but moves by its own travel all the same:
+            // the path's target takes that travel on the next tick.
+            return result.getJavaReportedMovement() == null
+                    ? without
+                    : result.getTarget().subtract(result.getLegacyLikePredictionVector().subtract(without));
         } finally {
             this.showPacketWorld();
         }

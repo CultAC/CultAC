@@ -183,7 +183,55 @@ public class PacketEntity {
     public List<ClientPistonDeltas> riderPistonDeltas;
     private ClientRiderInterpolation riderInterpolation;
 
+    /** A root's state between two client ticks; see {@link ClientRootPaths}. */
+    record RootState(
+            ClientPhysicsSnapshot physics,
+            int interpolatedTick,
+            int localInterpolationTick,
+            @Nullable Vec3 beforeLocalInterpolation,
+            boolean positionInexact,
+            double fallDistance,
+            boolean seatedOffCodecBase,
+            @Nullable PacketEntityRideable.BaseTick baseTick) {}
+
+    @Nullable
+    PacketEntityRideable.BaseTick captureBaseTick() {
+        return null;
+    }
+
+    void restoreBaseTick(PacketEntityRideable.BaseTick state) {}
+
+    RootState captureRootState() {
+        return new RootState(
+                capturePhysics(true),
+                activeInterpolationClientTick,
+                localInterpolationClientTick,
+                positionBeforeLocalInterpolation,
+                trackedPositionInexact,
+                keptFallDistance,
+                seatedOffCodecBase,
+                captureBaseTick());
+    }
+
+    void restoreRootState(RootState state) {
+        restorePhysics(state.physics());
+        activeInterpolationClientTick = state.interpolatedTick();
+        localInterpolationClientTick = state.localInterpolationTick();
+        positionBeforeLocalInterpolation = state.beforeLocalInterpolation();
+        trackedPositionInexact = state.positionInexact();
+        keptFallDistance = state.fallDistance();
+        seatedOffCodecBase = state.seatedOffCodecBase();
+        if (state.baseTick() != null) restoreBaseTick(state.baseTick());
+    }
+
+    /** While set, a replayed position is not the entity's; clearing it announces the position it is left at. */
+    void replayRootState(boolean replaying) {
+        replayingRootState = replaying;
+        if (!replaying) clientPositionChanged();
+    }
+
     private void clientPositionChanged() {
+        if (replayingRootState) return;
         if (riderPosition != null && riding != null && (riderInterpolation == null || !riderInterpolation.running())) {
             riderPosition.positioned = false;
             if (riderPushBoxes != null) riderPushBoxes.clear();
@@ -257,6 +305,7 @@ public class PacketEntity {
     public ReachInterpolationData newPacketLocation;
     // Set by an unproven receipt, fold, teleport, far sync, seat placement or uncertain vehicle; holds for life.
     private boolean trackedPositionInexact;
+    private boolean replayingRootState;
     private long clientTickOrder = Long.MAX_VALUE;
     // ClientEntityTickOrder's record of this entity while it holds one.
     public @Nullable Object clientTickMember;
@@ -796,6 +845,8 @@ public class PacketEntity {
                     clientPhysicalYaw,
                     clientPhysicalPitch,
                     this);
+            // The middle of the start's box can round to a place beside it, which is no step the client queues.
+            newPacketLocation.finishInitialPlacement();
         }
         if (newPacketLocation != null && newPacketLocation.usesSteppedInterpolation()) {
             float targetYaw = interpolationTargetYaw(hasYaw, yaw);
@@ -855,7 +906,8 @@ public class PacketEntity {
                 : target.targetPosition();
     }
 
-    // Entity#positionRider moved this entity since the last packet position, which holds the codec base.
+    // Entity#positionRider or the local player's travel moved this entity since the last packet position, which holds the
+    // codec base.
     private boolean seatedOffCodecBase;
 
     private void applyEntityPositionUpdate(boolean relative, boolean hasPos, double relX, double relY, double relZ) {
@@ -1694,6 +1746,11 @@ public class PacketEntity {
      * LivingEntity#aiStep reaches travelRidden, including the fixed legacy lerp and the newer handlers.
      */
     public void interpolateBeforeLocalTravel(CultPlayer player) {
+        stepRootInterpolation(player);
+    }
+
+    /** InterpolationHandler#interpolate of a root's client tick alone. */
+    public final void stepRootInterpolation(CultPlayer player) {
         if (!hasActiveLocalRootInterpolation()) {
             return;
         }
@@ -2370,7 +2427,10 @@ public class PacketEntity {
             Vec3 codecBase = desyncClientPos;
             setPositionRaw(position, box, yaw, pitch);
             // Entity#move(SELF) never writes ClientPacketListener's relative-position codec.
-            if (positionPlayer != null && !positionPlayer.isBedrockMovement()) desyncClientPos = codecBase;
+            if (positionPlayer != null && !positionPlayer.isBedrockMovement()) {
+                desyncClientPos = codecBase;
+                seatedOffCodecBase = true;
+            }
             blockEntityState = previousPass;
             return;
         }
@@ -2378,6 +2438,7 @@ public class PacketEntity {
         clientPhysicalPositionExact = true;
         blockEntityPhysicalBox = box.copy();
         setClientPhysicalRotation(yaw, pitch);
+        seatedOffCodecBase = positionPlayer != null && !positionPlayer.isBedrockMovement();
         clientPositionChanged();
     }
 

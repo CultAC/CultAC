@@ -167,6 +167,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private HeadSync headSync = HeadSync.NONE;
         private float headYaw;
         private @Nullable ControlledRootTeleport controlledRootTeleport;
+        private @Nullable RelativeTeleport relativeTeleport;
         // The movement's slot: its index in movementSlots below MOVEMENT_SLOTS, in burstMovementSlots from it; -1 when
         // it
         // is not reused.
@@ -191,6 +192,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                             delta,
                             relativeToClientPosition);
             copy.controlledRootTeleport = controlledRootTeleport;
+            copy.relativeTeleport = relativeTeleport;
             copy.headSync = headSync;
             copy.headYaw = headYaw;
             return copy;
@@ -352,6 +354,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         movement.path = null;
         if (movement.deltaMovement != DeltaMovementChange.NONE) movement.deltaMovement = null;
         if (movement.controlledRootTeleport != null) movement.controlledRootTeleport = null;
+        if (movement.relativeTeleport != null) movement.relativeTeleport = null;
         int slot = movement.slot;
         if (slot < MOVEMENT_SLOTS) {
             long bit = 1L << slot;
@@ -1150,6 +1153,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         EntityMovement path = teleportPath(teleport, change, packetFlags, entity, data, false);
         int sequence = recordPacketHandlerDeltaMovement(teleport.entityId(), path.deltaMovement.movement());
         EntityMovement movement = withDeltaSequence(path, sequence);
+        if (packetFlags.getMask() != 0) movement.relativeTeleport = new RelativeTeleport(teleport, change, packetFlags);
         if (!player.isBedrockMovement()
                 && packetFlags.getMask() != 0
                 && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(entity)) {
@@ -1166,6 +1170,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     teleport.entityId(), teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
         }
     }
+
+    /** A teleport_entity whose target depends on the transform the client's handler starts from. */
+    private record RelativeTeleport(ClientboundTeleportEntity teleport, TeleportChange change, RelativeFlag flags) {}
 
     /**
      * What ClientPacketListener#handleTeleportEntity sets, from the PositionMoveRotation#of(entity) it starts from:
@@ -2069,6 +2076,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     private void applyVehicleProtocolResync(VehicleMountResyncState resyncState) {
         if (isBedrockVehicleResync(resyncState.vehicleId())) return;
+        PacketEntity vehicle = player.compensatedEntities.getEntity(resyncState.vehicleId());
+        // The client answers each move_vehicle it follows, and follows none with another item in hand.
+        if (vehicle != null && player.compensatedEntities.vehicles.isSteeredWithItem(vehicle)) {
+            player.compensatedEntities.vehicles.applyClientboundVehicleVelocity(vehicle, resyncState.velocity());
+            return;
+        }
         player.compensatedEntities.vehicles.applyAcceptedVehicleTeleportEntityState(
                 resyncState.vehicleId(),
                 resyncState.position(),
@@ -2674,12 +2687,54 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      */
     private void applyAtProof(EntityMovement movement) {
         if (movement.clientItem) player.compensatedEntities.clientItems.handled(movement.entityId);
-        movement = movement.asHandled();
+        EntityMovement handled = movement.asHandled();
+        PacketEntity root = player.compensatedEntities.getEntity(handled.entityId);
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+        if (root != null && handled.kind.skipLocalAuthoritativeRoot && vehicles.isSteeredWithItem(root)) {
+            vehicles.handleRootMovement(root, () -> applyHandled(handled), () -> {
+                PacketEntity replayed = applicableMovementEntity(handled);
+                if (replayed != null) applyMovement(replayed, handled);
+            });
+            return;
+        }
+        applyHandled(handled);
+        // Nobody steers a mount without a saddle, and a teleport places it whoever does.
+        if (root != null && vehicles.hasOtherRootStates(root))
+            vehicles.replayOnOtherRootStates(root, () -> applyToState(root, handled, movement.relativeTeleport));
+    }
+
+    /** {@code handled} on the state {@code root} is put in; a relative teleport starts from that state's own transform. */
+    private void applyToState(PacketEntity root, EntityMovement handled, @Nullable RelativeTeleport relative) {
+        if (relative == null) {
+            applyMovement(root, handled);
+            return;
+        }
+        EntityMovement own = teleportPath(
+                relative.teleport(),
+                relative.change(),
+                relative.flags(),
+                root,
+                player.compensatedEntities.getTrackedEntity(root.getEntityId()),
+                true);
+        applyMovement(root, own);
+        recycle(own);
+    }
+
+    private void applyHandled(EntityMovement movement) {
         PacketEntity entity = applicableMovementEntity(movement);
         if (entity == null) {
             return;
         }
         boolean seatsLocalRider = seatsLocalRiderAtOnce(entity, movement);
+        applyMovement(entity, movement);
+        // A passenger moves outside Entity#rideTick only by the handler's positionRider (read from 1.21.11).
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11))
+            player.compensatedEntities.updatePassengerPositions();
+        if (seatsLocalRider) seatLocalRider(entity, movement);
+    }
+
+    /** What the handler does to {@code entity} itself; its passengers stay where they are. */
+    private void applyMovement(PacketEntity entity, EntityMovement movement) {
         // ClientPacketListener#handleEntityPositionSync: lerpHeadTo, then the move, for an entity the client does not
         // move itself.
         if (movement.headSync != HeadSync.NONE && entity instanceof PacketEntityHorse horse) {
@@ -2719,10 +2774,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         applyDeltaMovementUpdate(entity, movement);
         clearPacketHandlerDeltaMovement(movement);
         entity.onSecondTransaction();
-        // A passenger moves outside Entity#rideTick only by the handler's positionRider (read from 1.21.11).
-        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11))
-            player.compensatedEntities.updatePassengerPositions();
-        if (seatsLocalRider) seatLocalRider(entity, movement);
     }
 
     private boolean applyClientPath(PacketEntity entity, EntityMovement movement) {
