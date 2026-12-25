@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -18,6 +19,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -297,10 +299,54 @@ class JavaGroundClaimAboveFloorTest {
                         if (f.player.getSetbackTeleportUtil().isPendingSetback()) setback = tick;
                         speed *= 0.91F;
                     }
-                    assertEquals(1, setback, offset + " over the floor, alternating " + alternating);
+                    assertEquals(2, setback, offset + " over the floor, alternating " + alternating);
                 }
             }
         }
+    }
+
+    /**
+     * A client on a floor the engine holds a little lower. LivingEntity#travelInAir reads the friction and the ground
+     * before its move: the landing keeps the air's, and the first step onto stone keeps the ice's.
+     */
+    @Test
+    void aFloorTheEngineHoldsLowerKeepsTheFrictionEachMoveStartedOn() throws Exception {
+        for (boolean ice : new boolean[] {false, true}) {
+            for (double height : new double[] {0.0015, 0.01}) {
+                try (var f = falling()) {
+                    if (ice) {
+                        for (int x = -2; x <= 2; x++)
+                            for (int z = -10; z < 0; z++)
+                                f.player.compensatedWorld.updateBlock(
+                                        new BlockPos(x, FLOOR_Y - 1, z), ice());
+                        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+                    }
+                    f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+                    f.player.xRot = 0;
+                    double y = 0.3, z = -2.3, fall = -0.25, speed = ice ? 0.4 : 0.28;
+                    f.place(new Vec3(HOVER.x, FLOOR_Y + y, z), new Vec3(0, fall, speed));
+                    boolean ground = false;
+                    for (int tick = 0; tick < 14; tick++) {
+                        float slip = ice && z < 0 ? 0.98F : 0.6F;
+                        speed += (ground ? 0.1F * (0.21600002F / (slip * slip * slip)) : 0.02F) * 0.98F;
+                        boolean lands = y + fall <= height;
+                        y = lands ? height : y + fall;
+                        z += speed;
+                        f.tick(new Vec3(HOVER.x, FLOOR_Y + y, z), lands);
+                        assertFalse(
+                                f.player.getSetbackTeleportUtil().isPendingSetback(),
+                                "ice " + ice + " height " + height + " tick " + tick);
+                        speed *= ground ? slip * 0.91F : 0.91F;
+                        fall = ((lands ? 0 : fall) - 0.08) * 0.98F;
+                        ground = lands;
+                    }
+                }
+            }
+        }
+    }
+
+    private static int ice() {
+        return DataTables.defaults().registry().block("minecraft:ice").defaultState();
     }
 
     /** At the ground's own friction and input the claim gains no distance: only its height is counted. */

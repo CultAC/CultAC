@@ -228,8 +228,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     // The last reported move, when it ended above the floor its fall reached.
     private @Nullable MoveAboveFloor moveAboveFloor;
 
-    /** A reported move that ended above the floor its fall reached, and whether it claimed the ground there. */
-    private record MoveAboveFloor(Vec3 travel, boolean claimed) {}
+    /**
+     * A reported move that ended above the floor its fall reached, whether it claimed the ground there, and the friction
+     * LivingEntity#travelInAir leaves of its speed.
+     */
+    private record MoveAboveFloor(Vec3 travel, boolean claimed, double friction) {}
 
     /** Whether the last client tick ended with the local player a passenger. */
     private boolean rideTicked;
@@ -1090,7 +1093,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.moveAboveFloor = result != null
                             && !result.isExempt()
                             && (result.isEndedOffFloor() || result.isClaimedAboveFloor())
-                    ? new MoveAboveFloor(result.getTarget(), result.isClaimedAboveFloor())
+                    ? new MoveAboveFloor(
+                            result.getTarget(), result.isClaimedAboveFloor(), this.frictionAboveFloor(result))
                     : null;
 
             this.player.onGround = packetOnGround;
@@ -2631,9 +2635,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     /**
-     * How much further {@code result} moves than a client on the floor can, when it and the move before it both ended
-     * above the floor their falls reached and one of them claimed the ground there. Entity#move ends such a fall on the
-     * floor, so the second move has lost the speed the ground takes and has only the ground's input.
+     * The friction of a move that ended above the floor. LivingEntity#travelInAir reads the block and the ground the move
+     * started on, and a client whose move before also ended above the floor its fall reached started on that floor.
+     */
+    private double frictionAboveFloor(PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        return Friction.getPlayerFriction(
+                this.player,
+                context.getStart(),
+                context.getLastTickMainSupportingBlockData(),
+                this.moveAboveFloor != null || context.getLastOnGround() == DesyncStatus.TRUE);
+    }
+
+    /**
+     * How far {@code result} is from the moves of a client on the floor, when it and the move before it both ended above
+     * the floor their falls reached and one of them claimed the ground there. Entity#move ends the first fall on the
+     * floor, so the second move starts with what {@link #frictionAboveFloor} leaves and has only the ground's input.
      */
     public double glideAboveFloor(PredictionResult result) {
         MoveAboveFloor before = this.moveAboveFloor;
@@ -2651,13 +2668,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 || start.isEntityMotion()
                 || !start.getPacketModifiers().isEmpty()
                 || start.isJump()) return 0;
-        double friction = Friction.getGroundFriction(
-                this.player,
-                BlockProperties.getFriction(
-                        this.player, context.getLastTickMainSupportingBlockData(), context.getStart()));
         Vec3 move = result.getTarget();
-        double x = move.x - before.travel().x * friction;
-        double z = move.z - before.travel().z * friction;
+        double x = move.x - before.travel().x * before.friction();
+        double z = move.z - before.travel().z * before.friction();
         if (!JavaTravelInputs.usesReportedKeys(this.player, context)) {
             double input = 0;
             for (float speed : context.getGroundMoveRelativeSpeeds(this.player, ClientSprintState.Outcome.ANY))
