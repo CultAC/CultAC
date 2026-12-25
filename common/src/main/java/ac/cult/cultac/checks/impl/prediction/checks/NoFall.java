@@ -51,7 +51,9 @@ public class NoFall implements EngineCheck {
         if (canCollideDown && !shoveMayEndMove && !result.getSimulationContext().isOnGround()) {
             CompensatedWorldPistons.Shove pistonShove =
                     JavaMovementEngine.pistonShoveAfterTravel(player, result, lastResult);
-            shoveMayEndMove = pistonShove != null && !pistonShove.onGround();
+            shoveMayEndMove = pistonShove != null && !pistonShove.onGround()
+                    || player.compensatedWorld.mayLidPushAfterTravel(
+                            result.getSimulationContext().getToActualPose());
         }
 
         SimpleCollisionBox valid = result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();

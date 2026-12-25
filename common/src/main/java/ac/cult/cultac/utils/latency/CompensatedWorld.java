@@ -2721,6 +2721,23 @@ public class CompensatedWorld {
                 && box.maxZ > area.minZ;
     }
 
+    /**
+     * Whether a shulker that ticks after the player may have pushed it to {@code end} in the client tick this packet
+     * reports, from 26.3, where Minecraft#tick sends the position after ClientLevel#tickEntities.
+     */
+    public boolean mayLidPushAfterTravel(SimpleCollisionBox end) {
+        if (openShulkerBoxes.isEmpty() || !pistons.reportsAfterBlockEntities() || player.isBedrockMovement())
+            return false;
+        long self = player.compensatedEntities.clientTickOrder(player.compensatedEntities.getSelf());
+        for (ShulkerData data : openShulkerBoxes) {
+            if (data.entity instanceof PacketEntityShulker shulker
+                    && !ridesUntracked(data)
+                    && player.compensatedEntities.clientTickOrder(shulker) > self
+                    && shulker.mayPushTo(data.getCollision(), end)) return true;
+        }
+        return false;
+    }
+
     // Expands the query box by every colliding open shulker box lid and
     // accumulates the resulting entity push direction.
     private SimpleCollisionBox accumulateShulkerPushes(SimpleCollisionBox queryBox) {

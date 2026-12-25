@@ -116,6 +116,22 @@ public class PacketEntityShulker extends PacketEntity {
     }
 
     /**
+     * Whether Shulker#onPeekAmountChange of the client tick in progress may leave {@code entity} where it is, without a
+     * downward move: the push goes away from the attach face, and {@code box} is the closed box.
+     */
+    public boolean mayPushTo(SimpleCollisionBox box, SimpleCollisionBox entity) {
+        if (!ticksOnClient(player) || nextGrowth.from >= nextGrowth.to || facing == Direction.UP) return false;
+        Direction direction = facing.getOppositeFace();
+        double push = -nextGrowth.step * scale;
+        return nextGrowth.reaches(
+                this,
+                box,
+                entity.copy()
+                        .expandToCoordinate(
+                                push * direction.getModX(), push * direction.getModY(), push * direction.getModZ()));
+    }
+
+    /**
      * The smallest physical peek a growing step of one client tick may start from, the largest it may reach, and the
      * largest growth of one step.
      */
