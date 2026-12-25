@@ -88,6 +88,37 @@ class DroppedCoRiderPushTest {
     }
 
     /**
+     * The rider got its packet position while the player still sat beside it, and its seat drops it right after the
+     * player. Entity#stopRiding keeps its handler, whose step it takes before it pushes.
+     */
+    @ParameterizedTest
+    @EnumSource(Case.class)
+    void coRiderDroppedInTheSameTickPushesFromItsSteppedPacketPosition(Case c) throws Exception {
+        pushFromRiderMovedBeforeTheDrop(c, true);
+    }
+
+    /** The rider got its packet position while the player still sat beside it, and stays seated. */
+    @ParameterizedTest
+    @EnumSource(Case.class)
+    void coRiderMovedBeforeThePlayerIsDroppedPushesFromItsSteppedPacketPosition(Case c) throws Exception {
+        pushFromRiderMovedBeforeTheDrop(c, false);
+    }
+
+    private static void pushFromRiderMovedBeforeTheDrop(Case c, boolean dropsRider) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            seatTogether(f);
+            moveRider(f, c);
+            f.setPassengers(SEAT, List.of(RIDER));
+            f.entityMotion(f.player.entityID, Vec3.ZERO);
+            f.playerPosition(DROP, Vec3.ZERO, Set.of());
+            if (dropsRider) f.setPassengers(SEAT, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertPush(f, c);
+        }
+    }
+
+    /**
      * A rider seated away from the player, never in its riding tree, pushes from its stepped position the same way
      * after its vehicle's passenger list is sent again.
      */
@@ -100,16 +131,13 @@ class DroppedCoRiderPushTest {
     private static void pushFromSteppedRider(Case c, boolean sharedSeat) throws Exception {
         try (var f = new JavaTickFixture()) {
             Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
-            f.place(sharedSeat ? SEAT_AT : DROP, Vec3.ZERO);
-            f.input(NONE);
-            f.addEntity(SEAT, "minecraft:item_display", SEAT_AT);
-            addRemotePlayer(f, RIDER, SEAT_AT);
             if (sharedSeat) {
-                f.setPassengers(SEAT, List.of(f.player.entityID, RIDER));
-                f.pongThrough(f.player.lastTransactionSent.get());
-                f.rideTick();
-                f.rideTick();
+                seatTogether(f);
             } else {
+                f.place(DROP, Vec3.ZERO);
+                f.input(NONE);
+                f.addEntity(SEAT, "minecraft:item_display", SEAT_AT);
+                addRemotePlayer(f, RIDER, SEAT_AT);
                 f.setPassengers(SEAT, List.of(RIDER));
                 f.pongThrough(f.player.lastTransactionSent.get());
             }
@@ -117,38 +145,61 @@ class DroppedCoRiderPushTest {
             f.setPassengers(SEAT, List.of(RIDER));
             f.entityMotion(f.player.entityID, Vec3.ZERO);
             f.playerPosition(DROP, Vec3.ZERO, Set.of());
-            Vec3 rider = DROP.add(c.rider);
-            Vec3 delta = rider.subtract(SEAT_AT);
-            var move = new ClientboundMoveEntity(
-                    RIDER,
-                    new EntityDelta.Stepped(List.of(new EntityDelta.Step(
-                            (short) Math.round(delta.x * 4096),
-                            (short) Math.round(delta.y * 4096),
-                            (short) Math.round(delta.z * 4096),
-                            1))),
-                    0F,
-                    0F,
-                    false,
-                    true,
-                    false);
-            var event = new PacketSendEvent<>(
-                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, move, false);
-            f.player.packetEntityReplication.onMoveEntity(event, f.player, move);
-            event.tasksAfter().forEach(Runnable::run);
+            moveRider(f, c);
             f.pongThrough(f.player.lastTransactionSent.get());
-
-            var pushTick = f.tick(DROP, false);
-            assertTrue(exact(pushTick), describe(pushTick));
-
-            Vec3 packetPosition = new Vec3(
-                    SEAT_AT.x + Math.round(delta.x * 4096) / 4096.0,
-                    SEAT_AT.y,
-                    SEAT_AT.z + Math.round(delta.z * 4096) / 4096.0);
-            Vec3 push = JavaLivingEntityPushes.impulse(packetPosition, DROP);
-            assertEquals(0.0, push.y);
-            var moved = f.tick(DROP.add(push.x * c.push, FALL, push.z * c.push), false);
-            if (c.exact) assertTrue(exact(moved), describe(moved));
-            else assertFalse(exact(moved), describe(moved));
+            assertPush(f, c);
         }
+    }
+
+    private static void seatTogether(JavaTickFixture f) throws Exception {
+        f.place(SEAT_AT, Vec3.ZERO);
+        f.input(NONE);
+        f.addEntity(SEAT, "minecraft:item_display", SEAT_AT);
+        addRemotePlayer(f, RIDER, SEAT_AT);
+        f.setPassengers(SEAT, List.of(f.player.entityID, RIDER));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.rideTick();
+        f.rideTick();
+    }
+
+    private static Vec3 packetDelta(Case c) {
+        return DROP.add(c.rider).subtract(SEAT_AT);
+    }
+
+    private static void moveRider(JavaTickFixture f, Case c) {
+        Vec3 delta = packetDelta(c);
+        var move = new ClientboundMoveEntity(
+                RIDER,
+                new EntityDelta.Stepped(List.of(new EntityDelta.Step(
+                        (short) Math.round(delta.x * 4096),
+                        (short) Math.round(delta.y * 4096),
+                        (short) Math.round(delta.z * 4096),
+                        1))),
+                0F,
+                0F,
+                false,
+                true,
+                false);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, move, false);
+        f.player.packetEntityReplication.onMoveEntity(event, f.player, move);
+        event.tasksAfter().forEach(Runnable::run);
+    }
+
+    /** The tick the rider pushes in, and the move that carries its push or claims another. */
+    private static void assertPush(JavaTickFixture f, Case c) {
+        Vec3 delta = packetDelta(c);
+        var pushTick = f.tick(DROP, false);
+        assertTrue(exact(pushTick), describe(pushTick));
+
+        Vec3 packetPosition = new Vec3(
+                SEAT_AT.x + Math.round(delta.x * 4096) / 4096.0,
+                SEAT_AT.y,
+                SEAT_AT.z + Math.round(delta.z * 4096) / 4096.0);
+        Vec3 push = JavaLivingEntityPushes.impulse(packetPosition, DROP);
+        assertEquals(0.0, push.y);
+        var moved = f.tick(DROP.add(push.x * c.push, FALL, push.z * c.push), false);
+        if (c.exact) assertTrue(exact(moved), describe(moved));
+        else assertFalse(exact(moved), describe(moved));
     }
 }

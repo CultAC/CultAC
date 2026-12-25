@@ -283,7 +283,6 @@ class BoatAtWorldBorderTest {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
         f.place(seat, Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, seat, 0, 0, 0);
-        f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_WATER;
         f.setPassengers(BOAT, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         f.player.xRot = 0;
@@ -654,7 +653,6 @@ class BoatAtWorldBorderTest {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             initializeBorder(f, SIZE);
             Vec3 seat = mount(f, 40, new Vec3(X, 70.0, Z));
-            f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_AIR;
             assertGroundSpoof(f.rideTick(new Vec3(seat.x, seat.y - 0.04, seat.z), true));
             assertTrue(groundViolations(f) > 0);
         }
@@ -672,7 +670,6 @@ class BoatAtWorldBorderTest {
                         f.player.compensatedWorld.updateBlock(new BlockPos(x, 61, z), BlockIds.STONE.defaultState());
                     }
                 }
-                f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.ON_LAND;
                 for (int tick = 0; tick < 3; tick++) assertNoGroundSpoof(f.rideTick(seat, true), "size " + size);
                 assertEquals(0.0, groundViolations(f), "size " + size);
                 assertGroundSpoof(f.rideTick(seat, false));
@@ -818,7 +815,6 @@ class BoatAtWorldBorderTest {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
         f.place(seat, Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, seat, yaw, 0, 0);
-        f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_WATER;
         f.setPassengers(BOAT, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         f.player.xRot = yaw;

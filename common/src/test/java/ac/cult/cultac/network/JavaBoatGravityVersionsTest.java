@@ -12,7 +12,6 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
 import java.util.List;
@@ -59,8 +58,6 @@ class JavaBoatGravityVersionsTest {
             f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, START, 0, 0, 0);
             var boat = f.player.compensatedEntities.getEntity(BOAT);
             boat.hasGravity = gravity;
-            // The old status is an already-submerged boat's state before this tick, so no entry snap runs.
-            boat.boatStatus = submerged ? BoatEntityStatus.UNDER_WATER : BoatEntityStatus.IN_AIR;
             f.setPassengers(BOAT, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
             f.input(NONE);

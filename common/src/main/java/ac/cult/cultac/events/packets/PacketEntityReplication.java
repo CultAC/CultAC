@@ -1883,6 +1883,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     leftVehicle(dismountSeat, hadRideTick, resync);
                 }
                 player.compensatedEntities.vehicles.clearServerVehicle(vehicleId, transaction);
+                PacketEntity left = player.compensatedEntities.getEntity(vehicleId);
+                if (left != null) for (PacketEntity rider : left.passengers) rider.keepPathOfLocalRidingTree(player);
                 // Vehicle-switch state changes at the passenger transaction boundary.
                 player.vehicleData.wasVehicleSwitch = true;
             });
@@ -2727,8 +2729,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) return false;
         if (movement.kind == MovementKind.POSITION_SYNC
                 && (!player.compensatedEntities.isTicking(entity)
-                        || entity.clientPhysicalPosition.distanceToSqr(
-                                        movement.path().endPosition())
+                        || positionAtProof(entity)
+                                        .distanceToSqr(movement.path().endPosition())
                                 > 4096.0D)) {
             Vec3 target = movement.path().endPosition();
             entity.snapTo(
@@ -2750,6 +2752,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 movement.rotationPitch,
                 player);
         return true;
+    }
+
+    /** Entity#position as a packet handler reads it. An untracked rider's own position is where it mounted from. */
+    private Vec3 positionAtProof(PacketEntity entity) {
+        return player.compensatedEntities.isUntrackedRider(entity)
+                ? Collisions.feet(player.compensatedEntities.untrackedRiderPacketBox(entity))
+                : entity.clientPhysicalPosition;
     }
 
     // The model interpolates every teleport and legacy position sync, which a client may snap to instead.

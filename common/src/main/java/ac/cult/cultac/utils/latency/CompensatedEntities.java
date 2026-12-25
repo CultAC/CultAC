@@ -502,6 +502,7 @@ public class CompensatedEntities {
      */
     public void settleIfUntrackedRider(PacketEntity rider) {
         if (!isUntrackedRider(rider)) return;
+        rider.keepPathOfLocalRidingTree(player);
         SimpleCollisionBox seat;
         if (player.isBedrockMovement())
             seat = BedrockPassengerPosition.box(
