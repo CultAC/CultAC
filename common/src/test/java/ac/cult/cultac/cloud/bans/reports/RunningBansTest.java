@@ -1,0 +1,95 @@
+package ac.cult.cultac.cloud.bans.reports;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class RunningBansTest {
+    private static final long MINUTE = TimeUnit.MINUTES.toMillis(1);
+
+    private final List<ReportedBan> running = new ArrayList<>();
+    private final RunningBans bans = new RunningBans(() -> List.copyOf(running), null);
+
+    static ReportedBan ban(String id, Long end, String reason) {
+        return new ReportedBan(id, new UUID(0, id.hashCode()), null, 1_000, end, reason, null, null);
+    }
+
+    private static BanSource.Changes take(RunningBans bans, long now) throws Exception {
+        BanSource.Changes changes = bans.next(now);
+        bans.delivered();
+        return changes;
+    }
+
+    @Test
+    void reportsEachBanOnceAndAgainWhenItChanges() throws Exception {
+        running.add(ban("a", null, "Cheating"));
+        running.add(ban("over", 5_000L, null));
+        assertEquals(List.of(running.getFirst()), take(bans, 10_000).bans());
+        assertTrue(take(bans, 10_000 + MINUTE).isEmpty());
+        running.set(0, ban("a", null, "Chargeback"));
+        assertEquals(List.of(running.getFirst()), take(bans, 10_000 + 2 * MINUTE).bans());
+    }
+
+    @Test
+    void answersTheSameUntilItArrived() throws Exception {
+        running.add(ban("a", null, null));
+        BanSource.Changes first = bans.next(10_000);
+        running.clear();
+        assertEquals(first, bans.next(10_000 + MINUTE));
+    }
+
+    @Test
+    void liftedOnceTwoReadsMissIt() throws Exception {
+        running.add(ban("a", null, null));
+        take(bans, 10_000);
+        List<ReportedBan> before = List.copyOf(running);
+        running.clear();
+        long missed = 10_000 + MINUTE;
+        assertTrue(take(bans, missed).isEmpty());
+        running.addAll(before);
+        assertTrue(take(bans, missed + MINUTE).isEmpty());
+        running.clear();
+        assertTrue(take(bans, missed + 2 * MINUTE).isEmpty());
+        var unbans = take(bans, missed + 3 * MINUTE).unbans();
+        assertEquals("a", unbans.getFirst().id());
+        assertEquals(missed + 2 * MINUTE, unbans.getFirst().at());
+        assertTrue(take(bans, missed + 4 * MINUTE).isEmpty());
+    }
+
+    @Test
+    void aBanThatEndedWasNotLifted() throws Exception {
+        running.add(ban("a", 20_000L, null));
+        take(bans, 10_000);
+        running.clear();
+        assertTrue(take(bans, 10_000 + MINUTE).isEmpty());
+        assertTrue(take(bans, 10_000 + 2 * MINUTE).isEmpty());
+    }
+
+    @Test
+    void aFullAnswerIsCutAndGoesOn() throws Exception {
+        for (int i = 0; i < BanSource.MOST + 20; i++) running.add(ban("ban-" + i, null, null));
+        BanSource.Changes first = take(bans, 10_000);
+        assertTrue(first.full());
+        assertEquals(20, take(bans, 10_001).bans().size());
+        assertTrue(take(bans, 10_002).isEmpty());
+    }
+
+    @Test
+    void anUnbanWhileTheServerWasDownIsSeen(@TempDir Path folder) throws Exception {
+        Path file = folder.resolve("kept.json");
+        running.add(ban("a", null, null));
+        running.add(ban("b", null, null));
+        take(new RunningBans(() -> List.copyOf(running), file), 10_000);
+        running.removeFirst();
+        RunningBans restarted = new RunningBans(() -> List.copyOf(running), file);
+        assertEquals(List.of("b"), take(restarted, 10_000 + MINUTE).bans().stream().map(ReportedBan::id).toList());
+        assertEquals(List.of("a"), take(restarted, 10_000 + 2 * MINUTE).unbans().stream().map(ReportedUnban::id).toList());
+    }
+}

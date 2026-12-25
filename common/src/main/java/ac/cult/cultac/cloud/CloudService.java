@@ -3,6 +3,7 @@ package ac.cult.cultac.cloud;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.cloud.Cloud;
 import ac.cult.cultac.cloud.bans.StaffBans;
+import ac.cult.cultac.cloud.bans.reports.BanReporter;
 import ac.cult.cultac.cloud.capture.PlayerText;
 import ac.cult.cultac.cloud.capture.Sections;
 import ac.cult.cultac.cloud.config.CloudConfig;
@@ -97,6 +98,7 @@ public final class CloudService {
         String ownId = CloudServerIds.own(settings.serverIdTemplate(), settings.proxyId(), proxy);
         StaffBans.maxPerMinute(config.getIntElse("cloud.staff-ban.max-per-minute", StaffBans.DEFAULT_MAX_PER_MINUTE));
         StaffBans.configure(settings, StaffBans.Commands.read(config), ownId, proxy);
+        BanReporter.configure(settings, ownId, CloudModule.banSource());
         boolean managed = CloudModule.manages(config);
         CloudFlags.configure(settings, ownId, managed);
         CloudConfig.configure(settings, ownId, proxy, managed);
@@ -236,6 +238,7 @@ public final class CloudService {
     static void shutdown() {
         LabelClient.refreshCatalogWhile(false);
         StaffBans.stop();
+        BanReporter.stop();
         CloudFlags.stop();
         CloudConfig.stop();
         for (CloudCapture capture : INSTALLED) capture.detach();
@@ -251,6 +254,7 @@ public final class CloudService {
      */
     static void superseded(String drainSuffix) {
         CloudConfig.supersede();
+        BanReporter.supersede();
         UPLINKS.drain(drainSuffix);
         reconfigureCaptures();
     }
@@ -268,6 +272,7 @@ public final class CloudService {
         if (!uncaptured.isEmpty()) lines.add("Not captured on backends " + uncaptured);
         lines.addAll(CONNECTIONS.summaries());
         lines.addAll(CONNECTIONS.diagnosticsSummaries());
+        if (!BanReporter.status().isEmpty()) lines.add(BanReporter.status());
         lines.add(CloudCapture.summary());
         lines.add(PlayerText.summary());
         lines.add("Sections: " + Sections.tooLarge.get() + " too large for a frame, " + Sections.startedOver.get()

@@ -7,6 +7,7 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.ClientMods;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.World;
 import ac.cult.cultac.checks.CheckPermissions;
 import ac.cult.cultac.cloud.CloudModule;
+import ac.cult.cultac.cloud.bans.reports.BanPlugins;
 import ac.cult.cultac.manager.init.start.StartableInitable;
 import ac.cult.cultac.network.DormancyController;
 import ac.cult.cultac.network.DormantWatch;
@@ -41,12 +42,15 @@ import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.grim.grimac.api.GrimAPIProvider;
 import ac.grim.grimac.api.plugin.GrimPlugin;
+import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import io.netty.channel.Channel;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -164,9 +168,22 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
         VelocityBridge.install(bridge);
     }
 
+    /** The class loader of the plugin of that name; null while it does not run. */
+    private @Nullable ClassLoader pluginLoader(String name) {
+        return proxy.getPluginManager()
+                .getPlugin(name.toLowerCase(Locale.ROOT))
+                .flatMap(PluginContainer::getInstance)
+                .map(instance -> instance.getClass().getClassLoader())
+                .orElse(null);
+    }
+
     public void start() {
         load();
         CloudModule.platformHooks(this::cloudTurnedOn, this::cloudTurnedOff);
+        CloudModule.banSource(new BanPlugins(
+                this::pluginLoader,
+                () -> CultAPI.INSTANCE.getGrimPlugin().getDataFolder().toPath(),
+                () -> null));
         NetworkModule.platform(network);
         DormancyController.platform(dormancy);
         network.listen();
