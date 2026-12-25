@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -14,6 +15,7 @@ import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * The movement input a tick's keys add. KeyboardInput#tick builds the move vector from the keys the
@@ -79,6 +81,51 @@ public final class ClientKeyInput {
                     new Vec3(keys.strafeImpulse(), 0.0D, keys.forwardImpulse()), itemUseMultiplier, movingSlowlyFactor);
         }
         return modified;
+    }
+
+    /**
+     * The xxa/zza the last LocalPlayer#applyInput may have stored with {@code keys} held, the legal one first. A move
+     * that is its start velocity uncut tells which slow multipliers the client traveled with; after any other tick each
+     * one it may travel with stays possible.
+     */
+    public static List<Vec3> storedMovementInputs(
+            CultPlayer player, SimulationContext context, @Nullable PredictionResult move, KnownInput keys) {
+        ClientItemUseState.Snapshot use = context.getItemUse();
+        List<Float> itemUses = use.travelMultipliers();
+        float[] slows = movingSlowlyFactors(player, context);
+        var inputs = new ArrayList<Vec3>(4);
+        inputs.add(movementInput(context, keys, use.legalMultiplier(), slows[0]));
+        for (float slow : slows) {
+            for (float itemUse : itemUses) {
+                Vec3 input = movementInput(context, keys, itemUse, slow);
+                if (!inputs.contains(input)) inputs.add(input);
+            }
+        }
+        if (inputs.size() == 1 || move == null || !showsItsInput(move)) return inputs;
+        PredVector start = move.getInitialStartingVel();
+        Vec3 nearestInput = null;
+        double nearest = Double.MAX_VALUE;
+        for (float speed : moveRelativeSpeeds(player, context, start)) {
+            for (Vec3 input : inputs) {
+                double distance = inputVector(context, input, speed).distanceToSqr(start.getTravelInput());
+                if (distance >= nearest) continue;
+                nearest = distance;
+                nearestInput = input;
+            }
+        }
+        return nearestInput == null ? inputs : List.of(nearestInput);
+    }
+
+    /** Whether nothing between LivingEntity#moveRelative and the reported end hid the input: no clamp, edge or wall. */
+    private static boolean showsItsInput(PredictionResult move) {
+        PredVector start = move.getInitialStartingVel();
+        if (start == null || move.getSimulationContext().isWithheldPosition()) return false;
+        Vec3 travelled = start.getTravelInput();
+        if (travelled == null || travelled.lengthSqr() == 0) return false;
+        var trace = move.getValidMovements().getClosestTrace();
+        return trace != null
+                && Math.abs(trace.position().x - start.x) < 1.0E-9
+                && Math.abs(trace.position().z - start.z) < 1.0E-9;
     }
 
     /**

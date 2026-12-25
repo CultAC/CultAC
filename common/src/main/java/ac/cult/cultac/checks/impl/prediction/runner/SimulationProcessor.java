@@ -2704,6 +2704,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return List.of(this.player.compensatedEntities.getSelf().deltaMovement);
     }
 
+    /** The xxa/zza a ridden root's getRiddenInput may read before the rider ticks, the context's own first. */
+    public List<Vec3> riderMovementInputs() {
+        return this.passengerRideTick.movementInputs();
+    }
+
     /** LivingEntity#jumping of the local player, which a ridden root's getRiddenInput reads before the rider ticks. */
     public boolean riderJumping() {
         return this.passengerRideTick.jumping();
@@ -3089,7 +3094,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * Entity#onGround; nothing is committed.
      */
     public JavaUnreportedTravel.End unreportedVehicleTravel(PacketEntity root, Vec3 from, float yaw, float pitch) {
-        if (!this.passengerRideTick.movementInput().equals(Vec3.ZERO) || this.passengerRideTick.jumping()) return null;
+        if (!this.passengerRideTick.movementInputs().getFirst().equals(Vec3.ZERO) || this.passengerRideTick.jumping())
+            return null;
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
         boolean onGround = this.player.onGround;
         this.player.onGround = this.movementStartOnGround(onGround);
@@ -4883,7 +4889,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         // the rider's last LocalPlayer#applyInput stored, with the sneak and item-use scale of that tick. Bedrock
         // keeps the staged raw keys.
         Vec3 vehicleInputs = !player.isBedrockMovement()
-                ? this.passengerRideTick.movementInput()
+                ? this.passengerRideTick.movementInputs().getFirst()
                 : vehicleInputs(player.boatData.vehicleHoriz, player.boatData.vehicleForward);
         MainSupportingBlockData lastTickSupport = this.lastTickSupport(lastPrediction);
         SimulationContext context = new SimulationContext(

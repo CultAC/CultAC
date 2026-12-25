@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import org.jetbrains.annotations.Nullable;
 
 /** Complete local-passenger states after travel, positionRider and the later entity/block-entity ticks. */
 public final class PassengerRideTick {
@@ -39,7 +40,9 @@ public final class PassengerRideTick {
     private int recordedTick = Integer.MIN_VALUE;
     private boolean inFluid;
     private boolean useSeats;
-    private Vec3 movementInput = Vec3.ZERO;
+    /** The xxa/zza the player's last LocalPlayer#applyInput may have stored, the legal one first. */
+    private List<Vec3> movementInputs = NO_INPUT;
+    private static final List<Vec3> NO_INPUT = List.of(Vec3.ZERO);
     private boolean jumping;
     private PacketEntitySelf observedSelf;
 
@@ -49,7 +52,7 @@ public final class PassengerRideTick {
             List<JavaInsideBlockEffects.RecordedMove> recorded) {
         if (observedSelf != player.compensatedEntities.getSelf()) {
             onFootJumpDelay = 0;
-            movementInput = Vec3.ZERO;
+            movementInputs = NO_INPUT;
             jumping = false;
             observedSelf = player.compensatedEntities.getSelf();
         }
@@ -77,9 +80,9 @@ public final class PassengerRideTick {
         useSeats = false;
     }
 
-    /** LivingEntity#xxa and zza as the local player's last LocalPlayer#applyInput stored them, on foot or riding. */
-    public Vec3 movementInput() {
-        return movementInput;
+    /** Every LivingEntity#xxa and zza the local player's last LocalPlayer#applyInput may have stored, legal first. */
+    public List<Vec3> movementInputs() {
+        return movementInputs;
     }
 
     /** LivingEntity#jumping as the local player's last LocalPlayer#applyInput stored it. */
@@ -94,7 +97,7 @@ public final class PassengerRideTick {
      */
     public boolean keepsNoInput(CultPlayer player) {
         if (observedSelf != player.compensatedEntities.getSelf()) return true;
-        return movementInput.lengthSqr() == 0 && !jumping;
+        return movementInputs.getFirst().lengthSqr() == 0 && !jumping;
     }
 
     /** Called once at each tick end; repeated notifications for the same boundary are idempotent. */
@@ -102,7 +105,7 @@ public final class PassengerRideTick {
         if (observedSelf != player.compensatedEntities.getSelf()) {
             observedSelf = player.compensatedEntities.getSelf();
             onFootJumpDelay = 0;
-            movementInput = Vec3.ZERO;
+            movementInputs = NO_INPUT;
             jumping = false;
             observedPrediction = null;
             recordedTick = Integer.MIN_VALUE;
@@ -118,7 +121,7 @@ public final class PassengerRideTick {
             return;
         }
         if (result != observedPrediction && result != null && result.getSimulationContext() != null)
-            updateInput(player, result.getSimulationContext(), false);
+            updateInput(player, result.getSimulationContext(), result, false);
         else if (!player.cameraEntity.isSelf()) decayInput();
         if (!jumping || player.isFlying || player.isInBed || !observedSelf.actionAlive) onFootJumpDelay = 0;
         else onFootJumpDelay = result != observedPrediction && result != null && result.getInitialStartingVel() != null
@@ -133,7 +136,7 @@ public final class PassengerRideTick {
     public void idleTravel(CultPlayer player, PredictionResult result) {
         if (observedSelf != player.compensatedEntities.getSelf()
                 || result == null || result == observedPrediction || result.getSimulationContext() == null) return;
-        updateInput(player, result.getSimulationContext(), false);
+        updateInput(player, result.getSimulationContext(), null, false);
         if (!jumping || player.isFlying || player.isInBed || !observedSelf.actionAlive) onFootJumpDelay = 0;
         else if (result.getInitialStartingVel() != null && result.getInitialStartingVel().isJump()) onFootJumpDelay = 10;
         observedPrediction = result;
@@ -153,8 +156,10 @@ public final class PassengerRideTick {
             // Entity#rideTick zeroes the rider and positionRider seats it either way, but LocalPlayer#tick, with its
             // applyInput, travel and pose, waits for ClientPacketListener#hasClientLoaded.
             boolean playerTicks = player.localPlayerTicks();
-            if (playerTicks)
-                updateInput(player, context(player, states.getFirst().move().position(), states.getFirst()), true);
+            if (playerTicks) {
+                State first = states.getFirst();
+                updateInput(player, context(player, first.move().position(), first), null, true);
+            }
             var boxes = player.compensatedEntities.ridingPositionCandidates(riding);
             var next = new ArrayList<State>();
             JavaPassState frost = null;
@@ -180,7 +185,7 @@ public final class PassengerRideTick {
                                 context.setRideTickVehicleBox(box);
                                 var replay = playerTicks
                                         ? JavaPassengerTravel.tick(player, context, before.state(),
-                                                prior.jumpDelay(), box, movementInput, jumping)
+                                                prior.jumpDelay(), box, movementInputs.getFirst(), jumping)
                                         : new JavaPassengerTravel.Result(
                                                 before.state().withVelocity(Vec3.ZERO), prior.jumpDelay());
                                 Vec3 end = replay.state().position();
@@ -217,22 +222,26 @@ public final class PassengerRideTick {
         }
     }
 
-    private void updateInput(CultPlayer player, SimulationContext context, boolean passenger) {
+    private void updateInput(
+            CultPlayer player, SimulationContext context, @Nullable PredictionResult move, boolean passenger) {
         if (player.cameraEntity.isSelf()) {
-            float itemUse = passenger ? 1 : context.getItemUse().legalMultiplier();
-            float slow = passenger ? 1 : ClientKeyInput.movingSlowlyFactors(player, context)[0];
-            movementInput = ClientKeyInput.movementInput(context, player.packetStateData.knownInput, itemUse, slow);
+            var keys = player.packetStateData.knownInput;
+            movementInputs = passenger
+                    ? List.of(ClientKeyInput.movementInput(context, keys, 1, 1))
+                    : ClientKeyInput.storedMovementInputs(player, context, move, keys);
             jumping = player.packetStateData.knownInput.jump();
         } else decayInput();
         if (!player.compensatedEntities.getSelf().actionAlive || player.isInBed) {
-            movementInput = Vec3.ZERO;
+            movementInputs = NO_INPUT;
             jumping = false;
         }
     }
 
     private void decayInput() {
         // LocalPlayer#applyInput falls back to LivingEntity#applyInput when another entity is the camera.
-        movementInput = new Vec3((float) movementInput.x * .98F, 0, (float) movementInput.z * .98F);
+        movementInputs = movementInputs.stream()
+                .map(input -> new Vec3((float) input.x * .98F, 0, (float) input.z * .98F))
+                .toList();
     }
 
     private static SimulationContext context(CultPlayer player, Vec3 start, State state) {
