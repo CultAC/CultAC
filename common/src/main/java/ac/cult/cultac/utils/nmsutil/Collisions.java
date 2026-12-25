@@ -269,7 +269,8 @@ public class Collisions {
 
         List<SimpleCollisionBox> desiredMovementCollisionBoxes = new ArrayList<>();
         getCollisionBoxes(player, grabBoxesBB, desiredMovementCollisionBoxes, false, entityBottom, actor, pool);
-        addAdditionalCollisionBoxes(grabBoxesBB, desiredMovementCollisionBoxes, additionalCollisionBoxes);
+        // Entity#collide hands every shape EntityGetter#getEntityCollisions found to the move and to the step.
+        if (additionalCollisionBoxes != null) desiredMovementCollisionBoxes.addAll(additionalCollisionBoxes);
 
         SimpleCollisionBox moved = pool.box();
         Vec3 collisionResult = collideBoundingBoxLegacy(
@@ -310,7 +311,7 @@ public class Collisions {
 
             List<SimpleCollisionBox> stepCollisionBoxes = new ArrayList<>();
             getCollisionBoxes(player, stepSearchBox, stepCollisionBoxes, false, entityBottom, actor, pool);
-            addAdditionalCollisionBoxes(stepSearchBox, stepCollisionBoxes, additionalCollisionBoxes);
+            if (additionalCollisionBoxes != null) stepCollisionBoxes.addAll(additionalCollisionBoxes);
             for (double candidateHeight :
                     collectCandidateStepUpHeights(stepStartBox, stepCollisionBoxes, stepUpHeight, collisionResult.y)) {
                 Vec3 stepResult = collideBoundingBoxLegacy(
@@ -331,21 +332,6 @@ public class Collisions {
         }
 
         return collisionResult;
-    }
-
-    private static void addAdditionalCollisionBoxes(
-            SimpleCollisionBox queryBox,
-            List<SimpleCollisionBox> collisionBoxes,
-            List<SimpleCollisionBox> additionalCollisionBoxes) {
-        if (additionalCollisionBoxes == null || additionalCollisionBoxes.isEmpty()) {
-            return;
-        }
-
-        for (SimpleCollisionBox box : additionalCollisionBoxes) {
-            if (box.isCollided(queryBox)) {
-                collisionBoxes.add(box);
-            }
-        }
     }
 
     /** {@code Direction#axisStepOrder}. */
