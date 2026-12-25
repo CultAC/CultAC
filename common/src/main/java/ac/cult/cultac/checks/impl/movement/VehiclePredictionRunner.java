@@ -129,6 +129,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // has finished. Promote the staged release at the client-tick
             // boundary, but keep an older pending jump alive if no new release
             // happened this tick.
+            if (horse.groundElsewhere) horse.nextHorseJump = 0.0D;
             if (horse.nextHorseJump > 0.0D) {
                 final double stagedJump = horse.nextHorseJump;
                 horse.horseJump = stagedJump;

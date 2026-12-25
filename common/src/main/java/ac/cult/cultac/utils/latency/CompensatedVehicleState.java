@@ -6,9 +6,11 @@ import ac.cult.cultac.bedrock.prediction.integration.BedrockVehiclePredictionSta
 import ac.cult.cultac.bedrock.prediction.state.BedrockHorseProperties;
 import ac.cult.cultac.checks.impl.bedrock.BedrockMovement;
 import ac.cult.cultac.checks.impl.prediction.DebugHandler;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaLivingEntityPushes;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPositionWorlds;
 import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -18,6 +20,7 @@ import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.anticheat.StringReturner;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.RidingJumpCharge;
+import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -36,6 +39,7 @@ import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -65,6 +69,10 @@ public final class CompensatedVehicleState implements Debuggable {
 
     @Nullable
     private PredictionResult lastVehicleSwitchBufferRefillPrediction;
+
+    /** The root whose onGround a withheld tick left since its last accepted move. */
+    @Nullable
+    private PacketEntity withheldRoot;
 
     private int interpolationReportClientTick = Integer.MIN_VALUE;
     private int itemControlDecisionTick = Integer.MIN_VALUE;
@@ -456,11 +464,13 @@ public final class CompensatedVehicleState implements Debuggable {
             entity.reportedDeltaMovement = Vec3.ZERO;
             if (onGround != null) {
                 entity.onGround = onGround;
+                onServerGround(entity);
             }
         } else {
             applyAcceptedVehiclePositionState(entityId, position, yaw, pitch, deltaMovement);
             if (onGround != null) {
                 entity.onGround = onGround;
+                onServerGround(entity);
             }
             // ClientPacketListener#setValuesFromPositionPacket sets the yaw AbstractBoat#controlBoat turns next tick.
             if (entity.isBoat() && entity == entities.getSelf().getRiding()) player.boatYawBeforeTurn = yaw;
@@ -500,6 +510,7 @@ public final class CompensatedVehicleState implements Debuggable {
         applyAcceptedVehiclePositionState(entityId, position, yaw, pitch, deltaMovement);
         PacketEntity entity = entities.getEntity(entityId);
         if (entity != null) entity.onGround = onGround;
+        onServerGround(entity);
     }
 
     public void applyAcceptedVehicleCorrection(PacketEntity vehicle, VehicleTeleportData correction) {
@@ -555,6 +566,8 @@ public final class CompensatedVehicleState implements Debuggable {
                 physicalYaw,
                 physicalPitch);
         vehicle.onGround = onGround;
+        withheldRoot = null;
+        if (vehicle instanceof PacketEntityHorse horse) horse.groundElsewhere = false;
     }
 
     /**
@@ -565,8 +578,53 @@ public final class CompensatedVehicleState implements Debuggable {
      */
     public void applyWithheldTickGround(PacketEntity root, boolean onGround) {
         if (root.isBoat()) return;
+        withheldRoot = root;
         root.onGround = onGround;
         player.checkManager.getSimulationProcessor().applyVehiclePacketGround(root, onGround);
+    }
+
+    /**
+     * Settles the onGround a horse leaves an answered correction with, which AbstractHorse#tickRidden and the next
+     * travel read: the one its last tick on the client left, and the ground the horse stands on where it was moved to.
+     * {@code setback} knows that ground from the move that reached the position. A move_vehicle of the server's own
+     * leaves the onGround alone.
+     */
+    public void settleCorrectedGround(PacketEntity root, @Nullable SetBackData setback) {
+        boolean withheld = hasWithheldTicks(root);
+        withheldRoot = null;
+        if (player.isBedrockMovement() || !(root instanceof PacketEntityHorse horse) || setback == null && !withheld)
+            return;
+        DesyncStatus proven = setback == null ? null : setback.getHorseOnGround();
+        if (proven != null) {
+            horse.groundElsewhere = false;
+            horse.onGround &= proven.determinePessimistically();
+            player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(horse.onGround));
+            return;
+        }
+        horse.groundElsewhere = horse.onGround && !isSupported(horse);
+        if (horse.groundElsewhere) horse.horseJump = 0;
+    }
+
+    /** Whether Entity#collide cuts a fall of Entity#checkSupportingBlock's reach short. */
+    private boolean isSupported(PacketEntity root) {
+        Vec3 at = root.clientPhysicalPosition;
+        SimpleCollisionBox box = GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, root);
+        Vec3 fall = new Vec3(0, -1.0E-6, 0);
+        JavaCollisionState actor = JavaCollisionState.of(player, root, 0);
+        List<SimpleCollisionBox> entities =
+                EntityPositionWorlds.colliders(player, root, at, box.copy().expandToCoordinate(fall.x, fall.y, fall.z));
+        return Collisions.collideEntity(player, box, fall, false, 0, actor, entities).y > fall.y;
+    }
+
+    /** Whether ticks of {@code root} have been withheld since its last accepted move. */
+    public boolean hasWithheldTicks(PacketEntity root) {
+        return withheldRoot == root;
+    }
+
+    /** The server set the onGround of {@code entity}, in place of the one its last tick left. */
+    public void onServerGround(@Nullable PacketEntity entity) {
+        if (withheldRoot == entity) withheldRoot = null;
+        if (entity instanceof PacketEntityHorse horse) horse.groundElsewhere = false;
     }
 
     /**
@@ -1324,6 +1382,7 @@ public final class CompensatedVehicleState implements Debuggable {
                     .onVehicleMountSwitch();
         }
 
+        withheldRoot = null;
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
         keepLeftRootVelocity(previousRoot);
         SimulationProcessor simulation = player.checkManager.getSimulationProcessor();

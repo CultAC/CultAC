@@ -12,6 +12,8 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
     public double jumpStrength = 0.7;
     public double nextHorseJump = 0;
     public double horseJump = 0;
+    /** Whether onGround is the ground of a place the horse was moved away from. Its next move ends that. */
+    public boolean groundElsewhere;
     public boolean allowStandSliding = false;
     public boolean nextAllowStandSliding = false;
     /** AbstractHorse#standCounter: local and never synced, so metadata writes leave it running. */
