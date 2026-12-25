@@ -1824,6 +1824,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.seedStartingVelocities(List.of(velocity));
     }
 
+    /** Adds a start with each of {@code speeds} as its vertical deltaMovement to the next tick's starts. */
+    public void addVerticalStarts(double[] speeds) {
+        Set<Vec3> starts = new HashSet<>(this.validPlayerStartingVels);
+        for (Vec3 start : this.validPlayerStartingVels) {
+            for (double speed : speeds) starts.add(start.with(Direction.Axis.Y, speed));
+        }
+        this.validPlayerStartingVels = starts;
+        if (this.profileCarry instanceof JavaPredictionCarry carry) this.profileCarry = carry.withVelocitiesY(speeds);
+    }
+
     public void seedStartingVelocities(Collection<Vec3> velocities) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
         this.keptVelocityTurn = null;

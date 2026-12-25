@@ -28,6 +28,18 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
         return new JavaPredictionCarry(actor, fallDistance, next);
     }
 
+    /** These states and the same ones with each of {@code speeds} as their vertical deltaMovement. */
+    public JavaPredictionCarry withVelocitiesY(double[] speeds) {
+        var next = new ArrayList<State>(states);
+        for (var state : states) {
+            for (double speed : speeds) {
+                Vec3 velocity = state.velocity().with(Direction.Axis.Y, speed);
+                addOnce(next, new State(velocity, state.fallDistance(), state.stuckSpeed()));
+            }
+        }
+        return new JavaPredictionCarry(actor, fallDistance, next);
+    }
+
     /**
      * Entity#move applied and cleared every state's stuckSpeedMultiplier, and Player#makeStuckInBlock set none again: the
      * tick flew.

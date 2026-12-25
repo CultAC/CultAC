@@ -40,6 +40,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     private PacketEntity zeroVerticalCarryVehicle;
     private int zeroVerticalCarryTick;
     private Carry zeroVerticalCarryKind = Carry.NONE;
+    // Every vertical deltaMovement Carry.SPEEDS leaves possible.
+    private double[] verticalCarrySpeeds;
     // The vehicle whose vertical deltaMovement may be above 0 where a gathered border would have zeroed it.
     private PacketEntity verticalMayStayAboveZero;
     // A vehicle velocity the client applies by this transaction's answer.
@@ -177,6 +179,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         PredictionResult previous = player.checkManager.getSimulationProcessor().getLastPrediction();
         PredictionResult carried = zeroVerticalCarry;
         Carry carriedKind = zeroVerticalCarryKind;
+        double[] carriedSpeeds = verticalCarrySpeeds;
         zeroVerticalCarry = null;
         correctedYaw = Float.NaN;
         // We previously didn't do vehicle setbacks because vehicle netcode sucks
@@ -246,8 +249,33 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 && zeroVerticalCarryVehicle == riding
                 && zeroVerticalCarryTick + 1 == tick;
         Carry carry = known ? carriedKind : Carry.NONE;
+        StillBoat still = riding == null
+                        || !riding.isBoat()
+                        || handOver
+                        || player.isBedrockMovement()
+                        || !vehicleUpdate.isHasOnGround()
+                ? null
+                : StillBoat.judge(
+                        player,
+                        result,
+                        carry == Carry.SPEEDS ? carriedSpeeds : carry == Carry.ZERO ? new double[] {0.0D} : null);
         SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding, carry == Carry.ZERO, handOver);
-        if (epsilonMoves != null) {
+        if (still != null) {
+            boolean above = !still.gathered() && verticalMayStayAboveZero == riding;
+            lastOnGround = above && still.ground() == DesyncStatus.TRUE ? DesyncStatus.UNKNOWN : still.ground();
+            verticalMayStayAboveZero = above ? riding : null;
+            double[] speeds = still.speedsAfter(vehicleUpdate.isOnGround());
+            player.checkManager.getSimulationProcessor().addVerticalStarts(speeds);
+            if (!above
+                    && player.lastTransactionReceived.get() >= vehicleVelocitySettledTransaction
+                    && !VehicleColliderGather.nearBubbleColumn(player, result)) {
+                zeroVerticalCarry = result;
+                zeroVerticalCarryVehicle = riding;
+                zeroVerticalCarryTick = tick;
+                zeroVerticalCarryKind = speeds.length == 1 && speeds[0] == 0.0D ? Carry.ZERO : Carry.SPEEDS;
+                verticalCarrySpeeds = speeds;
+            }
+        } else if (epsilonMoves != null) {
             DesyncStatus gather = VehicleColliderGather.gathers(player, result, epsilonMoves);
             DesyncStatus border = gather == DesyncStatus.UNKNOWN
                     ? VehicleColliderGather.borderAlone(player, result, epsilonMoves)
@@ -258,6 +286,12 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 border = DesyncStatus.FALSE;
             }
             lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, carry, epsilonMoves);
+            if (gather != DesyncStatus.TRUE && riding.isBoat() && !handOver) {
+                // The height shows none of these distances, and without a gather the deltaMovement keeps them.
+                player.checkManager
+                        .getSimulationProcessor()
+                        .addVerticalStarts(new double[] {epsilonMoves.minY, epsilonMoves.maxY});
+            }
             // A gather zeroes the vertical deltaMovement, and without one it stays at or below 0 only from a start and
             // a distance that are, as AbstractBoat#floatBoat is monotone in the vertical speed it starts from.
             boolean above = gather != DesyncStatus.TRUE
@@ -534,12 +568,14 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     }
 
     /**
-     * The vertical deltaMovement the last tick's collision left: none known, exactly 0, or at most 0.
+     * The vertical deltaMovement the last tick's collision left: none known, exactly 0, at most 0, or one of
+     * {@link #verticalCarrySpeeds}.
      */
     private enum Carry {
         NONE,
         ZERO,
-        AT_MOST_ZERO
+        AT_MOST_ZERO,
+        SPEEDS
     }
 
     /**
