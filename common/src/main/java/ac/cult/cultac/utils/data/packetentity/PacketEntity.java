@@ -1826,6 +1826,19 @@ public class PacketEntity {
         tickedAtClientTick = Integer.MIN_VALUE;
     }
 
+    /**
+     * The client has started the tick after one whose end the timer rejected. acceptedClientTick stays, and what the
+     * rejected tick stepped is no longer of the tick in progress.
+     */
+    public void onTickAfterRejected(CultPlayer player) {
+        scaleRefreshedAt = Integer.MIN_VALUE;
+        boatTickStatusAt = Integer.MIN_VALUE;
+        firstRideTick = Integer.MIN_VALUE;
+        if (tickPositions != null) tickPositions.onTickAfterRejected();
+        if (riderPosition != null) riderPosition.tickedAt = Integer.MIN_VALUE;
+        if (riderInterpolation != null) riderInterpolation.onTickAfterRejected();
+    }
+
     /** Whether the client moves this entity on by its own delta movement between two server positions. */
     public boolean movesItself() {
         return false;

@@ -43,20 +43,7 @@ class JavaRiddenShulkerPeekTest {
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_2", "V_26_3"})
     void theRidersRotLeavesTheShoveToTheVehicleMove(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            f.place(HORSE_AT, Vec3.ZERO);
-            f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
-            // ClientLevel#tickEntities runs the entities in the order they were added.
-            f.player.compensatedEntities.addEntity(SHULKER, EntityTypeIds.SHULKER, SHULKER_AT, 0, 0, 0);
-            attachFace(f, Direction.WEST);
-            f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.HORSE, HORSE_AT, 0, 0, 0);
-            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
-            f.setPassengers(VEHICLE, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            // Past the vehicle-switch window.
-            for (int tick = 0; tick < 6; tick++) assertExact(f.rideTick(HORSE_AT, true), version + " still " + tick);
-
+        try (var f = besideAShulker(version)) {
             f.pongThrough(peek(f, (byte) 40));
             float peek = 0.0F;
             double x = HORSE_AT.x;
@@ -68,6 +55,48 @@ class JavaRiddenShulkerPeekTest {
                 assertExact(f.rideTick(new Vec3(x, FLOOR_Y, HORSE_AT.z), true), version + " opening " + tick);
             }
         }
+    }
+
+    /** The timer rejects one tick end after the vehicle's move: the next tick has a shove of its own. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void theTickAfterARejectedEndHasItsOwnShove(ClientVersion version) throws Exception {
+        try (var f = besideAShulker(version)) {
+            f.pongThrough(peek(f, (byte) 40));
+            float peek = 0.0F;
+            double x = HORSE_AT.x;
+            for (int tick = 0; tick < 8; tick++) {
+                float old = peek;
+                peek = Math.min(peek + 0.05F, 0.4F);
+                x += physical(version, peek) - physical(version, old);
+                Vec3 at = new Vec3(x, FLOOR_Y, HORSE_AT.z);
+                if (tick == 3) {
+                    RejectedRideTickTest.rot(f);
+                    f.moveVehicle(at, f.player.xRot, f.player.yRot, true);
+                    RejectedRideTickTest.rejectedTickEnd(f);
+                } else assertExact(f.rideTick(at, true), version + " opening " + tick);
+            }
+        }
+    }
+
+    /** A horse with the player on it beside a closed shulker that opens towards it and ticks before it. */
+    private static JavaTickFixture besideAShulker(ClientVersion version) throws Exception {
+        var f = new JavaTickFixture();
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        f.place(HORSE_AT, Vec3.ZERO);
+        f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
+        // ClientLevel#tickEntities runs the entities in the order they were added.
+        f.player.compensatedEntities.addEntity(SHULKER, EntityTypeIds.SHULKER, SHULKER_AT, 0, 0, 0);
+        attachFace(f, Direction.WEST);
+        f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.HORSE, HORSE_AT, 0, 0, 0);
+        ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
+        f.setPassengers(VEHICLE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        // Past the vehicle-switch window.
+        for (int tick = 0; tick < 6; tick++) assertExact(f.rideTick(HORSE_AT, true), version + " still " + tick);
+        return f;
     }
 
     private static float physical(ClientVersion version, float amount) {

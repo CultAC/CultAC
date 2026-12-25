@@ -31,6 +31,12 @@ public final class PacketEntityRavager extends PacketEntity {
     }
 
     @Override
+    public void onTickAfterRejected(CultPlayer player) {
+        super.onTickAfterRejected(player);
+        roaredAt = Integer.MIN_VALUE;
+    }
+
+    @Override
     public void onMovement(CultPlayer player) {
         super.onMovement(player);
         if (player.isBedrockMovement() || !usesRoarCountdown(player.getClientVersion()) || !actionAlive || isDead)

@@ -254,6 +254,12 @@ public class PacketEntityShulker extends PacketEntity {
         return peek > target ? CultMath.clamp(peek - 0.05F, target, 1.0F) : CultMath.clamp(peek + 0.05F, 0.0F, target);
     }
 
+    @Override
+    public void onTickAfterRejected(CultPlayer player) {
+        super.onTickAfterRejected(player);
+        tickedAt = Integer.MIN_VALUE;
+    }
+
     private boolean tickedThisClientTick() {
         return tickedAt == player.packetStateData.acceptedClientTick;
     }

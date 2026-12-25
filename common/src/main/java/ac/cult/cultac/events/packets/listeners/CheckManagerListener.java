@@ -1501,6 +1501,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.packetEntityReplication.onRejectedTickEnd();
             player.compensatedEntities.vehicles.onRejectedTickEnd();
             player.compensatedEntities.onRejectedTickEnd();
+            player.checkManager.getSimulationProcessor().onTickAfterRejected();
             PlayerObserver observer = player.observer;
             if (observer != null) observer.tickRejected();
             // The client's next packets belong to its next tick.

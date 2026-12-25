@@ -30,6 +30,10 @@ final class ClientRiderInterpolation {
                 || state.oldLocation() != null && state.oldLocation().hasActiveInterpolationTarget();
     }
 
+    void onTickAfterRejected() {
+        previewTick = Integer.MIN_VALUE;
+    }
+
     boolean applies(CultPlayer player) {
         return active() || preview != null && previewTick == player.packetStateData.acceptedClientTick;
     }

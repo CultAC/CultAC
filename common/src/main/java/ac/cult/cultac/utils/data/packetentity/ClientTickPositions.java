@@ -48,6 +48,10 @@ final class ClientTickPositions {
         preview = null;
     }
 
+    void onTickAfterRejected() {
+        tickedAt = Integer.MIN_VALUE;
+    }
+
     boolean tickedThisTick(CultPlayer player) {
         return tickedAt == player.packetStateData.acceptedClientTick;
     }

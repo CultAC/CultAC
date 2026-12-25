@@ -1346,12 +1346,16 @@ public class CompensatedEntities {
 
     /**
      * The client ran the tick whose end the timer rejects: Entity#positionRider seated the player on the vehicle, and
-     * Level#tickBlockEntities may have shoved the player off the seat.
+     * Level#tickBlockEntities may have shoved the player off the seat. That pass reads the entities as the tick left them.
      */
     public void onRejectedTickEnd() {
-        if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
-        recordRideTickSeat();
-        recordRideTickSeats(player.checkManager.getSimulationProcessor().riderPositionsAfterBlockEntities(rideTickSeats));
+        if (player.isBedrockMovement()) return;
+        if (playerEntity.getRiding() != null) {
+            recordRideTickSeat();
+            recordRideTickSeats(
+                    player.checkManager.getSimulationProcessor().riderPositionsAfterBlockEntities(rideTickSeats));
+        }
+        for (PacketEntity entity : entityMap.values()) entity.onTickAfterRejected(player);
     }
 
     /**

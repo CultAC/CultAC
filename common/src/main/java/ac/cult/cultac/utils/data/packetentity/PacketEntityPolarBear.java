@@ -101,6 +101,12 @@ public class PacketEntityPolarBear extends PacketEntity {
         refreshDimensions(player);
     }
 
+    @Override
+    public void onTickAfterRejected(CultPlayer player) {
+        super.onTickAfterRejected(player);
+        refreshedAt = Integer.MIN_VALUE;
+    }
+
     /**
      * Gives {@code box}, this bear's bounding box, the height its LivingEntity#pushEntities pushes from: PolarBear#tick
      * refreshes the dimensions after super.tick(), so a push in the client tick of a refresh meets the box before it.

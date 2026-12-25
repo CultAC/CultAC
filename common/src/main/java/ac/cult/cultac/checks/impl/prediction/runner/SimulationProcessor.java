@@ -388,6 +388,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.lastSneaking);
     }
 
+    /** The timer rejected the end of the client's tick; acceptedClientTick stays, and the next tick has its own moves. */
+    public void onTickAfterRejected() {
+        this.entityMovesTick = Integer.MIN_VALUE;
+    }
+
     /**
      * Replays {@code pass} on every state the next travel may start from, and starts that travel where the pass left
      * the player. {@code sneaking} is the shift key Player#isSuppressingBounce reads during the pass.
