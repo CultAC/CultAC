@@ -4,13 +4,13 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPositionWorlds;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
@@ -184,15 +184,23 @@ final class VehicleColliderGather {
 
         CompensatedEntities entities = player.compensatedEntities;
         SimpleCollisionBox box = result.getSimulationContext().getFromActualPose();
+        PacketEntity vehicle = result.getSimulationContext().getVehicle();
         PacketEntity rootOfSelf = entities.rootOfSelf();
         SimpleCollisionBox scratch = new SimpleCollisionBox();
         for (PacketEntity entity : entities.entityMap.values()) {
             if (!canVehicleCollide(entity)
                     || entities.isUntrackedRider(entity)
                     || entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
-            for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-                SimpleCollisionBox floor = entity.possibleMovementCollisionBoxCandidate(i, scratch);
-                if (entity instanceof PacketEntityShulker shulker) floor = shulker.boundingBox(floor);
+            // An entity that ticks before the ridden boat has stepped when the boat moves.
+            SimpleCollisionBox stepped = EntityPositionWorlds.boxAfterItsTick(player, vehicle, entity);
+            int count = stepped != null ? 1 : entity.possibleMovementCollisionBoxCandidateCount();
+            for (int i = 0; i < count; i++) {
+                SimpleCollisionBox floor = EntityPositionWorlds.boundingBox(
+                        player,
+                        entity,
+                        stepped != null
+                                ? scratch.set(stepped)
+                                : entity.possibleMovementCollisionBoxCandidate(i, scratch));
                 if (stopsDescent(floor, box, landing)) return true;
             }
         }

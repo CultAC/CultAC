@@ -1136,7 +1136,8 @@ public class CompensatedEntities {
         tickedResizing.clear();
     }
 
-    private boolean takesTick(PacketEntity entity) {
+    /** Whether the client's next ClientLevel#tickEntities steps {@code entity}. */
+    public boolean takesTick(PacketEntity entity) {
         PacketEntity root = entity.getRiding() == null ? entity : rootOf(entity);
         if (root == null || !isTicking(root) || areTicksFrozen() && !containsPlayer(root)) return false;
         return entity == root || ticksRider(entity, currentMovementBox(entity));

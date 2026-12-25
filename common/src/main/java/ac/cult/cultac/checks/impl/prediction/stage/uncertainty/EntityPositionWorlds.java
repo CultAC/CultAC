@@ -108,11 +108,11 @@ public final class EntityPositionWorlds {
      * ticks it earlier in the same tick: where that tick's interpolation step leaves it. Null for an entity that ticks
      * later or not at all, or whose step is not exact: it is where the last client tick left it.
      */
-    static @Nullable SimpleCollisionBox boxAfterItsTick(
+    public static @Nullable SimpleCollisionBox boxAfterItsTick(
             CultPlayer player, @Nullable PacketEntity vehicle, PacketEntity entity) {
         if (vehicle == null || player.isBedrockMovement() || entity.getRiding() != null) return null;
         CompensatedEntities entities = player.compensatedEntities;
-        if (entities.clientTickOrder(entity) >= entities.clientTickOrder(vehicle) || !entities.isTicking(entity)) {
+        if (entities.clientTickOrder(entity) >= entities.clientTickOrder(vehicle) || !entities.takesTick(entity)) {
             return null;
         }
         Vec3 position = entity.exactPositionAfterClientTick(player);
@@ -134,7 +134,7 @@ public final class EntityPositionWorlds {
     }
 
     /** The bounding box of {@code entity} at {@code box}, one of its position boxes. */
-    private static SimpleCollisionBox boundingBox(CultPlayer player, PacketEntity entity, SimpleCollisionBox box) {
+    public static SimpleCollisionBox boundingBox(CultPlayer player, PacketEntity entity, SimpleCollisionBox box) {
         return entity instanceof PacketEntityShulker shulker
                 ? shulker.boundingBox(box)
                 : entity.atScale(player, box, player.compensatedEntities.scaleInSelfTick(entity));
