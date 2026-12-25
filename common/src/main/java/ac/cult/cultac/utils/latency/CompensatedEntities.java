@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.latency;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
+import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
@@ -102,6 +103,16 @@ public class CompensatedEntities {
     private boolean seatReplacedByTeleport;
     private List<Vec3> pickSeats = List.of();
     private boolean awaitsFirstSeat;
+    // Two pings written this far apart are taken to be answered in two frames; PacketProcessor#processQueuedPackets
+    // drains its queue until it is empty, which has no upper bound of its own.
+    private static final long FRAME_NANOS = 1_000_000_000L;
+    // System#nanoTime at the mount's pong, and at the first later pong of a frame that owed a client tick; 0 for none.
+    private long mountAnsweredAt;
+    private long tickOwedAt;
+    // The longest client tick since the mount.
+    private long mountTickNanos;
+    // Where the client held the local player before a mount that has seated it nowhere yet, else null.
+    private @Nullable Vec3 heldBeforeMount;
     private @Nullable PacketEntity answeredTeleport;
     // The riders whose riderInterpolation follows their client InterpolationHandler.
     private final ArrayList<PacketEntity> interpolatingRiders = new ArrayList<>();
@@ -805,6 +816,7 @@ public class CompensatedEntities {
         for (PacketEntity passenger : new ArrayList<>(entity.passengers)) {
             passenger.eject();
         }
+        if (previousRoot != null && playerEntity.getRiding() == null) localPlayerDismounted();
         if (dismountSeat != null) commitDismountSeat(dismountSeat);
         // Entity#setRemoved stops a discarded entity riding.
         entity.eject();
@@ -1223,9 +1235,17 @@ public class CompensatedEntities {
         recordPickSeats();
     }
 
+    /** The client ran the tick whose end the timer rejects: its Entity#rideTick seated the player on what it rides. */
+    public void onRejectedTickEnd() {
+        if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
+        player.checkManager.getSimulationProcessor().recordRideTick();
+        recordRideTickSeat();
+    }
+
     /** Records every seat the local player's vehicle may hold it in now as the seats its next pick starts from. */
     public void recordPickSeats() {
         awaitsFirstSeat = false;
+        heldBeforeMount = null;
         pickSeatsVehicle = playerEntity.getRiding();
         pickSeats = pickSeatsVehicle == null ? List.of() : List.copyOf(seatCandidates(pickSeatsVehicle));
     }
@@ -1257,8 +1277,54 @@ public class CompensatedEntities {
      */
     void seatChanged(List<Vec3> held) {
         awaitsFirstSeat = true;
+        mountAnsweredAt = System.nanoTime();
+        tickOwedAt = 0;
+        mountTickNanos = 0;
+        noteMountTickRate();
         pickSeatsVehicle = playerEntity.getRiding();
         pickSeats = held;
+    }
+
+    /**
+     * A pong of a ping written at {@code sentAt} arrived at {@code now}. Minecraft#runTick handles the queued packets of
+     * a frame and then runs the client ticks it counted as owed before them. A ping written over a frame and a tick after
+     * the mount's pong arrived is of a later frame, which owes a tick, and one written over a frame after that ping's pong
+     * is of a frame after that tick: its Entity#rideTick has seated the player.
+     */
+    public void pongAnswered(long sentAt, long now) {
+        if (!awaitsFirstSeat()) return;
+        noteMountTickRate();
+        if (tickOwedAt == 0) {
+            if (sentAt - mountAnsweredAt > FRAME_NANOS + mountTickNanos) tickOwedAt = now;
+        } else if (sentAt - tickOwedAt > FRAME_NANOS) {
+            recordRideTickSeat();
+        }
+    }
+
+    // DeltaTracker counts a frame's ticks at the rate the client had when the frame began, and TickRateManager#tick puts a
+    // freeze into force only with the next tick.
+    private void noteMountTickRate() {
+        mountTickNanos =
+                Math.max(mountTickNanos, ItemUseBurst.periodNanos(player.packetStateData.serverTickRate, false));
+    }
+
+    /**
+     * The local player mounted a vehicle, from another one if {@code fromVehicle}. Call it after {@link #seatChanged}
+     * and before the vehicle seats its riders.
+     */
+    void localPlayerMounted(boolean fromVehicle) {
+        if (!seatsRidersAtRideTick()) return;
+        if (!fromVehicle) heldBeforeMount = player.packetStateData.clientSidePosition;
+        else if (heldBeforeMount == null && !pickSeats.isEmpty()) heldBeforeMount = pickSeats.getFirst();
+    }
+
+    /**
+     * The local player rides nothing any more. Entity#stopRiding moves nothing either: a ride that no
+     * Entity#positionRider was part of leaves the player where its mount found it.
+     */
+    void localPlayerDismounted() {
+        if (heldBeforeMount != null) player.packetStateData.clientSidePosition = heldBeforeMount;
+        heldBeforeMount = null;
     }
 
     /** Whether {@link #pickSeats} are where the local player was before it mounted the vehicle it rides. */

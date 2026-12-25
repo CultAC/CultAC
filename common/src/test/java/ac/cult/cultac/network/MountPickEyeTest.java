@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.network.ServerUseLimitTest.Session;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -14,6 +16,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
@@ -25,6 +28,8 @@ import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * ClientPacketListener#handleSetEntityPassengersPacket runs Entity#startRiding, which moves nothing; the first
@@ -69,6 +74,43 @@ class MountPickEyeTest {
 
             dig(s, AT_EYES);
             assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    /**
+     * Minecraft#tick picks before the ride tick, so the digs and uses of a tick whose end the timer rejects start where
+     * the player stood, whether its Rot arrived ahead of the end or not.
+     */
+    @ParameterizedTest
+    @CsvSource({"V_1_21_11, true", "V_1_21_11, false", "V_26_2, true", "V_26_2, false", "V_26_3, true", "V_26_3, false"})
+    void aDigInARejectedTickIsPickedFromWhereThePlayerStood(ClientVersion version, boolean rot) throws Exception {
+        for (boolean fromTheSeat : new boolean[] {false, true}) {
+            try (var s = Session.withBreakChecks(0)) {
+                setUp(s);
+                JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
+                BlockPos atSeat = new BlockPos(1, FLOOR_Y + 3, 14);
+                s.f.player.compensatedWorld.updateBlock(
+                        atSeat, DataTables.defaults().registry().block("minecraft:dirt").defaultState());
+                mountAtTickStart(s);
+                assertNotNull(s.f.player.compensatedEntities.getSelf().getRiding(), "the client handled the mount");
+
+                dig(s, fromTheSeat ? atSeat : AT_EYES);
+                TimerCheck timer = s.f.player.checkManager.getCheck(TimerCheck.class);
+                int ticks = s.f.player.packetStateData.acceptedClientTick;
+                timer.setEnabled(true);
+                JavaTickFixture.setField(
+                        AbstractTimerCheck.class, timer, "timerBalanceRealTime", Long.MAX_VALUE / 2);
+                if (rot) {
+                    var look = new ServerboundMovePlayer(
+                            0, 0, 0, s.f.player.xRot, s.f.player.yRot, false, false, false, true);
+                    s.f.listener.onMovePlayer(s.f.event(ServerboundPackets.MOVE_PLAYER, look), s.f.player, look);
+                }
+                s.f.tickEnd();
+                assertEquals(ticks, s.f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
+                s.flags.remove("Timer");
+                if (fromTheSeat) assertTrue(s.flags.containsKey("BreakVisibility"), s.flags.toString());
+                else assertTrue(s.flags.isEmpty(), s.flags.toString());
+            }
         }
     }
 

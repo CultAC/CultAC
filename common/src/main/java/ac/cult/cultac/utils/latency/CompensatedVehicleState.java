@@ -1226,7 +1226,12 @@ public final class CompensatedVehicleState implements Debuggable {
             if (stood != null && stood[i] != null) entities.holdWhereItStood(passenger, stood[i]);
         }
         PacketEntity riding = entities.playerEntity.getRiding();
-        if (riding != null && riding != previousRoot) entities.seatChanged(held);
+        if (riding != null && riding != previousRoot) {
+            entities.seatChanged(held);
+            entities.localPlayerMounted(previousRoot != null);
+        } else if (previousRoot != null && riding == null) {
+            entities.localPlayerDismounted();
+        }
         entities.updatePassengerPositions();
         seedStartingVelocityIfRootChanged(previousRoot);
         // ServerboundMoveVehiclePacket#fromEntity reports a newly controlled root's interpolation target while it runs.
