@@ -2699,7 +2699,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
         applyHandled(handled);
         // Nobody steers a mount without a saddle, and a teleport places it whoever does.
-        if (root != null)
+        if (root != null && vehicles.hasOtherRootStates(root))
             vehicles.replayOnOtherRootStates(root, () -> applyToState(root, handled, movement.relativeTeleport));
     }
 

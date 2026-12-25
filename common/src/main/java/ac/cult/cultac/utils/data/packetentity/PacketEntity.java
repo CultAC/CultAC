@@ -191,6 +191,7 @@ public class PacketEntity {
             @Nullable Vec3 beforeLocalInterpolation,
             boolean positionInexact,
             double fallDistance,
+            boolean seatedOffCodecBase,
             @Nullable PacketEntityRideable.BaseTick baseTick) {}
 
     @Nullable
@@ -208,6 +209,7 @@ public class PacketEntity {
                 positionBeforeLocalInterpolation,
                 trackedPositionInexact,
                 keptFallDistance,
+                seatedOffCodecBase,
                 captureBaseTick());
     }
 
@@ -218,6 +220,7 @@ public class PacketEntity {
         positionBeforeLocalInterpolation = state.beforeLocalInterpolation();
         trackedPositionInexact = state.positionInexact();
         keptFallDistance = state.fallDistance();
+        seatedOffCodecBase = state.seatedOffCodecBase();
         if (state.baseTick() != null) restoreBaseTick(state.baseTick());
     }
 
@@ -903,7 +906,8 @@ public class PacketEntity {
                 : target.targetPosition();
     }
 
-    // Entity#positionRider moved this entity since the last packet position, which holds the codec base.
+    // Entity#positionRider or the local player's travel moved this entity since the last packet position, which holds the
+    // codec base.
     private boolean seatedOffCodecBase;
 
     private void applyEntityPositionUpdate(boolean relative, boolean hasPos, double relX, double relY, double relZ) {
@@ -2423,7 +2427,10 @@ public class PacketEntity {
             Vec3 codecBase = desyncClientPos;
             setPositionRaw(position, box, yaw, pitch);
             // Entity#move(SELF) never writes ClientPacketListener's relative-position codec.
-            if (positionPlayer != null && !positionPlayer.isBedrockMovement()) desyncClientPos = codecBase;
+            if (positionPlayer != null && !positionPlayer.isBedrockMovement()) {
+                desyncClientPos = codecBase;
+                seatedOffCodecBase = true;
+            }
             blockEntityState = previousPass;
             return;
         }
@@ -2431,6 +2438,7 @@ public class PacketEntity {
         clientPhysicalPositionExact = true;
         blockEntityPhysicalBox = box.copy();
         setClientPhysicalRotation(yaw, pitch);
+        seatedOffCodecBase = positionPlayer != null && !positionPlayer.isBedrockMovement();
         clientPositionChanged();
     }
 

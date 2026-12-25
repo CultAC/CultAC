@@ -664,27 +664,56 @@ class SteeringItemChangeTest {
     }
 
     /**
-     * ClientboundMoveEntityPacket.Rot turns the mount where it stands. A mount that rode before stands off the position
-     * the last packet gave it, also after a sync the client left out while the rider steered.
+     * ClientboundMoveEntityPacket.Rot turns the mount where it stands, which its rider or a cart took off the position
+     * the last packet gave it. A sync the client left out while the rider steered changes nothing about that.
      */
     @ParameterizedTest
     @CsvSource({
-        "V_1_21_11,true", "V_26_2,true", "V_26_3,true", "V_1_21_11,false", "V_26_2,false", "V_26_3,false"
+        "V_1_21_2,true", "V_1_21_4,true", "V_1_21_9,true", "V_1_21_11,true", "V_26_2,true", "V_26_3,true",
+        "V_1_21_2,false", "V_1_21_4,false", "V_1_21_9,false", "V_1_21_11,false", "V_26_2,false", "V_26_3,false"
     })
     void aTurnLeavesTheMountWhereTheRiderSteeredIt(ClientVersion version, boolean rodeBefore) throws Exception {
-        try (var m = new Mount("pig", version)) {
-            if (rodeBefore) m.leaveCart();
-            m.ride(8);
-            m.sync(m.at.subtract(0, 0, 0.25), true);
-            m.ride(1);
-            m.select(OTHER);
-            m.away();
-            m.turn(MOUNT, 0);
-            Vec3 stands = m.f.player.compensatedEntities.getEntity(MOUNT).clientPhysicalPosition;
-            for (int tick = 0; tick < 4; tick++) m.away();
-            assertEquals(stands, m.f.player.compensatedEntities.getEntity(MOUNT).clientPhysicalPosition);
-            assertTrue(stands.distanceTo(m.at) < 1.0E-6);
-        }
+        for (String type : List.of("pig", "strider"))
+            for (int since = 0; since < 2; since++) {
+                try (var m = turned(type, version, rodeBefore, since)) {
+                    Vec3 stands = m.f.player.compensatedEntities.getEntity(MOUNT).clientPhysicalPosition;
+                    assertTrue(stands.distanceTo(m.at) < 1.0E-6, stands + " " + m.at);
+                    m.select(ITEM);
+                    m.ride(6);
+                    m.assertClean();
+                }
+            }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V_1_21_2", "V_1_21_4", "V_1_21_9", "V_1_21_11", "V_26_2", "V_26_3"})
+    void aClientThatMovesTheMountWhileItIsOnlyTurnedIsSetBack(ClientVersion version) throws Exception {
+        for (String type : List.of("pig", "strider"))
+            for (double further : new double[] {0.3, -0.5, 2}) {
+                try (var m = turned(type, version, false, 1)) {
+                    m.at = m.at.add(0, 0, further);
+                    m.select(ITEM);
+                    PredictionResult result = m.step(0);
+                    assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+                    assertTrue(m.f.player.getSetbackTeleportUtil().isPendingSetback());
+                }
+            }
+    }
+
+    /** A steered mount whose rider puts the item away {@code since} ticks after a sync, turned by the server then. */
+    private static Mount turned(String type, ClientVersion version, boolean rodeBefore, int since) throws Exception {
+        var m = new Mount(type, version);
+        if (rodeBefore) m.leaveCart();
+        m.ride(8);
+        m.sync(m.at.subtract(0, 0, 0.25), true);
+        m.ride(since);
+        m.select(OTHER);
+        m.away();
+        m.turn(MOUNT, 0);
+        // InterpolationHandler#interpolateTo starts its steps although the position stays.
+        m.path(m.at);
+        for (int tick = 0; tick < 4; tick++) m.away();
+        return m;
     }
 
     /**

@@ -1634,6 +1634,11 @@ public final class CompensatedVehicleState implements Debuggable {
         rootPaths.applied(vehicle, () -> applyToUncontrolled(replay));
     }
 
+    /** Whether {@link #replayOnOtherRootStates} has a state of {@code vehicle} to run on. */
+    public boolean hasOtherRootStates(PacketEntity vehicle) {
+        return rootPaths.hasOthers(vehicle);
+    }
+
     /** Runs {@code replay}, which the client does to {@code vehicle} whoever steers it, on each of its other states. */
     public void replayOnOtherRootStates(PacketEntity vehicle, Runnable replay) {
         rootPaths.always(vehicle, replay);

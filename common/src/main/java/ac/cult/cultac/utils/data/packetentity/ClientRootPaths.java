@@ -103,6 +103,11 @@ public final class ClientRootPaths {
         took = false;
     }
 
+    /** Whether {@link #always} reaches another state of {@code root}. */
+    public boolean hasOthers(PacketEntity root) {
+        return root == entity && !(kept.isEmpty() && without.isEmpty() && with.isEmpty());
+    }
+
     /** After a packet that reaches the root whoever controls it. */
     public void always(PacketEntity root, Runnable apply) {
         if (running || root != entity) return;
