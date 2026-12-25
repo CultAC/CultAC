@@ -76,6 +76,7 @@ import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemTypes;
@@ -879,6 +880,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 Boolean correctedOnGround = runner.takeCorrectedOnGround();
                 float correctedYaw = runner.takeCorrectedYaw();
                 if (setbackBlocksVehicleMovement(player)) {
+                    if (tickMove && clientReportsOnGround && root instanceof PacketEntityHorse) {
+                        vehicles.applyWithheldTickGround(root, packet.onGround());
+                    }
                     event.setCancelled(true);
                     player.lastX = lastX;
                     player.lastY = lastY;
@@ -1019,15 +1023,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (vehicleTeleportData.getApplication() != VehicleTeleportData.Application.ENTITY_TELEPORT) {
                 player.compensatedEntities.vehicles.applyAcceptedVehicleCorrection(packetRoot, vehicleTeleportData);
                 SetBackData setback = teleportData.getSetback();
-                DesyncStatus horseOnGround = setback == null ? null : setback.getHorseOnGround();
-                if (horseOnGround != null && !player.isBedrockMovement()) {
-                    // The horse leaves the setback with the onGround of the move that reached its position, so
-                    // AbstractHorse#tickRidden starts no jump there from the air.
-                    packetRoot.onGround = horseOnGround.determinePessimistically();
-                    player.checkManager
-                            .getSimulationProcessor()
-                            .setLastOnGround(DesyncStatus.fromBoolean(packetRoot.onGround));
-                }
+                // Entity#absSnapTo keeps the onGround the client's last tick left.
+                player.compensatedEntities.vehicles.settleCorrectedGround(packetRoot, setback);
                 Vec3 physical = packetRoot.clientPhysicalPosition;
                 player.x = physical.x;
                 player.y = physical.y;

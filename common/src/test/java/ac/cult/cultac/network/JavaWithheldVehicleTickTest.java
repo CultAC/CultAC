@@ -79,6 +79,31 @@ class JavaWithheldVehicleTickTest {
         }
     }
 
+    /** The withheld tick lands the pig, and handleMoveVehicle puts it back just above the floor with that ground. */
+    @ParameterizedTest
+    @MethodSource("groundReportingVersions")
+    void aLandedPigMovedBackAboveTheFloorStartsOnTheGroundItLandedOn(ClientVersion version) throws Exception {
+        try (Ride ride = Ride.mount(version)) {
+            JavaTickFixture f = ride.f;
+            Vec3 above = START.add(0, 0.05, 0);
+            var pig = f.player.compensatedEntities.getEntity(PIG);
+            f.player.compensatedEntities.vehicles.applyVehiclePacketPosition(pig, above, false, 0, 0);
+            f.player.getSetbackTeleportUtil().proveSafeVehiclePosition(PIG, above);
+            Vec3 first = above.add(0, 0, AIR_MOVE);
+            assertVehicleExact(f.rideTick(first, false), 0);
+
+            f.player.getSetbackTeleportUtil().executeNonSimulatingSetback();
+            SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+            assertEquals(first, setback.getTeleportData().getLocation());
+            ride.withheldTick(new Vec3(first.x, START.y, first.z + AIR_MOVE * 0.91D + AIR_MOVE), true);
+            Vec3 velocity = ride.acceptSetback(setback, true);
+
+            double inherited = velocity.z * (version.isOlderThan(ClientVersion.V_1_21_5) ? 0.98D : 1.0D);
+            assertVehicleExact(
+                    f.rideTick(new Vec3(first.x, START.y, first.z + inherited + GROUND_MOVE), true), 1);
+        }
+    }
+
     /**
      * ServerPlayer#startRiding teleports the player to its seat before the mount. The saddle in the mount's own bundle
      * is not yet the client's when it is sent, so no mount resync places the pig, and a setback before its first
