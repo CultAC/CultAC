@@ -35,6 +35,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
@@ -697,6 +698,37 @@ class DismountedRiderPathTest {
             f.tickEnd();
             double step = version == ClientVersion.V_26_3 ? 1.0 : 1.0 / 3.0;
             assertEquals(seat + step * (beside.x() - seat), centerX(box(f)), 1.0E-6);
+        }
+    }
+
+    /**
+     * The 64 blocks of ClientPacketListener#handleEntityPositionSync count from the seat, wherever the rider mounted
+     * from: just inside them the rider is still on its seat when it leaves, just outside it stands on the synced place.
+     * A hit where the client does not show it flags.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11,63.9", "V_26_2,63.9", "V_26_3,63.9", "V_26_4,63.9",
+        "V_1_21_11,64.1", "V_26_2,64.1", "V_26_3,64.1", "V_26_4,64.1"
+    })
+    void aSyncSnapsARiderOnlyPast64BlocksFromItsSeat(ClientVersion version, double distance) throws Exception {
+        boolean snaps = distance > 64;
+        // The place it mounted from is on the other side of the limit.
+        Vec3 mountedFrom = new Vec3(TURNS_BEGAN, FLOOR_Y + (snaps ? 64 : -64), EAST_Z);
+        for (boolean atSeat : new boolean[] {true, false}) {
+            try (var f = eastbound(version, mountedFrom)) {
+                double seat = box(f).minY;
+                double x = centerX(box(f));
+                double synced = seat + distance;
+                sync(f, TARGET, new Vec3d(x, synced, EAST_Z));
+                f.setPassengers(BOAT, List.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertEquals(snaps ? synced : seat, box(f).minY, 1.0E-6);
+                Vec3 attacker = new Vec3(x, atSeat ? seat : synced, EAST_Z + 2);
+                double flags = attack(f, attacker, 180, 35);
+                if (atSeat == snaps) assertTrue(flags > 0, "a hit where the client does not show it");
+                else assertEquals(0, flags);
+            }
         }
     }
 
