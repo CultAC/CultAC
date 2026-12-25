@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
@@ -29,6 +30,7 @@ import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -39,6 +41,7 @@ import org.mockito.Mockito;
 class DeadPlayerSetbackTest {
     private static final Vec3 FALLING = new Vec3(.5, JavaTickFixture.FLOOR_Y + 3, .5);
     private static final Vec3 FALL_VELOCITY = new Vec3(0, -.5, 0);
+    private static final Vec3 STANDING = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
     private static final Vec3 SPAWN = new Vec3(4.5, JavaTickFixture.FLOOR_Y, 4.5);
 
     @Test
@@ -225,6 +228,33 @@ class DeadPlayerSetbackTest {
         assertFalse(f.player.compensatedEntities.getSelf().actionAlive);
     }
 
+    /** The old LocalPlayer sends its ticks until it reads the respawn; the new one sends none while its level loads. */
+    @ParameterizedTest(name = "riding {0}")
+    @CsvSource({"true", "false"})
+    void ticksSentBeforeTheRespawnIsReadStartNoLatencyLimit(boolean riding) throws Exception {
+        try (var f = groundedPlayer()) {
+            if (riding) {
+                f.player.compensatedEntities.addEntity(100, EntityTypeIds.MINECART, STANDING, 0, 0, 0);
+                f.setPassengers(100, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
+            }
+            respawn(f);
+            if (riding) f.rideTick();
+            else f.tick(STANDING, true);
+            var movements = f.player.checkManager.getSimulationProcessor().getLastMovementTime();
+            assertFalse(movements.isEmpty());
+
+            placeAt(f, SPAWN);
+            acceptInOrder(f);
+            assertFalse(f.player.compensatedEntities.getSelf().inVehicle());
+            assertTrue(movements.isEmpty());
+
+            f.tick(SPAWN, true);
+            assertFalse(movements.isEmpty());
+        }
+    }
+
     @Test
     void aMoveAfterTheRespawnIsReadWaitsForThePlacement() throws Exception {
         try (var f = fallingPlayer()) {
@@ -249,6 +279,16 @@ class DeadPlayerSetbackTest {
         f.place(FALLING, FALL_VELOCITY);
         SetbackFixtures.seedSafePosition(f.player, new SetbackPosWithVector(FALLING, FALL_VELOCITY));
         f.player.checkManager.getSimulationProcessor().getLastMovementTime().add(System.nanoTime() - 6_000_000_000L);
+        return f;
+    }
+
+    private static JavaTickFixture groundedPlayer() throws Exception {
+        var f = new JavaTickFixture();
+        f.player.nettyScheduler.removeScheduler();
+        Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+        f.place(STANDING, Vec3.ZERO);
+        SetbackFixtures.seedSafePosition(f.player, new SetbackPosWithVector(STANDING, Vec3.ZERO));
+        f.player.packetStateData.playerLoadedIntoLevel = true;
         return f;
     }
 

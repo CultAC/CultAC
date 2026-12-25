@@ -87,6 +87,8 @@ public class SetbackTeleportUtil extends CultProcessor
     /** The Java client read its respawn; its new LocalPlayer waits for the placement teleport. */
     public void respawnRead() {
         gate.respawnRead();
+        // The old LocalPlayer moves until it reads the respawn, which is no movement of the placed player.
+        player.checkManager.getSimulationProcessor().getLastMovementTime().clear();
     }
 
     /** Whether offsets stay blocked until the client accepts the full-resync setback. */
