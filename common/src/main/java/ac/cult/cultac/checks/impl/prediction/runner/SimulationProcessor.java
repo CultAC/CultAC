@@ -2170,10 +2170,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             int eyeContactBefore) {
         ClientSwimState swim = this.player.swimState;
         SimulationContext context = result.getSimulationContext();
-        if (context.getVehicle() != null
-                || !this.player.knowsActingPose()
-                || !context.getWorldData().isSwimming()) {
+        if (context.getVehicle() != null || !this.player.knowsActingPose()) {
             swim.endExit();
+            return;
+        }
+        if (!context.getWorldData().isSwimming()) {
+            Pose kept = swim.exitPose();
+            // Player#updatePlayerPose changes neither client's pose while not even the swimming box fits.
+            if (kept == null || this.fitsSwimming(this.travelEnd(posePass))) swim.endExit();
+            else swim.onPossibleExit(kept, false, true, this.exitEyeInWater(context.getStart(), kept));
             return;
         }
         boolean sprintAnnounced = this.player.isSprinting;
@@ -2254,14 +2259,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     // Player#updatePlayerPose out of the swim; without room to swim it keeps the pose the tick started in.
     private Pose exitPose(SimulationContext context, @Nullable JavaPassAfterTravel posePass, Pose current) {
-        Vec3 end = posePass == null
-                ? new Vec3(this.player.x, this.player.y, this.player.z)
-                : posePass.travel().position();
+        Vec3 end = this.travelEnd(posePass);
         boolean gliding = posePass == null
                 ? this.player.isGliding
                 : context.isGliding() && !context.stopsFallFlyingAfterTravel();
-        if (!this.player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, end.x, end.y, end.z)) return current;
+        if (!this.fitsSwimming(end)) return current;
         return this.player.updatedPose(false, gliding, end.x, end.y, end.z);
+    }
+
+    private Vec3 travelEnd(@Nullable JavaPassAfterTravel posePass) {
+        return posePass == null
+                ? new Vec3(this.player.x, this.player.y, this.player.z)
+                : posePass.travel().position();
+    }
+
+    private boolean fitsSwimming(Vec3 at) {
+        return this.player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, at.x, at.y, at.z);
     }
 
     /**
