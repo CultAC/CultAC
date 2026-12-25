@@ -338,6 +338,9 @@ public class PacketEntityShulker extends PacketEntity {
         return modelled() ? shape(out, peekRead()) : out;
     }
 
+    /** Set while the shell is sized for LivingEntity#pushEntities, which runs before refreshDirtyAttributes. */
+    private boolean pushing;
+
     /**
      * LivingEntity#pushEntities runs in super.tick, before Shulker#updatePeekAmount opens the shell. It pushes from
      * {@code riderPosition} when the shulker rides, else from its newest position box.
@@ -350,7 +353,9 @@ public class PacketEntityShulker extends PacketEntity {
                         possibleMovementCollisionBoxCandidateCount() - 1, new SimpleCollisionBox())
                 : riderPosition.copy();
         Vec3 position = clientPosition(raw, beforePeek);
+        pushing = true;
         var box = shape(raw, beforePeek);
+        pushing = false;
         return JavaLivingEntityPushes.intersects(box, playerBox)
                 ? JavaLivingEntityPushes.impulse(position, playerPosition)
                 : Vec3.ZERO;
@@ -560,9 +565,12 @@ public class PacketEntityShulker extends PacketEntity {
         return player.isBedrockMovement() ? scale : Math.min(scale, 3.0F);
     }
 
-    /** LivingEntity#getScale through Shulker#sanitizeScale. */
+    /** LivingEntity#getScale through Shulker#sanitizeScale, on the side of this shulker's tick a movement read is on. */
     private float size() {
-        return Math.min(scale, 3.0F);
+        boolean refreshed = hasDirtyScale()
+                && !pushing
+                && Boolean.TRUE.equals(player.compensatedEntities.movementReadsAfterTick(this));
+        return Math.min(refreshed ? scaleAfterTickRefresh() : scale, 3.0F);
     }
 
     /** The position the client gives a shulker whose box is {@code box}: Shulker#setPos snaps a root. */

@@ -1423,15 +1423,43 @@ public class PacketEntity {
         return scaleRefreshedAt == player.packetStateData.acceptedClientTick ? scaleBeforeRefresh : Float.NaN;
     }
 
-    /** {@code positionBox}, one of this entity's position boxes, sized by {@link #scaleBeforeTickRefresh}. */
-    public SimpleCollisionBox positionBoxBeforeTickRefresh(SimpleCollisionBox positionBox) {
+    /** {@code positionBox}, one of this entity's position boxes, at its size before this tick's refresh. */
+    public SimpleCollisionBox positionBoxBeforeTickRefresh(CultPlayer player, SimpleCollisionBox positionBox) {
+        boolean refreshed = !hasDirtyScale();
         return GetBoundingBox.getBoundingBoxFromPosAndSize(
                 positionBox,
                 (positionBox.minX + positionBox.maxX) * 0.5D,
                 positionBox.minY,
                 (positionBox.minZ + positionBox.maxZ) * 0.5D,
-                widthBeforeRefresh,
-                heightBeforeRefresh);
+                refreshed ? widthBeforeRefresh : BoundingBoxSize.getWidth(player, this),
+                refreshed ? heightBeforeRefresh : BoundingBoxSize.getHeight(player, this));
+    }
+
+    /** The scale once this client tick's refreshDirtyAttributes has run. */
+    float scaleAfterTickRefresh() {
+        return hasDirtyScale() ? dirtyScale : scale;
+    }
+
+    /** The box's width once this client tick's refreshDirtyAttributes has run. */
+    float widthAfterTickRefresh(CultPlayer player) {
+        float held = scale;
+        scale = scaleAfterTickRefresh();
+        try {
+            return BoundingBoxSize.getWidth(player, this);
+        } finally {
+            scale = held;
+        }
+    }
+
+    /** The box's height once this client tick's refreshDirtyAttributes has run. */
+    float heightAfterTickRefresh(CultPlayer player) {
+        float held = scale;
+        scale = scaleAfterTickRefresh();
+        try {
+            return BoundingBoxSize.getHeight(player, this);
+        } finally {
+            scale = held;
+        }
     }
 
     /** Entity#refreshDimensions sizes the box by LivingEntity#getScale, the attribute's value by then. */
