@@ -154,6 +154,9 @@ public final class ClientItemUseState {
     /** A stack LivingEntity#releaseUsingItem may release, from the hand the use holds. */
     public record Release(Hand hand, SimItemStack stack) {}
 
+    /** The {@code before} and {@code after} of a player storage slot whose block a click placed. */
+    public record Shrunk(int storageSlot, SimItemStack before, SimItemStack after) {}
+
     private List<Use> candidates = List.of();
     private boolean inactive = true;
     private Use obligation;
@@ -176,6 +179,7 @@ public final class ClientItemUseState {
     private int endedFrom;
     private boolean endedPending;
     private boolean openUntilSwing;
+    private @Nullable Shrunk shrunk;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
@@ -198,12 +202,25 @@ public final class ClientItemUseState {
 
     /**
      * An uncertain start by a click that otherwise placed a block: Minecraft#startUseItem swings for the placement
-     * alone, and while the client uses an item its attack key swings for nothing.
+     * alone, and while the client uses an item its attack key swings for nothing. {@code shrunk} is what the placement
+     * took from {@code stack}, or null.
      */
-    public void startUnlessSwung(Hand hand, SimItemStack stack, int remainingTicks) {
+    public void startUnlessSwung(Hand hand, SimItemStack stack, int remainingTicks, @Nullable Shrunk shrunk) {
         if (stack.isEmpty() || !inactive) return;
         start(hand, stack, remainingTicks, false);
         openUntilSwing = true;
+        this.shrunk = shrunk;
+    }
+
+    /**
+     * The stack a click without a swing left whole, asked once after the client's actions of a tick: BlockItem#place
+     * shrinks it only when it places, and Minecraft#startUseItem swings for that right after the click.
+     */
+    @Nullable
+    Shrunk takeUnplaced() {
+        Shrunk unplaced = openUntilSwing ? shrunk : null;
+        shrunk = null;
+        return unplaced;
     }
 
     /** The client swung a hand on its own. */
