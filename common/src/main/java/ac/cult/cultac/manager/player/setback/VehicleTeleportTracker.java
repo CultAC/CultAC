@@ -273,7 +273,16 @@ public final class VehicleTeleportTracker {
         } else {
             state = snaps(serializedPosition(move.vehicleId()), move.position()) ? move.state() : null;
         }
+        if (!move.snapNudge()) endPassedOverCorrection();
         return completeVehicleTeleport(move, move.position(), state);
+    }
+
+    /** The answer to a mount's resync places the client on the vehicle the server has it on. */
+    private void endPassedOverCorrection() {
+        SetBackData dropped = droppedVehicleSetback;
+        if (dropped == null) return;
+        droppedVehicleSetback = null;
+        if (corrections.required() == dropped && !dropped.isComplete()) corrections.complete(dropped);
     }
 
     private TeleportAcceptData completeVehicleTeleport(VehicleTeleport teleport) {

@@ -188,6 +188,32 @@ class PassengerVehicleCorrectionTest {
         }
     }
 
+    /**
+     * The client reads a correction it answers nothing to, as from a mount it does not steer in that moment, and is
+     * seated on another boat. Its answer to that mount's move_vehicle stands where the server has it.
+     */
+    @Test
+    void aMountsAnswerEndsTheCorrectionOfTheVehicleBefore() throws Exception {
+        for (boolean leaves : new boolean[] {false, true}) {
+            for (int boat : new int[] {NEXT_BOAT, BOAT}) {
+                try (var f = client()) {
+                    passengers(f, BOAT, f.player.entityID);
+                    answerMoves(f);
+                    correct(f);
+                    readSilently(f);
+                    if (leaves) passengers(f, BOAT);
+                    if (boat == BOAT) passengers(f, BOAT, DRIVER, f.player.entityID);
+                    passengers(f, boat, f.player.entityID);
+                    answerMoves(f);
+                    Vec3 at = boat == BOAT ? BOAT_AT : NEXT_BOAT_AT;
+                    for (int tick = 0; tick < 5; tick++)
+                        assertFalse(tickMove(f, at).isCancelled(), boat + ", leaves " + leaves + ", tick " + tick);
+                    assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+                }
+            }
+        }
+    }
+
     @Test
     void aPlayerMovedUpAfterACorrectionStarvesNoPosition() throws Exception {
         assertEquals(0, starvationAfterMovingUp(true));
