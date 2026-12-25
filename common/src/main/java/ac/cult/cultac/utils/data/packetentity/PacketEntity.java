@@ -36,6 +36,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.RootVehicleInterpolationCollision;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -1363,8 +1364,7 @@ public class PacketEntity {
         double deltaY = clientPhysicalPosition.y - current.minY;
         double deltaZ = clientPhysicalPosition.z - ((current.maxZ - current.minZ) / 2 + current.minZ);
         double deltaLengthSqr = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
-        // A zero delta is a no-op shift.
-        if (deltaLengthSqr != 0.0D && (!interpolationData.usesSteppedInterpolation() || deltaLengthSqr > 1.0E-5F)) {
+        if (RootVehicleInterpolationCollision.carriesSinceLastStep(player, deltaLengthSqr)) {
             interpolationData.shiftRootVehicleTargetIfCollisionFree(player, this, new Vec3(deltaX, deltaY, deltaZ));
         }
         interpolationData.shiftTargetRotationByPhysical(clientPhysicalYaw, clientPhysicalPitch);

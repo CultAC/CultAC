@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -8,16 +9,28 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 
 public final class RootVehicleInterpolationCollision {
-    private static final double SAME_POSITION_DISTANCE_SQ = 1.0E-10D;
+    // The squared length AbstractInterpolationHandler#adjustInterpolationTargetFromDeltas needs a travel to exceed.
+    private static final double MIN_CARRIED_SQR_26_3 = 1.0E-5F;
+    // The engine's own rounding: the centre of an entity's box differs from the position the box was built from, most
+    // beside a power of two, by up to about 2.0E-9 blocks at 16,777,216.
+    private static final double BOX_ROUNDING_SQR = 1.0E-16D;
 
     private RootVehicleInterpolationCollision() {}
 
+    /**
+     * Whether a step of an entity's path carries what the entity moved since the last step, a move of squared length
+     * {@code lengthSqr}, into the target. Through 26.2 InterpolationHandler#interpolate carries any move. A move its
+     * tick hands to AbstractInterpolationHandler#applyPredictedMovement, as a projectile's does, needs no length.
+     */
+    public static boolean carriesSinceLastStep(CultPlayer player, double lengthSqr) {
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                ? lengthSqr > MIN_CARRIED_SQR_26_3
+                : lengthSqr > BOX_ROUNDING_SQR;
+    }
+
+    /** Whether {@code vehicle} has room at {@code target} moved by {@code delta}, which the client then moves it by. */
     public static boolean shouldShiftRootInterpolationTarget(
             CultPlayer player, PacketEntity vehicle, Vec3 target, Vec3 delta) {
-        if (delta.lengthSqr() <= SAME_POSITION_DISTANCE_SQ) {
-            return false;
-        }
-
         Vec3 shiftedTarget = target.add(delta);
         SimpleCollisionBox shiftedBox = GetBoundingBox.getPacketEntityBoundingBox(
                 player, shiftedTarget.x, shiftedTarget.y, shiftedTarget.z, vehicle);

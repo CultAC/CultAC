@@ -865,7 +865,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** How far {@code report} is from the moves {@code root} can send after {@code travel}. */
     private double missedBy(PacketEntity root, Vec3 travel, Vec3 report, float xRot, float yRot) {
         Vec3 target = root.newPacketLocation.targetPosition();
-        if (RootVehicleInterpolationCollision.shouldShiftRootInterpolationTarget(this.player, root, target, travel)) {
+        if (RootVehicleInterpolationCollision.carriesSinceLastStep(this.player, travel.lengthSqr())
+                && RootVehicleInterpolationCollision.shouldShiftRootInterpolationTarget(
+                        this.player, root, target, travel)) {
             target = target.add(travel);
         }
         if (root.newPacketLocation.remainingPathTicks() > 1) return report.distanceTo(target);

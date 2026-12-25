@@ -161,6 +161,27 @@ class JavaFishingHookPullTest {
         }
     }
 
+    /** Around the top of its flight the hook moves by less than 0.0032 blocks, and its target still moves with it. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHookAtTheTopOfItsFlightCarriesItsSmallMoveIntoItsTarget(Client client) throws Exception {
+        try (var f = flown(client)) {
+            ClientHook hook = ClientHook.flown(client);
+            Vec3 motion = new Vec3(0.001, 0.031, 0.001);
+            f.entityMotion(HOOK, motion);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            hook.delta = motion;
+            Vec3 target = hook.position.add(0.3, 0.3, 0.1);
+            positionSync(f, target);
+            hook.interpolateTo(target);
+            for (int tick = 0; tick < 4; tick++) {
+                assertTrue(exact(f.tick(STANDING, true)));
+                hook.tick();
+                assertHookAt(f, hook);
+            }
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(Client.class)
     void aTargetTheFlightWouldPushIntoTheFloorStaysWhereItWasSent(Client client) throws Exception {
