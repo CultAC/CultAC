@@ -373,7 +373,10 @@ public class PacketServerTeleport {
                     }
                     // The snapped yaw is the one AbstractBoat#controlBoat turns in the client's next tick.
                     PacketEntity riding = player.compensatedEntities.getSelf().getRiding();
-                    if (controlledRoot.isBoat() && controlledRoot == riding) player.boatYawBeforeTurn = finalYaw;
+                    if (controlledRoot.isBoat() && controlledRoot == riding) {
+                        player.boatData.endWithheldTurn(player);
+                        player.boatYawBeforeTurn = finalYaw;
+                    }
                 }
             }
         });

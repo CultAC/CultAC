@@ -1339,6 +1339,7 @@ public class CompensatedEntities {
      * Entity#positionRider was part of leaves the player where its mount found it.
      */
     void localPlayerDismounted() {
+        player.boatData.endWithheldTurn(player);
         if (heldBeforeMount != null) player.packetStateData.clientSidePosition = heldBeforeMount;
         heldBeforeMount = null;
     }

@@ -1210,6 +1210,7 @@ public final class CompensatedVehicleState implements Debuggable {
     public void applyClientVisibleDismount() {
         PacketEntity previousRoot = entities.playerEntity.getRiding();
         entities.playerEntity.eject();
+        player.boatData.endWithheldTurn(player);
         clearServerVehicle();
         seedStartingVelocityIfRootChanged(previousRoot);
     }
@@ -1267,9 +1268,11 @@ public final class CompensatedVehicleState implements Debuggable {
         }
         entities.updatePassengerPositions();
         seedStartingVelocityIfRootChanged(previousRoot);
+        PacketEntity root = entities.playerEntity.getRiding();
+        boolean steers = root != null && root.passengers.indexOf(entities.playerEntity) == 0;
+        if (root != previousRoot || steers != steeredBefore) player.boatData.endWithheldTurn(player);
         // ServerboundMoveVehiclePacket#fromEntity reports a newly controlled root's interpolation target while it runs.
         // A rider also takes control of the root it already rides, once the passenger before it leaves.
-        PacketEntity root = entities.playerEntity.getRiding();
         if (!player.isBedrockMovement()
                 && root != null
                 && (root != previousRoot || !steeredBefore)

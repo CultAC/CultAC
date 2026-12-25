@@ -765,8 +765,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (event.isCancelled() && !teleport.isTeleport()) {
             if (ranTick && root.isBoat()) {
                 BoatTransform.turnWithheldTick(player);
-                // A setback in flight snaps the boat's yaw.
-                if (!setbackBlocksVehicleMovement(player)) root.clientPhysicalYaw += player.boatData.deltaRotation;
+                if (setbackBlocksVehicleMovement(player)) player.boatData.turnWithheld(root);
+                else root.clientPhysicalYaw += player.boatData.deltaRotation;
             }
             if (ranTick && paired) tickBoost(player, root);
             if (startedOnGround && root instanceof PacketEntityHorse horse && horse.horseJump > 0.0D) {
@@ -790,7 +790,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
             boolean interpolatesBeforeBoatTick = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
             if (tickMove && interpolatesBeforeBoatTick) interpolateBeforeLocalTravel(player, root);
-            if (tickMove && root.isBoat()) player.boatData.tick(player);
+            if (tickMove && root.isBoat()) {
+                player.boatData.endWithheldTurn(player);
+                player.boatData.tick(player);
+            }
             if (tickMove && !interpolatesBeforeBoatTick) interpolateBeforeLocalTravel(player, root);
             Vec3 from = currentVehiclePhysicalPosition(root, new Vec3(player.x, player.y, player.z));
             float yaw = vehicles.saddleHandOverTravelYaw(root, packet.yaw());
@@ -824,6 +827,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 float correctedYaw = runner.takeCorrectedYaw();
                 if (setbackBlocksVehicleMovement(player)) {
                     if (clientReportsOnGround) state.withheldVehicleGround = packet.onGround();
+                    if (ranTick && root.isBoat()) player.boatData.turnWithheld(root);
                     event.setCancelled(true);
                     player.lastX = lastX;
                     player.lastY = lastY;
@@ -846,6 +850,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 // block collision's, as it does for a boat in the air.
                 vehicles.applyControlledVehicleMove(root, newPos, onGround && !onEntity, yaw, pitch);
             } else {
+                player.boatData.endWithheldTurn(player);
                 float snappedYaw = applyAcceptedVehicleTeleportState(player, root, newPos, packet, teleport);
                 if (!Float.isNaN(snappedYaw)) packet = correctYawClaim(event, player, packet, snappedYaw);
                 // ServerboundMoveVehiclePacket#fromEntity echoes the root's onGround, which the response handler
