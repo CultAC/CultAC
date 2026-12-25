@@ -1204,7 +1204,8 @@ public class WorldStageBuilder {
     /**
      * The box of an entity that pushes or collides with the player when it touches {@code playerBox}, else null. A living
      * entity that ticks before the player runs its interpolation step and then LivingEntity#pushEntities ahead of the
-     * player's travel, so while that step is still to come, {@code stepsBeforePlayer}, its box is the one it leaves.
+     * player's travel, and a boat its step and then its push in AbstractBoat#tick, so while that step is still to come,
+     * {@code stepsBeforePlayer}, its box is the one it leaves.
      */
     private static SimpleCollisionBox collidingPusherBox(
             CultPlayer player,
@@ -1242,7 +1243,7 @@ public class WorldStageBuilder {
             // MCP-Reborn push/collision checks use the entity's concrete
             // bounding box, not the reach-expanded uncertainty box.
             SimpleCollisionBox place = entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch);
-            if (stepsBeforePlayer && entity.isLivingEntity() && !player.isBedrockMovement()) {
+            if (stepsBeforePlayer && (entity.isLivingEntity() || entity.isBoat()) && !player.isBedrockMovement()) {
                 place = entity.stepForClientTick(player, place);
             }
             entityBox = entity.toBoundingBox(player, place);
