@@ -478,6 +478,13 @@ public class CompensatedEntities {
         if (rider.heldSeat == null && rider != getSelf()) holdSeat(rider, stood);
     }
 
+    /** After Entity#snapTo of {@code entity}: an untracked rider stays there until its vehicle's next tick seats it. */
+    public void holdWhereItSnapped(PacketEntity entity) {
+        if (!isUntrackedRider(entity)) return;
+        SimpleCollisionBox box = entity.getPossibleMovementCollisionBoxes().copy();
+        holdSeat(entity, new PacketEntity.HeldSeat(box, box));
+    }
+
     /** Seats the held riders of every root the client ticks. */
     public void seatHeldRiders() {
         if (heldRiders.isEmpty()) return;
@@ -531,6 +538,11 @@ public class CompensatedEntities {
             if (seat != null) return seat;
         }
         return entity.getPossibleMovementCollisionBoxes();
+    }
+
+    /** Entity#position of {@code entity}; an untracked rider's own stays where it mounted, so its seat counts. */
+    public Vec3 currentPosition(PacketEntity entity) {
+        return isUntrackedRider(entity) ? feet(currentMovementBox(entity)) : entity.clientPhysicalPosition;
     }
 
     /**
@@ -1974,7 +1986,7 @@ public class CompensatedEntities {
     /** ClientLevel root/passenger order and client ticking membership. */
     public boolean isTicking(PacketEntity entity) {
         if (entity.type == EntityTypeIds.PLAYER) return true;
-        Vec3 position = entity.clientPhysicalPosition;
+        Vec3 position = currentPosition(entity);
         return position != null && entity.isInLoadedChunk(player.compensatedWorld, position);
     }
 

@@ -2502,8 +2502,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     }
 
     /** ClientPacketListener places an entity directly at a position more than 64 blocks from its own. */
-    private static boolean movesTooFar(PacketEntity entity, EntityMovement movement) {
-        return entity.clientPhysicalPosition.distanceToSqr(movement.path().endPosition()) > 4096.0D;
+    private boolean movesTooFar(PacketEntity entity, EntityMovement movement) {
+        return player.compensatedEntities
+                        .currentPosition(entity)
+                        .distanceToSqr(movement.path().endPosition())
+                > 4096.0D;
     }
 
     private static void applyRiderMovement(RiderInterpolation rider, EntityMovement movement) {
@@ -2538,6 +2541,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     movement.yaw(),
                     movement.pitch());
             entity.onSecondTransaction();
+            player.compensatedEntities.holdWhereItSnapped(entity);
             // A sync can be near in another feasible client position.
             entity.markPositionInexact();
             return true;
