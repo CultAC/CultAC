@@ -91,7 +91,7 @@ public final class MovementGate {
 
         // Vehicle packets move the controlled root entity, not the player body. SetbackBlocker has
         // already proved current server mount/control and active Cult vehicle setbacks separately.
-        return awaitingSpawn() || (!simulatedCorrection && corrections.isPending());
+        return awaitingSpawn() || (!simulatedCorrection && (corrections.isBlockingOffsets() || corrections.isPending()));
     }
 
     /** A validated auth frame cannot authorize another Java movement while its correction is pending. */
