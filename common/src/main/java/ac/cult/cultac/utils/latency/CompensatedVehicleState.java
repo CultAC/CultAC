@@ -1459,9 +1459,7 @@ public final class CompensatedVehicleState implements Debuggable {
     private boolean hasActiveServerPath(PacketEntity vehicle) {
         return hasActiveInterpolationTarget(vehicle)
                 && (vehicle.newPacketLocation.usesSteppedInterpolation()
-                        || (vehicle.usesLinearInterpolationHandler()
-                                && vehicle.newPacketLocation.followsInterpolationHandler())
-                        || (isLinearHandlerBoat(vehicle)
+                        || ((vehicle.usesLinearInterpolationHandler() || isLinearHandlerBoat(vehicle))
                                 && vehicle.newPacketLocation.followsInterpolationHandler()
                                 && !vehicle.holdsSpawnLocation())
                         || vehicle.hasActiveAiStepInterpolation());

@@ -1238,6 +1238,7 @@ public class PacketEntity {
                 || ((boat || linearInterpolationHandler)
                         && newPacketLocation != null
                         && newPacketLocation.followsInterpolationHandler()
+                        && !holdsSpawnLocation()
                         && newPacketLocation.hasActiveInterpolationTarget())
                 || hasActiveAiStepInterpolation();
     }

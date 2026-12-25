@@ -45,6 +45,7 @@ import org.mockito.Mockito;
  */
 class BoatMountDuringLinearInterpolationTest {
     private static final int BOAT = 100;
+    private static final int COW = 101;
     private static final int WATER_Y = FLOOR_Y - 2;
     private static final float YAW = 159.8607177734375F;
     /** Where the boat's previous sync left it. */
@@ -103,6 +104,35 @@ class BoatMountDuringLinearInterpolationTest {
             assertTrue(ended.getOffset() < 1.0E-5, describe(ended));
             assertEquals(0, offset.violations, describe(ended));
             assertEquals(0, simulation.violations, describe(ended));
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    /**
+     * AbstractInterpolationHandler#adjustInterpolationPosition leaves the target alone where the boat moved with it would
+     * meet an entity, so the boat reports the unmoved target until its last step lands there.
+     */
+    @ParameterizedTest
+    @CsvSource({"V26_3, V_26_3", "V26_4, V_26_4"})
+    void anEntityInTheBoatsBoxKeepsTheTargetWhereItIs(ProtocolVersion protocol, ClientVersion version)
+            throws Exception {
+        try (var f = inWater(protocol, version)) {
+            Check offset = enabled(f, VehicleOffset.class);
+            Check simulation = enabled(f, OffsetHandler.class);
+            f.addEntity(COW, "minecraft:cow", TARGET.add(0.6, 0.4, 0.0));
+            mountAndReport(f, TARGET);
+            double y = SETTLING.y + (TARGET.y - SETTLING.y) * (1.0 / 3);
+            double dy = floatBoat(0.0, y);
+            y += dy;
+            for (int remaining = 2; remaining > -4; remaining--) {
+                if (remaining > 0) y += (TARGET.y - y) * (1.0 / remaining);
+                dy = floatBoat(dy, y);
+                y += dy;
+                PredictionResult result = f.rideTick(new Vec3(TARGET.x, remaining > 1 ? TARGET.y : y, TARGET.z), false);
+                assertEquals(0, offset.violations, remaining + " " + describe(result));
+                assertEquals(0, simulation.violations, remaining + " " + describe(result));
+                if (remaining <= 1) assertTrue(result.getOffset() < 1.0E-5, remaining + " " + describe(result));
+            }
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
         }
     }
