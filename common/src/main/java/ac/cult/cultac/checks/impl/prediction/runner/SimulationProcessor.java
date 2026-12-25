@@ -377,9 +377,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      */
     private void replayPassBeforeTravel(ClientBlockEntityPass pass, boolean sneaking) {
         boolean simulatedBuild = this.player.loaderFluids.simulatesWithoutCurrent();
+        boolean previousMath = this.player.trigHandler.isVanillaMath();
         try {
             this.replayPassBeforeTravel(pass, sneaking, simulatedBuild);
         } finally {
+            this.player.trigHandler.setVanillaMath(previousMath);
             this.player.loaderFluids.restore(simulatedBuild);
         }
     }
@@ -426,18 +428,26 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         if (starts.isEmpty()) return;
         boolean reaches = false;
+        // A shulker's lid opens by each trig table's own height: a state no table left yet is shoved by both.
+        boolean tables = false;
+        List<JavaPredictionCarry.State> shoved = new ArrayList<>(starts.size());
         for (var state : starts) {
             Vec3 from =
                     state.pistonStart() == null ? position : state.pistonStart().position();
             SimpleCollisionBox box = vehicle == null
                     ? GetBoundingBox.getCollisionBoxForPlayer(this.player, from.x, from.y, from.z)
                     : GetBoundingBox.getPacketEntityBoundingBox(this.player, from.x, from.y, from.z, actor);
-            if (pass.mayReach(box)) {
-                reaches = true;
-                break;
-            }
+            reaches |= pass.mayReach(box);
+            if (state.vanillaMath() == null && pass.readsTable(box)) {
+                boolean preferred = this.player.trigHandler.isPreferredVanillaMath();
+                shoved.add(state.withVanillaMath(preferred));
+                shoved.add(state.withVanillaMath(!preferred));
+                tables = true;
+            } else shoved.add(state);
         }
         if (!reaches) return;
+        if (tables) starts = shoved;
+        boolean defaultMath = this.player.trigHandler.isVanillaMath();
 
         Boolean waterAfterTick = JavaMovementEngine.touchingWaterAfterTick(this.lastPrediction);
         Boolean lavaAfterTick = JavaMovementEngine.touchingLavaAfterTick(this.lastPrediction);
@@ -457,6 +467,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 fluids.select(!simulatedBuild);
             }
             JavaPredictionCarry.State state = starts.get(index % starts.size());
+            this.player.trigHandler.setVanillaMath(state.vanillaMath() == null ? defaultMath : state.vanillaMath());
             JavaPredictionCarry.PistonStart anchored = state.pistonStart();
             var start = new JavaPassState(
                     anchored == null ? position : anchored.position(),
@@ -538,7 +549,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 end.fallDistance(),
                                 end.stuckSpeed(),
                                 patch,
-                                patch == null && state.pistonStart() == null
+                                patch == null && state.pistonStart() == null && !tables
                                         ? null
                                         : new JavaPredictionCarry.PistonStart(
                                                 end.position(), end.onGround(), end.support(), end.pistonDeltas()),

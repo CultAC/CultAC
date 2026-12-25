@@ -338,7 +338,7 @@ public final class JavaRemoteBlockEntityPass {
         if (mover instanceof ClientBlockEntityPass.Piston piston)
             return new SimpleCollisionBox(piston.pos()).expand(1.0);
         if (mover instanceof ClientBlockEntityPass.ShulkerBox box) return box.area();
-        if (mover instanceof ClientBlockEntityPass.ShulkerPeek peek) return peek.area();
+        if (mover instanceof ClientBlockEntityPass.ShulkerPeek peek) return peek.reach();
         return null;
     }
 

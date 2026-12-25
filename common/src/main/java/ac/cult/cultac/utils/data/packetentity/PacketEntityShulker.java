@@ -10,6 +10,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.latency.ClientBlockEntityPass.Opening;
 import ac.cult.cultac.utils.latency.ClientBlockEntityPass.ShulkerPeek;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.CultMath;
@@ -298,20 +299,29 @@ public class PacketEntityShulker extends PacketEntity {
             from = peek;
             to = step(peek, rawPeekForTick());
         }
-        float physicalTo = physicalPeek(to);
-        float physicalFrom = physicalPeek(from);
+        if (to == from) return null;
+        Vec3 position = rider ? riderPosition : singleClientPosition(to);
+        if (position == null) return null;
+        Opening vanilla = opening(position, from, to, true);
+        Opening fast = tablesDiffer(from) || tablesDiffer(to) ? opening(position, from, to, false) : vanilla;
+        return vanilla == null && fast == null
+                ? null
+                : new ShulkerPeek(vanilla, fast, player.compensatedEntities.clientTickOrder(this));
+    }
+
+    private @Nullable Opening opening(Vec3 position, float from, float to, boolean vanillaMath) {
+        float physicalTo = physicalPeek(to, vanillaMath);
+        float physicalFrom = physicalPeek(from, vanillaMath);
         float size = size();
         float push = (physicalTo - physicalFrom) * size;
         if (push <= 0.0F) return null;
-        Vec3 position = rider ? riderPosition : singleClientPosition(to);
-        if (position == null) return null;
         Direction direction = facing.getOpposite();
         Box area = ShulkerGeometry.progressDeltaBounds(
                 size, blockSim(direction), physicalFrom, physicalTo, blockSim(position));
         // Before 1.21.4 onPeekAmountChange translates origin-based bounds by x/z - .5,
         // even though makeBoundingBox already centers the physical shell by its scaled width.
         double shift = player.getClientVersion().isOlderThan(ClientVersion.V_1_21_4) ? (size - 1.0D) * 0.5D : 0.0D;
-        return new ShulkerPeek(
+        return new Opening(
                 new SimpleCollisionBox(
                         area.minX() + shift,
                         area.minY(),
@@ -319,8 +329,7 @@ public class PacketEntityShulker extends PacketEntity {
                         area.maxX() + shift,
                         area.maxY(),
                         area.maxZ() + shift),
-                new Vec3(push * direction.getStepX(), push * direction.getStepY(), push * direction.getStepZ()),
-                player.compensatedEntities.clientTickOrder(this));
+                new Vec3(push * direction.getStepX(), push * direction.getStepY(), push * direction.getStepZ()));
     }
 
     @Override
@@ -522,7 +531,13 @@ public class PacketEntityShulker extends PacketEntity {
 
     /** Shulker#getPhysicalPeek, with the client's Mth#sin. */
     private float physicalPeek(float amount) {
-        return 0.5F - player.trigHandler.clientSin((0.5F + amount) * (float) Math.PI) * 0.5F;
+        return physicalPeek(amount, player.trigHandler.isVanillaMath());
+    }
+
+    private float physicalPeek(float amount, boolean vanillaMath) {
+        float angle = (0.5F + amount) * (float) Math.PI;
+        float sin = vanillaMath ? VanillaMath.sin(player.getClientVersion(), angle) : OptifineFastMath.sin(angle);
+        return 0.5F - sin * 0.5F;
     }
 
     /**
