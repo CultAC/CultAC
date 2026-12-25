@@ -2062,6 +2062,11 @@ public class CompensatedEntities {
     }
 
     public void tickClientEntities(Consumer<PacketEntity> tick) {
+        tickClientEntities(tick, null);
+    }
+
+    /** As {@link #tickClientEntities(Consumer)}, without the tree of {@code left}. */
+    public void tickClientEntities(Consumer<PacketEntity> tick, @Nullable PacketEntity left) {
         boolean owned = !tickRootsInUse;
         PacketEntity selfRoot = selfRidingRoot();
         boolean outerInTickingChunk = selfVehicleInTickingChunk;
@@ -2081,7 +2086,7 @@ public class CompensatedEntities {
         tickRootsInUse = true;
         try {
             for (PacketEntity root : roots) {
-                if (frozen && !containsPlayer(root)) continue;
+                if (root == left || frozen && !containsPlayer(root)) continue;
                 tickEntityTree(root, tick);
             }
         } finally {

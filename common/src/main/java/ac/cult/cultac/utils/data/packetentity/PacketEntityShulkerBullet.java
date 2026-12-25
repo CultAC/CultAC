@@ -29,4 +29,9 @@ public final class PacketEntityShulkerBullet extends PacketEntity {
         if (oldPacketLocation != null) oldPacketLocation.offset(from -> delta);
         if (clientPhysicalPosition != null) clientPhysicalPosition = clientPhysicalPosition.add(delta);
     }
+
+    @Override
+    public boolean movesItself() {
+        return true;
+    }
 }

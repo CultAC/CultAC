@@ -166,4 +166,9 @@ public final class PacketEntityFallingBlock extends PacketEntity {
         double length = movement.lengthSqr();
         return length > 1.0E-7D || delta.lengthSqr() - length < 1.0E-7D ? movement : Vec3.ZERO;
     }
+
+    @Override
+    public boolean movesItself() {
+        return true;
+    }
 }

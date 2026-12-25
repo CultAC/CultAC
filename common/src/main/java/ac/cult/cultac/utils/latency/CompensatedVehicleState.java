@@ -884,6 +884,14 @@ public final class CompensatedVehicleState implements Debuggable {
             tickUncontrolled(steered);
             if (steered instanceof PacketEntityStrider strider) strider.walkUnsteered(tickStart);
         }
+        PacketEntity vehicle = getVelocityMovementVehicle();
+        if (steered == null
+                && vehicle != null
+                && vehicle.isLivingEntity()
+                && entities.ticksInClientTick(vehicle)
+                && !canClientAuthoritativelyMoveVisibleRoot(vehicle)) {
+            tickUncontrolledRootVelocity(vehicle);
+        }
         endRootPathsTick(steered, () -> tickUncontrolled(steered));
         mountedRoot = null;
         firstClaimedTick = Integer.MIN_VALUE;

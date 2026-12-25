@@ -1823,6 +1823,12 @@ public class PacketEntity {
     public void onRejectedTickEnd(CultPlayer player) {
         localInterpolationClientTick = Integer.MIN_VALUE;
         activeInterpolationClientTick = Integer.MIN_VALUE;
+        tickedAtClientTick = Integer.MIN_VALUE;
+    }
+
+    /** Whether the client moves this entity on by its own delta movement between two server positions. */
+    public boolean movesItself() {
+        return false;
     }
 
     /** Where the root stood before {@link #interpolateBeforeLocalTravel} stepped it this client tick, if it did. */
