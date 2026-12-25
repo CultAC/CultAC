@@ -2,7 +2,6 @@ package ac.cult.cultac.cloud;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.cloud.bans.PunishmentBans;
-import ac.cult.cultac.cloud.bans.reports.BanSource;
 import ac.cult.cultac.cloud.diag.PredictionDiagnostics;
 import ac.cult.cultac.cloud.settings.CloudStaffSettings;
 import ac.cult.cultac.manager.BanCause;
@@ -16,7 +15,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -32,7 +30,6 @@ public final class CloudModule {
 
     private static volatile Runnable turnedOn = () -> {};
     private static volatile Runnable turnedOff = () -> {};
-    private static volatile Supplier<@Nullable BanSource> banSource = () -> null;
 
     private CloudModule() {}
 
@@ -191,15 +188,6 @@ public final class CloudModule {
     public static void platformHooks(Runnable on, Runnable off) {
         turnedOn = on;
         turnedOff = off;
-    }
-
-    /** The platform's look for the ban plugin whose bans the cloud console may ask for. */
-    public static void banSource(Supplier<@Nullable BanSource> look) {
-        banSource = look;
-    }
-
-    static Supplier<@Nullable BanSource> banSource() {
-        return banSource;
     }
 
     static Runnable turnedOn() {

@@ -98,7 +98,7 @@ public final class CloudService {
         String ownId = CloudServerIds.own(settings.serverIdTemplate(), settings.proxyId(), proxy);
         StaffBans.maxPerMinute(config.getIntElse("cloud.staff-ban.max-per-minute", StaffBans.DEFAULT_MAX_PER_MINUTE));
         StaffBans.configure(settings, StaffBans.Commands.read(config), ownId, proxy);
-        BanReporter.configure(settings, ownId, CloudModule.banSource());
+        BanReporter.configure(settings, ownId);
         boolean managed = CloudModule.manages(config);
         CloudFlags.configure(settings, ownId, managed);
         CloudConfig.configure(settings, ownId, proxy, managed);

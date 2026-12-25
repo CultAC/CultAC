@@ -42,6 +42,7 @@ public final class BanReporter {
     private static final Generation GENERATION = new Generation();
     private static final LogThrottle LOG = new LogThrottle();
 
+    private static volatile Supplier<@Nullable BanSource> plugins = () -> null;
     private static volatile String status = "";
     private static @Nullable Running running;
     private static boolean superseded;
@@ -94,12 +95,15 @@ public final class BanReporter {
     }
 
     /**
-     * Applies a configure: while the upload is on and this instance has a {@code serverId}, it asks and reports what
-     * {@code source}, called off the server's threads, has: the same source while the same ban plugin runs, null for
-     * none.
+     * The platform's look for a ban plugin: the same source while the same one runs, null for none. Called off the
+     * server's threads.
      */
-    public static synchronized void configure(
-            CloudSettings settings, @Nullable String serverId, Supplier<@Nullable BanSource> source) {
+    public static void plugins(Supplier<@Nullable BanSource> look) {
+        plugins = look;
+    }
+
+    /** Applies a configure: while the upload is on and this instance has a {@code serverId}, it asks and reports. */
+    public static synchronized void configure(CloudSettings settings, @Nullable String serverId) {
         if (running != null && settings.equals(running.settings()) && running.server().equals(serverId)) return;
         stop();
         if (superseded || !settings.enabled() || serverId == null) return;
@@ -108,7 +112,7 @@ public final class BanReporter {
         BanReporter reporter = new BanReporter(
                 settings,
                 serverId,
-                source,
+                () -> plugins.get(),
                 System::currentTimeMillis,
                 millis -> stopped.await(millis, TimeUnit.MILLISECONDS),
                 () -> GENERATION.latest(generation),

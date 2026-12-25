@@ -4,6 +4,7 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.cloud.CloudCapture;
 import ac.cult.cultac.cloud.CloudService;
 import ac.cult.cultac.cloud.SegmentBinder;
+import ac.cult.cultac.cloud.bans.reports.BanReporter;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.platform.bukkit.BukkitRuntimeRegistrations;
 import ac.cult.cultac.platform.bukkit.entity.BukkitCultEntity;
@@ -49,6 +50,7 @@ public final class BukkitCloudFacts implements Listener {
         if (facts == null) {
             BukkitCloudFacts created = new BukkitCloudFacts(plugin, owner, scheduler);
             running = facts = created;
+            BanReporter.plugins(ServerBanList.look());
             CloudCapture.segmentBinder((player, bind, playing) -> {
                 String name = CloudService.ownServerName();
                 if (name != null) bind.accept(name);
