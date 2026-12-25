@@ -4,7 +4,7 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
-import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -22,7 +22,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         decay = 0.25,
         experimental = true)
 @RunsUnheld
-public class BadPacketsR extends Check implements CheckListener {
+public class BadPacketsR extends Check implements RejectedTickListener {
     private static final Verbose V = Verbose.of("time={ulong}ms, lst={ulong}ms, positions={uint}");
     private static final int WINDOW_TICKS = 40;
     private static final int POSITION_REMINDER_TICKS = 20;
@@ -92,6 +92,14 @@ public class BadPacketsR extends Check implements CheckListener {
     public void onMovePlayer(
             final PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         if (player.inVehicle() || packet.hasPosition()) countPositionUpdate(player);
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    @Override
+    public void onRejectedTickMovement(boolean hasPosition) {
+        if (hasPosition) countPositionUpdate(player);
     }
 
     // From 26.3 ClientPacketListener#handleMovePlayer carries the teleport response's position in this packet and

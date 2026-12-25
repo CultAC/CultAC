@@ -24,6 +24,7 @@ import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.Vec3;
@@ -204,6 +205,10 @@ public final class JavaMovementEngine implements MovementEngine {
             // whose input is slowed.
             boolean unslowed = movesUnslowedDuringUse(candidate);
             if (unslowed != movesUnslowedDuringUse(currentBest)) return !unslowed;
+            // The client handled the hook's pull before this tick, so of two clean moves it ran the one that starts
+            // from the whole pull.
+            boolean pulled = candidate.getInitialStartingVel().isRodPulled();
+            if (pulled != currentBest.getInitialStartingVel().isRodPulled()) return pulled;
         }
         return candidate.selectionOffset() < currentBest.selectionOffset();
     }
@@ -276,7 +281,10 @@ public final class JavaMovementEngine implements MovementEngine {
         NextTickVelocityDeriver.Scratch scratch =
                 player.checkManager.getSimulationProcessor().velocityScratch().take();
         try {
-            return commitNextTick(player, result, lastPrediction, acceptedDiff, currentCarry, scratch);
+            PredictionCommit commit =
+                    commitNextTick(player, result, lastPrediction, acceptedDiff, currentCarry, scratch);
+            settleStriderTick(player, result, acceptedDiff);
+            return commit;
         } finally {
             scratch.release();
         }
@@ -304,28 +312,34 @@ public final class JavaMovementEngine implements MovementEngine {
             boolean clientLevel = player.compensatedWorld.holdsClientOnly()
                     && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
             try {
-                JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, result, moved.movement());
-                for (Vec3 velocity : velocities) {
-                    Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
-                    var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
-                    var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
-                    // AbstractBoat#checkFallDamage of the first state's pass wrote the lastYd the boat keeps.
-                    if (states.isEmpty()) result.setJavaBoatLastYd(fall == null ? null : fall.boatLastYd());
-                    effects = afterActorTick(player, result.getSimulationContext(), moved.movement(), effects);
-                    effects = GeyserVelocity.applyToState(player, result, end, effects);
-                    ShulkerBoxShoveResult shove = shulkerBoxShoveAfterTravel(result);
-                    if (shove != null)
-                        effects = new JavaInsideBlockEffects.State(
-                                effects.fallDistance(), shove.velocityAfter(effects.velocity()), effects.stuckSpeed());
-                    if (kept == null) {
-                        var state = new JavaPredictionCarry.State(
-                                effects.velocity(), effects.fallDistance(), effects.stuckSpeed());
-                        if (!states.contains(state)) states.add(state);
-                        continue;
-                    }
-                    for (Vec3 stuck : kept) {
-                        var state = new JavaPredictionCarry.State(effects.velocity(), effects.fallDistance(), stuck);
-                        if (!states.contains(state)) states.add(state);
+                List<JavaInsideBlockEffects.Scan> scans =
+                        JavaInsideBlockEffects.scans(player, result, moved.movement());
+                for (JavaInsideBlockEffects.Scan scan : scans) {
+                    for (Vec3 velocity : velocities) {
+                        Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
+                        var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
+                        var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
+                        // AbstractBoat#checkFallDamage of the first state's pass wrote the lastYd the boat keeps.
+                        if (states.isEmpty()) result.setJavaBoatLastYd(fall == null ? null : fall.boatLastYd());
+                        effects = afterActorTick(player, result.getSimulationContext(), moved.movement(), effects);
+                        effects = GeyserVelocity.applyToState(player, result, end, effects);
+                        ShulkerBoxShoveResult shove = shulkerBoxShoveAfterTravel(result);
+                        if (shove != null)
+                            effects = new JavaInsideBlockEffects.State(
+                                    effects.fallDistance(),
+                                    shove.velocityAfter(effects.velocity()),
+                                    effects.stuckSpeed());
+                        if (kept == null) {
+                            var state = new JavaPredictionCarry.State(
+                                    effects.velocity(), effects.fallDistance(), effects.stuckSpeed());
+                            if (!states.contains(state)) states.add(state);
+                            continue;
+                        }
+                        for (Vec3 stuck : kept) {
+                            var state =
+                                    new JavaPredictionCarry.State(effects.velocity(), effects.fallDistance(), stuck);
+                            if (!states.contains(state)) states.add(state);
+                        }
                     }
                 }
             } finally {
@@ -394,6 +408,23 @@ public final class JavaMovementEngine implements MovementEngine {
     }
 
     /**
+     * Strider#floatStrider's Entity#setOnGround(true) after the travel and its callbacks: checkSupportingBlock then
+     * keeps the block the travel left, which is none unless it landed. The strider's next tick reads the lava contact
+     * this one leaves.
+     */
+    private static void settleStriderTick(CultPlayer player, PredictionResult result, Vec3 acceptedDiff) {
+        SimulationContext context = result.getSimulationContext();
+        if (!(context.getVehicle() instanceof PacketEntityStrider strider)) return;
+        Vec3 end = context.getStart().add(JavaFallDistance.movement(result, acceptedDiff));
+        strider.leaveTick(player.packetStateData.acceptedClientTick, JavaStriderFloat.inLava(player, context, end));
+        WorldData world = context.getWorldData();
+        MainSupportingBlockData support = world.getMainSupportingBlockPos();
+        if (!support.isOnGround()
+                && JavaStriderFloat.grounds(player, context, end).determinePessimistically())
+            world.setMainSupportingBlockPos(new MainSupportingBlockData(support.getBlockPos(), true));
+    }
+
+    /**
      * {@code carry} plus, for each state, the stuck state that {@code last}'s move resolves against the current
      * world: LivingEntity#aiStep's applyEffectsFromBlocks sets Entity#stuckSpeedMultiplier from the world the client
      * has when it ends that tick, which can hold a block update the model applies only after it.
@@ -402,14 +433,16 @@ public final class JavaMovementEngine implements MovementEngine {
             CultPlayer player, PredictionResult last, JavaPredictionCarry carry) {
         JavaFallDistance.Moved moved = last.getJavaCommittedMove();
         if (moved == null) return carry;
-        JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, last, moved.movement());
-        if (scan == null) return carry;
         List<JavaPredictionCarry.State> states = new ArrayList<>(carry.states());
-        for (JavaPredictionCarry.State state : carry.states()) {
-            var effects = JavaInsideBlockEffects.resolve(player, last, scan, moved, state.velocity());
-            if (effects.stuckSpeed() == null || effects.stuckSpeed().equals(state.stuckSpeed())) continue;
-            var stuck = new JavaPredictionCarry.State(state.velocity(), effects.fallDistance(), effects.stuckSpeed());
-            if (!states.contains(stuck)) states.add(stuck);
+        for (JavaInsideBlockEffects.Scan scan : JavaInsideBlockEffects.scans(player, last, moved.movement())) {
+            if (scan == null) continue;
+            for (JavaPredictionCarry.State state : carry.states()) {
+                var effects = JavaInsideBlockEffects.resolve(player, last, scan, moved, state.velocity());
+                if (effects.stuckSpeed() == null || effects.stuckSpeed().equals(state.stuckSpeed())) continue;
+                var stuck =
+                        new JavaPredictionCarry.State(state.velocity(), effects.fallDistance(), effects.stuckSpeed());
+                if (!states.contains(stuck)) states.add(stuck);
+            }
         }
         return states.size() == carry.states().size()
                 ? carry
@@ -419,21 +452,9 @@ public final class JavaMovementEngine implements MovementEngine {
     private static JavaInsideBlockEffects.State afterActorTick(
             CultPlayer player, SimulationContext context, Vec3 movement, JavaInsideBlockEffects.State state) {
         // Strider#tick -> floatStrider is AFTER LivingEntity's inside-block callbacks.
-        if (context.getVehicle() != null
-                && context.getVehicle().isStrider()
-                && context.getWorldData().getInLava().determinePessimistically()) {
-            Vec3 end = context.getStart().add(movement);
-            boolean onSurface = ac.cult.cultac.utils.nmsutil.Above.isAbove(end.y)
-                    && !ac.cult.blocksim.data.FluidTags.LAVA.test(
-                            ac.cult.cultac.utils.nmsutil.ClientFluidQueries.fluidAt(
-                                    player.compensatedWorld,
-                                    ac.cult.cultac.protocol.value.BlockPos.containing(end.x, end.y, end.z)
-                                            .above()));
-            if (!onSurface)
-                return new JavaInsideBlockEffects.State(
-                        state.fallDistance(), state.velocity().scale(0.5).add(0, 0.05, 0), state.stuckSpeed());
-        }
-        return state;
+        if (!JavaStriderFloat.buoys(player, context, context.getStart().add(movement))) return state;
+        return new JavaInsideBlockEffects.State(
+                state.fallDistance(), state.velocity().scale(0.5).add(0, 0.05, 0), state.stuckSpeed());
     }
 
     private static boolean hasMatchingVelocity(JavaPredictionCarry carry, Set<Vec3> velocities) {

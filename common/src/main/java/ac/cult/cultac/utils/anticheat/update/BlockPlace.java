@@ -100,6 +100,14 @@ public class BlockPlace {
         this.replaceClicked = canBeReplaced(this.material, clickedState, face);
     }
 
+    /** Whether a use-on with {@code item} is judged as a placement. */
+    public static boolean places(SimItemStack item) {
+        ItemDefinition definition = item.getItem();
+        return resolvePlacedType(definition) != null
+                || definition == ItemTypes.FIRE_CHARGE
+                || definition == ItemTypes.END_CRYSTAL;
+    }
+
     private static BlockDefinition resolvePlacedType(ItemDefinition material) {
         // MCP-Reborn MultiPlayerGameMode#useItemOn sends ServerboundUseItemOnPacket
         // for any in-bounds block hit; an empty hand is interaction, not placement.

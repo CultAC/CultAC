@@ -54,7 +54,8 @@ class SwapOffhandHandsTest {
         assertEquals(off, player.getInventory().getOffHand().itemKey());
     }
 
-    private static int setSlot(CultPlayer player, int slot, SimItemStack item) {
+    /** A container_set_slot of the player's own inventory, applied at its trailing ping; that ping's transaction. */
+    static int setSlot(CultPlayer player, int slot, SimItemStack item) {
         var packet = new InventoryPackets.Slot(0, 1, slot, item);
         PacketSendEvent<InventoryPackets.Slot> event = sendEvent(player, slotType(), packet);
         player.getInventory().onContainerSetSlot(event, player, packet);

@@ -115,6 +115,44 @@ class JavaRiptideSpinAttackTest {
         }
     }
 
+    /**
+     * LivingEntity#travelInWater ends with LivingEntity#jumpOutOfFluid, which gives a player against a wall with free
+     * air above the surface a rise of 0.3F, and LivingEntity#checkAutoSpinAttack scales that rise by -0.2 after it.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, true, 1, true",
+        "V_26_3, true, 1, true",
+        "V_1_21_11, false, 1, false",
+        "V_1_21_11, true, 2, false",
+        "V_1_21_11, true, -1, false"
+    })
+    void theHopOutOfWaterReboundsOffALivingEntity(ClientVersion version, boolean hit, int rebounds, boolean vanilla)
+            throws Exception {
+        try (var f = new JavaTickFixture()) {
+            setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            for (int y = FLOOR_Y; y <= FLOOR_Y + 1; y++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(-3, y, 0), BlockIds.STONE.defaultState());
+            }
+            f.water(new BlockPos(-6, FLOOR_Y, -1), new BlockPos(-4, FLOOR_Y, 1));
+            if (hit) {
+                f.player.compensatedEntities.addEntity(
+                        71, EntityTypeIds.ARMOR_STAND, new Vec3(-4.0, FLOOR_Y, 0.5), 0, 0, 0);
+            }
+            f.player.riptideSpinAttackTicks = 10;
+            f.place(new Vec3(-4.5, FLOOR_Y + 0.4, 0.5), SPIN);
+            f.input(NONE);
+            Vec3 atTheWall = new Vec3(-3.3, FLOOR_Y + 0.4, 0.5);
+            PredictionResult spun = f.tick(atTheWall, false);
+            assertTrue(exact(spun), describe(spun));
+
+            Vec3 hop = new Vec3(0, (double) 0.3F, 0).multiply(-0.2, -0.2, -0.2);
+            PredictionResult rebound = f.tick(atTheWall.add(0, hop.y * rebounds, 0), false);
+            assertFalse(rebound.isExempt(), describe(rebound));
+            assertEquals(vanilla, exact(rebound), describe(rebound));
+        }
+    }
+
     /** After the hit autoSpinAttackTicks is 0, so the next tick searches no box and the spin rebounds once. */
     @Test
     void aHitEndsTheSpin() throws Exception {

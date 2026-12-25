@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.checks.impl.prediction.checks.NoSlow;
+import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
@@ -17,8 +20,10 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -73,6 +78,85 @@ class ItemUseDesyncSetbackTest {
                 acceptInOrder(f);
             }
         }
+    }
+
+    /** A use the server does not hold and the client is not in: the client walks unslowed and sends no release. */
+    @Test
+    void aNoSlowSetbackEndsAUseTheServerDoesNotHold() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            assertFalse(walkUnslowed(f, (byte) 0), "still using");
+            double violations = noSlow(f).getViolations();
+            Vec3 position = f.player.getSetbackTeleportUtil()
+                    .getRequiredSetBack()
+                    .getTeleportData()
+                    .getLocation();
+            Vec3 velocity =
+                    f.player.getSetbackTeleportUtil().getRequiredSetBack().getVelocity();
+            Vec3 unslowed = velocity.add(ClientMoveInput.of(f, FORWARD, 1.0F, AIR_SPEED, f.player.yRot));
+            var result = f.tick(position.add(unslowed), false);
+            assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
+            assertTrue(noSlow(f).getViolations() <= violations);
+        }
+    }
+
+    @Test
+    void aNoSlowSetbackLeavesAUseTheServerHolds() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            assertTrue(walkUnslowed(f, (byte) 3), "the use ended");
+            double violations = noSlow(f).getViolations();
+            Vec3 position = f.player.getSetbackTeleportUtil()
+                    .getRequiredSetBack()
+                    .getTeleportData()
+                    .getLocation();
+            Vec3 velocity =
+                    f.player.getSetbackTeleportUtil().getRequiredSetBack().getVelocity();
+            Vec3 unslowed = velocity.add(ClientMoveInput.of(f, FORWARD, 1.0F, AIR_SPEED, f.player.yRot));
+            f.tick(position.add(unslowed), false);
+            assertTrue(noSlow(f).getViolations() > violations);
+        }
+    }
+
+    /** Falls forward at full input with an off-hand shield raised until NoSlow set back; whether it is still raised. */
+    private static boolean walkUnslowed(JavaTickFixture f, byte serverFlags) {
+        f.fixture.registrar.register(
+                routes -> f.listener.registerForwardingSendPackets(routes, PacketListenerPriority.LOW));
+        f.fixture.registrar.register(routes ->
+                routes.registerSendListener(PacketListenerPriority.HIGH, new PacketSelfMetadataListener()));
+        f.player.nettyScheduler.removeScheduler();
+        Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+        noSlow(f).setEnabled(true);
+        var shield = ItemUtil.modelItems().stack("minecraft:shield", 1);
+        f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, shield);
+        f.player.serverSentSelfLivingFlags =
+                EntityMetadata.Entry.byteValue(WatchableIndexUtil.LIVING_ENTITY_FLAGS, serverFlags);
+        Vec3 position = new Vec3(0.5, FLOOR_Y + 60, 0.5);
+        Vec3 velocity = new Vec3(0, -0.5, 0);
+        f.place(position, velocity);
+        f.player.sendTransaction();
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.input(NONE);
+        position = position.add(velocity);
+        assertTrue(JavaTickFixture.exact(f.tick(position, false)));
+        velocity = new Vec3(0, (velocity.y - 0.08) * 0.98F, 0);
+        f.player.clientItemUse.start(Hand.OFF_HAND, shield, ClientItemUseState.duration(shield), true);
+        f.input(FORWARD);
+        SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
+        for (int tick = 0; tick < 20; tick++) {
+            Vec3 moved = velocity.add(ClientMoveInput.of(f, FORWARD, 1.0F, AIR_SPEED, f.player.yRot));
+            position = position.add(moved);
+            f.tick(position, false);
+            SetBackData setback = teleports.getRequiredSetBack();
+            if (setback != null && !setback.isComplete()) {
+                acceptInOrder(f);
+                return f.player.clientItemUse.definitelyUsing();
+            }
+            velocity = new Vec3(moved.x * 0.91F, (moved.y - 0.08) * 0.98F, moved.z * 0.91F);
+        }
+        throw new AssertionError("no setback, violations " + noSlow(f).getViolations());
+    }
+
+    private static NoSlow noSlow(JavaTickFixture f) {
+        return f.player.checkManager.getListener(NoSlow.class);
     }
 
     /** The client handles every sent packet in order, accepting each teleport where it puts it. */

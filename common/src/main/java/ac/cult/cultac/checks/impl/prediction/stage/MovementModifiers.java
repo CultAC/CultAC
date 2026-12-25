@@ -11,6 +11,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.FishingRodPull;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
@@ -22,6 +23,8 @@ import java.util.Set;
 public class MovementModifiers {
     public static final String FLUID_HOP_REASON = "swim hop";
     public static final String SLIME_BLOCK_LAUNCH = "Slime Block";
+    /** A start whose fall a piston pass ended. */
+    public static final String WITHOUT_FALL = "Piston Step";
     public static final String RIPTIDE_ATTACK = "riptide attack";
     public static final double FLUID_HOP_Y = (double) 0.3F;
 
@@ -106,16 +109,17 @@ public class MovementModifiers {
                 && lastResult.getSimulationContext().getWorldData().isSpinAttackTarget()
                 && state.getVehicle() == null
                 && state.getSpinRebound() != SpinRebound.NONE) {
+            // MCP-Reborn Player#causeExtraKnockback damps attacker X/Z by 0.6
+            // before LivingEntity#checkAutoSpinAttack applies the -0.2 rebound.
+            boolean sprintAttack =
+                    lastResult.getSimulationContext().getWorldData().isSpinAttackPlayer()
+                            && lastResult.getSimulationContext().getIsSprinting().determineOptimistically();
             for (Vec3 vector : initial) {
-                PredVector riptideAttack = PredVector.fromStartingVector(vector).multiply(-0.2, RIPTIDE_ATTACK);
-                start.add(riptideAttack);
-
-                // MCP-Reborn Player#causeExtraKnockback damps attacker X/Z by 0.6
-                // before LivingEntity#checkAutoSpinAttack applies the -0.2 rebound.
-                if (lastResult.getSimulationContext().getWorldData().isSpinAttackPlayer()
-                        && lastResult.getSimulationContext().getIsSprinting().determineOptimistically()) {
-                    start.add(riptideAttack.withXYZ(
-                            riptideAttack.x * 0.6, riptideAttack.y, riptideAttack.z * 0.6, "riptide sprint attack"));
+                PredVector carried = PredVector.fromStartingVector(vector);
+                addSpinRebound(start, carried, sprintAttack);
+                // LivingEntity#jumpOutOfFluid ends the travel that LivingEntity#checkAutoSpinAttack follows.
+                if (canStartWithFluidHop) {
+                    addSpinRebound(start, carried.withY(FLUID_HOP_Y, FLUID_HOP_REASON), sprintAttack);
                 }
             }
         }
@@ -204,11 +208,12 @@ public class MovementModifiers {
             }
         }
 
+        addRodPulls(player, start, state);
+
         // The legacy launch happened in the preceding block-entity pass,
         // before this tick's queued velocity/explosion packets were processed.
-        if (includeSlimePistonLaunches) {
-            addSlimePistonLaunches(start, state);
-        }
+        SimulationContext launched = includeSlimePistonLaunches ? passBeforeTravel(player, state, lastResult) : null;
+        if (launched != null) addSlimePistonLaunches(start, launched);
 
         return start;
     }
@@ -240,21 +245,65 @@ public class MovementModifiers {
     }
 
     /**
+     * FishingHook#pullEntity adds its whole pull to deltaMovement while the client handles the packet, so Entity#move
+     * collides, bounces and slows with the part a floor hides from the reported move.
+     */
+    private static void addRodPulls(CultPlayer player, List<PredVector> start, SimulationContext state) {
+        List<FishingRodPull> pulls = player.compensatedEntities.fishingRodPulls;
+        if (pulls.isEmpty() || player.isBedrockMovement() || state.getVehicle() != null) return;
+        SimpleCollisionBox hooked = state.getFromActualPose();
+        Vec3 pulled = Vec3.ZERO;
+        for (FishingRodPull pull : pulls) {
+            Vec3 delta = pull.delta(hooked);
+            if (delta == null) return;
+            pulled = pulled.add(delta);
+        }
+        for (int i = 0, size = start.size(); i < size; i++) start.add(start.get(i).withRodPull(pulled));
+    }
+
+    /**
      * PistonMovingBlockEntity#moveEntityByPiston shoves with no y, so an Entity#move that steps the player up collides
      * vertically and, before 26.2, Block#updateEntityMovementAfterFallOn zeroes the y of deltaMovement before this
-     * travel. From 26.2 Entity#move changes deltaMovement only where the requested y or a horizontal axis was cut.
+     * travel. From 26.2 Entity#move changes deltaMovement only where the requested y or a horizontal axis was cut. A
+     * shove up or down that a block cuts zeroes it in every version.
      */
     private static void addPistonStep(CultPlayer player, List<PredVector> start, SimulationContext state) {
-        if (player.isBedrockMovement()
-                || state.getVehicle() != null
-                || state.getEnd().y <= state.getStart().y
+        if (player.isBedrockMovement() || state.getVehicle() != null) return;
+        if (player.compensatedWorld.pistons.endedFall(state.getStart())) {
+            addWithoutFall(start);
+            return;
+        }
+        if (state.getEnd().y <= state.getStart().y
                 || state.getVersion().isNewerThanOrEquals(ClientVersion.V_26_2)) return;
         SimpleCollisionBox shove = state.getWorldData().getPistonPushes().getPistonPush();
         if (shove.minX == 0.0D && shove.maxX == 0.0D && shove.minZ == 0.0D && shove.maxZ == 0.0D) return;
+        // A computed pass that only shoved sideways and lifted nothing stepped the player up nowhere.
+        Vec3 computed = player.compensatedWorld.pistons.unreportedMovement(state.getStart());
+        if (computed != null && computed.y == 0.0D && shove.minY == 0.0D && shove.maxY == 0.0D) return;
+        addWithoutFall(start);
+    }
+
+    private static void addWithoutFall(List<PredVector> start) {
         for (int i = 0, size = start.size(); i < size; i++) {
             PredVector vector = start.get(i);
-            if (vector.y != 0.0D) start.add(vector.withY(0.0D, "Piston Step"));
+            if (vector.y != 0.0D) start.add(vector.withY(0.0D, WITHOUT_FALL));
         }
+    }
+
+    /**
+     * The context holding the pushes of the block-entity pass before this travel. From 26.3 Minecraft#tick runs
+     * Level#tickBlockEntities between the travel and LocalPlayer#sendChanges, so that pass's pushes came with the last
+     * packet.
+     */
+    private static SimulationContext passBeforeTravel(
+            CultPlayer player, SimulationContext state, PredictionResult lastResult) {
+        if (player.compensatedWorld == null || !player.compensatedWorld.pistons.reportsAfterBlockEntities()) {
+            return state;
+        }
+        SimulationContext last = lastResult == null ? null : lastResult.getSimulationContext();
+        return last == null || last.getWorldData() == null || last.getWorldData().getPistonPushes() == null
+                ? null
+                : last;
     }
 
     private static void addSlimePistonLaunches(List<PredVector> start, SimulationContext state) {
@@ -266,6 +315,14 @@ public class MovementModifiers {
                 double z = direction.getModZ() == 0 ? vector.getZ() : direction.getModZ();
                 start.add(vector.withXYZ(x, y, z, SLIME_BLOCK_LAUNCH));
             }
+        }
+    }
+
+    private static void addSpinRebound(List<PredVector> start, PredVector vector, boolean sprintAttack) {
+        PredVector rebound = vector.multiply(-0.2, RIPTIDE_ATTACK);
+        start.add(rebound);
+        if (sprintAttack) {
+            start.add(rebound.withXYZ(rebound.x * 0.6, rebound.y, rebound.z * 0.6, "riptide sprint attack"));
         }
     }
 

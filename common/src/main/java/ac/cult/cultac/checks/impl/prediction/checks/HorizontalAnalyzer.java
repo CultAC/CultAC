@@ -136,7 +136,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (isSlowed
                 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_14)
                 && pose != Pose.SWIMMING
-                && !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)) {
+                && !player.crouchCertainlyFits(from.x, from.y, from.z)) {
             isSlowed = false;
         }
         // LocalPlayer#aiStep crouches a player in water only when Entity#updateSwimming, which needs the sprint flag,
@@ -144,7 +144,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (isSlowed
                 && result.getSimulationContext().getWorldData().getInWater() != DesyncStatus.FALSE
                 && (player.sprintState.flagBeforeAiStep()
-                        || !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z))) {
+                        || !player.crouchCertainlyFits(from.x, from.y, from.z))) {
             isSlowed = false;
         }
         // FluidPush grants the on-foot current as a radius around the prediction, which does not keep the residual
@@ -217,13 +217,16 @@ public class HorizontalAnalyzer implements EngineCheck {
                                 .getClimbing()
                                 .determineOptimistically())) return;
 
+        SimpleCollisionBox starts = withClampedInput(
+                result,
+                result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(),
+                playerSpeed * sprintMultiplier);
         double playerAngle = normalizeAngle(result.getSimulationContext().getXRot());
-        AngleResult angleResult = getAngleRange(
-                result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(), target, playerAngle);
+        AngleResult angleResult = getAngleRange(starts, target, playerAngle);
 
         if (sprintHasForwardImpulse(result.getSimulationContext())) {
             double sprintOffset = distanceToForwardImpulse(
-                    result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(),
+                    starts,
                     closestForSpeed,
                     target,
                     result.getSimulationContext().getXRot(),
@@ -237,9 +240,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         }
 
         final Check angleCheck = player.checkManager.getAngleCheck();
-        if (result.getValidMovements()
-                .getCollisionIgnoredMaxStartingVelExtents()
-                .isHorizEmpty()) {
+        if (starts.isHorizEmpty()) {
             double absX = Math.abs(minimumInputX);
             double absZ = Math.abs(minimumInputZ);
 
@@ -480,15 +481,37 @@ public class HorizontalAnalyzer implements EngineCheck {
     /**
      * The faces on {@code axis}, bit {@link #POSITIVE_FACE} and bit {@link #NEGATIVE_FACE}, that the box of the
      * accepted move ends against and that the move on that axis goes toward, when the probe likely collides on that
-     * axis without a side. Entity#collide clips any further move into such a face to nothing, and clips a move toward
-     * a face to no less than -1.0E-7 (VoxelShape#collideX, VoxelShape.java:265-266).
+     * axis without a side, or at a face the move passes. Entity#collide clips any further move into such a face to
+     * nothing, and clips a move toward a face to no less than -1.0E-7 (VoxelShape#collideX, VoxelShape.java:265-266).
+     * It clips x and z in the box it has moved on y, so a rise takes the move over a face the probe meets at the
+     * start's height, to a wall that the later of the two axes may leave before the move ends.
      */
     static int touchedFaces(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
         CollideAxisData collide = result.getCollideAxisData();
         CollideAxisData.CollideResult axisCollide =
                 collide == null ? null : axis == Collisions.Axis.X ? collide.getX() : collide.getZ();
-        if (axisCollide == null || !axisCollide.isLikelyCollide() || axisCollide.getSide() != 0) return 0;
-        return flushFaces(player, result, axis);
+        if (axisCollide == null || !axisCollide.isLikelyCollide()) return 0;
+        if (axisCollide.getSide() == 0) return flushFaces(player, result, axis);
+        double moved = axis == Collisions.Axis.X ? result.getTarget().x : result.getTarget().z;
+        double past = axisCollide.getSide() * (moved - axisCollide.getResult());
+        if (!(past > SimpleCollisionBox.COLLISION_EPSILON)) return 0;
+        int clipped = endsPast(axisCollide, result, axis) ? faces(axisCollide.getSide()) : 0;
+        return clipped | flushFaces(player, result, axis);
+    }
+
+    /** Whether the target passes the probed face and ends with the accepted move, which Entity#collide clipped. */
+    private static boolean endsPast(
+            CollideAxisData.CollideResult collide, PredictionResult result, Collisions.Axis axis) {
+        Vec3 end = result.getAcceptedClosestToTarget();
+        Vec3 whole = preCollisionMovement(result);
+        if (end == null || whole == null) return false;
+        Vec3 target = result.getTarget();
+        double moved = axis == Collisions.Axis.X ? target.x : target.z;
+        double accepted = axis == Collisions.Axis.X ? end.x : end.z;
+        double wanted = axis == Collisions.Axis.X ? whole.x : whole.z;
+        return reachesPast(collide, moved)
+                && Math.abs(moved - accepted) <= SimpleCollisionBox.COLLISION_EPSILON
+                && collide.getSide() * (wanted - accepted) > SimpleCollisionBox.COLLISION_EPSILON;
     }
 
     /**
@@ -520,6 +543,29 @@ public class HorizontalAnalyzer implements EngineCheck {
             faces |= NEGATIVE_FACE;
         }
         return faces;
+    }
+
+    /**
+     * {@code starts} with the part of the input that LivingEntity#handleOnClimbable's clamp hides, which it takes off the
+     * sum of the starting velocity and the input.
+     */
+    private static SimpleCollisionBox withClampedInput(
+            PredictionResult result, SimpleCollisionBox starts, double inputSpeed) {
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        Vec3 removed = trace == null
+                ? null
+                : ClientHorizontalCollision.climbableClampRemoved(result.getSimulationContext(), trace);
+        int x = climbClampedSide(removed, result.getTarget().x);
+        int z = climbClampedSide(removed, result.getTarget().z);
+        if (x == 0 && z == 0) return starts;
+        SimpleCollisionBox widened = starts.copy();
+        double awayX = x == 0 ? 0.0D : Math.min(Math.abs(removed.x), inputSpeed);
+        double awayZ = z == 0 ? 0.0D : Math.min(Math.abs(removed.z), inputSpeed);
+        widened.minX -= x > 0 ? inputSpeed : awayX;
+        widened.maxX += x < 0 ? inputSpeed : awayX;
+        widened.minZ -= z > 0 ? inputSpeed : awayZ;
+        widened.maxZ += z < 0 ? inputSpeed : awayZ;
+        return widened;
     }
 
     /**
@@ -700,7 +746,7 @@ public class HorizontalAnalyzer implements EngineCheck {
      * The movement the collision clipped, without the stuck speed like the target and the probe, or null when a piston
      * or shulker shove moved the player separately.
      */
-    private static Vec3 preCollisionMovement(PredictionResult result) {
+    static Vec3 preCollisionMovement(PredictionResult result) {
         MovementTrace trace = result.getValidMovements() == null
                 ? null
                 : result.getValidMovements().getClosestTrace();

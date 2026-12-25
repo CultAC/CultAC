@@ -24,7 +24,7 @@ public class FishingRod implements UncertaintyHandler {
             PredVector start,
             Vec3 end) {
         SimpleCollisionBox rodPullBox = context.getWorldData().getFishingRodPulls();
-        if (rodPullBox == null) return start;
+        if (rodPullBox == null || start.isRodPulled()) return start;
 
         rodPullBox = rodPullBox.copy().offset(start); // Move the box to be "explosion"-like (relative to start)
         rodPullBox.union(new SimpleCollisionBox(start, start)); // Don't force velocity

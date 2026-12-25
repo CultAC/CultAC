@@ -765,17 +765,26 @@ public class CheckManager {
 
         registerRejectedTick(packetChecks.get(PacketOrderProcessor.class));
         registerRejectedTick(packetChecks.get(VehicleF.class));
+        registerRejectedTick(packetChecks.get(AutoclickerThrow.class));
+        registerRejectedTick(packetChecks.get(PlayerReach.class));
+        registerRejectedTick(packetChecks.get(EntityReach.class));
         for (Class<? extends CheckListener> type : List.of(
                 PacketOrderI.class,
                 PacketOrderM.class,
+                PacketOrderO.class,
+                RotationBreak.class,
+                BadPacketsE.class,
+                BadPacketsR.class,
                 BadPacketsX.class,
                 MultiInteractA.class,
                 MultiInteractB.class,
+                ElytraB.class,
                 ElytraC.class)) {
             registerRejectedTick(allCheckListeners.get(type));
         }
         registerRejectedTick(packetChecks.get(AutoclickerLimit.class));
         registerRejectedTick(postPredictionCheck.get(PostCheck.class));
+        registerRejectedTick(rotationCheck.get(MultiActionsO.class));
         for (Class<? extends BlockPlaceCheck> type :
                 List.of(MultiPlace.class, MultiActionsF.class, PacketOrderN.class)) {
             registerRejectedTick(blockPlaceCheck.get(type));
@@ -1145,11 +1154,11 @@ public class CheckManager {
     }
 
     /** A timer rejected a movement LocalPlayer#sendPosition sent; see {@link RejectedTickListener}. */
-    public void dispatchRejectedTickMovement() {
+    public void dispatchRejectedTickMovement(boolean hasPosition) {
         boolean skips = skipsUnheld;
         for (int i = 0, n = rejectedTickListeners.size(); i < n; i++) {
             RejectedTickListener listener = rejectedTickListeners.get(i);
-            if (!skips || runs(listener)) listener.onRejectedTickMovement();
+            if (!skips || runs(listener)) listener.onRejectedTickMovement(hasPosition);
         }
     }
 
@@ -1201,6 +1210,7 @@ public class CheckManager {
                     if (!skips || runs(handler.listener)) handler.handle(packet, player);
                 }
                 player.packetEntityReplication.tickEntitiesAfterTravel();
+                player.compensatedEntities.refreshTickedResizing();
                 player.compensatedWorld.tickClientBlockEntities();
                 PlayerObserver observer = player.observer;
                 if (observer != null && !packet.isSynthetic()) observer.tickEnded();

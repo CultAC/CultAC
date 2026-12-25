@@ -459,8 +459,7 @@ class JavaShulkerEntityCollisionTest {
     /** The shulker's scale attribute, handled by the client. */
     private static void scale(JavaTickFixture f, float scale) {
         var shulker = f.player.compensatedEntities.getEntity(SHULKER);
-        shulker.onScale(scale, 0);
-        shulker.onSizeHandled(0);
+        shulker.onScale(scale);
         shulker.refreshDimensions(f.player);
     }
 

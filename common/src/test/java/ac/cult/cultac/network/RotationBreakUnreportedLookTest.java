@@ -6,13 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.breaking.RotationBreak;
+import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
@@ -28,6 +31,8 @@ import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Until ClientPacketListener#hasClientLoaded, LocalPlayer#sendChanges sends no look while MouseHandler#turnPlayer
@@ -85,6 +90,39 @@ class RotationBreakUnreportedLookTest {
             t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
             t.f.tickEnd();
             assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    /** After a stall the timer rejects the end of a queued tick, whose dig stays its own. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aBlockDugInTheTickAfterARejectedTickEndHasItsOwnPick(ClientVersion version) throws Exception {
+        try (var t = new Joined(DOWN_BESIDE, version)) {
+            t.containerClose();
+            t.f.tickEnd();
+
+            BlockPos other = t.dug.offset(2, 0, 0);
+            t.f.player.compensatedWorld.updateBlock(other, BlockIds.STONE.defaultState());
+            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
+            int ticks = t.f.player.packetStateData.acceptedClientTick;
+            DumbTimer timer = t.f.player.checkManager.getListener(DumbTimer.class);
+            JavaTickFixture.setField(DumbTimer.class, timer, "limitAbuseOverPing", 1_000_000_000L);
+            JavaTickFixture.setField(DumbTimer.class, timer, "balance", (double) System.nanoTime());
+            t.f.tickEnd();
+            assertEquals(ticks, t.f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
+            t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
+            t.f.tickEnd();
+            assertEquals(0, t.check.getViolations());
+
+            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
+            JavaTickFixture.setField(DumbTimer.class, timer, "balance", (double) System.nanoTime());
+            t.f.tickEnd();
+            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
+            t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
+            t.f.tickEnd();
+            assertEquals(1, t.check.getViolations(), "two blocks in the tick after a rejected end");
         }
     }
 
@@ -148,7 +186,15 @@ class RotationBreakUnreportedLookTest {
         final BlockPos dug;
 
         Joined(Spawn spawn) throws Exception {
-            f = new JavaTickFixture();
+            this(spawn, new JavaTickFixture());
+        }
+
+        Joined(Spawn spawn, ClientVersion version) throws Exception {
+            this(spawn, new JavaTickFixture(ProtocolVersion.MODEL, version));
+        }
+
+        private Joined(Spawn spawn, JavaTickFixture fixture) throws Exception {
+            f = fixture;
             f.player.checkManager.allChecks.values().forEach(check -> check.setEnabled(false));
             check = f.player.checkManager.getCheck(RotationBreak.class);
             check.setEnabled(true);

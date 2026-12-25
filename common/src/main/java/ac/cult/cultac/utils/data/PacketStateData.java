@@ -27,6 +27,8 @@ public class PacketStateData {
     public boolean autoJumpPossible = false;
     // The jump key of the last client tick LocalPlayer#aiStep ran.
     public boolean lastTickJump = false;
+    // The shift key of the last client tick LocalPlayer#aiStep ran, which its crouching check reads before input.tick.
+    public boolean lastTickShift = false;
     // Bit t: Player#jumpTriggerTime can be t at the next LocalPlayer#aiStep flight toggle check.
     public int jumpTriggerTimes = 1;
     // Entity#isSwimming can be true from the last client tick's baseTick on; the server's entity data overwrites it.
@@ -56,6 +58,9 @@ public class PacketStateData {
     public int lastSlotSelected;
     // Block state MultiPlayerGameMode#startDestroyBlock reads for the last START_DESTROY_BLOCK, before its predicted break.
     public int startDestroyBlockState;
+    // MultiPlayerGameMode#startDestroyBlock sent ABORT_DESTROY_BLOCK for the dig it replaces, whose destroyProgress its
+    // START still reads; Minecraft#handleKeybinds sends no START after stopDestroyBlock's ABORT in the same tick.
+    public boolean digAbortedThisClientTick;
     // Packet-ordered mirror of LocalPlayer's active item state.  Checks must not
     // read Bukkit's server-thread active item because the attack/use ordering is
     // decided on the Netty packet stream.
@@ -69,6 +74,8 @@ public class PacketStateData {
     public boolean riptideReleaseCertain = false;
     public int acceptedClientTick = 0;
     public int riptideUseStartClientTick = Integer.MIN_VALUE;
+    // The last use_item of the tracked hand, which starts no use while the client still holds one.
+    public int riptideLastUseClientTick = Integer.MIN_VALUE;
     public Hand riptideUseHand = null;
     public int riptideUseSlot;
     public int riptideSelectClientTick = Integer.MIN_VALUE;

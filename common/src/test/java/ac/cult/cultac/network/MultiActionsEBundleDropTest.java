@@ -223,7 +223,8 @@ class MultiActionsEBundleDropTest {
             assertTrue(bundleItems(f).isEmpty());
             f.player.getInventory()
                     .applySlotCorrection(
-                            new InventoryPackets.Slot(0, 1, Inventory.SLOT_OFFHAND, bundle("minecraft:bundle", 2)));
+                            new InventoryPackets.Slot(0, 1, Inventory.SLOT_OFFHAND, bundle("minecraft:bundle", 2)),
+                            0);
             swing(f, check, Hand.MAIN_HAND);
             f.tick(STANDING, true);
             assertEquals(0, check.violations);

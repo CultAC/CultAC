@@ -2,8 +2,11 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerThrow;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -31,6 +34,9 @@ class AutoclickerThrowTest {
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final String BOTTLE = "minecraft:experience_bottle";
     private static final int IDLE = 200;
+    private static final ClientVersion[] VERSIONS = {
+        ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3
+    };
 
     @Test
     void cadenceCaseA() throws Exception {
@@ -65,6 +71,77 @@ class AutoclickerThrowTest {
             assertEquals(0, c.check.getViolations());
             c.idle(2);
             assertEquals(1, c.check.getViolations());
+        }
+    }
+
+    /** A use key's throw in a tick whose end a timer rejects; Minecraft#runTick answers the next pings after it. */
+    @Test
+    void aThrowInATickWhoseEndIsRejectedDoesNotFlag() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                var c = new Client(f, BOTTLE);
+                c.idle(1);
+                c.useInTick(false);
+                c.swing();
+                c.rejectedTickEnd();
+                c.pong();
+                c.idle(IDLE + 2);
+                assertEquals(0, c.check.getViolations(), version.name());
+            }
+        }
+    }
+
+    @Test
+    void aThrowInATickWhoseMovementIsRejectedDoesNotFlag() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                var c = new Client(f, BOTTLE);
+                c.idle(1);
+                c.useInTick(false);
+                c.swing();
+                c.rejectedMovement();
+                c.rejectedTickEnd();
+                c.pong();
+                c.idle(IDLE + 2);
+                assertEquals(0, c.check.getViolations(), version.name());
+            }
+        }
+    }
+
+    @Test
+    void aThrowOutsideATickStillFlagsWhenTheNextTickIsRejected() throws Exception {
+        for (boolean movement : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                var c = new Client(f, BOTTLE);
+                c.tick(Throw.TAIL_FRAMED, true);
+                if (movement) c.rejectedMovement();
+                c.rejectedTickEnd();
+                c.idle(IDLE + 2);
+                assertEquals(1, c.check.getViolations(), "movement " + movement);
+            }
+        }
+    }
+
+    @Test
+    void aThrowOutsideATickStillFlagsAfterARejectedTick() throws Exception {
+        for (boolean movement : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                var c = new Client(f, BOTTLE);
+                c.idle(1);
+                if (movement) c.rejectedMovement();
+                c.rejectedTickEnd();
+                if (movement) {
+                    // The Timer sets the client back, and it accepts.
+                    c.teleport();
+                    c.acceptTeleport(c.yaw);
+                    c.tick(Throw.NONE, false);
+                }
+                c.use(c.yaw);
+                c.swing();
+                c.pong();
+                c.idle(IDLE + 2);
+                assertEquals(1, c.check.getViolations(), "movement " + movement);
+            }
         }
     }
 
@@ -622,6 +699,31 @@ class AutoclickerThrowTest {
         void tickEnd() throws Exception {
             f.resetTimerBalances();
             f.tickEnd();
+        }
+
+        /** The tick's movement, past the Timer's balance. */
+        void rejectedMovement() throws Exception {
+            timerAhead();
+            var packet = new ServerboundMovePlayer(START.x, START.y, START.z, yaw, pitch, true, false, true, true);
+            var event = f.event(ServerboundPackets.MOVE_PLAYER, packet);
+            f.listener.onMovePlayer(event, f.player, packet);
+            assertTrue(event.isTimerRejected(), "the movement was accepted");
+        }
+
+        /** The tick's end, past the Timer's balance. */
+        void rejectedTickEnd() throws Exception {
+            int before = f.player.packetStateData.acceptedClientTick;
+            timerAhead();
+            f.tickEnd();
+            assertEquals(before, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
+            f.resetTimerBalances();
+        }
+
+        private void timerAhead() throws Exception {
+            var timer = f.player.checkManager.getCheck(TimerCheck.class);
+            timer.setEnabled(true);
+            JavaTickFixture.setField(
+                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 1_000_000_000L);
         }
     }
 }

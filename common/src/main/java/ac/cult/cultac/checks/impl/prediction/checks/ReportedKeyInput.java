@@ -146,9 +146,22 @@ public final class ReportedKeyInput {
      * that input.
      */
     public static List<Vec3> travelInputs(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        return travelInputs(player, result, lastResult, null);
+    }
+
+    /**
+     * {@link #travelInputs(CultPlayer, PredictionResult, PredictionResult)}, with the multiplier LocalPlayer#modifyInput
+     * slows each input's keys by added to {@code slowdowns} in the same order.
+     */
+    public static List<Vec3> travelInputs(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult, List<Float> slowdowns) {
         SimulationContext context = result.getSimulationContext();
-        if (appliesTo(player, result, lastResult)) return travelInputs(player, context, groundSpeeds(player, result));
-        return inAir(player, result, lastResult) ? travelInputs(player, context, flyingSpeeds(player, context)) : null;
+        if (appliesTo(player, result, lastResult)) {
+            return travelInputs(player, context, groundSpeeds(player, result), slowdowns);
+        }
+        return inAir(player, result, lastResult)
+                ? travelInputs(player, context, flyingSpeeds(player, context), slowdowns)
+                : null;
     }
 
     /**
@@ -164,7 +177,23 @@ public final class ReportedKeyInput {
         boolean lava = world.getInLava() != DesyncStatus.FALSE;
         float[] speeds = Arrays.copyOf(water, water.length + (lava ? 1 : 0));
         if (lava) speeds[water.length] = context.getMoveRelativeSpeed(player, false, false, true);
-        return travelInputs(player, context, speeds);
+        return travelInputs(player, context, speeds, world.getInWater() == DesyncStatus.FALSE, null);
+    }
+
+    /**
+     * Every moveRelative addition the client's latest PLAYER_INPUT keys can give this candidate's
+     * LivingEntity#travelInAir, before Entity#move scales the delta by the stuck speed. Null when the tick's state does
+     * not decide that input.
+     */
+    public static List<Vec3> unscaledTravelInputs(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        if (!keysDecideDelta(player, result, lastResult)) return null;
+        SimulationContext context = result.getSimulationContext();
+        return switch (context.getWorldData().getLastOnGround()) {
+            case TRUE -> travelInputs(player, context, groundSpeeds(player, result), null);
+            case FALSE -> travelInputs(player, context, flyingSpeeds(player, context), null);
+            case UNKNOWN -> null;
+        };
     }
 
     private static float[] groundSpeeds(CultPlayer player, PredictionResult result) {
@@ -212,7 +241,14 @@ public final class ReportedKeyInput {
         return context.getIsSprinting() == DesyncStatus.TRUE && player.packetStateData.knownInput.forwardImpulse() <= 0;
     }
 
-    private static List<Vec3> travelInputs(CultPlayer player, SimulationContext context, float[] speeds) {
+    private static List<Vec3> travelInputs(
+            CultPlayer player, SimulationContext context, float[] speeds, List<Float> slowdowns) {
+        return travelInputs(player, context, speeds, false, slowdowns);
+    }
+
+    /** {@code onFoot} selects {@link ClientKeyInput#onFootTravelInput}, which decides the input of a crouched player. */
+    private static List<Vec3> travelInputs(
+            CultPlayer player, SimulationContext context, float[] speeds, boolean onFoot, List<Float> slowdowns) {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = new float[2];
@@ -231,9 +267,12 @@ public final class ReportedKeyInput {
                 for (int u = 0; u < itemUses.length; u++) {
                     float itemUse = itemUses[u];
                     if (repeats(itemUses, u)) continue;
-                    Vec3 input = ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
+                    Vec3 input = onFoot
+                            ? ClientKeyInput.onFootTravelInput(player, context, keys, itemUse, slow, speed)
+                            : ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
                     if (input == null) return null;
                     inputs.add(input);
+                    if (slowdowns != null) slowdowns.add(slow * itemUse);
                 }
             }
         }
@@ -241,7 +280,7 @@ public final class ReportedKeyInput {
     }
 
     /**
-     * {@link #travelInputs(CultPlayer, PredictionResult, float[])} for the first {@code speedCount} of
+     * {@link #travelInputs(CultPlayer, SimulationContext, float[], List)} for the first {@code speedCount} of
      * {@code scratch.speeds}, each input's x and z written in order into {@code scratch.inputs}; returns their count,
      * or -1 for null.
      */
@@ -331,7 +370,7 @@ public final class ReportedKeyInput {
         boolean scanned = player.checkManager.getWorldBorder().hasClockIndependentDiameter();
         boolean crouchFits = scanned
                 ? player.crouchFitsGivenBlocksEmpty(from.x, from.y, from.z)
-                : player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z);
+                : player.crouchCertainlyFits(from.x, from.y, from.z);
         if (context.isLastSneaking()) return crouchFits ? slows(out, sneaking) : slows(out, sneaking, 1.0F);
         if (player.isInBed
                 || !(scanned
@@ -515,6 +554,13 @@ public final class ReportedKeyInput {
      * whatever Entity#onGround is.
      */
     private static boolean keysDecideTravel(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        // Entity#move scales the delta by the stuck speed before Entity#collide.
+        return NO_STUCK_SPEED.equals(result.getSimulationContext().getLastStuckSpeed())
+                && keysDecideDelta(player, result, lastResult);
+    }
+
+    /** Whether the keys alone decide the input LivingEntity#travelInAir adds this tick to the delta of Entity#move. */
+    private static boolean keysDecideDelta(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         SimulationContext context = result.getSimulationContext();
         WorldData world = context.getWorldData();
         StuckEdgeData edge = world.getSneak();
@@ -534,8 +580,6 @@ public final class ReportedKeyInput {
                 && world.getInWater() == DesyncStatus.FALSE
                 && world.getInLava() == DesyncStatus.FALSE
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
-                // Entity#move scales the delta by the stuck speed before Entity#collide.
-                && NO_STUCK_SPEED.equals(context.getLastStuckSpeed())
                 && world.getStuckSpeed().getUnknownStuckSpeedMultiplier() == null
                 // A shift edge shortens the delta through Player#maybeBackOffFromEdge; Sneaking models that movement.
                 && !edge.isOnEdge()

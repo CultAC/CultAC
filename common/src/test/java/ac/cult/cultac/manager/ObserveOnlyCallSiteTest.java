@@ -216,7 +216,7 @@ class ObserveOnlyCallSiteTest {
             events/packets/listeners/CheckManagerListener.java#receiveBedrockMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) setCancelled x2
             events/packets/listeners/CheckManagerListener.java#receiveJavaMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled
             events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) replace
-            events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) setCancelled
+            events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) setCancelled x2
             events/packets/listeners/CheckManagerListener.java#receiveJavaTeleportPosition(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer,TeleportAcceptData,boolean) replace
             events/packets/listeners/CheckManagerListener.java#rejectVehicleMove(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,PacketEntity,boolean) setCancelled
             events/packets/listeners/CheckManagerListener.java#withholdDroppedAction(PacketReceiveEvent,CultPlayer) setCancelled

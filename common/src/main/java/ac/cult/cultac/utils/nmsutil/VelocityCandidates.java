@@ -8,6 +8,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
@@ -180,8 +181,10 @@ public final class VelocityCandidates {
 
         CultPlayer player = result.getPlayer();
         Vec3 withoutCurrent = null;
+        Vec3 forgeLava = null;
         if (player != null) {
             Vec3 moved = diff;
+            forgeLava = forgeLavaCurrent(player, result, diff);
             diff = applyPostMoveLivingFluidCurrent(player, result, diff);
             boolean exactStart = exactSneakEdgeStart(result, lastPrediction);
             // The current applyPostMoveLivingFluidCurrent adds reaches only a player that was out of water.
@@ -221,7 +224,9 @@ public final class VelocityCandidates {
         // replace its falling/zero carry with a mandatory bounce from a probe.
         OptionalDouble requiredPostCollisionY =
                 player != null ? requiredPacketVisibleSlimeBounceY(result, collisionMovementY) : OptionalDouble.empty();
-        if (requiredPostCollisionY.isEmpty() && player != null) requiredPostCollisionY = risingMoveY(player, result);
+        if (requiredPostCollisionY.isEmpty() && player != null) {
+            requiredPostCollisionY = risingMoveY(player, result, collisionMovementY);
+        }
         if (requiredPostCollisionY.isPresent()) {
             diff = new Vec3(diff.x, requiredPostCollisionY.getAsDouble(), diff.z);
             if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
@@ -251,6 +256,7 @@ public final class VelocityCandidates {
 
         addVelocityCandidates(validPlayerStartingVels, diff, isX, isY, isZ);
         if (withoutCurrent != null) addVelocityCandidates(validPlayerStartingVels, withoutCurrent, isX, isY, isZ);
+        if (forgeLava != null) addVelocityCandidates(validPlayerStartingVels, diff.add(forgeLava), isX, isY, isZ);
         addPostMoveDeltaMovementCandidates(validPlayerStartingVels, result, isX, isY, isZ, collisionMovementY, stepped);
         if (player != null && mayMeetUnplacedEntity(result)) {
             addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
@@ -269,15 +275,37 @@ public final class VelocityCandidates {
             // LivingEntity#floatInWaterWhileRidden, or jumpOutOfFluid; it cannot
             // be derived directly from the full accepted packet delta.
             validPlayerStartingVels.clear();
-            Vec3 current = stuckResetCurrent(player, result);
-            addVelocityCandidates(validPlayerStartingVels, current, isX, isY, isZ);
-            if (!current.equals(Vec3.ZERO)
-                    && result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
-                validPlayerStartingVels.add(Vec3.ZERO);
-            }
+            addStuckReset(validPlayerStartingVels, player, result, isX, isY, isZ);
+        } else if (anotherMoveConsumedStuckSpeed(result)) {
+            addStuckReset(validPlayerStartingVels, player, result, isX, isY, isZ);
         }
 
         return validPlayerStartingVels;
+    }
+
+    private static void addStuckReset(
+            Set<Vec3> candidates,
+            CultPlayer player,
+            PredictionResult result,
+            boolean canZeroX,
+            boolean canZeroY,
+            boolean canZeroZ) {
+        Vec3 current = stuckResetCurrent(player, result);
+        addVelocityCandidates(candidates, current, canZeroX, canZeroY, canZeroZ);
+        if (!current.equals(Vec3.ZERO)
+                && result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
+            candidates.add(Vec3.ZERO);
+        }
+    }
+
+    /** Whether a clean move beside the committed one took a stuck-speed multiplier the committed one did not. */
+    private static boolean anotherMoveConsumedStuckSpeed(PredictionResult result) {
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality.getFlagSeverity() == 0.0 && consumedRequiredStuckSpeedThisMove(reality)) return true;
+        }
+        return false;
     }
 
     /**
@@ -328,11 +356,30 @@ public final class VelocityCandidates {
             moving = addFinite(moving, water);
         }
         // Before 26.1 checkFallDamage runs updateInWaterStateAndDoWaterCurrentPushing, which pushes water only.
-        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)
-                && context.getWorldData().getInLava().determinePessimistically()) {
+        // From 26.1 it runs updateFluidInteraction, which pushes the lava the move ends in, entered by that move or not.
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)) {
             delta = addFinite(delta, WaterCurrent.calculateLavaCurrent(player, context, context.getEnd(), moving));
         }
         return delta;
+    }
+
+    /**
+     * The lava current after the move, or null. Forge 1.21.11's Entity#updateFluidHeightAndDoFluidPushing pushes by every
+     * fluid the entity touches, whichever tag it is asked for, so the water push of LivingEntity#checkFallDamage adds
+     * lava's current too.
+     */
+    private static Vec3 forgeLavaCurrent(CultPlayer player, PredictionResult result, Vec3 postMoveDelta) {
+        SimulationContext context = result.getSimulationContext();
+        if (context == null
+                || player.getClientVersion() != ClientVersion.V_1_21_11
+                || context.getVehicle() != null
+                || !context.getWorldData().getInLava().determineOptimistically()
+                || context.getWorldData().getInWater().determinePessimistically()
+                || ClientClassification.brandType(player.getBrand()) != ClientClassification.Type.FORGE) {
+            return null;
+        }
+        return WaterCurrent.calculateLavaCurrent(
+                player, context, context.getEnd(), preCollisionDeltaMovement(result, postMoveDelta));
     }
 
     /**
@@ -442,9 +489,10 @@ public final class VelocityCandidates {
      * Before 26.2, SlimeBlock and BedBlock#updateEntityMovementAfterFallOn bounce only a falling deltaMovement
      * (SlimeBlock#bounceUp), so Entity#move keeps a rising one whether or not a ceiling clipped the move. Every other
      * Entity#getOnPosLegacy block runs Block#updateEntityMovementAfterFallOn, which zeroes the y of a clipped rising
-     * move.
+     * move. A rise no ceiling clipped shows its delta in {@code movedY}, which a delta modelled from an uncertain fluid
+     * may miss.
      */
-    private static OptionalDouble risingMoveY(CultPlayer player, PredictionResult result) {
+    private static OptionalDouble risingMoveY(CultPlayer player, PredictionResult result, double movedY) {
         SimulationContext context = result.getSimulationContext();
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)
                 || result.getInitialStartingVel() == null
@@ -455,7 +503,10 @@ public final class VelocityCandidates {
         if (!suppressesBounce(context)
                 && (BlockIds.is(onBlock, BlockIds.SLIME_BLOCK) || ClientBlockProperties.isBed(onBlock))) {
             double deltaY = travelledDeltaY(player, result);
-            return deltaY > 0.0D ? OptionalDouble.of(deltaY) : OptionalDouble.empty();
+            if (deltaY <= 0.0D) return OptionalDouble.empty();
+            if (!tracesVerticalClip(result, result.getValidMovements().getClosestTrace())
+                    || clippedVertically(result)) return OptionalDouble.of(deltaY);
+            return movedY > 0.0D ? OptionalDouble.of(movedY) : OptionalDouble.empty();
         }
         if (preCollisionVelocity(result).y <= 0.0D) return OptionalDouble.empty();
         return clippedVertically(result) ? OptionalDouble.of(0.0D) : OptionalDouble.empty();
@@ -560,7 +611,8 @@ public final class VelocityCandidates {
     }
 
     /**
-     * Whether the box that {@code trace}'s move ends in rests on a block or a possible entity box. Entity#collide
+     * Whether the box of {@code trace}'s move rests on a block or a possible entity box after its vertical part, which
+     * Entity#collide resolves first (Direction#axisStepOrder), or at its end, where a step leaves it. Entity#collide
      * clips a downward move only onto a collider's top, so after that clip the box cannot move down at all. The probe
      * continues the clipped move from 1.21.11: a query reaching only the collision epsilon below the
      * box can miss the collider it touches, as BlockCollisions keeps only shapes the query overlaps.
@@ -571,13 +623,18 @@ public final class VelocityCandidates {
         if (player == null || context == null) {
             return true;
         }
-        SimpleCollisionBox end = context.getFromActualPose().copy().offset(trace.position());
         ClientVersion version = player.getClientVersion();
         double probe = version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
                 ? Math.min(trace.preCollisionMovement().y - trace.position().y, -SimpleCollisionBox.COLLISION_EPSILON)
                 : -SimpleCollisionBox.COLLISION_EPSILON;
+        SimpleCollisionBox start = context.getFromActualPose();
+        return stopsFall(player, start.copy().offset(trace.position()), probe)
+                || stopsFall(player, start.copy().offset(0.0D, trace.position().y, 0.0D), probe);
+    }
+
+    private static boolean stopsFall(CultPlayer player, SimpleCollisionBox box, double fall) {
         return Collisions.collideWithAdditionalCollisionBoxes(
-                                player, end, 0.0D, probe, 0.0D, player.entityCollisionBoxes(), false)
+                                player, box, 0.0D, fall, 0.0D, player.entityCollisionBoxes(), false)
                         .y
                 > -SimpleCollisionBox.COLLISION_EPSILON;
     }
@@ -913,12 +970,14 @@ public final class VelocityCandidates {
         }
 
         if (deltaY < 0.0D) {
+            // SlimeBlock#bounceUp, BedBlock#bounceUp: LivingEntity 1.0, any other entity 0.8.
+            double factor = living ? 1.0D : 0.8D;
             if (BlockIds.is(onBlock, BlockIds.SLIME_BLOCK)) {
-                return -deltaY;
+                return -deltaY * factor;
             }
 
             if (ClientBlockProperties.isBed(onBlock)) {
-                return -deltaY * 0.66F;
+                return -deltaY * 0.66F * factor;
             }
         }
 

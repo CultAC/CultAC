@@ -1,8 +1,12 @@
 package ac.cult.cultac.checks.impl.movement;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPositionWorlds;
+import ac.cult.cultac.events.packets.PacketWorldBorder;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -21,29 +25,39 @@ import java.util.List;
  * intersects that box; Shapes#collide returns 0 for an axis distance under 1.0E-7 whenever that list is not empty.
  */
 final class VehicleColliderGather {
+    // Entity#move sets the position only after a collided move longer than this.
+    private static final double SHORTEST_CUT_MOVE_SQUARED = 1.0E-7D;
+
     private VehicleColliderGather() {}
 
     /**
      * TRUE when Entity#collide gathers a collider for every pre-collision movement in {@code movements}, FALSE when it
-     * gathers none for any of them, UNKNOWN otherwise.
+     * gathers none for any of them, UNKNOWN otherwise. Where the client {@link #mayLeaveBorderOut}, a border gather
+     * counts only where {@link PacketWorldBorder#leavesRoundedBox} agrees.
      */
     static DesyncStatus gathers(CultPlayer player, PredictionResult result, SimpleCollisionBox movements) {
+        boolean mayLeaveOut = mayLeaveBorderOut(player, result);
         Vec3 start = result.getSimulationContext().getStart();
         SimpleCollisionBox box = result.getSimulationContext().getFromActualPose();
-        DesyncStatus border = player.checkManager
-                .getWorldBorder()
-                .isInsideCloseToBorder(start.x, start.z, bbMax(box, 0.0D, 0.0D, 0.0D, 0.0D), bbMax(box, movements));
-        if (border == DesyncStatus.TRUE) return DesyncStatus.TRUE;
-
         SimpleCollisionBox reach = box.copy()
                 .expandToCoordinate(movements.minX, movements.minY, movements.minZ)
                 .expandToCoordinate(movements.maxX, movements.maxY, movements.maxZ);
-        boolean otherBlocks = mayHoldOtherBlocks(player, reach);
         // Every movement's expanded box contains the box expanded by the distance all of them share on each axis.
         double sharedX = shared(movements.minX, movements.maxX);
         double sharedY = shared(movements.minY, movements.maxY);
         double sharedZ = shared(movements.minZ, movements.maxZ);
         SimpleCollisionBox certain = box.copy().expandToCoordinate(sharedX, sharedY, sharedZ);
+        PacketWorldBorder worldBorder = player.checkManager.getWorldBorder();
+        DesyncStatus border = border(player, result, movements);
+        if (border == DesyncStatus.TRUE
+                && mayLeaveOut
+                && worldBorder.leavesRoundedBox(box, certain, reach, box.copy().offset(result.getTarget()))
+                        != DesyncStatus.TRUE) {
+            border = DesyncStatus.UNKNOWN;
+        }
+        if (border == DesyncStatus.TRUE) return DesyncStatus.TRUE;
+
+        boolean otherBlocks = mayHoldOtherBlocks(player, reach);
         if (!otherBlocks && hasBlockCollider(player, certain, start.y)) return DesyncStatus.TRUE;
         if (border == DesyncStatus.FALSE
                 && !otherBlocks
@@ -52,6 +66,45 @@ final class VehicleColliderGather {
             return DesyncStatus.FALSE;
         }
         return DesyncStatus.UNKNOWN;
+    }
+
+    /**
+     * Whether the vehicle's border gather is read from the border's rounded box as well
+     * ({@link PacketWorldBorder#leavesRoundedBox}).
+     */
+    private static boolean mayLeaveBorderOut(CultPlayer player, PredictionResult result) {
+        PacketEntity vehicle = result.getSimulationContext().getVehicle();
+        return vehicle != null
+                && vehicle.isBoat()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
+    /** Whether Entity#collide gathers the border for every movement in {@code movements}, for none, or either. */
+    private static DesyncStatus border(CultPlayer player, PredictionResult result, SimpleCollisionBox movements) {
+        Vec3 start = result.getSimulationContext().getStart();
+        SimpleCollisionBox box = result.getSimulationContext().getFromActualPose();
+        return player.checkManager
+                .getWorldBorder()
+                .isInsideCloseToBorder(start.x, start.z, bbMax(box, 0.0D, 0.0D, 0.0D, 0.0D), bbMax(box, movements));
+    }
+
+    /**
+     * {@link #border} for a client that {@link #mayLeaveBorderOut} and collects no block the engine is sure of, else
+     * FALSE.
+     */
+    static DesyncStatus borderAlone(CultPlayer player, PredictionResult result, SimpleCollisionBox movements) {
+        if (!mayLeaveBorderOut(player, result)) return DesyncStatus.FALSE;
+        DesyncStatus border = border(player, result, movements);
+        if (border == DesyncStatus.FALSE) return DesyncStatus.FALSE;
+        SimpleCollisionBox certain = result.getSimulationContext()
+                .getFromActualPose()
+                .copy()
+                .expandToCoordinate(
+                        shared(movements.minX, movements.maxX),
+                        shared(movements.minY, movements.maxY),
+                        shared(movements.minZ, movements.maxZ));
+        double bottom = result.getSimulationContext().getStart().y;
+        return hasBlockCollider(player, certain, bottom) ? DesyncStatus.FALSE : border;
     }
 
     /**
@@ -117,6 +170,74 @@ final class VehicleColliderGather {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether Entity#collide may stop the ridden boat's descent on top of an entity AbstractBoat#canVehicleCollide
+     * admits. Shapes#collide meets it on the y axis first, at the ridden boat's starting x and z.
+     */
+    static boolean mayLandOnEntity(CultPlayer player, PredictionResult result) {
+        double landing = result.getTarget().y;
+        boolean still = result.getTarget().lengthSqr() == 0.0D;
+        boolean mayDescend = false;
+        for (PredictionResult reality : result.getRealities()) {
+            SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
+            mayDescend |= valid.minY < Math.min(landing, 0.0D);
+        }
+        if (!mayDescend) return false;
+
+        CompensatedEntities entities = player.compensatedEntities;
+        SimpleCollisionBox box = result.getSimulationContext().getFromActualPose();
+        PacketEntity vehicle = result.getSimulationContext().getVehicle();
+        PacketEntity rootOfSelf = entities.rootOfSelf();
+        SimpleCollisionBox scratch = new SimpleCollisionBox();
+        for (PacketEntity entity : entities.entityMap.values()) {
+            if (!canVehicleCollide(entity)
+                    || entities.isUntrackedRider(entity)
+                    || entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
+            // An entity that ticks before the ridden boat has stepped when the boat moves.
+            SimpleCollisionBox stepped = EntityPositionWorlds.boxAfterItsTick(player, vehicle, entity);
+            int count = stepped != null ? 1 : entity.possibleMovementCollisionBoxCandidateCount();
+            for (int i = 0; i < count; i++) {
+                SimpleCollisionBox floor = EntityPositionWorlds.boundingBox(
+                        player,
+                        entity,
+                        stepped != null
+                                ? scratch.set(stepped)
+                                : entity.possibleMovementCollisionBoxCandidate(i, scratch));
+                if (stopsDescent(floor, box, landing, still)) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * AbstractBoat#canVehicleCollide: Entity#canBeCollidedWith holds for boats and shulkers, Entity#isPushable for
+     * minecarts and every living entity but bats and armor stands.
+     */
+    private static boolean canVehicleCollide(PacketEntity entity) {
+        return entity.isBoat()
+                || entity.isMinecart()
+                || entity.isLivingEntity()
+                        && entity.type != EntityTypeIds.BAT
+                        && entity.type != EntityTypeIds.ARMOR_STAND;
+    }
+
+    /**
+     * Whether the top of {@code floor} is under {@code box} and ends its descent after {@code landing}. Entity#move
+     * leaves the position alone when that cut move is at most 1.0E-7 long squared, so a boat that did not move may stand
+     * that far above it.
+     */
+    private static boolean stopsDescent(
+            SimpleCollisionBox floor, SimpleCollisionBox box, double landing, boolean still) {
+        double epsilon = SimpleCollisionBox.COLLISION_EPSILON;
+        double drop = floor.maxY - box.minY;
+        return floor.maxX - epsilon > box.minX
+                && floor.minX + epsilon < box.maxX
+                && floor.maxZ - epsilon > box.minZ
+                && floor.minZ + epsilon < box.maxZ
+                && drop < epsilon
+                && (Math.abs(drop - landing) < epsilon || still && drop * drop <= SHORTEST_CUT_MOVE_SQUARED);
     }
 
     /**

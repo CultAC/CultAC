@@ -2,7 +2,7 @@ package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
-import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -22,7 +22,7 @@ import ac.cult.cultac.utils.inventory.InventoryClick;
         stableKey = "cult.packetorder.click_after_close",
         description = "Clicked in their inventory after closing it in the same tick",
         experimental = true)
-public class PacketOrderO extends Check implements CheckListener {
+public class PacketOrderO extends Check implements RejectedTickListener {
     private boolean closed;
 
     public PacketOrderO(final CultPlayer player) {
@@ -51,6 +51,15 @@ public class PacketOrderO extends Check implements CheckListener {
 
     @CultPacketHandler("serverbound.client_tick_end")
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
+        closed = false;
+    }
+
+    /** Minecraft#handleKeybinds opens the inventory ahead of the movement and the tick end, whatever became of them. */
+    @Override
+    public void onRejectedTickMovement() {}
+
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
         closed = false;
     }
 }

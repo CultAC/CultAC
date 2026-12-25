@@ -58,7 +58,11 @@ public class BasePacketWorldReader {
     public void onTimeUpdate(PacketSendEvent<TimeUpdate> event, CultPlayer player, TimeUpdate packet) {
         var backendTicks = player.backendTicks();
         if (backendTicks != null) backendTicks.onGameTime(packet.gameTime(), System.nanoTime());
-        player.latencyUtils.addRealTimeTaskNext(() -> player.compensatedWorld.applyClientTime(packet));
+        // The client handles a bundle in one task, so a ping already in it proves the time with the updates beside it.
+        int bundled = event.flushPing();
+        Runnable apply = () -> player.compensatedWorld.applyClientTime(packet);
+        if (bundled > 0) player.latencyUtils.addRealTimeTask(bundled, apply);
+        else player.latencyUtils.addRealTimeTaskNext(apply);
     }
 
     @CultPacketHandler

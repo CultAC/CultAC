@@ -3,6 +3,8 @@ package ac.cult.cultac.utils.blockplace;
 import ac.cult.blocksim.SimAction;
 import ac.cult.blocksim.SimInput;
 import ac.cult.blocksim.SimResult;
+import ac.cult.blocksim.data.BlockDefinition;
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
@@ -20,6 +22,7 @@ import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
@@ -29,6 +32,8 @@ import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.latency.BlockSimulatorInventory;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
+import ac.cult.cultac.utils.latency.ClientPlacedBlock;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.nmsutil.ClientMiningState;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import java.util.ArrayList;
@@ -40,6 +45,11 @@ import org.jetbrains.annotations.Nullable;
 
 /** Compensated action boundary. The bundled simulator owns all client action behavior. */
 public final class ClientBlockActions {
+    private static final BlockDefinition REDSTONE_ORE =
+            DataTables.defaults().registry().block("minecraft:redstone_ore");
+    private static final BlockDefinition DEEPSLATE_REDSTONE_ORE =
+            DataTables.defaults().registry().block("minecraft:deepslate_redstone_ore");
+
     private ClientBlockActions() {}
 
     /** Prepared host changes allow validation before any compensated state is mutated. */
@@ -58,10 +68,37 @@ public final class ClientBlockActions {
         var look = useOnLook(player, place);
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
+        int eatingTicks = eatingTicksInDarkness(player, prediction, place);
         apply(player, prediction, place);
+        if (eatingTicks > 0) {
+            Hand hand = place.getHand();
+            player.clientItemUse.startUnlessSwung(hand, player.getInventory().getHandItem(hand), eatingTicks);
+        }
         predictUseOnSwing(player, prediction, place);
         placed(player, prediction, place.getItemStack(), place);
         return prediction;
+    }
+
+    /**
+     * The use ticks of the food in the clicking hand when its predicted placement is a crop, else 0.
+     * CropBlock#canSurvive reads the client's light, which is unknown, and BlockItem#useOn goes on to Item#use when the
+     * placement fails: the client may have started to eat instead.
+     */
+    private static int eatingTicksInDarkness(CultPlayer player, Prediction prediction, BlockPlace place) {
+        var item = place.getItemStack();
+        if (!player.usesModernJavaItemUse()
+                || !item.components().has("minecraft:consumable")
+                || placedCell(prediction, item, place) == null
+                || !DataTables.defaults()
+                        .registry()
+                        .block(item.definition().block())
+                        .bindings()
+                        .get("classHierarchy")
+                        .contains("net.minecraft.world.level.block.CropBlock")) return 0;
+        var use = predict(player, new SimAction.Use(hand(place.getHand())), player.xRot, player.yRot)
+                .result();
+        var active = use.decline() == null ? use.player().activeUse() : null;
+        return active == null ? 0 : active.remainingTicks();
     }
 
     /** Identify client-side writes without installing an action rejected by packet checks. */
@@ -167,10 +204,7 @@ public final class ClientBlockActions {
         var result = prediction.result();
         if (result.decline() != null) return prediction;
         // MultiPlayerGameMode#useItem sets the held item the use transformed to until the correction restores it.
-        var storage = player.getInventory().inventory.getInventoryStorage();
-        prediction
-                .inventory()
-                .forEach((slot, stack) -> storage.setItem(BlockSimulatorInventory.storageSlot(slot), stack));
+        applyInventory(player, prediction);
         applyPlayerState(player, prediction);
         if (!wasUsingItem && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
             player.checkManager.getCheck(MultiActionsE.class).onPredictedUseSwing(hand);
@@ -287,6 +321,49 @@ public final class ClientBlockActions {
         var prediction = predict(player, new SimAction.DestroyBlock(position(pos)), player.xRot, player.yRot);
         apply(player, prediction, null);
         return prediction.result().decline() == null && prediction.result().accepted();
+    }
+
+    /**
+     * BlockState#attack, which MultiPlayerGameMode#startDestroyBlock runs inside the prediction of a START that leaves
+     * the block standing, for the only block whose attack writes to the client's level: RedStoneOreBlock lights up, so
+     * the client keeps the ore until the START is acknowledged. NoteBlock and DragonEggBlock act on the server alone.
+     * The attack needs a destroyProgress of 0, which a START that replaces a running dig may not have.
+     */
+    public static void attackBlock(CultPlayer player, ServerboundPlayerAction start) {
+        if (player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
+                || player.packetStateData.digAbortedThisClientTick) return;
+        var world = player.compensatedWorld;
+        BlockPos pos = start.position();
+        int state = world.clientLevelStateAt(pos);
+        if (!BlockIds.is(state, REDSTONE_ORE) && !BlockIds.is(state, DEEPSLATE_REDSTONE_ORE)) return;
+        int lit = DataTables.defaults().registry().with(state, "lit", "true");
+        if (lit == state || stepsOn(player, pos)) return;
+        if (world.declaredPlacements().listedAt(pos) != ClientPlacedBlock.NONE) return;
+        world.setClientOnlyView(true);
+        world.startPredicting();
+        try {
+            world.updateBlock(pos, lit);
+        } finally {
+            world.stopPredicting(start.sequence());
+            world.setClientOnlyView(false);
+        }
+    }
+
+    /**
+     * Whether RedStoneOreBlock#stepOn has lit the ore, outside any prediction. It lights the one block Entity#getOnPos
+     * gives: the main supporting block, or the block under the player's center without one.
+     */
+    private static boolean stepsOn(CultPlayer player, BlockPos pos) {
+        if (!player.packetStateData.packetPlayerOnGround
+                || player.packetStateData.knownInput.shift()
+                || pos.getY() != CultMath.floor(player.y - 0.2F)) return false;
+        var simulation = player.checkManager.getSimulationProcessor();
+        var support = simulation.lastTickSupport(simulation.getLastPrediction());
+        BlockPos on = support == null ? null : support.getBlockPos();
+        return on == null
+                ? pos.getX() == CultMath.floor(player.x) && pos.getZ() == CultMath.floor(player.z)
+                : pos.getX() == on.getX() && pos.getZ() == on.getZ();
     }
 
     /** The block writes of {@link #breakBlock}, none when it declines; nothing is applied. */
@@ -420,11 +497,19 @@ public final class ClientBlockActions {
         result.blockEntities()
                 .forEach((pos, data) -> player.compensatedWorld.applyPredictedBlockEntityData(
                         new BlockPos(pos.x(), pos.y(), pos.z()), data));
-        var storage = player.getInventory().inventory.getInventoryStorage();
-        prediction
-                .inventory()
-                .forEach((slot, stack) -> storage.setItem(BlockSimulatorInventory.storageSlot(slot), stack));
+        applyInventory(player, prediction);
         applyPlayerState(player, prediction);
+    }
+
+    /** The stacks the client's own use left it with, until a slot packet replaces them. */
+    public static void applyInventory(CultPlayer player, Prediction prediction) {
+        if (prediction.result().decline() != null) return;
+        var storage = player.getInventory().inventory.getInventoryStorage();
+        prediction.inventory().forEach((slot, stack) -> {
+            int storageSlot = BlockSimulatorInventory.storageSlot(slot);
+            player.blockActionReconciler.stackUsed(storageSlot, storage.getItem(storageSlot));
+            storage.setItem(storageSlot, stack);
+        });
     }
 
     private static void applyPlayerState(CultPlayer player, Prediction prediction) {

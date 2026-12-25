@@ -2,7 +2,7 @@ package ac.cult.cultac.checks.impl.badpackets;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
-import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -13,7 +13,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         name = "BadPacketsE",
         stableKey = "cult.badpackets.invalid_position",
         description = "Sent too many movement packets without updating position")
-public class BadPacketsE extends Check implements CheckListener {
+public class BadPacketsE extends Check implements RejectedTickListener {
     private static final Verbose V = Verbose.of("ticks={uint}");
     private static final int MAX_NO_REMINDER_TICKS = 19;
 
@@ -39,6 +39,15 @@ public class BadPacketsE extends Check implements CheckListener {
         if (!event.answersTeleport() && ++noReminderTicks > MAX_NO_REMINDER_TICKS) {
             flag(V.write(verbose()).uint(noReminderTicks));
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    /** LocalPlayer#sendPosition starts its position reminder again with every position it sends. */
+    @Override
+    public void onRejectedTickMovement(boolean hasPosition) {
+        if (hasPosition) noReminderTicks = 0;
     }
 
     public void handleRespawn() {

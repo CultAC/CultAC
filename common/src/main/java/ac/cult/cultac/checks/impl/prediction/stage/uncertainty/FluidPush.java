@@ -38,7 +38,7 @@ public class FluidPush implements UncertaintyHandler {
 
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
-        return !pushes(context) || flowingCurrentRadius(context, lastResult) <= 0.0D;
+        return !pushes(context) || flowingCurrentRadius(player, context, lastResult) <= 0.0D;
     }
 
     @Override
@@ -51,7 +51,7 @@ public class FluidPush implements UncertaintyHandler {
             PredVector start,
             Vec3 end) {
         if (!pushes(context)) return start;
-        double waterRadius = flowingCurrentRadius(context, lastContext);
+        double waterRadius = flowingCurrentRadius(player, context, lastContext);
         double verticalRadius = FluidPush.verticalRadius(waterRadius, start, end);
         if (waterRadius <= 0.0D) {
             return start;
@@ -112,7 +112,7 @@ public class FluidPush implements UncertaintyHandler {
          * enters the current while the engine could not tell whether last tick's box touched flowing fluid.
          */
         public double carriedReach() {
-            return radius == WATER_ENTRY_RADIUS && lastFlowing != DesyncStatus.FALSE ? WATER_CURRENT_RADIUS : 0.0D;
+            return radius >= WATER_ENTRY_RADIUS && lastFlowing != DesyncStatus.FALSE ? WATER_CURRENT_RADIUS : 0.0D;
         }
     }
 
@@ -131,6 +131,16 @@ public class FluidPush implements UncertaintyHandler {
      * before LocalPlayer#aiStep toggles it.
      */
     public static Vec3 resolvedCurrent(CultPlayer player, SimulationContext context, Current current) {
+        if (context.getWorldData().getInFlowingLiquid() != DesyncStatus.TRUE
+                && !FlightToggle.flyingBeforeAiStep(player)) return null;
+        return resolvedCurrent(player, context, current.before().carriedStart());
+    }
+
+    /**
+     * {@link #resolvedCurrent(CultPlayer, SimulationContext, Current)} for the {@code velocity} baseTick pushes,
+     * whether or not a lower pose would touch the flow too.
+     */
+    static Vec3 resolvedCurrent(CultPlayer player, SimulationContext context, Vec3 velocity) {
         Vec3 start = context.getStart();
         if (start == null
                 || context.getVehicle() != null
@@ -140,7 +150,6 @@ public class FluidPush implements UncertaintyHandler {
             return null;
         }
         if (FlightToggle.flyingBeforeAiStep(player)) return Vec3.ZERO;
-        if (context.getWorldData().getInFlowingLiquid() != DesyncStatus.TRUE) return null;
         SimpleCollisionBox box = WaterCurrent.getWaterCurrentInteractionBox(player, context, start);
         // FlowingFluid#getFlow reads each touched cell's horizontal neighbours, the cells below and above them.
         if (!settled(
@@ -153,7 +162,6 @@ public class FluidPush implements UncertaintyHandler {
                 (int) Math.ceil(box.maxZ - 0.001D))) {
             return null;
         }
-        Vec3 velocity = current.before().carriedStart();
         if (WaterCurrent.sumsImpulses(player)) {
             Vec3 impulse = WaterCurrent.calculateImpulse(player, context, start);
             return impulse == null ? Vec3.ZERO : FluidCurrent.pushedImpulse(velocity.x, velocity.z, impulse);
@@ -201,7 +209,7 @@ public class FluidPush implements UncertaintyHandler {
             double endY,
             double endZ) {
         if (!pushes(context)) return;
-        double waterRadius = flowingCurrentRadius(context, lastContext);
+        double waterRadius = flowingCurrentRadius(player, context, lastContext);
         double verticalRadius = endY < xyz[1] ? waterRadius : 0.0D;
         if (waterRadius <= 0.0D) {
             return;
@@ -215,7 +223,8 @@ public class FluidPush implements UncertaintyHandler {
         return CollisionModifier.isJavaVehicleMove(context) == beforeCollision;
     }
 
-    private double flowingCurrentRadius(SimulationContext context, PredictionResult lastContext) {
+    private double flowingCurrentRadius(
+            CultPlayer player, SimulationContext context, PredictionResult lastContext) {
         WorldData curWorldData = context.getWorldData();
         WorldData lastWorldData =
                 lastContext == null ? null : lastContext.getSimulationContext().getWorldData();
@@ -223,10 +232,28 @@ public class FluidPush implements UncertaintyHandler {
         boolean enteredFlowingLiquid = inFlowingLiquid
                 && (lastWorldData == null || !lastWorldData.getInFlowingLiquid().determinePessimistically());
         if (isPigOrStriderWater(context) || enteredFlowingLiquid) {
-            return WATER_ENTRY_RADIUS;
+            return WATER_ENTRY_RADIUS + lavaCurrentWithWater(player, context);
         }
 
-        return inFlowingLiquid ? WATER_CURRENT_RADIUS : 0.0D;
+        return inFlowingLiquid ? WATER_CURRENT_RADIUS + lavaCurrentWithWater(player, context) : 0.0D;
+    }
+
+    /**
+     * The length of the lava current an on-foot player in water gets as well: Entity#baseTick pushes once for each
+     * fluid the box touches, and a slow player by at least the minimum push. From 26.4 the fluids share that minimum.
+     */
+    private static double lavaCurrentWithWater(CultPlayer player, SimulationContext context) {
+        WorldData world = context.getWorldData();
+        if (context.getStart() == null
+                || player.isBedrockMovement()
+                || context.getVehicle() != null
+                || world.getInWater() == DesyncStatus.FALSE
+                || world.getInLava() == DesyncStatus.FALSE) return 0.0D;
+        Vec3 lava = WaterCurrent.calculateLavaCurrent(player, context, context.getStart(), Vec3.ZERO);
+        if (lava == null) return 0.0D;
+        return WaterCurrent.sumsImpulses(player)
+                ? Math.min(lava.length(), WaterCurrent.lavaCurrentScale(player))
+                : lava.length();
     }
 
     static double verticalRadius(double waterRadius, PredVector start, Vec3 end) {

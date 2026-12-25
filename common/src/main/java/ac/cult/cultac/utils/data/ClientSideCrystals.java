@@ -4,8 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * End crystals a client shows on its own placement before the server's crystal reaches it, under ids its own
- * Entity#ENTITY_COUNTER gives them.
+ * End crystals a client shows on its own placement before the server's crystal reaches it, under ids of the
+ * client's own. Entity#ENTITY_COUNTER counts up from 0, so an id below 0 is not one of that counter.
  *
  * <p>Each use_item_on of an end crystal on obsidian or bedrock with air above (EndCrystalItem#useOn) may show one
  * crystal until the client handles the server's ClientboundBlockChangedAckPacket for that use: the server spawns its
@@ -82,13 +82,12 @@ public final class ClientSideCrystals {
 
     /**
      * Whether {@code entityId}, targeted in client tick {@code clientTick}, can be a crystal the client shows for one of
-     * its placements: the id it already targeted for that placement, or an id Entity#ENTITY_COUNTER can have given at
-     * an unclaimed placement.
+     * its placements. A placement has one id, and Entity#ENTITY_COUNTER orders the ids above 0.
      */
     public boolean isShownCrystal(int entityId, int clientTick) {
         pending.removeIf(placement -> placement.answeredAtTick != UNANSWERED
                 && (long) clientTick - placement.answeredAtTick > TICKS_AFTER_ANSWER);
-        if (entityId <= UNBOUND) return false;
+        if (entityId == UNBOUND) return false;
         for (Placement placement : pending) {
             if (placement.entityId == entityId) return true;
         }
@@ -97,8 +96,8 @@ public final class ClientSideCrystals {
 
     /**
      * Binds {@code entityId} to the first unclaimed placement the counter reaches: oldest first among those awaiting
-     * the server's answer, newest first among answered ones. An id claimed after the answer never moves the counter
-     * bound later placements are measured from.
+     * the server's answer, newest first among answered ones. An id claimed after the answer, or one below 0, never
+     * moves the counter bound later placements are measured from.
      */
     private boolean claim(int entityId, boolean answered) {
         for (int i = 0; i < pending.size(); i++) {
@@ -109,7 +108,7 @@ public final class ClientSideCrystals {
                 continue;
             }
             placement.entityId = entityId;
-            if (!answered && placement.order > highestOrder) {
+            if (!answered && entityId > UNBOUND && placement.order > highestOrder) {
                 highestId = entityId;
                 highestOrder = placement.order;
                 highestConstructedBefore = placement.constructedBefore;
@@ -120,7 +119,7 @@ public final class ClientSideCrystals {
     }
 
     private boolean counterReaches(Placement placement, int entityId) {
-        if (highestOrder < 0) return true;
+        if (entityId < UNBOUND || highestOrder < 0) return true;
         if (placement.order > highestOrder) {
             return (long) entityId - highestId > placement.constructedBefore - highestConstructedBefore;
         }

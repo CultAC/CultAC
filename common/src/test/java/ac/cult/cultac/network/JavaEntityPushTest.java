@@ -134,6 +134,34 @@ class JavaEntityPushTest {
         }
     }
 
+    /** Its tick steps it into the player and pushes, all ahead of LocalPlayer#tick's travel. */
+    @Test
+    void anEntityTickingBeforeThePlayerPushesFromWhereItsInterpolationStepLeavesIt() throws Exception {
+        try (var f = falling()) {
+            stepping(f, STEPPING_FROM, STEPPING_DZ);
+
+            assertExact(f.tick(START.add(0, FIRST_FALL, PUSH), false));
+        }
+    }
+
+    @Test
+    void anEntityThatStepsAwayBeforeThePlayerTicksDoesNotPushIt() throws Exception {
+        try (var f = falling()) {
+            stepping(f, TOUCHING, -STEPPING_DZ);
+
+            PredictionResult pushed = f.tick(START.add(0, FIRST_FALL, PUSH), false);
+            assertFalse(exact(pushed), describe(pushed));
+        }
+    }
+
+    /** An entity ticking before the player at {@code from}, with a packet answered that moves it by {@code dz}. */
+    private static void stepping(JavaTickFixture f, Vec3 from, double dz) {
+        PacketEntity entity = entity(f, 100, from);
+        entity.setClientTickOrder(-1L);
+        entity.onBundleFirstTransaction(true, true, 0, 0, dz, f.player);
+        entity.onSecondTransaction();
+    }
+
     /** AABB spans a negative height below the position, and LivingEntity#pushEntities pushes from that box. */
     @Test
     void aSlimeOfNegativeSizePushesFromBelowItsPosition() throws Exception {
@@ -496,6 +524,32 @@ class JavaEntityPushTest {
                 assertExact(left);
                 assertEquals(0, left.getSimulationContext().getWorldData().getNumPushing());
                 assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+            }
+        }
+    }
+
+    /**
+     * ClientLevel#tickPassenger seats a vehicle that rides another before it ticks that vehicle's riders, so a rider's
+     * seat follows the root in the same tick, also in the riding tree of the local player.
+     */
+    @Test
+    void aRiderOfAVehicleThatRidesAnotherTakesItsSeatInTheTickTheRootMoves() throws Exception {
+        for (ClientVersion client : INTERPOLATING_RIDERS) {
+            try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, ROT_TARGET)) {
+                PacketEntity root = entity(f, 101, FAR_VEHICLE);
+                f.setPassengers(101, List.of(100));
+                f.setPassengers(100, List.of(f.player.entityID, RIDER_PLAYER));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int i = 0; i < 4; i++) f.rideTick();
+
+                Vec3 moved = FAR_VEHICLE.add(0, 0, 2);
+                snap(f, root, moved);
+                move(f, RIDER_PLAYER, (short) 0, (short) 0);
+                f.rideTick();
+                SimpleCollisionBox next = riderInterpolation(f)
+                        .pushBox(f.player, f.player.compensatedEntities.getEntity(RIDER_PLAYER));
+                double step = (ROT_TARGET.z - FAR_VEHICLE.z) / 3;
+                assertEquals(moved.z + step, (next.minZ + next.maxZ) / 2, 1.0E-6, client.toString());
             }
         }
     }

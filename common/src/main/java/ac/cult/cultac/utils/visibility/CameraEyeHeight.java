@@ -26,7 +26,7 @@ final class CameraEyeHeight {
         } else if (entity instanceof PacketEntityArmorStand stand) {
             var shape = stand.actionBounds(new SimpleCollisionBox(0, 0, 0, 0, 0, 0));
             if (stand.actionMarker()) height = 0;
-            else if (shape.maxY() < EntityTypeUtil.modelType(entity.type).height() * entity.scale) height = .9875F;
+            else if (shape.maxY() < EntityTypeUtil.modelType(entity.type).height() * entity.dimensionScale) height = .9875F;
         } else if (entity instanceof PacketEntitySizeable sizeable) {
             if (EntityTypeUtil.isCubeMob(entity.type)) height *= sizeable.size;
             else if (type.equals("phantom")) height *= 1.0F + .15F * sizeable.size;
@@ -36,7 +36,7 @@ final class CameraEyeHeight {
             height = .845F;
         }
         // EntityDimensions.scale multiplies floats, not doubles.
-        return height * entity.scale;
+        return height * entity.dimensionScale;
     }
 
     private static float baby(String type, float adult, EntityPose pose, ClientVersion version) {

@@ -835,6 +835,7 @@ public class CultPlayer implements GrimUser {
 
         // A transaction response marks a new tick boundary for latency-compensated tasks
         latencyUtils.handleNettySyncTransaction(lastTransactionReceived.get());
+        compensatedEntities.pongAnswered(playerClockAtLeast, System.nanoTime());
         return acknowledged;
     }
 
@@ -1479,6 +1480,21 @@ public class CultPlayer implements GrimUser {
     }
 
     /**
+     * {@link #canPlayerFitWithinBlocksAndEntitiesWhen} for the crouching pose with every border the client can hold.
+     * Call on this player's packet thread only: the query uses per-player scratch boxes.
+     */
+    public boolean crouchCertainlyFits(double x, double y, double z) {
+        return canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, x, y, z)
+                && !outsideBorderMayCollide(fitBox, x, z);
+    }
+
+    private boolean outsideBorderMayCollide(SimpleCollisionBox box, double x, double z) {
+        return !isBedrockMovement()
+                && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && checkManager.getWorldBorder().mayCollide(x, z, box);
+    }
+
+    /**
      * Whether the {@code newPose} box at the position may fit within blocks and entities: false when blocks or an
      * entity at each of its possible positions overlap it.
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
@@ -1532,7 +1548,7 @@ public class CultPlayer implements GrimUser {
                 continue;
             }
             for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-                SimpleCollisionBox candidate = entity.possibleMovementCollisionBoxCandidate(i, entityBox);
+                SimpleCollisionBox candidate = fitCandidate(entity, i, entityBox);
                 if (entityBlocksFit(candidate, band) && !entityBlocksFit(candidate, crouching)) return true;
             }
         }
@@ -1540,8 +1556,8 @@ public class CultPlayer implements GrimUser {
     }
 
     /**
-     * {@link #canPlayerFitWithinBlocksAndEntitiesWhen} for the crouching pose where the crouching box at the position
-     * is known to be empty of blocks: only its entity and outside-border parts are left to test.
+     * {@link #crouchCertainlyFits} where the crouching box at the position is known to be empty of blocks: only its
+     * entity and outside-border parts are left to test.
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean crouchFitsGivenBlocksEmpty(double x, double y, double z) {
@@ -1549,7 +1565,7 @@ public class CultPlayer implements GrimUser {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, Pose.CROUCHING.width * getScale(), Pose.CROUCHING.height * getScale())
                 .expand(-1.0E-7D);
-        return hasNoEntityCollision(box) && !outsideBorderCollides(box, x, z);
+        return hasNoEntityCollision(box) && !outsideBorderMayCollide(box, x, z);
     }
 
     /**
@@ -1579,7 +1595,7 @@ public class CultPlayer implements GrimUser {
                 continue;
             }
             for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-                SimpleCollisionBox candidate = entity.possibleMovementCollisionBoxCandidate(i, entityBox);
+                SimpleCollisionBox candidate = fitCandidate(entity, i, entityBox);
                 if (entityBlocksFit(candidate, band) && !entityBlocksFit(candidate, crouching)) return true;
             }
         }
@@ -1589,7 +1605,7 @@ public class CultPlayer implements GrimUser {
     private boolean overlapsAtEachPossiblePosition(
             PacketEntity entity, SimpleCollisionBox playerBox, SimpleCollisionBox entityBox) {
         for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-            if (!entityBlocksFit(entity.possibleMovementCollisionBoxCandidate(i, entityBox), playerBox)) return false;
+            if (!entityBlocksFit(fitCandidate(entity, i, entityBox), playerBox)) return false;
         }
         return true;
     }
@@ -1606,7 +1622,7 @@ public class CultPlayer implements GrimUser {
                 continue;
             }
 
-            if (entityBlocksFit(entity.getPossibleMovementCollisionBoxes(entityBox, scratch), playerBox)
+            if (entityBlocksFit(fitBox(entity, entity.getPossibleMovementCollisionBoxes(entityBox, scratch)), playerBox)
                     && overlapsAtAPossiblePosition(entity, playerBox, entityBox)) {
                 return false;
             }
@@ -1615,7 +1631,7 @@ public class CultPlayer implements GrimUser {
     }
 
     /** Whether the entity collides with this player in {@code playerBox}, which HappyGhast#canBeCollidedWith limits. */
-    private static boolean collidesWithPoseBox(
+    private boolean collidesWithPoseBox(
             PacketEntity entity,
             SimpleCollisionBox playerBox,
             SimpleCollisionBox entityBox,
@@ -1624,13 +1640,22 @@ public class CultPlayer implements GrimUser {
         Vec3 position = new Vec3(
                 (playerBox.minX + playerBox.maxX) / 2.0D, playerBox.minY, (playerBox.minZ + playerBox.maxZ) / 2.0D);
         return UnknownCollisionProvider.canBeCollidedWith(
-                ghast, ghast.getPossibleMovementCollisionBoxes(entityBox, scratch), null, position);
+                ghast, fitBox(ghast, ghast.getPossibleMovementCollisionBoxes(entityBox, scratch)), null, position);
+    }
+
+    // Player#updatePlayerPose runs in the player's own tick, after the entities that tick before it.
+    private SimpleCollisionBox fitBox(PacketEntity entity, SimpleCollisionBox box) {
+        return entity.atScale(this, box, compensatedEntities.scaleInSelfTick(entity));
+    }
+
+    private SimpleCollisionBox fitCandidate(PacketEntity entity, int index, SimpleCollisionBox out) {
+        return fitBox(entity, entity.possibleMovementCollisionBoxCandidate(index, out));
     }
 
     private boolean overlapsAtAPossiblePosition(
             PacketEntity entity, SimpleCollisionBox playerBox, SimpleCollisionBox entityBox) {
         for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-            if (entityBlocksFit(entity.possibleMovementCollisionBoxCandidate(i, entityBox), playerBox)) return true;
+            if (entityBlocksFit(fitCandidate(entity, i, entityBox), playerBox)) return true;
         }
         return false;
     }

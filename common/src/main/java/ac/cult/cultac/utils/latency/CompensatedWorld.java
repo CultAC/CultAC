@@ -840,15 +840,23 @@ public class CompensatedWorld {
     }
 
     public Vec3 lastTickShulkerBoxShove() {
+        ShulkerBoxShoveResult result = lastTickShulkerBoxShoves();
+        return result == null ? Vec3.ZERO : result.movement();
+    }
+
+    /**
+     * What the last client tick's ShulkerBoxBlockEntity#moveCollidedEntities calls did to the player after its last
+     * packet; null when none reached it.
+     */
+    public ShulkerBoxShoveResult lastTickShulkerBoxShoves() {
         List<CompensatedBlockEntities.ShulkerShove> shoves = shulkerBoxShoves();
-        if (shoves.isEmpty() || pistons.reportsAfterBlockEntities()) return Vec3.ZERO;
+        if (shoves.isEmpty() || pistons.reportsAfterBlockEntities()) return null;
         var last = player.checkManager.getSimulationProcessor().getLastPrediction();
         SimulationContext context = last == null ? null : last.getSimulationContext();
-        if (context == null || context.getVehicle() != null || context.getWorldData() == null) return Vec3.ZERO;
+        if (context == null || context.getVehicle() != null || context.getWorldData() == null) return null;
         Pose pose = player.updatedPose(context.getWorldData().isSwimming(), player.x, player.y, player.z);
-        ShulkerBoxShoveResult result = shoveByShulkerBoxes(
+        return shoveByShulkerBoxes(
                 context, shoves, new Vec3(player.x, player.y, player.z), pose, player.onGround, false);
-        return result == null ? Vec3.ZERO : result.movement();
     }
 
     /** BlockStatePredictionHandler#lastTeleportSequence exists from 26.1; older clients always snap back. */
@@ -1646,7 +1654,12 @@ public class CompensatedWorld {
 
     private void predictPastAction(
             int localSequence, int wireSequence, int answeredBy, boolean earlierTick, Runnable action) {
-        if (isCurrentlyPredicting || serverIsCurrentlyProcessingThesePredictions.containsKey(localSequence)) return;
+        if (isCurrentlyPredicting) return;
+        PredictionBatch pending = serverIsCurrentlyProcessingThesePredictions.get(localSequence);
+        if (pending != null) {
+            predictInto(pending.blocks(), wireSequence, earlierTick, action);
+            return;
+        }
         List<BlockPos> blocks = new LinkedList<>();
         predictInto(blocks, wireSequence, earlierTick, action);
         if (blocks.isEmpty()) return;
@@ -2038,13 +2051,13 @@ public class CompensatedWorld {
 
     private boolean collisionShapesMatch(BlockPos pos, int oldState, int newState) {
         if (oldState == newState) return true;
+        boolean readsActor = JavaCollisionState.readsActor(oldState) || JavaCollisionState.readsActor(newState);
         var oldFixed = geometry().staticCollision(oldState);
         var newFixed = geometry().staticCollision(newState);
-        if (oldFixed != null && newFixed != null) return ClientShapeBoxes.sameCachedShape(oldFixed, newFixed);
+        if (!readsActor && oldFixed != null && newFixed != null)
+            return ClientShapeBoxes.sameCachedShape(oldFixed, newFixed);
         var point = new ac.cult.blocksim.engine.BlockPos(pos.getX(), pos.getY(), pos.getZ());
-        var actor = BlockIds.is(oldState, BlockIds.POWDER_SNOW) || BlockIds.is(newState, BlockIds.POWDER_SNOW)
-                ? JavaCollisionState.current(player)
-                : null;
+        var actor = readsActor ? JavaCollisionState.current(player) : null;
         var context = NativeBlockCollisionHelper.entityContext(player, player.y);
         var comparison = ClientShapeBoxes.comparison(
                 NativeBlockCollisionHelper.getCollisionShape(player, oldState, point, player.y, actor, context));
@@ -2297,6 +2310,7 @@ public class CompensatedWorld {
         } else {
             clientBlockEntities.skipTick();
         }
+        pistons.settleShovedEntities();
     }
 
     /**
@@ -2748,7 +2762,8 @@ public class CompensatedWorld {
     }
 
     private int blockStateIdAt(int x, int y, int z, boolean ownerRead) {
-        if (readingSelectionSnapshot) {
+        // A view opened inside a pick exchanges the states of the world, which the pick's originals only hide.
+        if (readingSelectionSnapshot && !viewWrite) {
             long position = new BlockPos(x, y, z).asLong();
             if (selectionOriginalStates.containsKey(position)) return selectionOriginalStates.get(position);
         }

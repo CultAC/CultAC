@@ -3,8 +3,8 @@ package ac.cult.cultac.checks.impl.autoclicker;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
-import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -33,7 +33,7 @@ import org.jetbrains.annotations.NotNull;
         stableKey = "cult.autoclicker.throw",
         description = "Threw items automatically",
         experimental = true)
-public class AutoclickerThrow extends Check implements CheckListener, ClientTickEndListener {
+public class AutoclickerThrow extends Check implements ClientTickEndListener, RejectedTickListener {
     // The items whose class implements ProjectileItem
     private static final Set<String> PROJECTILE_ITEMS = Set.of(
             "minecraft:arrow",
@@ -219,7 +219,24 @@ public class AutoclickerThrow extends Check implements CheckListener, ClientTick
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        if (event.isSynthetic()) return;
+        if (!event.isSynthetic()) endTick();
+    }
+
+    // The client sent the rejected movement after the tick's uses, with a rotation this check does not learn
+    @Override
+    public void onRejectedTickMovement() {
+        if (pending) settle(false);
+        pendingFrameInput = false;
+        rotationKnown = false;
+    }
+
+    // The client ran the tick, and the pongs after its end belong to the next frame
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        endTick();
+    }
+
+    private void endTick() {
         if (pending) settle(false);
         pendingFrameInput = false;
         tick++;

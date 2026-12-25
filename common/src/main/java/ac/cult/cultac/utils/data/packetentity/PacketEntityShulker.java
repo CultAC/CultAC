@@ -129,8 +129,9 @@ public class PacketEntityShulker extends PacketEntity {
         boolean reaches(PacketEntityShulker shulker, SimpleCollisionBox box, SimpleCollisionBox entity) {
             if (from >= to) return false;
             Direction direction = shulker.facing.getOppositeFace();
-            SimpleCollisionBox space = shulker.grow(box.copy(), to);
-            double closed = (1.0D + from) * shulker.scale;
+            float scale = shulker.scale;
+            SimpleCollisionBox space = shulker.grow(shulker.atScale(shulker.player, box.copy(), scale), to, scale);
+            double closed = (1.0D + from) * scale;
             if (direction.getModX() > 0) space.minX += closed;
             else if (direction.getModX() < 0) space.maxX -= closed;
             else if (direction.getModY() > 0) space.minY += closed;
@@ -152,12 +153,14 @@ public class PacketEntityShulker extends PacketEntity {
      * may hold before or after its step in that client tick.
      */
     public SimpleCollisionBox boundingBox(SimpleCollisionBox box) {
-        return grow(box, ticksOnClient(player) ? Math.max(physicalPeek, nextPhysicalPeek) : physicalPeek);
+        float scale = player.compensatedEntities.scaleInSelfTick(this);
+        float peek = ticksOnClient(player) ? Math.max(physicalPeek, nextPhysicalPeek) : physicalPeek;
+        return grow(atScale(player, box, scale), peek, scale);
     }
 
     /** Shulker#makeBoundingBox after the client tick that ended last: {@code box}, the closed box, grown by it. */
     public SimpleCollisionBox tickedBoundingBox(SimpleCollisionBox box) {
-        return grow(box, physicalPeek);
+        return grow(box, physicalPeek, dimensionScale);
     }
 
     /**
@@ -165,10 +168,10 @@ public class PacketEntityShulker extends PacketEntity {
      * closed box, grown by the smallest physical peek it may hold.
      */
     public SimpleCollisionBox tickedSmallestBoundingBox(SimpleCollisionBox box) {
-        return grow(box, smallestPhysicalPeek);
+        return grow(box, smallestPhysicalPeek, dimensionScale);
     }
 
-    private SimpleCollisionBox grow(SimpleCollisionBox box, float physicalPeek) {
+    private SimpleCollisionBox grow(SimpleCollisionBox box, float physicalPeek, float scale) {
         double grow = (double) physicalPeek * scale;
         Direction direction = facing.getOppositeFace();
         return box.expandToCoordinate(

@@ -15,12 +15,16 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.InsideBlockEffectScan;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 /** 26.1/26.2 Entity#checkInsideBlocks and the movement-affecting block callbacks. */
 public final class JavaInsideBlockEffects {
@@ -41,11 +45,19 @@ public final class JavaInsideBlockEffects {
             Vec3 originalMovement,
             boolean callbacks) {}
 
+    /** {@link #scan(CultPlayer, PredictionResult, Vec3, Pose)} for each pose the client may hold, the tracked one first. */
+    public static List<Scan> scans(CultPlayer player, PredictionResult result, Vec3 movement) {
+        Scan tracked = scan(player, result, movement, null);
+        Pose otherPose = result.getSimulationContext().getOtherPose();
+        Scan other = otherPose == null ? null : scan(player, result, movement, otherPose);
+        return other == null ? Collections.singletonList(tracked) : Arrays.asList(tracked, other);
+    }
+
     /**
      * Returns {@code null} when no block of the pass can change a velocity or, from 26.4, the fall distance resolved
-     * for this move.
+     * for this move, made in {@code otherPose} or, where that is null, in the tracked pose.
      */
-    public static Scan scan(CultPlayer player, PredictionResult result, Vec3 movement) {
+    private static Scan scan(CultPlayer player, PredictionResult result, Vec3 movement, Pose otherPose) {
         var context = result.getSimulationContext();
         PacketEntity actor =
                 context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle();
@@ -56,7 +68,8 @@ public final class JavaInsideBlockEffects {
         double endZ = start.z + movement.z;
         Vec3 contextEnd = context.getEnd();
         PredictionScratch scratch = PredictionScratch.of(player);
-        SimpleCollisionBox to = context.getToActualPose(scratch == null ? new SimpleCollisionBox() : scratch.insideTo)
+        SimpleCollisionBox box = scratch == null ? new SimpleCollisionBox() : scratch.insideTo;
+        SimpleCollisionBox to = (otherPose == null ? context.getToActualPose(box) : context.getToPose(box, otherPose))
                 .offset(endX + -contextEnd.x, endY + -contextEnd.y, endZ + -contextEnd.z);
         SimpleCollisionBox from = (scratch == null ? new SimpleCollisionBox() : scratch.insideFrom)
                 .set(to)
@@ -101,16 +114,18 @@ public final class JavaInsideBlockEffects {
         }
     }
 
-    /** The box holding every block {@link #scan}, {@link #resolve} and {@link #travelFall} read for {@code movement}. */
+    /** The box holding every block {@link #scans}, {@link #resolve} and {@link #travelFall} read for {@code movement}. */
     public static SimpleCollisionBox reach(PredictionResult result, Vec3 movement) {
         var context = result.getSimulationContext();
         Vec3 start = context.getStart();
         Vec3 contextEnd = context.getEnd();
-        SimpleCollisionBox to = context.getToActualPose(new SimpleCollisionBox())
-                .offset(
-                        start.x + movement.x - contextEnd.x,
-                        start.y + movement.y - contextEnd.y,
-                        start.z + movement.z - contextEnd.z);
+        SimpleCollisionBox to = context.getToActualPose(new SimpleCollisionBox());
+        Pose otherPose = context.getOtherPose();
+        if (otherPose != null) to.union(context.getToPose(new SimpleCollisionBox(), otherPose));
+        to.offset(
+                start.x + movement.x - contextEnd.x,
+                start.y + movement.y - contextEnd.y,
+                start.z + movement.z - contextEnd.z);
         return to.copy()
                 .offset(movement.x * -1.0, movement.y * -1.0, movement.z * -1.0)
                 .union(to)

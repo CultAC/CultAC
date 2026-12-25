@@ -63,8 +63,8 @@ class JavaPistonOverPredictionTest {
             f.place(edge, new Vec3(0, FALL, 0));
             PredictionResult stood = f.tick(edge, true);
             assertTrue(exact(stood), "stood " + describe(stood));
-            PredictionResult next =
-                    f.tick(acknowledged ? edge : edge.add(0, 0.51 + FALL, 0), acknowledged);
+            // The head lifts it by 0.51, and the fall ends on the head halfway out.
+            PredictionResult next = f.tick(acknowledged ? edge : edge.add(0, 0.5, 0), true);
             assertTrue(exact(next), "next " + describe(next));
             assertEquals(
                     acknowledged,

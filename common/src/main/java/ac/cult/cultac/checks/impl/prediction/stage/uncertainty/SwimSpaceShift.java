@@ -34,7 +34,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
         if (context.getVehicle() != null) return start;
 
         if (end.y - start.y > 0) {
-            if (VelocityTransformer.jumpsInLiquid(player, context)) return start;
+            if (VelocityTransformer.jumpsInLiquid(player, context) || start.hasReason(LIQUID_JUMP_REASON)) return start;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
             return start.withY(CultMath.clamp(end.y, baseY, baseY + maxJump(player, context, start)), "swim space");
         } else if (context.isSneaking()) {
@@ -62,7 +62,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
 
         double y = xyz[1];
         if (endY - y > 0) {
-            if (VelocityTransformer.jumpsInLiquid(player, context)) return;
+            if (VelocityTransformer.jumpsInLiquid(player, context) || carrier.hasReason(LIQUID_JUMP_REASON)) return;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(y);
             xyz[1] = CultMath.clamp(endY, baseY, baseY + maxJump(player, context, carrier));
         } else if (context.isSneaking()) {

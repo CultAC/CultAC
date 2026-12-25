@@ -36,6 +36,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.RootVehicleInterpolationCollision;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -119,13 +120,16 @@ public class PacketEntity {
     public SimItemStack feetItem = SimItemStack.EMPTY;
     public byte actionSharedFlags;
     public boolean actionArrowInGround;
+    /** LivingEntity#getScale: the scale attribute's value. */
     public float scale = 1.0f;
+    /** The largest scale Entity#refreshDimensions may have last sized the client's entity at. */
+    public float dimensionScale = 1.0f;
+    // The least such scale, below dimensionScale only while the client's ticks are unknown.
+    private float leastDimensionScale = 1.0f;
     // A display's teleport_duration, which Display#onSyncedDataUpdated makes its handler's step count.
     private int displayTeleportDuration;
-    // The poses actionPose replaced, as bits by ordinal, and the least scale scale replaced, while the client may not
-    // have handled the replacements.
+    // The poses actionPose replaced, as bits by ordinal, while the client may not have handled the replacements.
     private int replacedPoses;
-    private float replacedScale = Float.NaN;
     // The transaction whose answer proves the client applied every replacement.
     private int sizeProvenAt = Integer.MIN_VALUE;
     // The transaction whose answer proves the client applied the last entity data.
@@ -990,13 +994,35 @@ public class PacketEntity {
         sizeProvenAt = Math.max(sizeProvenAt, provenAt);
     }
 
-    /** An attribute update replacing the scale, which the client has applied once it answers provenAt. */
-    public void onScale(float scale, int provenAt) {
-        scale = sanitizeScale(scale);
-        if (scale == this.scale) return;
-        if (!(replacedScale <= this.scale)) replacedScale = this.scale;
-        this.scale = scale;
-        sizeProvenAt = Math.max(sizeProvenAt, provenAt);
+    /** A handled attribute update of the scale, which sizes the entity at its next {@link #refreshDimensions}. */
+    public void onScale(float scale) {
+        this.scale = sanitizeScale(scale);
+    }
+
+    /** Whether the entity's next client tick refreshes its dimensions for a changed scale. */
+    public boolean isResizing() {
+        return scale != dimensionScale || leastDimensionScale != dimensionScale;
+    }
+
+    /** Sizes the entity for a client that may or may not have ticked since it handled the scale. */
+    public void mayHaveResized(CultPlayer player) {
+        leastDimensionScale = Math.min(leastDimensionScale, scale);
+        if (scale <= dimensionScale) return;
+        dimensionScale = scale;
+        resizeBoxes(player);
+    }
+
+    /** {@code box}, one of this entity's boxes, with the size it has at {@code scale}. */
+    public SimpleCollisionBox atScale(CultPlayer player, SimpleCollisionBox box, float scale) {
+        if (scale == dimensionScale) return box;
+        double growth = (double) scale / dimensionScale - 1.0D;
+        double side = BoundingBoxSize.getWidth(player, this) * growth / 2.0D;
+        box.minX -= side;
+        box.minZ -= side;
+        box.maxX += side;
+        box.maxZ += side;
+        box.maxY += BoundingBoxSize.getHeight(player, this) * growth;
+        return box;
     }
 
     /** LivingEntity#sanitizeScale of the scale attribute, which LivingEntity#getScale returns. */
@@ -1008,12 +1034,11 @@ public class PacketEntity {
     public void onSizeHandled(int transaction) {
         if (transaction < sizeProvenAt) return;
         replacedPoses = 0;
-        replacedScale = Float.NaN;
     }
 
     /** The least scale the client may show. */
     public float leastScale() {
-        return replacedScale < scale ? replacedScale : scale;
+        return leastDimensionScale;
     }
 
     /** Whether Avatar#POSES sizes the entity by its pose. */
@@ -1339,8 +1364,7 @@ public class PacketEntity {
         double deltaY = clientPhysicalPosition.y - current.minY;
         double deltaZ = clientPhysicalPosition.z - ((current.maxZ - current.minZ) / 2 + current.minZ);
         double deltaLengthSqr = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
-        // A zero delta is a no-op shift.
-        if (deltaLengthSqr != 0.0D && (!interpolationData.usesSteppedInterpolation() || deltaLengthSqr > 1.0E-5F)) {
+        if (RootVehicleInterpolationCollision.carriesSinceLastStep(player, deltaLengthSqr)) {
             interpolationData.shiftRootVehicleTargetIfCollisionFree(player, this, new Vec3(deltaX, deltaY, deltaZ));
         }
         interpolationData.shiftTargetRotationByPhysical(clientPhysicalYaw, clientPhysicalPitch);
@@ -1371,6 +1395,17 @@ public class PacketEntity {
         SimpleCollisionBox box = exactInterpolatedLocationAfterClientTick(player);
         if (exactAfterClientTickPosition != null) return exactAfterClientTickPosition;
         return box == null ? null : positionFromCollisionBox(box, clientPhysicalPosition);
+    }
+
+    /**
+     * Moves {@code box}, the bounds of {@link #getPossibleMovementCollisionBoxes()}, to where this client tick's
+     * interpolation step leaves the entity, read before the tick runs it. A packet the client may not have handled keeps
+     * the bounds it leaves open, and an inexact step leaves {@code box} alone.
+     */
+    public SimpleCollisionBox stepForClientTick(CultPlayer player, SimpleCollisionBox box) {
+        SimpleCollisionBox stepped = exactInterpolatedLocationAfterClientTick(player);
+        if (stepped == null) return box;
+        return oldPacketLocation == null ? box.set(stepped) : box.union(stepped);
     }
 
     private SimpleCollisionBox exactInterpolatedLocationAfterClientTick(CultPlayer player) {
@@ -1628,6 +1663,39 @@ public class PacketEntity {
         }
     }
 
+    /** The one position box the client holds the entity in, before and after its interpolation's next steps, else null. */
+    public @Nullable SimpleCollisionBox restingBox() {
+        if (riding != null || oldPacketLocation != null || newPacketLocation == null) return null;
+        List<SimpleCollisionBox> boxes = getPossibleMovementCollisionBoxCandidates();
+        SimpleCollisionBox resting = boxes.getFirst();
+        for (int i = 1; i < boxes.size(); i++) {
+            if (!samePlace(resting, boxes.get(i))) return null;
+        }
+        return newPacketLocation.hasActiveInterpolationTarget()
+                        && !samePlace(resting, newPacketLocation.getTargetLocation())
+                ? null
+                : resting;
+    }
+
+    private static boolean samePlace(SimpleCollisionBox a, SimpleCollisionBox b) {
+        return Math.abs(a.minX - b.minX) < SimpleCollisionBox.COLLISION_EPSILON
+                && Math.abs(a.minY - b.minY) < SimpleCollisionBox.COLLISION_EPSILON
+                && Math.abs(a.minZ - b.minZ) < SimpleCollisionBox.COLLISION_EPSILON
+                && Math.abs(a.maxX - b.maxX) < SimpleCollisionBox.COLLISION_EPSILON
+                && Math.abs(a.maxZ - b.maxZ) < SimpleCollisionBox.COLLISION_EPSILON;
+    }
+
+    /**
+     * Places a resting entity at {@code box}, where an Entity#move of the client's own left it. Entity#setPos leaves the
+     * codec base alone: the server's next relative move adds to the last position it sent.
+     */
+    public void moveResting(SimpleCollisionBox box) {
+        Vec3 codecBase = desyncClientPos;
+        setPositionRaw(box, clientPhysicalYaw, clientPhysicalPitch);
+        markPositionInexact();
+        desyncClientPos = codecBase;
+    }
+
     /**
      * Gives a rider just settled at {@code seat} the running path of {@code handler}. The next tick shifts the target by
      * the rider's move since the handler's last step where its box fits there, and steps on from the seat.
@@ -1781,6 +1849,12 @@ public class PacketEntity {
 
     /** {@code Entity#refreshDimensions}: the current, pending and seated positions take the entity's new dimensions. */
     public void refreshDimensions(CultPlayer player) {
+        dimensionScale = scale;
+        leastDimensionScale = scale;
+        resizeBoxes(player);
+    }
+
+    private void resizeBoxes(CultPlayer player) {
         float width = BoundingBoxSize.getWidth(player, this);
         float height = BoundingBoxSize.getHeight(player, this);
         newPacketLocation.resize(width, height);
@@ -1932,7 +2006,7 @@ public class PacketEntity {
                 && received >= dataProvenAt
                 && !hasInexactPosition()
                 && replacedPoses == 0
-                && Float.isNaN(replacedScale)
+                && leastDimensionScale == dimensionScale
                 && getExactMovementCollisionBox() != null;
     }
 

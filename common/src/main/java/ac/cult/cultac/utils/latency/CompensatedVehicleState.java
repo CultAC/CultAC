@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
+import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -112,7 +113,7 @@ public final class CompensatedVehicleState implements Debuggable {
         PacketEntity root = getVelocityMovementVehicle();
         if (!player.isBedrockMovement()
                 && root != null
-                && !canClientAuthoritativelyMoveVisibleRoot(root)
+                && !clientTicksOwnRoot(root)
                 && !canServerPlayerVehicleBeLocalAuthoritative()
                 && !hasActiveInterpolationTarget(root)) {
             snapToTrackedServerPosition(root);
@@ -131,7 +132,7 @@ public final class CompensatedVehicleState implements Debuggable {
                 && root != null
                 && root.isLivingEntity()
                 && !isRiderlessRoot(root)
-                && !canClientAuthoritativelyMoveVisibleRoot(root);
+                && !clientTicksOwnRoot(root);
     }
 
     /** Whether the client's entity has no rider and rides nothing, as also until the client handles a sent mount. */
@@ -528,7 +529,13 @@ public final class CompensatedVehicleState implements Debuggable {
         serverVehicleSends++;
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (serverPlayerVehicle == null || serverPlayerVehicle != vehicleId) {
-            player.getSetbackTeleportUtil().vehicleTeleports().clearVehicleTeleports();
+            VehicleTeleportTracker answers = player.getSetbackTeleportUtil().vehicleTeleports();
+            if (player.isBedrockMovement()) {
+                answers.clearVehicleTeleports();
+            } else {
+                player.latencyUtils.addRealTimeTask(
+                        transaction, () -> answers.dropAnswersOf(left -> left != vehicleId, transaction));
+            }
         }
         // Rebuilding passengers does not interrupt the same first passenger's control of this root.
         // Keep its attachment proof; the full passenger graph still updates at this packet's receipt boundary.
@@ -576,11 +583,24 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     public void clearServerVehicle() {
+        forgetServerVehicle();
+        player.getSetbackTeleportUtil().vehicleTeleports().clearVehicleTeleports();
+    }
+
+    /**
+     * The server sent the removal of the vehicle it last seated the player on. A Java client answers the moves sent
+     * before it until it handles the removal, which then calls {@link VehicleTeleportTracker#dropAnswersOf}.
+     */
+    public void serverVehicleRemovalSent() {
+        if (player.isBedrockMovement()) clearServerVehicle();
+        else forgetServerVehicle();
+    }
+
+    private void forgetServerVehicle() {
         serverPlayerVehicle = null;
         serverPlayerVehiclePassengers = null;
         serverPlayerVehicleTransaction = null;
         dismountedMountTransaction = null;
-        player.getSetbackTeleportUtil().vehicleTeleports().clearVehicleTeleports();
     }
 
     /** The tracked entity the server last seated the player on. */
@@ -602,7 +622,7 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * Call after the saddle or harness of {@code vehicle} changes, or Mob#isSaddled's other inputs
+     * Call after the saddle or harness of {@code vehicle} or HappyGhast#staysStill changes, or Mob#isSaddled's inputs
      * ({@link ac.cult.cultac.utils.data.packetentity.ClientSaddle}), with whether the local player controlled it
      * before. The vehicle's getControllingPassenger reads them each time, so the change moves control at the client's
      * next tick, as a mount does.
@@ -651,13 +671,16 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /**
      * The yaw the root travels at: a living root's tickRidden turns it to the controller's yaw before
-     * LivingEntity#travel, while a move sent during the hand-over carries the interpolation target's rotation. A boat
-     * has no tickRidden.
+     * LivingEntity#travel, a happy ghast's and a nautilus' a part of the way, while a move sent during the hand-over
+     * carries the interpolation target's rotation. A boat has no tickRidden.
      */
     public float saddleHandOverTravelYaw(@Nullable PacketEntity vehicle, float reportedYaw) {
-        return isSaddleHandOverActiveFor(vehicle) && !isHandOverBoat(vehicle) && hasActiveServerPath(vehicle)
-                ? player.xRot
-                : reportedYaw;
+        if (!isSaddleHandOverActiveFor(vehicle) || isHandOverBoat(vehicle) || !hasActiveServerPath(vehicle)) {
+            return reportedYaw;
+        }
+        if (vehicle instanceof PacketEntityHappyGhast ghast) return ghast.getRiddenTickYaw(player.xRot);
+        if (vehicle instanceof PacketEntityNautilus nautilus) return nautilus.getRiddenTickYaw(player.xRot);
+        return player.xRot;
     }
 
     /** The pitch a living root's tickRidden turns it to before travel: getRiddenRotation's half of the rider's. */
@@ -666,6 +689,13 @@ public final class CompensatedVehicleState implements Debuggable {
                         && camel.refuseToMove(player.compensatedWorld.clientGameTime())
                 ? vehicle.clientPhysicalPitch
                 : player.yRot * 0.5F;
+    }
+
+    /** The client ran the tick whose end the timer rejected, which acceptedClientTick does not count. */
+    public void onRejectedTickEnd() {
+        if (saddleHandOverVehicleId == null) return;
+        saddleHandOverLastClientTick--;
+        saddleHandOverTravelClientTick--;
     }
 
     private boolean isSaddleHandOverActiveFor(@Nullable PacketEntity vehicle) {
@@ -947,12 +977,22 @@ public final class CompensatedVehicleState implements Debuggable {
         return !player.isBedrockMovement()
                 && vehicle != null
                 && vehicle == getVelocityMovementVehicle()
-                && (canClientAuthoritativelyMoveVisibleRoot(vehicle)
+                && (clientTicksOwnRoot(vehicle)
                         || player.packetStateData.clientTickVehicleMoveThisClientTick);
     }
 
     public boolean canClientAuthoritativelyMoveVisibleRoot(@Nullable PacketEntity vehicle) {
         return vehicle != null && passengerIndex(vehicle) == 0 && canLocalClientAuthoritativelyMove(vehicle);
+    }
+
+    /**
+     * {@link #canClientAuthoritativelyMoveVisibleRoot} in the client's own ticks: a rider on a back seat follows the
+     * server's path until it handles the passengers that seat it first. Its answer to a move sent with those passengers
+     * arrives ahead of their proof.
+     */
+    public boolean clientTicksOwnRoot(@Nullable PacketEntity vehicle) {
+        return canClientAuthoritativelyMoveVisibleRoot(vehicle)
+                && vehicle.passengers.indexOf(entities.playerEntity) <= 0;
     }
 
     /**
@@ -1054,6 +1094,23 @@ public final class CompensatedVehicleState implements Debuggable {
                 && player.lastTransactionReceived.get() >= serverPlayerVehicleTransaction;
     }
 
+    /**
+     * Whether the client can have handled the set_passengers of the server's vehicle: it has answered the ping before
+     * the packet, whose own proof follows it.
+     */
+    public boolean mayClientHaveServerVehicle() {
+        return serverPlayerVehicle != null
+                && serverPlayerVehicleTransaction != null
+                && player.lastTransactionReceived.get() >= serverPlayerVehicleTransaction - 1;
+    }
+
+    /** Whether the ping of the mount the server now has the player in follows the ping {@code transaction}. */
+    public boolean seatedAgainAfter(int transaction) {
+        return containsLocalPlayer(serverPlayerVehiclePassengers)
+                && serverPlayerVehicleTransaction != null
+                && serverPlayerVehicleTransaction > transaction;
+    }
+
     public boolean hasPendingServerDismount() {
         return serverPlayerVehicle != null
                 && serverPlayerVehiclePassengers == null
@@ -1145,6 +1202,7 @@ public final class CompensatedVehicleState implements Debuggable {
 
     public boolean applyVehiclePassengers(int vehicleId, int[] passengerIds) {
         PacketEntity previousRoot = entities.playerEntity.getRiding();
+        boolean steeredBefore = previousRoot != null && previousRoot.passengers.indexOf(entities.playerEntity) == 0;
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (vehicle == null) return false;
         for (PacketEntity passenger : vehicle.passengers) {
@@ -1175,14 +1233,20 @@ public final class CompensatedVehicleState implements Debuggable {
             if (stood != null && stood[i] != null) entities.holdWhereItStood(passenger, stood[i]);
         }
         PacketEntity riding = entities.playerEntity.getRiding();
-        if (riding != null && riding != previousRoot) entities.seatChanged(held);
+        if (riding != null && riding != previousRoot) {
+            entities.seatChanged(held);
+            entities.localPlayerMounted(previousRoot != null);
+        } else if (previousRoot != null && riding == null) {
+            entities.localPlayerDismounted();
+        }
         entities.updatePassengerPositions();
         seedStartingVelocityIfRootChanged(previousRoot);
         // ServerboundMoveVehiclePacket#fromEntity reports a newly controlled root's interpolation target while it runs.
+        // A rider also takes control of the root it already rides, once the passenger before it leaves.
         PacketEntity root = entities.playerEntity.getRiding();
         if (!player.isBedrockMovement()
                 && root != null
-                && root != previousRoot
+                && (root != previousRoot || !steeredBefore)
                 && canClientAuthoritativelyMoveVisibleRoot(root)) {
             startSaddleHandOver(root);
         }

@@ -8,7 +8,9 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPositionWorlds;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -18,6 +20,7 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonData;
 import ac.cult.cultac.utils.data.PistonPushes;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
@@ -49,6 +52,11 @@ public final class CompensatedWorldPistons {
     private Direction noClip;
     // The last block-entity pass's shoves of the local player; null when it had none or the position was set since.
     private UnreportedShove unreportedShove;
+    // The unreportedShove of the pass before the one that ended this client tick.
+    private UnreportedShove shoveBeforeTick;
+    private boolean judgesEndedTravel;
+    // The last pass's remote entities, until settleShovedEntities.
+    private List<EntityPass> shovedEntities = List.of();
 
     // Entity#pistonDeltas and pistonDeltasGameTime of the local player
     private final double[] pistonDeltas = new double[3];
@@ -208,7 +216,8 @@ public final class CompensatedWorldPistons {
             applyClientPistonMoveBlocks(pos, direction, true, structure);
             int pistonState = world.getBlockStateIdAt(pos);
             if (isPistonBlock(pistonState) && BlockProps.EXTENDED.has(pistonState)) {
-                world.updateClientLevelBlock(pos.getX(), pos.getY(), pos.getZ(), BlockProps.EXTENDED.with(pistonState, true));
+                world.updateClientLevelBlock(
+                        pos.getX(), pos.getY(), pos.getZ(), BlockProps.EXTENDED.with(pistonState, true));
             }
             return;
         }
@@ -358,7 +367,9 @@ public final class CompensatedWorldPistons {
     }
 
     void tickClientTickEnd() {
+        shoveBeforeTick = unreportedShove;
         unreportedShove = null;
+        shovedEntities = List.of();
         if (!activePistons.isEmpty()) {
             captureClientTickPistonMovement();
             activePistons.removeIf(PistonData::tickIfGuaranteedFinished);
@@ -369,12 +380,14 @@ public final class CompensatedWorldPistons {
     void clear() {
         activePistons.clear();
         movingPistonStates.clear();
+        shovedEntities = List.of();
         newLocalPlayer();
     }
 
     /** A new LocalPlayer starts with empty Entity#pistonDeltas where the server places it. */
     public void newLocalPlayer() {
         unreportedShove = null;
+        shoveBeforeTick = null;
         Arrays.fill(pistonDeltas, 0.0D);
         pistonDeltasGameTime = 0L;
     }
@@ -408,15 +421,26 @@ public final class CompensatedWorldPistons {
         return context.getFromMaximumExtent().union(context.getToMaxPose());
     }
 
-    public boolean mayHavePushedOnLastClientTick(SimpleCollisionBox playerBox) {
+    /** Every push the pass that ended this client tick may have given {@code playerBox}; empty when none. */
+    public SimpleCollisionBox pushOnLastClientTick(SimpleCollisionBox playerBox) {
         // These boxes describe the block-entity phase captured at tick-end.
         // Query before a later position correction replaces the player's box;
         // that correction preserves Entity#onGround even when it removes the shove.
-        if (activePistons.isEmpty()) return false;
-        return usesClientTickEndPistonPhase()
-                && !tickPlayerInPistonPushingArea(playerBox.copy())
-                        .getPistonPush()
-                        .isEmpty();
+        return activePistons.isEmpty() || !usesClientTickEndPistonPhase()
+                ? new SimpleCollisionBox()
+                : tickPlayerInPistonPushingArea(playerBox.copy()).getPistonPush();
+    }
+
+    /**
+     * Whether the travel judged next is the one of the client tick whose pass has run already, as at a tick end without
+     * a movement packet: it started from the pass before.
+     */
+    public void judgeEndedTravel(boolean ended) {
+        judgesEndedTravel = ended;
+    }
+
+    private UnreportedShove shoveBeforeTravel() {
+        return judgesEndedTravel ? shoveBeforeTick : unreportedShove;
     }
 
     /**
@@ -424,8 +448,32 @@ public final class CompensatedWorldPistons {
      * Entity#move with MoverType.PISTON that goes up clears Entity#onGround.
      */
     public boolean shovedUp() {
-        UnreportedShove shove = unreportedShove;
+        UnreportedShove shove = shoveBeforeTravel();
         return shove != null && shove.to().y > shove.from().y && !shove.onGround();
+    }
+
+    /** Whether the pass that ended this client tick moved the player and its last Entity#move met nothing below. */
+    public boolean clearedGround() {
+        UnreportedShove shove = shoveBeforeTravel();
+        return shove != null && !shove.onGround();
+    }
+
+    /**
+     * Whether a block cut a shove up or down of the pass after the client reported {@code reported}, or an entity may
+     * have: Entity#move then zeroes the y of deltaMovement, also where the shove moves nothing.
+     */
+    public boolean endedFall(Vec3 reported) {
+        UnreportedShove shove = shoveBeforeTravel();
+        return shove != null && shove.cutVertically() && shove.from().equals(reported);
+    }
+
+    /**
+     * Whether an entity the client collides with stood by the way of the pass after the client reported
+     * {@code reported}. Entity#collide ends the pass at the bounding box of such an entity.
+     */
+    public boolean mayHaveMetEntity(Vec3 reported) {
+        UnreportedShove shove = shoveBeforeTravel();
+        return shove != null && shove.mayMeetEntity() && shove.from().equals(reported);
     }
 
     /**
@@ -433,7 +481,7 @@ public final class CompensatedWorldPistons {
      * travel; null when none did or the pass is not modeled for the client.
      */
     public Vec3 unreportedMovement(Vec3 reported) {
-        UnreportedShove shove = unreportedShove;
+        UnreportedShove shove = shoveBeforeTravel();
         return shove != null && shove.from().equals(reported) ? shove.to().subtract(reported) : null;
     }
 
@@ -584,7 +632,9 @@ public final class CompensatedWorldPistons {
                 unionSignedAxis(pistonPushes, direction, shove);
             }
 
-            if (movementIntersects && data.hasSlimeBlock) {
+            if (movementIntersects
+                    && data.hasSlimeBlock
+                    && (!currentPass || reportedEnd == null || endsAtSweep(movementBoxes, direction, reportedEnd))) {
                 if (launches == null) launches = new HashSet<>();
                 launches.add(direction);
             }
@@ -659,6 +709,19 @@ public final class CompensatedWorldPistons {
         return Math.abs(past - PISTON_ENTITY_PUSH_EPSILON) <= eps;
     }
 
+    /**
+     * Whether {@code end} is no farther along the movement than a shove out of one of {@code areas} leaves a box: past
+     * that, PistonMovingBlockEntity#moveCollidedEntities did not reach the box where its travel ended.
+     */
+    private static boolean endsAtSweep(
+            List<SimpleCollisionBox> areas, Direction direction, SimpleCollisionBox end) {
+        for (SimpleCollisionBox area : areas) {
+            if (movementNeededToExit(area, direction, end)
+                    >= -PISTON_ENTITY_PUSH_EPSILON - SimpleCollisionBox.COLLISION_EPSILON) return true;
+        }
+        return false;
+    }
+
     private static boolean intersectsAny(SimpleCollisionBox playerBox, List<SimpleCollisionBox> boxes) {
         for (SimpleCollisionBox box : boxes) {
             if (playerBox.isIntersected(box)) {
@@ -713,7 +776,8 @@ public final class CompensatedWorldPistons {
 
     private void tickMovingPistonStates() {
         if (movingPistonStates.isEmpty()) return;
-        LocalPlayerPass pass = shovesUnreported() ? new LocalPlayerPass() : null;
+        ShovePass pass = shovesUnreported() ? localPlayerPass() : null;
+        List<EntityPass> entityPasses = entityPasses();
         // PistonMovingBlockEntity#tick sets its finished block before the next block entity's tick.
         for (MovingPistonState state : new ArrayList<>(movingPistonStates.values())) {
             long key = state.pos().asLong();
@@ -722,14 +786,70 @@ public final class CompensatedWorldPistons {
                 continue;
             }
             if (pass != null) pass.shoveBy(state);
+            for (EntityPass entityPass : entityPasses) entityPass.shoveBy(state);
             if (state.tickIfGuaranteedFinished()) {
                 movingPistonStates.remove(key, state);
                 finishMovingPistonState(state);
             }
         }
-        if (pass != null && pass.moved) {
-            unreportedShove = new UnreportedShove(pass.from, pass.position, pass.onGround);
+        if (pass != null && (pass.moved || pass.cutVertically)) {
+            unreportedShove = new UnreportedShove(
+                    pass.from, pass.position, pass.onGround, pass.cutVertically, pass.mayMeetEntity);
         }
+        shovedEntities = entityPasses;
+    }
+
+    /**
+     * Places the entities this tick's pass shoved. Level#tickBlockEntities follows ClientLevel#tickEntities, where they
+     * pushed from their old places, so it must run after the tick-end handlers.
+     */
+    void settleShovedEntities() {
+        List<EntityPass> shoved = shovedEntities;
+        shovedEntities = List.of();
+        for (EntityPass entityPass : shoved) entityPass.settle();
+    }
+
+    /**
+     * The resting entities around the moving pistons that can push the player: PistonMovingBlockEntity shoves every
+     * entity on the client too, and one the server never moves stays where the shove left it. Only for the clients whose
+     * look packets {@link PacketEntity} interpolates to the entity's own position. The vehicle the local player rides is
+     * left to {@link #tickPlayerInPistonPushingArea}: its next travel takes the shove from the place it reported.
+     */
+    private List<EntityPass> entityPasses() {
+        ClientVersion version = player.getClientVersion();
+        if (player.isBedrockMovement()
+                || version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_2
+                || !world.clientRunsNormally()) {
+            return List.of();
+        }
+        PacketEntity selfRoot = player.compensatedEntities.selfRidingRoot();
+        PacketEntity serverRoot = player.compensatedEntities.serverVehicleRoot();
+        List<EntityPass> passes = null;
+        for (PacketEntity entity : player.compensatedEntities.pushOrCollideCandidates()) {
+            if (!entity.isLivingEntity()
+                    || entity.type == EntityTypeIds.SHULKER
+                    || entity == selfRoot
+                    || entity == serverRoot
+                    || !nearMovingPiston(entity)) continue;
+            SimpleCollisionBox box = entity.restingBox();
+            if (box == null) continue;
+            if (passes == null) passes = new ArrayList<>();
+            passes.add(new EntityPass(entity, box));
+        }
+        return passes == null ? List.of() : passes;
+    }
+
+    private boolean nearMovingPiston(PacketEntity entity) {
+        Vec3 position = entity.clientPhysicalPosition;
+        if (position == null) return false;
+        for (MovingPistonState state : movingPistonStates.values()) {
+            BlockPos pos = state.pos();
+            if (state.progress() < 1.0F
+                    && Math.abs(position.x - pos.getX()) < 4.0D
+                    && Math.abs(position.y - pos.getY()) < 6.0D
+                    && Math.abs(position.z - pos.getZ()) < 4.0D) return true;
+        }
+        return false;
     }
 
     /**
@@ -744,6 +864,7 @@ public final class CompensatedWorldPistons {
     /** The client was placed at a position of the server's, which replaces the one a shove left. */
     void positionSet() {
         unreportedShove = null;
+        shoveBeforeTick = null;
     }
 
     /**
@@ -751,7 +872,7 @@ public final class CompensatedWorldPistons {
      * whose Minecraft#tick and PistonMovingBlockEntity this models: 1.21.11, 26.1 and 26.2. 26.3 reports after the pass.
      * The shove a rider's own box takes until its next Entity#positionRider is not modeled: it picks from its seat.
      */
-    private boolean shovesUnreported() {
+    public boolean shovesUnreported() {
         ClientVersion version = player.getClientVersion();
         return !player.isBedrockMovement()
                 && (version == ClientVersion.V_1_21_11
@@ -779,16 +900,37 @@ public final class CompensatedWorldPistons {
     }
 
     /** {@code from}: the last position reported; {@code to}: where the shoves after it left the player. */
-    private record UnreportedShove(Vec3 from, Vec3 to, boolean onGround) {}
+    private record UnreportedShove(
+            Vec3 from, Vec3 to, boolean onGround, boolean cutVertically, boolean mayMeetEntity) {}
 
-    /** The local player through one Level#tickBlockEntities, moving piston by moving piston. */
-    private final class LocalPlayerPass {
-        private final Vec3 from = new Vec3(player.x, player.y, player.z);
-        private Vec3 position = from;
-        private SimpleCollisionBox box = GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z);
-        private boolean onGround = player.onGround;
-        private final BlockPos support = honeyMoves() ? supportAfterTravel() : null;
-        private boolean moved;
+    private ShovePass localPlayerPass() {
+        return new ShovePass(
+                new Vec3(player.x, player.y, player.z),
+                GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z),
+                player.onGround,
+                true);
+    }
+
+    /** One entity through one Level#tickBlockEntities, moving piston by moving piston. */
+    private class ShovePass {
+        final Vec3 from;
+        Vec3 position;
+        private SimpleCollisionBox box;
+        private boolean onGround;
+        private final BlockPos support;
+        private final boolean localPlayer;
+        boolean moved;
+        private boolean cutVertically;
+        private boolean mayMeetEntity;
+
+        private ShovePass(Vec3 from, SimpleCollisionBox box, boolean onGround, boolean localPlayer) {
+            this.from = from;
+            this.position = from;
+            this.box = box;
+            this.onGround = onGround;
+            this.localPlayer = localPlayer;
+            this.support = localPlayer && honeyMoves() ? supportAfterTravel() : null;
+        }
 
         private boolean honeyMoves() {
             for (MovingPistonState state : movingPistonStates.values()) {
@@ -817,7 +959,7 @@ public final class CompensatedWorldPistons {
         }
 
         /** PistonMovingBlockEntity#tick's moveCollidedEntities, then its moveStuckEntities. */
-        private void shoveBy(MovingPistonState state) {
+        void shoveBy(MovingPistonState state) {
             if (state.progress() >= 1.0F || !near(state.pos())) return;
             Direction direction = state.movementDirection();
             double movement = 0.0D;
@@ -871,6 +1013,10 @@ public final class CompensatedWorldPistons {
             return false;
         }
 
+        double limit(int axis, double movement) {
+            return limitMovement(axis, movement);
+        }
+
         private double pushFor(double movement) {
             return Math.min(movement, PISTON_PROGRESS_PER_CLIENT_TICK) + PISTON_ENTITY_PUSH_EPSILON;
         }
@@ -879,10 +1025,14 @@ public final class CompensatedWorldPistons {
         private void move(Direction clipped, Direction direction, double amount) {
             int step = direction.getStepX() + direction.getStepY() + direction.getStepZ();
             int axis = direction.getStepX() != 0 ? 0 : direction.getStepY() != 0 ? 1 : 2;
-            double delta = limitMovement(axis, amount * step);
+            double delta = limit(axis, amount * step);
             if (Math.abs(delta) <= 1.0E-5F) return;
 
             Vec3 wanted = new Vec3(axis == 0 ? delta : 0.0D, axis == 1 ? delta : 0.0D, axis == 2 ? delta : 0.0D);
+            boolean entity = localPlayer
+                    && EntityPositionWorlds.mayMeetEntity(
+                            player, position, box.copy().expandToCoordinate(wanted.x, wanted.y, wanted.z));
+            mayMeetEntity |= entity;
             Vec3 collided;
             noClip = clipped;
             try {
@@ -895,6 +1045,40 @@ public final class CompensatedWorldPistons {
             box = box.copy().offset(applied.x, applied.y, applied.z);
             onGround = wanted.y < 0.0D && wanted.y != collided.y;
             moved |= applied.x != 0.0D || applied.y != 0.0D || applied.z != 0.0D;
+            cutVertically |= wanted.y != 0.0D && (entity || wanted.y != collided.y);
+        }
+    }
+
+    /** A resting remote entity's pass; Entity#limitPistonMovement counts its own shoves. */
+    private final class EntityPass extends ShovePass {
+        private final PacketEntity entity;
+        private final SimpleCollisionBox resting;
+        private final double[] deltas = new double[3];
+
+        private EntityPass(PacketEntity entity, SimpleCollisionBox resting) {
+            super(
+                    new Vec3(
+                            (resting.minX + resting.maxX) / 2.0D,
+                            resting.minY,
+                            (resting.minZ + resting.maxZ) / 2.0D),
+                    entity.toBoundingBox(player, resting.copy()),
+                    entity.onGround,
+                    false);
+            this.entity = entity;
+            this.resting = resting;
+        }
+
+        @Override
+        double limit(int axis, double movement) {
+            double before = deltas[axis];
+            deltas[axis] = Math.clamp(before + movement, -MAX_PISTON_MOVEMENT_PER_TICK, MAX_PISTON_MOVEMENT_PER_TICK);
+            return deltas[axis] - before;
+        }
+
+        private void settle() {
+            if (!moved || entity.getRiding() != null) return;
+            entity.moveResting(
+                    resting.copy().offset(position.x - from.x, position.y - from.y, position.z - from.z));
         }
     }
 

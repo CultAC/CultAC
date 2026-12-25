@@ -20,7 +20,22 @@ class JavaRepeatedEntityLerpTest {
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_2", "V_26_3"})
     void aDuplicateTargetItsBoxCannotRebuildKeepsTheRunningLerp(ClientVersion version) throws Exception {
-        double x = 0.20041362610221333;
+        assertDuplicateKeepsLerp(version, 0.21);
+    }
+
+    /** Beside 2^24 the sides of the box round to different steps, which moves its centre 1.86E-9 blocks. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aDuplicateTargetBesideAPowerOfTwoKeepsTheRunningLerp(ClientVersion version) throws Exception {
+        double x = 16777215.99;
+        double half = 1.375F / 2.0;
+        assertEquals(1.86E-9, Math.abs((x + half - (x - half)) / 2 + (x - half) - x), 1.0E-11);
+        assertDuplicateKeepsLerp(version, x);
+    }
+
+    private static void assertDuplicateKeepsLerp(ClientVersion version, double x) throws Exception {
         ProtocolVersion protocol = switch (version) {
             case V_1_21_11 -> ProtocolVersion.V1_21_11;
             case V_26_2 -> ProtocolVersion.V26_2;

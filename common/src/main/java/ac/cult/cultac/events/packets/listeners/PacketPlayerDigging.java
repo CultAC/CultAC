@@ -26,7 +26,7 @@ public class PacketPlayerDigging {
                 && !item.nextDamageWillBreak()
                 && (RiptideUtil.getRiptideLevel(item) <= 0
                         || RiptideUtil.inWaterOrRain(player).determineOptimistically())) {
-            RiptideUtil.startTrackedUse(player, hand);
+            RiptideUtil.useTrident(player, hand, item);
         } else {
             RiptideUtil.clearTrackedUse(player);
         }
@@ -72,7 +72,10 @@ public class PacketPlayerDigging {
                     state.riptideLevel = j;
                     state.riptideAlternativeLevel = other != j ? other : 0;
                     state.riptideReleaseCertain =
-                            other > 0 && !releaseMayBeCancel(player) && RiptideUtil.isCertainRiptideRelease(player);
+                            other > 0
+                                    && !releaseMayBeCancel(player)
+                                    && RiptideUtil.isCertainlyCharged(player)
+                                    && RiptideUtil.isCertainRiptideRelease(player);
                 }
                 player.riptideSpinAttackTicks = 20;
                 player.riptideSpinCertain = state.riptideReleaseCertain;

@@ -53,6 +53,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateMobEffect;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.EntityDelta;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
@@ -73,6 +74,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHook;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.data.packetentity.RiderInterpolation;
@@ -80,6 +82,7 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
@@ -92,6 +95,8 @@ import java.util.function.Consumer;
 import org.jetbrains.annotations.Nullable;
 
 public class PacketEntityReplication extends CultProcessor implements CheckListener, ClientTickEndListener {
+    private static final int REJECTED_STEP_TICKS = 20;
+
     private static final int VIA_INTERPOLATION_STEP_TICKS = 3;
     private static final Vec3 SELF_DISMOUNT_VELOCITY = Vec3.ZERO;
     /**
@@ -112,6 +117,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private final PacketHandlerEntityTransform transformScratch = new PacketHandlerEntityTransform();
     // Client ticks ended; a TrackerData handler transform holds only in the tick it was written in.
     private long transformTick;
+    private long rejectedStepTick = -REJECTED_STEP_TICKS;
     // Whether the entities after the local player wait for the tick-end travel of this client tick.
     private boolean entitiesHeldAfterTravel;
     // Reused by tickInEntityMapOrder.
@@ -561,7 +567,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        tickEntityInterpolationAtClientTickEnd(holdsEntitiesAfterUnsentTravel());
+        if (player.checkManager.isDispatchingTickEnd()) player.compensatedEntities.findTickedResizing();
+        tickEntityInterpolationAtClientTickEnd(holdsEntitiesAfterUnsentTravel(), receivedClientTickEnd());
         player.compensatedEntities.tickUntrackedRiderInterpolations();
         if (!entitiesHeldAfterTravel) recountPushersAfterPlayer();
         player.compensatedEntities.vehicles.onClientTickEnd();
@@ -569,6 +576,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         player.compensatedEntities.recordRideTickSeat();
         player.compensatedEntities.vehicles.updateServerControlledSafeSetbackPositionOnTickEnd();
         transformTick++;
+    }
+
+    /**
+     * The client ran the tick whose end the timer rejected, and its ClientLevel#tickEntities stepped every entity. The
+     * tick's attacks were picked before that step. A vehicle the player steers steps with its own travel.
+     */
+    public void onRejectedTickEnd() {
+        if (player.isBedrockMovement() || player.inVehicle()) return;
+        if (transformTick - rejectedStepTick < REJECTED_STEP_TICKS) return;
+        tickEntityInterpolationAtClientTickEnd(false, true);
+        player.compensatedEntities.tickUntrackedRiderInterpolations();
+        player.compensatedEntities.vehicles.onClientTickEnd();
+        rejectedStepTick = ++transformTick;
     }
 
     /**
@@ -587,7 +607,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         PacketStateData state = player.packetStateData;
         return player.localPlayerTicks()
                 && player.checkManager.isDispatchingTickEnd()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                 && !state.receivedMovementThisClientTick
                 && !state.hasPassengerRotationThisClientTick()
                 && !player.compensatedEntities.vehicles.hasClientPlayerPassengerState();
@@ -595,7 +615,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     /** A Bedrock client tick's lerp step for every remote actor, taken when its PlayerAuthInput is handled. */
     public void tickBedrockClient() {
-        tickEntityInterpolationAtClientTickEnd(false);
+        tickEntityInterpolationAtClientTickEnd(false, false);
         transformTick++;
     }
 
@@ -612,10 +632,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (lastPrediction != null) WorldStageBuilder.recountCollidingTickingAfterPlayer(player, lastPrediction);
     }
 
-    private void tickEntityInterpolationAtClientTickEnd(boolean holdAfterSelf) {
+    private void tickEntityInterpolationAtClientTickEnd(boolean holdAfterSelf, boolean receivedClientTickEnd) {
         tickEntitiesAfterTravel();
         player.compensatedEntities.onClientTick();
-        boolean tickingReliably = receivedClientTickEnd() || player.isTickingReliablyFor(3);
+        boolean tickingReliably = receivedClientTickEnd || player.isTickingReliablyFor(3);
         if (player.isBedrockMovement()) {
             PacketEntity controlledVehicle = BedrockVehicleControl.controlledVehicle(player);
             player.compensatedEntities.forEachTrackedEntity(
@@ -643,19 +663,21 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         } else {
             player.compensatedEntities.seatHeldRiders();
             player.compensatedEntities.findRideTicks();
-            tickInEntityMapOrder(tick);
+            entitiesHeldAfterTravel = tickInEntityMapOrder(tick, holdAfterSelf);
         }
     }
 
     /**
      * Entity map order is not the client's: a projectile stops at the dragon parts its own place in the client's order
-     * gives it, which it reads once every dragon has ticked.
+     * gives it, which it reads once every dragon has ticked. Returns whether the entities after the local player wait for
+     * its tick-end travel, which they do only with no dragon to read.
      */
-    private void tickInEntityMapOrder(Consumer<PacketEntity> tick) {
+    private boolean tickInEntityMapOrder(Consumer<PacketEntity> tick, boolean holdAfterSelf) {
         CompensatedEntities entities = player.compensatedEntities;
         if (entities.enderDragons().isEmpty()) {
+            if (holdAfterSelf) return entities.forEachTrackedEntityBeforeSelf(tick);
             entities.forEachTrackedEntity(tick);
-            return;
+            return false;
         }
         // CheckManager goes on after an exception in a tick, which leaves that tick's projectiles here.
         projectilesAfterDragons.clear();
@@ -665,6 +687,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         });
         projectilesAfterDragons.forEach(tick);
         projectilesAfterDragons.clear();
+        return false;
     }
 
     /** Minecraft#tick sends ServerboundClientTickEndPacket after every ClientLevel#tickEntities. */
@@ -1114,6 +1137,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             return;
         }
         PacketEntity entity = player.compensatedEntities.getEntity(teleport.entityId());
+        // ClientPacketListener#handleTeleportEntity sets the deltaMovement of the vehicle the player steers, too.
+        if (entity != null && entity == player.compensatedEntities.vehicles.getVelocityMovementVehicle()) {
+            player.checkManager.getListener(VehiclePredictionRunner.class).onVehicleVelocity();
+        }
         TrackerData data = player.compensatedEntities.getTrackedEntity(teleport.entityId());
         PacketHandlerEntityTransform source = packetHandlerTransformSource(entity, data, transformScratch);
         Vec3 sourcePosition = source.position();
@@ -1492,18 +1519,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         boolean affectsPlayer = entityID == player.entityID || isDirectlyAffectingPlayer(player, entityID);
         int proven = proveHandled(event, affectsPlayer ? Proof.BEFORE_NEXT_TICK : entityProof());
         player.latencyUtils.addRealTimeTask(
-                proven, sinceLastLogin(() -> player.compensatedEntities.updateAttributes(entityID, values, proven)));
-        if (hasScale(values)) retireSizeAt(entityID, proven);
+                proven, sinceLastLogin(() -> player.compensatedEntities.updateAttributes(entityID, values)));
     }
 
-    private static boolean hasScale(List<AttributeSnapshot> values) {
-        for (AttributeSnapshot snapshot : values) {
-            if (snapshot.attribute().equals("minecraft:scale")) return true;
-        }
-        return false;
-    }
-
-    // Once the client answers provenAt, entityID's size replacements proven by it are retired.
+    // Once the client answers provenAt, entityID's pose replacements proven by it are retired.
     private void retireSizeAt(int entityID, int provenAt) {
         player.latencyUtils.addRealTimeTask(provenAt, () -> {
             PacketEntity entity = player.compensatedEntities.getEntity(entityID);
@@ -1526,7 +1545,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             Runnable apply = () -> {
                 if (player.usesModernJavaItemUse()) {
                     player.clientItemUse.completionHandled();
+                    var main = player.getInventory().getHandItem(Hand.MAIN_HAND);
+                    var off = player.getInventory().getHandItem(Hand.OFF_HAND);
                     ac.cult.cultac.utils.blockplace.ClientBlockActions.completeUse(player);
+                    player.itemUseBurst.clientCompleted(main, off);
                     player.clientItemUse.release();
                 }
                 var storage = player.getInventory().inventory.getInventoryStorage();
@@ -1536,6 +1558,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             player.latencyUtils.addRealTimeTask(
                     proof != null ? proof.transaction() : player.lastTransactionSent.get() + 1, apply);
         }
+        if ((status == 47 || status == 48) && entityId == player.entityID)
+            player.itemUseBurst.serverBroke(status == 47 ? Hand.MAIN_HAND : Hand.OFF_HAND);
         if (status == 3) {
             // LivingEntity.handleEntityEvent sets non-player health to zero. Keep the action
             // predicate on the client-confirmed boundary; existing movement death handling stays below.
@@ -1591,9 +1615,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     PacketEntity owner = player.compensatedEntities.getEntity(hookEntity.owner);
                     if (owner == null) return;
 
-                    player.compensatedEntities.fishingRodPulls.add(new FishingRodPull(
+                    player.compensatedEntities.fishingRodPulls.add(FishingRodPull.of(
                             player.compensatedEntities.currentMovementBox(owner),
-                            hookEntity.pullPositions(player)));
+                            hookEntity.pullPositions(player),
+                            BoundingBoxSize.getWidth(player, owner),
+                            BoundingBoxSize.getHeight(player, owner)));
                 }
             };
             whenHandled(event, Proof.BEFORE_NEXT_TICK, applyHookPull);
@@ -1682,6 +1708,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     leftVehicle(dismountSeat, hadRideTick, resync);
                 }
                 player.compensatedEntities.vehicles.clearServerVehicle(vehicleId, transaction);
+                // A mount on another vehicle sent since then keeps the answers queued.
+                Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
+                if (!player.isBedrockMovement() && serverVehicle != null && serverVehicle != vehicleId) {
+                    player.getSetbackTeleportUtil()
+                            .vehicleTeleports()
+                            .dropAnswersOf(left -> left == vehicleId, transaction);
+                }
                 // Vehicle-switch state changes at the passenger transaction boundary.
                 player.vehicleData.wasVehicleSwitch = true;
             });
@@ -2001,7 +2034,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 }
                 // A sent dismount stays pending until its own transaction; the client ejected the player before this.
                 if (!player.compensatedEntities.vehicles.hasPendingServerDismount()) {
-                    player.compensatedEntities.vehicles.clearServerVehicle();
+                    player.compensatedEntities.vehicles.serverVehicleRemovalSent();
                 }
             }
             TrackerData tracked = player.compensatedEntities.serverPositionsMap.remove(entityID);
@@ -2019,11 +2052,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     ? null
                     : player.compensatedEntities.dismountSeat(riding);
             boolean hadRideTick = player.checkManager.getSimulationProcessor().hasRideTick();
+            if (!player.isBedrockMovement()) {
+                player.getSetbackTeleportUtil()
+                        .vehicleTeleports()
+                        .dropAnswersOf(destroyEntityIds::contains, removedAt);
+            }
             for (int integer : destroyEntityIds) {
                 player.compensatedEntities.onRemovalProven(integer, removedAt);
                 player.compensatedEntities.clientItems.handled(integer);
                 if (!player.isBedrockMovement() && level == player.compensatedWorld.level())
                     player.compensatedEntities.removeEntity(integer);
+            }
+            if (riding == null && !player.isBedrockMovement()) {
+                player.getSetbackTeleportUtil().vehicleTeleports().reissueDroppedVehicleSetback();
             }
             if (riding != null && !player.compensatedEntities.getSelf().inVehicle()) {
                 leftVehicle(dismountSeat, hadRideTick, resync);
@@ -2422,6 +2463,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         player);
             }
         }
+        // A shulker has no interpolation: Entity#setPos remakes its box, which Shulker#makeBoundingBox sizes at the
+        // current scale.
+        if (movement.hasPosition && entity instanceof PacketEntityShulker && entity.isResizing()) {
+            entity.refreshDimensions(player);
+        }
         markUncertainPosition(entity, movement);
         applyDeltaMovementUpdate(entity, movement.deltaMovement);
         clearPacketHandlerDeltaMovement(movement);
@@ -2586,7 +2632,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     /** ClientPacketListener#handleMoveEntity ignores the position of a root the player rode when it handled it. */
     private boolean isLocalAuthoritativeRootVehicle(EntityMovement movement) {
         return movement.ridingWhenHandled
-                && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(
+                && player.compensatedEntities.vehicles.clientTicksOwnRoot(
                         player.compensatedEntities.getEntity(movement.entityId));
     }
 

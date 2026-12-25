@@ -12,6 +12,7 @@ import java.util.function.IntFunction;
  */
 public final class ClientAttackStrength {
     private static final int SATURATED = 1 << 20;
+    private static final int NONE = -1;
 
     private int minTicker;
     private int maxTicker;
@@ -27,6 +28,11 @@ public final class ClientAttackStrength {
     private SimItemStack lastMainHand = SimItemStack.EMPTY;
     // Player#lastItemInMainHand before the previous tick's Player#tick
     private SimItemStack previousLastMainHand = SimItemStack.EMPTY;
+    // This tick held an action that sends the selected slot first, or that resets the ticker.
+    private boolean selectedSlotSent;
+    private boolean dropped;
+    // The maximum without the reset of the slot claimed in the previous tick, or NONE.
+    private int maxTickerWithoutSwap = NONE;
 
     /**
      * Player#tick: the ticker increments, then a different main-hand item resets it. A slot the client claimed this
@@ -37,7 +43,10 @@ public final class ClientAttackStrength {
     public void onClientTick(SimItemStack mainHand, boolean claimedSlotChanged) {
         SimItemStack beforePreviousTick = previousLastMainHand;
         previousLastMainHand = lastMainHand;
+        maxTickerWithoutSwap = NONE;
         onClientTickEnd();
+        boolean swapSeen = selectedSlotSent;
+        selectedSlotSent = false;
         minTicker = Math.min(minTicker + 1, SATURATED);
         maxTicker = Math.min(maxTicker + 1, SATURATED);
         ticksSinceTouch = Math.min(ticksSinceTouch + 1, SATURATED);
@@ -48,7 +57,10 @@ public final class ClientAttackStrength {
         if (!lastMainHand.matches(mainHand)) {
             if (!isSameItem(lastMainHand, mainHand)) {
                 minTicker = 0;
-                if (claimedSlotChanged && !isSameItem(beforePreviousTick, mainHand)) maxTicker = Math.min(maxTicker, 1);
+                if (claimedSlotChanged && !isSameItem(beforePreviousTick, mainHand)) {
+                    if (!swapSeen) maxTickerWithoutSwap = maxTicker;
+                    maxTicker = Math.min(maxTicker, 1);
+                }
             }
             lastMainHand = mainHand.copy();
         } else if (lastMainHand.patch() != mainHand.patch()
@@ -56,6 +68,32 @@ public final class ClientAttackStrength {
             // An equal stack: its copy shares the held stack's components, so later ticks compare them by reference.
             lastMainHand = mainHand.copy();
         }
+    }
+
+    /**
+     * MultiPlayerGameMode#tick sends a slot the wheel selected between two ticks. A hotbar key of that tick's
+     * Minecraft#handleKeybinds can select the earlier item again before Player#tick, which then sees no change, and
+     * that slot opens the next tick. An action of the same handleKeybinds would have sent it at once
+     * (MultiPlayerGameMode#ensureHasSentCarriedItem).
+     */
+    public void onOpeningSlot(SimItemStack mainHand) {
+        if (maxTickerWithoutSwap != NONE && !selectedSlotSent && isSameItem(previousLastMainHand, mainHand)) {
+            maxTicker = maxTickerWithoutSwap;
+        }
+        onClaimedMainHand(mainHand);
+    }
+
+    /**
+     * An action that calls MultiPlayerGameMode#ensureHasSentCarriedItem first, or that resets the ticker: the slot last
+     * claimed is the one this tick's Player#tick sees, or the ticker restarts here.
+     */
+    public void onSelectedSlotSent() {
+        selectedSlotSent = true;
+    }
+
+    /** Minecraft#handleKeybinds drops and swings with the slot of a hotbar key still unsent. */
+    public void onDrop() {
+        dropped = true;
     }
 
     /** A different claimed main-hand item before this tick's Player#tick may have reset in the previous tick. */
@@ -111,8 +149,13 @@ public final class ClientAttackStrength {
 
     /** ServerboundClientTickEnd: a swing of the ended tick that no attack ruled out may have been a miss. */
     public void onClientTickEnd() {
-        if (possibleMiss) minTicker = 0;
+        if (possibleMiss) {
+            minTicker = 0;
+            // With neither an action nor a drop it is a miss, which resets, or a held dig, which sends the slot.
+            if (!dropped) selectedSlotSent = true;
+        }
         possibleMiss = false;
+        dropped = false;
     }
 
     /** A client-visible item replacement whose effect on the selected hand is not yet provable. */
@@ -172,6 +215,9 @@ public final class ClientAttackStrength {
         touchUnsettled = false;
         possibleMiss = false;
         possibleMainHandChange = false;
+        selectedSlotSent = false;
+        dropped = false;
+        maxTickerWithoutSwap = NONE;
         unconfirmedHotbarSlots = 0;
         lastMainHand = SimItemStack.EMPTY;
         previousLastMainHand = SimItemStack.EMPTY;

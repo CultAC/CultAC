@@ -20,6 +20,7 @@ import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -297,7 +298,10 @@ public class PacketServerTeleport {
         Integer unprovenVehicle = player.compensatedEntities.vehicles.unprovenServerVehicleOfFirstPassenger();
         PacketEntity controlledRoot =
                 unprovenVehicle != null ? null : clientVisibleLocalAuthoritativeVehicleRoot(player);
-        if (unprovenVehicle == null && controlledRoot == null) return;
+        if (unprovenVehicle == null && controlledRoot == null) {
+            if (player.getSetbackTeleportUtil().isSendingSetback()) endUnansweredCorrection(player);
+            return;
+        }
 
         Vec3 finalPos = new Vec3(
                 vehicleMove.position().x(),
@@ -382,11 +386,25 @@ public class PacketServerTeleport {
                 .updateSafeVehiclePosition(rootVehicleId, proofTransaction, expectedResponsePosition);
     }
 
+    /** The client sends no answer from a seat that does not control the vehicle; the next pong shows it read the move. */
+    private static void endUnansweredCorrection(CultPlayer player) {
+        if (player.isBedrockMovement()) return;
+        int transaction = player.lastTransactionSent.get();
+        player.latencyUtils.addRealTimeTaskNext(
+                () -> player.getSetbackTeleportUtil().vehicleTeleports().correctionNeedsNoAnswer(transaction));
+    }
+
     private PacketEntity clientVisibleLocalAuthoritativeVehicleRoot(CultPlayer player) {
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
         PacketEntity root = player.compensatedEntities.getSelf().getRiding();
-        if (root == null && player.compensatedEntities.vehicles.serverPlayerVehicle != null) {
-            root = player.compensatedEntities.getEntity(player.compensatedEntities.vehicles.serverPlayerVehicle);
-        }
+        PacketEntity serverVehicle = vehicles.serverVehicleEntity();
+        // The client reads the set_passengers of a mount already written before this move.
+        boolean mountsFirst = !player.isBedrockMovement()
+                && vehicles.serverPlayerVehicle != null
+                && vehicles.isServerPlayerPassengerOf(vehicles.serverPlayerVehicle)
+                && (serverVehicle == null
+                        || !serverVehicle.passengers.contains(player.compensatedEntities.getSelf()));
+        if (root == null || mountsFirst) root = serverVehicle;
 
         // ClientPacketListener#handleMoveVehicle uses the client's root vehicle.
         return player.compensatedEntities.vehicles.canClientEchoLocalAuthoritativeMoveVehiclePacket(root) ? root : null;

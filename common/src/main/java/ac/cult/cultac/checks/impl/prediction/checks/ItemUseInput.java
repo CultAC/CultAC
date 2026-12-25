@@ -6,11 +6,12 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.InsideBlock;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UncertaintyHelper;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
-import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -39,7 +40,45 @@ public final class ItemUseInput {
     static Base base(PredictionResult result) {
         Vec3 closest = result.getAcceptedClosestToTarget();
         FluidPush.Current current = closest instanceof PredVector vector ? FluidPush.currentAt(vector) : null;
-        return current == null ? new Base(closest.x, closest.z, 0, 0, 0) : base(result, current);
+        if (current != null) return base(result, current);
+        Base unreached = beforeUnreachedWall(result, closest);
+        return unreached != null ? unreached : new Base(closest.x, closest.z, 0, 0, 0);
+    }
+
+    /**
+     * The point across the current of an accepted movement that Entity#collide clips at a wall the target stops short
+     * of, or null. LivingEntity#travel adds the input before Entity#collide, so the input that keeps the client off the
+     * wall moves from the whole velocity, not from the clip.
+     */
+    private static Base beforeUnreachedWall(PredictionResult result, Vec3 clipped) {
+        MovementTrace trace = result.getValidMovements() == null
+                ? null
+                : result.getValidMovements().getClosestTrace();
+        if (trace == null
+                || !(trace.preCollisionMovement() instanceof PredVector whole)
+                || HorizontalAnalyzer.preCollisionMovement(result) != whole) {
+            return null;
+        }
+        FluidPush.Current current = FluidPush.currentAt(whole);
+        if (current == null
+                || !stopsShort(result.getTarget().x, clipped.x, whole.x)
+                || !stopsShort(result.getTarget().z, clipped.z, whole.z)) {
+            return null;
+        }
+        PredVector before = current.before();
+        double[] disks = before.horizontalSteps(UncertaintyHelper.CIRCULAR);
+        Vec3 push = FluidPush.resolvedCurrent(result.getPlayer(), result.getSimulationContext(), current);
+        Vec3 kept = push == null ? Vec3.ZERO : unthresholded(result, before, push);
+        double x = before.x - disks[0] + kept.x;
+        double z = before.z - disks[1] + kept.z;
+        double reach = disks[2] + (push == null ? current.radius() : current.carriedReach());
+        return new Base(x, z, x - whole.x, z - whole.z, reach);
+    }
+
+    /** Whether the target ends before {@code clipped} on an axis whose movement {@code whole} is clipped there. */
+    private static boolean stopsShort(double target, double clipped, double whole) {
+        return whole == clipped
+                || Math.signum(whole - clipped) * (clipped - target) > SimpleCollisionBox.COLLISION_EPSILON;
     }
 
     private static Base base(PredictionResult result, FluidPush.Current current) {
@@ -62,7 +101,7 @@ public final class ItemUseInput {
      */
     private static Vec3 unthresholded(PredictionResult result, PredVector before, Vec3 push) {
         ClientVersion version = result.getSimulationContext().getVersion();
-        if (version.isOlderThan(ClientVersion.V_1_21_5) || WaterCurrent.sumsImpulses(result.getPlayer())) return push;
+        if (version.isOlderThan(ClientVersion.V_1_21_5)) return push;
         if (!before.reasonMovedAxisSince(INERTIA_THRESHOLD, null, true)
                 && !before.reasonMovedAxisSince(INERTIA_THRESHOLD, null, false)) {
             return push;

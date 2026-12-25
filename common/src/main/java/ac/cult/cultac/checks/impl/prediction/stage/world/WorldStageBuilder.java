@@ -5,6 +5,7 @@ import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
@@ -52,6 +53,7 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import ac.cult.cultac.utils.nmsutil.RiptideUtil;
+import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,7 +71,7 @@ public class WorldStageBuilder {
     private static final List<Direction.Axis> Y_Z_X = List.of(Direction.Axis.Y, Direction.Axis.Z, Direction.Axis.X);
     private static final List<Direction.Axis> Y_X_Z = List.of(Direction.Axis.Y, Direction.Axis.X, Direction.Axis.Z);
     /** Never written: StuckEdgeData has no mutating caller. */
-    private static final StuckEdgeData NOT_ON_EDGE = new StuckEdgeData(false, false, false, false, false);
+    private static final StuckEdgeData NOT_ON_EDGE = new StuckEdgeData(false, false, false, false, false, false);
     /** Never written: BubbleColumnData has no mutating caller. */
     private static final BubbleColumnData NO_BUBBLE_COLUMN = new BubbleColumnData(0, 0, 0, 0);
     private static final IntPredicate IS_BUBBLE_COLUMN = state -> BlockIds.is(state, BlockIds.BUBBLE_COLUMN);
@@ -286,7 +288,8 @@ public class WorldStageBuilder {
                 && (!player.sprintState.flagBeforeAiStepKnown()
                         || swimHeld
                                 && swimWater == DesyncStatus.UNKNOWN
-                                && !poseBoxDecidesSwim(player, simulationContext, poseBandOnly));
+                                && (!poseBoxDecidesSwim(player, simulationContext, poseBandOnly)
+                                        || poseMayHoldSwim(player, from) && !swimsIn(player, from, player.pose)));
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(
@@ -393,7 +396,18 @@ public class WorldStageBuilder {
                 javaPowderSnowContact(player, simulationContext),
                 isInWater == DesyncStatus.TRUE
                         && minFluidState.getMaxWaterHeight() > 0.4D
-                        && maxFluidState.getMaxWaterHeight() > 0.4D);
+                        && maxFluidState.getMaxWaterHeight() > 0.4D,
+                standsOnStartFluid(player, simulationContext));
+    }
+
+    /** Strider#canStandOnFluid accepts lava, flowing or still, also with the strider submerged in it. */
+    private static boolean standsOnStartFluid(CultPlayer player, SimulationContext context) {
+        if (player.isBedrockMovement() || !(context.getVehicle() instanceof PacketEntityStrider)) return false;
+        Vec3 start = context.getStart();
+        return ClientFluidQueries.is(
+                player,
+                ClientFluidQueries.fluidAt(player.compensatedWorld, BlockPos.containing(start.x, start.y, start.z)),
+                FluidTags.LAVA);
     }
 
     /**
@@ -433,6 +447,7 @@ public class WorldStageBuilder {
      * Entity#updateSwimming keeps a swim on Entity#isInWater, which this Entity#baseTick read from the box of the pose
      * Player#updatePlayerPose left last tick. Where only the pose band or a block change the client made for its own
      * action leaves the in-water state open, that box decides.
+     * A last tick that may have ended the swim leaves two poses, and the server's flag can swim either.
      * The pose box decides for 1.21.11 and from 26.3, whose Entity#getFluidInteractionBox is that box deflated 0.001.
      */
     private boolean swimInWater(
@@ -440,7 +455,21 @@ public class WorldStageBuilder {
         if (!poseBoxDecidesSwim(player, context, poseBandOnly)) {
             return isInWater.determineOptimistically();
         }
-        FluidState state = bodyFluid(player, context.getStart(), player.pose);
+        Vec3 from = context.getStart();
+        return swimsIn(player, from, player.pose) || poseMayHoldSwim(player, from);
+    }
+
+    /**
+     * Whether the server's flag swims a client again whose last tick ended the swim the engine kept open, and the pose
+     * that tick left is in water.
+     */
+    private boolean poseMayHoldSwim(CultPlayer player, Vec3 from) {
+        Pose outOfSwim = player.swimState.poseOutOfSwim();
+        return outOfSwim != null && player.swimState.swumByServer() && swimsIn(player, from, outOfSwim);
+    }
+
+    private boolean swimsIn(CultPlayer player, Vec3 from, Pose pose) {
+        FluidState state = bodyFluid(player, from, pose);
         return state.isWaterUntimed() || state.isInWater();
     }
 
@@ -852,10 +881,13 @@ public class WorldStageBuilder {
             PacketEntity selfRidingRoot = entities.selfRidingRoot();
             PacketEntity serverVehicleRoot = entities.serverVehicleRoot();
             long playerTickOrder = entities.getSelf().getClientTickOrder();
+            // PacketEntityReplication steps them ahead of the tick-end travel of a tick that sent no movement.
+            boolean stepped = player.checkManager.isDispatchingTickEnd();
 
             List<PacketEntity> candidates = entities.pushOrCollideCandidates();
             for (int i = 0; i < candidates.size(); i++) {
                 PacketEntity entity = candidates.get(i);
+                boolean ticksBeforePlayer = entities.clientTickOrder(entity) < playerTickOrder;
                 SimpleCollisionBox entityBox = collidingPusherBox(
                         player,
                         entities,
@@ -865,10 +897,11 @@ public class WorldStageBuilder {
                         serverVehicleRoot,
                         playerBox,
                         entityBounds,
-                        entityScratch);
+                        entityScratch,
+                        ticksBeforePlayer && !stepped);
                 if (entityBox == null) continue;
                 numColliding++;
-                if (entities.clientTickOrder(entity) < playerTickOrder) {
+                if (ticksBeforePlayer) {
                     if (pushesPlayer(entity, entityBox, sweep)) {
                         collidingTickingBeforePlayer++;
                         pushesBeforePlayer = addPush(player, entity, entityBox, context.getStart(), pushesBeforePlayer);
@@ -939,6 +972,7 @@ public class WorldStageBuilder {
                 entityBox = entity.toBoundingBox(
                         player, entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch));
             }
+            entity.atScale(player, entityBox, entities.scaleInSelfTick(entity));
             if (!intersects(entityBox, 0.0D, 0.0D, sweep)) continue;
             if (entity instanceof PacketEntityPlayer) return SpinTarget.PLAYER;
             target = SpinTarget.LIVING;
@@ -966,6 +1000,7 @@ public class WorldStageBuilder {
                     || !entity.hasCertainBox(received)) continue;
             SimpleCollisionBox entityBox = entity.toBoundingBox(
                     player, entity.getExactMovementCollisionBox().copy());
+            entity.atScale(player, entityBox, context.getEntities().scaleInSelfTick(entity));
             if (intersects(entityBox, 0.0D, 0.0D, sweep)) return true;
         }
         return false;
@@ -1065,7 +1100,8 @@ public class WorldStageBuilder {
                     serverVehicleRoot,
                     playerBox,
                     entityBounds,
-                    entityScratch);
+                    entityScratch,
+                    false);
             if (entityBox != null && pushesPlayer(entity, entityBox, sweep)) {
                 tickingAfterPlayer++;
                 pushes = addPush(player, entity, entityBox, context.getEnd(), pushes);
@@ -1124,7 +1160,8 @@ public class WorldStageBuilder {
                     serverVehicleRoot,
                     playerBox,
                     entityBounds,
-                    entityScratch);
+                    entityScratch,
+                    false);
             if (box == null) continue;
             addPushRange(player, entity, box, x, z, pushes);
         }
@@ -1147,7 +1184,11 @@ public class WorldStageBuilder {
         EntityPush.addPushRange(pushes, minCentreX - x, maxCentreX - x, minCentreZ - z, maxCentreZ - z);
     }
 
-    /** The box of an entity that pushes or collides with the player when it touches {@code playerBox}, else null. */
+    /**
+     * The box of an entity that pushes or collides with the player when it touches {@code playerBox}, else null. A living
+     * entity that ticks before the player runs its interpolation step and then LivingEntity#pushEntities ahead of the
+     * player's travel, so while that step is still to come, {@code stepsBeforePlayer}, its box is the one it leaves.
+     */
     private static SimpleCollisionBox collidingPusherBox(
             CultPlayer player,
             CompensatedEntities entities,
@@ -1157,7 +1198,8 @@ public class WorldStageBuilder {
             PacketEntity serverVehicleRoot,
             SimpleCollisionBox playerBox,
             SimpleCollisionBox entityBounds,
-            SimpleCollisionBox entityScratch) {
+            SimpleCollisionBox entityScratch,
+            boolean stepsBeforePlayer) {
         if (!entity.mayPushOrCollide()) return null;
         if (entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) return null;
 
@@ -1182,8 +1224,11 @@ public class WorldStageBuilder {
         } else {
             // MCP-Reborn push/collision checks use the entity's concrete
             // bounding box, not the reach-expanded uncertainty box.
-            entityBox =
-                    entity.toBoundingBox(player, entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch));
+            SimpleCollisionBox place = entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch);
+            if (stepsBeforePlayer && entity.isLivingEntity() && !player.isBedrockMovement()) {
+                place = entity.stepForClientTick(player, place);
+            }
+            entityBox = entity.toBoundingBox(player, place);
         }
         return playerBox.isCollided(entityBox) ? entityBox : null;
     }
@@ -1245,7 +1290,16 @@ public class WorldStageBuilder {
 
             boolean zeroHorizBug = target.x == 0 && target.z == 0 && (isEast || isWest || isNorth || isSouth);
 
-            return new StuckEdgeData(isNorth, isSouth, isEast, isWest, zeroHorizBug);
+            boolean gap = !isEast
+                    && !isWest
+                    && !isNorth
+                    && !isSouth
+                    && (SneakEdgeBackoff.meetsGap(player, player.boundingBox, posX, true)
+                            || SneakEdgeBackoff.meetsGap(player, player.boundingBox, negX, true)
+                            || SneakEdgeBackoff.meetsGap(player, player.boundingBox, posZ, false)
+                            || SneakEdgeBackoff.meetsGap(player, player.boundingBox, negZ, false));
+
+            return new StuckEdgeData(isNorth, isSouth, isEast, isWest, zeroHorizBug, gap);
         }
         return NOT_ON_EDGE;
     }
@@ -1691,7 +1745,7 @@ public class WorldStageBuilder {
                             y,
                             z,
                             entityBottom,
-                            BlockIds.is(block, BlockIds.POWDER_SNOW) ? JavaCollisionState.current(player) : null);
+                            JavaCollisionState.readsActor(block) ? JavaCollisionState.current(player) : null);
                     if (shape.isEmpty()) return false;
                     intersects = shape == Shapes.block()
                             ? searchBox.maxX - SimpleCollisionBox.COLLISION_EPSILON > x
@@ -1709,9 +1763,7 @@ public class WorldStageBuilder {
                                     y,
                                     z,
                                     entityBottom,
-                                    BlockIds.is(block, BlockIds.POWDER_SNOW)
-                                            ? JavaCollisionState.current(player)
-                                            : null,
+                                    JavaCollisionState.readsActor(block) ? JavaCollisionState.current(player) : null,
                                     alternative)
                             .isIntersected(searchBox);
                 }

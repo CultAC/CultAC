@@ -89,7 +89,13 @@ public final class UnknownCollisionProvider {
 
             if (entity instanceof PacketEntityHappyGhast happyGhast
                     && !happyGhast.hasPassenger(player.compensatedEntities.getSelf())) {
-                SimpleCollisionBox box = happyGhast.getPossibleMovementCollisionBoxes(entityBox, scratch);
+                SimpleCollisionBox stepped = EntityPositionWorlds.boxAfterItsTick(player, vehicle, happyGhast);
+                SimpleCollisionBox box = happyGhast.atScale(
+                        player,
+                        stepped != null
+                                ? stepped
+                                : happyGhast.getPossibleMovementCollisionBoxes(entityBox, scratch),
+                        player.compensatedEntities.scaleInSelfTick(happyGhast));
                 if (canBeCollidedWith(happyGhast, box, vehicle, playerPos)) addIntersecting(boxes, box, queryBox);
             }
 
@@ -108,12 +114,12 @@ public final class UnknownCollisionProvider {
 
     /**
      * Whether {@code entity} collides with the moving {@code vehicle}, or with the player outside a vehicle when it is
-     * null, at each of its possible positions: a boat, a living shulker, or a happy ghast not carrying {@code self}
+     * null, at each of its possible positions: a boat, a living shulker, or a happy ghast not carrying the player
      * that HappyGhast#canBeCollidedWith admits. {@code envelope} and {@code scratch} are working space owned by the
      * caller.
      */
     public static boolean collidesAtPossiblePositions(
-            PacketEntity self,
+            CultPlayer player,
             @Nullable PacketEntity vehicle,
             Vec3 playerPos,
             PacketEntity entity,
@@ -122,10 +128,13 @@ public final class UnknownCollisionProvider {
         if (entity.isBoat()) return true;
         if (entity instanceof PacketEntityShulker) return !entity.isDead;
         return entity instanceof PacketEntityHappyGhast happyGhast
-                && !happyGhast.hasPassenger(self)
+                && !happyGhast.hasPassenger(player.compensatedEntities.getSelf())
                 && canBeCollidedWith(
                         happyGhast,
-                        happyGhast.getPossibleMovementCollisionBoxes(envelope, scratch),
+                        happyGhast.atScale(
+                                player,
+                                happyGhast.getPossibleMovementCollisionBoxes(envelope, scratch),
+                                player.compensatedEntities.scaleInSelfTick(happyGhast)),
                         vehicle,
                         playerPos);
     }

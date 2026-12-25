@@ -43,6 +43,8 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     private double pendingMinDiameter;
     private double pendingMaxDiameter;
     private boolean pendingPlacement;
+    /** Whether the client holds one of the two pending diameters, neither from a lerp, and no size between them. */
+    private boolean pendingTwoSizes;
     // World ticks the client's border has run, and the sizes of a tick lerp the client may have started later.
     private long worldTicks;
     private int extentChanges;
@@ -201,6 +203,9 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     private void change(Runnable apply) {
         int settled = player.lastTransactionSent.get() + 1;
         player.latencyUtils.addRealTimeTaskNow(() -> {
+            boolean oneSize = player.lastTransactionReceived.get() >= settledTransaction
+                    && !tickBasedLerp
+                    && worldTicks >= unprovenUntilWorldTick;
             boolean placed = placeClientBorder(true);
             double minDiameter = clientMinDiameter;
             double maxDiameter = clientMaxDiameter;
@@ -218,6 +223,7 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
             pendingMinDiameter = Math.min(minDiameter, clientMinDiameter);
             pendingMaxDiameter = Math.max(maxDiameter, clientMaxDiameter);
             pendingPlacement = !placed || x != centerX || z != centerZ || max != absoluteMaxSize;
+            pendingTwoSizes = oneSize && !tickBasedLerp;
             settledTransaction = settled;
             if (extent != extentChanges && !tickBasedLerp) {
                 clockLerpProof = settled;
@@ -314,6 +320,53 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     }
 
     /**
+     * Whether every movement space between {@code least} and {@code most} of an entity whose box is {@code box} leaves
+     * the border's floored and ceiled box while the entity's box lies inside it, a subset of the moves
+     * WorldBorder#isInsideCloseToBorder gathers the border for.
+     * Of the sizes the client's border may have, one that every movement leaves is the size the client held when the
+     * entity ends its move at {@code moved}, still inside it: no other size stops it there.
+     * For a client before 1.21.11, or one that lerps the border on its clock, TRUE: vanilla's gather stands.
+     */
+    public DesyncStatus leavesRoundedBox(
+            SimpleCollisionBox box, SimpleCollisionBox least, SimpleCollisionBox most, SimpleCollisionBox moved) {
+        if (holdsClockLerp() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11))
+            return DesyncStatus.TRUE;
+        // Every size the client can hold lies between these two.
+        if (!placeClientBorder(true)) return DesyncStatus.UNKNOWN;
+        DesyncStatus smallest = leavesRoundedBox(box, least, most, clientMinDiameter);
+        if (clientMinDiameter == clientMaxDiameter) return smallest;
+        DesyncStatus largest = leavesRoundedBox(box, least, most, clientMaxDiameter);
+        if (smallest == DesyncStatus.TRUE && largest == DesyncStatus.TRUE) return DesyncStatus.TRUE;
+        boolean stopped = smallest == DesyncStatus.TRUE && isWithinFlooredBorder(moved, clientMinDiameter)
+                || largest == DesyncStatus.TRUE && isWithinFlooredBorder(moved, clientMaxDiameter);
+        return stopped ? DesyncStatus.TRUE : DesyncStatus.UNKNOWN;
+    }
+
+    private DesyncStatus leavesRoundedBox(
+            SimpleCollisionBox box, SimpleCollisionBox least, SimpleCollisionBox most, double diameter) {
+        if (!isWithinFlooredBorder(box, diameter) || isWithinFlooredBorder(most, diameter)) {
+            return DesyncStatus.FALSE;
+        }
+        return isWithinFlooredBorder(least, diameter) ? DesyncStatus.UNKNOWN : DesyncStatus.TRUE;
+    }
+
+    /** Whether {@code box} lies inside the floored and ceiled box of a border of {@code diameter}. */
+    private boolean isWithinFlooredBorder(SimpleCollisionBox box, double diameter) {
+        double minX = Math.floor(borderMin(centerX, diameter));
+        double minZ = Math.floor(borderMin(centerZ, diameter));
+        double maxX = Math.ceil(borderMax(centerX, diameter));
+        double maxZ = Math.ceil(borderMax(centerZ, diameter));
+        return box.minX >= minX
+                && box.minX <= maxX
+                && box.minZ >= minZ
+                && box.minZ <= maxZ
+                && box.maxX >= minX
+                && box.maxX <= maxX
+                && box.maxZ >= minZ
+                && box.maxZ <= maxZ;
+    }
+
+    /**
      * Whether Entity#collectCollidersIgnoringWorldBorder and CollisionGetter#borderCollision add the border's shape
      * for an entity at {@code x}, {@code z} querying a box whose larger horizontal size is {@code size}. Where the
      * border the client holds leaves WorldBorder#isInsideCloseToBorder open, the gather the prediction simulates.
@@ -351,13 +404,45 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
      * everything outside its floored and ceiled box. True only where every border the client can hold collides.
      */
     public boolean collides(double x, double z, SimpleCollisionBox box) {
-        double bbMax = Math.max(Math.max(box.maxX - box.minX, box.maxZ - box.minZ), 1.0D);
-        if (isInsideCloseToBorder(x, z, bbMax, bbMax) != DesyncStatus.TRUE) return false;
+        double bbMax = reach(box);
         // The widest border the client can hold has the smallest outside shape.
-        return box.minX < Math.floor(borderMin(centerX, clientMaxDiameter))
-                || box.maxX > Math.ceil(borderMax(centerX, clientMaxDiameter))
-                || box.minZ < Math.floor(borderMin(centerZ, clientMaxDiameter))
-                || box.maxZ > Math.ceil(borderMax(centerZ, clientMaxDiameter));
+        return isInsideCloseToBorder(x, z, bbMax, bbMax) == DesyncStatus.TRUE && isOutside(box, clientMaxDiameter);
+    }
+
+    /**
+     * {@link #collides} for some border the client can hold. A narrower border fills more of {@code box} and admits
+     * fewer entities, so the narrowest that still admits this one decides. False where the client's center is unknown.
+     */
+    public boolean mayCollide(double x, double z, SimpleCollisionBox box) {
+        double bbMax = reach(box);
+        if (isInsideCloseToBorder(x, z, bbMax, bbMax) == DesyncStatus.FALSE || !placeClientBorder(true)) return false;
+        if (player.lastTransactionReceived.get() < settledTransaction && pendingTwoSizes) {
+            return collides(x, z, box, bbMax, clientMinDiameter) || collides(x, z, box, bbMax, clientMaxDiameter);
+        }
+        double outside = Math.max(Math.abs(x - centerX), Math.abs(z - centerZ)) - bbMax;
+        double diameter = Math.max(clientMinDiameter, outside * 2.0D);
+        return diameter <= clientMaxDiameter
+                && distanceToBorder(x, z, diameter) < bbMax * 2.0D
+                && isOutside(box, diameter);
+    }
+
+    private boolean collides(double x, double z, SimpleCollisionBox box, double bbMax, double diameter) {
+        return distanceToBorder(x, z, diameter) < bbMax * 2.0D
+                && isWithinBounds(x, z, diameter, bbMax)
+                && isOutside(box, diameter);
+    }
+
+    /** WorldBorder#isInsideCloseToBorder's bbMax for a query of {@code box}. */
+    private static double reach(SimpleCollisionBox box) {
+        return Math.max(Math.max(box.maxX - box.minX, box.maxZ - box.minZ), 1.0D);
+    }
+
+    /** Whether {@code box} reaches the shape outside a border of {@code diameter}. */
+    private boolean isOutside(SimpleCollisionBox box, double diameter) {
+        return box.minX < Math.floor(borderMin(centerX, diameter))
+                || box.maxX > Math.ceil(borderMax(centerX, diameter))
+                || box.minZ < Math.floor(borderMin(centerZ, diameter))
+                || box.maxZ > Math.ceil(borderMax(centerZ, diameter));
     }
 
     /** WorldBorder#getDistanceToBorder against a border of {@code diameter}. */

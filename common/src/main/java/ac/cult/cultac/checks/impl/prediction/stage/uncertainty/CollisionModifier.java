@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -81,6 +82,8 @@ public class CollisionModifier implements UncertaintyHandler {
     private static final int GATHER_MEMO_LIMIT = 256;
     /** Shapes#collide's distance below which any collider in the swept box stops the move. */
     private static final double SHAPES_COLLIDE_MIN_DISTANCE = 1.0E-7;
+    /** The most a water current, 0.014, and a lava current, 0.007, add to an axis. */
+    private static final double MAX_CURRENT = 0.014D + 0.007D;
     // The last block gather while the memo is open: its arguments' raw bits and its colliders, voxels in owned copies.
     private boolean gatherMemoOpen;
     private boolean gatherMemoValid;
@@ -120,7 +123,14 @@ public class CollisionModifier implements UncertaintyHandler {
                         ? trace.position()
                         : trace.position().multiply(stuckSpeed));
         List<CompensatedBlockEntities.ShulkerShove> shoves = shulkerBoxShovesAfterTravel(context);
-        if (shoves == null || trace.shulkerBoxShove() != null) return collide(result, context, trace, end);
+        if (shoves == null || trace.shulkerBoxShove() != null) {
+            MovementTrace collided = collide(result, context, trace, end);
+            return end.equals(Vec3.ZERO)
+                            && javaTravelInput
+                            && keptInPlace(player, result, context, lastContext, collided)
+                    ? collided.withPosition(collided.position().with(Vec3.ZERO, SET_POS_GUARD))
+                    : collided;
+        }
         List<Vec3> inputs = javaTravelInput ? travelInputs(player, context, result, lastContext) : null;
         if (inputs == null) {
             inputs = undecidedInputs(player, context, inputSource(result), trace, end, shoves);
@@ -141,6 +151,30 @@ public class CollisionModifier implements UncertaintyHandler {
             }
         }
         return collide(result, context, nearest, end);
+    }
+
+    /**
+     * Whether Entity#move's setPos guard drops the short move of {@code collided} for the reported keys' input: walls
+     * take that input whole, so the reported move shows none of it.
+     */
+    private static boolean keptInPlace(
+            CultPlayer player,
+            PredictionResult result,
+            SimulationContext context,
+            PredictionResult lastContext,
+            MovementTrace collided) {
+        Vec3 stuckSpeed = collided.position().collisionStuckSpeedMultiplier(context);
+        Vec3 moved = stuckSpeed == null ? collided.position() : collided.position().multiply(stuckSpeed);
+        if (collided.collisionBaseOffset().lengthSqr() > 1.0E-14
+                || moved.lengthSqr() == 0.0D
+                || moved.lengthSqr() > 1.0E-7D) return false;
+        List<Vec3> inputs = ReportedKeyInput.unscaledTravelInputs(player, result, lastContext);
+        if (inputs == null) return false;
+        for (Vec3 input : inputs) {
+            Vec3 delta = collided.preCollisionMovement().add(stuckSpeed == null ? input : input.multiply(stuckSpeed));
+            if (travelEnd(context, delta, travel(player, context, delta)).equals(context.getStart())) return true;
+        }
+        return false;
     }
 
     /**
@@ -635,7 +669,15 @@ public class CollisionModifier implements UncertaintyHandler {
         WorldData worldData = context.getWorldData();
         PistonPushes pushes = worldData == null ? null : worldData.getPistonPushes();
         ShulkerBoxShoveResult shove = pushes == null ? null : pushes.getShulkerBoxShoveResult();
-        return shove == null || shove.movement().lengthSqr() == 0.0D ? null : shove.movement();
+        if (shove != null) return shove.movement().lengthSqr() == 0.0D ? null : shove.movement();
+        Vec3 stuckSpeed = context.getLastStuckSpeed();
+        return pushes == null
+                        || present(pushes.getShulkerPush())
+                        || stuckSpeed.x != 1.0D
+                        || stuckSpeed.y != 1.0D
+                        || stuckSpeed.z != 1.0D
+                ? null
+                : context.getPistonShoveBeforeTravel();
     }
 
     /**
@@ -771,7 +813,7 @@ public class CollisionModifier implements UncertaintyHandler {
         Vec3 shove = shoveBeforeTravel(context);
         Vec3 clientShove = shove == null ? null : shove.multiply(stuckSpeed.x, stuckSpeed.y, stuckSpeed.z);
         if (shove != null) {
-            // The travel's Entity#move starts where the shulker box shove left the player.
+            // The travel's Entity#move starts where the shove left the player.
             playerPos = playerPos.add(clientShove);
             grabBoxesBB.offset(clientShove);
             target = target.subtract(shove);
@@ -845,7 +887,7 @@ public class CollisionModifier implements UncertaintyHandler {
                     && shove == null
                     && context.getVehicle() == null
                     && !player.isBedrockMovement()
-                    && !pushedBeforeTravel(player, context)) {
+                    && (!pushedBeforeTravel(player, context) || pistonsFollowTravel(player, context))) {
                 CollideAxisData beside = collideBesideMovingPistons(
                         player,
                         context,
@@ -945,7 +987,8 @@ public class CollisionModifier implements UncertaintyHandler {
     /**
      * Shapes#collide returns 0 for a distance under 1.0E-7 once Entity#collide's swept box holds a shape, and
      * Entity#move sets verticalCollisionBelow from it. Entity#collide sweeps the box along the one movement it
-     * collides, {@code candidate} plus the travel input the keys give, so only a shape that box intersects stops it.
+     * collides, {@code candidate} plus the fluid current Entity#baseTick added, which FluidPush leaves out of it, and
+     * the travel input the keys give, so only a shape that box intersects stops it.
      * Without known keys only the start box swept along Y counts: every such movement's swept box contains it.
      */
     private boolean shapesCollideStopsFall(
@@ -956,25 +999,39 @@ public class CollisionModifier implements UncertaintyHandler {
             Vec3 stuckSpeed,
             ProbeDimensions dimensions,
             JavaCollisionState actor) {
-        if (candidate == null) return false;
-        double y = candidate.y * stuckSpeed.y;
-        if (!(y < 0.0D) || y <= -SHAPES_COLLIDE_MIN_DISTANCE) return false;
+        if (candidate == null || !(Math.abs(candidate.y) <= MAX_CURRENT + SHAPES_COLLIDE_MIN_DISTANCE)) return false;
         if (context.getVehicle() != null || player.isBedrockMovement()) return false;
+        Vec3 current = travelledCurrent(player, context, candidate);
+        double y = (candidate.y + current.y) * stuckSpeed.y;
+        if (!(y < 0.0D) || y <= -SHAPES_COLLIDE_MIN_DISTANCE) return false;
         List<Vec3> inputs = ReportedKeyInput.liquidTravelInputs(player, context, candidate);
         if (inputs == null || inputs.isEmpty()) {
-            return sweptBoxHoldsShape(player, playerPos, 0.0D, y, 0.0D, dimensions, actor);
+            return sweptBoxHoldsShape(player, context, playerPos, 0.0D, y, 0.0D, dimensions, actor);
         }
         for (int i = 0, size = inputs.size(); i < size; i++) {
             Vec3 input = inputs.get(i);
-            double x = (candidate.x + input.x) * stuckSpeed.x;
-            double z = (candidate.z + input.z) * stuckSpeed.z;
-            if (sweptBoxHoldsShape(player, playerPos, x, y, z, dimensions, actor)) return true;
+            double x = (candidate.x + current.x + input.x) * stuckSpeed.x;
+            double z = (candidate.z + current.z + input.z) * stuckSpeed.z;
+            if (sweptBoxHoldsShape(player, context, playerPos, x, y, z, dimensions, actor)) return true;
         }
         return false;
     }
 
+    /** The fluid current LivingEntity#aiStep's movement threshold leaves in the delta of {@code candidate}'s travel. */
+    private static Vec3 travelledCurrent(CultPlayer player, SimulationContext context, PredVector candidate) {
+        if (context.getWorldData().getInFlowingLiquid() == DesyncStatus.FALSE) return Vec3.ZERO;
+        Vec3 carried = candidate.carriedStart();
+        Vec3 current = FluidPush.resolvedCurrent(player, context, carried);
+        if (current == null) return Vec3.ZERO;
+        double x = carried.x + current.x;
+        double z = carried.z + current.z;
+        return x * x + z * z < 9.0E-6D ? new Vec3(0.0D, current.y, 0.0D) : current;
+    }
+
+    /** Entity#collide sweeps the box of the pose the client ticks in; the probe starts from the lowest one. */
     private boolean sweptBoxHoldsShape(
             CultPlayer player,
+            SimulationContext context,
             Vec3 playerPos,
             double x,
             double y,
@@ -987,7 +1044,10 @@ public class CollisionModifier implements UncertaintyHandler {
                 playerPos.y,
                 playerPos.z,
                 dimensions.width(),
-                dimensions.initialHeight());
+                CultMath.clamp(
+                        context.getPose().height * context.getScale(),
+                        dimensions.initialHeight(),
+                        dimensions.maxHeight()));
         swept.expandToCoordinate(x, y, z);
         probeShortFallShapes.clear();
         return Collisions.getCollisionBoxes(player, swept, probeShortFallShapes, true, playerPos.y, actor);
@@ -1664,6 +1724,19 @@ public class CollisionModifier implements UncertaintyHandler {
         return lastPushes != null && present(lastPushes.getShulkerPush());
     }
 
+    /** Whether the only pushes of the packet are the piston shoves the client takes after this travel. */
+    private static boolean pistonsFollowTravel(CultPlayer player, SimulationContext context) {
+        PistonPushes pushes = pushes(context);
+        PredictionResult last = player.checkManager.getSimulationProcessor().getLastPrediction();
+        PistonPushes lastPushes = last == null || last.getSimulationContext() == null
+                ? null
+                : pushes(last.getSimulationContext());
+        return pushes != null
+                && ExternalMovementUncertainty.pushesFollowTravel(player, pushes)
+                && !present(pushes.getShulkerBoxPush())
+                && (lastPushes == null || !present(lastPushes.getShulkerPush()));
+    }
+
     private static PistonPushes pushes(SimulationContext context) {
         WorldData worldData = context.getWorldData();
         return worldData == null ? null : worldData.getPistonPushes();
@@ -1676,9 +1749,9 @@ public class CollisionModifier implements UncertaintyHandler {
     /**
      * The collisions of a move whose only unknown colliders are moving pistons, when a horizontal axis is cleared; null
      * when neither is. Entity#collide clips a move along each axis without flipping its sign, so a reported move along
-     * an axis is the sign of the requested one; an axis clears when no moving piston shape can stop it
-     * (CompensatedWorldPistons#mayStopMove) and no block can stop it at any height and offset the move and a step-up
-     * (Entity#collide) can hold it at. A cleared axis takes the blocks' own result.
+     * an axis, less any shove after the travel, is the sign of the requested one; an axis clears when no moving piston
+     * shape can stop it (CompensatedWorldPistons#mayStopMove) and no block can stop it at any height and offset the
+     * move and a step-up (Entity#collide) can hold it at. A cleared axis takes the blocks' own result.
      */
     private CollideAxisData collideBesideMovingPistons(
             CultPlayer player,
@@ -1709,11 +1782,11 @@ public class CollisionModifier implements UncertaintyHandler {
         if (attemptedMovementExtents != null) requested.union(attemptedMovementExtents);
         requested.minY = Math.min(requested.minY, minY);
         boolean clearX = clearsBesideMovingPistons(
-                player, from, grabBoxesBB, Collisions.Axis.X, target, requested, horizontalInputReach, playerPos,
-                actor, pool);
+                player, context, from, grabBoxesBB, Collisions.Axis.X, target, requested, horizontalInputReach,
+                playerPos, actor, pool);
         boolean clearZ = clearsBesideMovingPistons(
-                player, from, grabBoxesBB, Collisions.Axis.Z, target, requested, horizontalInputReach, playerPos,
-                actor, pool);
+                player, context, from, grabBoxesBB, Collisions.Axis.Z, target, requested, horizontalInputReach,
+                playerPos, actor, pool);
         if (!clearX && !clearZ) return null;
         CollideAxisData blocks = probeAxes(
                 context,
@@ -1743,6 +1816,7 @@ public class CollisionModifier implements UncertaintyHandler {
      */
     private boolean clearsBesideMovingPistons(
             CultPlayer player,
+            SimulationContext context,
             SimpleCollisionBox from,
             SimpleCollisionBox grabBoxesBB,
             Collisions.Axis axis,
@@ -1753,9 +1827,15 @@ public class CollisionModifier implements UncertaintyHandler {
             JavaCollisionState actor,
             CollisionBoxPool pool) {
         boolean alongX = axis == Collisions.Axis.X;
-        double move = alongX ? target.x : target.z;
-        if (Math.abs(move) <= 1.0E-7) return false;
-        boolean positive = move > 0.0D;
+        double low = alongX ? target.x : target.z, high = low;
+        PistonPushes pushes = pushes(context);
+        if (pushes != null && present(pushes.getPistonPush())) {
+            low -= alongX ? pushes.getPistonPush().maxX : pushes.getPistonPush().maxZ;
+            high -= alongX ? pushes.getPistonPush().minX : pushes.getPistonPush().minZ;
+        }
+        if (low <= 1.0E-7 && high >= -1.0E-7) return false;
+        boolean positive = low > 0.0D;
+        double move = positive ? high : low;
         if (player.compensatedWorld.pistons.mayStopMove(grabBoxesBB, from, axis, positive)) return false;
 
         double reach = (alongX
@@ -1797,12 +1877,28 @@ public class CollisionModifier implements UncertaintyHandler {
         for (int i = 0, size = blocks.size(); i < size; i++) {
             SimpleCollisionBox box = blocks.get(i);
             if (box.maxY <= bottom + 1.0E-7 || box.minY >= top - 1.0E-7) continue;
+            if (liesBeside(box, from, alongX)) continue;
             double min = alongX ? box.minX : box.minZ, max = alongX ? box.maxX : box.maxZ;
             if (positive ? max > face - 1.0E-7 && min < farFace : min < face + 1.0E-7 && max > nearFace) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Whether {@code box} lies past {@code from} across the axis and over it along the axis. Entity#collide clips the
+     * move across the axis onto such a box when it runs first, and has not moved across when it runs last, so
+     * the box never stops the move along the axis.
+     */
+    private static boolean liesBeside(SimpleCollisionBox box, SimpleCollisionBox from, boolean alongX) {
+        boolean over = alongX
+                ? box.minX < from.maxX - 1.0E-7 && box.maxX > from.minX + 1.0E-7
+                : box.minZ < from.maxZ - 1.0E-7 && box.maxZ > from.minZ + 1.0E-7;
+        return over
+                && (alongX
+                        ? box.minZ >= from.maxZ - 1.0E-7 || box.maxZ <= from.minZ + 1.0E-7
+                        : box.minX >= from.maxX - 1.0E-7 || box.maxX <= from.minX + 1.0E-7);
     }
 
     /** Whether any of {@code boxes} overlaps {@code box} along both X and Z, so that a vertical move can meet it. */

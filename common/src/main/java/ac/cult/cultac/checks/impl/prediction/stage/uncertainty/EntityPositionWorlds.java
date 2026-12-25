@@ -8,6 +8,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.ArrayList;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
@@ -51,17 +52,29 @@ public final class EntityPositionWorlds {
             if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) continue;
             if (vehicle != null && entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
             if (!UnknownCollisionProvider.collidesAtPossiblePositions(
-                    player.compensatedEntities.getSelf(), vehicle, playerPos, entity, envelope, scratch)) {
+                    player, vehicle, playerPos, entity, envelope, scratch)) {
                 continue;
             }
-            if (!boundingBox(entity, entity.getPossibleMovementCollisionBoxes(envelope, scratch))
+            SimpleCollisionBox stepped = boxAfterItsTick(player, vehicle, entity);
+            if (!boundingBox(
+                            player,
+                            entity,
+                            stepped != null
+                                    ? envelope.set(stepped)
+                                    : entity.getPossibleMovementCollisionBoxes(envelope, scratch))
                     .isIntersected(region)) {
                 continue;
             }
             List<SimpleCollisionBox> boxes = new ArrayList<>();
             boolean outside = false;
-            for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-                SimpleCollisionBox box = boundingBox(entity, entity.possibleMovementCollisionBoxCandidate(i, scratch));
+            int count = stepped != null ? 1 : entity.possibleMovementCollisionBoxCandidateCount();
+            for (int i = 0; i < count; i++) {
+                SimpleCollisionBox box = boundingBox(
+                        player,
+                        entity,
+                        stepped != null
+                                ? scratch.set(stepped)
+                                : entity.possibleMovementCollisionBoxCandidate(i, scratch));
                 if (!box.isIntersected(region)) {
                     outside = true;
                 } else if (!containsBox(boxes, box)) {
@@ -90,6 +103,38 @@ public final class EntityPositionWorlds {
         return result;
     }
 
+    /** Whether a player on foot at {@code playerPos} may collide with an entity in {@code region}. */
+    public static boolean mayMeetEntity(CultPlayer player, Vec3 playerPos, SimpleCollisionBox region) {
+        CompensatedEntities entities = player.compensatedEntities;
+        SimpleCollisionBox envelope = new SimpleCollisionBox();
+        SimpleCollisionBox scratch = new SimpleCollisionBox();
+        for (PacketEntity entity : entities.unknownCollisionCandidates()) {
+            if (UnknownCollisionProvider.collidesAtPossiblePositions(
+                            player, null, playerPos, entity, envelope, scratch)
+                    && boundingBox(player, entity, entity.getPossibleMovementCollisionBoxes(envelope, scratch))
+                            .isIntersected(region)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The position box {@code entity} holds while the ridden root {@code vehicle} moves, when ClientLevel#tickEntities
+     * ticks it earlier in the same tick: where that tick's interpolation step leaves it. Null for an entity that ticks
+     * later or not at all, or whose step is not exact: it is where the last client tick left it.
+     */
+    public static @Nullable SimpleCollisionBox boxAfterItsTick(
+            CultPlayer player, @Nullable PacketEntity vehicle, PacketEntity entity) {
+        if (vehicle == null || player.isBedrockMovement() || entity.getRiding() != null) return null;
+        CompensatedEntities entities = player.compensatedEntities;
+        if (entities.clientTickOrder(entity) >= entities.clientTickOrder(vehicle) || !entities.takesTick(entity)) {
+            return null;
+        }
+        Vec3 position = entity.exactPositionAfterClientTick(player);
+        return position == null
+                ? null
+                : GetBoundingBox.getPacketEntityBoundingBox(player, position.x, position.y, position.z, entity);
+    }
+
     /**
      * Raises {@code region}, the move Entity#collide sweeps, to the region whose entities it collides with: up to
      * maxUpStep above the move (26.3, Entity.java:1323), or along the move only for a Java client before 26.3 (26.2,
@@ -103,8 +148,10 @@ public final class EntityPositionWorlds {
     }
 
     /** The bounding box of {@code entity} at {@code box}, one of its position boxes. */
-    private static SimpleCollisionBox boundingBox(PacketEntity entity, SimpleCollisionBox box) {
-        return entity instanceof PacketEntityShulker shulker ? shulker.boundingBox(box) : box;
+    public static SimpleCollisionBox boundingBox(CultPlayer player, PacketEntity entity, SimpleCollisionBox box) {
+        return entity instanceof PacketEntityShulker shulker
+                ? shulker.boundingBox(box)
+                : entity.atScale(player, box, player.compensatedEntities.scaleInSelfTick(entity));
     }
 
     /** Whether {@code worlds} is the one empty world. */

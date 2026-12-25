@@ -87,9 +87,10 @@ class AttackAfterTravelDampingTest {
             timer.setEnabled(true);
             JavaTickFixture.setField(
                     AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 1_000_000_000L);
+            int ticks = s.f.player.packetStateData.acceptedClientTick;
             s.travel(1.0D);
             s.tickEnd();
-            assertTrue(s.f.player.packetStateData.receivedMovementThisClientTick, "the tick end was not refused");
+            assertEquals(ticks, s.f.player.packetStateData.acceptedClientTick, "the tick end was not refused");
             JavaTickFixture.setField(
                     AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() - 10_000_000_000L);
             s.attack(TARGET);

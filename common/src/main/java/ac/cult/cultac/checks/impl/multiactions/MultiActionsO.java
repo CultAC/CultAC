@@ -3,7 +3,9 @@ package ac.cult.cultac.checks.impl.multiactions;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.FormerName;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.checks.type.RotationListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -20,7 +22,8 @@ import org.jetbrains.annotations.NotNull;
         formerNames = @FormerName(name = "MultiActionsO", until = 2),
         stableKey = "cult.multiactions.inventory_rotation",
         description = "Rotating while in an inventory")
-public class MultiActionsO extends Check implements RotationListener, ClientTickEndListener {
+public class MultiActionsO extends Check
+        implements RotationListener, ClientTickEndListener, RejectedTickListener {
     private static final float MAX_YAW_ROUNDING = 0.01F;
 
     // The look LocalPlayer#sendPosition last sent.
@@ -90,6 +93,7 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
                 if (screenOpen && !to.equals(answered)) flagRotation();
                 return;
             }
+            if (!riding && !turnedByServer && from.equals(answered) && sameDirection(answered, to)) return;
             // A boat mount turns only the yaw, so the client still holds the answer's pitch.
             if (restored) pitchFrom = answered.pitch();
         } else if (!turnedByServer && !riding && from.equals(answeredLook) && to.equals(sentLook)) {
@@ -125,6 +129,10 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
+        endTick();
+    }
+
+    private void endTick() {
         boatLookSeen = false;
         if (boatLookPending) {
             boatLookPending = false;
@@ -140,6 +148,21 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
         rideTickKnown = true;
     }
 
+    @Override
+    public void onRejectedTickMovement() {}
+
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        if (player.boatYawFollowsTurn() || !player.packetStateData.clientTickVehicleMoveThisClientTick) {
+            endTick();
+            return;
+        }
+        // The turn the boat gave its rider is read from its move.
+        boatLookSeen = false;
+        boatLookPending = false;
+        rideTickKnown = false;
+    }
+
     // The yaw a Rot before 26.3 sends without a mouse turn. ClientPacketListener#handleSetEntityPassengersPacket
     // turns a player newly aboard a boat to the boat's yaw, which no positionRider turns before the Rot.
     private float rideTurnedYaw() {
@@ -150,14 +173,22 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
         return player.yawBeforeLook;
     }
 
-    // Some clients hold their yaw within half a turn of 0 and can count the whole turns into the looks they send. Their
-    // answer names the given yaw without its whole turns, a float rounding of the larger yaw apart.
+    // Yaws whole turns apart are one direction.
     private static boolean dropsWholeTurns(HeadRotation given, HeadRotation held, HeadRotation answer) {
         float rounding = Math.ulp(Math.max(Math.abs(given.yaw()), Math.abs(held.yaw())));
         return given.pitch() == answer.pitch()
                 && Math.abs(answer.yaw()) <= 180.0F
                 && Math.abs(CultMath.wrapDegrees((double) given.yaw() - answer.yaw()))
                         <= Math.min(rounding, MAX_YAW_ROUNDING);
+    }
+
+    // Yaws whole turns apart are one direction.
+    private static boolean sameDirection(HeadRotation answered, HeadRotation sent) {
+        boolean sentIsLarger = Math.abs(sent.yaw()) > Math.abs(answered.yaw());
+        return answered.pitch() == sent.pitch()
+                && (sentIsLarger
+                        ? BadPacketsJ.sameYaw(answered.yaw(), sent.yaw())
+                        : BadPacketsJ.sameYaw(sent.yaw(), answered.yaw()));
     }
 
     private boolean ridesBoat() {

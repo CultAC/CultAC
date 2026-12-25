@@ -7,6 +7,8 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.runner.ExplosionHandler;
 import ac.cult.cultac.checks.impl.prediction.runner.KnockbackHandler;
+import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -55,7 +57,8 @@ public class Ladder implements UncertaintyHandler {
                         .determineOptimistically()
                 && !lastResult.getSimulationContext().usesFallFlyingMovement();
 
-        if (previousClimbBoost) {
+        // LivingEntity#jumpOutOfFluid replaces the y a climb left before it.
+        if (previousClimbBoost && !start.hasReason(MovementModifiers.FLUID_HOP_REASON)) {
             double maximumPossibleY = start.y;
             double minimumPossibleY = start.y;
 
@@ -68,24 +71,21 @@ public class Ladder implements UncertaintyHandler {
                     grav = Math.min(grav, 0.01D);
                 if (!player.compensatedEntities.getEntityInControl().hasGravity) grav = 0;
 
-                // TODO: Handle unknown fluid correctly
+                WorldData last = lastResult.getSimulationContext().getWorldData();
                 // AbstractNautilus#travelInWater replaces LivingEntity#travelInWater and its climbing 0.2.
-                if (lastResult
-                                .getSimulationContext()
-                                .getWorldData()
-                                .getInWater()
-                                .determinePessimistically()
+                if (last.getInWater().determineOptimistically()
                         && !(lastResult.getSimulationContext().getVehicle() instanceof PacketEntityNautilus)) {
                     Vec3 modified = start.withY(0.2D * 0.8F);
                     modified = FluidFallingAdjustedMovement.getFluidFallingAdjustedMovement(
                             player, grav, falling, modified);
-                    double carried = afterPacketsThisTick(player, start, modified.y);
+                    double carried = startingClimb(player, start, modified.y);
                     maximumPossibleY = Math.max(maximumPossibleY, carried);
                     minimumPossibleY = Math.min(minimumPossibleY, carried);
-                } else if (!lastResult.getSimulationContext().getWorldData().mustBeInLiquid()) {
+                }
+                if (!last.mustBeInLiquid()) {
                     Integer levitation = lastResult.getSimulationContext().getLevitationAmplifier();
                     double climb = Friction.applyAirGravity(levitation, 0.2D, grav);
-                    double carried = afterPacketsThisTick(player, start, climb * 0.98F);
+                    double carried = startingClimb(player, start, climb * 0.98F);
                     maximumPossibleY = Math.max(maximumPossibleY, carried);
                     minimumPossibleY = Math.min(minimumPossibleY, carried);
                 }
@@ -114,6 +114,15 @@ public class Ladder implements UncertaintyHandler {
             clampedZ = CultMath.clamp(end.z, Math.min(start.z, clampedZ), Math.max(start.z, clampedZ));
         }
         return start.withXYZ(clampedX, clampedY, clampedZ, CLAMP_REASON);
+    }
+
+    /**
+     * The y of {@code start} when the last tick left the climb's {@code carriedY}: this tick's packets act on it, then
+     * LivingEntity#aiStep adds the jumpInLiquid that {@code start} holds.
+     */
+    private static double startingClimb(CultPlayer player, PredVector start, double carriedY) {
+        return afterPacketsThisTick(player, start, carriedY)
+                + start.additionOfReason(VelocityTransformer.LIQUID_JUMP_REASON).y;
     }
 
     /**

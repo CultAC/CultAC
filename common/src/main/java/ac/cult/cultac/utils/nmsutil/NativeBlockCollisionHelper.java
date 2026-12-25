@@ -27,7 +27,7 @@ public final class NativeBlockCollisionHelper {
                 y,
                 z,
                 entityBottom,
-                BlockIds.is(state, BlockIds.POWDER_SNOW) ? JavaCollisionState.current(player) : null);
+                JavaCollisionState.readsActor(state) ? JavaCollisionState.current(player) : null);
     }
 
     public static CollisionBox getCollisionBox(
@@ -152,7 +152,7 @@ public final class NativeBlockCollisionHelper {
                 y,
                 z,
                 entityBottom,
-                BlockIds.is(state, BlockIds.POWDER_SNOW) ? JavaCollisionState.current(player) : null);
+                JavaCollisionState.readsActor(state) ? JavaCollisionState.current(player) : null);
     }
 
     public static VoxelShape getCollisionShape(
@@ -166,6 +166,9 @@ public final class NativeBlockCollisionHelper {
 
         if (BlockIds.is(state, BlockIds.POWDER_SNOW) && actor != null) {
             return actor.powderSnowShape(y, entityBottom);
+        }
+        if (BlockIds.is(state, BlockIds.LAVA) && actor != null) {
+            return actor.lavaShape(player, state, x, y, z, entityBottom);
         }
 
         if (BlockIds.is(state, BlockIds.MOVING_PISTON)) {
@@ -194,6 +197,8 @@ public final class NativeBlockCollisionHelper {
                 || DataTables.defaults().registry().facts(state).has(StateFacts.AIR)) return Shapes.empty();
         if (BlockIds.is(state, BlockIds.POWDER_SNOW) && actor != null)
             return actor.powderSnowShape(pos.y(), entityBottom);
+        if (BlockIds.is(state, BlockIds.LAVA) && actor != null)
+            return actor.lavaShape(player, state, pos.x(), pos.y(), pos.z(), entityBottom);
         if (BlockIds.is(state, BlockIds.MOVING_PISTON))
             return player.compensatedWorld.pistons.getMovingPistonCollisionShape(
                     new BlockPos(pos.x(), pos.y(), pos.z()));

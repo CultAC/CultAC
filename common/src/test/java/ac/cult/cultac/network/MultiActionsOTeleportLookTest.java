@@ -175,6 +175,50 @@ class MultiActionsOTeleportLookTest {
         }
     }
 
+    /** Yaws whole turns apart are one direction. */
+    @Test
+    void theTeleportLookIsComparedByItsDirection() throws Exception {
+        for (boolean latest : new boolean[] {false, true}) {
+            for (float[] look : new float[][] {
+                {GIVEN, SENT}, {179.25F, -180.75F}, {-130.0F, 230.0F}, {720.0F, 0.0F}
+            }) {
+                try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                    teleport(f, new RelativeFlag(0), look[0], PITCH, AT, look[0], PITCH);
+                    look(f, look[1], PITCH);
+                    assertEquals(0, violations(f), "latest " + latest + ", given " + look[0]);
+                    look(f, look[1] + 0.5F, PITCH);
+                    assertEquals(1, violations(f), "a turn after it, latest " + latest + ", given " + look[0]);
+                }
+            }
+        }
+    }
+
+    @Test
+    void anotherDirectionThanTheTeleportLookFlags() throws Exception {
+        for (boolean latest : new boolean[] {false, true}) {
+            for (HeadRotation sent : List.of(
+                    new HeadRotation(SENT + 0.5F, PITCH),
+                    new HeadRotation(SENT + 180.0F, PITCH),
+                    new HeadRotation(SENT, PITCH + 0.5F))) {
+                try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                    teleport(f);
+                    look(f, sent.yaw(), sent.pitch());
+                    assertEquals(1, violations(f), "latest " + latest + ", sent " + sent);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aLaterLookUnderOtherWholeTurnsFlags() throws Exception {
+        try (var f = chestOpen()) {
+            teleport(f);
+            look(f, GIVEN, PITCH);
+            look(f, SENT, PITCH);
+            assertEquals(1, violations(f));
+        }
+    }
+
     @Test
     void aTurnFromTheTeleportLookFlags() throws Exception {
         try (var f = chestOpen()) {

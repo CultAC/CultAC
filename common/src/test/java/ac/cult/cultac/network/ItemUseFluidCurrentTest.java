@@ -276,15 +276,20 @@ class ItemUseFluidCurrentTest {
         }
     }
 
-    /** A 26.4 client's summed impulses keep the current in the measure after a zeroed carry. */
+    /**
+     * A 26.4 client's Entity#baseTick adds EntityFluidInteraction#applyCurrentsTo's one sum before LivingEntity#aiStep's
+     * threshold too: a carry it leaves under the threshold holds none of the current, and one it leaves above keeps it.
+     */
     @Test
-    void aSummedImpulseClientKeepsTheCurrentAfterAZeroedCarry() {
+    void aSummedImpulseTheMovementThresholdZeroesLeavesTheShieldsInputAlone() {
         try (var fixture = fixture()) {
             var player = blocking(fixture);
             flowingWest(player);
             Vec3 slowed = forward(0.02 * 0.98F * 0.2F);
-            assertFalse(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed.add(WEST_CURRENT)));
-            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed));
+            assertFalse(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed));
+            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed.add(WEST_CURRENT)));
+            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, forward(0.02 * 0.98F)));
+            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, new Vec3(0.02, 0.0, 0.0), slowed));
         }
     }
 
@@ -307,6 +312,56 @@ class ItemUseFluidCurrentTest {
     }
 
     /** The forward key's LivingEntity#moveRelative at {@code speed}. */
+    /**
+     * Carrying (0, 0, 0.05) across the westward current towards a wall 0.04 south, with the forward and left keys at the
+     * shield's scale leading north-west: LivingEntity#travel adds the input before Entity#collide, so the move stops
+     * short of the wall and holds the whole carry, although the carry alone reaches the wall.
+     */
+    @Test
+    void aShieldMoveThatStaysShortOfTheWallItsCarryReachesIsNotNoSlow() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            assertFalse(shortOfSouthWall(player, 0.0));
+        }
+    }
+
+    @Test
+    void aPartialNoSlowShortOfTheWallItsCarryReachesIsNoSlow() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            assertTrue(shortOfSouthWall(player, 0.002));
+        }
+    }
+
+    /** One tick whose accepted movement ends at the wall; the input is {@code past} longer than the slowed diagonal. */
+    private static boolean shortOfSouthWall(CultPlayer player, double past) {
+        Vec3 carry = new Vec3(0.0, 0.0, 0.05);
+        double axis = SPEED * (0.98F * 0.2F) + past;
+        double f = Math.sin(YAW * 0.017453292F);
+        double g = Math.cos(YAW * 0.017453292F);
+        Vec3 target = carry.add(WEST_CURRENT).add(axis * g - axis * f, 0.0, axis * f + axis * g);
+        return flags(
+                player,
+                target,
+                FEET,
+                DesyncStatus.TRUE,
+                SPEED,
+                new PredVector(carry),
+                ClientVersion.V_1_21_11,
+                result -> {
+                    var whole = (PredVector) result.getAcceptedClosestToTarget();
+                    assertTrue(whole.z > 0.04 && target.z < 0.04);
+                    PredVector clipped = whole.withXYZ(whole.x, whole.y, 0.04, "collide z");
+                    var valid = mock(ValidMovements.class);
+                    when(valid.getClosestTrace())
+                            .thenReturn(new MovementTrace(clipped, Vec3.ZERO, Vec3.ZERO, whole, whole));
+                    result.setValidMovements(valid);
+                    result.setProfilePredictionVector(clipped);
+                });
+    }
+
     private static Vec3 forward(double speed) {
         double f = Math.sin(YAW * 0.017453292F);
         double g = Math.cos(YAW * 0.017453292F);

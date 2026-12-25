@@ -158,6 +158,36 @@ class DismountRideTickVelocityTest {
         }
     }
 
+    /**
+     * The client ran the only ride tick, whose end the timer rejects: Entity#rideTick zeroed the drift the player flew
+     * with, and the player leaves with that tick's fall.
+     */
+    @ParameterizedTest
+    @MethodSource("rejectedEndings")
+    void aSingleRideTickTheTimerRejectsEndsTheDrift(ClientVersion version, boolean removeSeat) throws Exception {
+        double drift = 0.2;
+        for (boolean drifts : new boolean[] {false, true}) {
+            try (var f = fixture(version)) {
+                Vec3 at = VEHICLE_AT.add(0, 3.0, 0);
+                f.place(at, new Vec3(0, 0, drift));
+                PredictionResult flown = f.tick(at.add(0, 0, drift), false);
+                assertTrue(exact(flown), describe(flown));
+                mount(f);
+                RiderPickSeatTest.rejectRideTick(f);
+                try (var ignored = observeOnly(true)) {
+                    dismount(f, removeSeat);
+                    PredictionResult move = f.tick(position(f).add(0, FALL, drifts ? drift * 0.91F : 0), false);
+                    assertEquals(!drifts, exact(move), drifts + " " + describe(move));
+                }
+            }
+        }
+    }
+
+    static Stream<Arguments> rejectedEndings() {
+        return Stream.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)
+                .flatMap(version -> Stream.of(Arguments.of(version, false), Arguments.of(version, true)));
+    }
+
     /** Before 1.21.4 the first ride tick keeps the mounting tick's ground state; gravity still applies. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})

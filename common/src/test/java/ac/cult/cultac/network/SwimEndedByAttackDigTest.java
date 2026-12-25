@@ -90,6 +90,69 @@ class SwimEndedByAttackDigTest {
         }
     }
 
+    /**
+     * Player#updatePlayerPose changes nothing while not even the swimming box fits: a player buried in the tick after
+     * the attack keeps the pose that one left, however long it stays buried.
+     */
+    @Test
+    void aBuriedPlayerKeepsThePoseOutOfTheSwim() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var s = buried(version)) {
+                assertEquals(Pose.SWIMMING, s.f.player.pose, version.toString());
+                assertEquals(Pose.CROUCHING, s.f.player.swimState.poseOutOfSwim(), version.toString());
+
+                s.dig(EYES, Direction.NORTH);
+                assertFalse(s.flags.containsKey("BreakVisibility"), version + " " + s.flags);
+            }
+        }
+    }
+
+    @Test
+    void aBuriedPlayerDigsNothingButTheBlocksAroundItsEyes() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var s = buried(version)) {
+                s.dig(EYES.relative(Direction.UP), Direction.NORTH);
+                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), version + " " + s.flags);
+            }
+        }
+    }
+
+    @Test
+    void roomForAPoseEndsTheOneOutOfTheSwim() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var s = buried(version)) {
+                fill(s, EYES.below(), WATER);
+                s.endTick();
+                assertNull(s.f.player.swimState.poseOutOfSwim(), version.toString());
+
+                s.flags.clear();
+                s.dig(EYES, Direction.NORTH);
+                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), version + " " + s.flags);
+            }
+        }
+    }
+
+    /** Stone forms in every cell of the swimmer that may have crouched. */
+    private static Session buried(ClientVersion version) throws Exception {
+        Vec3 start = new Vec3(0.1, FLOOR_Y, 0.75);
+        var s = swimming(version, start, 0.0F);
+        attack(s);
+        s.f.input(SNEAK_LEFT);
+        look(s, 0.0F, -30.0F);
+        endAt(s, start.add(0, 0, 0.05));
+        for (BlockPos cell : List.of(EYES.below(), EYES, EYES.relative(Direction.UP))) fill(s, cell, STONE);
+        for (int tick = 0; tick < 3; tick++) s.endTick();
+        s.flags.clear();
+        return s;
+    }
+
+    private static void fill(Session s, BlockPos center, int state) {
+        for (int x = -1; x <= 1; x++)
+            for (int z = -1; z <= 1; z++)
+                s.f.player.compensatedWorld.updateBlock(
+                        new BlockPos(center.x() + x, center.y(), center.z() + z), state);
+    }
+
     /** Entity#startRiding sets the standing pose, and a passenger that steers nothing predicts no tick after it. */
     @Test
     void aMountEndsThePoseOutOfTheSwim() throws Exception {

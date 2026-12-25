@@ -1,10 +1,55 @@
 package ac.cult.cultac.utils.data;
 
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.math.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
  * One {@code FishingHook#pullEntity} of the local player: the hook owner's possible box, and the hook's possible
- * positions, or null when the hook pulls from the player's {@code Entity#getY(0.8)}.
+ * positions, or null when the hook pulls from the player's {@code Entity#getY(0.8)}. {@code ownerPosition} is null when
+ * the owner's position is one of several.
  */
-public record FishingRodPull(SimpleCollisionBox owner, @Nullable SimpleCollisionBox hookPositions) {}
+public record FishingRodPull(
+        SimpleCollisionBox owner, @Nullable SimpleCollisionBox hookPositions, @Nullable Vec3 ownerPosition) {
+    /** Room for the float width of an entity's box around a double position. */
+    private static final double BOX_ROUNDING = 1.0E-6D;
+
+    public FishingRodPull(SimpleCollisionBox owner, @Nullable SimpleCollisionBox hookPositions) {
+        this(owner, hookPositions, null);
+    }
+
+    /** The pull of an owner {@code width} wide and {@code height} high somewhere in {@code owner}. */
+    public static FishingRodPull of(
+            SimpleCollisionBox owner, @Nullable SimpleCollisionBox hookPositions, float width, float height) {
+        boolean known = owner.maxX - owner.minX - width < BOX_ROUNDING
+                && owner.maxY - owner.minY - height < BOX_ROUNDING
+                && owner.maxZ - owner.minZ - width < BOX_ROUNDING;
+        return new FishingRodPull(
+                owner,
+                hookPositions,
+                known
+                        ? new Vec3((owner.minX + owner.maxX) / 2.0D, owner.minY, (owner.minZ + owner.maxZ) / 2.0D)
+                        : null);
+    }
+
+    /**
+     * What {@code FishingHook#pullEntity} adds to the delta movement of the player whose box is {@code hooked}, or null
+     * when the owner's or the hook's position is one of several.
+     */
+    public @Nullable Vec3 delta(SimpleCollisionBox hooked) {
+        if (ownerPosition == null) return null;
+        Vec3 hook;
+        if (hookPositions == null) {
+            hook = new Vec3(
+                    (hooked.minX + hooked.maxX) / 2.0D,
+                    hooked.minY + (hooked.maxY - hooked.minY) * 0.8D,
+                    (hooked.minZ + hooked.maxZ) / 2.0D);
+        } else {
+            if (hookPositions.maxX - hookPositions.minX > BOX_ROUNDING
+                    || hookPositions.maxY - hookPositions.minY > BOX_ROUNDING
+                    || hookPositions.maxZ - hookPositions.minZ > BOX_ROUNDING) return null;
+            hook = new Vec3(hookPositions.minX, hookPositions.minY, hookPositions.minZ);
+        }
+        return ownerPosition.subtract(hook).scale(0.1D);
+    }
+}

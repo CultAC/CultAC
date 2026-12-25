@@ -4,6 +4,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaStriderFloat;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
@@ -32,10 +33,15 @@ import java.util.Set;
 public class VehiclePredictionRunner extends CultProcessor implements VehicleListener, ClientTickEndListener {
     // The collision result that replaced this packet's disproven onGround claim.
     private Boolean correctedOnGround;
-    // The vehicle tick whose Entity#move left the vertical deltaMovement exactly 0, its vehicle and its client tick.
+    // This packet's onGround claim fits a landing on another entity.
+    private boolean onEntity;
+    // The vehicle tick whose Entity#move left a known vertical deltaMovement, its vehicle and its client tick.
     private PredictionResult zeroVerticalCarry;
     private PacketEntity zeroVerticalCarryVehicle;
     private int zeroVerticalCarryTick;
+    private Carry zeroVerticalCarryKind = Carry.NONE;
+    // The vehicle whose vertical deltaMovement may be above 0 where a gathered border would have zeroed it.
+    private PacketEntity verticalMayStayAboveZero;
     // A vehicle velocity the client applies by this transaction's answer.
     private int vehicleVelocitySettledTransaction;
 
@@ -51,6 +57,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             zeroVerticalCarry = null;
             vehicleVelocitySettledTransaction = settled;
         });
+        player.latencyUtils.addRealTimeTask(settled, () -> verticalMayStayAboveZero = null);
     }
     private float correctedYaw = Float.NaN;
 
@@ -59,6 +66,13 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         Boolean corrected = correctedOnGround;
         correctedOnGround = null;
         return corrected;
+    }
+
+    /** Whether the last processed packet's ground came from an entity under the ridden boat, once. */
+    public boolean takeOnEntity() {
+        boolean taken = onEntity;
+        onEntity = false;
+        return taken;
     }
 
     /** The yaw the root's tick gave it for the last processed packet when that packet claimed another, once. */
@@ -135,8 +149,10 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     @Override
     public void process(final VehiclePositionUpdate vehicleUpdate) {
         correctedOnGround = null;
+        onEntity = false;
         PredictionResult previous = player.checkManager.getSimulationProcessor().getLastPrediction();
         PredictionResult carried = zeroVerticalCarry;
+        Carry carriedKind = zeroVerticalCarryKind;
         zeroVerticalCarry = null;
         correctedYaw = Float.NaN;
         // We previously didn't do vehicle setbacks because vehicle netcode sucks
@@ -158,7 +174,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
 
         evaluateItemControlledVehicle(riding);
 
-        boolean isStriderInLava = riding != null
+        boolean isStriderInLava = player.isBedrockMovement()
+                && riding != null
                 && riding.isStrider()
                 && result.getSimulationContext().getWorldData().getInLava().determineOptimistically();
 
@@ -199,22 +216,46 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             }
         }
 
-        SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding);
+        int tick = player.packetStateData.acceptedClientTick;
+        boolean known = carried != null
+                && carried == previous
+                && zeroVerticalCarryVehicle == riding
+                && zeroVerticalCarryTick + 1 == tick;
+        Carry carry = known ? carriedKind : Carry.NONE;
+        SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding, carry == Carry.ZERO, handOver);
         if (epsilonMoves != null) {
             DesyncStatus gather = VehicleColliderGather.gathers(player, result, epsilonMoves);
-            int tick = player.packetStateData.acceptedClientTick;
-            boolean zeroCarry = carried != null
-                    && carried == previous
-                    && zeroVerticalCarryVehicle == riding
-                    && zeroVerticalCarryTick + 1 == tick;
-            lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, zeroCarry, epsilonMoves);
-            // Entity#move zeroes the vertical deltaMovement after a vertical collision; a zero distance leaves it 0.
-            if (gather == DesyncStatus.TRUE
+            DesyncStatus border = gather == DesyncStatus.UNKNOWN
+                    ? VehicleColliderGather.borderAlone(player, result, epsilonMoves)
+                    : DesyncStatus.FALSE;
+            // The client sent its position back unchanged after a distance that changes it: it collected a shape.
+            if (!handOver && border != DesyncStatus.FALSE && everyRealityMovesVertically(result)) {
+                gather = DesyncStatus.TRUE;
+                border = DesyncStatus.FALSE;
+            }
+            lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, carry, epsilonMoves);
+            // A gather zeroes the vertical deltaMovement, and without one it stays at or below 0 only from a start and
+            // a distance that are, as AbstractBoat#floatBoat is monotone in the vertical speed it starts from.
+            boolean above = gather != DesyncStatus.TRUE
+                    && (verticalMayStayAboveZero == riding
+                            || border != DesyncStatus.FALSE && epsilonMoves.maxY > 0.0D);
+            verticalMayStayAboveZero = above ? riding : null;
+            Carry left = Carry.NONE;
+            if (gather == DesyncStatus.TRUE) left = Carry.ZERO;
+            else if (border == DesyncStatus.TRUE && !above) left = Carry.AT_MOST_ZERO;
+            if (left != Carry.NONE
                     && player.lastTransactionReceived.get() >= vehicleVelocitySettledTransaction
                     && !VehicleColliderGather.nearBubbleColumn(player, result)) {
                 zeroVerticalCarry = result;
                 zeroVerticalCarryVehicle = riding;
                 zeroVerticalCarryTick = tick;
+                zeroVerticalCarryKind = left;
+            }
+        } else if (riding != null && result.getTarget().y == 0.0D) {
+            // A candidate past the collision epsilon keeps its rise without a gather.
+            SimpleCollisionBox moves = validMovements(result);
+            if (moves != null && VehicleColliderGather.borderAlone(player, result, moves) != DesyncStatus.FALSE) {
+                verticalMayStayAboveZero = riding;
             }
         }
 
@@ -228,19 +269,34 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // zero have the same packet position. Geometry alone cannot distinguish those requests.
             nextLastOnGround = DesyncStatus.UNKNOWN;
         }
+        // Strider#tick runs floatStrider after the travel's Entity#move, so its ground replaces the collision's.
+        DesyncStatus floated = JavaStriderFloat.grounds(
+                player,
+                result.getSimulationContext(),
+                result.getSimulationContext().getEnd());
+        if (floated == DesyncStatus.TRUE || floated.isDesync() && nextLastOnGround == DesyncStatus.FALSE) {
+            nextLastOnGround = floated;
+        }
         if (riding != null && vehicleUpdate.isHasOnGround()) {
             boolean reported = vehicleUpdate.isOnGround();
-            player.checkManager.getCheck(VehicleGround.class).onGroundClaim(reported, nextLastOnGround);
+            // The down collision holds block shapes only.
+            onEntity = reported
+                    && riding.isBoat()
+                    && nextLastOnGround == DesyncStatus.FALSE
+                    && !player.isBedrockMovement()
+                    && VehicleColliderGather.mayLandOnEntity(player, result);
+            DesyncStatus ground = onEntity ? DesyncStatus.UNKNOWN : nextLastOnGround;
+            player.checkManager.getCheck(VehicleGround.class).onGroundClaim(reported, ground);
             // Every locally authoritative root sends Entity#move's post-tick onGround, so a claim disproven
             // by the collision is neither the state Paper should read nor the state the next tick starts from.
-            if (VehicleGround.disproves(reported, nextLastOnGround)) {
+            if (VehicleGround.disproves(reported, ground)) {
                 correctedOnGround = nextLastOnGround.determinePessimistically();
             }
             // MCP-Reborn LocalPlayer#tick sends ServerboundMoveVehiclePacket.fromEntity(rootVehicle)
             // after the root tick, and ServerboundMoveVehiclePacket#fromEntity copies the
             // root entity's post-tick Entity#onGround exactly on protocol versions
             // which carry that field. The next tick starts from this carried state.
-            if (correctedOnGround == null) {
+            if (correctedOnGround == null && !onEntity) {
                 nextLastOnGround = DesyncStatus.fromBoolean(reported);
             }
         }
@@ -348,6 +404,11 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
     }
 
+    /** LocalPlayer#rideTick handed the boat its keys in the tick whose end the timer rejected. */
+    public void onRejectedBoatTickEnd() {
+        promoteInputAfterClientTickEnd();
+    }
+
     private void promoteInputAfterClientTickEnd() {
         PacketEntity root = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
         if (!usesStagedVehicleInput(root)) {
@@ -391,19 +452,52 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     }
 
     /**
+     * Whether every reality's vertical distance changes the root's height, in the one direction its valid distances
+     * share. {@code pos + distance} rounds to {@code pos} for a distance under half its last place.
+     */
+    private static boolean everyRealityMovesVertically(PredictionResult result) {
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            double from = reality.getSimulationContext().getStart().y;
+            SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
+            if (!(from + valid.maxY < from || from + valid.minY > from)) return false;
+        }
+        return true;
+    }
+
+    /** The valid pre-collision movements of every reality; null without one. */
+    private static SimpleCollisionBox validMovements(PredictionResult result) {
+        List<PredictionResult> realities = result.getRealities();
+        SimpleCollisionBox moves = null;
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            SimpleCollisionBox valid =
+                    realities.get(i).getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
+            moves = moves == null ? valid.copy() : moves.union(valid);
+        }
+        return moves;
+    }
+
+    /**
      * The valid pre-collision movements of every reality, when the reported move is exactly 0 vertically and every
      * valid vertical distance lies in (-1.0E-7, 1.0E-7), the range Shapes#collide returns 0 for once Entity#collide
-     * gathers a collider; else null.
+     * gathers a collider; else null. A boat's tick with a {@code zeroCarry} leaves out the realities that start from
+     * another vertical deltaMovement, where one starts from 0: the client holds none of the others. A {@code handOver}
+     * tick reports the interpolation target, not the root's own move, so its valid distances alone count.
      */
-    private SimpleCollisionBox movementsBelowCollisionEpsilon(PredictionResult result, PacketEntity riding) {
+    private SimpleCollisionBox movementsBelowCollisionEpsilon(
+            PredictionResult result, PacketEntity riding, boolean zeroCarry, boolean handOver) {
         if (riding == null || player.isBedrockMovement()) return null;
         List<PredictionResult> realities = result.getRealities();
         if (realities == null || realities.isEmpty()) return null;
+        boolean fromZero = zeroCarry && riding.isBoat() && anyStartsFromZero(realities);
         SimpleCollisionBox moves = null;
         for (int i = 0, size = realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
+            if (fromZero && reality.getInitialStartingVel().y != 0.0D) continue;
             // Entity#move multiplies the delta by a stuck speed before Entity#collide.
-            if (reality.getTarget().y != 0.0D || reality.getSimulationContext().consumesStuckSpeed()) return null;
+            if (reality.getSimulationContext().consumesStuckSpeed()) return null;
+            if (!handOver && reality.getTarget().y != 0.0D) return null;
             SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
             if (!(valid.minY > -SimpleCollisionBox.COLLISION_EPSILON
                     && valid.maxY < SimpleCollisionBox.COLLISION_EPSILON)) return null;
@@ -412,17 +506,37 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         return moves;
     }
 
+    private static boolean anyStartsFromZero(List<PredictionResult> realities) {
+        for (int i = 0, size = realities.size(); i < size; i++) {
+            if (realities.get(i).getInitialStartingVel().y == 0.0D) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The vertical deltaMovement the last tick's collision left: none known, exactly 0, or at most 0.
+     */
+    private enum Carry {
+        NONE,
+        ZERO,
+        AT_MOST_ZERO
+    }
+
     /**
      * Entity#move's onGround for a move {@link #movementsBelowCollisionEpsilon} holds for: verticalCollisionBelow, which
-     * a distance in (-1.0E-7, 0) sets whenever Entity#collide gathers a collider. {@code zeroCarry}: the last tick's
-     * collision left the vertical deltaMovement at 0; {@code collision} is the result without the gather.
+     * a distance in (-1.0E-7, 0) sets whenever Entity#collide gathers a collider. With the gather and a zero carry the
+     * sign of the valid distances gives it; with an at-most-zero carry only negative valid distances do. {@code
+     * collision} is the result without the gather.
      */
     private static DesyncStatus groundBelowCollisionEpsilon(
-            DesyncStatus collision, DesyncStatus gather, boolean zeroCarry, SimpleCollisionBox moves) {
+            DesyncStatus collision, DesyncStatus gather, Carry carry, SimpleCollisionBox moves) {
         if (gather == DesyncStatus.FALSE) return collision;
-        if (gather == DesyncStatus.TRUE && zeroCarry) {
+        if (gather == DesyncStatus.TRUE && carry == Carry.ZERO) {
             if (moves.maxY < 0.0D) return DesyncStatus.TRUE;
             return moves.minY >= 0.0D ? DesyncStatus.FALSE : DesyncStatus.UNKNOWN;
+        }
+        if (carry == Carry.AT_MOST_ZERO) {
+            return gather == DesyncStatus.TRUE && moves.maxY < 0.0D ? DesyncStatus.TRUE : DesyncStatus.UNKNOWN;
         }
         return moves.minY < 0.0D ? DesyncStatus.UNKNOWN : collision;
     }

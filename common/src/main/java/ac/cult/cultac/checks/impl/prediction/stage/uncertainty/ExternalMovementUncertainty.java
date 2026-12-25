@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.checks.VerticalAnalyzer;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
@@ -10,6 +11,8 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
+import java.util.Collection;
 
 public final class ExternalMovementUncertainty {
     private ExternalMovementUncertainty() {}
@@ -28,21 +31,115 @@ public final class ExternalMovementUncertainty {
 
     /**
      * Entity#onGround as the travel starts after the shoves within {@code push}: false when it was false already and
-     * they only go up, as Entity#move leaves it false without a downward move, else open.
+     * none goes down, as Entity#move leaves it false without a downward move, else open.
      */
     public static DesyncStatus groundAfterPush(
             CultPlayer player, SimulationContext context, DesyncStatus before, SimpleCollisionBox push) {
         return before == DesyncStatus.FALSE
                         && push.minY >= 0.0D
-                        && push.minX == 0.0D
-                        && push.maxX == 0.0D
-                        && push.minZ == 0.0D
-                        && push.maxZ == 0.0D
                         && context.getVehicle() == null
                         && !player.isBedrockMovement()
                         && JavaMovementEngine.contextUsesExactEffects(context)
                 ? DesyncStatus.FALSE
                 : DesyncStatus.UNKNOWN;
+    }
+
+    /**
+     * Entity#onGround as the travel starts after a computed piston pass: false when the move holds a sideways shove of
+     * a pass that ended without a downward collision, else {@link #groundAfterShoveUp}. {@code before} is the ground
+     * the pass started with.
+     */
+    public static DesyncStatus groundAfterShove(
+            CultPlayer player,
+            SimulationContext context,
+            DesyncStatus ground,
+            DesyncStatus before,
+            Collection<Vec3> velocities) {
+        boolean sideways = context.getVehicle() == null && holdsSidewaysShove(player, context, velocities);
+        if ((sideways || context.getVehicle() == null && holdsShoveUp(player, context, velocities))
+                && !player.compensatedWorld.pistons.mayHaveMetEntity(context.getStart())) {
+            context.setPistonShoveBeforeTravel(
+                    player.compensatedWorld.pistons.unreportedMovement(context.getStart()));
+        }
+        return sideways && player.compensatedWorld.pistons.clearedGround()
+                ? DesyncStatus.FALSE
+                : groundAfterShoveUp(player, context, ground, before, velocities);
+    }
+
+    /** Whether the move goes further along a horizontal axis of the computed shove than a travel alone. */
+    private static boolean holdsSidewaysShove(
+            CultPlayer player, SimulationContext context, Collection<Vec3> velocities) {
+        Vec3 shove = player.compensatedWorld.pistons.unreportedMovement(context.getStart());
+        if (shove == null || shove.x == 0.0D && shove.z == 0.0D) return false;
+        Vec3 moved = context.getPacketMovement();
+        double x = 0.0D, z = 0.0D;
+        for (Vec3 velocity : velocities) {
+            x = Math.max(x, velocity.x * Math.signum(shove.x));
+            z = Math.max(z, velocity.z * Math.signum(shove.z));
+        }
+        // LivingEntity#moveRelative on the ground with the sprint modifier, and jumpFromGround's sprint push.
+        double input = context.getMoveRelativeSpeed(player, true, false, false) * 1.3D + 0.2D;
+        return shove.x != 0.0D && moved.x * Math.signum(shove.x) > x + input
+                || shove.z != 0.0D && moved.z * Math.signum(shove.z) > z + input;
+    }
+
+    /**
+     * Entity#onGround as the travel starts after a piston pass computed to shove the player up, which clears it. Open
+     * where the pass left a player on the ground in place: the travel then stands, jumps or steps up from there.
+     */
+    private static DesyncStatus groundAfterShoveUp(
+            CultPlayer player,
+            SimulationContext context,
+            DesyncStatus ground,
+            DesyncStatus before,
+            Collection<Vec3> velocities) {
+        if (ground != DesyncStatus.FALSE
+                || before == DesyncStatus.FALSE
+                || context.getVehicle() != null
+                || !player.compensatedWorld.pistons.shovedUp()
+                || player.compensatedWorld.pistons.mayHaveMetEntity(context.getStart())) return ground;
+        if (player.compensatedWorld.pistons.unreportedMovement(context.getStart()) == null) return ground;
+        return !holdsShoveUp(player, context, velocities) && movesFromGround(player, context, velocities)
+                ? DesyncStatus.UNKNOWN
+                : ground;
+    }
+
+    private static boolean holdsShoveUp(CultPlayer player, SimulationContext context, Collection<Vec3> velocities) {
+        Vec3 shove = player.compensatedWorld.pistons.unreportedMovement(context.getStart());
+        if (shove == null || shove.y <= 0.0D) return false;
+        if (player.compensatedWorld.pistons.endedFall(context.getStart())
+                && holdsShoveUp(player, context, shove, 0.0D, context.getPacketMovement())) return true;
+        for (Vec3 velocity : velocities) {
+            if (holdsShoveUp(player, context, shove, velocity.y, context.getPacketMovement())) return true;
+        }
+        return false;
+    }
+
+    /** Whether a travel by {@code velocityY} from where {@code shove} left the player ends the move {@code moved}. */
+    static boolean holdsShoveUp(
+            CultPlayer player, SimulationContext context, Vec3 shove, double velocityY, Vec3 moved) {
+        SimpleCollisionBox shoved = context.getFromActualPose().offset(shove.x, shove.y, shove.z);
+        return endsAt(player, shoved, velocityY, moved.subtract(shove), false);
+    }
+
+    private static boolean movesFromGround(CultPlayer player, SimulationContext context, Collection<Vec3> velocities) {
+        Vec3 moved = context.getPacketMovement();
+        if (Math.abs(moved.y) <= VerticalAnalyzer.ALLOWED_OFFSET) return true;
+        double jump = player.compensatedEntities.getSelf().jumpStrength;
+        if (context.getJumpAmplifier() != null) jump += 0.1F * (context.getJumpAmplifier() + 1);
+        SimpleCollisionBox from = context.getFromActualPose();
+        if (endsAt(player, from, jump, moved, true)) return true;
+        for (Vec3 velocity : velocities) {
+            if (endsAt(player, from, velocity.y, moved, true)) return true;
+        }
+        return false;
+    }
+
+    /** Whether Entity#collide leaves {@code moved}'s height of a travel by {@code velocityY} that goes as far. */
+    private static boolean endsAt(
+            CultPlayer player, SimpleCollisionBox from, double velocityY, Vec3 moved, boolean onGround) {
+        double y = Collisions.collide(player, from, moved.x, velocityY, moved.z, onGround).y;
+        return Math.abs(y - moved.y) <= VerticalAnalyzer.ALLOWED_OFFSET;
     }
 
     public static Snapshot capture(PredictionResult result, PredictionResult lastResult) {

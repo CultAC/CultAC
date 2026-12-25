@@ -37,6 +37,10 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
     @Setter
     boolean isTickSkip = false;
 
+    /** Holds the whole FishingHook#pullEntity of the tick. */
+    @Getter
+    boolean isRodPulled = false;
+
     // Player#causeExtraKnockback 0.6 X/Z dampings applied to this starting velocity
     @Getter
     @Setter
@@ -60,6 +64,7 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
         this.isEntityMotion = lastVector.isEntityMotion;
         this.isBoundedStep = lastVector.isBoundedStep;
         this.isTickSkip = lastVector.isTickSkip;
+        this.isRodPulled = lastVector.isRodPulled;
         this.attackSlows = lastVector.attackSlows;
         this.sprintOutcome = lastVector.sprintOutcome;
         this.reason = reason;
@@ -345,6 +350,13 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
 
     public PredVector with(Vec3 vector, String reason) {
         return this.withXYZ(vector.x, vector.y, vector.z, reason);
+    }
+
+    /** This velocity after {@code FishingHook#pullEntity} added {@code pull}. */
+    public PredVector withRodPull(Vec3 pull) {
+        PredVector pulled = add(pull, "Rod pull");
+        pulled.isRodPulled = true;
+        return pulled;
     }
 
     public PredVector multiply(double v, String reason) {

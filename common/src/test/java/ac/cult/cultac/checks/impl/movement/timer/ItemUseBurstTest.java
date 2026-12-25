@@ -22,6 +22,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCooldown;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -411,6 +412,400 @@ class ItemUseBurstTest {
             consumedBeforeTheStartIsAcknowledged(f);
             assertEquals(1, f.check.violations);
             verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    /** LivingEntity#onEquippedItemBroken's entity event for the main hand. */
+    private static void mainHandBreaks(Fixture f) {
+        var packet = new ClientboundEntityEvent(f.original.entityID, (byte) 47);
+        f.original.packetEntityReplication.onEntityEvent(
+                new PacketSendEvent<>(
+                        f.original.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_EVENT, packet, false),
+                f.original,
+                packet);
+    }
+
+    /**
+     * A blocking sword that breaks after ten slowed ticks. The client loses it with the hand's empty slot a round trip
+     * later and moves unslowed; the server's use flag stays set until a release, long after.
+     */
+    private static void blockUntilTheSwordBreaks(Fixture f, Runnable beforeTheBreak) {
+        f.blockingUse(f.sword(null));
+        f.serverSlot(f.sword(null));
+        f.ticks(10);
+        beforeTheBreak.run();
+        mainHandBreaks(f);
+        f.serverSlot(SimItemStack.EMPTY);
+        int proof = f.original.lastTransactionSent.get() + 1;
+        f.ticks(2);
+        f.clickAppleOut();
+        f.check.acknowledge(proof);
+        f.unslowedTicks(40);
+    }
+
+    @Test
+    void aUseWhoseItemBrokeEndsAtTheBreakThoughTheServersFlagStays() {
+        run(f -> {
+            blockUntilTheSwordBreaks(f, () -> {});
+            // Repeated self data carries the flag that stayed set.
+            for (int i = 0; i < 20; i++) {
+                f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(500 + i, null));
+                f.check.acknowledge(500 + i);
+                f.unslowedTicks(1);
+            }
+            f.check.onPlayerAction(null, f.player, f.release());
+            f.check.serverFlags((byte) 0, null);
+            f.ticks(2);
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void aUseAfterTheBrokenOnesFlagClearedOwesItsTime() {
+        run(f -> {
+            blockUntilTheSwordBreaks(f, () -> {});
+            f.check.onPlayerAction(null, f.player, f.release());
+            f.check.serverFlags((byte) 0, null);
+            f.serverSlot(f.sword(null));
+            f.blockingUse(f.sword(null));
+            f.unslowedTicks(20);
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void aBreakAfterAContainerClickLeavesTheUseOwed() {
+        run(f -> {
+            blockUntilTheSwordBreaks(f, () -> f.inventory().onClickForwarded(f.click()));
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void aBreakOfAnItemPickedIntoTheSelectedSlotLeavesTheUseOwed() {
+        run(f -> {
+            f.check.serverHeldSlot(0);
+            f.ticks(1);
+            f.blockingUse(f.sword(null));
+            f.serverSlot(f.sword(null));
+            f.ticks(10);
+            // Inventory#pickSlot swaps into the selected slot; each pick sends that slot number and the changed slots.
+            f.check.serverHeldSlot(0);
+            f.serverSlot(f.sword(null));
+            mainHandBreaks(f);
+            f.check.serverHeldSlot(0);
+            f.serverSlot(SimItemStack.EMPTY);
+            f.check.serverHeldSlot(0);
+            f.serverSlot(f.sword(null));
+            f.check.acknowledge(f.original.lastTransactionSent.get() + 1);
+            f.unslowedTicks(40);
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void anEmptySlotWithoutABreakOrABreakWithoutAnEmptySlotLeavesTheUseOwed() {
+        for (boolean breaks : new boolean[] {false, true}) {
+            run(f -> {
+                f.blockingUse(f.sword(null));
+                f.serverSlot(f.sword(null));
+                f.ticks(10);
+                if (breaks) mainHandBreaks(f);
+                else f.serverSlot(SimItemStack.EMPTY);
+                f.check.acknowledge(f.original.lastTransactionSent.get() + 1);
+                f.unslowedTicks(40);
+                f.check.onPlayerAction(null, f.player, f.release());
+                assertEquals(1, f.check.violations);
+            });
+        }
+    }
+
+    @Test
+    void aBreakWhileAnItemWithoutDurabilityIsUsedLeavesTheUseOwed() {
+        run(f -> {
+            f.serverSlot(f.apple.copy());
+            f.start();
+            f.ticks(10);
+            mainHandBreaks(f);
+            f.serverSlot(SimItemStack.EMPTY);
+            f.check.acknowledge(f.original.lastTransactionSent.get() + 1);
+            f.unslowedTicks(22);
+            f.check.serverComplete(null);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    /**
+     * Two short uses and then a held one, all pressed within one round trip of ten ticks. Their flags reach the client
+     * during the held use: a clear stops it (LocalPlayer#onSyncedDataUpdated) and the next start restarts it.
+     */
+    private static void heldUseUnderStaleFlags(Fixture f, boolean obeysTheStarts) {
+        // The tick each packet of the server is sent in, and whether it starts a use; the client handles it ten later.
+        int[] ticks = {0, 3, 4, 6, 8, 10};
+        boolean[] starts = {false, true, false, true, false, true};
+        int[] presses = {2, 5, 9};
+        int[] releases = {3, 7};
+        boolean using = false;
+        for (int tick = 0; tick < 30; tick++) {
+            for (int i = 0; i < ticks.length; i++) {
+                if (ticks[i] + 10 == tick) {
+                    f.check.acknowledge(700 + i);
+                    using = starts[i] && obeysTheStarts;
+                }
+            }
+            for (int i = 0; i < presses.length; i++) {
+                if (presses[i] != tick) continue;
+                f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, i + 1, 0, 0));
+                using = true;
+            }
+            for (int release : releases) {
+                if (release != tick) continue;
+                f.check.onPlayerAction(null, f.player, f.release());
+                using = false;
+            }
+            for (int i = 0; i < ticks.length; i++)
+                if (ticks[i] == tick)
+                    f.check.serverFlags(
+                            starts[i] ? USING_MAIN_HAND : (byte) 0,
+                            new CultPlayer.TrackedTransaction(700 + i, null));
+            if (using) f.ticks(1);
+            else f.unslowedTicks(1);
+        }
+        f.check.onPlayerAction(null, f.player, f.release());
+        f.check.serverFlags((byte) 0, null);
+        f.ticks(1);
+    }
+
+    @Test
+    void everyStaleFlagOfAnEarlierUseStopsOrRestartsTheHeldOne() {
+        run(f -> {
+            for (int i = 0; i < 8; i++) heldUseUnderStaleFlags(f, true);
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void aClientThatStaysUnslowedPastTheStaleStartsOwesTheUse() {
+        run(f -> {
+            for (int i = 0; i < 2; i++) heldUseUnderStaleFlags(f, false);
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    /**
+     * A server that ends and restarts the use with its flags every six ticks, one round trip, for the press the client
+     * sends each time it processed them: the client is slowed throughout.
+     */
+    private static void flagRestarts(Fixture f, int restarts, Runnable tick) {
+        f.serverSlot(f.apple.copy());
+        for (int i = 0; i < restarts; i++) {
+            f.check.serverFlags((byte) 0, new CultPlayer.TrackedTransaction(1000 + 2 * i, null));
+            f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(1001 + 2 * i, null));
+            for (int j = 0; j < 5; j++) tick.run();
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, i + 1, 0, 0));
+            tick.run();
+            f.check.acknowledge(1000 + 2 * i);
+            f.check.acknowledge(1001 + 2 * i);
+        }
+    }
+
+    @Test
+    void aSlowedClientOwesNothingForAUseTheServersFlagsKeepRestarting() {
+        run(f -> {
+            flagRestarts(f, 20, () -> f.ticks(1));
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void anUnslowedClientOwesAUseTheServersFlagsKeepRestarting() {
+        run(f -> {
+            flagRestarts(f, 20, () -> f.unslowedTicks(1));
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    private static final int ROUND_TRIP = 5;
+
+    /**
+     * A finished first use whose event 9 is under way when the client presses its last apple. The client answers the
+     * event {@code answerAfter} ticks later and its hand is then empty (LivingEntity#completeUsingItem). The server's
+     * flag for the new use is sent one tick after the press.
+     */
+    private static void eventFinishesTheNextUse(Fixture f, int answerAfter) {
+        f.serverSlot(f.apple.copy());
+        f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, f.apple.copy());
+        f.start();
+        f.ticks(32);
+        f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+        f.check.serverFlags((byte) 0, null);
+        f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+        f.ticks(1);
+        if (answerAfter > 1) f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(201, null));
+        f.ticks(answerAfter - 1);
+        f.check.acknowledge(200);
+        f.clickAppleOut();
+        f.check.clientCompleted(f.apple, SimItemStack.EMPTY);
+        if (answerAfter > 1) f.check.flagsResent(new CultPlayer.TrackedTransaction(202, null));
+        else f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(202, null));
+    }
+
+    /** The client handles the returned item and the flag behind it. */
+    private static void itemReturns(Fixture f) {
+        f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, f.apple.copy());
+        f.check.acknowledge(201);
+        f.check.acknowledge(202);
+    }
+
+    private static void finish(Fixture f) {
+        f.check.serverComplete(null);
+        f.check.serverFlags((byte) 0, null);
+        f.ticks(5);
+    }
+
+    @Test
+    void theNextUseRestartsWhenItsItemReturns() {
+        for (int answerAfter : new int[] {1, ROUND_TRIP}) {
+            run(f -> {
+                for (int i = 1; i <= 10; i++) {
+                    eventFinishesTheNextUse(f, answerAfter);
+                    verify(f.player, times(i)).resyncItemUse();
+                    f.unslowedTicks(answerAfter);
+                    itemReturns(f);
+                    f.ticks(32 - 2 * answerAfter);
+                    finish(f);
+                }
+                assertEquals(0, f.check.violations);
+            });
+        }
+    }
+
+    /**
+     * The client's packets stall on their way right behind the press. It finishes the new use at the event meanwhile and
+     * walks on with an empty hand, so its answer arrives late and its ticks with it.
+     */
+    private static void eventFinishesTheNextUseOnAStalledConnection(Fixture f, int stall) {
+        f.serverSlot(f.apple.copy());
+        f.start();
+        f.ticks(32);
+        f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+        f.check.serverFlags((byte) 0, null);
+        f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+        f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(201, null));
+        f.now.addAndGet(stall * TICK);
+        f.check.acknowledge(200);
+        f.clickAppleOut();
+        f.check.clientCompleted(f.apple, SimItemStack.EMPTY);
+        f.check.flagsResent(new CultPlayer.TrackedTransaction(202, null));
+        for (int i = 0; i < stall; i++) {
+            f.now.addAndGet(-TICK);
+            f.unslowedTicks(1);
+        }
+    }
+
+    @Test
+    void anItemLostOnAStalledConnectionReturns() {
+        run(f -> {
+            for (int i = 0; i < 5; i++) {
+                eventFinishesTheNextUseOnAStalledConnection(f, 20);
+                f.unslowedTicks(1);
+                itemReturns(f);
+                f.ticks(11);
+                finish(f);
+            }
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void ticksPastTheAnswerToTheReturnedItemOnAStalledConnectionAreFlagged() {
+        run(f -> {
+            eventFinishesTheNextUseOnAStalledConnection(f, 12);
+            itemReturns(f);
+            f.unslowedTicks(20);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void unslowedTicksAfterTheItemReturnedAreFlagged() {
+        run(f -> {
+            eventFinishesTheNextUse(f, ROUND_TRIP);
+            f.unslowedTicks(ROUND_TRIP);
+            itemReturns(f);
+            f.unslowedTicks(32 - 2 * ROUND_TRIP);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void aClientThatNeverAnswersTheReturnedItemIsFlagged() {
+        run(f -> {
+            eventFinishesTheNextUse(f, ROUND_TRIP);
+            f.unslowedTicks(32 - ROUND_TRIP);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void unslowedTicksBeforeTheClientAnswersTheEventAreFlagged() {
+        run(f -> {
+            f.serverSlot(f.apple.copy());
+            f.start();
+            f.ticks(32);
+            f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+            f.check.serverFlags((byte) 0, null);
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+            f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(201, null));
+            f.unslowedTicks(16);
+            f.check.acknowledge(200);
+            f.clickAppleOut();
+            f.check.clientCompleted(f.apple, SimItemStack.EMPTY);
+            f.unslowedTicks(16);
+            finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void anEventThatLeavesTheUsedItemInTheHandReturnsNothing() {
+        run(f -> {
+            var apples = ItemUtil.modelItems().stack("minecraft:golden_apple", 2);
+            f.serverSlot(apples);
+            f.start();
+            f.ticks(32);
+            f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+            f.check.serverFlags((byte) 0, null);
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+            f.check.acknowledge(200);
+            f.check.clientCompleted(apples, SimItemStack.EMPTY);
+            verify(f.player, never()).resyncItemUse();
+        });
+    }
+
+    @Test
+    void aHandTheClientEmptiedItselfBeforeTheEventOwesTheUse() {
+        run(f -> {
+            f.serverSlot(f.apple.copy());
+            f.start();
+            f.ticks(32);
+            f.check.serverComplete(new CultPlayer.TrackedTransaction(200, null));
+            f.check.serverFlags((byte) 0, null);
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
+            f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(201, null));
+            f.clickAppleOut();
+            f.check.acknowledge(200);
+            f.check.clientCompleted(SimItemStack.EMPTY, SimItemStack.EMPTY);
+            verify(f.player, never()).resyncItemUse();
+            f.now.addAndGet(32 * TICK);
+            finish(f);
+            assertEquals(1, f.check.violations);
         });
     }
 

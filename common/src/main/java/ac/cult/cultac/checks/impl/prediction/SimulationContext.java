@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction;
 
 import ac.cult.blocksim.data.BlockTags;
+import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.protocol.BedrockAuthInputFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockProtocolVersion;
@@ -24,12 +25,14 @@ import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
+import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Friction;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.List;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
+import org.jetbrains.annotations.Nullable;
 
 @Getter
 public class SimulationContext implements DebugText.Recordable {
@@ -93,6 +96,11 @@ public class SimulationContext implements DebugText.Recordable {
     /** The slow falling amplifier of the entity in control while this tick travels, or null. */
     @Setter
     Integer slowFallingAmplifier;
+
+    /** The lava contact a ridden strider's last tick left; UNKNOWN when that tick was not simulated. */
+    @Setter
+    DesyncStatus striderInLavaBeforeTick = DesyncStatus.UNKNOWN;
+
     /** The levitation amplifier of the entity in control while this tick travels, or null. */
     @Setter
     Integer levitationAmplifier;
@@ -105,6 +113,7 @@ public class SimulationContext implements DebugText.Recordable {
     @Setter
     boolean sprintModifier = true;
     private float[][] groundMoveRelativeSpeeds;
+    private Vec3 pistonShoveBeforeTravel;
     // The movement_efficiency attribute during travel; LivingEntity#getBlockSpeedFactor lerps the block's factor to 1
     @Setter
     float movementEfficiency;
@@ -162,6 +171,11 @@ public class SimulationContext implements DebugText.Recordable {
      */
     @Setter
     boolean poseMayBeOutOfSwim;
+
+    /** The pose of {@link #poseMayBeOutOfSwim}, or null when the client certainly holds {@link #pose}. */
+    @Setter
+    @Nullable
+    Pose poseOutOfSwim;
 
     @Setter
     Vec3 rootClientVelocityAtPrediction;
@@ -309,6 +323,15 @@ public class SimulationContext implements DebugText.Recordable {
         return 1 / lastStuckSpeed.y;
     }
 
+    /** The computed piston pass this move holds, which moved the player before its travel; null when none. */
+    public Vec3 getPistonShoveBeforeTravel() {
+        return pistonShoveBeforeTravel;
+    }
+
+    public void setPistonShoveBeforeTravel(Vec3 shove) {
+        pistonShoveBeforeTravel = shove;
+    }
+
     public DesyncStatus getLastOnGround() {
         return worldData.getLastOnGround();
     }
@@ -436,11 +459,22 @@ public class SimulationContext implements DebugText.Recordable {
 
     /** {@link #getToActualPose()} written into {@code out}. */
     public SimpleCollisionBox getToActualPose(SimpleCollisionBox out) {
+        return getToPose(out, pose);
+    }
+
+    /** The box at the end of the move in {@code held}, a pose of the player, or the vehicle's, written into {@code out}. */
+    public SimpleCollisionBox getToPose(SimpleCollisionBox out, Pose held) {
         if (getVehicle() != null) {
             return getToMaxPose(out);
         }
         return GetBoundingBox.getBoundingBoxFromPosAndSize(
-                out, end.x, end.y, end.z, pose.width * scale, pose.height * scale);
+                out, end.x, end.y, end.z, held.width * scale, held.height * scale);
+    }
+
+    /** The pose the client may hold during the move beside {@link #pose}, or null. */
+    @Nullable
+    public Pose getOtherPose() {
+        return poseOutOfSwim == pose || getVehicle() != null ? null : poseOutOfSwim;
     }
 
     public float getMaxSpeed(CultPlayer player) {
@@ -671,7 +705,8 @@ public class SimulationContext implements DebugText.Recordable {
         }
 
         // Player#isAffectedByFluids is false in flight, so LivingEntity#travel takes travelInAir in water and lava.
-        boolean fluidTravel = vehicle != null || !player.isFlying;
+        boolean fluidTravel =
+                (water || lava) && (vehicle != null || !player.isFlying) && !worldData.isStandsOnStartFluid();
         if (water && fluidTravel) {
             if (waterMovementEfficiency <= 0) return 0.02f;
             // A player's getSpeed carries minecraft:sprinting only while applied; a vehicle's is getRiddenSpeed
@@ -752,8 +787,10 @@ public class SimulationContext implements DebugText.Recordable {
             double speed = rideable.movementSpeedAttribute;
             if (vehicle.type == EntityTypeIds.PIG) {
                 speed *= 0.225D;
-            } else if (vehicle.type == EntityTypeIds.STRIDER) {
-                speed *= isMountedStriderSuffocating(player) ? 0.35F : 0.55F;
+            } else if (vehicle instanceof PacketEntityStrider strider) {
+                boolean suffocating = isMountedStriderSuffocating(player);
+                if (!player.isBedrockMovement()) speed = strider.movementSpeed(suffocating);
+                speed *= suffocating ? 0.35F : 0.55F;
             }
             return (float) (speed * rideable.boost.factor(player.getClientVersion()));
         }
@@ -771,8 +808,14 @@ public class SimulationContext implements DebugText.Recordable {
         int legacyBlock = BlockProperties.getOnPos(player, lastTickMainSupportingBlockData, start);
         boolean warm = BlockTags.STRIDER_WARM_BLOCKS.test(currentBlock)
                 || BlockTags.STRIDER_WARM_BLOCKS.test(legacyBlock)
-                || player.compensatedWorld.getLavaFluidLevelAt(blockPos) > 0.0D;
+                || touchedLavaBeforeTick(player, blockPos);
         return !warm;
+    }
+
+    private boolean touchedLavaBeforeTick(CultPlayer player, BlockPos at) {
+        if (player.isBedrockMovement()) return player.compensatedWorld.getLavaFluidLevelAt(at) > 0.0D;
+        if (!striderInLavaBeforeTick.isDesync()) return striderInLavaBeforeTick.determinePessimistically();
+        return ClientFluidQueries.depth(player, getFromActualPose(), FluidTags.LAVA) > 0.0D;
     }
 
     public boolean isBedrockTeleportTick() {
@@ -802,12 +845,14 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", gliding=").append(gliding);
         sb.append(", jumpAmplifier=").append(jumpAmplifier);
         sb.append(", slowFallingAmplifier=").append(slowFallingAmplifier);
+        sb.append(", striderInLavaBeforeTick=").append(striderInLavaBeforeTick);
         sb.append(", levitationAmplifier=").append(levitationAmplifier);
         sb.append(", depthStriderLevel=").append(depthStriderLevel);
         sb.append(", swiftSneakLevel=").append(swiftSneakLevel);
         sb.append(", isSprinting=").append(isSprinting);
         sb.append(", sprintModifier=").append(sprintModifier);
         appendSpeeds(sb.append(", groundMoveRelativeSpeeds="), groundMoveRelativeSpeeds);
+        sb.append(", pistonShoveBeforeTravel=").append(pistonShoveBeforeTravel);
         sb.append(", movementEfficiency=").append(movementEfficiency);
         sb.append(", waterMovementEfficiency=").append(waterMovementEfficiency);
         sb.append(", minAttackSlow=").append(minAttackSlow);
@@ -828,6 +873,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", pose=").append(pose);
         sb.append(", scale=").append(scale);
         sb.append(", poseMayBeOutOfSwim=").append(poseMayBeOutOfSwim);
+        sb.append(", poseOutOfSwim=").append(poseOutOfSwim);
         sb.append(", rootClientVelocityAtPrediction=").append(rootClientVelocityAtPrediction);
         sb.append(", normalizedRootClientVelocityAtPrediction=").append(normalizedRootClientVelocityAtPrediction);
         sb.append(", rootClientVelocityPendingAtPrediction=").append(rootClientVelocityPendingAtPrediction);

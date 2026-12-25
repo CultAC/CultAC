@@ -31,8 +31,6 @@ import java.util.Set;
 public final class SneakEdgeBackoff {
     /** The 0.05 by which Player#maybeBackOffFromEdge shortens a move at a time. */
     public static final double STEP = 0.05D;
-    // Bounds the 0.05 probe loop; a larger shortened delta keeps the engine's candidates.
-    private static final double MAX_PROBED_AXIS = 1.0D;
 
     private SneakEdgeBackoff() {}
 
@@ -185,7 +183,7 @@ public final class SneakEdgeBackoff {
                 longestInput = input;
                 // Entity#move can record a horizontal collision without calling setPos. For that stationary
                 // target the position shift removes the whole attempted move, including the gap to the wall.
-                boolean stationaryContact = player.getClientVersion() == ClientVersion.V_1_21_11
+                boolean stationaryContact = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                         && end.lengthSqr() == 0.0D
                         && moved.lengthSqr() == 0.0D
                         && (collided.x != 0.0D && !CultMath.equal(backedOff.x, collided.x)
@@ -569,7 +567,7 @@ public final class SneakEdgeBackoff {
 
     /**
      * The delta LivingEntity#travel passes to Entity#move from {@code start}, before LivingEntity#handleOnClimbable and
-     * Player#maybeBackOffFromEdge; null when the input is unknown or an axis is past the probed range.
+     * Player#maybeBackOffFromEdge; null when the input is unknown or an axis is not finite.
      */
     private static Vec3 delta(
             CultPlayer player,
@@ -593,7 +591,7 @@ public final class SneakEdgeBackoff {
         double startY = current == null ? start.y : start.y + current.y;
         double startZ = current == null ? start.z : start.z + current.z;
         Vec3 delta = new Vec3(startX + input.x, heldDeltaY(player, context, startY, water), startZ + input.z);
-        if (!(Math.abs(delta.x) <= MAX_PROBED_AXIS) || !(Math.abs(delta.z) <= MAX_PROBED_AXIS)) return null;
+        if (!Double.isFinite(delta.x) || !Double.isFinite(delta.z)) return null;
         return delta;
     }
 
@@ -674,7 +672,8 @@ public final class SneakEdgeBackoff {
 
     /**
      * Player#maybeBackOffFromEdge leaves the delta of a player off the ground whole when its fallDistance is at least
-     * maxUpStep or Player#isAboveGround finds nothing within maxUpStep less its fallDistance below the box.
+     * maxUpStep or Player#isAboveGround finds nothing within maxUpStep less its fallDistance below the box. A player
+     * that may be in water, which resets the fallDistance, needs nothing within the whole maxUpStep.
      */
     private static boolean fallsWhole(CultPlayer player, PredVector initial, SimulationContext context) {
         WorldData world = context.getWorldData();
@@ -682,10 +681,17 @@ public final class SneakEdgeBackoff {
                 && !initial.isKnockback()
                 && !initial.isTickSkip()
                 && world.getLastOnGround() == DesyncStatus.FALSE
-                && world.getInWater() == DesyncStatus.FALSE
                 && (world.getInLava() == DesyncStatus.FALSE || inStillLava(player, world))
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
-                && !isAboveGround(player, initial, context);
+                && (world.getInWater() == DesyncStatus.FALSE
+                        ? !isAboveGround(player, initial, context)
+                        : canFallAtLeast(
+                                player,
+                                context.getFromActualPose(),
+                                new SimpleCollisionBox(),
+                                0.0,
+                                0.0,
+                                player.getMaxUpStep()));
     }
 
     /**
@@ -763,7 +769,7 @@ public final class SneakEdgeBackoff {
      * Player#travel's pull of a swimming player's vertical delta toward its look, after LocalPlayer#aiStep's
      * goDownInWater and before LivingEntity#travelInWater's move.
      */
-    static double swimPull(CultPlayer player, SimulationContext context, double deltaY) {
+    public static double swimPull(CultPlayer player, SimulationContext context, double deltaY) {
         double lookY =
                 ReachUtils.getLook(player, context.getXRot(), context.getYRot()).getY();
         Vec3 from = context.getStart();
@@ -814,38 +820,161 @@ public final class SneakEdgeBackoff {
     public static Vec3 backedOffDelta(
             CultPlayer player, SimulationContext context, PredVector start, double deltaX, double deltaZ) {
         if (!appliesTo(player, start, context) || deltaY(start) > 0.0D) return null;
-        if (!(Math.abs(deltaX) <= MAX_PROBED_AXIS) || !(Math.abs(deltaZ) <= MAX_PROBED_AXIS)) return null;
+        if (!Double.isFinite(deltaX) || !Double.isFinite(deltaZ)) return null;
         Vec3 delta = new Vec3(deltaX, deltaY(start), deltaZ);
         Vec3 backedOff = backOff(player, context.getFromActualPose(), delta, player.getMaxUpStep());
         return backedOff.x == deltaX && backedOff.z == deltaZ ? null : backedOff;
     }
 
-    /** Player#maybeBackOffFromEdge once its flying, mover, shift and Player#isAboveGround conditions hold. */
+    /**
+     * Player#maybeBackOffFromEdge once its flying, mover, shift and Player#isAboveGround conditions hold. Each loop
+     * steps by 0.05 while canFallAtLeast holds; a run of later steps whose probes all lie in one box that cannot fall
+     * is passed at once, as canFallAtLeast holds for every box inside one where it holds. The result is the loops'.
+     */
     static Vec3 backOff(CultPlayer player, SimpleCollisionBox box, Vec3 delta, float maxDownStep) {
         SimpleCollisionBox probe = new SimpleCollisionBox();
-        double deltaX = delta.x;
-        double deltaZ = delta.z;
+        double deltaX = backOffAxis(player, box, probe, delta.x, true, maxDownStep);
+        double deltaZ = backOffAxis(player, box, probe, delta.z, false, maxDownStep);
+        if (deltaX == 0.0 || deltaZ == 0.0) return new Vec3(deltaX, delta.y, deltaZ);
         double stepX = Math.signum(deltaX) * STEP;
         double stepZ = Math.signum(deltaZ) * STEP;
-        while (deltaX != 0.0 && canFallAtLeast(player, box, probe, deltaX, 0.0, maxDownStep)) {
-            if (Math.abs(deltaX) <= STEP) {
-                deltaX = 0.0;
-                break;
+        long span = 1;
+        boolean grow = true;
+        while (true) {
+            // The diagonal loop probes both axes until either one is within 0.05 of zero, then zeroes it.
+            long steps = Math.min(span - 1, Math.min(stepsAbove(deltaX), stepsAbove(deltaZ)));
+            double lastX = stepped(deltaX, steps), lastZ = stepped(deltaZ, steps);
+            if (canFallAtLeast(
+                    player,
+                    box,
+                    probe,
+                    Math.min(deltaX, lastX),
+                    Math.max(deltaX, lastX),
+                    Math.min(deltaZ, lastZ),
+                    Math.max(deltaZ, lastZ),
+                    maxDownStep)) {
+                deltaX = Math.abs(lastX) <= STEP ? 0.0 : lastX - stepX;
+                deltaZ = Math.abs(lastZ) <= STEP ? 0.0 : lastZ - stepZ;
+                if (deltaX == 0.0 || deltaZ == 0.0) return new Vec3(deltaX, delta.y, deltaZ);
+                if (lastX == deltaX && lastZ == deltaZ) return new Vec3(deltaX, delta.y, deltaZ);
+                grow |= span == 1;
+                span = nextSpan(span, grow);
+            } else if (steps == 0) {
+                return new Vec3(deltaX, delta.y, deltaZ);
+            } else {
+                grow = false;
+                span = (steps + 1) >> 1;
             }
-            deltaX -= stepX;
         }
-        while (deltaZ != 0.0 && canFallAtLeast(player, box, probe, 0.0, deltaZ, maxDownStep)) {
-            if (Math.abs(deltaZ) <= STEP) {
-                deltaZ = 0.0;
-                break;
+    }
+
+    /** One axis loop of {@link #backOff} from {@code delta}, by runs of its steps as there. */
+    private static double backOffAxis(
+            CultPlayer player,
+            SimpleCollisionBox box,
+            SimpleCollisionBox probe,
+            double delta,
+            boolean x,
+            float maxDownStep) {
+        if (delta == 0.0) return delta;
+        double step = Math.signum(delta) * STEP;
+        long span = 1;
+        boolean grow = true;
+        while (true) {
+            long steps = Math.min(span - 1, stepsAbove(delta));
+            double last = stepped(delta, steps);
+            double low = Math.min(delta, last), high = Math.max(delta, last);
+            if (x
+                    ? canFallAtLeast(player, box, probe, low, high, 0.0, 0.0, maxDownStep)
+                    : canFallAtLeast(player, box, probe, 0.0, 0.0, low, high, maxDownStep)) {
+                if (Math.abs(last) <= STEP) return 0.0;
+                double next = last - step;
+                // Past 2^56 a 0.05 step no longer changes the delta, and the client's loop never ends.
+                if (next == delta) return delta;
+                delta = next;
+                grow |= span == 1;
+                span = nextSpan(span, grow);
+            } else if (steps == 0) {
+                return delta;
+            } else {
+                grow = false;
+                span = (steps + 1) >> 1;
             }
-            deltaZ -= stepZ;
         }
-        while (deltaX != 0.0 && deltaZ != 0.0 && canFallAtLeast(player, box, probe, deltaX, deltaZ, maxDownStep)) {
-            deltaX = Math.abs(deltaX) <= STEP ? 0.0 : deltaX - stepX;
-            deltaZ = Math.abs(deltaZ) <= STEP ? 0.0 : deltaZ - stepZ;
+    }
+
+    /**
+     * The next run after one that could fall: twice as long while growing, else half the run known to hold a probe
+     * that cannot. The caller restarts growth after a single probe that could fall.
+     */
+    private static long nextSpan(long span, boolean grow) {
+        return grow ? Math.min(span << 1, 1L << 62) : span >> 1;
+    }
+
+    /** How many of the loop's 0.05 steps {@code delta} takes before it is within 0.05 of zero. */
+    static long stepsAbove(double delta) {
+        double size = Math.abs(delta);
+        long steps = 0;
+        while (size > STEP) {
+            double next = size - STEP;
+            if (next == size) return Long.MAX_VALUE;
+            long run = size >= 1.0 ? runInBinade(size, next, Long.MAX_VALUE) : 1;
+            steps += run;
+            size = run == 1 ? next : size - run * (size - next);
         }
-        return new Vec3(deltaX, delta.y, deltaZ);
+        return steps;
+    }
+
+    /** {@code delta} after {@code steps} of the loop's {@code delta -= signum(delta) * 0.05}, each still above 0.05. */
+    static double stepped(double delta, long steps) {
+        double size = Math.abs(delta);
+        while (steps > 0) {
+            double next = size - STEP;
+            if (next == size) break;
+            long run = size >= 1.0 ? runInBinade(size, next, steps) : 1;
+            size = run == 1 ? next : size - run * (size - next);
+            steps -= run;
+        }
+        return Math.copySign(size, delta);
+    }
+
+    /**
+     * How many of at most {@code limit} steps from {@code size} (at least 1.0) end above the bottom of its binade, at
+     * least one. There a 0.05 subtraction always removes {@code size - next}: its exact result rounds to a multiple of
+     * the same ulp, never from a tie, as 0.05 is an odd multiple of 2^-56. The products and differences below are exact
+     * multiples of that ulp. A step reaching the bottom itself may round on the finer ulp below, so it runs alone.
+     */
+    private static long runInBinade(double size, double next, long limit) {
+        double low = Math.scalb(1.0, Math.getExponent(size));
+        if (next <= low) return 1;
+        double removed = size - next;
+        long run = Math.max(1, Math.min(limit, (long) ((size - low) / removed)));
+        while (run > 1 && size - run * removed <= low) run--;
+        while (run < limit && size - (run + 1) * removed > low) run++;
+        return run;
+    }
+
+    /**
+     * Whether a move along one horizontal axis of at most {@code reach} can end where Player#canFallAtLeast holds: just
+     * past one of the supports it leaves, before the next one holds the box.
+     */
+    public static boolean meetsGap(CultPlayer player, SimpleCollisionBox box, double reach, boolean xAxis) {
+        float maxDownStep = player.getMaxUpStep();
+        SimpleCollisionBox swept = new SimpleCollisionBox(
+                box.minX, box.minY - maxDownStep, box.minZ, box.maxX, box.minY, box.maxZ);
+        swept.expandToCoordinate(xAxis ? reach : 0.0D, 0.0D, xAxis ? 0.0D : reach);
+        List<SimpleCollisionBox> supports = new ArrayList<>();
+        Collisions.getCollisionBoxes(player, swept, supports, false, box.minY);
+        SimpleCollisionBox probe = new SimpleCollisionBox();
+        for (int i = 0, size = supports.size(); i < size; i++) {
+            SimpleCollisionBox support = supports.get(i);
+            double left = xAxis
+                    ? reach > 0.0D ? support.maxX - box.minX : support.minX - box.maxX
+                    : reach > 0.0D ? support.maxZ - box.minZ : support.minZ - box.maxZ;
+            if (!(left * reach > 0.0D) || !(Math.abs(left) < Math.abs(reach))) continue;
+            if (canFallAtLeast(player, box, probe, xAxis ? left : 0.0D, xAxis ? 0.0D : left, maxDownStep)) return true;
+        }
+        return false;
     }
 
     /** Player#canFallAtLeast: nothing collides in the slab {@code minHeight} below the moved box's feet. */
@@ -856,16 +985,29 @@ public final class SneakEdgeBackoff {
             double deltaX,
             double deltaZ,
             double minHeight) {
+        return canFallAtLeast(player, box, probe, deltaX, deltaX, deltaZ, deltaZ, minHeight);
+    }
+
+    /** {@link #canFallAtLeast} for every box between the offsets, the union of their slabs. */
+    private static boolean canFallAtLeast(
+            CultPlayer player,
+            SimpleCollisionBox box,
+            SimpleCollisionBox probe,
+            double lowX,
+            double highX,
+            double lowZ,
+            double highZ,
+            double minHeight) {
         boolean legacy = player.getClientVersion().isOlderThan(ClientVersion.V_1_21_5);
         double inset = legacy ? 0.0 : 1.0E-7;
         double depth = legacy ? (double) 1.0E-5F : 1.0E-7;
         probe.set(
-                box.minX + inset + deltaX,
+                box.minX + inset + lowX,
                 box.minY - minHeight - depth,
-                box.minZ + inset + deltaZ,
-                box.maxX - inset + deltaX,
+                box.minZ + inset + lowZ,
+                box.maxX - inset + highX,
                 box.minY,
-                box.maxZ - inset + deltaZ);
+                box.maxZ - inset + highZ);
         return Collisions.isEmpty(player, probe, box.minY);
     }
 }

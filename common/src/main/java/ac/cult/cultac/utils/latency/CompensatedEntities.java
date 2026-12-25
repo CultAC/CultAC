@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.latency;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
+import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
@@ -102,6 +103,16 @@ public class CompensatedEntities {
     private boolean seatReplacedByTeleport;
     private List<Vec3> pickSeats = List.of();
     private boolean awaitsFirstSeat;
+    // Two pings written this far apart are taken to be answered in two frames; PacketProcessor#processQueuedPackets
+    // drains its queue until it is empty, which has no upper bound of its own.
+    private static final long FRAME_NANOS = 1_000_000_000L;
+    // System#nanoTime at the mount's pong, and at the first later pong of a frame that owed a client tick; 0 for none.
+    private long mountAnsweredAt;
+    private long tickOwedAt;
+    // The longest client tick since the mount.
+    private long mountTickNanos;
+    // Where the client held the local player before a mount that has seated it nowhere yet, else null.
+    private @Nullable Vec3 heldBeforeMount;
     private @Nullable PacketEntity answeredTeleport;
     // The riders whose riderInterpolation follows their client InterpolationHandler.
     private final ArrayList<PacketEntity> interpolatingRiders = new ArrayList<>();
@@ -112,6 +123,9 @@ public class CompensatedEntities {
     private final SimpleCollisionBox nearRiderScratch = new SimpleCollisionBox();
     // The riders given a heldSeat, until a ride tick below their vehicle.
     private final ArrayList<PacketEntity> heldRiders = new ArrayList<>();
+    // The entities whose scale the client handled since their last tick, and those of them the ending tick ticks.
+    private final ArrayList<PacketEntity> resizing = new ArrayList<>();
+    private final ArrayList<PacketEntity> tickedResizing = new ArrayList<>();
     private PacketEntity pickSeatsVehicle;
     // Until the client answers this transaction, it may hold no passenger on the local player.
     private int selfPassengersMayEmptyUntil = Integer.MIN_VALUE;
@@ -153,6 +167,8 @@ public class CompensatedEntities {
         for (PacketEntity entity : entityMap.values()) untrack(entity);
         for (PacketEntity rider : heldRiders) rider.heldSeat = null;
         heldRiders.clear();
+        resizing.clear();
+        tickedResizing.clear();
         entityMap.clear();
         clientItems.levelDropHandled();
         addOrder.clear();
@@ -421,14 +437,18 @@ public class CompensatedEntities {
      */
     public void holdRiderSeats(PacketEntity vehicle) {
         for (PacketEntity rider : vehicle.passengers) {
-            // A rider above a held one is held too or takes its seat from the held one.
-            if (rider.heldSeat != null || !isUntrackedRider(rider)) continue;
-            SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
-            SimpleCollisionBox pushBox = untrackedRiderPushBox(rider);
-            if (seat == null || pushBox == null) continue;
-            holdSeat(rider, new PacketEntity.HeldSeat(seat, pushBox));
-            holdRiderSeats(rider);
+            holdSeatOf(rider);
         }
+    }
+
+    private void holdSeatOf(PacketEntity rider) {
+        // A rider above a held one is held too or takes its seat from the held one.
+        if (rider.heldSeat != null || !isUntrackedRider(rider)) return;
+        SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
+        SimpleCollisionBox pushBox = untrackedRiderPushBox(rider);
+        if (seat == null || pushBox == null) return;
+        holdSeat(rider, new PacketEntity.HeldSeat(seat, pushBox));
+        holdRiderSeats(rider);
     }
 
     private void holdSeat(PacketEntity rider, PacketEntity.HeldSeat seat) {
@@ -574,7 +594,7 @@ public class CompensatedEntities {
             if (vehicle.isAvatar()) {
                 drop += Math.max(
                         0.0F,
-                        PacketEntity.avatarHeight(EntityPose.STANDING, vehicle.scale) - vehicle.leastPoseHeight());
+                        PacketEntity.avatarHeight(EntityPose.STANDING, vehicle.dimensionScale) - vehicle.leastPoseHeight());
             }
             if (!isUntrackedRider(vehicle)) break;
             entity = vehicle;
@@ -692,11 +712,12 @@ public class CompensatedEntities {
         return untrackedRiderMayReach(rider, near, nearRiderBox, nearRiderScratch);
     }
 
-    // The feet position Entity#positionRider gives rider while its root holds one position, else null.
+    // The feet position Entity#positionRider gives rider while its root holds one position, else null. The client tick
+    // has stepped the root; ClientLevel#tickPassenger seats every vehicle between it and the rider before the rider.
     @Nullable
     private Vec3 oneSeat(PacketEntity rider, PacketEntity root) {
         if (!holdsOnePosition(root, root.getPossibleMovementCollisionBoxes())) return null;
-        SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
+        SimpleCollisionBox seat = riderSeat(rider, true, 0);
         return seat == null ? null : feet(seat);
     }
 
@@ -716,12 +737,19 @@ public class CompensatedEntities {
     // The seat box positionPassenger would give rider, with every untracked vehicle above it seated the same way.
     @Nullable
     private SimpleCollisionBox untrackedRiderSeat(PacketEntity rider, int hops) {
+        return riderSeat(rider, false, hops);
+    }
+
+    // With fromRoot, the vehicles of the local player's own trees are seated like untracked ones: their own places are
+    // the last tick's until updatePassengerPositions.
+    @Nullable
+    private SimpleCollisionBox riderSeat(PacketEntity rider, boolean fromRoot, int hops) {
         PacketEntity vehicle = rider.getRiding();
         if (vehicle == null || hops > entityMap.size()) return null;
         if (rider.heldSeat != null) return rider.heldSeat.box().copy();
         SimpleCollisionBox vehicleBox;
-        if (isUntrackedRider(vehicle)) {
-            vehicleBox = untrackedRiderSeat(vehicle, hops + 1);
+        if (isUntrackedRider(vehicle) || fromRoot && vehicle != playerEntity && vehicle.getRiding() != null) {
+            vehicleBox = riderSeat(vehicle, fromRoot, hops + 1);
             if (vehicleBox == null) return null;
         } else {
             vehicleBox = vehicle.getPossibleMovementCollisionBoxes();
@@ -788,6 +816,7 @@ public class CompensatedEntities {
         for (PacketEntity passenger : new ArrayList<>(entity.passengers)) {
             passenger.eject();
         }
+        if (previousRoot != null && playerEntity.getRiding() == null) localPlayerDismounted();
         if (dismountSeat != null) commitDismountSeat(dismountSeat);
         // Entity#setRemoved stops a discarded entity riding.
         entity.eject();
@@ -924,12 +953,8 @@ public class CompensatedEntities {
         return player.isBedrockMovement() || player.getClientVersion().isNewerThanOrEquals(since);
     }
 
+    /** Applies objects, which the client has handled. */
     public void updateAttributes(int entityID, List<AttributeSnapshot> objects) {
-        updateAttributes(entityID, objects, player.lastTransactionSent.get() + 1);
-    }
-
-    /** Applies objects, which the client has applied once it answers provenAt. */
-    public void updateAttributes(int entityID, List<AttributeSnapshot> objects, int provenAt) {
         boolean selfScaleChanged = false;
         if (entityID == player.entityID) {
             for (AttributeSnapshot snapshot : objects) {
@@ -976,15 +1001,13 @@ public class CompensatedEntities {
         }
 
         PacketEntity entity = player.compensatedEntities.getEntity(entityID);
-        boolean entityScaleChanged = false;
         // ClientPacketListener#handleUpdateAttributes drops the update for an id the client lacks.
         if (entity == null && entityID != player.entityID) return;
 
         if (entity != null && entityID != player.entityID) {
             for (AttributeSnapshot snapshot : objects) {
                 if (matchesAttribute(snapshot, "scale")) {
-                    entity.onScale((float) calculateAttribute(snapshot, 0.0625, 16.0), provenAt);
-                    entityScaleChanged = true;
+                    scaleEntity(entity, (float) calculateAttribute(snapshot, 0.0625, 16.0));
                 }
 
                 if (matchesAttribute(snapshot, "gravity")) {
@@ -1033,6 +1056,9 @@ public class CompensatedEntities {
             for (AttributeSnapshot snapshot : objects) {
                 if (matchesAttribute(snapshot, "movement_speed")) {
                     ((PacketEntityRideable) entity).movementSpeedAttribute = calculateAttribute(snapshot, 0.0, 1024.0);
+                    if (entity instanceof PacketEntityStrider strider) {
+                        strider.onMovementSpeed(snapshot, value -> calculateAttribute(value, 0.0, 1024.0));
+                    }
                 }
 
                 if (matchesAttribute(snapshot, "flying_speed")) {
@@ -1066,11 +1092,65 @@ public class CompensatedEntities {
         if (selfScaleChanged
                 && (player.isBedrockMovement()
                         || player.compensatedEntities.getSelf().inVehicle())) {
+            float pickScale = player.pickScale;
             player.refreshPlayerPose();
+            if (!player.isBedrockMovement()) player.pickScale = pickScale;
         }
-        if (entityScaleChanged && entityID != player.entityID) {
+    }
+
+    /**
+     * ClientPacketListener#handleUpdateAttributes only marks the scale; LivingEntity#tick ends with
+     * refreshDirtyAttributes, which refreshes the dimensions. Until that tick the entity keeps its box, its riders
+     * their seats and an entity riding its own.
+     */
+    private void scaleEntity(PacketEntity entity, float scale) {
+        if (player.isBedrockMovement()) {
+            entity.onScale(scale);
             entity.refreshDimensions(player);
+            return;
         }
+        holdSeatOf(entity);
+        holdRiderSeats(entity);
+        entity.onScale(scale);
+        if (!player.knowsActingPose()) entity.mayHaveResized(player);
+        if (entity.isResizing() && !resizing.contains(entity)) resizing.add(entity);
+    }
+
+    /** Before a client tick steps any entity: the resizing entities that tick in it. */
+    public void findTickedResizing() {
+        for (int i = resizing.size() - 1; i >= 0; i--) {
+            PacketEntity entity = resizing.get(i);
+            boolean gone = !entity.isResizing() || entityMap.get(entity.getEntityId()) != entity;
+            if (!gone && !takesTick(entity)) continue;
+            resizing.remove(i);
+            if (!gone) tickedResizing.add(entity);
+        }
+    }
+
+    /** At a client tick's end, once every push of that tick is counted: LivingEntity#refreshDirtyAttributes. */
+    public void refreshTickedResizing() {
+        for (int i = 0, size = tickedResizing.size(); i < size; i++) {
+            PacketEntity entity = tickedResizing.get(i);
+            if (entity.isResizing()) entity.refreshDimensions(player);
+        }
+        tickedResizing.clear();
+    }
+
+    /** Whether the client's next ClientLevel#tickEntities steps {@code entity}. */
+    public boolean takesTick(PacketEntity entity) {
+        PacketEntity root = entity.getRiding() == null ? entity : rootOf(entity);
+        if (root == null || !isTicking(root) || areTicksFrozen() && !containsPlayer(root)) return false;
+        return entity == root || ticksRider(entity, currentMovementBox(entity));
+    }
+
+    /**
+     * The scale of {@code entity}'s box while the local player moves: ClientLevel#tickEntities has already run the
+     * refreshDirtyAttributes of one that ticks before the player.
+     */
+    public float scaleInSelfTick(PacketEntity entity) {
+        return entity.isResizing() && clientTickOrder(entity) < clientTickOrder(getSelf()) && takesTick(entity)
+                ? entity.scale
+                : entity.dimensionScale;
     }
 
     private boolean matchesAttribute(AttributeSnapshot snapshot, String path) {
@@ -1159,9 +1239,17 @@ public class CompensatedEntities {
         recordPickSeats();
     }
 
+    /** The client ran the tick whose end the timer rejects: its Entity#rideTick seated the player on what it rides. */
+    public void onRejectedTickEnd() {
+        if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
+        player.checkManager.getSimulationProcessor().recordRideTick();
+        recordRideTickSeat();
+    }
+
     /** Records every seat the local player's vehicle may hold it in now as the seats its next pick starts from. */
     public void recordPickSeats() {
         awaitsFirstSeat = false;
+        heldBeforeMount = null;
         pickSeatsVehicle = playerEntity.getRiding();
         pickSeats = pickSeatsVehicle == null ? List.of() : List.copyOf(seatCandidates(pickSeatsVehicle));
     }
@@ -1193,8 +1281,54 @@ public class CompensatedEntities {
      */
     void seatChanged(List<Vec3> held) {
         awaitsFirstSeat = true;
+        mountAnsweredAt = System.nanoTime();
+        tickOwedAt = 0;
+        mountTickNanos = 0;
+        noteMountTickRate();
         pickSeatsVehicle = playerEntity.getRiding();
         pickSeats = held;
+    }
+
+    /**
+     * A pong of a ping written at {@code sentAt} arrived at {@code now}. Minecraft#runTick handles the queued packets of
+     * a frame and then runs the client ticks it counted as owed before them. A ping written over a frame and a tick after
+     * the mount's pong arrived is of a later frame, which owes a tick, and one written over a frame after that ping's pong
+     * is of a frame after that tick: its Entity#rideTick has seated the player.
+     */
+    public void pongAnswered(long sentAt, long now) {
+        if (!awaitsFirstSeat()) return;
+        noteMountTickRate();
+        if (tickOwedAt == 0) {
+            if (sentAt - mountAnsweredAt > FRAME_NANOS + mountTickNanos) tickOwedAt = now;
+        } else if (sentAt - tickOwedAt > FRAME_NANOS) {
+            recordRideTickSeat();
+        }
+    }
+
+    // DeltaTracker counts a frame's ticks at the rate the client had when the frame began, and TickRateManager#tick puts a
+    // freeze into force only with the next tick.
+    private void noteMountTickRate() {
+        mountTickNanos =
+                Math.max(mountTickNanos, ItemUseBurst.periodNanos(player.packetStateData.serverTickRate, false));
+    }
+
+    /**
+     * The local player mounted a vehicle, from another one if {@code fromVehicle}. Call it after {@link #seatChanged}
+     * and before the vehicle seats its riders.
+     */
+    void localPlayerMounted(boolean fromVehicle) {
+        if (!seatsRidersAtRideTick()) return;
+        if (!fromVehicle) heldBeforeMount = player.packetStateData.clientSidePosition;
+        else if (heldBeforeMount == null && !pickSeats.isEmpty()) heldBeforeMount = pickSeats.getFirst();
+    }
+
+    /**
+     * The local player rides nothing any more. Entity#stopRiding moves nothing either: a ride that no
+     * Entity#positionRider was part of leaves the player where its mount found it.
+     */
+    void localPlayerDismounted() {
+        if (heldBeforeMount != null) player.packetStateData.clientSidePosition = heldBeforeMount;
+        heldBeforeMount = null;
     }
 
     /** Whether {@link #pickSeats} are where the local player was before it mounted the vehicle it rides. */
@@ -1563,7 +1697,11 @@ public class CompensatedEntities {
         if (entity instanceof PacketEntityCat cat)
             cat.updateActionMetadata(
                     watchableObjects, player.user.getCultConnection().getObservedProtocol());
-        if (entity instanceof PacketEntityArmorStand stand) stand.updateActionMetadata(watchableObjects);
+        if (entity instanceof PacketEntityArmorStand stand) {
+            stand.updateActionMetadata(watchableObjects);
+            // ArmorStand#onSyncedDataUpdated refreshes its dimensions on DATA_CLIENT_FLAGS.
+            if (stand.isResizing() && WatchableIndexUtil.has(watchableObjects, 15)) stand.refreshDimensions(player);
+        }
         if (WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.ENTITY_SHARED_FLAGS) instanceof Byte value)
             entity.actionSharedFlags = value;
         if (entity.isDisplay()) {
@@ -1574,6 +1712,8 @@ public class CompensatedEntities {
             if (WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.ENTITY_POSE)
                     instanceof EntityPose value) {
                 entity.onPose(value, provenAt);
+                // Entity#onSyncedDataUpdated refreshes the dimensions on any DATA_POSE, at the scale handled so far.
+                if (entity != playerEntity && entity.isResizing()) entity.refreshDimensions(player);
             }
             if (WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.LIVING_HEALTH) instanceof Float value) {
                 if (entity instanceof PacketEntitySelf self) {
@@ -1620,6 +1760,17 @@ public class CompensatedEntities {
         WatchableIndexUtil.Layout layout = WatchableIndexUtil.forModel(version);
         applyAgeableMetadata(entity, watchableObjects);
         applySizeMetadata(entity, watchableObjects, layout);
+        // Shulker#onSyncedDataUpdated remakes its box at the current scale on DATA_ATTACH_FACE_ID; Sniffer's and
+        // Salmon's refresh the dimensions on DATA_STATE and DATA_TYPE.
+        if (entity.isResizing()
+                && (entity instanceof PacketEntityShulker
+                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.SHULKER_ATTACH_FACE)
+                        || EntityTypeUtil.isType(entity.type, "sniffer")
+                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.snifferState(version))
+                        || EntityTypeUtil.isType(entity.type, "salmon")
+                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.SALMON_TYPE))) {
+            entity.refreshDimensions(player);
+        }
         if (entity instanceof PacketEntityShulker) {
             applyShulkerMetadata(entity, watchableObjects, provenAt);
         }
@@ -1773,7 +1924,10 @@ public class CompensatedEntities {
             List<EntityMetadata.Entry> watchableObjects,
             WatchableIndexUtil.Layout layout) {
         if (WatchableIndexUtil.value(watchableObjects, layout.happyGhastStaysStill()) instanceof Boolean staysStill) {
+            // HappyGhast#getControllingPassenger has no controller while the ghast stays still.
+            boolean controlled = vehicles.canClientAuthoritativelyMoveVisibleRoot(happyGhast);
             happyGhast.staysStill = staysStill;
+            vehicles.markSaddleControlSwitch(happyGhast, controlled);
         }
     }
 
@@ -1861,7 +2015,29 @@ public class CompensatedEntities {
         return false;
     }
 
-    /** Ticks the roots {@link #tickClientEntities(Consumer, boolean)} held after the local player; false if none. */
+    /**
+     * {@link #forEachTrackedEntity} for a client tick whose local player, which rides nothing, travels at the tick end:
+     * the entities under the roots ClientLevel#tickEntities ticks after the player wait for
+     * {@link #tickClientEntitiesAfterSelf()}. Returns whether it held them.
+     */
+    public boolean forEachTrackedEntityBeforeSelf(Consumer<PacketEntity> tick) {
+        rootsAfterSelf.clear();
+        rootsAfterSelfTick = null;
+        if (selfRidingRoot() != null || serverVehicleRoot() != null) {
+            forEachTrackedEntity(tick);
+            return false;
+        }
+        long selfOrder = getSelf().getClientTickOrder();
+        forEachTrackedEntity(entity -> {
+            if (clientTickOrder(entity) > selfOrder) rootsAfterSelf.add(entity);
+            else tick.accept(entity);
+        });
+        rootsAfterSelfTick = tick;
+        rootsAfterSelfFrozen = areTicksFrozen();
+        return true;
+    }
+
+    /** Ticks the entities held after the local player's tick-end travel; false if none were. */
     public boolean tickClientEntitiesAfterSelf() {
         Consumer<PacketEntity> tick = rootsAfterSelfTick;
         if (tick == null) return false;
@@ -1881,7 +2057,7 @@ public class CompensatedEntities {
             @Nullable PacketEntity selfRoot,
             @Nullable PacketEntity serverRoot) {
         if (frozen && !containsPlayer(root)) return;
-        if (!heldRiders.isEmpty()) seatHeldRiders(root);
+        if (!heldRiders.isEmpty() && isTicking(root)) seatHeldRiders(root);
         if (root == selfRoot || root == serverRoot) {
             tickEntityTree(root, tick);
         } else if (root != getSelf()) {

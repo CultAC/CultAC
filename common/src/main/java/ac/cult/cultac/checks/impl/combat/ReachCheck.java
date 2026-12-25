@@ -24,8 +24,8 @@ import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.visibility.BedrockAttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.BedrockAttackPlayerVisibility;
 import ac.cult.cultac.checks.impl.visibility.BedrockAttackVisibility;
-import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -51,7 +51,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 // PlayerReach and EntityReach run this check for a Java client's attack targets, BedrockPlayerReach and
 // BedrockEntityReach for a Bedrock client's.
 @RunsUnheld
-public abstract class ReachCheck extends Check implements CheckListener, ClientTickEndListener {
+public abstract class ReachCheck extends Check implements ClientTickEndListener, RejectedTickListener {
     private record QueuedAttack(
             int index,
             int entityId,
@@ -98,6 +98,8 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
     // The location hitAlong found.
     private double hitX, hitY, hitZ;
     private final List<QueuedAttack> playerAttackQueue = new ArrayList<>();
+    // The attacks since the last accepted tick end that a tick end the timer rejected already judged.
+    private final List<QueuedAttack> judgedAttacks = new ArrayList<>();
     private final List<QueuedAttack> measuredAttacks = new ArrayList<>();
 
     private boolean cancelImpossibleHits;
@@ -247,7 +249,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
 
         AttackReach reach = AttackReach.capture(player, visibility);
         BedrockAttackPick pick = player.isBedrockMovement() ? bedrockPick(hit, hitPrecision) : null;
-        boolean tooManyAttacks = playerAttackQueue.size() >= ATTACKS_PER_TICK;
+        boolean tooManyAttacks = playerAttackQueue.size() + judgedAttacks.size() >= ATTACKS_PER_TICK;
         if (!tooManyAttacks) {
             // Queue for next tick for a precise post-rotation check. Vanilla computes
             // the hit result before sending the attack packet; movement and tick-end
@@ -293,6 +295,20 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
     @Override
     public void onPlayerTickEnd(final PacketReceiveEvent event) {
         endClientTick();
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    /**
+     * The attacks of the tick were picked with its look, which a rejected movement leaves with the player. The attacks
+     * after it still count toward the tick the server has not seen end.
+     */
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        judgeQueue();
+        judgedAttacks.addAll(playerAttackQueue);
+        playerAttackQueue.clear();
     }
 
     /** Measures the attacks sent since the last client tick end with this tick's look. */
@@ -501,6 +517,17 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
     }
 
     private void tickBetterReachCheckWithAngle() {
+        judgeQueue();
+        measuredAttacks.clear();
+        if (player.observer != null) {
+            measuredAttacks.addAll(judgedAttacks);
+            measuredAttacks.addAll(playerAttackQueue);
+        }
+        judgedAttacks.clear();
+        playerAttackQueue.clear();
+    }
+
+    private void judgeQueue() {
         for (int i = 0, size = playerAttackQueue.size(); i < size; i++) {
             QueuedAttack attack = playerAttackQueue.get(i);
             if (attack.pick() != null) {
@@ -528,10 +555,6 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
                 flag(result + attack.context());
             }
         }
-
-        measuredAttacks.clear();
-        if (player.observer != null) measuredAttacks.addAll(playerAttackQueue);
-        playerAttackQueue.clear();
     }
 
     // Riding and scale change the modeled geometry; named in the verbose only when they apply.
@@ -547,7 +570,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
                     .append(EntityTypeUtil.getKey(target.getRiding().type).getPath());
         }
         appendScale(context, " scale=", self.scale);
-        appendScale(context, " target-scale=", target.scale);
+        appendScale(context, " target-scale=", target.dimensionScale);
         return context.toString();
     }
 
@@ -650,7 +673,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         }
         // BoundingBoxSize scales linearly; the camel's sitting, the goat's long jump and the warden's digging and
         // emerging poses still take the standing size.
-        double least = reachEntity.leastScale() / reachEntity.scale;
+        double least = reachEntity.leastScale() / reachEntity.dimensionScale;
         double width = least
                 * Math.max(
                         BoundingBoxSize.getWidth(player, reachEntity),
@@ -1178,7 +1201,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
                 && !player.checkManager.getCheck(hitboxes()).isExemptPermission()
                 && !player.isDisabled()
                 && owns(target.type)
-                && playerAttackQueue.size() <= 10
+                && playerAttackQueue.size() + judgedAttacks.size() < ATTACKS_PER_TICK
                 && measured(target)
                 && isEnforced(target);
     }

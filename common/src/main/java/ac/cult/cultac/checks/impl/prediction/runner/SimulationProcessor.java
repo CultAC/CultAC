@@ -47,6 +47,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -85,6 +86,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.lists.EvictingQueue;
@@ -163,6 +165,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     // Whether the prediction under way is judged against a position the client sent.
     private boolean predictingReportedMove;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
+    /** {@link #lastOnGround} as the last client tick's travel left it, before that tick's piston pass. */
+    private DesyncStatus groundBeforePistonPass = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
     float lastXRot = 0.0F;
@@ -472,6 +476,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         this.player.checkManager.getExplosionHandler().beforeNoPositionTravel(from);
                         PredictionResult result;
                         this.predictingSyntheticTickEnd = event.isSynthetic();
+                        this.player.compensatedWorld.pistons.judgeEndedTravel(true);
                         try {
                             result = this.advanceNoPositionClientTick(
                                     from,
@@ -479,6 +484,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                     this.player.yRot,
                                     this.player.cameraEntity.mayLeaveTicksUnreported());
                         } finally {
+                            this.player.compensatedWorld.pistons.judgeEndedTravel(false);
                             this.predictingSyntheticTickEnd = false;
                         }
                         if (this.isAcceptedNoPositionTick(result)) {
@@ -514,14 +520,18 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // Do this after idle travel too, so it affects the following tick.
                 // From 26.3 Minecraft#tick sends changes after block entities, so a shove that changes onGround
                 // always sends a movement packet.
+                this.groundBeforePistonPass = this.lastOnGround;
                 if (this.currentPredictionVehicle() == null
-                        && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
-                        && this.player.compensatedWorld.pistons.mayHavePushedOnLastClientTick(
-                                GetBoundingBox.getCollisionBoxForPlayer(
-                                        this.player, this.player.x, this.player.y, this.player.z))) {
-                    this.lastOnGround = this.player.compensatedWorld.pistons.shovedUp()
-                            ? DesyncStatus.FALSE
-                            : DesyncStatus.UNKNOWN;
+                        && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()) {
+                    SimpleCollisionBox push = this.player.compensatedWorld.pistons.pushOnLastClientTick(
+                            GetBoundingBox.getCollisionBoxForPlayer(
+                                    this.player, this.player.x, this.player.y, this.player.z));
+                    if (!push.isEmpty()) {
+                        boolean staysOff = this.lastOnGround == DesyncStatus.FALSE && push.minY >= 0.0D;
+                        this.lastOnGround = staysOff || this.player.compensatedWorld.pistons.shovedUp()
+                                ? DesyncStatus.FALSE
+                                : DesyncStatus.UNKNOWN;
+                    }
                 }
             }
         }
@@ -865,7 +875,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** How far {@code report} is from the moves {@code root} can send after {@code travel}. */
     private double missedBy(PacketEntity root, Vec3 travel, Vec3 report, float xRot, float yRot) {
         Vec3 target = root.newPacketLocation.targetPosition();
-        if (RootVehicleInterpolationCollision.shouldShiftRootInterpolationTarget(this.player, root, target, travel)) {
+        if (RootVehicleInterpolationCollision.carriesSinceLastStep(this.player, travel.lengthSqr())
+                && RootVehicleInterpolationCollision.shouldShiftRootInterpolationTarget(
+                        this.player, root, target, travel)) {
             target = target.add(travel);
         }
         if (root.newPacketLocation.remainingPathTicks() > 1) return report.distanceTo(target);
@@ -1610,6 +1622,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.riptideSpinAttackTicks = Math.max(0, this.player.riptideSpinAttackTicks - 1);
             this.couldPotentiallyTickSkip = false;
             this.player.compensatedEntities.fishingRodPulls.clear();
+            Pose heldPoseOutOfSwim = null;
             if (!this.player.isBedrockMovement()) {
                 WorldData worldData = result.getSimulationContext().getWorldData();
                 boolean swimming = worldData.isSwimming();
@@ -1619,13 +1632,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     swimming &= water.determineOptimistically();
                     swimMayHaveEnded = swimming && water == DesyncStatus.UNKNOWN;
                 }
+                heldPoseOutOfSwim = this.player.swimState.poseOutOfSwim();
                 this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
             }
             this.player.refreshPlayerPose();
-            this.player.swimState.onPoseUpdated(
-                    this.player.swimState.mayHaveEnded()
-                            ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
-                            : null);
+            // Player#updatePlayerPose changes no pose while not even the swimming box fits.
+            boolean keepsPose = heldPoseOutOfSwim != null
+                    && !this.player.canPlayerFitWithinBlocksAndEntitiesWhen(
+                            Pose.SWIMMING, this.player.x, this.player.y, this.player.z);
+            if (keepsPose) {
+                this.player.swimState.onPoseUpdated(heldPoseOutOfSwim);
+            } else {
+                this.player.swimState.onPoseUpdated(
+                        this.player.swimState.mayHaveEnded()
+                                ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
+                                : null);
+            }
         } else {
             this.applyProfileCommit(preparedCommit);
         }
@@ -1993,6 +2015,23 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return nearest;
     }
 
+    /**
+     * What Entity#collide leaves of {@code movement} where that still ends within LocalPlayer#sendPosition's movement
+     * threshold of xLast, else null. The client can stand up to the threshold away from xLast, so a wall between the two
+     * keeps it on the near side.
+     */
+    private @Nullable Vec3 stoppedWithinMovementThreshold(
+            PredictionResult travelled, Vec3 position, Vec3 movement, Vec3 sent) {
+        SimulationContext context = travelled.getSimulationContext();
+        if (context == null || context.getVehicle() != null || this.player.isBedrockMovement()) return null;
+        Vec3 stopped = Collisions.collide(
+                this.player, context.getFromActualPose(), movement.x, movement.y, movement.z, false);
+        double threshold = this.player.getMovementThreshold();
+        return stopped.equals(movement) || sent.distanceToSqr(position.add(stopped)) > threshold * threshold
+                ? null
+                : stopped;
+    }
+
     /** A probe between client ticks: the eye the last tick left stands. */
     public PredictionResult tryToAchievePointThree(Vec3 withPos, float xRot, float yRot) {
         boolean tickEyeInWater = this.lastWorldEyeInWater;
@@ -2070,15 +2109,23 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     movement = withheld.getLegacyLikePredictionVector();
                     end = position.add(movement);
                 }
+                Vec3 stopped = this.stoppedWithinMovementThreshold(travelled, position, movement, sent);
+                if (stopped != null) {
+                    movement = stopped;
+                    end = position.add(stopped);
+                }
                 this.commitPlayerPosition(end);
             }
             this.callPredictionEndListeners(committed, null, end == position ? null : end);
             this.commitPredictionState(committed, end, movement, xRot, yRot, movementProfile);
-        } else if (!result.isExempt()) {
+        } else if (!result.isExempt()
+                || end != position && !this.player.getSetbackTeleportUtil().shouldBlockMovement()) {
             // LocalPlayer#sendPosition withholds a position only within 2.0E-4 of xLast and before the 20th tick, so
             // this tick ended there; no candidate leaves the client there. Judge it like a sent move.
             if (end != position) this.commitPlayerPosition(end);
-            this.prepareFlaggedPrediction(result, movementProfile.shouldCreateVerboseLog(this.player, result));
+            if (!result.isExempt()) {
+                this.prepareFlaggedPrediction(result, movementProfile.shouldCreateVerboseLog(this.player, result));
+            }
             this.callPredictionEndListeners(result, null);
             this.commitPredictionState(result, end, movement, xRot, yRot, movementProfile);
         } else if (result.isExempt()) {
@@ -2107,7 +2154,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return false;
     }
 
-    private void stopFlyingAfterTravel() {
+    /** The travel a flight stop was sent after has run. */
+    public void stopFlyingAfterTravel() {
         this.player.packetStateData.flyingStopAfterTravel = false;
         this.player.isFlying = false;
         this.player.refreshPlayerPose();
@@ -3641,9 +3689,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         context.setSprintModifier(this.sprintModifierAtTravel(player, riding));
         context.setSlowFallingAmplifier(player.compensatedEntities.getSlowFallingAmplifier());
+        if (riding instanceof PacketEntityStrider strider)
+            context.setStriderInLavaBeforeTick(
+                    strider.inLavaBeforeTick(player.packetStateData.acceptedClientTick));
         context.setLevitationAmplifier(player.compensatedEntities.getLevitationAmplifier());
         DesyncStatus contextLastOnGround = riding == null
-                ? this.lastOnGround
+                ? ExternalMovementUncertainty.groundAfterShove(
+                        player, context, this.lastOnGround, this.groundBeforePistonPass, this.validPlayerStartingVels)
                 : (player.packetStateData.vehicleMovementOnGroundPresent
                         ? DesyncStatus.fromBoolean(player.packetStateData.vehicleMovementStartOnGround)
                         : this.lastOnGround);
@@ -3655,6 +3707,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         context.setBoatInputs(player.boatData.vehicleKeys);
         context.setKeys(player.packetStateData.knownInput);
         context.setPoseMayBeOutOfSwim(!player.isBedrockMovement() && player.swimState.mayHaveEnded());
+        context.setPoseOutOfSwim(player.isBedrockMovement() ? null : player.swimState.poseOutOfSwim());
         context.setRiptideReleaseCertain(player.packetStateData.riptideReleaseCertain);
         context.setProfileCarry(this.profileCarry);
         context.setNoPhysics(!player.isBedrockMovement() && riding == null && this.isClientSpectator());
@@ -3850,7 +3903,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean clientEndsEveryTick() {
         ClientVersion version = this.player.getClientVersion();
         return !this.player.isBedrockMovement()
-                && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3))
+                && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_1))
                 && CultAPI.INSTANCE
                         .getNetworkManager()
                         .dispatcher()

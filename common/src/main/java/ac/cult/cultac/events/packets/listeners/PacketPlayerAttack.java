@@ -29,6 +29,7 @@ public class PacketPlayerAttack {
     @CultPacketHandler
     public void onInteract(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
+        player.attackStrength.onSelectedSlotSent();
         if (packet.action() == InteractAction.ATTACK) {
             if (!player.isBedrockMovement()) {
                 onLocalAttack(player, packet.entityId());
@@ -49,6 +50,7 @@ public class PacketPlayerAttack {
 
     @CultPacketHandler
     public void onSwing(PacketReceiveEvent<ServerboundSwing> event, CultPlayer player, ServerboundSwing packet) {
+        if (!player.serverSwingEcho.isEcho()) player.clientItemUse.swung();
         // Minecraft#startAttack resets on a miss before its main-hand swing (26.3: punch).
         // ClientPacketListener#handleAnimate's LocalPlayer#swing leaves the attack strength ticker as it is.
         if (packet.hand() == Hand.MAIN_HAND && !player.serverSwingEcho.isEcho()) {
@@ -59,6 +61,12 @@ public class PacketPlayerAttack {
     @CultPacketHandler
     public void onPlayerAction(
             PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
+        switch (packet.action()) {
+            case DROP_ITEM, DROP_ALL_ITEMS -> player.attackStrength.onDrop();
+            // Minecraft#handleKeybinds sends this with the slot of a hotbar key still unsent.
+            case SWAP_ITEM_WITH_OFFHAND -> {}
+            default -> player.attackStrength.onSelectedSlotSent();
+        }
         switch (packet.action()) {
             // MultiPlayerGameMode#piercingAttack -> Player#onAttack
             case STAB -> player.attackStrength.onReset();
@@ -71,6 +79,7 @@ public class PacketPlayerAttack {
 
     @CultPacketHandler
     public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
+        player.attackStrength.onSelectedSlotSent();
         if (packet.hand() == Hand.MAIN_HAND) {
             var item = player.getInventory().getHeldItem();
             var consumable = ItemComponents.consumable(item.components());
@@ -87,6 +96,7 @@ public class PacketPlayerAttack {
     @CultPacketHandler
     public void onUseItemOn(
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
+        player.attackStrength.onSelectedSlotSent();
         if (packet.hand() == Hand.MAIN_HAND) onMainHandUse(player);
     }
 

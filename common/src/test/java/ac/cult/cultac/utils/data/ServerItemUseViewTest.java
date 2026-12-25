@@ -64,6 +64,11 @@ class ServerItemUseViewTest {
             view.serverFlags(true, false, 1, now + 1_000_000L);
         }
 
+        ServerItemUseView.Outcome ticksThen(int count) {
+            ticks(count, UNSLOWED, false);
+            return last();
+        }
+
         boolean traced(String fragment) {
             return trace.stream().anyMatch(line -> line.contains(fragment));
         }
@@ -110,6 +115,7 @@ class ServerItemUseViewTest {
         h.now += stall * TICK;
         for (int i = 0; i < burst; i++) h.view.tickEnd(evidence, 0, h.now);
         h.view.release(h.now);
+        h.ticks(1, UNSLOWED, false);
         return h;
     }
 
@@ -215,6 +221,7 @@ class ServerItemUseViewTest {
         h.now += stall * TICK;
         h.view.release(h.now);
         h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.ticks(1, UNSLOWED, false);
         return h;
     }
 
@@ -441,6 +448,219 @@ class ServerItemUseViewTest {
         assertEquals(31, h.last().debt(), 1e-9);
     }
 
+    private static final int USING_TICKS = 10;
+
+    /**
+     * A use of 10 ticks on time, the first in the tick of its press, then a frame {@code late} periods after the last
+     * whose first tick releases, and {@code behind} unslowed tick ends of that frame, then ticks on time again.
+     */
+    private static Harness releasedInALateFrame(double late, int behind, ServerItemUseView.Evidence using) {
+        var h = pressed(using);
+        h.now += (long) (late * TICK);
+        h.view.release(h.now);
+        for (int i = 0; i < behind; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.ticks(2, UNSLOWED, false);
+        return h;
+    }
+
+    private static Harness pressed(ServerItemUseView.Evidence using) {
+        var h = new Harness();
+        h.start(1);
+        h.view.tickEnd(using, 0, h.now);
+        h.ticks(USING_TICKS - 1, using, false);
+        return h;
+    }
+
+    @Test
+    void aLateFrameReleasesInItsFirstTick() {
+        // Minecraft#runTick: 8 ticks are due after 8.5 periods. The first releases, all 8 travel unslowed.
+        var h = releasedInALateFrame(8.5, 8, SLOWED);
+        assertEquals(USING_TICKS, h.last().ticks());
+        assertEquals(0.5, h.last().debt(), 1e-9);
+        assertEquals(1, h.finished.size());
+    }
+
+    @Test
+    void aSwapOrSlotChangeOrTheServersEndInALateFrameLeavesTheSame() {
+        for (int stop = 0; stop < 3; stop++) {
+            var h = pressed(SLOWED);
+            h.now += 17 * TICK / 2;
+            if (stop == 0) h.view.swapHands(h.now);
+            else if (stop == 1) h.view.selectSlot(3, 0, h.now);
+            else {
+                h.view.serverFlags(false, false, 9, h.now - 1);
+                h.view.acknowledge(9, h.now);
+            }
+            for (int i = 0; i < 8; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+            h.ticks(2, UNSLOWED, false);
+            assertEquals(0.5, h.last().debt(), 1e-6);
+        }
+    }
+
+    @Test
+    void dueTicksThatNeverArriveStayOwed() {
+        assertEquals(7.5, releasedInALateFrame(8.5, 1, SLOWED).last().debt(), 1e-9);
+        assertEquals(7.5, releasedInALateFrame(8.5, 0, SLOWED).last().debt(), 1e-9);
+    }
+
+    @Test
+    void ticksOnTimeBehindTheReleaseAreNoLateFrames() {
+        var h = releasedInALateFrame(8.5, 0, SLOWED);
+        h.ticks(20, UNSLOWED, false);
+        assertEquals(7.5, h.last().debt(), 1e-9);
+        assertEquals(1, h.finished.size());
+    }
+
+    @Test
+    void unslowedTicksBeforeALateFrameStayOwed() {
+        var h = pressed(UNSLOWED);
+        h.now += 7 * TICK / 2;
+        h.view.release(h.now);
+        for (int i = 0; i < 40; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        assertEquals(USING_TICKS, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aLateFrameRunsAtMostTenTicks() {
+        for (int withheld = 1; withheld <= 40; withheld++) {
+            var h = releasedInALateFrame(withheld, withheld, SLOWED);
+            double unslowed = withheld <= 10 ? withheld - 1 - h.last().debt() : 0;
+            assertTrue(unslowed <= 9 + 1e-9);
+            var lagging = releasedInALateFrame(withheld, Math.min(withheld, 10), SLOWED);
+            assertEquals(lagging.last().debt(), h.last().debt(), 1e-9);
+        }
+    }
+
+    @Test
+    void anAnswerProvesAFrame() {
+        var h = pressed(SLOWED);
+        for (int i = 0; i < 17; i++) {
+            h.now += TICK / 2;
+            h.view.acknowledge(100 + i, h.now);
+        }
+        h.view.release(h.now);
+        for (int i = 0; i < 8; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.ticks(2, UNSLOWED, false);
+        assertEquals(7.5, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void anAnswerInTheLateFrameProvesNoEarlierOne() {
+        var h = pressed(SLOWED);
+        h.view.acknowledge(100, h.now);
+        h.now += 17 * TICK / 2;
+        for (int i = 0; i < 5; i++) h.view.acknowledge(101 + i, h.now);
+        h.view.release(h.now);
+        for (int i = 0; i < 8; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        assertEquals(0.5, h.ticksThen(2).debt(), 1e-9);
+    }
+
+    @Test
+    void theNextUsesOwnTicksDoNotPayForTheLastTwice() {
+        var h = pressed(SLOWED);
+        h.now += 17 * TICK / 2;
+        h.view.release(h.now);
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.use(false, 2, h.now, List.of());
+        for (int i = 0; i < 6; i++) h.view.tickEnd(SLOWED, 0, h.now);
+        assertEquals(6.5, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aLateFrameInAUseConfirmedAfterItsReleaseCountsTheSame() {
+        var h = new Harness();
+        h.view.use(false, 1, h.now, List.of());
+        h.view.tickEnd(SLOWED, 0, h.now);
+        h.ticks(USING_TICKS - 1, SLOWED, false);
+        h.now += 17 * TICK / 2;
+        h.view.release(h.now);
+        for (int i = 0; i < 8; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.ticks(3, UNSLOWED, false);
+        h.view.serverFlags(true, false, 1, h.now);
+        assertEquals(0.5, h.last().debt(), 1e-9);
+    }
+
+    /**
+     * A use of 10 slowed ticks, then a stall of {@code stall} periods the server ends the use {@code end} periods into.
+     * The late frame processes that end, or only presses again, before its {@code burst} tick ends.
+     */
+    private static Harness endedByTheFirstPacketBehindAStall(int stall, int end, boolean pressesAgain, int burst) {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(2, stallFrom + end * TICK, TICK);
+        h.now = stallFrom + stall * TICK;
+        if (pressesAgain) h.view.use(false, 2, h.now, List.of());
+        else h.view.acknowledge(2, h.now);
+        for (int i = 0; i < burst; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        return h;
+    }
+
+    private static double totalDebt(Harness h) {
+        return h.finished.stream().mapToDouble(ServerItemUseView.Outcome::debt).sum();
+    }
+
+    @Test
+    void anEndProcessedAheadOfTheLateTickEndCountsItsStall() {
+        // Minecraft#runTick handles the queued packets, then runs at most 10 due ticks and drops the rest.
+        for (boolean pressesAgain : new boolean[] {false, true}) {
+            var h = endedByTheFirstPacketBehindAStall(48, 22, pressesAgain, 10);
+            assertEquals(1, h.finished.size());
+            assertEquals(11, h.last().expected(), 1e-9);
+            assertEquals(10, h.last().ticks());
+            assertEquals(1, totalDebt(h), 1e-9);
+        }
+    }
+
+    @Test
+    void ticksWithheldUntilTheEndIsProcessedStillPayForTheStall() {
+        for (boolean pressesAgain : new boolean[] {false, true}) {
+            assertEquals(1 + 21, totalDebt(endedByTheFirstPacketBehindAStall(48, 22, pressesAgain, 48)), 1e-9);
+            assertEquals(1 + 5, totalDebt(endedByTheFirstPacketBehindAStall(48, 22, pressesAgain, 15)), 1e-9);
+        }
+    }
+
+    @Test
+    void withheldTicksSentABitFasterThanTheClockPayForTheStall() {
+        var h = endedByTheFirstPacketBehindAStall(48, 22, false, 0);
+        for (int i = 0; i < 40; i++) {
+            h.view.tickEnd(UNSLOWED, 0, h.now);
+            h.now += TICK / 2;
+        }
+        assertEquals(1 + 10.5, totalDebt(h), 1e-9);
+    }
+
+    @Test
+    void ordinaryTicksBehindAStall() {
+        var h = endedByTheFirstPacketBehindAStall(48, 22, false, 10);
+        h.ticks(100, UNSLOWED, false);
+        assertEquals(1, totalDebt(h), 1e-9);
+    }
+
+    @Test
+    void aSecondStallKeepsTheFirstOnesWithheldTicksOwed() {
+        var h = endedByTheFirstPacketBehindAStall(48, 22, false, 0);
+        h.start(3);
+        h.ticks(1, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(4, stallFrom + 16 * TICK, TICK);
+        h.now = stallFrom + 17 * TICK;
+        h.view.acknowledge(4, h.now);
+        double before = totalDebt(h);
+        for (int i = 0; i < 48; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        assertEquals(21 + 15, totalDebt(h) - before, 1e-9);
+    }
+
+    @Test
+    void anEndProcessedWithinOneFramesTicksCountsNoStall() {
+        var h = endedByTheFirstPacketBehindAStall(10, 10, false, 1);
+        h.ticks(1, UNSLOWED, false);
+        assertEquals(20, h.last().expected(), 1e-9);
+        assertEquals(10, h.last().debt(), 1e-9);
+    }
+
     @Test
     void anUnfinishedUseExcludesOnlyTheStallItsProvenClockReached() {
         var h = new Harness();
@@ -475,6 +695,7 @@ class ServerItemUseViewTest {
         }
         h.view.serverComplete(2, h.now, TICK);
         h.view.acknowledge(2, h.now);
+        h.ticks(1, UNSLOWED, false);
         assertEquals(16, h.last().debt(), 1e-9);
     }
 
@@ -1143,6 +1364,136 @@ class ServerItemUseViewTest {
         h.ticks(1, SLOWED, true);
         h.view.acknowledge(5, h.now);
         return h;
+    }
+
+    /**
+     * A use of {@code before} ticks that a stale clear then pauses. No tick arrives for {@code gap} periods, and the next
+     * packet answers the confirming flag, sent {@code sendGap} periods after that clear.
+     */
+    private static Harness restartedBehindAGap(
+            int before, ServerItemUseView.Evidence using, int sendGap, double gap) {
+        var h = new Harness();
+        h.profile = CROSSBOW;
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.view.release(h.now);
+        h.view.serverFlags(false, false, 5, h.now);
+        h.now += sendGap * TICK;
+        h.view.tickEnd(SLOWED, 0, h.now);
+        h.view.use(false, 2, h.now, List.of());
+        h.view.serverFlags(true, false, 6, h.now);
+        h.ticks(before, using, false);
+        h.view.acknowledge(5, h.now);
+        h.now += (long) (gap * TICK);
+        h.view.acknowledge(6, h.now);
+        return h;
+    }
+
+    private static void frame(Harness h, int ticks, ServerItemUseView.Evidence evidence) {
+        for (int i = 0; i < ticks; i++) h.view.tickEnd(evidence, 0, h.now);
+    }
+
+    private static ServerItemUseView.Outcome releasedIntoTheFrame(Harness h, int behind) {
+        h.view.release(h.now);
+        frame(h, behind, UNSLOWED);
+        return h.ticksThen(2);
+    }
+
+    @Test
+    void aPauseWithoutTicksLeavesNoDueTicksBehindTheUsesEnd() {
+        // The pause took its 8 periods out of the use: the ticks due in them pay for no other time of it.
+        var h = restartedBehindAGap(9, UNSLOWED, 8, 8);
+        frame(h, 1, SLOWED);
+        var outcome = releasedIntoTheFrame(h, 8);
+        assertEquals(9, outcome.expected(), 1e-9);
+        assertEquals(8, outcome.debt(), 1e-9);
+    }
+
+    @Test
+    void aPauseWithoutTicksIsNotAlsoAStall() {
+        var h = restartedBehindAGap(20, UNSLOWED, 15, 15);
+        h.now += TICK;
+        frame(h, 1, SLOWED);
+        var outcome = releasedIntoTheFrame(h, 0);
+        assertEquals(21, outcome.expected(), 1e-9);
+        assertEquals(20, outcome.debt(), 1e-9);
+    }
+
+    @Test
+    void aLateFrameLongerThanThePause() {
+        // 3 of 8 periods are the pause. The frame then releases in its first tick and runs the other due ticks.
+        var outcome = releasedIntoTheFrame(restartedBehindAGap(9, SLOWED, 3, 8), 8);
+        assertEquals(9, outcome.ticks());
+        assertEquals(1, outcome.debt(), 1e-9);
+    }
+
+    /** A stall of 20 periods that began in the pause, a full frame behind it and a tick the frame's leftover made due. */
+    private static Harness fullFrameBehindAStallInThePause() {
+        var h = restartedBehindAGap(9, SLOWED, 3, 20);
+        frame(h, 10, SLOWED);
+        h.now += 3 * TICK / 10;
+        frame(h, 1, SLOWED);
+        h.now += 7 * TICK / 10;
+        frame(h, 1, SLOWED);
+        return h;
+    }
+
+    @Test
+    void aFullFrameBehindAStallInThePause() {
+        var h = fullFrameBehindAStallInThePause();
+        h.ticks(3, SLOWED, false);
+        assertEquals(0, releasedIntoTheFrame(h, 0).debt(), 1e-9);
+    }
+
+    @Test
+    void twoLateFramesBehindAPauseCountTheirTicksOnce() {
+        for (var evidence : List.of(SLOWED, UNSLOWED)) {
+            var h = restartedBehindAGap(9, SLOWED, 3, 3);
+            h.ticks(1, evidence, false);
+            for (int due : new int[] {4, 5}) {
+                h.now += due * TICK;
+                frame(h, due, evidence);
+            }
+            var outcome = releasedIntoTheFrame(h, 5);
+            assertEquals(19, outcome.expected(), 1e-6);
+            assertEquals(evidence == SLOWED ? 0 : 10, outcome.debt(), 1e-6);
+        }
+    }
+
+    @Test
+    void aSecondLateFrameBehindAStall() {
+        var h = fullFrameBehindAStallInThePause();
+        h.now += 6 * TICK;
+        frame(h, 6, SLOWED);
+        h.ticks(3, SLOWED, false);
+        // The third late frame releases in its first tick, half a period past the last due one.
+        h.now += 13 * TICK / 2;
+        var outcome = releasedIntoTheFrame(h, 6);
+        assertEquals(0, outcome.unslowed());
+        assertEquals(1.5, outcome.debt(), 1e-6);
+    }
+
+    @Test
+    void ticksWithheldThroughAStallPayForItBehindALaterLateFrameToo() {
+        var h = new Harness();
+        h.profile = CROSSBOW;
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.now += 48 * TICK;
+        frame(h, 1, SLOWED);
+        h.now += 6 * TICK;
+        // 6 of the 40 ticks were due since the late tick end; the other 34 were withheld through the stall.
+        frame(h, 40, UNSLOWED);
+        var outcome = releasedIntoTheFrame(h, 0);
+        assertEquals(10 + 1 + 6 + 34, outcome.expected(), 1e-6);
+        assertEquals(40, outcome.debt(), 1e-6);
+    }
+
+    @Test
+    void unslowedTicksBehindAStallInThePauseAreOwed() {
+        var h = restartedBehindAGap(9, SLOWED, 3, 20);
+        frame(h, 10, UNSLOWED);
+        assertTrue(releasedIntoTheFrame(h, 0).debt() >= 9);
     }
 
     @Test

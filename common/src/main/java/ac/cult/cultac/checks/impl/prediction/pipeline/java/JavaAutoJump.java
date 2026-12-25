@@ -196,7 +196,7 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         double moved = Math.hypot(player.x - start.x, player.z - start.z) + 2 * margin;
         double reach = moved
                 + Math.max(7 * speed, Math.max(moved, speed))
-                + player.pose.width * player.getScale() / 2
+                + player.pose.width * player.dimensionScale / 2
                 + margin
                 + 1.0E-3;
         double height = player.y + 0.51F;
@@ -266,7 +266,7 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         float jumpHeight = 1.2F;
         if (amplifier != null) jumpHeight += (amplifier + 1) * 0.75F;
         float lookAhead = Math.max(speed * 7.0F, 1.0F / inverse);
-        float width = player.pose.width * player.getScale(), height = player.getBukkitHeight();
+        float width = player.pose.width * player.dimensionScale, height = player.getBukkitHeight();
         Vec3 far = end.add(direction.scale(lookAhead));
         var query = new SimpleCollisionBox(begin.x, begin.y, begin.z, far.x, far.y + height, far.z)
                 .sort()
