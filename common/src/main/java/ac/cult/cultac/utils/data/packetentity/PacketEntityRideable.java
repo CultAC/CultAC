@@ -105,10 +105,7 @@ public class PacketEntityRideable extends PacketEntity {
     /** The state this type's own tick updates around its Entity#baseTick at {@code at}. */
     protected void onBaseTick(CultPlayer player, Vec3 at) {}
 
-    /**
-     * Entity#baseTick's fluid currents on a tick the client does not move this root: updateFluidInteraction pushes
-     * every entity, controlled or not.
-     */
+    @Override
     public Vec3 withBaseTickCurrents(CultPlayer player, Vec3 velocity) {
         if (baseTickPosition == null || baseTickClientTick != player.packetStateData.acceptedClientTick)
             return velocity;

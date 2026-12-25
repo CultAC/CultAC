@@ -1611,6 +1611,14 @@ public class PacketEntity {
         if (hasRiderInterpolation()) tracker.replayRiderInterpolation(this);
     }
 
+    /**
+     * Entity#baseTick's fluid currents on a tick the client does not move this root: updateFluidInteraction pushes
+     * every entity, controlled or not.
+     */
+    public Vec3 withBaseTickCurrents(CultPlayer player, Vec3 velocity) {
+        return velocity;
+    }
+
     private boolean hasChangingTickPosition() {
         // A dirty scale resizes the boxes at the end of the tick, as a step moves them.
         return oldPacketLocation != null
