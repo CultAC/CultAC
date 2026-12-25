@@ -1343,6 +1343,17 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.supportAfterCorrection = new MainSupportingBlockData(null, false);
     }
 
+    /**
+     * The onGround a corrected root's next travel starts with. The supporting block of a withheld tick belongs to the
+     * place that tick ended at, not to the corrected one.
+     */
+    public void setCorrectedRootGround(boolean ground) {
+        this.setLastOnGround(DesyncStatus.fromBoolean(ground));
+        if (!ground) this.leaveSupport();
+        else if (this.supportAfterCorrection != null && this.supportAfterCorrection.getBlockPos() == null)
+            this.supportAfterCorrection = null;
+    }
+
     /** Entity#setOnGround's checkSupportingBlock(ground, null) at the position the packet handler left {@code vehicle}. */
     private MainSupportingBlockData supportAfterPacketGround(PacketEntity vehicle, boolean ground) {
         MainSupportingBlockData previous = this.lastTickSupport(this.lastPrediction);

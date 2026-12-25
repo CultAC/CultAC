@@ -669,7 +669,7 @@ public final class CompensatedVehicleState implements Debuggable {
         if (proven != null) {
             horse.groundElsewhere = false;
             horse.onGround &= proven.determinePessimistically();
-            player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(horse.onGround));
+            player.checkManager.getSimulationProcessor().setCorrectedRootGround(horse.onGround);
             return;
         }
         horse.groundElsewhere = horse.onGround && !isSupported(horse);

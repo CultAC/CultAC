@@ -1076,7 +1076,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 // with the onGround of the move that reached its position, for every version's next tick.
                 onGround = horseOnGround == null ? packetRoot.onGround : horseOnGround.determinePessimistically();
                 if (horseOnGround != null) {
-                    player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(onGround));
+                    player.checkManager.getSimulationProcessor().setCorrectedRootGround(onGround);
                 }
             }
             player.compensatedEntities.vehicles.applyVehiclePacketPosition(
