@@ -471,8 +471,8 @@ public class CompensatedEntities {
     }
 
     /**
-     * After {@code rider} mounts a vehicle that {@link #seatsNoPassengers}: Entity#startRiding moves nothing. A rider
-     * of the local player's own tree keeps its place for the time it leaves that tree.
+     * After {@code rider} mounts a vehicle, whose next tick seats it: Entity#startRiding moves nothing. A rider of the
+     * local player's own tree keeps its place for the time it leaves that tree.
      */
     public void holdWhereItStood(PacketEntity rider, PacketEntity.HeldSeat stood) {
         if (rider.heldSeat == null && rider != getSelf()) holdSeat(rider, stood);

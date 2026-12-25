@@ -1232,13 +1232,10 @@ public final class CompensatedVehicleState implements Debuggable {
         }
         PacketEntity.HeldSeat[] stood = new PacketEntity.HeldSeat[passengerIds.length];
         if (!player.isBedrockMovement()) {
-            // Entity#startRiding moves nobody: who rides on keeps its place until the vehicle's next tick seats it.
-            boolean seatsNone = entities.seatsNoPassengers(vehicle);
+            // Entity#startRiding moves nobody: a rider keeps its place until the vehicle's next tick seats it.
             for (int i = 0; i < passengerIds.length; i++) {
                 PacketEntity passenger = entities.getEntity(passengerIds[i]);
-                if (passenger != null && (seatsNone || vehicle.passengers.contains(passenger))) {
-                    stood[i] = entities.placeOf(passenger);
-                }
+                if (passenger != null) stood[i] = entities.placeOf(passenger);
             }
         }
         List<Vec3> held = entities.heldPositions();
