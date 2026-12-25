@@ -70,6 +70,7 @@ import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldStageBuilder;
@@ -2648,9 +2649,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     /**
-     * How far {@code result} is from the moves of a client on the floor, when it and the move before it both ended above
-     * the floor their falls reached and one of them claimed the ground there. Entity#move ends the first fall on the
-     * floor, so the second move starts with what {@link #frictionAboveFloor} leaves and has only the ground's input.
+     * How much further {@code result} goes than any client on the floor, when it and the move before it both ended above the
+     * floor their falls reached and one of them claimed the ground there. Entity#move ends the first fall on the floor, so
+     * the second move starts with what {@link #frictionAboveFloor} leaves and has only the ground's input and what
+     * entities push. A wall, or a block that slows the client, can only shorten that.
      */
     public double glideAboveFloor(PredictionResult result) {
         MoveAboveFloor before = this.moveAboveFloor;
@@ -2669,20 +2671,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 || !start.getPacketModifiers().isEmpty()
                 || start.isJump()) return 0;
         Vec3 move = result.getTarget();
-        double x = move.x - before.travel().x * before.friction();
-        double z = move.z - before.travel().z * before.friction();
-        if (!JavaTravelInputs.usesReportedKeys(this.player, context)) {
-            double input = 0;
+        double input = 0;
+        if (JavaTravelInputs.usesReportedKeys(this.player, context)) {
+            for (Vec3 keys : ClientKeyInput.groundInputs(this.player, context))
+                input = Math.max(input, Math.hypot(keys.x, keys.z));
+        } else {
             for (float speed : context.getGroundMoveRelativeSpeeds(this.player, ClientSprintState.Outcome.ANY))
                 input = Math.max(input, speed);
-            return Math.max(0, Math.sqrt(x * x + z * z) - input);
         }
-        double least = Double.MAX_VALUE;
-        for (Vec3 input : ClientKeyInput.groundInputs(this.player, context)) {
-            double dx = x - input.x, dz = z - input.z;
-            least = Math.min(least, Math.sqrt(dx * dx + dz * dz));
-        }
-        return least;
+        return Math.max(
+                0,
+                Math.hypot(move.x, move.z)
+                        - Math.hypot(before.travel().x, before.travel().z) * before.friction()
+                        - input
+                        - EntityPush.maxHorizontalImpulse(context.getWorldData().getNumPushing()));
     }
 
     /** {@code result}'s move without the velocity only earlier flagged reports explain, or null when it carried none. */
