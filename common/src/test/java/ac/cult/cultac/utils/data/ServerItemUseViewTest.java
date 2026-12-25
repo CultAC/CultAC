@@ -83,7 +83,7 @@ class ServerItemUseViewTest {
         var h = new Harness();
         h.start(1);
         h.ticks(32, SLOWED, true);
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         // LocalPlayer stays slowed until it processes entity event 9 and its proof.
         h.ticks(2, SLOWED, true);
         assertTrue(h.finished.isEmpty());
@@ -100,7 +100,7 @@ class ServerItemUseViewTest {
         var h = new Harness();
         h.start(1);
         h.now += 32 * TICK;
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         h.view.acknowledge(2, h.now);
         assertEquals(32, h.last().expected(), 1e-9);
         assertEquals(0, h.last().ticks());
@@ -255,7 +255,7 @@ class ServerItemUseViewTest {
         h.start(1);
         h.ticks(10, SLOWED, false);
         long stallFrom = h.now;
-        h.view.serverComplete(2, stallFrom + 22 * TICK, TICK);
+        h.view.serverComplete(2, stallFrom + 22 * TICK);
         h.now = stallFrom + 48 * TICK;
         h.view.release(h.now);
         assertEquals(11, h.last().expected(), 1e-9);
@@ -282,7 +282,7 @@ class ServerItemUseViewTest {
         h.start(1);
         h.ticks(2, SLOWED, false);
         long stallFrom = h.now;
-        h.view.serverComplete(2, stallFrom + 30 * TICK, TICK);
+        h.view.serverComplete(2, stallFrom + 30 * TICK);
         h.now = stallFrom + 46 * TICK;
         for (int i = 0; i < usingTicks; i++) h.view.tickEnd(using, 0, h.now);
         stop.accept(h);
@@ -372,7 +372,7 @@ class ServerItemUseViewTest {
         var h = new Harness();
         h.start(1);
         h.ticks(30, SLOWED, false);
-        h.view.serverComplete(2, h.now + TICK, TICK);
+        h.view.serverComplete(2, h.now + TICK);
         h.ticks(2, UNSLOWED, false);
         h.view.release(h.now);
         assertTrue(h.finished.isEmpty());
@@ -390,7 +390,7 @@ class ServerItemUseViewTest {
         h.now += 48 * TICK;
         h.view.tickEnd(SLOWED, 0, h.now);
         h.ticks(5, SLOWED, false);
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         h.ticks(1, UNSLOWED, false);
         h.view.release(h.now);
         assertTrue(h.finished.isEmpty());
@@ -402,7 +402,7 @@ class ServerItemUseViewTest {
         h.start(1);
         h.ticks(10, SLOWED, false);
         long stallFrom = h.now;
-        h.view.serverComplete(2, stallFrom + 22 * TICK, TICK);
+        h.view.serverComplete(2, stallFrom + 22 * TICK);
         h.now = stallFrom + 48 * TICK;
         h.view.tickEnd(UNSLOWED, 0, h.now);
         h.view.tickEnd(UNSLOWED, 0, h.now);
@@ -419,7 +419,7 @@ class ServerItemUseViewTest {
         h.start(1);
         h.ticks(10, SLOWED, false);
         long stallFrom = h.now;
-        h.view.serverComplete(2, stallFrom + 22 * TICK, TICK);
+        h.view.serverComplete(2, stallFrom + 22 * TICK);
         h.now = stallFrom + 48 * TICK;
         for (int i = 0; i < 30; i++) {
             h.view.tickEnd(UNSLOWED, 0, h.now);
@@ -437,7 +437,7 @@ class ServerItemUseViewTest {
         h.start(1);
         h.ticks(1, SLOWED, false);
         long stallFrom = h.now;
-        h.view.serverComplete(2, stallFrom + 31 * TICK, TICK);
+        h.view.serverComplete(2, stallFrom + 31 * TICK);
         h.now = stallFrom + 48 * TICK;
         for (int i = 0; i < 32; i++) {
             h.view.tickEnd(UNSLOWED, 0, h.now);
@@ -590,7 +590,7 @@ class ServerItemUseViewTest {
         h.start(1);
         h.ticks(10, SLOWED, false);
         long stallFrom = h.now;
-        h.view.serverComplete(2, stallFrom + end * TICK, TICK);
+        h.view.serverComplete(2, stallFrom + end * TICK);
         h.now = stallFrom + stall * TICK;
         if (pressesAgain) h.view.use(false, 2, h.now, List.of());
         else h.view.acknowledge(2, h.now);
@@ -645,7 +645,7 @@ class ServerItemUseViewTest {
         h.start(3);
         h.ticks(1, SLOWED, false);
         long stallFrom = h.now;
-        h.view.serverComplete(4, stallFrom + 16 * TICK, TICK);
+        h.view.serverComplete(4, stallFrom + 16 * TICK);
         h.now = stallFrom + 17 * TICK;
         h.view.acknowledge(4, h.now);
         double before = totalDebt(h);
@@ -679,7 +679,7 @@ class ServerItemUseViewTest {
         h.view.charge(0.95);
         h.start(1);
         h.now += 40 * TICK;
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         h.view.acknowledge(2, h.now);
         assertEquals(38, h.last().expected(), 1e-9);
         assertThrows(IllegalArgumentException.class, () -> h.view.charge(-0.1));
@@ -693,7 +693,7 @@ class ServerItemUseViewTest {
             h.now += 2 * TICK;
             h.view.tickEnd(SLOWED, 0, h.now);
         }
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         h.view.acknowledge(2, h.now);
         h.ticks(1, UNSLOWED, false);
         assertEquals(16, h.last().debt(), 1e-9);
@@ -705,7 +705,7 @@ class ServerItemUseViewTest {
         var h = new Harness();
         h.start(1);
         h.ticks(32, UNSLOWED, true);
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         h.view.acknowledge(2, h.now);
         assertEquals(32, h.last().unslowed());
         assertEquals(32, h.last().debt(), 1e-9);
@@ -777,7 +777,7 @@ class ServerItemUseViewTest {
         clientTicks(h, evidence, 60, 28);
         h.view.acknowledge(1, ms(1440));
         clientTicks(h, evidence, 1460, 3);
-        h.view.serverComplete(2, ms(1590), TICK);
+        h.view.serverComplete(2, ms(1590));
         clientTicks(h, evidence, 1610, 1);
         h.view.serverFlags(false, false, 3, ms(1640));
         clientTicks(h, evidence, 1660, 4);
@@ -984,7 +984,7 @@ class ServerItemUseViewTest {
         stalled.view.serverFlags(true, false, 1, stalled.now);
         stalled.view.acknowledge(1, stalled.now);
         stalled.now += 32 * TICK;
-        stalled.view.serverComplete(2, stalled.now, TICK);
+        stalled.view.serverComplete(2, stalled.now);
         stalled.view.acknowledge(2, stalled.now);
         assertEquals(31, stalled.last().debt(), 1e-9);
 
@@ -993,7 +993,7 @@ class ServerItemUseViewTest {
         unslowed.view.serverFlags(true, false, 1, unslowed.now);
         unslowed.view.acknowledge(1, unslowed.now);
         unslowed.ticks(32, UNSLOWED, true);
-        unslowed.view.serverComplete(2, unslowed.now, TICK);
+        unslowed.view.serverComplete(2, unslowed.now);
         unslowed.view.acknowledge(2, unslowed.now);
         assertEquals(32, unslowed.last().unslowed());
         assertEquals(31, unslowed.last().debt(), 1e-9);
@@ -1029,20 +1029,37 @@ class ServerItemUseViewTest {
     }
 
     @Test
-    void anEarlyCompletionEventCannotEndTheCurrentUse() {
+    void aCompletionEndsTheUseHoweverSoonItComes() {
+        // A server behind on its ticks runs them back to back. ServerPlayer#completeUsingItem sends event 9 for the use
+        // it completes, and this server sends no flag clear behind it.
         var h = new Harness();
         h.start(1);
+        h.ticks(10, SLOWED, true);
+        h.view.serverComplete(9, h.now);
         h.ticks(2, SLOWED, true);
-        // Far before duration - 1 server ticks: this event belongs to an earlier use.
-        h.view.serverComplete(9, h.now, TICK);
         h.view.acknowledge(9, h.now);
-        assertTrue(h.finished.isEmpty());
-        assertNotNull(h.view.activeItem(false));
-        h.ticks(30, SLOWED, true);
-        h.view.serverComplete(10, h.now, TICK);
-        h.view.acknowledge(10, h.now);
+        h.ticks(60, UNSLOWED, true);
         assertEquals(1, h.finished.size());
-        assertEquals(32, h.last().ticks());
+        assertTrue(h.progress.stream().allMatch(outcome -> outcome.debt() <= 0));
+        assertEquals(10, h.last().expected(), 1e-6);
+        assertEquals(0, h.last().unslowed());
+        assertEquals(-2, h.last().debt(), 1e-6);
+    }
+
+    @Test
+    void aSoonCompletionLeavesTheNextUseItsOwnTime() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(5, SLOWED, true);
+        h.view.serverComplete(9, h.now);
+        h.view.acknowledge(9, h.now);
+        h.start(2);
+        h.ticks(10, SLOWED, true);
+        assertNotNull(h.view.activeItem(false));
+        h.view.release(h.now);
+        assertEquals(2, h.finished.size());
+        assertEquals(10, h.last().expected(), 1e-6);
+        assertEquals(10, h.last().ticks());
     }
 
     @Test
@@ -1070,7 +1087,7 @@ class ServerItemUseViewTest {
         var h = new Harness();
         h.start(1);
         h.ticks(32, SLOWED, true);
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         // ServerPlayer#completeUsingItem and the next use ran before one level tick: only the
         // flag set is sent, so the next clear belongs to the new use.
         h.view.use(false, 2, h.now, List.of());
@@ -1176,7 +1193,7 @@ class ServerItemUseViewTest {
         // handleContainerClick corrected the rejected claim; the client does not resume using.
         h.view.serverKeepsItem("server sent slot");
         ticks(h, 24, false, UNSLOWED);
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         h.view.acknowledge(2, h.now);
         assertEquals(32, h.last().ticks());
         assertEquals(26, h.last().unslowed());
@@ -1230,7 +1247,7 @@ class ServerItemUseViewTest {
         assertTrue(h.view.serverReturnedItem("server sent slot"));
         // The client stopped on the emptied hand and ignores the resent flags.
         ticks(h, 30, false, UNSLOWED);
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         h.view.acknowledge(2, h.now);
         assertEquals(32, h.last().ticks());
         assertEquals(30, h.last().unslowed());
@@ -1258,7 +1275,7 @@ class ServerItemUseViewTest {
         h.start(1);
         ticks(h, 2, true, SLOWED);
         ticks(h, 30, false, UNSLOWED);
-        h.view.serverComplete(2, h.now, TICK);
+        h.view.serverComplete(2, h.now);
         h.view.acknowledge(2, h.now);
         assertEquals(30, h.last().unslowed());
     }
@@ -1309,7 +1326,7 @@ class ServerItemUseViewTest {
         h.start(1);
         h.view.period(2 * TICK);
         h.now += 64 * TICK;
-        h.view.serverComplete(2, h.now, 2 * TICK);
+        h.view.serverComplete(2, h.now);
         h.view.acknowledge(2, h.now);
         assertEquals(32, h.last().expected(), 1e-9);
     }
@@ -1332,7 +1349,7 @@ class ServerItemUseViewTest {
         h.view.use(true, 2, h.now, List.of());
         h.view.serverAck(2);
         h.ticks(28, SLOWED, true);
-        h.view.serverComplete(3, h.now, TICK);
+        h.view.serverComplete(3, h.now);
         h.view.acknowledge(3, h.now);
         assertEquals(32, h.last().ticks());
     }
@@ -1527,7 +1544,7 @@ class ServerItemUseViewTest {
     void aCompletionDuringThePauseChargesTimePastTheSendGap() {
         var h = pausedThreeTicksAfterTheClear(FOOD);
         h.ticks(40, UNSLOWED, true);
-        h.view.serverComplete(7, h.now, TICK);
+        h.view.serverComplete(7, h.now);
         h.view.acknowledge(7, h.now);
         assertEquals(38, h.last().expected(), 1e-9);
         assertEquals(1, h.last().ticks());
@@ -1806,7 +1823,7 @@ class ServerItemUseViewTest {
 
     @Test
     void aUseTheServerEndsBeforeTheClientStartedIsChargedAtItsStart() {
-        Consumer<Harness> complete = h -> h.view.serverComplete(11, h.now, TICK);
+        Consumer<Harness> complete = h -> h.view.serverComplete(11, h.now);
         Consumer<Harness> select = h -> {
             h.view.selectSlot(3, 0, h.now);
             h.view.serverFlags(false, false, 11, h.now);
@@ -1849,7 +1866,7 @@ class ServerItemUseViewTest {
         late.ticks(28, UNSLOWED, true);
         late.view.acknowledge(7, late.now);
         late.ticks(4, SLOWED, true);
-        late.view.serverComplete(11, late.now, TICK);
+        late.view.serverComplete(11, late.now);
         late.view.acknowledge(11, late.now);
         assertEquals(4, late.last().ticks());
         assertEquals(26.98, late.last().debt(), 1e-9);
@@ -1858,7 +1875,7 @@ class ServerItemUseViewTest {
         prompt.ticks(3, UNSLOWED, true);
         prompt.view.acknowledge(7, prompt.now);
         prompt.ticks(29, SLOWED, true);
-        prompt.view.serverComplete(11, prompt.now, TICK);
+        prompt.view.serverComplete(11, prompt.now);
         prompt.ticks(3, SLOWED, true);
         prompt.view.acknowledge(11, prompt.now);
         assertEquals(0, prompt.last().unslowed());

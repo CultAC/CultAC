@@ -717,19 +717,10 @@ public final class ServerItemUseView {
         }
     }
 
-    /**
-     * Entity event 9, at send. Only attributed when the active use could have completed by now:
-     * an early event cannot be this use's completion, which is at least duration - 1 server
-     * ticks after its start.
-     */
-    public void serverComplete(int proof, long now, long serverTickNanos) {
+    /** Entity event 9, at send. ServerPlayer#completeUsingItem sends it only for the use it completes. */
+    public void serverComplete(int proof, long now) {
         completionSentAt = now;
         if (session == null || !session.serverActive()) return;
-        int duration = session.profile.duration();
-        if (duration > 1 && (now - session.begun) * 2 < (long) (duration - 1) * serverTickNanos) {
-            trace(() -> "event 9 at " + at(now) + " ignored: too early for a " + duration + " tick use");
-            return;
-        }
         trace(() -> "event 9 at " + at(now) + ", " + proof(proof)
                 + (session.stoppedLocally() ? ", refutes the local stop" : ""));
         // updatingUsingItem stops a changed item before it can complete, so a local stop was refuted.
