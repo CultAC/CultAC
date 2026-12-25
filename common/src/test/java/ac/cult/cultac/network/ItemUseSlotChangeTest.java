@@ -1,10 +1,12 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
@@ -119,6 +121,77 @@ class ItemUseSlotChangeTest {
             press(f, Hand.MAIN_HAND);
             assertCorrectedWalkingOn(f);
         }
+    }
+
+    @Test
+    void aUseAfterAChangeThereAndBackInOneTickIsANewOne() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            for (int i = 0; i < IN_FLIGHT; i++) tick(f, SLOWED);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            f.selectHotbarSlot(1);
+            f.selectHotbarSlot(0);
+            // The server's flags for this use are still under way.
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertCorrectedWalkingOn(f);
+        }
+    }
+
+    @Test
+    void theNewUseSlowsTheClientWithoutAFlag() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            for (int i = 0; i < IN_FLIGHT; i++) tick(f, SLOWED);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            f.selectHotbarSlot(1);
+            f.selectHotbarSlot(0);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            for (int i = 0; i < MEAL; i++) {
+                tick(f, SLOWED);
+                assertUntouched(f, "tick " + i);
+            }
+        }
+    }
+
+    @Test
+    void walkingOnAfterAChangeThereAndBackIsNotCorrected() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            for (int i = 0; i < IN_FLIGHT; i++) tick(f, SLOWED);
+            tick(f, WALK);
+            f.selectHotbarSlot(1);
+            tick(f, WALK);
+            f.selectHotbarSlot(0);
+            assertWalksFreely(f, MEAL);
+        }
+    }
+
+    /** Minecraft#handleKeybinds uses the item of each new slot while the key stays down. */
+    @Test
+    void theKeyHeldThroughAChangeThereAndBackStartsANewUse() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            for (int i = 0; i < IN_FLIGHT; i++) tick(f, SLOWED);
+            f.selectHotbarSlot(1);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertWalksFreely(f, 4);
+            f.selectHotbarSlot(0);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertTrue(f.player.clientItemUse.hasObligation());
+            for (int i = 0; i < IN_FLIGHT; i++) {
+                tick(f, SLOWED);
+                assertUntouched(f, "use tick " + i);
+            }
+        }
+    }
+
+    private void assertWalksFreely(JavaTickFixture f, int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            tick(f, WALK);
+            assertUntouched(f, "tick " + i);
+        }
+    }
+
+    private static void assertUntouched(JavaTickFixture f, String tick) {
+        assertFalse(corrected(f), tick);
+        assertEquals(0, f.player.checkManager.getNoSlow().violations, tick);
+        assertEquals(0, f.player.checkManager.getListener(InputKeys.class).violations, tick);
     }
 
     private void assertCorrectedWalkingOn(JavaTickFixture f) {

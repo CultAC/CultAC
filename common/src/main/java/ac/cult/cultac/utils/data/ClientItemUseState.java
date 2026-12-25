@@ -184,7 +184,8 @@ public final class ClientItemUseState {
     public void start(Hand hand, SimItemStack stack, int remainingTicks, boolean certain) {
         if (stack.isEmpty()) return;
         // A predicted successful use is LocalPlayer.startUsingItem, not a server flag assignment.
-        if (!inactive) return;
+        // After a slot change the server uses nothing, so it starts a use the client sends then.
+        if (!inactive && obligation != null) return;
         Use use = new Use(hand, stack.copy(), remainingTicks, stack);
         candidates = List.of(use);
         inactive = !certain;
