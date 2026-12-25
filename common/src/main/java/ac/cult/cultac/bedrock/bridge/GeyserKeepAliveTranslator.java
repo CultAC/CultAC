@@ -1,6 +1,7 @@
 package ac.cult.cultac.bedrock.bridge;
 
 import ac.cult.cultac.runtime.RuntimeEnvironment;
+import ac.cult.reload.integrations.GeyserDownstreams;
 import ac.cult.reload.integrations.GeyserTranslatorRouter;
 import org.geysermc.geyser.registry.Registries;
 import org.geysermc.geyser.session.GeyserSession;
@@ -29,7 +30,7 @@ final class GeyserKeepAliveTranslator extends PacketTranslator<ClientboundKeepAl
 
     @Override
     public void translate(GeyserSession session, ClientboundKeepAlivePacket packet) {
-        var downstream = session.getDownstream().getSession();
+        var downstream = GeyserDownstreams.session(session.getDownstream());
         if (downstream.getPacketProtocol().getInboundState() == ProtocolState.CONFIGURATION) {
             if (!downstream.getFlag(MinecraftConstants.AUTOMATIC_KEEP_ALIVE_MANAGEMENT, true)) {
                 downstream.send(new ServerboundKeepAlivePacket(packet.getPingId()));

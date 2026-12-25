@@ -3,7 +3,6 @@ package ac.cult.cultac;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.info.CheckNameAudit;
 import ac.cult.cultac.cloud.CloudModule;
-import ac.cult.cultac.command.commands.CultReload;
 import ac.cult.cultac.manager.PunishmentManager;
 import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.manager.init.start.StartableInitable;
@@ -221,18 +220,11 @@ public class CultExternalAPI implements GrimAbstractAPI, ConfigReloadObserver, S
      * of every player, connected or not, while a new or changed one starts empty. Completes with whether every
      * generation took the settings; when one refuses them, each is back on its old settings with its counts.
      *
-     * <p>Where the loader or a draining generation is from a build before this method, every count starts over there.
+     * <p>Where a draining generation is from a build before this method, every count starts over there.
      */
     public CompletableFuture<Boolean> reloadKeepingCounts() {
         HostContext host = RuntimeEnvironment.host();
-        if (host != null) {
-            if (keepsCounts(HostContext.class))
-                return host.reloadKeepingCounts().toCompletableFuture();
-            LogUtil.warn(
-                    "This reload starts every punishment count over: CultAC's loader is from an older build until the"
-                            + " server restarts");
-            return CultReload.reloadAsync();
-        }
+        if (host != null) return host.reloadKeepingCounts().toCompletableFuture();
         return reloadAsync(configManager, Counts.KEEP);
     }
 
@@ -255,19 +247,6 @@ public class CultExternalAPI implements GrimAbstractAPI, ConfigReloadObserver, S
     private static AtomicBoolean goesBack() {
         HostContext host = RuntimeEnvironment.host();
         return host == null ? GOES_BACK : (AtomicBoolean) host.shared(GOES_BACK_KEY, AtomicBoolean::new);
-    }
-
-    /**
-     * Whether {@code api}, the {@link HostContext} of the loader, declares {@link HostContext#reloadKeepingCounts}.
-     * TODO(cultLoaderVersion>7): loaders of version 7 built before that method lack it, so it is looked up first.
-     */
-    static boolean keepsCounts(Class<?> api) {
-        try {
-            api.getMethod("reloadKeepingCounts");
-            return true;
-        } catch (NoSuchMethodException older) {
-            return false;
-        }
     }
 
     /** What a reload does with the punishment counts. */

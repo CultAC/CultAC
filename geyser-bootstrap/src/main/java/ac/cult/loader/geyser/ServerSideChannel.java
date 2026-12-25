@@ -28,6 +28,8 @@ final class ServerSideChannel extends AbstractChannel {
     private final ChannelHandlerContext transport;
     private final Object session;
     private volatile boolean open = true;
+    /** The packet ID of the login frame that has left already, whose copy ends here; -1 for none. */
+    private volatile int observed = -1;
 
     /** {@code transport} is the tap's context in Geyser's pipeline, between its flow control and its codec. */
     ServerSideChannel(Channel downstream, ChannelHandlerContext transport, Object session) {
@@ -41,6 +43,14 @@ final class ServerSideChannel extends AbstractChannel {
     /** The Geyser session whose Java connection this is. */
     Object session() {
         return session;
+    }
+
+    /**
+     * The next serverbound login frame with this packet ID is a copy of one the server already has. The server answers
+     * each login frame before the client sends the next, so nothing is on its way before it.
+     */
+    void observed(int packetId) {
+        observed = packetId;
     }
 
     /** A serverbound frame Geyser wrote. On the event loop. */
@@ -68,6 +78,11 @@ final class ServerSideChannel extends AbstractChannel {
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object frame) {
             if (!transport.channel().isActive()) {
+                ReferenceCountUtil.release(frame);
+                return;
+            }
+            if (observed >= 0 && frame instanceof ByteBuf bytes && DownstreamTap.packetId(bytes) == observed) {
+                observed = -1;
                 ReferenceCountUtil.release(frame);
                 return;
             }

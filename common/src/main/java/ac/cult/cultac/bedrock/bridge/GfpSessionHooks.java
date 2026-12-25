@@ -1,5 +1,6 @@
 package ac.cult.cultac.bedrock.bridge;
 
+import ac.cult.reload.integrations.GeyserDownstreams;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,11 +63,11 @@ final class GfpSessionHooks {
             upstreamHook = new UpstreamHook(current);
             upstreamField.set(session, upstreamHook);
         }
-        if (session.getDownstream() == null || session.getDownstream().getSession() == null) {
+        if (session.getDownstream() == null || GeyserDownstreams.session(session.getDownstream()) == null) {
             if (requireJavaHook) throw new IllegalStateException("Missing Geyser downstream");
             return;
         }
-        var downstream = session.getDownstream().getSession();
+        var downstream = GeyserDownstreams.session(session.getDownstream());
         List<SessionListener> installed = downstream.getListeners();
         if (javaHook != null && installed.contains(javaHook)) return;
         List<SessionListener> replacements = new ArrayList<>(installed);
@@ -96,7 +97,7 @@ final class GfpSessionHooks {
             immediatePacketsField.set(session, immediatePackets);
         if (session.getUpstream() == upstreamHook) upstreamField.set(session, upstreamHook.delegate);
         if (javaHook != null && session.getDownstream() != null) {
-            var downstream = session.getDownstream().getSession();
+            var downstream = GeyserDownstreams.session(session.getDownstream());
             if (downstream == null) return;
             List<SessionListener> listeners = new ArrayList<>(downstream.getListeners());
             int index = listeners.indexOf(javaHook);

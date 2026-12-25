@@ -47,6 +47,7 @@ import ac.cult.cultac.utils.floodgate.GeyserPresence;
 import ac.cult.cultac.utils.floodgate.GeyserUtil;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.reload.integrations.GeyserDownstreams;
 import ac.cult.reload.integrations.GeyserQueue;
 import com.viaversion.viaversion.api.Via;
 import io.netty.channel.Channel;
@@ -1490,7 +1491,7 @@ public final class GeyserBedrockBridgeRuntime {
         private boolean matchesJavaUser(User user) {
             var downstream = connection.getDownstream();
             return downstream != null
-                    && sameJavaConnection(downstream.getSession().getChannel(), user.getChannel());
+                    && sameJavaConnection(GeyserDownstreams.session(downstream).getChannel(), user.getChannel());
         }
 
         private BedrockAuthInputFrame captureAuthInput(CultPlayer player, PlayerAuthInputPacket packet) {
@@ -1589,7 +1590,8 @@ public final class GeyserBedrockBridgeRuntime {
     public static PacketOwner packetOwner(Channel channel) {
         for (PacketTapHandler tap : PACKET_TAPS.values()) {
             var downstream = tap.connection.getDownstream();
-            if (downstream != null && sameJavaConnection(downstream.getSession().getChannel(), channel)) {
+            if (downstream != null
+                    && sameJavaConnection(GeyserDownstreams.session(downstream).getChannel(), channel)) {
                 return new PacketOwner(tap.connection.getTickEventLoop(), tap.connection);
             }
         }
