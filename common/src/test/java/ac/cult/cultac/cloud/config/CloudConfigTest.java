@@ -311,7 +311,10 @@ class CloudConfigTest {
         }
     }
 
-    /** The results reported once there are {@code count}. */
+    /**
+     * The results reported once there are {@code count}, as they arrived. Each goes out in a request of its own, so a test
+     * that asks for the last one waits for the one before it first.
+     */
     private List<JsonObject> results(int count) throws InterruptedException {
         await(() -> posts("/result").size() >= count);
         assertEquals(count, posts("/result").size());
@@ -499,6 +502,7 @@ class CloudConfigTest {
     void aRevisionWithOneValueThatIsNotAllowedChangesNothingAndIsNotTriedAgain() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
+        results(1);
         Map<String, Object> bad = new LinkedHashMap<>(Map.of("prefix", "second", "al:Timer", -1));
         pending = push(SECOND, 2, bad);
         poll();
@@ -549,6 +553,7 @@ class CloudConfigTest {
     void aReloadThatFailsLeavesWhatRanBefore() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
+        results(1);
         String saved = Files.readString(saved());
         pending = push(SECOND, 2, Map.of("prefix", "second"));
         server.failures = 1;
@@ -575,6 +580,7 @@ class CloudConfigTest {
     void aValueThatDoesNotReadBackTakesTheRevisionBack() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
+        results(1);
         pending = push(SECOND, 2, Map.of("prefix", "second"));
         server.instead = () -> {
             ConfigManagerFileImpl next = TestConfigFiles.read(folder, "en");
@@ -616,6 +622,7 @@ class CloudConfigTest {
     void aConfigWithoutAValueTakesBackTheOneBefore() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
+        results(1);
         pending = push(SECOND, 2, Map.of());
         server.failures = 1;
         poll();
@@ -843,6 +850,7 @@ class CloudConfigTest {
     void aReloadForARevisionThatFindsTheSwitchOffTellsNothingOfIt() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
+        results(1);
         pending = push(SECOND, 2, Map.of("prefix", "second"));
         edit("config.yml", "  remote-config: true", "  remote-config: false");
         int reloads = server.reloads;
@@ -1205,6 +1213,7 @@ class CloudConfigTest {
         pending = push(FIRST, 1, Map.of("observe-only", true));
         server.duringReload = () -> RevisionStore.at(folder).staffSet("observe-only", Long.MAX_VALUE);
         poll();
+        results(1);
         assertTrue(server.reload().join());
         assertFalse(observes());
         poll();
