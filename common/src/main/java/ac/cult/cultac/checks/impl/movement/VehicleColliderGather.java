@@ -25,6 +25,9 @@ import java.util.List;
  * intersects that box; Shapes#collide returns 0 for an axis distance under 1.0E-7 whenever that list is not empty.
  */
 final class VehicleColliderGather {
+    // Entity#move sets the position only after a collided move longer than this.
+    private static final double SHORTEST_CUT_MOVE_SQUARED = 1.0E-7D;
+
     private VehicleColliderGather() {}
 
     /**
@@ -175,6 +178,7 @@ final class VehicleColliderGather {
      */
     static boolean mayLandOnEntity(CultPlayer player, PredictionResult result) {
         double landing = result.getTarget().y;
+        boolean still = result.getTarget().lengthSqr() == 0.0D;
         boolean mayDescend = false;
         for (PredictionResult reality : result.getRealities()) {
             SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
@@ -201,7 +205,7 @@ final class VehicleColliderGather {
                         stepped != null
                                 ? scratch.set(stepped)
                                 : entity.possibleMovementCollisionBoxCandidate(i, scratch));
-                if (stopsDescent(floor, box, landing)) return true;
+                if (stopsDescent(floor, box, landing, still)) return true;
             }
         }
         return false;
@@ -219,15 +223,21 @@ final class VehicleColliderGather {
                         && entity.type != EntityTypeIds.ARMOR_STAND;
     }
 
-    /** Whether the top of {@code floor} is under {@code box} and ends its descent after {@code landing}. */
-    private static boolean stopsDescent(SimpleCollisionBox floor, SimpleCollisionBox box, double landing) {
+    /**
+     * Whether the top of {@code floor} is under {@code box} and ends its descent after {@code landing}. Entity#move
+     * leaves the position alone when that cut move is at most 1.0E-7 long squared, so a boat that did not move may stand
+     * that far above it.
+     */
+    private static boolean stopsDescent(
+            SimpleCollisionBox floor, SimpleCollisionBox box, double landing, boolean still) {
         double epsilon = SimpleCollisionBox.COLLISION_EPSILON;
+        double drop = floor.maxY - box.minY;
         return floor.maxX - epsilon > box.minX
                 && floor.minX + epsilon < box.maxX
                 && floor.maxZ - epsilon > box.minZ
                 && floor.minZ + epsilon < box.maxZ
-                && floor.maxY - box.minY < epsilon
-                && Math.abs(floor.maxY - box.minY - landing) < epsilon;
+                && drop < epsilon
+                && (Math.abs(drop - landing) < epsilon || still && drop * drop <= SHORTEST_CUT_MOVE_SQUARED);
     }
 
     /**

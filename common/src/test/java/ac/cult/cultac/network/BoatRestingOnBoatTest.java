@@ -157,6 +157,57 @@ class BoatRestingOnBoatTest {
         }
     }
 
+    /**
+     * Entity#move leaves the position alone when a cut move is at most 1.0E-7 long squared, and still sets the ground:
+     * a boat stays above a lower one that sinks by less than that in a tick, and follows it once the gap is longer.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("releases")
+    void aBoatStaysAShortDropAboveASinkingBoat(String release, ClientVersion version) throws Exception {
+        try (var f = restOnSteppingBoat(version)) {
+            stepTo(f, LOWER, LOWER_AT.add(0, -0.0006, 0));
+            f.rideTick(ON_TOP, true);
+            assertEquals(0.0, violations(f), release + " first step");
+            f.rideTick(ON_TOP.add(0, -0.0004, 0), true);
+            assertEquals(0.0, violations(f), release + " second step");
+            f.rideTick(ON_TOP.add(0, -0.0004, 0), true);
+            assertEquals(0.0, violations(f), release + " third step");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("releases")
+    void aBoatCannotStayALongerDropAboveASinkingBoat(String release, ClientVersion version) throws Exception {
+        try (var f = restOnSteppingBoat(version)) {
+            stepTo(f, LOWER, LOWER_AT.add(0, -0.0012, 0));
+            f.rideTick(ON_TOP, true);
+            assertEquals(1.0, violations(f), release);
+        }
+    }
+
+    /** A move beside the lower boat is no rest on it, however short its drop. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("releases")
+    void aBoatThatMovesEndsOnTheTop(String release, ClientVersion version) throws Exception {
+        try (var f = restOnSteppingBoat(version)) {
+            stepTo(f, LOWER, LOWER_AT.add(0, -0.0006, 0));
+            f.rideTick(ON_TOP.add(0, -0.0001, 0), true);
+            assertEquals(1.0, violations(f), release);
+        }
+    }
+
+    /** The ridden boat rests on a boat that ticks before it. */
+    private static JavaTickFixture restOnSteppingBoat(ClientVersion version) throws Exception {
+        var f = mount(version, ON_TOP);
+        f.player.compensatedEntities.removeEntity(LOWER);
+        f.player.packetEntityReplication.addEntity(LOWER, EntityTypeIds.OAK_BOAT, LOWER_AT, 0, 0, 0, -1);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.compensatedEntities.getEntity(LOWER).setClientTickOrder(-1L);
+        for (int tick = 0; tick < 5; tick++) f.rideTick(ON_TOP, true);
+        assertEquals(0.0, violations(f), "at rest");
+        return f;
+    }
+
     /** An entity_position_sync, which a boat follows in three steps. */
     private static void stepTo(JavaTickFixture f, int entity, Vec3 to) {
         var path = new PositionPath.Stepped(List.of(new PositionPath.Step(new Vec3d(to.x, to.y, to.z), 1)));
