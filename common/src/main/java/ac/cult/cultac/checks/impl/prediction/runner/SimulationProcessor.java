@@ -2064,6 +2064,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      */
     private PredictionResult advanceNoPositionClientTick(
             Vec3 position, float xRot, float yRot, boolean unreported) {
+        // LocalPlayer#sendPosition sends StatusOnly when onGround differs from the one it last sent, so a silent tick
+        // ends on that one, which Minecraft#handleKeybinds of the next tick reads.
+        if (!unreported) {
+            this.player.packetStateData.packetPlayerOnGround = this.player.packetStateData.lastSendPositionOnGround;
+        }
         boolean flyingThroughTravel = this.keepsFlyingThroughTravel(this.player.onGround);
         // LocalPlayer#sendPosition withholds a move within 2.0E-4 of xLast; no travel reaches one past the guard.
         Vec3 sent = this.player.packetStateData.lastSentTickPosition;
