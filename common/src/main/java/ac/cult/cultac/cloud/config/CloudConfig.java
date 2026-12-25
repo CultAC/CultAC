@@ -77,6 +77,8 @@ public final class CloudConfig {
     private static final long QUIET_NANOS = TimeUnit.MINUTES.toNanos(10);
     /** How long a return to the server's own files that failed waits before it is tried again. */
     static final long RETURN_NANOS = TimeUnit.MINUTES.toNanos(1);
+    /** How long a config waits for this server to finish starting before it counts as failed. */
+    private static final long STARTING_NANOS = TimeUnit.MINUTES.toNanos(2);
 
     private static final int MAX_LOGGED = 300;
 
@@ -145,6 +147,8 @@ public final class CloudConfig {
         private volatile @Nullable JsonObject reported;
         /** When a return to the server's own files was last tried. */
         private volatile long returnedAt;
+        /** When a reload first read nothing, null where the last one read the files. */
+        private volatile @Nullable Long unreadSince;
         /** The id of the last revision taken here that sets nothing, empty for none: what this server has without a save. */
         private volatile String nothing = "";
         /** The last report of the files the service took, by its sha; empty before the first. */
@@ -596,10 +600,17 @@ public final class CloudConfig {
 
     /**
      * Whether a reload that went well read nothing, {@code read} being what the server had read before it: the loader
-     * reloads no runtime that is still starting. The next round tries again.
+     * reloads no runtime that is still starting. The next round tries again, until the start has taken too long.
      */
     private boolean starting(ServerFiles read) {
-        return host.running() instanceof ConfigManagerFileImpl files && files.serverFiles() == read;
+        if (!(host.running() instanceof ConfigManagerFileImpl files) || files.serverFiles() != read) {
+            memory.unreadSince = null;
+            return false;
+        }
+        long now = memory.nanos.getAsLong();
+        Long since = memory.unreadSince;
+        if (since == null) memory.unreadSince = now;
+        return since == null || now - since < STARTING_NANOS;
     }
 
     /** Runs what ran before again, unless the failed reload already left it running. */

@@ -591,6 +591,31 @@ class CloudConfigTest {
     }
 
     @Test
+    void aServerWhoseStartNeverEndsSaysThatTheConfigFailed() throws Exception {
+        pending = push(FIRST, 1, Map.of("prefix", "first"));
+        for (int second = 0; second < 120; second += 5) {
+            server.instead = () -> {};
+            poll();
+            nanos.addAndGet(TimeUnit.SECONDS.toNanos(5));
+        }
+        assertEquals(24, server.reloads);
+        assertEquals(List.of(), posts("/result"));
+
+        server.instead = () -> {};
+        poll();
+        JsonObject result = results(1).getFirst();
+        assertEquals("rolled-back", result.get("state").getAsString());
+        assertEquals("{\"\":\"The reload failed.\"}", result.getAsJsonObject("reasons").toString());
+        assertFalse(Files.exists(saved()));
+        poll();
+        assertEquals(25, server.reloads, "not tried again before a new one comes");
+
+        pending = push(SECOND, 2, Map.of("prefix", "second"));
+        poll();
+        assertEquals("second", prefix());
+    }
+
+    @Test
     void aValueThatDoesNotReadBackTakesTheRevisionBack() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
