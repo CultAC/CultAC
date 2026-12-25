@@ -3797,7 +3797,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             != 0;
             if (JavaMathRouter.needsAlternate(first)
                     || carriesPreferred && carriesOther
-                    || missingImpulse && !JavaMathRouter.samePlayerTables(first.getSimulationContext())) {
+                    || missingImpulse && !JavaMathRouter.samePlayerTables(player, first.getSimulationContext())) {
                 trig.setPredictionMath(!preferred);
                 trig.setVanillaMath(!preferred);
                 PredictionResult second = predictOnce(

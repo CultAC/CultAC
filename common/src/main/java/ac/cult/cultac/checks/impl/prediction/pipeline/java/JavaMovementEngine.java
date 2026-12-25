@@ -129,7 +129,7 @@ public final class JavaMovementEngine implements MovementEngine {
         // handleOnClimbable and Entity#move: each candidate carries one exact input from here on.
         var candidates = new ArrayList<PredVector>(input.size() * 2);
         Boolean requested = player.trigHandler.getPredictionMath();
-        boolean sameTables = JavaMathRouter.samePlayerTables(context);
+        boolean sameTables = JavaMathRouter.samePlayerTables(player, context);
         // A state the other table left travels only in its own: that table's attempt runs it.
         Boolean carried = carriedTable(context);
         if (carried != null && requested != null && carried != requested.booleanValue() && !sameTables)

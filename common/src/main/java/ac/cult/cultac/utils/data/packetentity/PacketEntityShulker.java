@@ -13,6 +13,8 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.ClientBlockEntityPass.ShulkerPeek;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.math.OptifineFastMath;
+import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
@@ -521,6 +523,21 @@ public class PacketEntityShulker extends PacketEntity {
     /** Shulker#getPhysicalPeek, with the client's Mth#sin. */
     private float physicalPeek(float amount) {
         return 0.5F - player.trigHandler.clientSin((0.5F + amount) * (float) Math.PI) * 0.5F;
+    }
+
+    /**
+     * Whether OptiFine's fast math, whose Mth#sin reads another table, may give the lid a different box in the client
+     * tick in progress, and {@code travel} comes near that lid.
+     */
+    public boolean lidReadsTable(SimpleCollisionBox travel) {
+        if (!modelled() || !tablesDiffer(peek) && !tablesDiffer(peekO) && !tablesDiffer(step(peek, rawPeek)))
+            return false;
+        return getPossiblePositionBoxes().copy().expand(size() + 1.0D).isCollided(travel);
+    }
+
+    private boolean tablesDiffer(float amount) {
+        float angle = (0.5F + amount) * (float) Math.PI;
+        return VanillaMath.sin(player.getClientVersion(), angle) != OptifineFastMath.sin(angle);
     }
 
     @Override

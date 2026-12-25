@@ -4,9 +4,11 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.OptifineFastMath;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -45,15 +47,23 @@ public final class JavaMathRouter {
                 || JavaEntityVelocityTicks.readsLookAfterTravel(result.getPlayer(), context)
                 || use != null && use.state().required() && use.slowedOffset() > reportRounding(context);
         boolean mismatch = !result.getFlags().isEmpty() || result.selectionOffset() > reportRounding(context);
-        return (mismatch || hidden) && !samePlayerTables(context);
+        return (mismatch || hidden) && !samePlayerTables(result.getPlayer(), context);
     }
 
-    /** A player tick whose input, jump and look queries have bit-identical results needs only one profile. */
-    public static boolean samePlayerTables(SimulationContext context) {
+    /**
+     * A player tick whose input, jump and look queries have bit-identical results, and that no shulker lid placed by
+     * Mth#sin is near, needs only one profile.
+     */
+    public static boolean samePlayerTables(CultPlayer player, SimulationContext context) {
         if (context.getVehicle() != null || context.getRiptideLevel() != 0) return false;
         float yaw = context.getXRot() * ((float) Math.PI / 180F);
         float pitch = context.getYRot() * ((float) Math.PI / 180F);
-        return same(context, yaw) && same(context, -yaw) && same(context, pitch);
+        if (!same(context, yaw) || !same(context, -yaw) || !same(context, pitch)) return false;
+        Vec3 start = context.getStart();
+        Vec3 target = context.getTarget();
+        return !player.compensatedEntities.lidReadsTable(
+                GetBoundingBox.getPlayerBoundingBox(player, start.x, start.y, start.z)
+                        .expand(Math.abs(target.x), Math.abs(target.y), Math.abs(target.z)));
     }
 
     private static boolean same(SimulationContext context, float angle) {
