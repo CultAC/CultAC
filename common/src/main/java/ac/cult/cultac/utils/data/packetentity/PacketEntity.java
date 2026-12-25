@@ -295,7 +295,8 @@ public class PacketEntity {
     private boolean loadedChunk;
 
     public HashMap<MovementEffect, Integer> potionsMap = null;
-    public BoatEntityStatus boatStatus = null;
+    /** Where a boat the player did not drive took its status last tick; null when driven or not known. */
+    private @Nullable Vec3 boatStatusPosition;
     private BoatEntityStatus boatTickStatus;
     private int boatTickStatusAt = Integer.MIN_VALUE;
     // AbstractBoat#deltaRotation of this boat as the player's control moved to another boat.
@@ -1491,7 +1492,10 @@ public class PacketEntity {
         keepPathOfLocalRidingTree(player);
         // Remote riders keep their packet interpolation in ClientRiderInterpolation. Their ordinary state tick
         // still runs, at the seat they held before their root's tick; no interpolation snapshot is rebuilt here.
-        if (lazyRiderPosition()) return;
+        if (lazyRiderPosition()) {
+            boatStatusPosition = null;
+            return;
+        }
         if (!player.isBedrockMovement()) {
             orderAtClientTickStart = player.compensatedEntities.clientTickOrder(this);
             tickedAtClientTick = player.packetStateData.acceptedClientTick;
@@ -1566,6 +1570,9 @@ public class PacketEntity {
         ReachInterpolationData interpolation = newPacketLocation;
         Vec3 physicalBefore = clientPhysicalPosition;
         boolean idleProbe = false;
+        boolean takesStatus = boat && !player.isBedrockMovement();
+        boolean undriven = takesStatus && player.boatData.statusThisTick(player, this) == null;
+        if (takesStatus) boatStatusPosition = undriven && clientPhysicalPositionExact ? physicalBefore : null;
         if (oldPacketLocation == null
                 && interpolation != null
                 && clientPhysicalPositionExact
@@ -1578,12 +1585,14 @@ public class PacketEntity {
         }
         // The local passenger's Entity#baseTick reads its boat's status after the boat's tick. Through 26.2
         // AbstractBoat#tick takes it before its own interpolation step; from 26.3 Entity#commonTick steps first.
-        boolean ridden =
-                boat && !player.isBedrockMovement() && this == player.compensatedEntities.getSelf().getRiding();
+        boolean ridden = takesStatus && this == player.compensatedEntities.getSelf().getRiding();
         boolean stepsBeforeStatus = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
         if (ridden && !stepsBeforeStatus) updateBoatStatus(player);
         stepInterpolation(player);
-        if (ridden && stepsBeforeStatus) updateBoatStatus(player);
+        if (takesStatus && stepsBeforeStatus) {
+            boatStatusPosition = undriven && clientPhysicalPositionExact ? clientPhysicalPosition : null;
+            if (ridden) updateBoatStatus(player);
+        }
 
         if (player.isBedrockMovement() && isBoat() && bedrockPrediction != null) {
             BedrockVehiclePredictionState.rebase(
@@ -1977,6 +1986,15 @@ public class PacketEntity {
             }
             boatTickStatus = status;
         }
+    }
+
+    /** AbstractBoat#status as this boat's last undriven tick left it, once, for the tick that drives it; else null. */
+    public @Nullable BoatEntityStatus takeUndrivenBoatStatus(CultPlayer player) {
+        Vec3 at = boatStatusPosition;
+        if (at == null) return null;
+        boatStatusPosition = null;
+        return BoatData.sampleStatus(player, GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this))
+                .status();
     }
 
     /** The status this client tick's AbstractBoat#tick took, else null. */

@@ -11,7 +11,6 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -95,7 +94,6 @@ class BoatFloatingAgainstShoreTest {
         Vec3 seat = new Vec3(0.5, y, FLUSH_Z);
         f.place(seat, Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, seat, 0, 0, 0);
-        f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_WATER;
         f.setPassengers(BOAT, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         f.player.xRot = 0;

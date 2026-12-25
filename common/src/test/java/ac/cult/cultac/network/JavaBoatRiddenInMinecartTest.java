@@ -36,7 +36,6 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
-import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.List;
@@ -382,7 +381,6 @@ class JavaBoatRiddenInMinecartTest {
             f.player.yRot = 0;
             f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, at, 0, 0, 0);
             PacketEntity boat = f.player.compensatedEntities.getEntity(BOAT);
-            boat.boatStatus = BoatEntityStatus.IN_AIR;
             f.setPassengers(BOAT, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
             f.input(NONE);

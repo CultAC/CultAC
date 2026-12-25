@@ -14,7 +14,6 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
@@ -68,7 +67,6 @@ class JavaBoatLavaCurrentVersionsTest {
             f.place(START, Vec3.ZERO);
             f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, START, 0, 0, 0);
             var boat = f.player.compensatedEntities.getEntity(BOAT);
-            boat.boatStatus = BoatEntityStatus.IN_AIR;
             f.setPassengers(BOAT, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
             f.input(NONE);
