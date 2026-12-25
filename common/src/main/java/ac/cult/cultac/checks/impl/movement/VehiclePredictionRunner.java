@@ -222,14 +222,14 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 && zeroVerticalCarryVehicle == riding
                 && zeroVerticalCarryTick + 1 == tick;
         Carry carry = known ? carriedKind : Carry.NONE;
-        SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding, carry == Carry.ZERO);
+        SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding, carry == Carry.ZERO, handOver);
         if (epsilonMoves != null) {
             DesyncStatus gather = VehicleColliderGather.gathers(player, result, epsilonMoves);
             DesyncStatus border = gather == DesyncStatus.UNKNOWN
                     ? VehicleColliderGather.borderAlone(player, result, epsilonMoves)
                     : DesyncStatus.FALSE;
             // The client sent its position back unchanged after a distance that changes it: it collected a shape.
-            if (border != DesyncStatus.FALSE && everyRealityMovesVertically(result)) {
+            if (!handOver && border != DesyncStatus.FALSE && everyRealityMovesVertically(result)) {
                 gather = DesyncStatus.TRUE;
                 border = DesyncStatus.FALSE;
             }
@@ -482,10 +482,11 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
      * The valid pre-collision movements of every reality, when the reported move is exactly 0 vertically and every
      * valid vertical distance lies in (-1.0E-7, 1.0E-7), the range Shapes#collide returns 0 for once Entity#collide
      * gathers a collider; else null. A boat's tick with a {@code zeroCarry} leaves out the realities that start from
-     * another vertical deltaMovement, where one starts from 0: the client holds none of the others.
+     * another vertical deltaMovement, where one starts from 0: the client holds none of the others. A {@code handOver}
+     * tick reports the interpolation target, not the root's own move, so its valid distances alone count.
      */
     private SimpleCollisionBox movementsBelowCollisionEpsilon(
-            PredictionResult result, PacketEntity riding, boolean zeroCarry) {
+            PredictionResult result, PacketEntity riding, boolean zeroCarry, boolean handOver) {
         if (riding == null || player.isBedrockMovement()) return null;
         List<PredictionResult> realities = result.getRealities();
         if (realities == null || realities.isEmpty()) return null;
@@ -495,7 +496,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             PredictionResult reality = realities.get(i);
             if (fromZero && reality.getInitialStartingVel().y != 0.0D) continue;
             // Entity#move multiplies the delta by a stuck speed before Entity#collide.
-            if (reality.getTarget().y != 0.0D || reality.getSimulationContext().consumesStuckSpeed()) return null;
+            if (reality.getSimulationContext().consumesStuckSpeed()) return null;
+            if (!handOver && reality.getTarget().y != 0.0D) return null;
             SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
             if (!(valid.minY > -SimpleCollisionBox.COLLISION_EPSILON
                     && valid.maxY < SimpleCollisionBox.COLLISION_EPSILON)) return null;
