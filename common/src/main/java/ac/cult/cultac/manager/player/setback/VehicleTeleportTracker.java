@@ -106,6 +106,10 @@ public final class VehicleTeleportTracker {
             if (teleportPos == null) break;
             // Bedrock corrections complete after rewind prediction, without a Java position echo.
             if (teleportPos.rewind()) break;
+            // ClientPacketListener answers the ping ahead of a mount before it handles the mount's own moves.
+            if (teleportPos.mountMove()
+                    && !player.isBedrockMovement()
+                    && lastTransaction < teleportPos.transaction() - 1) break;
             if (vehicleId != null && teleportPos.vehicleId() != vehicleId) {
                 if (lastTransaction >= teleportPos.transaction()) {
                     vehicleTeleports.poll();

@@ -122,6 +122,7 @@ class VehicleMountWallTest {
         try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
             List<Vec3> moves = mount(f, false);
             assertEquals(2, moves.size());
+            f.pongThrough(f.player.lastTransactionSent.get() - 1);
             f.moveVehicle(moves.getFirst(), BOAT_YAW, 0, true);
             f.pongThrough(f.player.lastTransactionSent.get());
             f.player.sendTransaction();
