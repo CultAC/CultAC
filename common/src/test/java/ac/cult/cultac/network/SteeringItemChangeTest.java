@@ -1308,6 +1308,8 @@ class SteeringItemChangeTest {
      */
     @ParameterizedTest
     @CsvSource({
+        "pig,V_1_21_2,false", "pig,V_1_21_4,false", "strider,V_1_21_2,false", "strider,V_1_21_4,false",
+        "pig,V_1_21_2,true", "pig,V_1_21_4,true", "strider,V_1_21_2,true", "strider,V_1_21_4,true",
         "pig,V_1_21_11,false", "pig,V_26_2,false", "pig,V_26_3,false",
         "strider,V_1_21_11,false", "strider,V_26_2,false", "strider,V_26_3,false",
         "pig,V_1_21_11,true", "pig,V_26_2,true", "pig,V_26_3,true",
@@ -1422,7 +1424,9 @@ class SteeringItemChangeTest {
 
     /** A move the mount can't make doesn't place it, also while a correction is on its way. */
     @ParameterizedTest
-    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    @CsvSource({
+        "pig,V_1_21_2", "pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_2", "strider,V_1_21_11", "strider,V_26_2"
+    })
     void aWrongMoveBeforeTheAnswerDoesNotCount(String type, ClientVersion version) throws Exception {
         for (double further : new double[] {0.03, 0.2}) {
             try (var m = new Mount(type, version)) {
@@ -2114,7 +2118,8 @@ class SteeringItemChangeTest {
             if (interpolates) {
                 Vec3 shifted = target.add(at.x - steppedX, 0, at.z - steppedZ);
                 // InterpolationHandler#interpolate follows what moved the entity only to a place without a collision.
-                if (shifted.x - HALF_WIDTH > face()) target = shifted;
+                // Through 1.21.4 the lerp target is a fixed place.
+                if (!legacy() && shifted.x - HALF_WIDTH > face()) target = shifted;
                 at = new Vec3(at.x + (target.x - at.x) / steps, at.y, at.z + (target.z - at.z) / steps--);
                 steppedX = at.x;
                 steppedZ = at.z;
@@ -2124,7 +2129,8 @@ class SteeringItemChangeTest {
                 interpolates = steps > 0;
                 currents();
             }
-            if (!interpolates && !steered) {
+            // LivingEntity#isEffectiveAi is false for a mob on a client through 1.21.4, whoever steers it.
+            if (!interpolates && (!steered || legacy())) {
                 x *= 0.98;
                 z *= 0.98;
                 y *= 0.98;
@@ -2137,6 +2143,10 @@ class SteeringItemChangeTest {
                 y = y * 0.5 + 0.05;
                 z *= 0.5;
             }
+        }
+
+        private boolean legacy() {
+            return f.player.getClientVersion().isOlderThan(ClientVersion.V_1_21_5);
         }
 
         private void assertClean() {

@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.prediction.DebugHandler;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaLivingEntityPushes;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRootGround;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPositionWorlds;
 import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
@@ -1719,7 +1720,8 @@ public final class CompensatedVehicleState implements Debuggable {
 
         @Override
         public void finish(PacketEntity root) {
-            simulation.commitProbe(travel, to.subtract(from), onGround);
+            boolean ground = groundAfter(root);
+            simulation.commitProbe(travel, to.subtract(from), ground);
             Vec3 end = from.add(travel.getAcceptedClosestToTarget()
                     .multiply(travel.getSimulationContext().getLastStuckSpeed()));
             root.moveLocallyControlledRoot(
@@ -1727,7 +1729,14 @@ public final class CompensatedVehicleState implements Debuggable {
                     GetBoundingBox.getPacketEntityBoundingBox(player, end.x, end.y, end.z, root),
                     controlledTravelYaw(root, yaw),
                     controlledTravelPitch(root, pitch));
-            root.onGround = onGround;
+            root.onGround = ground;
+        }
+
+        /** Through 1.21.3 ServerboundMoveVehiclePacket carries no ground, so the root keeps the one its move set. */
+        private boolean groundAfter(PacketEntity root) {
+            if (player.packetStateData.vehicleMovementOnGroundPresent) return onGround;
+            Boolean moved = JavaRootGround.after(player, travel);
+            return moved == null ? root.onGround : moved;
         }
     }
 
