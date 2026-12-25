@@ -165,7 +165,7 @@ final class StillBoat {
         return false;
     }
 
-    private static boolean stopsVertically(CollideAxisData collide) {
+    static boolean stopsVertically(CollideAxisData collide) {
         return stops(collide.getYNeg()) || stops(collide.getYPos());
     }
 

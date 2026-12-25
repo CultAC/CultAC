@@ -309,10 +309,17 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 zeroVerticalCarryTick = tick;
                 zeroVerticalCarryKind = left;
             }
+        } else if (riding != null
+                && (!handOver && Math.abs(result.getTarget().y) >= SimpleCollisionBox.COLLISION_EPSILON
+                        || StillBoat.stopsVertically(result.getCollideAxisData()))) {
+            // The move or the stop gives the vertical deltaMovement.
+            verticalMayStayAboveZero = null;
         } else if (riding != null && result.getTarget().y == 0.0D) {
             // A candidate past the collision epsilon keeps its rise without a gather.
             SimpleCollisionBox moves = validMovements(result);
-            if (moves != null && VehicleColliderGather.borderAlone(player, result, moves) != DesyncStatus.FALSE) {
+            if (moves != null
+                    && moves.maxY > 0.0D
+                    && VehicleColliderGather.borderAlone(player, result, moves) != DesyncStatus.FALSE) {
                 verticalMayStayAboveZero = riding;
             }
         }

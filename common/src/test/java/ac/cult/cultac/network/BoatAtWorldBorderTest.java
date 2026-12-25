@@ -658,6 +658,74 @@ class BoatAtWorldBorderTest {
         }
     }
 
+    /**
+     * The same rise, after which the boat is snapped to a place where its vertical speed is known again, and back: onto
+     * stone, which stops its fall, and 0.1 under its rest height, where it moves up.
+     */
+    @Test
+    void aStopOrAVerticalMoveReplacesABoatsRiseByTheBorder() throws Exception {
+        for (boolean stone : new boolean[] {true, false}) {
+            try (var f = new JavaTickFixture()) {
+                initializeBorder(f, NEAR_SIZE);
+                List<Drift> drift = drift(DRIFT_Z, DRIFT_SPEED, 8);
+                Vec3 water = mount(f, 62, new Vec3(X, FALLING_Y, drift.get(0).from()));
+                Vec3 away = new Vec3(X, stone ? 62.0 : FALLING_Y - 0.1, 760.0);
+                pool(f, stone ? 61 : 62, away);
+                for (int x = (int) Math.floor(X) - 4; stone && x <= (int) Math.floor(X) + 4; x++) {
+                    for (int z = 756; z <= 764; z++) {
+                        f.player.compensatedWorld.updateBlock(new BlockPos(x, 61, z), BlockIds.STONE.defaultState());
+                    }
+                }
+                for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 2.0E-15, 0.0));
+                f.rideTick(water, false);
+                correct(f, away);
+                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(Vec3.ZERO);
+                if (stone) {
+                    f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.ON_LAND;
+                    for (int tick = 0; tick < 3; tick++) f.rideTick(away, true);
+                } else {
+                    double velocity = 0.0;
+                    for (int tick = 0; tick < 3; tick++) {
+                        velocity = floatFrom(away.y, velocity);
+                        away = away.add(0.0, velocity, 0.0);
+                        assertVehicleExact(f.rideTick(away, false), tick);
+                    }
+                }
+                correct(f, water);
+                f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_WATER;
+                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 0.0, DRIFT_SPEED));
+                assertEquals(0.0, groundViolations(f), "stone " + stone);
+                for (Drift move : drift) {
+                    f.rideTick(new Vec3(water.x, water.y, move.to()), false);
+                    if (move.crosses()) break;
+                    assertEquals(0.0, groundViolations(f), "stone " + stone);
+                }
+                assertTrue(groundViolations(f) > 0, "stone " + stone);
+            }
+        }
+    }
+
+    /** A boat that keeps its height against a fall holds no rise, so the tick that crosses the border has to ground it. */
+    @Test
+    void aFallABoatDidNotMakeIsNoRiseByTheBorder() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            initializeBorder(f, NEAR_SIZE);
+            List<Drift> drift = drift(DRIFT_Z, DRIFT_SPEED, 8);
+            Vec3 water = mount(f, 62, new Vec3(X, FALLING_Y, drift.get(0).from()));
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, -1.0E-6, 0.0));
+            f.rideTick(water, false);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 0.0, DRIFT_SPEED));
+            assertEquals(0.0, groundViolations(f));
+            for (Drift move : drift) {
+                f.rideTick(new Vec3(water.x, water.y, move.to()), false);
+                if (move.crosses()) break;
+                assertEquals(0.0, groundViolations(f));
+            }
+            assertTrue(groundViolations(f) > 0);
+        }
+    }
+
     private enum Replacement {
         NONE,
         MOTION,
