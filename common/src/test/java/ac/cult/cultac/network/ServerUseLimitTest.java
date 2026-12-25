@@ -257,7 +257,7 @@ class ServerUseLimitTest {
             assertTrue(sent.contains(new BlockUpdate(BESIDE, STONE)), sent.toString());
             assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE, AIR)), sent.toString());
             assertTrue(sent.contains(new ClientboundBlockChangedAck(placement)), sent.toString());
-            assertEquals(64, s.f.player.getInventory().getHeldItem().count(), "the stack is the server's");
+            assertEquals(63, s.f.player.getInventory().getHeldItem().count(), "the client's until its correction");
             assertTrue(s.f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
             assertTrue(s.flags.isEmpty(), s.flags.toString());
         }

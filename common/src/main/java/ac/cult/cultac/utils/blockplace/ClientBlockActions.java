@@ -179,10 +179,7 @@ public final class ClientBlockActions {
         var result = prediction.result();
         if (result.decline() != null) return prediction;
         // MultiPlayerGameMode#useItem sets the held item the use transformed to until the correction restores it.
-        var storage = player.getInventory().inventory.getInventoryStorage();
-        prediction
-                .inventory()
-                .forEach((slot, stack) -> storage.setItem(BlockSimulatorInventory.storageSlot(slot), stack));
+        applyInventory(player, prediction);
         applyPlayerState(player, prediction);
         if (!wasUsingItem && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
             player.checkManager.getCheck(MultiActionsE.class).onPredictedUseSwing(hand);
@@ -475,11 +472,19 @@ public final class ClientBlockActions {
         result.blockEntities()
                 .forEach((pos, data) -> player.compensatedWorld.applyPredictedBlockEntityData(
                         new BlockPos(pos.x(), pos.y(), pos.z()), data));
-        var storage = player.getInventory().inventory.getInventoryStorage();
-        prediction
-                .inventory()
-                .forEach((slot, stack) -> storage.setItem(BlockSimulatorInventory.storageSlot(slot), stack));
+        applyInventory(player, prediction);
         applyPlayerState(player, prediction);
+    }
+
+    /** The stacks the client's own use left it with, until a slot packet replaces them. */
+    public static void applyInventory(CultPlayer player, Prediction prediction) {
+        if (prediction.result().decline() != null) return;
+        var storage = player.getInventory().inventory.getInventoryStorage();
+        prediction.inventory().forEach((slot, stack) -> {
+            int storageSlot = BlockSimulatorInventory.storageSlot(slot);
+            player.blockActionReconciler.stackUsed(storageSlot, storage.getItem(storageSlot));
+            storage.setItem(storageSlot, stack);
+        });
     }
 
     private static void applyPlayerState(CultPlayer player, Prediction prediction) {
