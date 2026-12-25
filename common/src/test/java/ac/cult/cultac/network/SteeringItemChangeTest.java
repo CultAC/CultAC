@@ -1826,6 +1826,7 @@ class SteeringItemChangeTest {
             var packet = new ClientboundSetPassengers(MOUNT, List.of(f.player.entityID));
             var event = new PacketSendEvent<>(
                     f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
+            f.pongThrough(f.player.lastTransactionSent.get());
             f.player.packetEntityReplication.onSetPassengers(event, f.player, packet);
             int moves = 0;
             for (CultWrite write : event.getWritesAfterSend()) {
@@ -1864,6 +1865,7 @@ class SteeringItemChangeTest {
             var packet = new ClientboundSetPassengers(MOUNT, List.of(f.player.entityID));
             var event = new PacketSendEvent<>(
                     f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
+            f.pongThrough(f.player.lastTransactionSent.get());
             f.player.packetEntityReplication.onSetPassengers(event, f.player, packet);
             for (CultWrite write : event.getWritesAfterSend()) {
                 if (write.packet() instanceof ClientboundEntityMotion) x = y = z = 0;
