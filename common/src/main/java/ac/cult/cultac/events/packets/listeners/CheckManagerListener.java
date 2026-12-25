@@ -812,9 +812,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
         }
 
-        // The first move of a client tick an earlier setback withholds still ran its tick; a move rejected on its own
-        // ran none, and LocalPlayer#tick sends one vehicle move per tick.
-        boolean withheldTick = tickMove && firstTickMove && setbackBlocksVehicleMovement(player);
+        // LocalPlayer#tick sends one vehicle move per client tick, after the root's own tick.
+        boolean ranTick = tickMove && firstTickMove;
         player.checkManager.dispatchPrePredictionReceive(event);
         // 1.21.2/1.21.3 MoveVehicle has no on-ground field. ViaBackwards
         // 1.21.4 -> 1.21.2 appends literal true when upgrading that packet,
@@ -828,7 +827,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (tickMove && clientReportsOnGround && setbackBlocksVehicleMovement(player)) {
                 vehicles.applyWithheldTickGround(root, packet.onGround());
             }
-            if (withheldTick && root.isBoat()) BoatTransform.turnWithheldTick(player, root);
+            if (ranTick && root.isBoat()) {
+                BoatTransform.turnWithheldTick(player, root);
+                // A correction on its way snaps the boat's yaw.
+                if (!setbackBlocksVehicleMovement(player)) root.clientPhysicalYaw += player.boatData.deltaRotation;
+            }
             return;
         }
         // A paired move is a client tick move, never a teleport answer, so it has a root.
