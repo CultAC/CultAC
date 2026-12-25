@@ -842,6 +842,8 @@ public class PacketEntity {
                     clientPhysicalYaw,
                     clientPhysicalPitch,
                     this);
+            // The middle of the start's box can round to a place beside it, which is no step the client queues.
+            newPacketLocation.finishInitialPlacement();
         }
         if (newPacketLocation != null && newPacketLocation.usesSteppedInterpolation()) {
             float targetYaw = interpolationTargetYaw(hasYaw, yaw);

@@ -1422,6 +1422,41 @@ class SteeringItemChangeTest {
         }
     }
 
+    /** Over x = 0 and z = 0 a box rounds to another middle than the place its mount was moved to. */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aMountOverTheOriginFollowsTheServer(String type, ClientVersion version) throws Exception {
+        for (int place = 0; place < 20; place++) {
+            for (int away = 0; away <= 7; away++) {
+                try (var m = new Mount(type, version)) {
+                    for (int x = -2; x <= 1; x++)
+                        for (int z = -3; z <= 4; z++)
+                            m.f.player.compensatedWorld.updateBlock(
+                                    new BlockPos(x, FLOOR_Y - 1, z),
+                                    DataTables.defaults().registry().block("minecraft:stone").defaultState());
+                    for (int tick = 0; tick < 3; tick++) m.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+                    m.select(OTHER);
+                    m.teleport(new Vec3(-0.4 + place * 0.041, FLOOR_Y, -0.4 + place * 7 % 20 * 0.033), false, true);
+                    for (int tick = 0; tick < 5; tick++) m.away();
+                    m.select(ITEM);
+                    m.ride(1 + place % 3);
+                    m.select(OTHER);
+                    m.away();
+                    Vec3 near = m.at.add(0.12, 0, 0.17);
+                    m.sync(near, true);
+                    m.path(near);
+                    for (int tick = 0; tick < away; tick++) m.away();
+                    m.select(ITEM);
+                    m.ride(6);
+                    assertEquals("", m.first, "place " + place + ", " + away + " ticks away");
+                    m.assertClean();
+                }
+            }
+        }
+    }
+
     /** A move the mount can't make doesn't place it, also while a correction is on its way. */
     @ParameterizedTest
     @CsvSource({
