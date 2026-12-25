@@ -50,6 +50,7 @@ public class PacketPlayerAttack {
 
     @CultPacketHandler
     public void onSwing(PacketReceiveEvent<ServerboundSwing> event, CultPlayer player, ServerboundSwing packet) {
+        if (!player.serverSwingEcho.isEcho()) player.clientItemUse.swung();
         // Minecraft#startAttack resets on a miss before its main-hand swing (26.3: punch).
         // ClientPacketListener#handleAnimate's LocalPlayer#swing leaves the attack strength ticker as it is.
         if (packet.hand() == Hand.MAIN_HAND && !player.serverSwingEcho.isEcho()) {

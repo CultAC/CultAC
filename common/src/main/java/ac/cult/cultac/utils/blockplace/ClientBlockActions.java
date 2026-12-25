@@ -68,10 +68,37 @@ public final class ClientBlockActions {
         var look = useOnLook(player, place);
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
+        int eatingTicks = eatingTicksInDarkness(player, prediction, place);
         apply(player, prediction, place);
         useOnSwing(player, place.getHand(), prediction);
+        if (eatingTicks > 0) {
+            Hand hand = place.getHand();
+            player.clientItemUse.startUnlessSwung(hand, player.getInventory().getHandItem(hand), eatingTicks);
+        }
         placed(player, prediction, place.getItemStack(), place);
         return prediction;
+    }
+
+    /**
+     * The use ticks of the food in the clicking hand when its predicted placement is a crop, else 0.
+     * CropBlock#canSurvive reads the client's light, which is unknown, and BlockItem#useOn goes on to Item#use when the
+     * placement fails: the client may have started to eat instead.
+     */
+    private static int eatingTicksInDarkness(CultPlayer player, Prediction prediction, BlockPlace place) {
+        var item = place.getItemStack();
+        if (!player.usesModernJavaItemUse()
+                || !item.components().has("minecraft:consumable")
+                || placedCell(prediction, item, place) == null
+                || !DataTables.defaults()
+                        .registry()
+                        .block(item.definition().block())
+                        .bindings()
+                        .get("classHierarchy")
+                        .contains("net.minecraft.world.level.block.CropBlock")) return 0;
+        var use = predict(player, new SimAction.Use(hand(place.getHand())), player.xRot, player.yRot)
+                .result();
+        var active = use.decline() == null ? use.player().activeUse() : null;
+        return active == null ? 0 : active.remainingTicks();
     }
 
     /**

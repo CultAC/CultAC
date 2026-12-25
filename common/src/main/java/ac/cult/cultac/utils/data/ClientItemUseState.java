@@ -168,6 +168,7 @@ public final class ClientItemUseState {
     private List<SimItemStack> ended = List.of();
     private int endedFrom;
     private boolean endedPending;
+    private boolean openUntilSwing;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
@@ -180,9 +181,27 @@ public final class ClientItemUseState {
         Use use = new Use(hand, stack.copy(), remainingTicks, stack);
         candidates = List.of(use);
         inactive = !certain;
+        openUntilSwing = false;
         if (!certain) return;
         obligation = use;
         session++;
+    }
+
+    /**
+     * An uncertain start by a click that otherwise placed a block: Minecraft#startUseItem swings for the placement
+     * alone, and while the client uses an item its attack key swings for nothing.
+     */
+    public void startUnlessSwung(Hand hand, SimItemStack stack, int remainingTicks) {
+        if (stack.isEmpty() || !inactive) return;
+        start(hand, stack, remainingTicks, false);
+        openUntilSwing = true;
+    }
+
+    /** The client swung a hand on its own. */
+    public void swung() {
+        if (!openUntilSwing) return;
+        openUntilSwing = false;
+        candidates = List.of();
     }
 
     public void serverFlags(boolean active, Hand hand, SimItemStack main, SimItemStack off, List<SimItemStack> hotbar) {
@@ -202,6 +221,7 @@ public final class ClientItemUseState {
         }
         candidates = List.copyOf(next);
         inactive = couldNotStart || candidates.isEmpty();
+        openUntilSwing = false;
         // Repeated metadata calls LocalPlayer's callback even when the byte is unchanged,
         // but does not restart an already active local hand or reset its timer.
         SimItemStack held = hand == Hand.MAIN_HAND ? main : off;
@@ -221,6 +241,7 @@ public final class ClientItemUseState {
         }
         candidates = List.of();
         inactive = true;
+        openUntilSwing = false;
         obligation = null;
         // Do not rewrite prepared: a later release cannot excuse this tick's earlier movement.
     }
