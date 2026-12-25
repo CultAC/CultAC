@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A client can show an end crystal for its own placement before the server's crystal reaches it, under an id of its
@@ -36,6 +37,7 @@ class OwnCrystalHitSlowTest {
     private static final double DAMPING = 0.6;
     private static final int SEQUENCE = 1;
     private static final int OWN = 70;
+    private static final int IN_FLIGHT = 300;
 
     @ParameterizedTest
     @EnumSource(
@@ -95,6 +97,21 @@ class OwnCrystalHitSlowTest {
             try (var a = new Sprinter(version)) {
                 a.attackOwn(hits);
                 assertRejected(a.tick(Math.pow(DAMPING, dampings)), "Speed");
+            }
+        }
+    }
+
+    /** The same hits on a player the server has just sent and the client has not yet proven it holds. */
+    @ParameterizedTest
+    @ValueSource(ints = {2, 5})
+    void hitsInOneTickOnAPlayerInFlightDampTheVelocityOnce(int hits) throws Exception {
+        for (int dampings = 0; dampings <= hits; dampings++) {
+            try (var a = new Sprinter()) {
+                a.f.addEntity(IN_FLIGHT, "minecraft:player", new Vec3(0.5, FLOOR_Y, a.z + 2.0));
+                for (int hit = 0; hit < hits; hit++) a.attack(IN_FLIGHT);
+                PredictionResult result = a.tick(Math.pow(DAMPING, dampings));
+                if (dampings <= 1) assertExact(result);
+                else assertRejected(result, "Speed");
             }
         }
     }

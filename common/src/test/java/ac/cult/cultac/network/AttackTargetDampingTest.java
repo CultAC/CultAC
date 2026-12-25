@@ -11,6 +11,8 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Minecraft#startAttack attacks only an entity Minecraft#pick hit, one hit result per tick, and a sprinting
@@ -97,6 +99,21 @@ class AttackTargetDampingTest {
             PredictionResult r = s.move(0.6D);
             assertTrue(exact(r), describe(r));
             assertEquals(0.0D, s.keepSprint(), describe(r));
+        }
+    }
+
+    /** The first hit restarts the attack strength ticker, so the next ones of the tick are no knockback hits. */
+    @ParameterizedTest
+    @ValueSource(ints = {2, 5})
+    void hitsInOneTickOnAPlayerSpawnInFlightMayDampOnce(int hits) throws Exception {
+        for (int dampings = 0; dampings <= 1; dampings++) {
+            try (var s = new SprintingAttacker(false)) {
+                s.spawn(SPAWNED, "minecraft:player");
+                for (int hit = 0; hit < hits; hit++) s.attack(SPAWNED);
+                PredictionResult r = s.move(Math.pow(0.6D, dampings));
+                assertEquals(1, r.getSimulationContext().getMaxAttackSlow(), describe(r));
+                assertTrue(exact(r), describe(r));
+            }
         }
     }
 
