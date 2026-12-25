@@ -5,16 +5,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPaddleBoat;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -133,6 +137,106 @@ class JavaBoatSettlingInWaterTest {
         }
     }
 
+    /**
+     * The client ran the tick whose move, end or both the timer rejects. The boat pressed into the shore stays where it
+     * is and keeps its fall through it, and a claim of ground it does not have still flags.
+     */
+    @ParameterizedTest(name = "{0} {2}")
+    @MethodSource("rejections")
+    void aBoatPressedIntoTheShoreKeepsItsFallThroughARejectedTick(
+            String release, ClientVersion version, String rejected, boolean move, boolean end) throws Exception {
+        double[][] cases = {{5.0E-7, -2.0E-7}, {9.4E-7, -4.0E-7}, {1.0E-6, -1.5E-7}, {1.5E-6, -1.0E-6}, {0.0, 0.0}};
+        List<String> wrong = new ArrayList<>();
+        for (double[] start : cases) {
+            for (int lost = 3; lost < 14; lost++) {
+                for (int claim : new int[] {-1, lost + 6}) {
+                    Boat boat = new Boat();
+                    boat.y = REST_Y + start[0];
+                    boat.z = SHORE_Z - HALF_WIDTH - 0.1;
+                    boat.vy = start[1];
+                    boat.vz = 0.1;
+                    try (var f = mount(version, boat.at(), true)) {
+                        f.player.checkManager
+                                .getSimulationProcessor()
+                                .seedStartingVelocity(new Vec3(0.0, boat.vy, boat.vz));
+                        f.input(FORWARD);
+                        String at = "above " + start[0] + " lost " + lost;
+                        for (int tick = 0; tick < 30; tick++) {
+                            boat.tick(true, true);
+                            if (tick == claim && boat.ground) break;
+                            boolean ground = boat.ground || tick == claim;
+                            paddle(f, true);
+                            if (tick == lost) rejectedTick(f, boat.at(), ground, move, end);
+                            else f.rideTick(boat.at(), ground);
+                            if (tick == claim) {
+                                if (violations(f) == 0) wrong.add(at + " claims ground at " + tick + " unseen");
+                                break;
+                            }
+                            if (violations(f) > 0) {
+                                wrong.add(at + " flags at " + tick);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(List.of(), wrong, release);
+    }
+
+    /** A boat that settles, is rowed into the shore, and has one tick there rejected. */
+    @ParameterizedTest(name = "{0} {2}")
+    @MethodSource("rejections")
+    void aSettlingBoatRowedIntoTheShoreSendsItsGroundPastARejectedTick(
+            String release, ClientVersion version, String rejected, boolean move, boolean end) throws Exception {
+        List<String> wrong = new ArrayList<>();
+        for (int press = 60; press <= 130; press += 5) {
+            for (int lost : new int[] {press - 20, press + 15, press + 30}) {
+                Boat boat = new Boat();
+                boat.y = REST_Y + 0.1;
+                boat.z = SHORE_Z - HALF_WIDTH - 0.4;
+                try (var f = mount(version, boat.at(), true)) {
+                    for (int tick = 0; tick < press + 60; tick++) {
+                        boolean forward = tick > press;
+                        if (tick == press) f.input(FORWARD);
+                        double vz = boat.vz * 0.9F + (forward ? (double) 0.04F : 0.0);
+                        boat.tick(forward, SHORE_Z - (boat.z + HALF_WIDTH) < vz);
+                        paddle(f, forward);
+                        if (tick == lost) rejectedTick(f, boat.at(), boat.ground, move, end);
+                        else f.rideTick(boat.at(), boat.ground);
+                        if (violations(f) > 0) {
+                            wrong.add("press " + press + " lost " + lost + " flags at " + tick);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(List.of(), wrong, release);
+    }
+
+    private static void rejectedTick(JavaTickFixture f, Vec3 at, boolean ground, boolean move, boolean end)
+            throws Exception {
+        Runnable tick = () -> f.rideTick(at, ground);
+        if (!move) {
+            f.rejectedTickEnd(tick);
+            return;
+        }
+        VehicleTimer timer = f.player.checkManager.getCheck(VehicleTimer.class);
+        timer.onRejectedTickEnd();
+        timer.setEnabled(true);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, ground, false, false, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+        assertTrue(f.moveVehicle(at, 0, 0, ground).isCancelled(), "the move was accepted");
+        timer.setEnabled(false);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() - 10_000_000_000L);
+        if (end) f.rejectedTickEnd(f::tickEnd);
+        else f.tickEnd();
+    }
+
     /** At its float height a boat keeps a speed its height is too large to show, until it meets the shore. */
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
@@ -224,6 +328,16 @@ class JavaBoatSettlingInWaterTest {
     static Stream<Arguments> releases() {
         return Stream.of(
                 Arguments.of("1.21.11", ClientVersion.V_1_21_11), Arguments.of("26.3", ClientVersion.V_26_3));
+    }
+
+    static Stream<Arguments> rejections() {
+        return releases()
+                .flatMap(release -> Stream.of(
+                                Arguments.of("end", false, true),
+                                Arguments.of("move", true, false),
+                                Arguments.of("move and end", true, true))
+                        .map(kind -> Arguments.of(
+                                release.get()[0], release.get()[1], kind.get()[0], kind.get()[1], kind.get()[2])));
     }
 
     static Stream<Arguments> drops() {
