@@ -40,6 +40,7 @@ public final class ClientSprintState {
     private boolean sprintResetThisTick;
     private boolean flagUncertain;
     private boolean flagBeforeAiStep;
+    private boolean attackResetAssumed;
     private boolean aiStepReconciled;
     // A set flag the server applied since the client's last announcement; no aiStep of the client set it.
     private boolean serverFlag;
@@ -364,7 +365,16 @@ public final class ClientSprintState {
      * the server's flag the client applied since.
      */
     public boolean flagBeforeAiStep() {
-        return aiStepReconciled ? flagBeforeAiStep : flag;
+        return !attackResetAssumed && (aiStepReconciled ? flagBeforeAiStep : flag);
+    }
+
+    /** Whether {@link #flagBeforeAiStep} reads the flag this tick's possible attack reset leaves clear. */
+    public void assumeAttackReset(boolean assumed) {
+        attackResetAssumed = assumed;
+    }
+
+    public boolean attackResetAssumed() {
+        return attackResetAssumed;
     }
 
     /**

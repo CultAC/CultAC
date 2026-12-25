@@ -19,9 +19,11 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
@@ -365,6 +367,173 @@ class JavaSwimStartVersionsTest {
     }
 
     /**
+     * A sprint-swimmer just under the surface whose attack's damping proves that it left the swim: it stands with its eye
+     * over the water. The next Entity#updateSwimming swims it again on the older eye, except where the
+     * loader reads the standing one.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11,V_1_21_11,fabric,true,false",
+        "V26_4,V_26_3,fabric,true,false",
+        "V1_21_11,V_1_21_11,forge,true,false",
+        "V26_4,V_26_3,forge,true,false",
+        "V1_21_11,V_1_21_11,neoforge,false,true",
+        "V26_4,V_26_3,neoforge,false,true",
+        "V1_21_11,V_1_21_11,fabric neoforge:register,true,true",
+        "V26_4,V_26_3,fabric neoforge:register,true,true"
+    })
+    void aSwimAnAttackEndedResumesOnTheLoadersEye(
+            ProtocolVersion protocol, ClientVersion version, String claim, boolean swims, boolean stays)
+            throws Exception {
+        assertOffset(swims, resumedOffset(protocol, version, claim, true, false, 0.9F));
+        assertOffset(stays, resumedOffset(protocol, version, claim, false, false, 0.9F));
+    }
+
+    /**
+     * Where Entity#isInShallowWater also asks canStartSwimming, which reads the standing eye, the
+     * client out of the swim ends its sprint in the tick after the attack and goes on as a walker in water.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11,V_1_21_11,neoforge",
+        "V26_4,V_26_2,neoforge",
+        "V26_4,V_26_3,neoforge",
+        "V1_21_11,V_1_21_11,fabric neoforge:register",
+        "V26_4,V_26_3,fabric neoforge:register"
+    })
+    void aLoadersShallowWaterEndsTheSprintAfterTheAttack(
+            ProtocolVersion protocol, ClientVersion version, String claim) throws Exception {
+        assertOffset(true, resumedOffset(protocol, version, claim, false, true, 0.8F));
+        assertOffset(false, resumedOffset(protocol, version, claim, false, true, 0.9F));
+    }
+
+    /**
+     * The offset of the tick after the attack, or with {@code stops} the largest of it and the three after it, whose
+     * client announces STOP_SPRINTING in the first of them and keeps {@code friction} of its speed.
+     */
+    private static double resumedOffset(
+            ProtocolVersion protocol,
+            ClientVersion version,
+            String claim,
+            boolean swims,
+            boolean stops,
+            double friction)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            claim(f, claim);
+            pool(f, FLOOR_Y + 3);
+            f.player.xRot = 0.0F;
+            f.player.yRot = 0.0F;
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 1.6, 0.5);
+            f.place(position, Vec3.ZERO);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.input(FORWARD_SPRINT);
+            Vec3 input = ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.02F, 0.0F);
+            Vec3 velocity = Vec3.ZERO;
+            for (int tick = 0; tick < 8; tick++) {
+                // The water now ends between the swimming and the standing eye.
+                if (tick == 6) layer(f, FLOOR_Y + 3, BlockIds.AIR.defaultState());
+                Vec3 delta = velocity.add(input);
+                position = position.add(delta.x, 0.0, delta.z);
+                PredictionResult result = f.tick(position, false);
+                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
+                velocity = new Vec3(delta.x * 0.9F, 0.0, delta.z * 0.9F);
+            }
+            assertTrue(f.player.swimState.swimming());
+
+            attack(f, position);
+            Vec3 delta = new Vec3(velocity.x * 0.6, 0.0, velocity.z * 0.6).add(input);
+            position = position.add(delta.x, 0.0, delta.z);
+            PredictionResult attacked = f.tick(position, false);
+            assertTrue(exact(attacked), describe(attacked));
+            assertEquals(List.of(STAND), f.player.getPossibleEyeHeights());
+
+            // Player#travel pulls a swimmer toward its look, by 0.06 while that is no steeper than 0.2 down.
+            f.player.yRot = 10.0F;
+            double y = swims ? -Math.sin(Math.toRadians(10.0)) * 0.06 : 0.0;
+            position = position.add(delta.x * 0.9F + input.x, y, delta.z * 0.9F + input.z);
+            if (stops) f.command(PlayerCommandAction.STOP_SPRINTING);
+            double offset = f.tick(position, false).getOffset();
+            delta = new Vec3(delta.x * 0.9F + input.x, y, delta.z * 0.9F + input.z);
+            for (int tick = 0; stops && tick < 3; tick++) {
+                // LivingEntity#getFluidFallingAdjustedMovement takes a sixteenth of the gravity without the sprint.
+                y = y * 0.8F - 0.08 / 16.0;
+                delta = new Vec3(delta.x * friction + input.x, y, delta.z * friction + input.z);
+                position = position.add(delta.x, delta.y, delta.z);
+                offset = Math.max(offset, f.tick(position, false).getOffset());
+            }
+            return offset < 1.0E-5D ? 0.0D : offset;
+        }
+    }
+
+    /**
+     * The attack lands in the tick whose sampled eye would start a loader's swim. A reset client swims by no rule: it is
+     * damped, takes no pull and ends its sprint in shallow water. One without the reset swims or not as its loader does.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11,V_1_21_11,fabric,false",
+        "V26_4,V_26_3,fabric,false",
+        "V1_21_11,V_1_21_11,forge,true",
+        "V26_4,V_26_3,forge,true",
+        "V1_21_11,V_1_21_11,neoforge,true",
+        "V26_4,V_26_3,neoforge,true"
+    })
+    void anAttackInTheTickThatStartsALoadersSwimEndsIt(
+            ProtocolVersion protocol, ClientVersion version, String claim, boolean swims) throws Exception {
+        assertEquals(0.0D, attackedSinkOffset(protocol, version, claim, true, false), 1.0E-9D);
+        assertEquals(0.0D, attackedSinkOffset(protocol, version, claim, false, swims), 1.0E-9D);
+        assertTrue(attackedSinkOffset(protocol, version, claim, false, !swims) > 0.003D);
+    }
+
+    private static double attackedSinkOffset(
+            ProtocolVersion protocol, ClientVersion version, String claim, boolean reset, boolean swims)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            claim(f, claim);
+            pool(f, FLOOR_Y + 2);
+            f.player.xRot = 0.0F;
+            f.player.yRot = 0.0F;
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 1.25, 0.5);
+            f.place(position, new Vec3(0, 0.05, 0));
+            f.input(FORWARD);
+            Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, 0.0F);
+            position = position.add(input.x, 0.05, input.z);
+            var rose = f.tick(position, false);
+            assertEquals(0.0D, rose.getOffset(), 1.0E-9D, describe(rose));
+
+            f.pongThrough(f.velocity(new Vec3(0, -SINK, 0.2)));
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.input(FORWARD_SPRINT);
+            input = ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.02F, 0.0F);
+            Vec3 delta = new Vec3(input.x, -SINK, 0.2 + input.z);
+            position = position.add(delta);
+            var sank = f.tick(position, false);
+            assertEquals(0.0D, sank.getOffset(), 1.0E-9D, describe(sank));
+
+            // Any hit then resets the sprint, whatever the attack strength.
+            var attributes = new ClientboundUpdateAttributes(
+                    f.player.entityID, List.of(new AttributeSnapshot("minecraft:attack_knockback", 1.0, List.of())));
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.UPDATE_ATTRIBUTES, attributes, false);
+            f.player.packetEntityReplication.onUpdateAttributes(event, f.player, attributes);
+            event.tasksAfter().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            attack(f, position);
+            double damping = reset ? 0.6 : 1.0;
+            double y = delta.y * 0.8F;
+            if (swims) y += (0.0 - y) * 0.06;
+            else f.command(PlayerCommandAction.STOP_SPRINTING);
+            position = position.add(
+                    delta.x * 0.9F * damping + input.x, y, delta.z * 0.9F * damping + input.z);
+            double offset = f.tick(position, false).getOffset();
+            if (offset < 1.0E-9D)
+                assertEquals(List.of(swims ? SWIM : STAND), f.player.getPossibleEyeHeights(), claim);
+            return offset;
+        }
+    }
+
+    /**
      * A sprint-swimmer just under the surface attacks a player it may not hold, so a client may have left the swim and
      * stood up with its eye over the water while LocalPlayer#isUnderWater still holds the swimming eye. Through 26.3 the
      * next Entity#updateSwimming swims that client again; from 26.4 it reads the standing eye and stays out for the
@@ -407,8 +576,10 @@ class JavaSwimStartVersionsTest {
                 velocity = new Vec3(delta.x * 0.9F, 0.0, delta.z * 0.9F);
             }
 
+            // At rest a damping leaves no trace in the movement, so the swim may have ended or not.
+            f.place(position, Vec3.ZERO);
             attack(f, position);
-            Vec3 delta = new Vec3(velocity.x * 0.6, 0.0, velocity.z * 0.6).add(input);
+            Vec3 delta = input;
             position = position.add(delta.x, 0.0, delta.z);
             PredictionResult attacked = f.tick(position, false);
             assertTrue(exact(attacked), describe(attacked));

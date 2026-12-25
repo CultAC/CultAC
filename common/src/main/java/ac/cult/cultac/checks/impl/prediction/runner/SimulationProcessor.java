@@ -3879,7 +3879,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         boolean preferred = fluids.prefersOtherSwimStart();
         try {
             fluids.selectSwimStart(preferred);
-            PredictionResult selected = predict(
+            PredictionResult selected = predictSwimEnds(
                     player,
                     startingVel,
                     lastPrediction,
@@ -3893,7 +3893,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     movementProfile);
             if (!fluids.swimStartOpen() || selected.getFlags().isEmpty() || selected.isExempt()) return selected;
             fluids.selectSwimStart(!preferred);
-            PredictionResult other = predict(
+            PredictionResult other = predictSwimEnds(
                     player,
                     startingVel,
                     lastPrediction,
@@ -3910,6 +3910,84 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             return other;
         } finally {
             fluids.selectSwimStart(fluids.prefersOtherSwimStart());
+        }
+    }
+
+    /**
+     * The prediction of a swimmer an attack may have taken out of the swim. Player#causeExtraKnockback damps
+     * deltaMovement and clears the sprint together, before Entity#baseTick's updateSwimming, so the client that was
+     * damped travels this tick out of the swim. Only a movement that client makes and no undamped swimmer does ends
+     * the engine's swim.
+     */
+    private PredictionResult predictSwimEnds(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile) {
+        PredictionResult selected = predict(
+                player,
+                startingVel,
+                lastPrediction,
+                target,
+                start,
+                end,
+                testing,
+                xRot,
+                yRot,
+                authoredMovementFrame,
+                movementProfile);
+        int certain = player.minPlayerAttackSlow;
+        int possible = player.maxPlayerAttackSlow;
+        if (possible <= certain
+                || !player.knowsActingPose()
+                || selected.isExempt()
+                || !selected.getSimulationContext().getWorldData().isSwimming()) return selected;
+        // Out of the swim with its eye out of the water, LocalPlayer#aiStep cannot sprint again: that client would have
+        // announced STOP_SPRINTING.
+        if (player.isSprinting
+                && !selected.getSimulationContext().getWorldData().isUnderwater()
+                && !this.isLastWorldEyeInWater()) return selected;
+        try {
+            player.sprintState.assumeAttackReset(true);
+            PredictionResult ended = predict(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            player.sprintState.assumeAttackReset(false);
+            if (!ended.getFlags().isEmpty()) return selected;
+            if (!selected.getFlags().isEmpty()) return ended;
+            player.maxPlayerAttackSlow = certain;
+            PredictionResult kept = predict(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            return kept.getFlags().isEmpty() ? selected : ended;
+        } finally {
+            player.sprintState.assumeAttackReset(false);
+            player.maxPlayerAttackSlow = possible;
         }
     }
 

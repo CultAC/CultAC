@@ -701,16 +701,17 @@ public class VelocityTransformer {
     /**
      * Minecraft#tick runs handleKeybinds, whose MultiPlayerGameMode#attack reaches Player#attack's X/Z damping, before
      * ClientLevel#tickEntities: the entities ticking before the player push the damped velocity, and the player's own
-     * Entity#baseTick current follows.
+     * Entity#baseTick current follows. {@code reset}: only with the damping of a possible attack.
      */
-    public List<PredVector> applyAttackSlow(List<PredVector> input) {
+    public List<PredVector> applyAttackSlow(List<PredVector> input, boolean reset) {
         if (simulationContext.getMaxAttackSlow() == 0 || simulationContext.getVehicle() != null)
             return input; // Do nothing
 
         List<PredVector> output = new ArrayList<>();
 
+        int first = reset ? simulationContext.getMinAttackSlow() + 1 : 0;
         for (PredVector vector : input) {
-            for (int i = 0; i <= Math.min(5, simulationContext.getMaxAttackSlow()); i++) {
+            for (int i = first; i <= Math.min(5, simulationContext.getMaxAttackSlow()); i++) {
                 Vec3 multVector = new Vec3(1, 1, 1);
                 for (int j = 0; j < i; j++) {
                     multVector = multVector.multiply(attackSlowMultiplier);
