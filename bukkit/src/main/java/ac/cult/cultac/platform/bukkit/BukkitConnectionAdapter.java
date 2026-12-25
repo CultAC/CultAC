@@ -173,7 +173,8 @@ public final class BukkitConnectionAdapter implements PlatformConnection {
      */
     public static Channel channel(Connection connection) {
         Channel advertised = connection.channel;
-        ChannelHandlerContext context = advertised == null ? null : advertised.pipeline().context(connection);
+        ChannelHandlerContext context =
+                advertised == null ? null : advertised.pipeline().context(connection);
         return context == null ? null : context.channel();
     }
 

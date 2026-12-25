@@ -31,7 +31,7 @@ public abstract class RunningSource implements BanSource {
         store = bans.stream()
                 .filter(ban -> ban.end() == null)
                 .min(Comparator.comparingLong(ReportedBan::start).thenComparing(ReportedBan::id))
-                .map(ban -> hash(ban.id() + "/" + ban.player()))
+                .map(ban -> hash(ban.id()))
                 .orElse(null);
         storeAt = System.nanoTime();
         return bans;

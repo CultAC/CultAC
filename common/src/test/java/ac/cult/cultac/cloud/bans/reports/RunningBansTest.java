@@ -64,6 +64,16 @@ class RunningBansTest {
     }
 
     @Test
+    void aPlayerTheServerForgetsIsNotUnbanned() throws Exception {
+        running.add(ban("a", null, null));
+        running.add(new ReportedBan("b", null, null, 1_000, null, null, null, null));
+        assertEquals(1, take(bans, 10_000).bans().size());
+        running.set(0, new ReportedBan("a", null, null, 1_000, null, null, null, null));
+        assertTrue(take(bans, 10_000 + MINUTE).isEmpty());
+        assertTrue(take(bans, 10_000 + 2 * MINUTE).isEmpty());
+    }
+
+    @Test
     void aBanThatEndedWasNotLifted() throws Exception {
         running.add(ban("a", 20_000L, null));
         take(bans, 10_000);

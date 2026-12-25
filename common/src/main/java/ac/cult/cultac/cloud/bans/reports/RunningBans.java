@@ -75,6 +75,8 @@ final class RunningBans implements BanSource.Reader {
         List<ReportedBan> changed = new ArrayList<>();
         for (ReportedBan ban : running) {
             if (ban.over(now) || !ids.add(ban.id())) continue;
+            // Still running, so not lifted, though there is nobody to report.
+            if (ban.player() == null) continue;
             if (!ban.equals(sent.get(ban.id()))) changed.add(ban);
         }
         List<ReportedUnban> gone = new ArrayList<>();

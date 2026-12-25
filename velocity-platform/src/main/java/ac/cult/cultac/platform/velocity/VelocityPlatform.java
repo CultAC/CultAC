@@ -182,6 +182,7 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
         CloudModule.platformHooks(this::cloudTurnedOn, this::cloudTurnedOff);
         CloudModule.banSource(new BanPlugins(
                 this::pluginLoader,
+                name -> null,
                 () -> CultAPI.INSTANCE.getGrimPlugin().getDataFolder().toPath(),
                 () -> null));
         NetworkModule.platform(network);

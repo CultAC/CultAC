@@ -403,7 +403,7 @@ information for your staff: it never bans or unbans anyone.
 |---|---|---|
 | LiteBans | the server or proxy it runs on | Running bans, those of the last 12 months, and who lifted a ban and why |
 | LibertyBans | the server or proxy it runs on | Running bans and when one is lifted |
-| AdvancedBan | the server it runs on | Running bans and when one is lifted |
+| AdvancedBan | the server it runs on | Running bans and when one is lifted. On a server behind a proxy AdvancedBan stores names alone, so only bans of players that server has seen lately are sent |
 | EssentialsX, or the server's own `/ban` | the server | Running bans and when one is lifted |
 
 The first one found in that order is read. Bans of an IP address alone are never sent. Servers that share one ban

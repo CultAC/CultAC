@@ -53,7 +53,8 @@ public final class BukkitCloudFacts implements Listener {
                 String name = CloudService.ownServerName();
                 if (name != null) bind.accept(name);
             });
-            scheduler.getGlobalRegionScheduler()
+            scheduler
+                    .getGlobalRegionScheduler()
                     .run(owner, () -> BukkitRuntimeRegistrations.registerEvents(created, plugin));
         }
         BukkitCloudFacts reading = facts;
