@@ -355,6 +355,7 @@ class BoatRiderInventoryLookTest {
                 .map(ClientboundMoveVehicle.class::cast)
                 .toList();
         assertTrue(!moves.isEmpty(), "no mount resync");
+        f.pongThrough(f.player.lastTransactionSent.get() - 1);
         for (ClientboundMoveVehicle move : moves) {
             assertEquals(trackedYaw, move.yaw());
             moveBoat(f, new Vec3(move.position().x(), move.position().y(), move.position().z()), move.yaw());
