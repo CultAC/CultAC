@@ -59,6 +59,16 @@ public final class JavaLoaderFluids {
                 && claims(ClientClassification.Type.FORGE);
     }
 
+    /**
+     * Whether LivingEntity#checkFallDamage's water push may add lava's current too. Forge 1.21.11's
+     * Entity#updateFluidHeightAndDoFluidPushing pushes by every fluid the entity touches, whichever tag it is asked for.
+     */
+    public boolean mayPushByLavaAfterMove() {
+        return player.getClientVersion() == ClientVersion.V_1_21_11
+                && !player.isBedrockMovement()
+                && claims(ClientClassification.Type.FORGE);
+    }
+
     /** What Entity#updateSwimming starts the swim of a sprinting player on. */
     private enum SwimStart {
         /** LocalPlayer#isUnderWater, the eye of the baseTick before, and water at Entity#blockPosition. */
