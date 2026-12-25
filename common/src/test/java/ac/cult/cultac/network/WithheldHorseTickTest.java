@@ -215,6 +215,25 @@ class WithheldHorseTickTest {
         }
     }
 
+    /** The rider released the jump before the correction, and the camel dashes in the first withheld tick. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aCamelReleasedBeforeTheCorrectionDashesOnlyInAWithheldTick(ClientVersion client) throws Exception {
+        try (Ride ride = ride(client, EntityTypeIds.CAMEL, 3)) {
+            ride.f.input(FORWARD_JUMP);
+            ride.acceptedTick();
+            ride.f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE, 100);
+            ride.f.input(FORWARD);
+            ride.acceptedTick();
+            ride.pending = 1.0F;
+            ride.correct();
+            ride.withheldTick();
+            assertFalse(ride.onGround, "the camel did not dash");
+            ride.read();
+            ride.assertExactTicks(3);
+        }
+    }
+
     /** Camel#onPlayerJump ignores a release in the air, so Camel#getRiddenSpeed keeps the sprint's bonus. */
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})

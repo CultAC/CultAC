@@ -77,6 +77,7 @@ import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemTypes;
@@ -769,6 +770,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 else root.clientPhysicalYaw += player.boatData.deltaRotation;
             }
             if (ranTick && paired) tickBoost(player, root);
+            if (ranTick && root instanceof PacketEntityNautilus nautilus) nautilus.takeRidingJump();
             if (startedOnGround && root instanceof PacketEntityHorse horse && horse.horseJump > 0.0D) {
                 horse.takeRidingJump();
             }

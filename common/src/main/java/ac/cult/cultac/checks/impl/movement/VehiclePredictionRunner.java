@@ -407,10 +407,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             if (velocity != null) {
                 riding.deltaMovement = velocity;
             }
-            if (nautilus.pendingJumpScale > 0.0D) {
-                nautilus.pendingJumpScale = 0.0D;
-                nautilus.startDash();
-            }
+            nautilus.takeRidingJump();
         }
 
         if (riding instanceof PacketEntityCamel camel && camel.actionAlive) {

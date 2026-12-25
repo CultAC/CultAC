@@ -46,6 +46,13 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
         }
     }
 
+    /** AbstractNautilus#tickRidden takes the pending jump in the rider's next tick, wherever the nautilus is. */
+    public void takeRidingJump() {
+        if (pendingJumpScale <= 0.0D) return;
+        pendingJumpScale = 0.0D;
+        startDash();
+    }
+
     /** AbstractNautilus#executeRidersJump. */
     public void startDash() {
         startDashCooldown();
