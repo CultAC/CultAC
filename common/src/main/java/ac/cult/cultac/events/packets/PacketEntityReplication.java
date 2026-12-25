@@ -570,7 +570,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (player.checkManager.isDispatchingTickEnd()) player.compensatedEntities.findTickedResizing();
         tickEntityInterpolationAtClientTickEnd(holdsEntitiesAfterUnsentTravel(), receivedClientTickEnd());
         player.compensatedEntities.tickUntrackedRiderInterpolations();
-        if (!entitiesHeldAfterTravel) recountPushersAfterPlayer();
+        if (!entitiesHeldAfterTravel) recountPushersAfterPlayer(false);
         player.compensatedEntities.vehicles.onClientTickEnd();
         player.checkManager.getSimulationProcessor().recordRideTick();
         player.compensatedEntities.recordRideTickSeat();
@@ -585,10 +585,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onRejectedTickEnd() {
         if (player.isBedrockMovement() || player.inVehicle()) return;
         if (transformTick - rejectedStepTick < REJECTED_STEP_TICKS) return;
+        // A rejected movement's correction replaces the velocity the pushes of its tick went to.
+        boolean pushes = !player.packetStateData.receivedMovementThisClientTick;
+        if (pushes) recountPushersAfterPlayer(true);
         tickEntityInterpolationAtClientTickEnd(false, true);
         player.compensatedEntities.tickUntrackedRiderInterpolations();
-        // A rejected movement's correction replaces the velocity the pushes of its tick went to.
-        if (!player.packetStateData.receivedMovementThisClientTick) recountPushersAfterPlayer();
+        if (pushes) recountPushersAfterPlayer(false);
         player.compensatedEntities.vehicles.onClientTickEnd();
         rejectedStepTick = ++transformTick;
     }
@@ -601,7 +603,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (!entitiesHeldAfterTravel) return;
         entitiesHeldAfterTravel = false;
         player.compensatedEntities.tickClientEntitiesAfterSelf();
-        recountPushersAfterPlayer();
+        recountPushersAfterPlayer(false);
     }
 
     /** Whether the tick-end travel of this client tick, which sent no movement, precedes the entities after the player. */
@@ -625,13 +627,15 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * The pushers of the last travel's client tick. While LocalPlayer#tick waits for the level to load, the pushes of the
      * ticks without a travel are the loading-level pushes, and the last travel's carried pushers stay in its velocity.
      */
-    private void recountPushersAfterPlayer() {
+    private void recountPushersAfterPlayer(boolean riders) {
         if (player.isBedrockMovement()) return;
         if (!player.packetStateData.playerLoadedIntoLevel
                 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4)) return;
         PredictionResult lastPrediction =
                 player.checkManager.getSimulationProcessor().getLastPrediction();
-        if (lastPrediction != null) WorldStageBuilder.recountCollidingTickingAfterPlayer(player, lastPrediction);
+        if (lastPrediction == null) return;
+        if (riders) WorldStageBuilder.recountRidersTickingAfterPlayer(player, lastPrediction);
+        else WorldStageBuilder.recountCollidingTickingAfterPlayer(player, lastPrediction);
     }
 
     private void tickEntityInterpolationAtClientTickEnd(boolean holdAfterSelf, boolean receivedClientTickEnd) {

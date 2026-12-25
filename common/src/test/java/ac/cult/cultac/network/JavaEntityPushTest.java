@@ -456,10 +456,13 @@ class JavaEntityPushTest {
         }
     }
 
-    /** The timer rejects the end of that first ride tick, and from the next one the rider pushes from its seat. */
+    /**
+     * On its first ride tick a rider pushes from where it mounted, and from the next one from its seat, whether the
+     * timer accepts the tick ends or not: {@code ends} gives those between the mount and the pushed move.
+     */
     @Test
-    void aRiderPushesFromItsSeatAfterARejectedFirstRideTick() throws Exception {
-        for (boolean late : new boolean[] {false, true}) {
+    void aRiderPushesFromWhereItMountedInItsFirstRideTickOnly() throws Exception {
+        for (String ends : new String[] {"accepted", "rejected", "accepted accepted", "rejected accepted"}) {
             try (var f = new JavaTickFixture()) {
                 f.place(STANDING, GROUNDED);
                 f.input(NONE);
@@ -470,11 +473,12 @@ class JavaEntityPushTest {
                 f.setPassengers(100, List.of(RIDER));
                 f.pongThrough(f.player.lastTransactionSent.get());
 
-                // The control: its first ride tick pushes the player's next travel.
-                if (late) rejectedTickEnd(f);
-                f.tickEnd();
+                for (String end : ends.split(" ")) {
+                    if (end.equals("rejected")) rejectedTickEnd(f);
+                    else f.tickEnd();
+                }
                 PredictionResult pushed = f.tick(STANDING.add(0, 0, PUSH), true);
-                assertEquals(late, !exact(pushed), "late " + late + ": " + describe(pushed));
+                assertEquals(!ends.contains(" "), exact(pushed), ends + ": " + describe(pushed));
             }
         }
     }
