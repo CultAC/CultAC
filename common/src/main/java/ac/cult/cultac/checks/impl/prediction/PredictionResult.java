@@ -174,6 +174,8 @@ public class PredictionResult {
     @Getter
     @Setter
     boolean unmovedRise;
+    /** Whether a block cut the piston shove up or down that followed this travel, from 26.3. */
+    boolean fallEndedByPiston;
 
     /** Whether the tick is a zero move holding the ground the client stood on at a teleport's destination. */
     @Getter

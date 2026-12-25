@@ -1559,6 +1559,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.lastMovementWasSetback = false;
             }
             this.validPlayerStartingVels.clear();
+            if (this.predictingReportedMove && !this.player.isBedrockMovement()) {
+                result.setFallEndedByPiston(this.player.compensatedWorld.pistons.endedFallAfterTravel(
+                        result.getSimulationContext().getToActualPose()));
+            }
             PredictionCommit commit = preparedCommit;
             if (commit == null) {
                 // The movement's end state is resolved in the world it was predicted in.

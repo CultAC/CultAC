@@ -160,7 +160,7 @@ public class MovementModifiers {
 
         EntityPush.addVehiclePushCandidates(player, start, state, lastResult);
         addFireworkBoosts(player, start, state);
-        addPistonStep(player, start, state);
+        addPistonStep(player, start, state, lastResult);
 
         // To prevent trying to add a million vectors, we limit the overridden vels
         List<TransactionVel> overriddenVels = player.checkManager.getKnockbackHandler().overriddenVels;
@@ -267,9 +267,11 @@ public class MovementModifiers {
      * travel. From 26.2 Entity#move changes deltaMovement only where the requested y or a horizontal axis was cut. A
      * shove up or down that a block cuts zeroes it in every version.
      */
-    private static void addPistonStep(CultPlayer player, List<PredVector> start, SimulationContext state) {
+    private static void addPistonStep(
+            CultPlayer player, List<PredVector> start, SimulationContext state, PredictionResult lastResult) {
         if (player.isBedrockMovement() || state.getVehicle() != null) return;
-        if (player.compensatedWorld.pistons.endedFall(state.getStart())) {
+        if (player.compensatedWorld.pistons.endedFall(state.getStart())
+                || lastResult != null && lastResult.isFallEndedByPiston()) {
             addWithoutFall(start);
             return;
         }
