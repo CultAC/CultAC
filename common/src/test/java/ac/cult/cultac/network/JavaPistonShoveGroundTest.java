@@ -15,13 +15,21 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -202,6 +210,49 @@ class JavaPistonShoveGroundTest {
         assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
     }
 
+    /**
+     * Entity#limitPistonMovement counts the shoves of one game time. The client handles the time and the block event of
+     * a bundle before the same tick, so its two passes have two game times and the ceiling ends the fall in both.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void theTimeArrivesWithTheBlockEventOfItsBundle(ClientVersion version) throws Exception {
+        try (var f = belowACeiling(version)) {
+            int ping = f.player.lastTransactionSent.incrementAndGet();
+            var time = new WorldPackets.TimeUpdate(f.player.compensatedWorld.clientGameTime(), Map.of());
+            var timeEvent = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, setTime(), time, false);
+            timeEvent.sharedPing(ping);
+            new PacketWorldReaderTwentySix().onTimeUpdate(timeEvent, f.player, time);
+            var extend = new ClientboundBlockEvent(
+                    FACE,
+                    0,
+                    Direction.UP.get3DDataValue(),
+                    DataTables.defaults().registry().blockIndex(pistonUp()));
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.BLOCK_EVENT, extend, false);
+            event.sharedPing(ping);
+            new PacketWorldReaderTwentySix().handleBlockEvent(f.player, event, extend);
+            event.getTasksAfterSend().forEach(Runnable::run);
+            f.pongThrough(ping);
+            assertExactIdle(f, "extends");
+            f.pongThrough(f.player.lastTransactionSent.incrementAndGet());
+            assertExact("lifted", f.tick(FLOOR.add(0, UNDER_CEILING, 0), false));
+            assertExactIdle(f, "second pass");
+            assertExact("falls", f.tick(FLOOR.add(0, UNDER_CEILING + FIRST_FALL, 0), false));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static PacketType<WorldPackets.TimeUpdate> setTime() {
+        return (PacketType<WorldPackets.TimeUpdate>) TestProtocolRuntime.catalog().stream()
+                .filter(type -> type.recordClass() == WorldPackets.TimeUpdate.class)
+                .findFirst()
+                .orElseThrow();
+    }
+
     /** The second pass ends one fall. A client that hangs there for two more moves flags, and so does a longer fall. */
     @ParameterizedTest
     @EnumSource(
@@ -233,6 +284,12 @@ class JavaPistonShoveGroundTest {
 
     /** The client on an up piston in the floor of a room two blocks high, which starts to extend. */
     private static JavaTickFixture onThePistonBelowACeiling(ClientVersion version) throws Exception {
+        var f = belowACeiling(version);
+        JavaPistonSlimeLaunchTest.blockEvent(f, FACE, 0, Direction.UP.get3DDataValue(), pistonUp());
+        return f;
+    }
+
+    private static JavaTickFixture belowACeiling(ClientVersion version) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         var world = f.player.compensatedWorld;
         for (int x = -1; x <= 1; x++) {
@@ -246,7 +303,6 @@ class JavaPistonShoveGroundTest {
         f.place(FLOOR, new Vec3(0, FIRST_FALL, 0));
         f.player.onGround = f.player.lastOnGround = true;
         assertExact("still", f.tick(FLOOR, true));
-        JavaPistonSlimeLaunchTest.blockEvent(f, FACE, 0, Direction.UP.get3DDataValue(), pistonUp());
         return f;
     }
 
