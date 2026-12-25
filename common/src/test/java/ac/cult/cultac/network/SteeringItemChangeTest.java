@@ -989,6 +989,89 @@ class SteeringItemChangeTest {
         }
     }
 
+    /**
+     * The rider gets off a mount that did or didn't follow the last sync, and on again without the item in hand: no
+     * move_vehicle places the mount, and the client's stands where that sync left it.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aMountRiddenAgainIsStillInEitherState(String type, ClientVersion version) throws Exception {
+        for (int apart = 1; apart <= 5; apart++) {
+            for (int steered = 0; steered <= 2; steered++) {
+                for (boolean followed : new boolean[] {true, false}) {
+                    String row = apart + " ticks apart, " + steered + " steered, followed " + followed;
+                    try (var m = new Mount(type, version)) {
+                        m.ride(8);
+                        Vec3 near = m.at.subtract(0, 0, 0.1);
+                        m.sync(near, true);
+                        if (followed) m.path(near);
+                        m.ride(steered);
+                        m.getOff();
+                        m.select(OTHER);
+                        for (int tick = 0; tick < apart; tick++) m.beside();
+                        m.getOn(false);
+                        m.select(ITEM);
+                        m.ride(6);
+                        assertEquals("", m.first, row);
+                        m.assertClean();
+                        assertFalse(exact(m.step(0.05)), row);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The server moves the mount while the rider is off, and the rider steers it before that path has ended. The mount
+     * did or didn't follow a sync right before the rider got off.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aMountRiddenAgainIsStillOnItsPath(String type, ClientVersion version) throws Exception {
+        // SteppedInterpolationHandler queues the second of two syncs; this client keeps one.
+        boolean queues = version.isNewerThanOrEquals(ClientVersion.V_26_3);
+        for (int before = 1; before <= 3; before++) {
+            for (int since = 0; since <= 3; since++) {
+                for (int seated = 0; seated <= 2; seated++) {
+                    for (Boolean followed : new Boolean[] {null, true, false}) {
+                        if (queues && Boolean.TRUE.equals(followed) && before < 3) continue;
+                        for (boolean claims : new boolean[] {false, true}) {
+                            String row = before + " before the sync, " + since + " since, " + seated + " seated, followed "
+                                    + followed + ", claims " + claims;
+                            try (var m = new Mount(type, version)) {
+                                m.ride(8);
+                                if (followed != null) {
+                                    Vec3 near = m.at.subtract(0, 0, 0.1);
+                                    m.sync(near, true);
+                                    if (followed) m.path(near);
+                                }
+                                m.getOff();
+                                if (!claims) m.select(OTHER);
+                                for (int tick = 0; tick < before; tick++) m.beside();
+                                Vec3 to = m.at.subtract(0, 0, 0.1);
+                                m.sync(to, true);
+                                m.path(to);
+                                for (int tick = 0; tick < since; tick++) m.beside();
+                                m.getOn(claims);
+                                if (!claims) {
+                                    for (int tick = 0; tick < seated; tick++) m.away();
+                                    m.select(ITEM);
+                                }
+                                m.ride(6);
+                                assertEquals("", m.first, row);
+                                m.assertClean();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /** The server's movement waits for a client that stalls and then comes in one gap, in which the hand changes. */
     @ParameterizedTest
     @CsvSource({
@@ -1610,6 +1693,7 @@ class SteeringItemChangeTest {
         private Act actsAfterMove;
         private final ArrayDeque<ServerMove> serverMoves = new ArrayDeque<>();
         private boolean withholds;
+        private Vec3 left;
         /** The timer rejects the ends of the client's ticks. */
         private boolean rejects;
         private boolean withheld;
@@ -1757,6 +1841,40 @@ class SteeringItemChangeTest {
                 f.moveVehicle(steps > 0 ? target : at, 0, 0, onGround);
             }
             assertTrue(moves > 0, "the mount was not placed");
+            event.tasksAfter().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        private void getOff() {
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            f.setPassengers(MOUNT, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            left = new Vec3(at.x + 1.5, FLOOR_Y, at.z);
+            f.playerPosition(left, Vec3.ZERO, Set.of());
+        }
+
+        /** A client tick on foot, beside the mount. */
+        private void beside() {
+            aiStep(false);
+            f.tick(left, true);
+        }
+
+        /** {@code reads}: the hand holds the item when the client handles the move_vehicle packets behind the mount. */
+        private void getOn(boolean reads) {
+            var packet = new ClientboundSetPassengers(MOUNT, List.of(f.player.entityID));
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
+            f.player.packetEntityReplication.onSetPassengers(event, f.player, packet);
+            for (CultWrite write : event.getWritesAfterSend()) {
+                if (write.packet() instanceof ClientboundEntityMotion) x = y = z = 0;
+                if (!reads || !(write.packet() instanceof ClientboundMoveVehicle move)) continue;
+                Vec3 to = new Vec3(move.position().x(), move.position().y(), move.position().z());
+                if (to.distanceTo(steps > 0 ? target : at) > 1.0E-5F) {
+                    steps = 0;
+                    at = to;
+                }
+                f.moveVehicle(steps > 0 ? target : at, 0, 0, onGround);
+            }
             event.tasksAfter().forEach(Runnable::run);
             f.pongThrough(f.player.lastTransactionSent.get());
         }

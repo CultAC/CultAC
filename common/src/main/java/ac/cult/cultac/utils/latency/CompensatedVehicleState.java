@@ -177,7 +177,9 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /** Ends the client tick of the root's other states; {@code uncontrolled} is that of one the rider did not steer. */
     private void endRootPathsTick(@Nullable PacketEntity steered, Runnable uncontrolled) {
-        if (steered == null) rootPaths.clear();
+        if (steered == null) {
+            if (rootPaths.left() == null) rootPaths.clear();
+        }
         else if (itemControlDecision) rootPaths.controlledTick(steered);
         else rootPaths.uncontrolledTick(steered, beganSteering(steered), uncontrolled);
     }
@@ -1486,7 +1488,9 @@ public final class CompensatedVehicleState implements Debuggable {
         }
 
         withheldRoot = null;
-        rootPaths.clear();
+        boolean gotOff = previousRoot != null && currentRoot == null && isItemControlledVehicleType(previousRoot);
+        if (gotOff && !player.isBedrockMovement())
+            rootPaths.leave(previousRoot, () -> keepLeftRootVelocity(previousRoot));
         mountedRoot = currentRoot;
         mountedTick = player.packetStateData.acceptedClientTick;
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
@@ -1499,12 +1503,33 @@ public final class CompensatedVehicleState implements Debuggable {
                             ? simulation.getCarriedDifference()
                             : Vec3.ZERO;
         if (currentRoot == null) simulation.seedStartingVelocity(entities.playerEntity.deltaMovement);
-        else simulation.seedStartingVelocities(List.of(currentRoot.deltaMovement), currentRoot.reportedDeltaMovement);
+        else seedMountedRoot(currentRoot);
+        if (!gotOff) rootPaths.mount(currentRoot, () -> seedMountedRoot(currentRoot));
         if (player.isBedrockMovement() && previousRoot != null && currentRoot == null) {
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()
                     .transferBedrockVehicleSetback(previousRoot.getEntityId());
         }
+    }
+
+    private void seedMountedRoot(PacketEntity root) {
+        player.checkManager
+                .getSimulationProcessor()
+                .seedStartingVelocities(List.of(root.deltaMovement), root.reportedDeltaMovement);
+    }
+
+    /** The client tick of {@code entity} outside any riding tree, on the other states its last rider left it in. */
+    public void tickLeftRootStates(PacketEntity entity) {
+        if (entity != rootPaths.left()) return;
+        rootPaths.tickLeft(entity, () -> {
+            ((PacketEntityRideable) entity).baseTickAndInterpolate(player);
+            tickRemoteLivingVelocity(entity);
+        });
+    }
+
+    /** The root the local player got off while it can be in other states. */
+    public @Nullable PacketEntity leftRoot() {
+        return rootPaths.left();
     }
 
     /**

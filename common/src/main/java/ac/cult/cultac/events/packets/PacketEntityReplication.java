@@ -722,6 +722,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (entity.deltaMovement != Vec3.ZERO) {
             vehicles.tickRemoteLivingVelocity(entity);
         }
+        vehicles.tickLeftRootStates(entity);
         // LivingEntity#aiStep replaces frost after interpolating, for remote entities too.
         entity.tickClientFrost(player);
         vehicles.pushRiderlessHorseByLocalPlayer(entity);
@@ -911,6 +912,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (entity != null) {
                 if (!player.compensatedEntities.vehicles.applyClientboundVehicleVelocity(entity, movement)) {
                     entity.setPacketDeltaMovement(movement);
+                    if (entity == player.compensatedEntities.vehicles.leftRoot())
+                        player.compensatedEntities.vehicles.replayOnOtherRootStates(
+                                entity, () -> entity.setPacketDeltaMovement(movement));
                 }
                 if (entity == player.compensatedEntities.playerEntity) {
                     player.checkManager.getSimulationProcessor().replaceRideTickVelocity(movement);
