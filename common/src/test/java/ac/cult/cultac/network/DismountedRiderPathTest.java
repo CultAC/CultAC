@@ -240,6 +240,59 @@ class DismountedRiderPathTest {
         }
     }
 
+    /** The passenger packets that take the local player and the rider behind it off one boat within a client tick. */
+    private enum Leaving {
+        PLAYER_THEN_RIDER,
+        RIDER_THEN_PLAYER,
+        TOGETHER,
+        PLAYER_THEN_BOAT_REMOVED
+    }
+
+    /**
+     * Entity#stopRiding moves nothing and keeps the handler, so the order in which the local player and the rider leave
+     * the boat within one tick does not matter: the rider's next tick lerps back to the seat its turns began at.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aRiderThatLeavesInTheTickTheLocalPlayerDoesLerpsBackToTheSeatItsTurnsBeganAt(ClientVersion version)
+            throws Exception {
+        for (Leaving leaving : Leaving.values()) {
+            try (var f = eastbound(version)) {
+                f.setPassengers(BOAT, List.of(TARGET, f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.rideTick();
+                SimpleCollisionBox turnsBegan = box(f).copy();
+                double x = TURNS_BEGAN;
+                for (int i = 0; i < 5; i++) {
+                    turn(f, 10 + i);
+                    sync(f, new double[] {x += 0.75, EAST_Z}, FLOOR_Y);
+                    f.rideTick();
+                    f.rideTick();
+                }
+                SimpleCollisionBox held = box(f).copy();
+                if (leaving == Leaving.RIDER_THEN_PLAYER) f.setPassengers(BOAT, List.of(f.player.entityID));
+                else if (leaving != Leaving.TOGETHER) f.setPassengers(BOAT, List.of(TARGET));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                if (leaving == Leaving.PLAYER_THEN_BOAT_REMOVED) removeBoat(f);
+                else f.setPassengers(BOAT, List.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertEquals(held.toString(), box(f).toString(), leaving + " moves nothing");
+                f.tickEnd();
+                assertEquals(centerX(turnsBegan), centerX(box(f)), 1.0E-6, leaving.toString());
+                assertEquals(turnsBegan.minY, box(f).minY, 1.0E-6, leaving.toString());
+                assertEquals(turnsBegan.minZ, box(f).minZ, 1.0E-6, leaving.toString());
+
+                double z = (turnsBegan.minZ + turnsBegan.maxZ) / 2.0 + 2;
+                assertEquals(0, attack(f, new Vec3(centerX(turnsBegan), FLOOR_Y, z), 180, 35), leaving.toString());
+                // The seat it left is in reach, and nobody sits on it.
+                assertTrue(centerX(held) - centerX(turnsBegan) > 2);
+                assertTrue(attack(f, new Vec3(centerX(held), FLOOR_Y, z), 180, 35) > 0, leaving.toString());
+            }
+        }
+    }
+
     /**
      * From 26.3 the server syncs a rider's own position before the passenger list without it. The rider's
      * SteppedInterpolationHandler takes that step in the tick after Entity#stopRiding, and from 26.4 a third of it.

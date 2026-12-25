@@ -1488,14 +1488,7 @@ public class PacketEntity {
 
     public void onMovement(CultPlayer player) {
         resumeTrackedRiderInterpolation();
-        // A path the rider followed in the local player's riding tree goes on once that player rides elsewhere.
-        if (riderInterpolation == null
-                && newPacketLocation != null
-                && newPacketLocation.hasActiveInterpolationTarget()
-                && lazyRiderPosition()) {
-            prepareRiderInterpolation(player);
-            if (hasRiderInterpolation()) tracker.replayRiderInterpolation(this);
-        }
+        keepPathOfLocalRidingTree(player);
         // Remote riders keep their packet interpolation in ClientRiderInterpolation. Their ordinary state tick
         // still runs, at the seat they held before their root's tick; no interpolation snapshot is rebuilt here.
         if (lazyRiderPosition()) return;
@@ -1513,6 +1506,16 @@ public class PacketEntity {
             }
         }
         tickPhysicalInterpolation(player);
+    }
+
+    /** A path the rider followed in the local player's riding tree goes on once that player rides elsewhere. */
+    public void keepPathOfLocalRidingTree(CultPlayer player) {
+        if (riderInterpolation != null
+                || newPacketLocation == null
+                || !newPacketLocation.hasActiveInterpolationTarget()
+                || !lazyRiderPosition()) return;
+        prepareRiderInterpolation(player);
+        if (hasRiderInterpolation()) tracker.replayRiderInterpolation(this);
     }
 
     private boolean hasChangingTickPosition() {
