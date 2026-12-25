@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import org.bukkit.BanEntry;
 import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
@@ -36,8 +37,9 @@ public final class ServerBanList extends RunningSource {
 
     /** The ban plugin of this server: one that keeps its own bans, else its ban list once anyone is on it. */
     public static BanPlugins look() {
-        Supplier<Path> folder = () -> CultAPI.INSTANCE.getGrimPlugin().getDataFolder().toPath();
-        return new BanPlugins(ServerBanList::loader, folder, new Supplier<>() {
+        Supplier<Path> folder =
+                () -> CultAPI.INSTANCE.getGrimPlugin().getDataFolder().toPath();
+        return new BanPlugins(ServerBanList::loader, ServerBanList::known, folder, new Supplier<>() {
             private @Nullable ServerBanList list;
 
             @Override
@@ -60,7 +62,14 @@ public final class ServerBanList extends RunningSource {
 
     private static @Nullable ClassLoader loader(String plugin) {
         Plugin running = Bukkit.getPluginManager().getPlugin(plugin);
-        return running == null || !running.isEnabled() ? null : running.getClass().getClassLoader();
+        return running == null || !running.isEnabled()
+                ? null
+                : running.getClass().getClassLoader();
+    }
+
+    private static @Nullable UUID known(String name) {
+        OfflinePlayer player = Bukkit.getOfflinePlayerIfCached(name);
+        return player == null ? null : player.getUniqueId();
     }
 
     @Override

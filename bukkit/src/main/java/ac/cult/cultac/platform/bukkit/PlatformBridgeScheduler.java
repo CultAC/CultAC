@@ -24,7 +24,8 @@ record PlatformBridgeScheduler(PlatformScheduler scheduler, GrimPlugin owner) im
     @Override
     public void player(Player player, Runnable task, @Nullable Runnable retired, long delayTicks) {
         if (!CultACBukkitLoaderPlugin.LOADER.isEnabled()) return;
-        TaskHandle scheduled = scheduler.getEntityScheduler()
+        TaskHandle scheduled = scheduler
+                .getEntityScheduler()
                 .runDelayed(new BukkitCultEntity(player), owner, task, retired, delayTicks);
         if (scheduled == null && retired != null) retired.run();
     }
@@ -32,7 +33,8 @@ record PlatformBridgeScheduler(PlatformScheduler scheduler, GrimPlugin owner) im
     @Override
     public void region(Location location, Runnable task) {
         if (!CultACBukkitLoaderPlugin.LOADER.isEnabled()) return;
-        scheduler.getRegionScheduler()
+        scheduler
+                .getRegionScheduler()
                 .execute(
                         owner,
                         new BukkitPlatformWorld(location.getWorld()),

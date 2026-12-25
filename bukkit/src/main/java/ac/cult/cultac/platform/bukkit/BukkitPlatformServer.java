@@ -40,8 +40,7 @@ public class BukkitPlatformServer implements PlatformServer {
         CommandSender commandSender =
                 CultACBukkitLoaderPlugin.INSTANCE.getBukkitSenderFactory().reverse(sender);
         try {
-            return CompletableFuture.completedFuture(
-                    CommandOutcome.of(Bukkit.dispatchCommand(commandSender, command)));
+            return CompletableFuture.completedFuture(CommandOutcome.of(Bukkit.dispatchCommand(commandSender, command)));
         } catch (RuntimeException failure) {
             return CompletableFuture.failedFuture(failure);
         }

@@ -4,8 +4,8 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.companion.bridge.PaperBridge;
 import ac.cult.cultac.manager.init.start.StartableInitable;
 import ac.cult.cultac.manager.init.stop.StoppableInitable;
-import ac.cult.cultac.network.UpstreamInspection;
 import ac.cult.cultac.network.CompanionBridgeSettings;
+import ac.cult.cultac.network.UpstreamInspection;
 
 /**
  * The companion bridge for a CultAC Geyser extension in front of this server: the Bedrock sessions it inspects, and

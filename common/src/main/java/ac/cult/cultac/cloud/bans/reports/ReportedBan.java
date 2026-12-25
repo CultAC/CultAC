@@ -7,11 +7,11 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * A ban of the network's own ban plugin, as {@code POST /api/v1/bans} takes it: {@code start} and {@code end} are epoch
- * millis, a null {@code end} permanent, a null {@code staff} automatic and a null {@code server} every server.
+ * millis, a null {@code player} one this server can't name, a null {@code end} permanent, a null {@code staff} automatic and a null {@code server} every server.
  */
 public record ReportedBan(
         String id,
-        UUID player,
+        @Nullable UUID player,
         @Nullable String name,
         long start,
         @Nullable Long end,
