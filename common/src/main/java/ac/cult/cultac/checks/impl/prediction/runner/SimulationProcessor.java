@@ -2684,9 +2684,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     private PredictionResult advanceNoPositionClientTick(Vec3 position, float xRot, float yRot) {
         // sendPosition emits StatusOnly if its cached ground bit changes. With no movement packet,
-        // travel's reported ground is still that cache, even if last tick's later piston move cleared
-        // the actor's actual onGround. The start of travel remains this.lastOnGround in the context.
-        boolean reportedOnGround = this.player.packetStateData.packetPlayerOnGround;
+        // travel's reported ground is still that cache, even if last tick's later piston move or a correction
+        // changed the actor's actual onGround. The start of travel remains this.lastOnGround in the context.
+        boolean reportedOnGround = this.player.packetStateData.lastSendPositionOnGround;
         this.player.onGround = reportedOnGround;
         // A client in the air falls: one that stays where it is was not left there by its own travel.
         if (this.leftInAir && !reportedOnGround) this.lastOnGround = DesyncStatus.TRUE;

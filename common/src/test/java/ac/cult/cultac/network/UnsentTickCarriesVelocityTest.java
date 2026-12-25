@@ -182,6 +182,7 @@ class UnsentTickCarriesVelocityTest {
         f.player.onGround = f.player.lastOnGround = true;
         f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
         f.player.packetStateData.packetPlayerOnGround = true;
+        f.player.packetStateData.lastSendPositionOnGround = true;
     }
 
     /** Water from the floor to {@code top} with a dragging or rising bubble column in its middle cell. */
