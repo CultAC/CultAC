@@ -190,12 +190,7 @@ public final class JavaEntityVelocityTicks {
                 && JavaLivingEntityPushes.playerPushable(player, context, position, gliding, before)) {
             var pose = passengerPose != null ? passengerPose : before
                     ? context.getPose()
-                    : player.updatedPose(
-                            context.getWorldData().isSwimming(),
-                            context.isGliding() && !context.stopsFallFlyingAfterTravel(),
-                            position.x,
-                            position.y,
-                            position.z);
+                    : poseAfterTravel(player, context, position);
             float scale = targetScale(player, context, before, passengerPose);
             SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                     position.x, position.y, position.z, pose.width * scale, pose.height * scale);
@@ -273,6 +268,22 @@ public final class JavaEntityVelocityTicks {
         return ticks;
     }
 
+    /** Player#updatePlayerPose in the player's own tick: an entity ticking later still stands where it did before. */
+    private static Pose poseAfterTravel(CultPlayer player, SimulationContext context, Vec3 position) {
+        var entities = context.getEntities();
+        entities.beginMovementPositionReads();
+        try {
+            return player.updatedPose(
+                    context.getWorldData().isSwimming(),
+                    context.isGliding() && !context.stopsFallFlyingAfterTravel(),
+                    position.x,
+                    position.y,
+                    position.z);
+        } finally {
+            entities.endMovementPositionReads();
+        }
+    }
+
     private static void addRoars(
             CultPlayer player,
             SimulationContext context,
@@ -291,12 +302,7 @@ public final class JavaEntityVelocityTicks {
             return;
         var pose = passengerPose != null ? passengerPose : before
                 ? context.getPose()
-                : player.updatedPose(
-                        context.getWorldData().isSwimming(),
-                        context.isGliding() && !context.stopsFallFlyingAfterTravel(),
-                        position.x,
-                        position.y,
-                        position.z);
+                : poseAfterTravel(player, context, position);
         float scale = targetScale(player, context, before, passengerPose);
         SimpleCollisionBox target = GetBoundingBox.getBoundingBoxFromPosAndSize(
                 position.x,
