@@ -392,7 +392,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         return ground;
     }
 
-    void evaluateItemControlledVehicle(PacketEntity riding) {
+    public void evaluateItemControlledVehicle(PacketEntity riding) {
         // VehicleC is a Java-only check. This direct callback bypasses the
         // CheckManager dispatch routes, so preserve their Bedrock support gate
         // explicitly here.

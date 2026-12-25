@@ -1169,8 +1169,9 @@ public class CheckManager {
         if (route != null) route.dispatch(event, player, routedPacket);
     }
 
-    /** An early handler cancelled {@code packet}, which skips every ordinary handler; these two follow what was sent. */
+    /** Follows what the client did with {@code packet}, which it sent also when a check cancels it. */
     public void onEarlyCancel(Object packet) {
+        player.compensatedEntities.vehicles.onEarlyCancel(packet);
         BadPacketsH sequences = getListener(BadPacketsH.class);
         if ((!skipsUnheld || runs(sequences)) && shouldDispatch(sequences)) sequences.onEarlyCancel(packet);
         PositionBreakB faces = getListener(PositionBreakB.class);

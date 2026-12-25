@@ -27,6 +27,8 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSelectBundleItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSelectTrade;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
@@ -910,6 +912,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     @CultPacketHandler
     public void onInteract(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
+        player.compensatedEntities.vehicles.onSlotUsed();
         if (event.isCancelled()) {
             return;
         }
@@ -919,6 +922,17 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         }
 
         mirrorEntityBucketInteraction(packet);
+    }
+
+    @CultPacketHandler
+    public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
+        player.compensatedEntities.vehicles.onSlotUsed();
+    }
+
+    @CultPacketHandler
+    public void onUseItemOn(
+            PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
+        player.compensatedEntities.vehicles.onSlotUsed();
     }
 
     private void mirrorEntityBucketInteraction(ServerboundInteract interact) {
@@ -1084,6 +1098,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     public void onPlayerAction(
             PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
         PlayerAction action = packet.action();
+        if (CompensatedVehicleState.usesSlot(action)) player.compensatedEntities.vehicles.onSlotUsed();
         if (action != PlayerAction.DROP_ITEM && action != PlayerAction.DROP_ALL_ITEMS) return;
         boolean wholeStack = action == PlayerAction.DROP_ALL_ITEMS;
         if (!event.isCancelled()) {
@@ -1141,6 +1156,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     public void onSetCarriedItem(
             PacketReceiveEvent<ServerboundSetCarriedItem> event, CultPlayer player, ServerboundSetCarriedItem packet) {
         selectHotbarSlot(packet.slot());
+        player.compensatedEntities.vehicles.onSlotClaimed();
         unsentSlotDrop.carried(packet.slot() + Inventory.HOTBAR_OFFSET, player.packetStateData.acceptedClientTick);
         player.compensatedWorld.unsentSlotStart().carried(packet.slot());
         // A claim after the tick's first cannot name a slot the previous Player#tick saw.

@@ -59,10 +59,29 @@ public class PacketEntityRideable extends PacketEntity {
 
     @Override
     public void interpolateBeforeLocalTravel(CultPlayer player) {
+        baseTickAndInterpolate(player);
+    }
+
+    /** The mount's client tick before its travel, or all of it but its delta movement when nobody steers it. */
+    public void baseTickAndInterpolate(CultPlayer player) {
         boolean commonInterpolation = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
         if (!commonInterpolation) baseTick(player);
-        super.interpolateBeforeLocalTravel(player);
+        stepRootInterpolation(player);
         if (commonInterpolation) baseTick(player);
+    }
+
+    /** What the last Entity#baseTick left; {@code strider} is null for a pig. */
+    record BaseTick(@Nullable Vec3 position, int clientTick, @Nullable PacketEntityStrider.Warmth strider) {}
+
+    @Override
+    BaseTick captureBaseTick() {
+        return new BaseTick(baseTickPosition, baseTickClientTick, null);
+    }
+
+    @Override
+    void restoreBaseTick(BaseTick state) {
+        baseTickPosition = state.position();
+        baseTickClientTick = state.clientTick();
     }
 
     /**
