@@ -123,6 +123,6 @@ public class RotationPlace extends BlockPlaceCheck {
             }
         }
 
-        return false;
+        return visibility.headLookPicks(place.getPlacedAgainstBlockLocation(), outline);
     }
 }

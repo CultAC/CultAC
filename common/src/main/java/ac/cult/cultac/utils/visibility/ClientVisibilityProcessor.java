@@ -17,6 +17,8 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.nmsutil.Ray;
+import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -83,6 +85,26 @@ public final class ClientVisibilityProcessor extends CultProcessor
 
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
         return inClientLevel(() -> visibility.outlineBoxes(position));
+    }
+
+    /**
+     * Whether an item's AttackRange may have picked {@code position} this tick. Before LocalPlayer#pick,
+     * LocalPlayer#raycastHitResult clips the outlines along Entity#getHeadLookAngle: the pitch, with the head yaw
+     * LivingEntity#aiStep left last tick, which neither a mouse turn nor a teleport changes.
+     */
+    public boolean headLookPicks(BlockPos position, List<SimpleCollisionBox> outline) {
+        if (attackItemPicks().isEmpty()) return false;
+        for (double height : player.getPossibleEyeHeights()) {
+            if (headLookPicks(position, outline, height, player.headYaw)
+                    || !Float.isNaN(player.unclampedHeadYaw)
+                            && headLookPicks(position, outline, height, player.unclampedHeadYaw)) return true;
+        }
+        return false;
+    }
+
+    private boolean headLookPicks(BlockPos position, List<SimpleCollisionBox> outline, double height, float headYaw) {
+        Ray look = new Ray(player, player.x, player.y + height, player.z, headYaw, player.yRot);
+        return ReachUtils.pickHits(player, position, outline, look);
     }
 
     /**

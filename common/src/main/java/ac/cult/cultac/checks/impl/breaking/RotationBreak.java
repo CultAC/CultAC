@@ -117,6 +117,6 @@ public class RotationBreak extends Check implements BlockBreakListener, PostFlyi
             }
         }
 
-        return false;
+        return visibility.headLookPicks(blockBreak.position, outline);
     }
 }
