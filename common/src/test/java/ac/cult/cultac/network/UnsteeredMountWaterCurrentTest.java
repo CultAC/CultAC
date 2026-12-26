@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
@@ -43,6 +45,7 @@ class UnsteeredMountWaterCurrentTest {
 
     private static final int SYNCS = 12;
     private static final int TICKS_AFTER = 4;
+    private static final int REJECTED_TICKS = 3;
 
     @ParameterizedTest
     @EnumSource(Mount.class)
@@ -100,6 +103,59 @@ class UnsteeredMountWaterCurrentTest {
         }
     }
 
+    /** The client ran the ticks whose ends the timer rejects: the current and the damping both went on. */
+    @ParameterizedTest
+    @EnumSource(Mount.class)
+    void aRejectedTickDampsTheCurrentItAdds(Mount mount) throws Exception {
+        double accepted = keptAfterTicks(mount, false);
+        assertTrue(accepted < -PUSH);
+        assertEquals(accepted, keptAfterTicks(mount, true), 1.0E-12);
+    }
+
+    /** The mount's fall speed after a ride whose last ticks end with an accepted or a rejected tick end. */
+    private static double keptAfterTicks(Mount mount, boolean rejected) throws Exception {
+        try (var ignored = JavaTickFixture.observeOnly();
+                var f = new JavaTickFixture(mount.protocol, mount.version)) {
+            hold(f, mount, Water.FALLING);
+            ride(f);
+            for (int tick = 0; tick < REJECTED_TICKS; tick++) {
+                if (rejected) RiderPickSeatTest.rejectRideTick(f);
+                else f.rideTick();
+            }
+            double kept = f.player.compensatedEntities.getEntity(MOUNT).deltaMovement.y;
+            mount.release(f);
+            PredictionResult first = f.rideTick(AT.add(0.0, kept - PUSH, 0.0), false);
+            assertTrue(exact(first), describe(first));
+            return kept;
+        }
+    }
+
+    /** Strider#tick runs floatStrider whoever rides: below the surface it halves the delta movement and adds 0.05Y. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_3, V_26_3"})
+    void aRiderlessStriderBelowTheLavaSurfaceFloatsAsARiddenOne(ProtocolVersion protocol, ClientVersion version)
+            throws Exception {
+        Vec3 riderless = striderInLava(protocol, version, false);
+        assertNotEquals(0.0, riderless.y);
+        assertEquals(striderInLava(protocol, version, true), riderless);
+    }
+
+    private static Vec3 striderInLava(ProtocolVersion protocol, ClientVersion version, boolean ridden)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            fluid(f, -2, BlockIds.LAVA.defaultState(), "8");
+            f.place(AT.add(0, 1, 0), Vec3.ZERO);
+            f.addEntity(MOUNT, "minecraft:strider", AT);
+            if (ridden) f.setPassengers(MOUNT, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 20; tick++) {
+                if (ridden) f.rideTick();
+                else f.tickEnd();
+            }
+            return f.player.compensatedEntities.getEntity(MOUNT).deltaMovement;
+        }
+    }
+
     /** AbstractNautilus#isPushedByFluid is false. */
     @Test
     void aNautilusTakesNoCurrent() throws Exception {
@@ -116,17 +172,21 @@ class UnsteeredMountWaterCurrentTest {
     private static PredictionResult firstSteeredMove(Mount mount, Water water, double y) throws Exception {
         try (var ignored = JavaTickFixture.observeOnly();
                 var f = new JavaTickFixture(mount.protocol, mount.version)) {
-            f.player.checkManager.getCheck(VehicleOffset.class).setEnabled(true);
-            f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
-            if (water != Water.NONE) water(f, mount.wall, water);
-            f.place(AT.add(0, 1, 0), Vec3.ZERO);
-            f.addEntity(MOUNT, mount.type, AT);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            mount.hold(f);
+            hold(f, mount, water);
             ride(f);
             mount.release(f);
             return f.rideTick(AT.add(0.0, y, 0.0), false);
         }
+    }
+
+    private static void hold(JavaTickFixture f, Mount mount, Water water) {
+        f.player.checkManager.getCheck(VehicleOffset.class).setEnabled(true);
+        f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
+        if (water != Water.NONE) water(f, mount.wall, water);
+        f.place(AT.add(0, 1, 0), Vec3.ZERO);
+        f.addEntity(MOUNT, mount.type, AT);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        mount.hold(f);
     }
 
     private enum Water {
@@ -203,8 +263,11 @@ class UnsteeredMountWaterCurrentTest {
     }
 
     private static void water(JavaTickFixture f, int wall, Water water) {
-        var registry = DataTables.defaults().registry();
-        int state = registry.with(BlockIds.WATER.defaultState(), "level", water == Water.FALLING ? "8" : "0");
+        fluid(f, wall, BlockIds.WATER.defaultState(), water == Water.FALLING ? "8" : "0");
+    }
+
+    private static void fluid(JavaTickFixture f, int wall, int fluid, String level) {
+        int state = DataTables.defaults().registry().with(fluid, "level", level);
         for (int y = FLOOR_Y + 4; y <= FLOOR_Y + 24; y++) {
             for (int z = -5; z <= 5; z++) {
                 for (int x = wall; x <= 3; x++) {

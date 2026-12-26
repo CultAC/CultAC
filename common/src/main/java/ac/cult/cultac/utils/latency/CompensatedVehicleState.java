@@ -268,16 +268,18 @@ public final class CompensatedVehicleState implements Debuggable {
                 || entity.getRiding() != null
                 || !entity.passengers.isEmpty()) return;
         Vec3 before = entity.deltaMovement;
-        Vec3 velocity = entity.withBaseTickCurrents(player, before);
-        if (velocity.equals(Vec3.ZERO)) return;
+        boolean buoyed = entity instanceof PacketEntityStrider strider
+                && strider.isInLavaAfterBaseTick(player)
+                && !strider.floatsOnLavaSurface(player);
+        if (!buoyed && entity.withBaseTickCurrents(player, before).equals(Vec3.ZERO)) return;
         boolean interpolating = aiStepInterpolates(entity);
-        entity.deltaMovement = uncontrolledLivingAiStep(velocity, interpolating);
+        entity.deltaMovement = uncontrolledTick(entity, before, interpolating, buoyed);
         Vec3 reported = entity.reportedDeltaMovement;
         if (!reported.equals(Vec3.ZERO))
             entity.reportedDeltaMovement = entity.deltaMovement.equals(Vec3.ZERO)
                     ? Vec3.ZERO
-                    : entity.deltaMovement.subtract(uncontrolledLivingAiStep(
-                            entity.withBaseTickCurrents(player, before.subtract(reported)), interpolating));
+                    : entity.deltaMovement.subtract(
+                            uncontrolledTick(entity, before.subtract(reported), interpolating, buoyed));
     }
 
     /**
