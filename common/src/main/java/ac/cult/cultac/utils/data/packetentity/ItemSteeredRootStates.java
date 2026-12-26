@@ -5,6 +5,7 @@ import ac.cult.cultac.player.CultPlayer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -21,15 +22,15 @@ public final class ItemSteeredRootStates {
     /**
      * A state the root can be in. {@code otherHand}: it met a packet since the last tick end with the other hand than
      * the engine's root. {@code changes}: how often the hand changed between those packets, the last of which the root
-     * took when {@code took}, or null before the first.
+     * took when {@code took}, or null before the first. {@code start} is null while the rider is off.
      */
     private record State(
             PacketEntity.RootState root,
-            SimulationProcessor.RootStart start,
+            @Nullable SimulationProcessor.RootStart start,
             boolean otherHand,
             int changes,
             @Nullable Boolean took) {
-        private State after(PacketEntity.RootState nextRoot, SimulationProcessor.RootStart nextStart) {
+        private State after(PacketEntity.RootState nextRoot, @Nullable SimulationProcessor.RootStart nextStart) {
             return new State(nextRoot, nextStart, otherHand, changes, took);
         }
 
@@ -51,6 +52,8 @@ public final class ItemSteeredRootStates {
 
     private @Nullable Boolean ownTook;
     private boolean running;
+    /** Whether the rider is off the root, which it may mount again. */
+    private boolean left;
 
     public ItemSteeredRootStates(CultPlayer player) {
         this.player = player;
@@ -60,8 +63,51 @@ public final class ItemSteeredRootStates {
     public void clear() {
         if (running) return;
         root = null;
+        left = false;
         others.clear();
         startTick();
+    }
+
+    /** Whether these are the states of {@code entity} while its rider is off. */
+    public boolean leftBy(PacketEntity entity) {
+        return left && entity == root;
+    }
+
+    /**
+     * The rider gets off {@code entity}. Entity#removeVehicle moves no vehicle, so each state stays, with the delta
+     * movement {@code leave} leaves the root. {@code eitherHand} as for {@link #tick}.
+     */
+    public void leave(PacketEntity entity, boolean eitherHand, Runnable leave) {
+        if (entity != root || left) {
+            clear();
+            return;
+        }
+        List<State> states = after(possible(eitherHand), leave);
+        left = true;
+        others = new ArrayList<>(states.size());
+        for (State state : states) others.add(new State(state.root(), null, false, 0, null));
+        startTick();
+        ticked(entity);
+    }
+
+    /** The client tick of {@code entity} while its rider is off, which {@code tick} runs on it. */
+    public void tickLeft(PacketEntity entity, Runnable tick) {
+        if (!leftBy(entity) || running) return;
+        others = after(others, tick);
+        ticked(entity);
+    }
+
+    /** The rider mounts {@code entity}, whose next travel {@code mount} starts from what the root has. */
+    public void mount(@Nullable PacketEntity entity, Runnable mount) {
+        if (entity == null || !leftBy(entity)) {
+            clear();
+            return;
+        }
+        left = false;
+        SimulationProcessor.RootStart start = simulation().captureRootStart();
+        others.replaceAll(state -> new State(state.root(), start, false, 0, null));
+        others = after(others, mount);
+        ticked(entity);
     }
 
     /** {@link #clear}, when the states are those of {@code entity}. */
@@ -195,7 +241,8 @@ public final class ItemSteeredRootStates {
             for (State state : states) {
                 restore(state);
                 step.run();
-                next.add(state.after(root.captureRootState(), simulation().captureRootStart()));
+                next.add(state.after(
+                        root.captureRootState(), left ? null : simulation().captureRootStart()));
             }
         } finally {
             restore(present);
@@ -222,17 +269,17 @@ public final class ItemSteeredRootStates {
     }
 
     private static boolean same(State first, State second) {
-        return first.root().sameAs(second.root()) && first.start().equals(second.start());
+        return first.root().sameAs(second.root()) && Objects.equals(first.start(), second.start());
     }
 
     private State present() {
-        return new State(root.captureRootState(), simulation().captureRootStart(), false, 0, null);
+        return new State(root.captureRootState(), left ? null : simulation().captureRootStart(), false, 0, null);
     }
 
     private void restore(State state) {
         root.restoreRootState(state.root());
         player.compensatedEntities.vehicles.setServerGround(root, state.root().onGround());
-        simulation().restoreRootStart(state.start());
+        if (state.start() != null) simulation().restoreRootStart(state.start());
     }
 
     private SimulationProcessor simulation() {

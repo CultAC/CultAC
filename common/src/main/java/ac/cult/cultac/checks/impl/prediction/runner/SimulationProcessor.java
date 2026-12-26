@@ -1926,6 +1926,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (this.lastPrediction != null) this.lastPrediction.setSneakEdgeDelta(null);
     }
 
+    /** A rider sends each move of the mount it steers, so its own unsent positions on foot leave the mount's exact. */
+    public void endUnsentPositions() {
+        this.couldPotentiallyTickSkip = false;
+        this.lastTickSkip.setRaw(100);
+    }
+
     /** A passenger packet changes the simulated actor, but does not consume the player's on-foot motion. */
     public void beginRide() {
         this.startingVelsBeforeRide = new HashSet<>(this.validPlayerStartingVels);

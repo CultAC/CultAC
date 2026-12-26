@@ -105,7 +105,7 @@ public final class CompensatedVehicleState implements Debuggable {
     private boolean itemSteered;
     private int itemSteerTick = Integer.MIN_VALUE;
     private final ItemSteeredRootStates itemSteeredStates;
-    /** Whether the slot claimed at the last client tick's end holds its steering item. */
+    /** Whether the slot at the last client tick's end can hold its steering item, by the claimed one while riding. */
     private boolean itemClaimed;
     /** Whether any slot claimed in this client tick does. */
     private boolean itemClaimedThisTick;
@@ -185,10 +185,12 @@ public final class CompensatedVehicleState implements Debuggable {
      * tick's end before its entities are ticked.
      */
     public void recordItemSteering() {
-        PacketEntity root = getVelocityMovementVehicle();
+        // The server can have seated the rider before the client handles it.
+        PacketEntity riding = entities.playerEntity.getRiding();
+        PacketEntity root = getVelocityMovementVehicle() == riding ? riding : null;
         itemSteerRoot = !player.isBedrockMovement() && isItemControlledVehicleType(root) ? root : null;
         if (itemSteerRoot == null) {
-            itemSteeredStates.clear();
+            if (root != null) itemSteeredStates.clear();
             startItemTick();
             return;
         }
@@ -205,6 +207,16 @@ public final class CompensatedVehicleState implements Debuggable {
         if (!isItemControlledVehicleType(root)) return;
         if (decaysAsUncontrolledRoot(root)) decayUncontrolledRootVelocity(root);
         itemSteeredStates.ticked(root);
+    }
+
+    /** The client tick of {@code entity} outside any riding tree, on the other states its last rider left it in. */
+    public void tickLeftRootStates(PacketEntity entity) {
+        if (!itemSteeredStates.leftBy(entity)) return;
+        itemSteeredStates.tickLeft(entity, () -> {
+            entity.recordAiStepInterpolation();
+            entity.onMovement(player, true);
+            tickRemoteLivingVelocity(entity);
+        });
     }
 
     private void tickUnsteeredRoot(PacketEntity root) {
@@ -325,6 +337,7 @@ public final class CompensatedVehicleState implements Debuggable {
      */
     public void onControlledTickMove(PacketEntity root, Vec3 report, boolean onGround, float yaw, float pitch) {
         if (player.isBedrockMovement() || !isItemControlledVehicleType(root)) return;
+        player.checkManager.getSimulationProcessor().endUnsentPositions();
         boolean eitherHand = mayHaveHeldSteeringItem(root);
         itemSteeredStates.settle(root, eitherHand, new ItemSteeredTravel(report, onGround, yaw, pitch));
         startSaddleHandOver(root);
@@ -1589,8 +1602,14 @@ public final class CompensatedVehicleState implements Debuggable {
         }
 
         airborneVehicle = Integer.MIN_VALUE;
-        // The client handles the root's movement packets with this hand until its next tick claims a slot.
-        itemClaimed = isItemControlledVehicleType(currentRoot) && holdsSteeringItem(currentRoot);
+        boolean gotOff =
+                currentRoot == null && !player.isBedrockMovement() && isItemControlledVehicleType(previousRoot);
+        if (gotOff) {
+            itemSteeredStates.leave(
+                    previousRoot, mayHaveHeldSteeringItem(previousRoot), () -> keepLeftRootVelocity(previousRoot));
+        }
+        // A key can have selected another slot than the claimed one by the last tick on foot, which tells no hand.
+        itemClaimed = isItemControlledVehicleType(currentRoot) && canHoldSteeringItem(currentRoot);
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
         keepLeftRootVelocity(previousRoot);
         Vec3 rootDeltaMovement = currentRoot == null ? entities.playerEntity.deltaMovement : currentRoot.deltaMovement;
@@ -1601,6 +1620,13 @@ public final class CompensatedVehicleState implements Debuggable {
                         unpushed == rootDeltaMovement
                                 ? List.of(rootDeltaMovement)
                                 : List.of(rootDeltaMovement, unpushed));
+        if (!gotOff) {
+            itemSteeredStates.mount(
+                    currentRoot,
+                    () -> player.checkManager
+                            .getSimulationProcessor()
+                            .seedStartingVelocities(List.of(currentRoot.deltaMovement)));
+        }
         if (player.isBedrockMovement() && previousRoot != null && currentRoot == null) {
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()

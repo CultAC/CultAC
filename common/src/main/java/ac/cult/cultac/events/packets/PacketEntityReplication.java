@@ -759,6 +759,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (entity.deltaMovement != Vec3.ZERO) {
             vehicles.tickRemoteLivingVelocity(entity);
         }
+        vehicles.tickLeftRootStates(entity);
         if (entity.isBoat()) {
             vehicles.tickUncontrolledBoat(entity);
         } else {
@@ -940,13 +941,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 if (entity == player.compensatedEntities.playerEntity) {
                     player.checkManager.getSimulationProcessor().replaceRideTickVelocity(movement);
                 }
-                player.compensatedEntities
-                        .vehicles
-                        .itemSteeredStates()
-                        .always(
-                                entity,
-                                () -> player.compensatedEntities.vehicles.applyClientboundVehicleVelocity(
-                                        entity, movement));
+                player.compensatedEntities.vehicles.itemSteeredStates().always(entity, () -> {
+                    if (!player.compensatedEntities.vehicles.applyClientboundVehicleVelocity(entity, movement)) {
+                        entity.deltaMovement = movement;
+                    }
+                });
             }
             clearPacketHandlerDeltaMovement(motion.entityId(), packetHandlerDeltaSequence);
         });
@@ -982,13 +981,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 entity.deltaMovement = entity.deltaMovement.add(impulse);
             }
             if (entity != null) {
-                player.compensatedEntities
-                        .vehicles
-                        .itemSteeredStates()
-                        .always(
-                                entity,
-                                () -> player.compensatedEntities.vehicles.addClientboundVehicleVelocity(
-                                        entity, impulse));
+                player.compensatedEntities.vehicles.itemSteeredStates().always(entity, () -> {
+                    if (!player.compensatedEntities.vehicles.addClientboundVehicleVelocity(entity, impulse)) {
+                        entity.deltaMovement = entity.deltaMovement.add(impulse);
+                    }
+                });
             }
             clearPacketHandlerDeltaMovement(entityId, packetHandlerDeltaSequence);
         });
@@ -1964,9 +1961,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 && player.getSetbackTeleportUtil()
                         .vehicleTeleports()
                         .dropMountResync(resyncState.vehicleId(), transaction)) {
-            player.compensatedEntities.vehicles.applyClientboundVehicleVelocity(mount, resyncState.velocity());
+            CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+            vehicles.applyClientboundVehicleVelocity(mount, resyncState.velocity());
+            vehicles.itemSteeredStates()
+                    .always(mount, () -> vehicles.applyClientboundVehicleVelocity(mount, resyncState.velocity()));
             return;
         }
+        if (mount != null) player.compensatedEntities.vehicles.itemSteeredStates().clear(mount);
         if (!resyncState.interpolates()) {
             player.compensatedEntities.vehicles.applyAcceptedMoveVehicleEntityState(
                     resyncState.vehicleId(),
@@ -2556,8 +2557,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         PacketEntity root = player.compensatedEntities.getEntity(movement.entityId);
         if (root == null) return;
         ItemSteeredRootStates states = player.compensatedEntities.vehicles.itemSteeredStates();
-        if (!player.compensatedEntities.vehicles.isSteeredWithItem(root)) {
+        boolean left = states.leftBy(root);
+        if (!left && !player.compensatedEntities.vehicles.isSteeredWithItem(root)) {
             states.clear(root);
+            return;
+        }
+        if (left && movement.kind.skipLocalAuthoritativeRoot) {
+            states.always(root, () -> applyRootMovement(root, movement));
             return;
         }
         if (!movement.kind.skipLocalAuthoritativeRoot) {
