@@ -439,6 +439,11 @@ public final class CompensatedWorldPistons {
         judgesEndedTravel = ended;
     }
 
+    /** Whether the travel being judged is the one of the client tick this world has ended already. */
+    public boolean judgesEndedTravel() {
+        return judgesEndedTravel;
+    }
+
     private UnreportedShove shoveBeforeTravel() {
         return judgesEndedTravel ? shoveBeforeTick : unreportedShove;
     }

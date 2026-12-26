@@ -13,8 +13,12 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.FishingRodPull;
 import ac.cult.cultac.utils.data.TransactionVel;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
+import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.util.ArrayList;
 import java.util.List;
@@ -161,6 +165,7 @@ public class MovementModifiers {
         EntityPush.addVehiclePushCandidates(player, start, state, lastResult);
         addFireworkBoosts(player, start, state);
         addPistonStep(player, start, state, lastResult);
+        addLidPushEnd(player, start, state);
 
         // To prevent trying to add a million vectors, we limit the overridden vels
         List<TransactionVel> overriddenVels = player.checkManager.getKnockbackHandler().overriddenVels;
@@ -283,6 +288,41 @@ public class MovementModifiers {
         Vec3 computed = player.compensatedWorld.pistons.unreportedMovement(state.getStart());
         if (computed != null && computed.y == 0.0D && shove.minY == 0.0D && shove.maxY == 0.0D) return;
         addWithoutFall(start);
+    }
+
+    /**
+     * Shulker#onPeekAmountChange pushes with Entity#move, which zeroes the y of deltaMovement where a block cuts it: a
+     * lid that presses the player against a ceiling, or two lids that press it between them, leave its next travel no
+     * fall.
+     */
+    private static void addLidPushEnd(CultPlayer player, List<PredVector> start, SimulationContext state) {
+        if (state.getVehicle() != null
+                || !PacketEntityShulker.reportsEachStep(player)
+                || state.getWorldData().getPistonPushes() == null) return;
+        SimpleCollisionBox push = state.getWorldData().getPistonPushes().getShulkerPush();
+        if (push.minY < 0.0D && push.maxY > 0.0D
+                || cutsVertically(player, state, push.maxY)
+                || cutsVertically(player, state, push.minY)) {
+            addWithoutFall(start);
+        }
+    }
+
+    private static boolean cutsVertically(CultPlayer player, SimulationContext state, double push) {
+        if (push == 0.0D) return false;
+        if (cuts(player, state.getFromActualPose(), push)) return true;
+        // Player#updatePlayerPose keeps the pose of a player inside a lid, so the shift key changes no box there.
+        if (state.getPose() != Pose.CROUCHING) return false;
+        Vec3 from = state.getStart();
+        float scale = state.getScale();
+        return cuts(
+                player,
+                GetBoundingBox.getBoundingBoxFromPosAndSize(
+                        from.x, from.y, from.z, Pose.STANDING.width * scale, Pose.STANDING.height * scale),
+                push);
+    }
+
+    private static boolean cuts(CultPlayer player, SimpleCollisionBox box, double push) {
+        return Collisions.collide(player, box, 0.0D, push, 0.0D, false).y != push;
     }
 
     private static void addWithoutFall(List<PredVector> start) {

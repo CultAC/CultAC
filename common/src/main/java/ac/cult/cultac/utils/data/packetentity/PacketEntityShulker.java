@@ -34,7 +34,8 @@ public class PacketEntityShulker extends PacketEntity {
     private float smallestPhysicalPeek;
     private float nextPhysicalPeek;
     private boolean nextStepGrows;
-    // Shulker#onPeekAmountChange of the last client tick's step and of the next one.
+    // Shulker#onPeekAmountChange of the step before the last client tick's, of the last client tick's and of the next one.
+    private PeekGrowth endedGrowth = PeekGrowth.NONE;
     private PeekGrowth lastGrowth = PeekGrowth.NONE;
     private PeekGrowth nextGrowth = PeekGrowth.NONE;
     private boolean atRest = true;
@@ -74,6 +75,7 @@ public class PacketEntityShulker extends PacketEntity {
      * TickRateManager#isEntityFrozen.
      */
     public void tickPeek() {
+        endedGrowth = lastGrowth;
         if (!ticksOnClient(player)) {
             lastStepGrew = false;
             lastGrowth = PeekGrowth.NONE;
@@ -96,7 +98,14 @@ public class PacketEntityShulker extends PacketEntity {
      * after the player.
      */
     public boolean mayPush() {
-        return lastStepGrew || nextStepGrows && ticksOnClient(player);
+        return player.compensatedWorld.pistons.judgesEndedTravel() && mayHavePushedEndedTravel()
+                || lastStepGrew
+                || nextStepGrows && ticksOnClient(player);
+    }
+
+    /** Whether the step before the last client tick's may have pushed: the travel of that last tick starts from it. */
+    public boolean mayHavePushedEndedTravel() {
+        return endedGrowth != PeekGrowth.NONE;
     }
 
     /** Whether every client tick ends in a packet, so a move holds the pushes of the tick before it or its own. */
@@ -110,8 +119,11 @@ public class PacketEntityShulker extends PacketEntity {
      * as Level#getEntities finds it. Zero for any other.
      */
     public double push(SimpleCollisionBox box, SimpleCollisionBox entity) {
-        double push = lastGrowth.reaches(this, box, entity) ? lastGrowth.step : 0.0D;
-        if (ticksOnClient(player) && nextGrowth.reaches(this, box, entity)) push = Math.max(push, nextGrowth.step);
+        boolean ended = player.compensatedWorld.pistons.judgesEndedTravel();
+        PeekGrowth before = ended ? endedGrowth : lastGrowth;
+        PeekGrowth during = ended ? lastGrowth : nextGrowth;
+        double push = before.reaches(this, box, entity) ? before.step : 0.0D;
+        if (ticksOnClient(player) && during.reaches(this, box, entity)) push = Math.max(push, during.step);
         return push * scale;
     }
 

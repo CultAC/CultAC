@@ -75,7 +75,7 @@ public class ShulkerData {
     public boolean tickIfGuaranteedFinished() {
         if (entity instanceof PacketEntityShulker shulker) {
             shulker.tickPeek();
-            return !shulker.isAnimating();
+            return !shulker.isAnimating() && !shulker.mayHavePushedEndedTravel();
         }
         return ++ticksOfOpeningClosing >= animationTicks;
     }
