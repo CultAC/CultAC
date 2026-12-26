@@ -21,6 +21,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -37,9 +39,12 @@ class OwnCrystalHitSlowTest {
     private static final int OWN = 70;
     private static final int IN_FLIGHT = 300;
 
-    @Test
-    void aHitOnTheOwnCrystalMayDampTheVelocity() throws Exception {
-        try (var a = new Sprinter()) {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void aHitOnTheOwnCrystalMayDampTheVelocity(ClientVersion version) throws Exception {
+        try (var a = new Sprinter(version)) {
             a.f.player.clientSideCrystals.placed(SEQUENCE);
             a.attack(OWN);
             assertExact(a.tick(DAMPING));
@@ -74,11 +79,18 @@ class OwnCrystalHitSlowTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {2, 5})
-    void hitsInOneTickMayDampTheVelocityOnce(int hits) throws Exception {
+    @CsvSource({
+        "V_1_21_11, 70, 2",
+        "V_1_21_11, 70, 5",
+        "V_1_21_11, -70, 1",
+        "V_1_21_11, -70, 5",
+        "V_26_3, 70, 2",
+        "V_26_3, -70, 5"
+    })
+    void hitsInOneTickMayDampTheVelocityOnce(ClientVersion version, int id, int hits) throws Exception {
         for (int dampings = 0; dampings <= 1; dampings++) {
-            try (var a = new Sprinter()) {
-                a.attackOwn(hits);
+            try (var a = new Sprinter(version)) {
+                a.attackOwn(id, hits);
                 assertExact(a.tick(Math.pow(DAMPING, dampings)));
                 assertExact(a.tick(1.0));
             }
@@ -86,11 +98,17 @@ class OwnCrystalHitSlowTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {2, 5})
-    void hitsInOneTickNeverDampTheVelocityTwice(int hits) throws Exception {
+    @CsvSource({
+        "V_1_21_11, 70, 2",
+        "V_1_21_11, 70, 5",
+        "V_1_21_11, -70, 5",
+        "V_26_3, 70, 2",
+        "V_26_3, -70, 5"
+    })
+    void hitsInOneTickNeverDampTheVelocityTwice(ClientVersion version, int id, int hits) throws Exception {
         for (int dampings = 2; dampings <= hits; dampings++) {
-            try (var a = new Sprinter()) {
-                a.attackOwn(hits);
+            try (var a = new Sprinter(version)) {
+                a.attackOwn(id, hits);
                 assertRejected(a.tick(Math.pow(DAMPING, dampings)), "InputKeys");
             }
         }
@@ -115,7 +133,7 @@ class OwnCrystalHitSlowTest {
     @Test
     void aHitAfterTheChargeReturnedMayDampAgain() throws Exception {
         try (var a = new Sprinter()) {
-            a.attackOwn(1);
+            a.attackOwn(OWN, 1);
             assertExact(a.tick(DAMPING));
             for (int tick = 0; tick < 20; tick++) assertExact(a.tick(1.0));
             a.attack(OWN);
@@ -142,12 +160,17 @@ class OwnCrystalHitSlowTest {
 
     /** A client sprinting along +z on stone at full attack strength. */
     private static final class Sprinter implements AutoCloseable {
-        final JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
+        final JavaTickFixture f;
         private final Vec3 input;
         private double z = 0.5;
         private double velocity;
 
         Sprinter() throws Exception {
+            this(ClientVersion.V_1_21_11);
+        }
+
+        Sprinter(ClientVersion version) throws Exception {
+            f = new JavaTickFixture(ProtocolVersion.MODEL, version);
             f.player.xRot = 0.0F;
             f.player.yRot = 0.0F;
             Vec3 start = new Vec3(0.5, FLOOR_Y, z);
@@ -166,9 +189,9 @@ class OwnCrystalHitSlowTest {
             return f.tick(new Vec3(0.5, FLOOR_Y, z), true);
         }
 
-        void attackOwn(int hits) {
+        void attackOwn(int id, int hits) {
             f.player.clientSideCrystals.placed(SEQUENCE);
-            for (int hit = 0; hit < hits; hit++) attack(OWN);
+            for (int hit = 0; hit < hits; hit++) attack(id);
         }
 
         void attack(int id) {
