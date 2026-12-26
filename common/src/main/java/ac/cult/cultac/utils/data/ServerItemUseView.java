@@ -1168,14 +1168,15 @@ public final class ServerItemUseView {
             endUnstarted(now, AWAITING_CLEAR);
             return;
         }
+        // Minecraft#tick sends a stop before its ServerboundClientTickEnd: a late stop carries its tick's stall.
+        if (late(session, now) && (!session.paused() || !session.awaitsResentFlag))
+            session.arrival(lastTickEnd, now - lastTickEnd, now);
         if (session.paused()) {
             trace(() -> cause + " ends the paused use at " + at(now));
             session.endAtPause(now);
             finish(session, false);
             return;
         }
-        // Minecraft#tick sends a stop before its ServerboundClientTickEnd: a late stop carries its tick's stall.
-        if (late(session, now)) session.arrival(lastTickEnd, now - lastTickEnd, now);
         if (session.stoppedLocally()) {
             trace(() -> cause + " ends the use at its local stop " + at(session.stopTime));
             session.endAtLocalStop();

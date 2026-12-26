@@ -1609,6 +1609,58 @@ class ServerItemUseViewTest {
         }
     }
 
+    /**
+     * As {@link #tickedInThePauseBehindAGap}, but the first late tick selects another slot or swaps hands, which it
+     * sends ahead of its tick end.
+     */
+    private static Harness stoppedInThePauseBehindAGap(
+            double gap, boolean swap, int behind, ServerItemUseView.Evidence evidence) {
+        var h = new Harness();
+        h.profile = CROSSBOW;
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.view.release(h.now);
+        h.view.serverFlags(false, false, 5, h.now);
+        h.now += TICK;
+        h.view.tickEnd(SLOWED, 0, h.now);
+        h.view.use(false, 2, h.now, List.of());
+        h.view.serverFlags(true, false, 6, h.now);
+        h.ticks(2, evidence, false);
+        h.now += (long) (gap * TICK);
+        h.view.acknowledge(5, h.now);
+        if (swap) h.view.swapHands(h.now);
+        else h.view.selectSlot(1, 0, h.now);
+        frame(h, behind, UNSLOWED);
+        h.view.acknowledge(6, h.now);
+        h.ticks(3, UNSLOWED, false);
+        return h;
+    }
+
+    @Test
+    void aStopSentBeforeItsLateTickEndInThePauseOpensTheStall() {
+        for (boolean swap : new boolean[] {false, true}) {
+            var outcome = stoppedInThePauseBehindAGap(22, swap, 1, SLOWED).last();
+            // As for a late tick end: the use's two periods.
+            assertEquals(2, outcome.expected(), 1e-9);
+            assertEquals(0, outcome.debt(), 1e-9);
+        }
+    }
+
+    @Test
+    void anUnslowedUseStoppedInThePauseBehindAStallIsOwed() {
+        for (boolean swap : new boolean[] {false, true}) {
+            var outcome = stoppedInThePauseBehindAGap(22, swap, 1, UNSLOWED).last();
+            assertEquals(2, outcome.unslowed());
+            assertEquals(2, outcome.debt(), 1e-9);
+        }
+    }
+
+    @Test
+    void aStopInThePauseBehindAGapOfOneFrameOpensNoStall() {
+        var outcome = stoppedInThePauseBehindAGap(9, false, 9, SLOWED).last();
+        assertEquals(2 + 9 - 1, outcome.expected(), 1e-9);
+    }
+
     @Test
     void theConfirmingFlagRestartsAUsePausedByAStaleClear() {
         var h = pausedThreeTicksAfterTheClear(CROSSBOW);
