@@ -393,6 +393,8 @@ public class CultPlayer implements GrimUser {
     public int maxPlayerAttackSlow = 0;
     // Certain dampings from attacks after this tick's travel, which the next travel carries.
     public int attackSlowsAfterTravel = 0;
+    // An attack since the last travel that would have damped X/Z had the client been sprinting without reporting it.
+    public boolean unreportedSprintHit = false;
     // A prediction committed since the last tick end packet, accepted or not.
     public boolean travelPredictedThisClientTick = false;
     public @MonotonicNonNull GameMode gamemode;

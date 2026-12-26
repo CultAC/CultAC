@@ -673,13 +673,13 @@ public class VelocityTransformer {
     }
 
     private List<PredVector> applyAttackSlow(List<PredVector> input) {
-        if (simulationContext.getMaxAttackSlow() == 0 || simulationContext.getVehicle() != null)
-            return input; // Do nothing
+        int most = Math.min(5, simulationContext.getMostAttackSlows());
+        if (most == 0 || simulationContext.getVehicle() != null) return input; // Do nothing
 
         List<PredVector> output = new ArrayList<>();
 
         for (PredVector vector : input) {
-            for (int i = 0; i <= Math.min(5, simulationContext.getMaxAttackSlow()); i++) {
+            for (int i = 0; i <= most; i++) {
                 Vec3 multVector = new Vec3(1, 1, 1);
                 for (int j = 0; j < i; j++) {
                     multVector = multVector.multiply(attackSlowMultiplier);

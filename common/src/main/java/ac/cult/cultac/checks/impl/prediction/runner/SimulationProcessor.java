@@ -1726,6 +1726,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.minPlayerAttackSlow = 0;
             this.player.maxPlayerAttackSlow = 0;
             this.player.attackSlowsAfterTravel = 0;
+            this.player.unreportedSprintHit = false;
             this.player.travelPredictedThisClientTick = true;
             if (this.player.isFlying) {
                 this.lastFlying.reset();
@@ -4004,6 +4005,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         context.setWaterMovementEfficiency(getWaterMovementEfficiency(traveller, contextLastOnGround));
         context.setBoatInputs(player.boatData.vehicleKeys);
         context.setKeys(player.packetStateData.knownInput);
+        context.setUnreportedSprintHit(player.unreportedSprintHit);
         context.setPoseMayBeOutOfSwim(!player.isBedrockMovement() && player.swimState.mayHaveEnded());
         context.setPoseOutOfSwim(player.isBedrockMovement() ? null : player.swimState.poseOutOfSwim());
         context.setRiptideReleaseCertain(player.packetStateData.riptideReleaseCertain);

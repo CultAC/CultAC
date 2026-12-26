@@ -44,7 +44,7 @@ final class SprintingAttacker implements AutoCloseable {
 
     final JavaTickFixture f;
     private final PacketPlayerAttack attacks = new PacketPlayerAttack();
-    private final Vec3 input;
+    private Vec3 input;
     private Vec3 delta;
     private Vec3 at;
     private double fall;
@@ -72,6 +72,20 @@ final class SprintingAttacker implements AutoCloseable {
         at = START.add(delta.x, fall, delta.z);
         assertTrue(exact(f.tick(at, false)));
         assertTrue(exact(move(1.0D)));
+    }
+
+    /** The client reports the end of its sprint and moves on with {@code keys}. */
+    void stopSprinting(ServerboundPlayerInput keys) {
+        f.command(PlayerCommandAction.STOP_SPRINTING);
+        f.input(keys);
+        input = keys.forward() ? ClientMoveInput.of(f, keys, 1.0F, 0.02F, 0.0F) : Vec3.ZERO;
+    }
+
+    /** The client reports a sprint again, with forward held. */
+    void startSprinting() {
+        f.command(PlayerCommandAction.START_SPRINTING);
+        f.input(SPRINT);
+        input = ClientMoveInput.of(f, SPRINT, 1.0F, 0.025999999F, 0.0F);
     }
 
     /** The next travel, the carried X/Z kept by {@code damping} on top of the air friction; sends its move. */

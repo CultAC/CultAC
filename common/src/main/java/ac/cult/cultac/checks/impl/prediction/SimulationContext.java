@@ -161,6 +161,10 @@ public class SimulationContext implements DebugText.Recordable {
     @Setter
     KnownInput keys = KnownInput.DEFAULT;
 
+    /** See {@link CultPlayer#unreportedSprintHit}. */
+    @Setter
+    boolean unreportedSprintHit;
+
     MainSupportingBlockData lastTickMainSupportingBlockData;
     Pose pose;
     float scale;
@@ -755,6 +759,14 @@ public class SimulationContext implements DebugText.Recordable {
         }
 
         return 0.02F;
+    }
+
+    /**
+     * The most X/Z dampings a candidate may carry. Toggle-sprint mods call setSprinting(true) at the start of a tick
+     * while forward is held, so Player#attack damps the movement and clears a sprint the client never reported.
+     */
+    public int getMostAttackSlows() {
+        return maxAttackSlow == 0 && unreportedSprintHit && keys.forward() ? 1 : maxAttackSlow;
     }
 
     /**
