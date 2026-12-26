@@ -15,6 +15,8 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
+import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
@@ -33,6 +35,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -335,6 +338,101 @@ class RejectedRideTickTest {
             rejectedTickEnd(f);
             assertFalse(f.player.packetStateData.vehicleMovedThisClientTick);
         }
+    }
+
+    /** ClientLevel#tickTime runs in every client tick, and Camel#getBodyAnchorAnimationYOffset reads that time. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void theSeatOnACamelThatStandsUpRisesInARejectedTick(ClientVersion version) throws Exception {
+        try (JavaTickFixture accepted = passenger(version, "camel");
+                JavaTickFixture rejected = passenger(version, "camel")) {
+            for (var f : List.of(accepted, rejected))
+                ((PacketEntityCamel) vehicle(f)).lastPoseChangeTick = f.player.compensatedWorld.clientGameTime() - 20;
+            double lowest = Double.POSITIVE_INFINITY;
+            for (int tick = 0; tick < 40; tick++) {
+                rot(accepted);
+                accepted.tickEnd();
+                rot(rejected);
+                if (tick == 5) rejectedTickEnd(rejected);
+                else rejected.tickEnd();
+                Vec3 seat = accepted.player.compensatedEntities.lastRideTickSeat();
+                assertEquals(seat, rejected.player.compensatedEntities.lastRideTickSeat(), "tick " + tick);
+                lowest = Math.min(lowest, seat.y);
+            }
+            double highest = accepted.player.compensatedEntities.lastRideTickSeat().y;
+            assertTrue(highest - lowest > 0.5, "the camel did not stand up: " + lowest + " to " + highest);
+        }
+    }
+
+    /** The rider of a vehicle the server moves toward {@link #AT} and a little on. */
+    private static JavaTickFixture passenger(ClientVersion version, String type) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        // Past the time a camel takes to stand up after it spawned.
+        f.player.compensatedWorld.applyClientTime(new TimeUpdate(24_000L, Map.of()));
+        f.place(AT, Vec3.ZERO);
+        f.addEntity(HORSE, "minecraft:" + type, AT);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.setPassengers(HORSE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.pongThrough(f.player.sendTrailingTransaction());
+        for (int tick = 0; tick < 3; tick++) {
+            rot(f);
+            f.tickEnd();
+        }
+        teleportHorse(f, HORSE, AT.add(0.4, 0, 0.8));
+        return f;
+    }
+
+    private static PacketEntity vehicle(JavaTickFixture f) {
+        return f.player.compensatedEntities.getEntity(HORSE);
+    }
+
+    /** Camel#isInPoseTransition ends after 52 ticks of ClientLevel#tickTime, the rejected ones among them. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aCamelThatStoodUpWalksInTheTickItsTransitionEnds(ClientVersion version) throws Exception {
+        for (int rejected = -1; rejected < 5; rejected++) {
+            try (JavaTickFixture f = standingUp(version, 49)) {
+                f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+                Vec3 at = AT;
+                double speed = 0;
+                for (int tick = 0; tick < 7; tick++) {
+                    if (tick >= 3) speed = speed * (0.6F * 0.91F) + 0.98F * 0.09F;
+                    at = at.add(0, 0, speed);
+                    rot(f);
+                    move(f, at);
+                    var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                    if (tick == rejected) rejectedTickEnd(f);
+                    else f.tickEnd();
+                    double offset = prediction.getTarget()
+                            .subtract(prediction.getAcceptedClosestToTarget())
+                            .length();
+                    assertTrue(
+                            offset < 1.0E-5 && !prediction.hasEffectiveFlags() && !prediction.isExempt(),
+                            "rejected " + rejected + ", tick " + tick + ": " + JavaTickFixture.describe(prediction));
+                }
+            }
+        }
+    }
+
+    /** The rider of a saddled camel that began to stand up {@code ticks} client ticks ago. */
+    private static JavaTickFixture standingUp(ClientVersion version, int ticks) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        f.player.compensatedWorld.applyClientTime(new TimeUpdate(24_000L, Map.of()));
+        f.place(AT, Vec3.ZERO);
+        f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.CAMEL, AT, 0, 0, 0);
+        f.player.compensatedEntities.serverPositionsMap.put(
+                HORSE, new TrackerData(AT.x, AT.y, AT.z, 0, 0, EntityTypeIds.CAMEL, 0));
+        horse(f).hasSaddle = true;
+        f.setPassengers(HORSE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.pongThrough(f.player.sendTrailingTransaction());
+        f.tickEnd();
+        f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, GROUNDED_Y, 0));
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+        horse(f).onGround = true;
+        ((PacketEntityCamel) horse(f)).lastPoseChangeTick = f.player.compensatedWorld.clientGameTime() - ticks;
+        return f;
     }
 
     private static JavaTickFixture mount(ClientVersion version) throws Exception {

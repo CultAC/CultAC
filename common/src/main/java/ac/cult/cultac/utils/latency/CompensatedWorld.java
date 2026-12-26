@@ -2300,6 +2300,14 @@ public class CompensatedWorld {
         processPendingReinterns();
     }
 
+    /** ClientLevel#tickTime of a client tick whose end the timer rejected. */
+    public void onRejectedTickEnd() {
+        if (player.isBedrockMovement()) return;
+        endedTickGameTime = clientGameTime;
+        if (clientRunsNormally()) clientClocks.tick(++clientGameTime);
+        clientEnvironment.tick();
+    }
+
     /**
      * Level#tickBlockEntities of the client tick that ended, after its LocalPlayer#tick: the tick-end handlers
      * simulate the travel of a tick that sent no movement, so it must run after them.

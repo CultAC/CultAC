@@ -1360,6 +1360,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 // Its use-ons and digs that no movement followed were picked with the look the client still holds, before
                 // ClientLevel#tickEntities moved the vehicle.
                 player.checkManager.doChecksWithKnownLook();
+                player.compensatedWorld.onRejectedTickEnd();
                 player.compensatedEntities.onRejectedTickEnd();
                 BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
                 if (useRotation != null) useRotation.onRejectedTickEnd();
