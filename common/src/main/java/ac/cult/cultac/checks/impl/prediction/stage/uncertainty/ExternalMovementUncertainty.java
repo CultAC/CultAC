@@ -15,6 +15,9 @@ import ac.cult.cultac.utils.nmsutil.Collisions;
 import java.util.Collection;
 
 public final class ExternalMovementUncertainty {
+    // Entity#collide leaves a client it stops against a block this close to it.
+    private static final double TOUCH = 1.0E-4;
+
     private ExternalMovementUncertainty() {}
 
     /**
@@ -87,7 +90,10 @@ public final class ExternalMovementUncertainty {
         return EntityPositionWorlds.mayStandOnEntity(player, start, ends);
     }
 
-    /** Whether the move goes further along a horizontal axis of the computed shove than a travel alone. */
+    /**
+     * Whether the move goes further along a horizontal axis of the computed shove than a travel alone, or ends at a
+     * block from the side only the shove takes the client to.
+     */
     private static boolean holdsSidewaysShove(
             CultPlayer player, SimulationContext context, Collection<Vec3> velocities) {
         Vec3 shove = player.compensatedWorld.pistons.unreportedMovement(context.getStart());
@@ -101,7 +107,30 @@ public final class ExternalMovementUncertainty {
         // LivingEntity#moveRelative on the ground with the sprint modifier, and jumpFromGround's sprint push.
         double input = context.getMoveRelativeSpeed(player, true, false, false) * 1.3D + 0.2D;
         return shove.x != 0.0D && moved.x * Math.signum(shove.x) > x + input
-                || shove.z != 0.0D && moved.z * Math.signum(shove.z) > z + input;
+                || shove.z != 0.0D && moved.z * Math.signum(shove.z) > z + input
+                || endsAtBlockItWasShovedPast(player, context, shove, moved);
+    }
+
+    /**
+     * Whether the client reported its position inside a block that now stands there, and {@code moved} goes along
+     * {@code shove} and ends touching that block's far side. Entity#collide lets no travel through a block, so the
+     * client came to that side by the shove, which the moving block it comes from does not stop.
+     */
+    private static boolean endsAtBlockItWasShovedPast(
+            CultPlayer player, SimulationContext context, Vec3 shove, Vec3 moved) {
+        SimpleCollisionBox end = context.getFromActualPose().offset(moved.x, moved.y, moved.z);
+        double x = Math.signum(shove.x);
+        double z = Math.signum(shove.z);
+        boolean touches = moved.x * x > TOUCH && meets(player, end, -x * TOUCH, 0.0D)
+                || moved.z * z > TOUCH && meets(player, end, 0.0D, -z * TOUCH);
+        return touches
+                && !Collisions.isEmpty(
+                        player, context.getFromActualPose().expand(-SimpleCollisionBox.COLLISION_EPSILON));
+    }
+
+    private static boolean meets(CultPlayer player, SimpleCollisionBox box, double x, double z) {
+        Vec3 moved = Collisions.collide(player, box, x, 0.0D, z, false);
+        return moved.x != x || moved.z != z;
     }
 
     /**
