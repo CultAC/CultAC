@@ -40,6 +40,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.RiderInterpolation;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
@@ -107,6 +108,7 @@ public class WorldStageBuilder {
     private int closestSpaceStepX;
     private int closestSpaceStepZ;
     private int closestSpaceEscapes;
+    private double closestSpaceMinY;
     private double closestSpaceMaxY;
 
     public WorldData generateWorldData(
@@ -722,8 +724,20 @@ public class WorldStageBuilder {
         closestSpaceStepZ = 0;
         closestSpaceEscapes = 0;
         if (player.compensatedEntities.getSelf().inVehicle()) return false;
-        Vec3 oldPos = context.getStart();
         if (player.isBedrockMovement()) return false;
+        // LocalPlayer#aiStep follows the last tick's Level#tickBlockEntities, whose shoves the client has not reported.
+        Vec3 start = context.getStart();
+        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        Vec3 shove = pistons.unreportedMovement(start);
+        if (shove == null) return pushedOutOfBlocks(player, context, start, 0.0D);
+        boolean pushed = pushedOutOfBlocks(player, context, start.add(shove), shove.y);
+        if (pistons.mayHaveMetEntity(start)) pushed |= pushedOutOfBlocks(player, context, start, 0.0D);
+        return pushed;
+    }
+
+    /** The pushes out of a block for a box at {@code at}, {@code rise} above the reported one. */
+    private boolean pushedOutOfBlocks(CultPlayer player, SimulationContext context, Vec3 at, double rise) {
+        closestSpaceMinY = player.boundingBox.minY + rise;
         // TODO: Does 0.03 affect this and if so, how?
         float bbWidth = context.getPose().width * context.getScale();
         // A swim the last tick may have ended leaves the client in the taller box of its next pose.
@@ -731,10 +745,10 @@ public class WorldStageBuilder {
         boolean pushed = outOfSwim != null
                 && pushedOutOfBlocks(
                         player,
-                        oldPos,
+                        at,
                         bbWidth,
-                        player.boundingBox.minY + outOfSwim.height * context.getScale());
-        return pushedOutOfBlocks(player, oldPos, bbWidth, player.boundingBox.maxY) || pushed;
+                        player.boundingBox.minY + outOfSwim.height * context.getScale() + rise);
+        return pushedOutOfBlocks(player, at, bbWidth, player.boundingBox.maxY + rise) || pushed;
     }
 
     /** LocalPlayer#aiStep's four LocalPlayer#moveTowardsClosestSpace calls for a box that ends at {@code maxY}. */
@@ -818,7 +832,7 @@ public class WorldStageBuilder {
     // Does minY to maxY exist in a block?
     private boolean suffocatesAt(CultPlayer player, int x, int z) {
         SimpleCollisionBox axisAlignedBB = extentBox
-                .set(x, player.boundingBox.minY, z, x + 1.0, closestSpaceMaxY, z + 1.0, false)
+                .set(x, closestSpaceMinY, z, x + 1.0, closestSpaceMaxY, z + 1.0, false)
                 .expand(-1.0E-7);
         return Collisions.suffocatesAt(player, axisAlignedBB);
     }
