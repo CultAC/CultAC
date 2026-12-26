@@ -60,6 +60,20 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(21)
 }
 
+// Geyser 2.13 changed the constructor of a class the Bedrock bridge extends, and a compiled super call links against
+// one Geyser only. geyserVersions holds the class that calls both constructors and is packaged with main. It compiles
+// against geyserSignatures, which declares both ahead of the pinned Geyser and is not packaged.
+val geyserSignatures by sourceSets.creating {
+    compileClasspath += configurations.compileClasspath.get()
+}
+val geyserVersions by sourceSets.creating {
+    compileClasspath = geyserSignatures.output + configurations.compileClasspath.get()
+}
+sourceSets.main {
+    compileClasspath += geyserVersions.output
+    output.dir(mapOf("builtBy" to geyserVersions.classesTaskName), geyserVersions.java.classesDirectory)
+}
+
 val bedrockMovementCollisionOverridesResource = layout.projectDirectory.file(
     "src/main/resources/bedrock/cultac-bedrock-collision-overrides.json.gz"
 )
@@ -263,4 +277,14 @@ for (variant in listOf("apiElements", "runtimeElements")) {
 }
 
 // Run with -PgeyserLinkageJars=<jars> to check this module against another Geyser build.
-checkGeyserLinkage()
+checkGeyserLinkage(
+    alternatives = listOf(
+        // GeyserUpstream: the constructor before and since Geyser 2.13.
+        setOf(
+            "ac.cult.cultac.bedrock.bridge.GeyserUpstream.<init> -> org/geysermc/geyser/session/UpstreamSession.<init>"
+                + " (Lorg/cloudburstmc/protocol/bedrock/BedrockServerSession;)V",
+            "ac.cult.cultac.bedrock.bridge.GeyserUpstream.<init> -> org/geysermc/geyser/session/UpstreamSession.<init>"
+                + " (Lorg/geysermc/geyser/session/GeyserSession;Lorg/cloudburstmc/protocol/bedrock/BedrockServerSession;)V",
+        ),
+    ),
+)

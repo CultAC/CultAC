@@ -59,7 +59,8 @@ final class GfpSessionHooks {
         if (session.getUpstream() != upstreamHook) {
             UpstreamSession current = session.getUpstream();
             if (reflection.user(current, session) != user) throw new IllegalStateException("GFP user was replaced");
-            upstreamHook = new UpstreamHook(current);
+            upstreamHook =
+                    GeyserUpstream.TAKES_SESSION ? new UpstreamHook(session, current) : new UpstreamHook(current);
             upstreamField.set(session, upstreamHook);
         }
         if (session.getDownstream() == null || GeyserDownstreams.session(session.getDownstream()) == null) {
@@ -118,11 +119,18 @@ final class GfpSessionHooks {
         replacements.forEach(session::addListener);
     }
 
-    private final class UpstreamHook extends UpstreamSession {
+    private final class UpstreamHook extends GeyserUpstream {
         private final UpstreamSession delegate;
 
+        /** Before Geyser 2.13. */
         private UpstreamHook(UpstreamSession delegate) {
             super(delegate.getSession());
+            this.delegate = delegate;
+        }
+
+        /** Since Geyser 2.13. */
+        private UpstreamHook(GeyserSession session, UpstreamSession delegate) {
+            super(session, delegate.getSession());
             this.delegate = delegate;
         }
 
