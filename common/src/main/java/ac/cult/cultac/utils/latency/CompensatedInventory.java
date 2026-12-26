@@ -274,11 +274,21 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         serverView.packetSent();
         deferClientboundInventoryTask(event, () -> {
             try {
-                task.run();
+                applyServerUpdate(task);
             } finally {
                 serverView.packetApplied();
             }
         });
+    }
+
+    /** Runs a server packet's change as the client handles it, and reports one that changes the item in a hand. */
+    private void applyServerUpdate(Runnable update) {
+        var mainHand = getClientSelectedHeldItem().getItem();
+        var offHand = getOffHand().getItem();
+        update.run();
+        if (getClientSelectedHeldItem().getItem() != mainHand || getOffHand().getItem() != offHand) {
+            player.compensatedEntities.vehicles.onServerHandChange();
+        }
     }
 
     private void setClientCarried(SimItemStack stack) {
@@ -1138,6 +1148,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         inventory.selected = slot;
         player.packetStateData.lastSlotSelected = slot;
         player.compensatedEntities.vehicles.markItemControlledVehicleControlSwitch();
+        player.compensatedEntities.vehicles.onSlotClaimed();
     }
 
     @CultPacketHandler
@@ -1579,6 +1590,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 int carried = player.checkManager.getListener(BadPacketsA.class).carriedIndex();
                 player.packetStateData.heldSlotEcho = slot != carried ? slot : -1;
                 player.packetStateData.heldSlotSetWithScreenOpen = player.openWindow.mustBeOpen();
+                player.compensatedEntities.vehicles.onServerHandChange();
             });
         }
     }

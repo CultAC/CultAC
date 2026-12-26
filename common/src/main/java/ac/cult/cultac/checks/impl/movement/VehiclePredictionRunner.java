@@ -456,7 +456,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
     }
 
-    void evaluateItemControlledVehicle(PacketEntity riding) {
+    /** Whether the rider has the item its pig or strider needs, for a move of it that is judged or refused. */
+    public void evaluateItemControlledVehicle(PacketEntity riding) {
         // VehicleC is a Java-only check. This direct callback bypasses the
         // CheckManager dispatch routes, so preserve their Bedrock support gate
         // explicitly here.

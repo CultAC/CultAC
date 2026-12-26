@@ -219,6 +219,11 @@ public final class VelocityCandidates {
             isX |= meetsClientOnlyBlock(player, result, committed, true);
             isZ |= meetsClientOnlyBlock(player, result, committed, false);
         }
+        Vec3 handOverDelta = result.getHandOverDelta();
+        if (handOverDelta != null) {
+            isX = !CultMath.equal(handOverDelta.x, committed.x);
+            isZ = !CultMath.equal(handOverDelta.z, committed.z);
+        }
 
         // Before 1.21.2, BouncyBlock handles vertical bounce uncertainty. Do not
         // replace its falling/zero carry with a mandatory bounce from a probe.

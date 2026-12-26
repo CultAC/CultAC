@@ -781,6 +781,32 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
     }
 
+    /**
+     * Entity#setOnGround of a movement packet the client handled for {@code root}: its checkSupportingBlock looks for
+     * the supporting block where the root is.
+     */
+    public void applyPacketGround(PacketEntity root, boolean onGround) {
+        if (this.lastPrediction == null
+                || this.lastPrediction.getSimulationContext().getVehicle() != root) return;
+        if (root.clientPhysicalPosition == null) return;
+        this.supportAfterCorrection = this.supportUnder(root, root.clientPhysicalPosition, onGround);
+    }
+
+    /** Whether Entity#checkSupportingBlock finds a block under {@code root} at {@code at}. */
+    public boolean standsOnBlock(PacketEntity root, @Nullable Vec3 at) {
+        return at != null && this.supportUnder(root, at, true).getBlockPos() != null;
+    }
+
+    private MainSupportingBlockData supportUnder(PacketEntity root, Vec3 at, boolean onGround) {
+        return this.worldStageBuilder.findMainSupportingBlockPos(
+                this.player,
+                null,
+                0.0D,
+                0.0D,
+                GetBoundingBox.getPacketEntityBoundingBox(this.player, at.x, at.y, at.z, root),
+                onGround);
+    }
+
     public PredictionResult onVehiclePositionUpdate(VehiclePositionUpdate positionUpdate) {
         this.player.checkManager.getExplosionHandler().beforeLocalTravel(positionUpdate.getFrom());
 
@@ -888,6 +914,61 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (root.newPacketLocation.remainingPathTicks() > 1) return report.distanceTo(target);
         PredictionResult result = this.probeVehicleMove(target, report, xRot, yRot);
         return result.getTarget().distanceTo(result.getAcceptedClosestToTarget());
+    }
+
+    /** What a root's next travel starts from beside the root's own fields. */
+    public record RootStart(
+            Set<Vec3> velocities,
+            DesyncStatus onGround,
+            @Nullable MainSupportingBlockData support,
+            @Nullable PredictionCarry carry) {}
+
+    public RootStart captureRootStart() {
+        return new RootStart(
+                Set.copyOf(this.validPlayerStartingVels),
+                this.lastOnGround,
+                this.supportAfterCorrection,
+                this.profileCarry);
+    }
+
+    public void restoreRootStart(RootStart start) {
+        this.validPlayerStartingVels = new HashSet<>(start.velocities());
+        this.lastOnGround = start.onGround();
+        this.supportAfterCorrection = start.support();
+        this.profileCarry = start.carry();
+    }
+
+    /**
+     * The travel of a root's tick from {@code from} whose move {@code report} names its path's target, after which the
+     * root's next travel starts from what this one leaves.
+     */
+    public Vec3 endHiddenTravel(Vec3 from, Vec3 report, boolean onGround, float xRot, float yRot) {
+        PredictionResult result = this.probeVehicleMove(from, report, xRot, yRot);
+        Vec3 travel = this.player.compensatedEntities.vehicles.acceptHandOverTravel(result);
+        PredictionCommit commit = MovementEngines.requireForProfile(MovementProfiles.forPlayer(this.player))
+                .commitNextTick(this.player, result, this.lastPrediction, travel, this.profileCarry);
+        this.validPlayerStartingVels = new HashSet<>(commit.startingVelocities());
+        this.profileCarry = commit.carry();
+        this.lastOnGround = DesyncStatus.fromBoolean(onGround);
+        PacketEntity root = result.getSimulationContext().getVehicle();
+        Vec3 end = from.add(travel);
+        this.supportAfterCorrection = this.mainSupportingBlockAfter(
+                GetBoundingBox.getPacketEntityBoundingBox(this.player, end.x, end.y, end.z, root), travel, onGround);
+        return travel;
+    }
+
+    /** Where the travel of {@link #endHiddenTravel} ends. */
+    public Vec3 hiddenTravelEnd(Vec3 from, Vec3 report, float xRot, float yRot) {
+        PredictionResult result = this.probeVehicleMove(from, report, xRot, yRot);
+        return from.add(this.player.compensatedEntities.vehicles.acceptHandOverTravel(result));
+    }
+
+    /** How far the travel of a root's tick from {@code from} ends from its reported move to {@code to}. */
+    public double vehicleMoveMissedBy(Vec3 from, Vec3 to, float xRot, float yRot) {
+        PredictionResult result = this.probeVehicleMove(from, to, xRot, yRot);
+        return result == null
+                ? Double.POSITIVE_INFINITY
+                : result.getTarget().distanceTo(result.getAcceptedClosestToTarget());
     }
 
     private PredictionResult probeVehicleMove(Vec3 from, Vec3 to, float xRot, float yRot) {

@@ -40,7 +40,7 @@ class JavaStriderGroundClaimTest {
 
     private static final List<Case> CASES = List.of(
             new Case("beside the lava", EntityTypeIds.STRIDER, 1, 1, new Vec3(0.5, 0.75, 0.4), -0.1, COLD),
-            new Case("above the lava", EntityTypeIds.STRIDER, 1, -3, new Vec3(0.5, 1.2, 0.5), -0.1, COLD),
+            new Case("above the lava", EntityTypeIds.STRIDER, 1, -3, new Vec3(0.5, 1.2, 0.5), -0.1, WARM),
             new Case("under lava", EntityTypeIds.STRIDER, 3, -3, new Vec3(0.5, 0.8, 0.5), -0.1, WARM),
             new Case("in the lower half", EntityTypeIds.STRIDER, 1, -3, new Vec3(0.5, 0.4, 0.5), -0.1, WARM),
             new Case("another vehicle", EntityTypeIds.PIG, 1, -3, new Vec3(0.5, 0.95, 0.5), -0.1, PIG));

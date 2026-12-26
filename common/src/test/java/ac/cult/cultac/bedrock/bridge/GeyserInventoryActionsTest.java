@@ -61,6 +61,7 @@ public class GeyserInventoryActionsTest {
         transactions.set(player, new AtomicInteger());
         player.compensatedEntities = new CompensatedEntities(player);
         when(player.getInventory()).thenReturn(new CompensatedInventory(player));
+        when(player.isBedrockMovement()).thenReturn(true);
         return player;
     }
 

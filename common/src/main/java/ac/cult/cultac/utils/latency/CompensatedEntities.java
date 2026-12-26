@@ -1257,8 +1257,10 @@ public class CompensatedEntities {
      */
     public void onRejectedTickEnd() {
         if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
+        vehicles.recordItemSteering();
         player.packetEntityReplication.tickOwnVehicle();
         vehicles.settleUncontrolledRoot(selfRidingRoot());
+        vehicles.endRejectedItemTick(selfRidingRoot());
         updatePassengerPositions();
         player.checkManager.getSimulationProcessor().recordRideTick();
         recordRideTickSeat();

@@ -60,6 +60,14 @@ public class PredictionResult {
     @ToString.Exclude
     boolean sneakEdgeCarried;
 
+    /**
+     * The delta movement a root travelled with in a tick whose move named its path's target, before Entity#collide cut
+     * it, or null for any other move. That move shows no collision.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    Vec3 handOverDelta;
+
     /** Whether the committed next-tick velocities hide nothing a sneaking edge's back-off kept in deltaMovement. */
     @EqualsAndHashCode.Exclude
     @ToString.Exclude

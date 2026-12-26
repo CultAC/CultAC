@@ -32,6 +32,7 @@ import ac.cult.cultac.utils.nmsutil.RootVehicleInterpolationCollision;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.UnaryOperator;
 import org.jetbrains.annotations.Nullable;
@@ -1011,6 +1012,23 @@ public class ReachInterpolationData {
     public int remainingPathTicks() {
         if (interpolationQueue != null) return remainingSteppedTicks();
         return hasActiveInterpolationTarget() ? getInterpolationSteps() - interpolationStepsLowBound : 0;
+    }
+
+    /** Whether the steps left on this path are those of {@code other}, both from the same position. */
+    public boolean leadsAs(ReachInterpolationData other) {
+        int left = remainingPathTicks();
+        if (left != other.remainingPathTicks()) return false;
+        if (left == 0) return true;
+        if (!targetPosition().equals(other.targetPosition())) return false;
+        if (interpolationQueue == null || other.interpolationQueue == null) {
+            return interpolationQueue == other.interpolationQueue;
+        }
+        return currentStepTicks == other.currentStepTicks
+                && remainingTicks == other.remainingTicks
+                && totalWeight == other.totalWeight
+                && interpolationSpeed == other.interpolationSpeed
+                && Objects.equals(lastStep, other.lastStep)
+                && List.copyOf(interpolationQueue).equals(List.copyOf(other.interpolationQueue));
     }
 
     public SimpleCollisionBox getTargetLocation() {

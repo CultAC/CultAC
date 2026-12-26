@@ -67,6 +67,7 @@ import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.ClientSaddle;
+import ac.cult.cultac.utils.data.packetentity.ItemSteeredRootStates;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityFallingBlock;
@@ -568,6 +569,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
+        player.compensatedEntities.vehicles.recordItemSteering();
         if (player.checkManager.isDispatchingTickEnd()) player.compensatedEntities.findTickedResizing();
         tickEntityInterpolationAtClientTickEnd(
                 holdsEntitiesAfterUnsentTravel(), receivedClientTickEnd(), entity -> true);
@@ -938,6 +940,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 if (entity == player.compensatedEntities.playerEntity) {
                     player.checkManager.getSimulationProcessor().replaceRideTickVelocity(movement);
                 }
+                player.compensatedEntities
+                        .vehicles
+                        .itemSteeredStates()
+                        .always(
+                                entity,
+                                () -> player.compensatedEntities.vehicles.applyClientboundVehicleVelocity(
+                                        entity, movement));
             }
             clearPacketHandlerDeltaMovement(motion.entityId(), packetHandlerDeltaSequence);
         });
@@ -971,6 +980,15 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             PacketEntity entity = player.compensatedEntities.getEntity(entityId);
             if (entity != null && !player.compensatedEntities.vehicles.addClientboundVehicleVelocity(entity, impulse)) {
                 entity.deltaMovement = entity.deltaMovement.add(impulse);
+            }
+            if (entity != null) {
+                player.compensatedEntities
+                        .vehicles
+                        .itemSteeredStates()
+                        .always(
+                                entity,
+                                () -> player.compensatedEntities.vehicles.addClientboundVehicleVelocity(
+                                        entity, impulse));
             }
             clearPacketHandlerDeltaMovement(entityId, packetHandlerDeltaSequence);
         });
@@ -1938,6 +1956,17 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                             transaction);
             return;
         }
+        PacketEntity mount = player.compensatedEntities.getEntity(resyncState.vehicleId());
+        // ClientPacketListener#handleMoveVehicle does nothing for a pig or strider whose rider holds no item, and an
+        // answer comes before this proof: without one the mount stays where the client has it.
+        if (mount != null
+                && player.compensatedEntities.vehicles.isSteeredWithItem(mount)
+                && player.getSetbackTeleportUtil()
+                        .vehicleTeleports()
+                        .dropMountResync(resyncState.vehicleId(), transaction)) {
+            player.compensatedEntities.vehicles.applyClientboundVehicleVelocity(mount, resyncState.velocity());
+            return;
+        }
         if (!resyncState.interpolates()) {
             player.compensatedEntities.vehicles.applyAcceptedMoveVehicleEntityState(
                     resyncState.vehicleId(),
@@ -2450,6 +2479,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      */
     private void applyAtProof(EntityMovement movement) {
         if (movement.clientItem) player.compensatedEntities.clientItems.handled(movement.entityId);
+        keepItemSteeredStates(movement);
         PacketEntity entity = applicableMovementEntity(movement);
         if (entity == null) {
             return;
@@ -2519,6 +2549,65 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                                 || !entity.newPacketLocation.hasActiveInterpolationTarget());
         player.compensatedEntities.onRiderVehicleMoved(entity, seatsRiders);
         positionApplied(movement, movement.proofTransaction);
+    }
+
+    /** Whichever hand the client held when it handled {@code movement} of a root it steers with an item. */
+    private void keepItemSteeredStates(EntityMovement movement) {
+        PacketEntity root = player.compensatedEntities.getEntity(movement.entityId);
+        if (root == null) return;
+        ItemSteeredRootStates states = player.compensatedEntities.vehicles.itemSteeredStates();
+        if (!player.compensatedEntities.vehicles.isSteeredWithItem(root)) {
+            states.clear(root);
+            return;
+        }
+        if (!movement.kind.skipLocalAuthoritativeRoot) {
+            // ClientPacketListener#handleTeleportEntity moves the root whoever steers it.
+            states.always(root, () -> applyRootTeleport(root, movement));
+            return;
+        }
+        states.handled(root, !shouldIgnoreEntityMovement(movement), () -> applyRootMovement(root, movement));
+    }
+
+    private void applyRootTeleport(PacketEntity root, EntityMovement movement) {
+        if (movement.clientChange != null && player.compensatedEntities.vehicles.steersRoot(root)) {
+            resolveAtClient(root, movement);
+        }
+        applyRootMovement(root, movement);
+        applyDeltaMovementUpdate(root, movement.deltaMovement);
+    }
+
+    /** The part of {@link #applyAtProof} that moves the root itself. */
+    private void applyRootMovement(PacketEntity root, EntityMovement movement) {
+        applyEntityRotationAndGround(root, movement);
+        boolean snaps = movement.kind == MovementKind.TELEPORT_ENTITY
+                && player.compensatedEntities.seatsRidersAtRideTick()
+                && movesTooFar(root, movement);
+        if (!applyClientPath(root, movement, snaps)) {
+            if (movement.kind == MovementKind.POSITION_SYNC) {
+                root.onBundleTransaction(
+                        false,
+                        true,
+                        movement.x,
+                        movement.y,
+                        movement.z,
+                        movement.hasRotation,
+                        movement.rotationYaw,
+                        movement.rotationPitch,
+                        player);
+            } else {
+                root.onBundleFirstTransaction(
+                        movement.relative,
+                        movement.hasPosition,
+                        movement.x,
+                        movement.y,
+                        movement.z,
+                        movement.hasRotation,
+                        movement.rotationYaw,
+                        movement.rotationPitch,
+                        player);
+            }
+        }
+        root.onSecondTransaction();
     }
 
     /**
@@ -2618,6 +2707,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         Boolean onGround = movement.onGround;
         if (onGround != null) {
             player.compensatedEntities.vehicles.setServerGround(entity, onGround);
+            if (player.compensatedEntities.vehicles.isSteeredWithItem(entity)) {
+                player.checkManager.getSimulationProcessor().applyPacketGround(entity, onGround);
+            }
         }
     }
 

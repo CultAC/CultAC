@@ -1143,6 +1143,63 @@ public class PacketEntity {
         }
     }
 
+    /** What {@link ItemSteeredRootStates} keeps of a root: where it is, its path and what its own tick starts from. */
+    record RootState(
+            Vec3 position,
+            boolean exact,
+            float yaw,
+            boolean yawCurrent,
+            float pitch,
+            Vec3 packetPosition,
+            boolean onGround,
+            Vec3 deltaMovement,
+            ReachInterpolationData path,
+            @Nullable ReachInterpolationData oldPath,
+            boolean spawnPath,
+            boolean aiStepInterpolating) {
+        boolean sameAs(RootState other) {
+            return position.equals(other.position)
+                    && onGround == other.onGround
+                    && deltaMovement.equals(other.deltaMovement)
+                    && path.leadsAs(other.path);
+        }
+    }
+
+    RootState captureRootState() {
+        return new RootState(
+                clientPhysicalPosition,
+                clientPhysicalPositionExact,
+                clientPhysicalYaw,
+                clientPhysicalYawCurrent,
+                clientPhysicalPitch,
+                desyncClientPos,
+                onGround,
+                deltaMovement,
+                newPacketLocation.copy(),
+                oldPacketLocation == null ? null : oldPacketLocation.copy(),
+                holdsSpawnLocation(),
+                aiStepInterpolating);
+    }
+
+    /** All of {@code state} but the ground, which CompensatedVehicleState#setServerGround sets. */
+    void restoreRootState(RootState state) {
+        clientPhysicalPosition = state.position();
+        clientPhysicalPositionExact = state.exact();
+        clientPhysicalYaw = state.yaw();
+        clientPhysicalYawCurrent = state.yawCurrent();
+        clientPhysicalPitch = state.pitch();
+        desyncClientPos = state.packetPosition();
+        deltaMovement = state.deltaMovement();
+        newPacketLocation = state.path().copy();
+        oldPacketLocation = state.oldPath() == null ? null : state.oldPath().copy();
+        if (state.spawnPath()) spawnInterpolation = newPacketLocation;
+        aiStepInterpolating = state.aiStepInterpolating();
+        settledFlag = false;
+        settledInterpolation = null;
+        snappedPhysicalBox = null;
+        movementBoundsValid = false;
+    }
+
     /** {@code data} stopped being settled. */
     public void settledCleared(ReachInterpolationData data) {
         if (data == settledInterpolation) settledFlag = false;

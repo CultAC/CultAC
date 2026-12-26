@@ -369,6 +369,25 @@ public final class VehicleTeleportTracker {
                 vehicleId, transaction, position, null, noSnapDistance(), transaction - 1, false, true, yaw));
     }
 
+    /** Drops a mount's resync, and its snap nudge, that the client has not answered before their ping. */
+    public boolean dropMountResync(int vehicleId, int transaction) {
+        boolean dropped = vehicleTeleports.removeIf(
+                teleport -> teleport.vehicleId() == vehicleId && teleport.transaction() == transaction);
+        if (dropped) resyncAfterNudge = null;
+        return dropped;
+    }
+
+    /**
+     * Drops the move_vehicle of {@code vehicleId} to {@code position} if the client, which has answered the ping
+     * {@code transaction} written behind it, has not answered it: the next answer is for another packet.
+     */
+    public void dropUnanswered(int vehicleId, int transaction, Vec3 position) {
+        vehicleTeleports.removeIf(teleport -> teleport.vehicleId() == vehicleId
+                && teleport.transaction() == transaction
+                && !teleport.snapNudge()
+                && teleport.position().equals(position));
+    }
+
     /** How far from a move_vehicle's position the client can leave the vehicle: nowhere if it always snaps. */
     private double noSnapDistance() {
         return player.compensatedEntities.vehicles.comparesMoveVehicleWithClientPosition() ? NO_SNAP_DISTANCE : 0.0D;
