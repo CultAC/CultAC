@@ -22,9 +22,9 @@ import ac.cult.cultac.cloud.intake.v3.Intake;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Join;
 import ac.cult.cultac.cloud.intake.v3.Meta;
+import ac.cult.cultac.cloud.intake.v3.ModProbe;
 import ac.cult.cultac.cloud.intake.v3.Outcome;
 import ac.cult.cultac.cloud.intake.v3.PortalRole;
-import ac.cult.cultac.cloud.intake.v3.ModProbe;
 import ac.cult.cultac.cloud.intake.v3.Profile;
 import ac.cult.cultac.cloud.intake.v3.Record;
 import ac.cult.cultac.cloud.intake.v3.Refused;
@@ -476,8 +476,8 @@ class IntakeWireTest {
         byte[] disabled = hex("0a 02 4a 00");
         byte[] sweep = hex("0a 14 52 12 0a 10 " + TEAM_PLAYER_HEX);
 
-        assertEquals(List.of(new IntakeWire.TeamStateReply(true)), IntakeWire.replies(enabled));
-        assertEquals(List.of(new IntakeWire.TeamStateReply(false)), IntakeWire.replies(disabled));
+        assertEquals(List.of(new IntakeWire.TeamStateReply(true, List.of(), 0)), IntakeWire.replies(enabled));
+        assertEquals(List.of(new IntakeWire.TeamStateReply(false, List.of(), 0)), IntakeWire.replies(disabled));
         assertEquals(List.of(new IntakeWire.TeamSweepReply(List.of(TEAM_PLAYER))), IntakeWire.replies(sweep));
         assertArrayEquals(
                 enabled,
@@ -1212,13 +1212,7 @@ class IntakeWireTest {
         long[] longs = {0, 1, 127, 128, 16_384, Long.MAX_VALUE, -1L};
         int[] ints = {0, 1, -1, 63, 64, 127, 128, 300, Integer.MAX_VALUE, Integer.MIN_VALUE};
         String[] texts = {
-            "",
-            "Reach",
-            "minecraft:player",
-            "é".repeat(40),
-            "a\uD83D\uDE00b\u4E2Dc",
-            "x".repeat(160),
-            "\uD800tail"
+            "", "Reach", "minecraft:player", "é".repeat(40), "a\uD83D\uDE00b\u4E2Dc", "x".repeat(160), "\uD800tail"
         };
         Double[] reaches = {null, 0.0, -0.0, 2.75, Double.MAX_VALUE, -1.0, Double.NaN, Double.POSITIVE_INFINITY};
 
@@ -1229,8 +1223,7 @@ class IntakeWireTest {
             long tickEndSeq = longs[random.nextInt(longs.length)];
             IntakeWire.Target target = random.nextBoolean()
                     ? null
-                    : new IntakeWire.Target(
-                            ints[random.nextInt(ints.length)], reaches[random.nextInt(reaches.length)]);
+                    : new IntakeWire.Target(ints[random.nextInt(ints.length)], reaches[random.nextInt(reaches.length)]);
 
             int geomCount = random.nextInt(8);
             List<IntakeWire.Geometry> geometries = new ArrayList<>(geomCount);
