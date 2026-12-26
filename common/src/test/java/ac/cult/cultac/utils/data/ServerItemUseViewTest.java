@@ -803,6 +803,62 @@ class ServerItemUseViewTest {
         assertEquals((1590.0 - 40.0) * 0.95 / 50, h.last().debt(), 1e-6);
     }
 
+    /** Taps of one tick each. The server handles the press 0.4 periods before the next tick end. */
+    private static Harness taps(int count, boolean ackFirst, ServerItemUseView.Evidence pressed) {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 200, "minecraft:brush");
+        for (int i = 0; i < count; i++) {
+            int sequence = i + 1;
+            h.view.use(false, sequence, h.now, List.of());
+            h.view.tickEnd(pressed, 0, h.now);
+            long flagged = h.now + 6 * TICK / 10;
+            if (ackFirst) h.view.serverAck(sequence);
+            h.view.serverFlags(true, false, 2 * sequence, flagged);
+            if (!ackFirst) h.view.serverAck(sequence);
+            h.now += TICK;
+            h.view.release(h.now);
+            h.view.tickEnd(UNSLOWED, 0, h.now);
+            h.view.serverFlags(false, false, 2 * sequence + 1, h.now + TICK / 2);
+            h.ticks(3, UNSLOWED, false);
+            h.view.acknowledge(2 * sequence, h.now);
+            h.view.acknowledge(2 * sequence + 1, h.now);
+            h.ticks(1, UNSLOWED, false);
+        }
+        assertEquals(count, h.finished.size());
+        return h;
+    }
+
+    private static double debt(Harness h) {
+        return h.finished.stream().mapToDouble(ServerItemUseView.Outcome::debt).sum();
+    }
+
+    @Test
+    void tapsAcknowledgedBeforeTheirFlagsArePaidByTheTicksOfTheirPresses() {
+        for (boolean ackFirst : new boolean[] {false, true})
+            assertEquals(0, debt(taps(30, ackFirst, SLOWED)), 1e-6, "acknowledged first: " + ackFirst);
+    }
+
+    @Test
+    void unslowedTapsAcknowledgedBeforeTheirFlagsAreOwed() {
+        assertEquals(30 * 0.4, debt(taps(30, true, UNSLOWED)), 1e-6);
+        // A tick without movement evidence pays for nothing.
+        assertEquals(30 * 0.4, debt(taps(30, true, null)), 1e-6);
+    }
+
+    @Test
+    void aSlowedPressPaysForNoTickOfTheUseItPrecedes() {
+        var h = new Harness();
+        h.view.use(false, 1, h.now, List.of());
+        h.view.tickEnd(SLOWED, 0, h.now);
+        h.view.serverAck(1);
+        h.view.serverFlags(true, false, 1, h.now + 6 * TICK / 10);
+        h.ticks(20, UNSLOWED, false);
+        h.view.release(h.now);
+        assertEquals(20, h.last().unslowed());
+        // 19.4 periods from the flag. The press's tick pays for the 0.4 before the next tick end.
+        assertEquals(19, h.last().debt(), 1e-6);
+    }
+
     /** An apple press the server acknowledges at sequence 5 before any flag. */
     private static Harness acknowledgedPress(boolean offhand) {
         var h = new Harness();
@@ -913,7 +969,8 @@ class ServerItemUseViewTest {
         assertTrue(h.traced("still using its acknowledged press"));
         assertEquals(2, h.last().ticks());
         assertEquals(1, h.last().unslowed());
-        assertEquals((390.0 - 280.0) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
+        // The slowed tick of the press pays until the first tick end after the flag.
+        assertEquals((390.0 - 290.0) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
     }
 
     @Test
