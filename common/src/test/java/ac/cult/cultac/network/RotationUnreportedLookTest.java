@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.breaking.RotationBreak;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
+import ac.cult.cultac.checks.impl.scaffolding.RotationPlace;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
@@ -28,6 +29,7 @@ import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -41,7 +43,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  * is a 26.x capture's: the player_position after the respawn and the START before player_loaded, moved by whole
  * blocks onto the fixture's floor.
  */
-class RotationBreakUnreportedLookTest {
+class RotationUnreportedLookTest {
     private static final Spawn DOWN_BESIDE =
             new Spawn(new Vec3(1040.5, 101.5, 57000.5), 90, 0, new BlockPos(1039, 100, 57000), Direction.UP);
     private static final List<Spawn> CAPTURES = List.of(
@@ -63,6 +65,96 @@ class RotationBreakUnreportedLookTest {
                 t.f.tickEnd();
                 assertEquals(0, t.check.getViolations(), spawn.toString());
             }
+        }
+    }
+
+    /** Minecraft#startUseItem reads the hit of the same pick as a dig. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPlacementBeforeLoadingAfterAServerScreenReplacedTheLoadingScreenIsPickedWithTheTurnedLook(
+            ClientVersion version) throws Exception {
+        for (Spawn spawn : CAPTURES) {
+            try (var t = new Joined(spawn, version)) {
+                t.containerClose();
+                t.f.tickEnd();
+
+                t.f.useItemOn(t.dug, spawn.face());
+                t.f.tickEnd();
+                assertEquals(0, t.placed.getViolations(), spawn.toString());
+            }
+        }
+    }
+
+    @Test
+    void aPlacementUnderTheLoadingScreenIsJudgedWithTheSpawnLook() throws Exception {
+        for (Spawn spawn : CAPTURES) {
+            try (var t = new Joined(spawn)) {
+                t.f.useItemOn(t.dug, spawn.face());
+                t.f.tickEnd();
+                assertEquals(1, t.placed.getViolations(), spawn.toString());
+            }
+        }
+    }
+
+    @Test
+    void aPlacementOutOfReachBeforeLoadingStillFlags() throws Exception {
+        try (var t = new Joined(DOWN_BESIDE)) {
+            t.containerClose();
+            t.f.tickEnd();
+
+            BlockPos far = t.dug.offset(-5, 0, 0);
+            t.f.player.compensatedWorld.updateBlock(far, BlockIds.STONE.defaultState());
+            t.f.useItemOn(far, Direction.UP);
+            t.f.tickEnd();
+            assertEquals(1, t.placed.getViolations());
+        }
+    }
+
+    /** One pick serves every action of a client tick. */
+    @Test
+    void aPlacementAndADigOnTwoBlocksInOneTickBeforeLoadingStillFlag() throws Exception {
+        try (var t = new Joined(DOWN_BESIDE)) {
+            t.containerClose();
+            t.f.tickEnd();
+
+            BlockPos other = t.dug.offset(2, 0, 0);
+            t.f.player.compensatedWorld.updateBlock(other, BlockIds.STONE.defaultState());
+            t.f.useItemOn(t.dug, Direction.UP);
+            t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
+            t.f.tickEnd();
+            assertEquals(0, t.placed.getViolations());
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void twoBlocksPlacedAgainstInOneTickBeforeLoadingStillFlag() throws Exception {
+        try (var t = new Joined(DOWN_BESIDE)) {
+            t.containerClose();
+            t.f.tickEnd();
+
+            BlockPos other = t.dug.offset(2, 0, 0);
+            t.f.player.compensatedWorld.updateBlock(other, BlockIds.STONE.defaultState());
+            t.f.useItemOn(t.dug, Direction.UP);
+            t.f.useItemOn(other, Direction.UP);
+            t.f.tickEnd();
+            assertEquals(1, t.placed.getViolations());
+        }
+    }
+
+    @Test
+    void aPlacementAfterLoadingIsJudgedWithTheLookItsTickReports() throws Exception {
+        try (var t = new Joined(DOWN_BESIDE)) {
+            t.containerClose();
+            t.f.tickEnd();
+
+            t.f.player.packetStateData.playerLoadedIntoLevel = true;
+            t.f.useItemOn(t.dug, Direction.UP);
+            t.move(DOWN_BESIDE.yaw(), DOWN_BESIDE.pitch());
+            t.f.tickEnd();
+            assertEquals(1, t.placed.getViolations());
         }
     }
 
@@ -182,6 +274,7 @@ class RotationBreakUnreportedLookTest {
     private static final class Joined implements AutoCloseable {
         final JavaTickFixture f;
         final RotationBreak check;
+        final RotationPlace placed;
         final Vec3 at;
         final BlockPos dug;
 
@@ -198,6 +291,9 @@ class RotationBreakUnreportedLookTest {
             f.player.checkManager.allChecks.values().forEach(check -> check.setEnabled(false));
             check = f.player.checkManager.getCheck(RotationBreak.class);
             check.setEnabled(true);
+            placed = f.player.checkManager.getCheck(RotationPlace.class);
+            placed.setEnabled(true);
+            f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:stone", 64));
             f.player.setExperimentalChecks(true);
 
             int dx = -(int) Math.floor(spawn.at().x);

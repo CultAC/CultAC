@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.visibility;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -20,10 +21,13 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /** One selection lifecycle: Minecraft#pick precedes every action in handleKeybinds. */
-public final class ClientVisibilityProcessor extends CultProcessor implements CheckListener, ClientTickEndListener {
+public final class ClientVisibilityProcessor extends CultProcessor
+        implements CheckListener, ClientTickEndListener, RejectedTickListener {
     private final ClientVisibility visibility;
     private boolean positionReported;
     private boolean movedThisTick;
+    private int unreportedPickTick;
+    private BlockPos unreportedPick;
 
     public ClientVisibilityProcessor(CultPlayer player) {
         super(player);
@@ -79,6 +83,32 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
 
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
         return inClientLevel(() -> visibility.outlineBoxes(position));
+    }
+
+    /**
+     * Whether {@code position} may be picked with a look no packet reported: some look from an eye hits its outline
+     * within blockInteractionRange, and it is the block every action of this client tick names, as Minecraft#tick runs
+     * pick(1.0F) once before handleKeybinds.
+     */
+    public boolean unreportedLookPicks(BlockPos position) {
+        int tick = player.packetStateData.acceptedClientTick;
+        if (unreportedPick == null || unreportedPickTick != tick) {
+            unreportedPickTick = tick;
+            unreportedPick = position;
+        } else if (!unreportedPick.equals(position)) {
+            return false;
+        }
+        double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
+        for (double height : player.getPossibleEyeHeights()) {
+            double eyeY = player.y + height;
+            for (SimpleCollisionBox box : outlineBoxes(position)) {
+                double dx = Math.max(0, Math.max(box.minX - player.x, player.x - box.maxX));
+                double dy = Math.max(0, Math.max(box.minY - eyeY, eyeY - box.maxY));
+                double dz = Math.max(0, Math.max(box.minZ - player.z, player.z - box.maxZ));
+                if (dx * dx + dy * dy + dz * dz < range * range) return true;
+            }
+        }
+        return false;
     }
 
     public ClientVisibility.Sight entitySight(PacketEntity entity) {
@@ -139,6 +169,15 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
 
     private double positionError() {
         return positionReported ? 0 : player.getMovementThreshold();
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    /** The next tick picks again, with acceptedClientTick still this one's. */
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        unreportedPick = null;
     }
 
     @Override

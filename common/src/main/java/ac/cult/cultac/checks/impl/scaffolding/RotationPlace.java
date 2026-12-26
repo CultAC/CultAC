@@ -90,6 +90,7 @@ public class RotationPlace extends BlockPlaceCheck {
     }
 
     private boolean didRayTraceHit(BlockPlace place) {
+        if (player.lookUnreported()) return visibility.unreportedLookPicks(place.getPlacedAgainstBlockLocation());
         SimpleCollisionBox box = new SimpleCollisionBox(place.getPlacedAgainstBlockLocation());
 
         List<Vector3f> possibleLookDirs = new ArrayList<>(Arrays.asList(
