@@ -79,6 +79,39 @@ class WorldBorderWallTest {
         assertTrue(cornered(1.4, 1.4), "both walls");
     }
 
+    /**
+     * The client handled the lerp later than the engine and has not handled the center packet: its walls are at 9 on both
+     * axes. The border moved to (0, -1) shares the east wall alone.
+     */
+    @Test
+    void theCornerOfTheBorderBeforeACenterPacketStopsBothAxes() throws Exception {
+        assertTrue(cornerOfMoved(9.0, 9.0, false), "corner of the old border");
+        assertTrue(cornerOfMoved(9.0, 8.0, false), "corner of the new border");
+        assertFalse(cornerOfMoved(9.0, 9.0, true), "corner of the old border after the answer");
+        assertTrue(cornerOfMoved(9.0, 8.0, true), "corner of the one border left");
+    }
+
+    /** A lerp of 0.1 a tick as in {@link #cornered}, then a center packet; the box ends at {@code east}, {@code south}. */
+    private static boolean cornerOfMoved(double east, double south, boolean answered) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5), Vec3.ZERO);
+            initialize(f, 20.0);
+            settle(f);
+            lerp(f, 20.0, 10.0, 100L);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 20; tick++) f.tickEnd();
+            settle(f);
+            for (int tick = 20; tick < 44; tick++) f.tickEnd();
+            center(f, 0.0, -1.0);
+            answer(f, answered);
+            Vec3 start = new Vec3(7.6, JavaTickFixture.FLOOR_Y, 7.6);
+            f.place(start, Vec3.ZERO);
+            f.tick(start, true);
+            f.place(start, new Vec3(1.4, 0.0, 1.4));
+            return JavaTickFixture.exact(f.tick(new Vec3(east - 0.3F, JavaTickFixture.FLOOR_Y, south - 0.3F), true));
+        }
+    }
+
     private static boolean recentered(double from, double to, long ticks, double carried, double moved)
             throws Exception {
         try (var f = new JavaTickFixture()) {

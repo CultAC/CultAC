@@ -462,18 +462,26 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
         HeldBorder engine = heldBorder();
         double engineDiameter = getCurrentDiameter();
         boolean clockLerp = holdsClockLerp();
+        HeldBorder stopping = null;
+        double diameter = Double.NaN;
         for (int i = heldBorders.size(); i >= 0; i--) {
             if (i == heldBorders.size() && clockLerp) continue;
             HeldBorder held =
                     i == heldBorders.size() ? engine : heldBorders.get(i).get();
-            double diameter = held.diameterOfWallAt(from, to);
-            if (Double.isNaN(diameter) || held == engine && diameter == engineDiameter) continue;
-            replacedBorder = engine;
-            viewedDiameter = diameter;
-            place(held);
-            return true;
+            double corner = held.diameterOfCornerAt(from, to);
+            double touched = Double.isNaN(corner) ? held.diameterOfWallAt(from, to) : corner;
+            if (Double.isNaN(touched) || held == engine && touched == engineDiameter) continue;
+            // A border with both walls of a corner explains the stop where a newer one shares only one of them.
+            if (stopping != null && Double.isNaN(corner)) continue;
+            stopping = held;
+            diameter = touched;
+            if (!Double.isNaN(corner)) break;
         }
-        return false;
+        if (stopping == null) return false;
+        replacedBorder = engine;
+        viewedDiameter = diameter;
+        place(stopping);
+        return true;
     }
 
     public void viewEngineBorder() {
@@ -530,22 +538,31 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
             return new HeldBorder(centerX, centerZ, absoluteMaxSize, Math.min(first, second), Math.max(first, second));
         }
 
-        /**
-         * The largest size with a wall that {@code to} touches and {@code from} is inside of, or NaN. Where walls of
-         * both axes are touched, a size that has both, if there is one.
-         */
+        /** The largest size with a wall that {@code to} touches and {@code from} is inside of, or NaN. */
         double diameterOfWallAt(SimpleCollisionBox from, SimpleCollisionBox to) {
-            double east = diameterOfWallAt(centerX, from.maxX, to.maxX);
-            double south = diameterOfWallAt(centerZ, from.maxZ, to.maxZ);
-            double west = diameterOfWallAt(-centerX, -from.minX, -to.minX);
-            double north = diameterOfWallAt(-centerZ, -from.minZ, -to.minZ);
-            double eastOrWest = firstNumber(east, west);
-            double southOrNorth = firstNumber(south, north);
-            double both = Math.min(eastOrWest, southOrNorth);
-            if (both >= minDiameter
-                    && hasWall(east == eastOrWest ? centerX : -centerX, eastOrWest, both)
-                    && hasWall(south == southOrNorth ? centerZ : -centerZ, southOrNorth, both)) return both;
-            return firstNumber(firstNumber(east, south), firstNumber(west, north));
+            return firstNumber(eastOrWest(from, to), southOrNorth(from, to));
+        }
+
+        /** The largest size with walls that {@code to} touches on both axes, or NaN. */
+        double diameterOfCornerAt(SimpleCollisionBox from, SimpleCollisionBox to) {
+            double x = eastOrWest(from, to);
+            double z = southOrNorth(from, to);
+            double both = Math.min(x, z);
+            return both >= minDiameter
+                            && hasWall(Double.isNaN(diameterOfWallAt(centerX, from.maxX, to.maxX)) ? -centerX : centerX, x, both)
+                            && hasWall(Double.isNaN(diameterOfWallAt(centerZ, from.maxZ, to.maxZ)) ? -centerZ : centerZ, z, both)
+                    ? both
+                    : Double.NaN;
+        }
+
+        private double eastOrWest(SimpleCollisionBox from, SimpleCollisionBox to) {
+            return firstNumber(
+                    diameterOfWallAt(centerX, from.maxX, to.maxX), diameterOfWallAt(-centerX, -from.minX, -to.minX));
+        }
+
+        private double southOrNorth(SimpleCollisionBox from, SimpleCollisionBox to) {
+            return firstNumber(
+                    diameterOfWallAt(centerZ, from.maxZ, to.maxZ), diameterOfWallAt(-centerZ, -from.minZ, -to.minZ));
         }
 
         /** Whether the wall of {@code diameter} stays at the same block plane with the size {@code other}. */
