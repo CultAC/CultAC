@@ -196,6 +196,54 @@ public final class ReportedKeyInput {
         };
     }
 
+    /**
+     * Every moveRelative addition the client's latest PLAYER_INPUT keys can give a travel that starts at {@code from},
+     * where a piston pass left the client: LivingEntity#travel reads the Entity#onGround of that pass, and
+     * Entity#isVisuallyCrawling the pose Player#updatePlayerPose picked before it. Null when the tick's state does not
+     * decide that input.
+     */
+    static List<Vec3> travelInputsFrom(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult, Vec3 from) {
+        SimulationContext context = result.getSimulationContext();
+        if (!keysDecideTravel(player, result, lastResult)
+                || context.getPose() == Pose.FALL_FLYING
+                || !ClientKeyInput.decidesTravelInput(player, context, from, new SimpleCollisionBox())) return null;
+        float sneaking = (float) player.compensatedEntities.getSelf().sneakingSpeed.value();
+        float[] slows = new float[2];
+        int slowCount = context.getPose() == Pose.SWIMMING
+                ? slows(slows, sneaking, 1.0F)
+                : landSlows(player, context, from, sneaking, slows);
+        List<Boolean> grounds = player.compensatedWorld.pistons.clearedGround()
+                ? List.of(false)
+                : context.getWorldData().getLastOnGround().getStates();
+        ClientItemUseState.Snapshot use = context.getItemUse();
+        float[] itemUses = {
+            use.legalMultiplier(), use.requiredMultiplier(), use.slowestMultiplier(), use.endedMultiplier()
+        };
+        List<Vec3> inputs = new ArrayList<>();
+        double[] input = new double[2];
+        for (boolean onGround : grounds) {
+            for (float speed : onGround ? groundSpeeds(player, result) : flyingSpeeds(player, context)) {
+                for (int l = 0; l < slowCount; l++) {
+                    for (int u = 0; u < itemUses.length; u++) {
+                        if (repeats(itemUses, u)) continue;
+                        ClientKeyInput.travelInput(
+                                input,
+                                0,
+                                player,
+                                context,
+                                player.packetStateData.knownInput,
+                                itemUses[u],
+                                slows[l],
+                                speed);
+                        inputs.add(new Vec3(input[0], 0.0D, input[1]));
+                    }
+                }
+            }
+        }
+        return inputs;
+    }
+
     private static float[] groundSpeeds(CultPlayer player, PredictionResult result) {
         SimulationContext context = result.getSimulationContext();
         float walk = context.getMoveRelativeSpeed(player, true, false, false);
@@ -355,14 +403,14 @@ public final class ReportedKeyInput {
         if (pose == Pose.FALL_FLYING) return slows(out, sneaking);
         if (pose == Pose.SWIMMING) {
             if (!context.isPoseMayBeOutOfSwim()) return slows(out, sneaking);
-            int count = landSlows(player, context, sneaking, out);
+            int count = landSlows(player, context, context.getStart(), sneaking, out);
             return count == 1 && out[0] == sneaking ? count : slows(out, sneaking, 1.0F);
         }
-        return landSlows(player, context, sneaking, out);
+        return landSlows(player, context, context.getStart(), sneaking, out);
     }
 
-    private static int landSlows(CultPlayer player, SimulationContext context, float sneaking, float[] out) {
-        Vec3 from = context.getStart();
+    private static int landSlows(
+            CultPlayer player, SimulationContext context, Vec3 from, float sneaking, float[] out) {
         if (!player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)) {
             return slows(out, 1.0F);
         }

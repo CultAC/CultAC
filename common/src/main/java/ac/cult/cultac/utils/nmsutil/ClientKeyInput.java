@@ -131,8 +131,13 @@ public final class ClientKeyInput {
      * speed. {@code standing} is working space.
      */
     public static boolean decidesTravelInput(CultPlayer player, SimulationContext context, SimpleCollisionBox standing) {
+        return decidesTravelInput(player, context, context.getStart(), standing);
+    }
+
+    /** {@link #decidesTravelInput(CultPlayer, SimulationContext, SimpleCollisionBox)} for a travel from {@code start}. */
+    public static boolean decidesTravelInput(
+            CultPlayer player, SimulationContext context, Vec3 start, SimpleCollisionBox standing) {
         if (!player.compensatedEntities.getSelf().actionAlive) return true;
-        Vec3 start = context.getStart();
         GetBoundingBox.getBoundingBoxFromPosAndSize(
                         standing,
                         start.x,

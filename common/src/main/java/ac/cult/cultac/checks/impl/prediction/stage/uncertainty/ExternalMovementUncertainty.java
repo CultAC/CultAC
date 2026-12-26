@@ -10,8 +10,11 @@ import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.Collection;
 
 public final class ExternalMovementUncertainty {
@@ -274,6 +277,56 @@ public final class ExternalMovementUncertainty {
                 currentShulker,
                 combined,
                 multiplyEnvelope(combined, context.getLastStuckSpeed()));
+    }
+
+    /**
+     * Where a piston pass leaves the client and the starts of the travel after it, and the blocks that travel ends at: -1 or 1 for the
+     * side of the axis, 2 for both sides and 0 for none.
+     */
+    public record ShoveEnd(Vec3 position, SimpleCollisionBox starts, int blockX, int blockZ) {
+        public boolean atBlock() {
+            return blockX != 0 || blockZ != 0;
+        }
+    }
+
+    /**
+     * {@code starts} where the computed piston pass before the travel leaves them: Entity#move with MoverType.PISTON
+     * moves the position alone, so the key input points from there. Where the travel ends at a block, Entity#collide
+     * cut the input toward it.
+     */
+    public static ShoveEnd afterShove(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult, SimpleCollisionBox starts) {
+        SimulationContext context = result.getSimulationContext();
+        ShoveEnd unshoved = new ShoveEnd(context.getStart(), starts, 0, 0);
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (trace == null || trace.collisionBaseOffset().horizontalDistanceSqr() == 0.0D) return unshoved;
+        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        Vec3 shove = pistons.unreportedMovement(context.getStart());
+        if (shove == null || pistons.mayHaveMetEntity(context.getStart())) return unshoved;
+        Snapshot snapshot = capture(player, context, lastResult);
+        if (!snapshot.lastShulkerTargetEnvelope().isEmpty()
+                || !snapshot.currentShulkerTargetEnvelope().isEmpty()) return unshoved;
+        // The target is in the scale of the stuck speed, which MoverType.PISTON is not multiplied by.
+        double scale = context.getTargetScalarHoriz();
+        SimpleCollisionBox shoved = starts.copy().offset(shove.x * scale, 0.0D, shove.z * scale);
+        Vec3 moved = context.getPacketMovement();
+        // Where the pose is swimming ReportedKeyInput#travelInputsFrom takes the client as crawling or not.
+        Pose pose = context.getPose() == Pose.SWIMMING ? Pose.STANDING : context.getPose();
+        SimpleCollisionBox end = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                context.getStart().x + moved.x,
+                context.getStart().y + moved.y,
+                context.getStart().z + moved.z,
+                pose.width * context.getScale(),
+                pose.height * context.getScale());
+        return new ShoveEnd(
+                context.getStart().add(shove),
+                shoved,
+                side(meets(player, end, -TOUCH, 0.0D), meets(player, end, TOUCH, 0.0D)),
+                side(meets(player, end, 0.0D, -TOUCH), meets(player, end, 0.0D, TOUCH)));
+    }
+
+    private static int side(boolean negative, boolean positive) {
+        return negative && positive ? 2 : positive ? 1 : negative ? -1 : 0;
     }
 
     private static SimpleCollisionBox push(PistonPushes pushes, boolean piston) {
