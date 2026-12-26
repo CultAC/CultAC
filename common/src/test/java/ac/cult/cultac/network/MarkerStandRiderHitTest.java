@@ -61,21 +61,14 @@ class MarkerStandRiderHitTest {
     }
 
     /**
-     * Bundle 01a22968-c766, moved onto the fixture by whole blocks: every player of the game rides marker stand 204 on
-     * item display 203 (seq 6042 set_entity_data: 204 DATA_CLIENT_FLAGS 16, 203 teleport duration 1). Seq 6192
-     * entity_position_sync puts 203 at (865.7452392578125, 199.7225341796875, 213.4379119873047), and seq 6193
-     * add_entity adds player 11734, just off the stand, 0.6 below it at the same x and z. The local rider attacks
-     * 11734 at seq 6194 with the look of seq 6193 move_player_rot, yaw 103.65235900878906 and pitch
-     * 14.824641227722168. Its eye lies inside 11734's box, which ProjectileUtil#getEntityHitResult picks at once.
+     * The server adds a player just off the stand, 0.6 below it at the same x and z, and the rider attacks it at once
+     * while looking down. Its eye lies inside that player's box, which ProjectileUtil#getEntityHitResult picks at once.
      */
     @Test
     void aRiderHitsAPlayerAddedAtItsSeat() throws Exception {
         try (var f = new JavaTickFixture()) {
-            Vec3 offset = new Vec3(-865, FLOOR_Y + 3 - 199, -213);
-            Vec3 display = new Vec3(865.7452392578125, 199.7225341796875, 213.4379119873047).add(offset);
-            seatOnMarker(f, display, 103.65235900878906F, 14.824641227722168F);
-            Vec3 target = new Vec3(865.7452392578125, 199.1225341796875, 213.4379119873047).add(offset);
-            PlayerHitboxes hitboxes = attackAt(f, target);
+            seatOnMarker(f, DISPLAY_AT, 60.0F, 20.0F);
+            PlayerHitboxes hitboxes = attackAt(f, SEAT);
             assertEquals(0.0, hitboxes.violations, "the eye starts inside the added player's box");
         }
     }

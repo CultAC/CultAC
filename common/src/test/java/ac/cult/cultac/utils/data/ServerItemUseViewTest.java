@@ -758,27 +758,30 @@ class ServerItemUseViewTest {
         }
     }
 
+    /** {@code count} client tick ends a period apart from {@code first}. */
+    private static void clientTicks(Harness h, ServerItemUseView.Evidence evidence, double first, int count) {
+        for (int tick = 0; tick < count; tick++) tickEnds(h, evidence, first + 50.0 * tick);
+    }
+
     /**
      * A golden apple eaten while the server sends the use's acknowledgement before its flag in one flush, and the
-     * client answers the flag's proof 1.4 s late. Times from the recorded session, in milliseconds.
+     * client answers the flag's proof 1.4 s late. Times in milliseconds.
      */
     private static Harness acknowledgedBeforeItsFlag(ServerItemUseView.Evidence evidence) {
         var h = new Harness();
         h.view.charge(0.95);
-        h.view.use(false, 81, ms(15.9), List.of());
-        tickEnds(h, evidence, 16.1);
+        h.view.use(false, 81, ms(10), List.of());
+        clientTicks(h, evidence, 10, 1);
         h.view.serverAck(81);
-        h.view.serverFlags(true, false, 1, ms(48.0));
-        tickEnds(h, evidence, 64.0, 108.3, 170.4, 211.3, 265.5, 312.1, 361.8, 418.2, 459.5, 507.6, 554.8, 609.2,
-                656.0, 708.2, 757.3, 809.1, 858.4, 908.0, 958.4, 1008.3, 1057.6, 1109.2, 1163.3, 1206.8, 1260.4,
-                1308.3, 1356.1, 1410.7);
-        h.view.acknowledge(1, ms(1430.7));
-        tickEnds(h, evidence, 1457.0, 1509.1, 1562.9);
-        h.view.serverComplete(2, ms(1599.2), TICK);
-        tickEnds(h, evidence, 1611.8);
-        h.view.serverFlags(false, false, 3, ms(1650.1));
-        tickEnds(h, evidence, 1662.6, 1707.2, 1762.3, 1812.1);
-        h.view.acknowledge(2, ms(1847.6));
+        h.view.serverFlags(true, false, 1, ms(40));
+        clientTicks(h, evidence, 60, 28);
+        h.view.acknowledge(1, ms(1440));
+        clientTicks(h, evidence, 1460, 3);
+        h.view.serverComplete(2, ms(1590), TICK);
+        clientTicks(h, evidence, 1610, 1);
+        h.view.serverFlags(false, false, 3, ms(1640));
+        clientTicks(h, evidence, 1660, 4);
+        h.view.acknowledge(2, ms(1840));
         return h;
     }
 
@@ -786,7 +789,7 @@ class ServerItemUseViewTest {
     void anAcknowledgementBeforeTheFlagLeavesTheClientUsingFromItsPress() {
         var h = acknowledgedBeforeItsFlag(SLOWED);
         assertEquals(1, h.finished.size());
-        assertEquals((1599.2 - 48.0) * 0.95 / 50, h.last().expected(), 1e-6);
+        assertEquals((1590.0 - 40.0) * 0.95 / 50, h.last().expected(), 1e-6);
         assertEquals(36, h.last().ticks());
         assertEquals(0, h.last().unslowed());
         assertTrue(h.last().debt() < 0);
@@ -797,7 +800,7 @@ class ServerItemUseViewTest {
         var h = acknowledgedBeforeItsFlag(UNSLOWED);
         assertEquals(36, h.last().ticks());
         assertEquals(36, h.last().unslowed());
-        assertEquals((1599.2 - 48.0) * 0.95 / 50, h.last().debt(), 1e-6);
+        assertEquals((1590.0 - 40.0) * 0.95 / 50, h.last().debt(), 1e-6);
     }
 
     /** An apple press the server acknowledges at sequence 5 before any flag. */
@@ -869,29 +872,29 @@ class ServerItemUseViewTest {
     /**
      * Two bow taps four ticks apart on a 260 ms round trip, each acknowledged before its flag. The first tap's
      * clear is still unanswered at the second press, so the client processes it while drawing the second time.
-     * Times from the recorded session, in milliseconds.
+     * Times in milliseconds.
      */
     private static Harness pressedBeforeAnEarlierClear(boolean clearAnswered) {
         var h = new Harness();
         h.profile = new ServerItemUseView.Profile(0.2F, 72000, "minecraft:bow");
         h.view.charge(0.95);
         var bow = List.of(ItemUtil.modelItems().stack("minecraft:bow", 1));
-        h.view.use(false, 41, ms(49.6), bow);
-        tickEnds(h, SLOWED, 50.9);
+        h.view.use(false, 41, ms(40), bow);
+        tickEnds(h, SLOWED, 45);
         h.view.serverAck(41);
-        h.view.serverFlags(true, false, 2, ms(90.1));
-        tickEnds(h, SLOWED, 100.9, 150.6);
-        h.view.release(ms(200.1));
-        tickEnds(h, SLOWED, 201.6);
-        h.view.serverFlags(false, false, 3, ms(242.5));
-        if (clearAnswered) h.view.acknowledge(3, ms(245.0));
-        h.view.use(false, 42, ms(250.0), bow);
-        tickEnds(h, SLOWED, 250.4);
+        h.view.serverFlags(true, false, 2, ms(80));
+        tickEnds(h, SLOWED, 90, 140);
+        h.view.release(ms(190));
+        tickEnds(h, SLOWED, 195);
+        h.view.serverFlags(false, false, 3, ms(230));
+        if (clearAnswered) h.view.acknowledge(3, ms(235));
+        h.view.use(false, 42, ms(240), bow);
+        tickEnds(h, SLOWED, 245);
         h.view.serverAck(42);
-        h.view.serverFlags(true, false, 4, ms(293.5));
-        tickEnds(h, SLOWED, 301.2);
-        tickEnds(h, UNSLOWED, 350.8);
-        h.view.release(ms(398.8));
+        h.view.serverFlags(true, false, 4, ms(280));
+        tickEnds(h, SLOWED, 290);
+        tickEnds(h, UNSLOWED, 340);
+        h.view.release(ms(390));
         return h;
     }
 
@@ -901,7 +904,7 @@ class ServerItemUseViewTest {
         assertTrue(h.traced("the client starts at proof 4"));
         assertEquals(2, h.last().ticks());
         assertEquals(1, h.last().unslowed());
-        assertEquals((398.8 - 343.5) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
+        assertEquals((390.0 - 330.0) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
     }
 
     @Test
@@ -910,7 +913,7 @@ class ServerItemUseViewTest {
         assertTrue(h.traced("still using its acknowledged press"));
         assertEquals(2, h.last().ticks());
         assertEquals(1, h.last().unslowed());
-        assertEquals((398.8 - 293.5) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
+        assertEquals((390.0 - 280.0) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
     }
 
     @Test
@@ -959,16 +962,15 @@ class ServerItemUseViewTest {
 
     @Test
     void aServerStartedUseTheClientReleasesAtItsNextTickOwesNothing() {
-        // hoplite capture 01a1f48c (26.3): an Interaction click makes the server start a golden carrot in
-        // the offhand, three times; each release arrives 2.8 to 2.9 periods after its flag with two tick
-        // ends between, which was charged as 0.685, 0.732 and 0.793 ticks of debt.
-        long[][] taps = {
-            {3_985_582, 3_986_271, 4_035_822, 4_079_275, 4_110_636, 4_110_674, 4_127_606},
-            {7_035_780, 7_036_044, 7_079_903, 7_128_610, 7_160_755, 7_160_774, 7_179_832},
-            {9_879_546, 9_880_557, 9_928_911, 9_979_353, 10_010_910, 10_010_934, 10_027_534},
-        };
-        for (long[] t : taps) {
-            var outcome = serverStartedTap(t[0], t[1], t[2], t[3], t[4], t[5], t[6]);
+        // An Interaction click makes the server start a golden carrot in the offhand; each release arrives 2.8 to
+        // 2.9 periods after its flag, at the client's next tick, with two tick ends between.
+        // Microseconds from the flag to the release.
+        for (long wait : new long[] {138_000, 142_000, 146_000}) {
+            long clear = wait * 20;
+            long flag = clear + 1000;
+            long release = flag + wait;
+            var outcome = serverStartedTap(
+                    clear, flag, flag + wait / 3, flag + wait * 2 / 3, release - 20_000, release - 19_900, release);
             // Both tick ends precede the client's processing of the flag, so it was not using in either.
             assertEquals(0, outcome.ticks());
             assertEquals(0, outcome.debt(), 1e-9);

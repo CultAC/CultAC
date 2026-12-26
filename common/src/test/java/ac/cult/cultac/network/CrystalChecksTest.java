@@ -60,7 +60,7 @@ class CrystalChecksTest {
     private static final int CRYSTAL = EntityTypeIds.END_CRYSTAL;
     private static final int PIG = EntityTypeIds.PIG;
 
-    /** Order of 01a25ecd-bd3a seq 753: attack on an end crystal, use_item_on the block the crystal stood on. */
+    /** Attack on an end crystal, use_item_on the block the crystal stood on. */
     @Test
     void aPlaceAfterAttackingACrystalFlagsCrystalAOnly() throws Exception {
         var counts = tick(List.of(CRYSTAL), f -> {
@@ -71,7 +71,7 @@ class CrystalChecksTest {
         assertEquals(0, counts.of(MultiActionsF.class));
     }
 
-    /** Order of 01a25cb0-4baa seq 851: attack on an end crystal, start_destroy_block. */
+    /** Attack on an end crystal, start_destroy_block. */
     @Test
     void aDigAfterAttackingACrystalFlagsCrystalAOnly() throws Exception {
         var counts = tick(List.of(CRYSTAL), f -> {
@@ -349,7 +349,7 @@ class CrystalChecksTest {
         assertEquals(wire == MainHandInteract.V1_21_11 ? 2 : 1, counts.of(MultiActionsF.class), "each interact");
     }
 
-    /** Order of 01a25cbc-ade2 seq 5971: attack on an end crystal, use_item_on with no interact between. */
+    /** Attack on an end crystal, use_item_on with no interact between. */
     @Test
     void aBlockUseWithoutInteractingAfterAttackingACrystalFlagsCrystalBOnly() throws Exception {
         var counts = tick(List.of(CRYSTAL), f -> {
@@ -360,7 +360,7 @@ class CrystalChecksTest {
         assertEquals(0, counts.of(PacketOrderJ.class));
     }
 
-    /** Order of 01a25c4f-ed69 seq 735: attack on an end crystal in interaction range, use_item. */
+    /** Attack on an end crystal in interaction range, use_item. */
     @Test
     void anItemUseWithoutInteractingAfterAttackingACrystalFlagsCrystalBOnly() throws Exception {
         var counts = tick(List.of(CRYSTAL), f -> {
@@ -434,7 +434,7 @@ class CrystalChecksTest {
         assertEquals(1, counts.of(PacketOrderJ.class));
     }
 
-    /** Order of 01a25c81-0f43 seq 19754: attack on an end crystal, then interact and use_item on the next one. */
+    /** Attack on an end crystal, then interact and use_item on the next one. */
     @Test
     void anInteractionWithTheNextCrystalAfterAttackingACrystalFlagsCrystalCOnly() throws Exception {
         var counts = tick(List.of(CRYSTAL, CRYSTAL), f -> {
@@ -518,7 +518,7 @@ class CrystalChecksTest {
         assertEquals(1, counts.of(MultiInteractA.class));
     }
 
-    /** Order of 01a25bc1-267a seq 323: attack on an end crystal, start_destroy_block, use_item_on the same block. */
+    /** Attack on an end crystal, start_destroy_block, use_item_on the same block. */
     @Test
     void aPlaceWhileDiggingAfterAttackingACrystalFlagsCrystalDOnly() throws Exception {
         var counts = tick(List.of(CRYSTAL), f -> {

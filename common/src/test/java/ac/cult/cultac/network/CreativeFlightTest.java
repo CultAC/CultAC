@@ -83,7 +83,7 @@ class CreativeFlightTest {
     private static final Vec3 HOVER = new Vec3(0.5, FLOOR_Y + 3, 0.5);
     private static final Vec3 GROUND = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final double JUMP_POWER = 0.42F;
-    private static final Vec3 KNOCKBACK = new Vec3(0.21113349203442588, -0.0783739241897089, -0.3397424159189404);
+    private static final Vec3 KNOCKBACK = new Vec3(0.25, -0.078, -0.3);
     /** Clear floor away from the blocks a test places around {@link #GROUND}. */
     private static final Vec3 TAKEOFF = new Vec3(-2.5, FLOOR_Y, 0.5);
     /** A water source at the feet, the eyes above it. */
@@ -112,8 +112,10 @@ class CreativeFlightTest {
     /** The movement speed with the minecraft:sprinting modifier, on stone. */
     private static final float SPRINT_GROUND_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
     private static final Vec3 SKY = new Vec3(0.5, FLOOR_Y + 12, 0.5);
-    /** Moves bundle 01a17a7c's landing at Y 99 onto the floor. */
-    private static final Vec3 LANDING_SHIFT = new Vec3(0, -35, 26);
+    /** The sprint fall's start, its movement then, at yaw 0, forward being +Z. */
+    private static final Vec3 FALL_FROM = new Vec3(0.5, FLOOR_Y + 3.05, 0.5);
+
+    private static final Vec3 FALL_VELOCITY = new Vec3(0, -0.65, -0.1);
 
     @Test
     void aVelocityTakenInFlightWithJumpHeldRisesByTheFlightImpulse() throws Exception {
@@ -137,10 +139,10 @@ class CreativeFlightTest {
         }
     }
 
-    /** -0.1523530489 + 0.15F is under LivingEntity#aiStep's 0.003 cutoff, so the client holds its Y. */
+    /** -0.149 + 0.15F is under LivingEntity#aiStep's 0.003 cutoff, so the client holds its Y. */
     @Test
     void theImpulseAppliesBeforeTheMovementThreshold() throws Exception {
-        Vec3 knockback = new Vec3(-0.2834035280473661, -0.1523530488921443, -0.3631813465177318);
+        Vec3 knockback = new Vec3(-0.25, -0.149, -0.4);
         try (var f = flying()) {
             f.input(JUMP);
             f.pongThrough(f.velocity(knockback));
@@ -850,18 +852,23 @@ class CreativeFlightTest {
     /**
      * A sprinting 1.21.11 client double-taps jump on the tick it lands: LocalPlayer#aiStep's toggle starts flight
      * ahead of travel, the tick travels at the sprinting flying speed, and the landing stops flight after it. The
-     * sprint jump that follows starts from that flight's carry. Ticks 17873-17879 of bundle 01a17a7c, shifted 35
-     * blocks down and 26 blocks south onto the floor.
+     * sprint jump that follows starts from that flight's carry.
      */
     @Test
     void aDoubleTapThatStartsFlightOnTheLandingTickFliesThroughItsTravel() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            PredictionResult landing = sprintLandingWithAFlightStartAndStop(f, true);
+            SprintFall fall = sprintLandingWithAFlightStartAndStop(f, true, true);
+            PredictionResult landing = fall.landing();
             assertTrue(landing.selectionOffset() < 1.0E-5, "selection offset " + landing.selectionOffset());
             assertTrue(landing.getFlags().isEmpty(), describe(landing));
             assertFalse(f.player.isFlying, "the landing did not stop flight");
 
-            Vec3 jumpTo = new Vec3(-4.35417030434841, 99.41999998688698, -25.270610687907563).add(LANDING_SHIFT);
+            // LivingEntity#jumpFromGround adds 0.2 along the yaw of a sprinter to the flight's carry.
+            double forward = fall.landed().z
+                    + fall.carried()
+                    + 0.2F
+                    + (double) 0.98F * (double) (SPRINT_GROUND_SPEED * (0.21600002F / (0.6F * 0.6F * 0.6F)));
+            Vec3 jumpTo = new Vec3(fall.landed().x, fall.landed().y + 0.42F, forward);
             PredictionResult jump = f.tick(jumpTo, false);
             assertPredicted(jump);
             assertFalse(jump.hasFlag(Strafe.class), describe(jump));
@@ -872,7 +879,7 @@ class CreativeFlightTest {
     @Test
     void aFlightStartAndStopOnTheLandingTickWithoutMayflyFlags() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            PredictionResult landing = sprintLandingWithAFlightStartAndStop(f, false);
+            PredictionResult landing = sprintLandingWithAFlightStartAndStop(f, false, true).landing();
             assertTrue(landing.hasFlag(Strafe.class), describe(landing));
         }
     }
@@ -881,45 +888,48 @@ class CreativeFlightTest {
     @Test
     void aMayflyFlightStartAndStopOnAMoveThatDoesNotLandFlags() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            PredictionResult move = sprintLandingWithAFlightStartAndStop(f, true, false);
+            PredictionResult move = sprintLandingWithAFlightStartAndStop(f, true, false).landing();
             assertTrue(move.hasFlag(Strafe.class), describe(move));
         }
     }
 
-    /** Bundle 01a17a7c's ticks 17873-17878, the landing sent after a player_abilities start and stop. */
-    private static PredictionResult sprintLandingWithAFlightStartAndStop(JavaTickFixture f, boolean mayfly) {
-        return sprintLandingWithAFlightStartAndStop(f, mayfly, true);
-    }
+    /** The landing's prediction, position and the forward movement its friction leaves for the next tick. */
+    private record SprintFall(PredictionResult landing, Vec3 landed, double carried) {}
 
-    private static PredictionResult sprintLandingWithAFlightStartAndStop(
+    /**
+     * A sprinting fall holding forward onto the floor: jump pressed, held and released in the air, then pressed again
+     * on the landing tick, whose move is sent after a player_abilities start and stop.
+     */
+    private static SprintFall sprintLandingWithAFlightStartAndStop(
             JavaTickFixture f, boolean mayfly, boolean onGround) {
-        f.place(
-                new Vec3(-4.495884633426166, 102.33837923111669, -25.401978598121758).add(LANDING_SHIFT),
-                new Vec3(
-                        0.001141549055788893 * 0.91F,
-                        (-0.655295547680879 - 0.08) * 0.98F,
-                        -0.17401020351924856 * 0.91F));
+        f.place(FALL_FROM, FALL_VELOCITY);
         if (mayfly) grantFlight(f, false);
         f.command(PlayerCommandAction.START_SPRINTING);
-        f.player.xRot = 8271.2880859375F;
-        f.player.yRot = 20.70020294189453F;
 
-        f.input(new ServerboundPlayerInput(true, false, false, false, true, false, true));
-        Vec3 pressedAt = new Vec3(-4.490983938934036, 101.61778958036477, -25.535142252779472).add(LANDING_SHIFT);
-        assertPredicted(f.tick(pressedAt, false));
-        assertPredicted(
-                f.tick(new Vec3(-4.482662421996249, 100.83321170735786, -25.63113554690195).add(LANDING_SHIFT), false));
-        f.input(new ServerboundPlayerInput(true, false, false, false, false, false, true));
-        assertPredicted(
-                f.tick(new Vec3(-4.471227956543199, 99.98592537532058, -25.693303811962533).add(LANDING_SHIFT), false));
-        f.input(FORWARD);
-        assertPredicted(
-                f.tick(new Vec3(-4.456960707859619, 99.07718475223746, -25.72469129968969).add(LANDING_SHIFT), false));
+        ServerboundPlayerInput[] air = {
+            new ServerboundPlayerInput(true, false, false, false, true, false, true),
+            null,
+            new ServerboundPlayerInput(true, false, false, false, false, false, true),
+            FORWARD
+        };
+        Vec3 at = FALL_FROM;
+        double fall = FALL_VELOCITY.y;
+        double carried = FALL_VELOCITY.z;
+        for (ServerboundPlayerInput keys : air) {
+            if (keys != null) f.input(keys);
+            double forward = carried + (double) 0.98F * (double) SPRINT_AIR_SPEED;
+            at = at.add(0, fall, forward);
+            assertPredicted(f.tick(at, false));
+            carried = forward * 0.91F;
+            fall = (fall - 0.08) * (double) 0.98F;
+        }
 
         f.abilities(true);
         f.abilities(false);
         f.input(FORWARD_JUMP);
-        return f.tick(new Vec3(-4.429124107045095, 99.0, -25.65638608062012).add(LANDING_SHIFT), onGround);
+        double forward = carried + (double) 0.98F * (double) SPRINT_FLYING_SPEED;
+        Vec3 landed = new Vec3(at.x, FLOOR_Y, at.z + forward);
+        return new SprintFall(f.tick(landed, onGround), landed, forward * 0.91F);
     }
 
     /** A player hovering at {@link #HOVER} that the server lets fly and sets flying. */

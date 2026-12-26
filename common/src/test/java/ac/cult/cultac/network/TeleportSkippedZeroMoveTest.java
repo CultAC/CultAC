@@ -48,7 +48,7 @@ class TeleportSkippedZeroMoveTest {
     private static final double JUMP_POWER = 0.42F;
 
     /**
-     * 01a26cd8: standing in a cobweb, teleported into the air with no velocity, the client holds still claiming the
+     * Standing in a cobweb, teleported into the air with no velocity, the client holds still claiming the
      * ground it stood on, then falls the web's share of one tick's gravity, then the whole fall from rest.
      */
     @Test
@@ -66,7 +66,7 @@ class TeleportSkippedZeroMoveTest {
         }
     }
 
-    /** 01a2628a: the accept tick claims no ground; the multiplier is still spent one tick late. */
+    /** The accept tick claims no ground; the multiplier is still spent one tick late. */
     @Test
     void aLateMultiplierAfterAnAcceptTickWithoutAGroundClaimRaisesNoFlag() throws Exception {
         try (var f = inCobweb()) {
@@ -135,7 +135,7 @@ class TeleportSkippedZeroMoveTest {
     }
 
     /**
-     * 01a274c0 and 01a25cb6: the server teleports the client again before the tick after its held ground claim. That
+     * The server teleports the client again before the tick after its held ground claim. That
      * teleport leaves the kept onGround alone, so its accept tick walks from rest with ground acceleration.
      */
     @Test
@@ -153,27 +153,26 @@ class TeleportSkippedZeroMoveTest {
     }
 
     /**
-     * 01a25b53: teleported to y 96.06 with no velocity, the client claims the ground it stood on; the server teleports
-     * it to the same spot again, and its accept tick walks forward from rest with ground acceleration.
+     * The client claims the ground it stood on, the server teleports it to the same spot again, and its accept tick
+     * walks forward from rest with ground acceleration at a turned yaw.
      */
     @Test
-    void aRecordedWalkAfterASecondTeleportFollowingAHeldClaimRaisesNoSimulationOffset() throws Exception {
+    void aTurnedWalkAfterASecondTeleportFollowingAHeldClaimRaisesNoSimulationOffset() throws Exception {
         try (var f = onFloor()) {
-            Vec3 destination = new Vec3(2.7105852479845, FLOOR_Y + 13.06121303926977, 2.64070453742);
-            float yaw = 11.8394193649292F;
-            float pitch = 35.400020599365234F;
+            Vec3 destination = new Vec3(2.5, FLOOR_Y + 9, 2.5);
+            float yaw = 30.0F;
             f.player.xRot = yaw;
-            f.player.yRot = pitch;
-            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), yaw, pitch, yaw, pitch);
+            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), yaw, 0, yaw, 0);
             assertClean(move(f, destination, true), "accept tick");
-            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), yaw, pitch, yaw, pitch);
+            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), yaw, 0, yaw, 0);
             f.input(FORWARD);
-            Vec3 walked = destination.add(-0.02010384429036094, 0, 0.09591577334867907);
+            float speed = 0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F));
+            Vec3 walked = destination.add(ClientMoveInput.of(f, FORWARD, 1.0F, speed, yaw));
             assertClean(move(f, walked, false), "walk");
         }
     }
 
-    /** 01a25d24 and 01a25f91: the tick after the held claim jumps from the ground kept through the teleport. */
+    /** The tick after the held claim jumps from the ground kept through the teleport. */
     @Test
     void aJumpAfterAHeldClaimRaisesNoFlag() throws Exception {
         try (var f = onFloor()) {

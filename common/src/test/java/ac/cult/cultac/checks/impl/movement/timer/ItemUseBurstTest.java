@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollisionTest;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -139,18 +140,18 @@ class ItemUseBurstTest {
 
     @Test
     void releasingUsesTheServerStartedNeverAddsUpToAFlag() {
-        // hoplite capture 01a1f48c (26.3): the release of an unheld server-started use arrives 146.977 ms
-        // after its flag with two tick ends between. Each was 0.793 ticks of debt, flagging the 14th.
+        // The release of an unheld server-started use arrives 145 ms after its flag with two tick ends between: it
+        // is sent at the client's next tick.
         run(f -> {
             f.inventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, f.apple.copy());
             for (int i = 0; i < 40; i++) {
                 long flag = f.now.get();
                 f.check.serverFlags(USING_OFF_HAND, null);
-                f.now.set(flag + 48_354_000L);
+                f.now.set(flag + 45_000_000L);
                 f.check.onPlayerTickEnd(null);
-                f.now.set(flag + 98_796_000L);
+                f.now.set(flag + 95_000_000L);
                 f.check.onPlayerTickEnd(null);
-                f.now.set(flag + 146_977_000L);
+                f.now.set(flag + 145_000_000L);
                 f.check.onPlayerAction(null, f.player, f.release());
                 f.check.serverFlags((byte) 2, null);
                 f.ticks(20);
@@ -307,10 +308,10 @@ class ItemUseBurstTest {
     }
 
     /**
-     * Presses of an off hand shield whose cooldown the server cleared 112.4 ms earlier, in the timing a 1.21.11 client
-     * had: its answer to the clear arrives 17.6 ms after the press when it had not answered yet, and the use flag,
-     * sent 39.7 ms after the press, is answered one round trip of 130 ms later. The client claims a slowed tick for
-     * each that ends after that answer if {@code slows}, and releases.
+     * Presses of an off hand shield whose cooldown the server cleared about 100 ms earlier: the client's answer to the
+     * clear arrives 20 ms after the press when it had not answered yet, and the use flag, sent 45 ms after the press, is
+     * answered one round trip of 130 ms later. The client claims a slowed tick for each that ends after that answer if
+     * {@code slows}, and releases.
      */
     private static void pressesOnAClearedCooldown(Fixture f, boolean answered, boolean slows, int presses) {
         SimItemStack shield = ItemUtil.modelItems().stack("minecraft:shield", 1);
@@ -321,12 +322,12 @@ class ItemUseBurstTest {
             if (answered) cooldowns.addCooldown("minecraft:shield", 0, 0);
             long press = f.now.get();
             f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.OFF_HAND, i + 1, 0, 0));
-            f.now.set(press + 17_600_000L);
+            f.now.set(press + 20_000_000L);
             cooldowns.addCooldown("minecraft:shield", 0, 0);
-            f.now.set(press + 39_700_000L);
+            f.now.set(press + 45_000_000L);
             f.check.serverFlags(USING_OFF_HAND, new CultPlayer.TrackedTransaction(100 + i, null));
             f.unslowedTicks(2);
-            f.now.set(press + 169_700_000L);
+            f.now.set(press + 175_000_000L);
             f.check.acknowledge(100 + i);
             if (slows) f.ticks(6);
             else f.unslowedTicks(6);
@@ -1024,17 +1025,18 @@ class ItemUseBurstTest {
     private static final String SPRINTING_USE =
             "{\"can_sprint\":true,\"interact_vibrations\":false,\"speed_multiplier\":1.0}";
 
-    // A 26.3 ground move along X flush against a +Z wall, yaw 188.45331, speed 0.1: the previous move times the
-    // ground friction, and the move the client sent.
-    private static final double WALL_MOVE_START_X = -0.048740943226221134 * (double) (0.6F * 0.91F);
-    private static final double WALL_MOVE_TARGET_X = -0.04887950258489582;
+    // A 26.3 ground move along X flush against a +Z wall, yaw 195, speed 0.1: the previous move times the ground
+    // friction, plus the X part of the back-left keys' input at Consumable's 0.2 use multiplier.
+    private static final double WALL_MOVE_START_X = -0.06 * (double) (0.6F * 0.91F);
+    private static final double WALL_MOVE_TARGET_X = WALL_MOVE_START_X
+            + ClientHorizontalCollisionTest.input(195, 1, -1, (double) (0.98F * 0.2F) * Math.sqrt(2) * 0.1).x;
 
     private static PredictionComplete wallMove(CultPlayer player, double targetX) {
         var context = mock(SimulationContext.class);
         when(context.getItemUse()).thenReturn(ClientItemUseState.Snapshot.NONE);
         when(context.isServerUseTracked()).thenReturn(true);
         when(context.getVersion()).thenReturn(ClientVersion.V_26_3);
-        when(context.getXRot()).thenReturn(188.45331F);
+        when(context.getXRot()).thenReturn(195.0F);
         when(context.getMaxSprintInputSpeed(any(), any())).thenReturn(0.1);
         var realities = new ArrayList<PredictionResult>();
         var result = new PredictionResult(
