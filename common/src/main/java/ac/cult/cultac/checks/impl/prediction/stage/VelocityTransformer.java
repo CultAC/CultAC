@@ -360,6 +360,7 @@ public class VelocityTransformer {
 
     private boolean canUseItemControlledMovement(CultPlayer player, PacketEntity vehicle) {
         return player.compensatedEntities.vehicles.canServerPlayerVehicleBeLocalAuthoritative()
+                || player.compensatedEntities.vehicles.stillControls(vehicle)
                 || isVehicleControlSwitchTimingUnproven(player, vehicle);
     }
 

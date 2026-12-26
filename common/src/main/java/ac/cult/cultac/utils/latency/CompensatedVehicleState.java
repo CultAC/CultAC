@@ -1287,6 +1287,18 @@ public final class CompensatedVehicleState implements Debuggable {
                 && canLocalClientAuthoritativelyMove(vehicle);
     }
 
+    /**
+     * Whether the client goes on moving {@code vehicle} while a set_passengers the server sent since, on this or
+     * another vehicle, waits for its answer.
+     */
+    public boolean stillControls(PacketEntity vehicle) {
+        return !player.isBedrockMovement()
+                && !hasClientObservedServerVehicle()
+                && vehicle == entities.playerEntity.getRiding()
+                && vehicle.passengers.indexOf(entities.playerEntity) == 0
+                && canLocalClientAuthoritativelyMove(vehicle);
+    }
+
     public boolean canServerPlayerVehicleBeLocalAuthoritativeForMovementPacket(boolean fromClientTick) {
         PacketEntity vehicle = serverVehicleEntity();
         return vehicle != null
