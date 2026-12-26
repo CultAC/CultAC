@@ -422,6 +422,8 @@ public class CompensatedEntities {
         if (isUntrackedRider(rider)) {
             settleIfUntrackedRider(rider);
         } else if (!player.isBedrockMovement() && rider != playerEntity) {
+            // No tick has seated it since it was held.
+            if (rider.heldSeat != null) rider.setPassengerPosition(player, rider.heldSeat.box());
             rider.settleAtCommittedSeat(player);
             // setPassengerPosition leaves a stepped path of the rider's own running.
             if (rider.newPacketLocation == null || !rider.newPacketLocation.usesSteppedInterpolation()) {
@@ -478,10 +480,9 @@ public class CompensatedEntities {
         if (rider.heldSeat == null && rider != getSelf()) holdSeat(rider, stood);
     }
 
-    /** After Entity#snapTo of {@code entity}: an untracked rider stays there until its vehicle's next tick seats it. */
-    public void holdWhereItSnapped(PacketEntity entity) {
-        if (!isUntrackedRider(entity)) return;
-        SimpleCollisionBox box = entity.getPossibleMovementCollisionBoxes().copy();
+    /** After Entity#snapTo of {@code entity} to {@code box}: a rider stays there until its vehicle's next tick. */
+    public void holdWhereItSnapped(PacketEntity entity, SimpleCollisionBox box) {
+        if (entity.getRiding() == null || entity == getSelf()) return;
         holdSeat(entity, new PacketEntity.HeldSeat(box, box));
     }
 

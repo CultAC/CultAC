@@ -1606,6 +1606,9 @@ public final class CompensatedVehicleState implements Debuggable {
             // Entity#startRiding refuses a vehicle the passenger already rides or one that rides the passenger.
             if (passenger.getRiding() == vehicle || entities.ridesIndirectly(vehicle, passenger)) continue;
             boolean fromRidingNothing = passenger.getRiding() == null && !previousPassengers.contains(passenger);
+            // Its other riders move up only in that vehicle's next tick.
+            if (passenger.getRiding() != null && !player.isBedrockMovement())
+                entities.holdRiderSeats(passenger.getRiding());
             passenger.mount(vehicle);
             passenger.onMounted(fromRidingNothing, player.packetStateData.acceptedClientTick);
             if (fromRidingNothing) entities.startUntrackedRiderInterpolation(passenger);

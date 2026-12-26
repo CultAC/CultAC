@@ -2668,14 +2668,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         && (!player.compensatedEntities.isTicking(entity) || movesTooFar(entity, movement))) {
             Vec3 target = movement.path().endPosition();
             player.compensatedEntities.holdRiderSeats(entity);
-            entity.snapTo(
-                    player,
-                    ac.cult.cultac.utils.nmsutil.GetBoundingBox.getPacketEntityBoundingBox(
-                            player, target.x, target.y, target.z, entity),
-                    movement.yaw(),
-                    movement.pitch());
+            SimpleCollisionBox box = ac.cult.cultac.utils.nmsutil.GetBoundingBox.getPacketEntityBoundingBox(
+                    player, target.x, target.y, target.z, entity);
+            entity.snapTo(player, box, movement.yaw(), movement.pitch());
             entity.onSecondTransaction();
-            player.compensatedEntities.holdWhereItSnapped(entity);
+            player.compensatedEntities.holdWhereItSnapped(entity, box.copy());
             // A sync can be near in another feasible client position.
             entity.markPositionInexact();
             return true;
