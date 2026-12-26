@@ -34,6 +34,11 @@ final class RunningBans implements BanSource.Reader {
     private record Kept(UUID player, @Nullable Long end) {}
 
     private final Running plugin;
+    /** How often a server that doesn't report looks, and how long it remembers what it saw lifted. */
+    static final long FOLLOW_MILLIS = TimeUnit.MINUTES.toMillis(10);
+
+    static final long REMEMBER_MILLIS = TimeUnit.HOURS.toMillis(1);
+
     private final @Nullable Path file;
     private final ReadPace pace = new ReadPace();
     /** The bans the service has as running, by id. */
@@ -43,6 +48,11 @@ final class RunningBans implements BanSource.Reader {
 
     /** The bans the last read missed, with when it did. */
     private Map<String, Long> missed = Map.of();
+
+    /** The bans found lifted while another server reported them, by id: told on taking over, in case it could not. */
+    private final Map<String, ReportedUnban> lifted = new LinkedHashMap<>();
+
+    private long followed = Long.MIN_VALUE;
 
     private List<ReportedBan> bans = List.of();
     private List<ReportedUnban> unbans = List.of();
@@ -63,11 +73,30 @@ final class RunningBans implements BanSource.Reader {
             List<ReportedBan> running = plugin.read();
             pace.read(now, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             compare(running, now);
+            unbans.addAll(lifted.values());
+            lifted.clear();
         }
         last = new BanSource.Changes(
                 List.copyOf(bans.subList(0, Math.min(BanSource.MOST, bans.size()))),
                 List.copyOf(unbans.subList(0, Math.min(BanSource.MOST, unbans.size()))));
         return last;
+    }
+
+    @Override
+    public void follow(long now) throws Exception {
+        if (followed != Long.MIN_VALUE && now - followed < FOLLOW_MILLIS) return;
+        followed = now;
+        compare(plugin.read(), now);
+        lifted.values().removeIf(unban -> unban.at() < now - REMEMBER_MILLIS);
+        for (ReportedUnban unban : unbans) {
+            lifted.put(unban.id(), unban);
+            reported.remove(unban.id());
+        }
+        for (ReportedBan ban : bans) reported.put(ban.id(), new Kept(ban.player(), ban.end()));
+        bans = List.of();
+        unbans = List.of();
+        last = BanSource.Changes.NONE;
+        save();
     }
 
     private void compare(List<ReportedBan> running, long now) {
@@ -79,6 +108,7 @@ final class RunningBans implements BanSource.Reader {
             if (ban.player() == null) continue;
             if (!ban.equals(sent.get(ban.id()))) changed.add(ban);
         }
+        lifted.keySet().removeAll(ids);
         List<ReportedUnban> gone = new ArrayList<>();
         Map<String, Long> missing = new HashMap<>();
         reported.entrySet().removeIf(entry -> {

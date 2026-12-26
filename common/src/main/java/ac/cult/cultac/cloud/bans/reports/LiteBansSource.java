@@ -3,12 +3,17 @@ package ac.cult.cultac.cloud.bans.reports;
 import java.lang.reflect.Method;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.Nullable;
@@ -19,6 +24,10 @@ public final class LiteBansSource implements BanSource {
     static final long PAST = TimeUnit.DAYS.toMillis(365);
     /** How long until everything is read again, for what the smaller reads can't see, such as an edit of an old ban. */
     static final long AGAIN = TimeUnit.DAYS.toMillis(1);
+    /** As {@link #AGAIN}, once a running ban's row was gone: it was lifted when it still is. */
+    static final long AGAIN_WHEN_GONE = TimeUnit.MINUTES.toMillis(10);
+    /** How many bans are remembered as reported; those past it go out again with each whole read. */
+    static final int REMEMBERED = 200_000;
     /** As {@link #AGAIN}, where the removals can't be asked for by their date. */
     static final long AGAIN_WITHOUT_DATES = TimeUnit.HOURS.toMillis(1);
     /** Further back than any two time zones differ: a removal's date may be in the database's own. */
@@ -36,6 +45,10 @@ public final class LiteBansSource implements BanSource {
     }
 
     private final Statements database;
+    /** Whether the table says when a ban was lifted, and whether it still counts, as its last read had it. */
+    private volatile boolean dates = true;
+
+    private volatile boolean marked;
     private @Nullable String store;
 
     LiteBansSource(Statements database) {
@@ -76,18 +89,16 @@ public final class LiteBansSource implements BanSource {
 
     private final class LiteBansReader implements Reader {
         private final ReadPace pace = new ReadPace();
-        /** The latest bans and removals this run reported. */
-        private final Map<Long, Object> sent = new LinkedHashMap<>() {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<Long, Object> eldest) {
-                return size() > 20_000;
-            }
-        };
+        /** What this run reported, by id. */
+        private final Map<Long, Told> sent = new HashMap<>();
+        /** The rows the whole read under way has met, and when an earlier one first missed the others. */
+        private final Set<Long> met = new HashSet<>();
+
+        private final Map<Long, Long> gone = new HashMap<>();
 
         private long opened = -1;
         private long lastId;
         private boolean caughtUp;
-        private boolean dates = true;
         /** Where a look for removals goes on; 0 when none is under way. */
         private long removedAfter;
 
@@ -97,19 +108,18 @@ public final class LiteBansSource implements BanSource {
         @Override
         public Changes next(long now) throws Exception {
             if (!last.isEmpty()) return last;
-            if (opened < 0 || now - opened > (dates ? AGAIN : AGAIN_WITHOUT_DATES) && caughtUp) {
+            long again = !gone.isEmpty() ? AGAIN_WHEN_GONE : dates ? AGAIN : AGAIN_WITHOUT_DATES;
+            if (opened < 0 || now - opened > again && caughtUp) {
                 opened = now;
                 lastId = 0;
                 caughtUp = false;
-                dates = true;
                 removedAfter = 0;
-                sent.clear();
+                met.clear();
             }
             while (true) {
                 if (caughtUp && removedAfter == 0 && !pace.due(now)) return Changes.NONE;
                 long start = System.nanoTime();
                 Page page = caughtUp && dates && removedAfter > 0 ? removed(now) : bans(now);
-                if (page == null) continue;
                 pace.read(now, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
                 last = page.changes();
                 then = page.then();
@@ -132,7 +142,10 @@ public final class LiteBansSource implements BanSource {
             }
             boolean end = rows.size() < MOST;
             long newest = rows.isEmpty() ? lastId : Math.max(lastId, rows.getLast().id());
-            return new Page(changes(rows, latest), !dates && end, () -> {
+            if (!latest) rows.forEach(row -> met.add(row.id()));
+            Changes found = changes(rows);
+            if (!latest && end) found = withGone(found, now);
+            return new Page(found, !dates && end, () -> {
                 lastId = newest;
                 if (end) {
                     caughtUp = true;
@@ -141,41 +154,70 @@ public final class LiteBansSource implements BanSource {
             });
         }
 
-        /** The bans lifted lately; null when this database has no date for them. */
-        private @Nullable Page removed(long now) throws Exception {
+        /** The bans lifted lately. */
+        private Page removed(long now) throws Exception {
             List<Row> rows;
             try (PreparedStatement statement = database.prepare(REMOVED)) {
                 statement.setLong(1, removedAfter - 1);
                 statement.setTimestamp(2, new Timestamp(now - OVERLAP));
                 rows = read(statement, now);
-            } catch (SQLException undated) {
-                dates = false;
-                removedAfter = 0;
-                return null;
             }
             boolean end = rows.size() < MOST;
             long after = end ? 0 : rows.getLast().id() + 1;
-            return new Page(changes(rows, true), end, () -> removedAfter = after);
+            return new Page(changes(rows), end, () -> removedAfter = after);
         }
 
-        /** The rows' reports, without those already made; {@code known} when only new ones may be told. */
-        private Changes changes(List<Row> rows, boolean known) {
+        /**
+         * {@code found} and, while there is room, the unbans of the running bans whose rows two whole reads missed.
+         */
+        private Changes withGone(Changes found, long now) {
+            List<ReportedUnban> unbans = new ArrayList<>(found.unbans());
+            Map<Long, Long> missing = new HashMap<>();
+            for (Map.Entry<Long, Told> entry : sent.entrySet()) {
+                Told told = entry.getValue();
+                if (!told.runs(now) || met.contains(entry.getKey())) continue;
+                Long before = gone.get(entry.getKey());
+                missing.put(entry.getKey(), before == null ? now : before);
+                if (before == null || unbans.size() >= MOST) continue;
+                String id = "litebans-" + entry.getKey() + "-" + told.start();
+                unbans.add(new ReportedUnban(id, told.player(), before, null, null));
+                pending.put(entry.getKey(), told.lift());
+            }
+            missing.keySet().removeAll(pending.keySet());
+            gone.clear();
+            gone.putAll(missing);
+            return new Changes(found.bans(), unbans);
+        }
+
+        /** The rows' reports, without those already made. */
+        private Changes changes(List<Row> rows) {
             List<ReportedBan> bans = new ArrayList<>();
             List<ReportedUnban> unbans = new ArrayList<>();
             for (Row row : rows) {
-                if (row.ban() == null || known && row.report().equals(sent.get(row.id()))) continue;
+                if (row.ban() == null) continue;
+                Told told = Told.of(row);
+                if (told.equals(sent.get(row.id()))) continue;
                 bans.add(row.ban());
                 if (row.unban() != null) unbans.add(row.unban());
-                pending.put(row.id(), row.report());
+                pending.put(row.id(), told);
             }
             return new Changes(bans, unbans);
         }
 
-        private final Map<Long, Object> pending = new LinkedHashMap<>();
+        private final Map<Long, Told> pending = new HashMap<>();
+
+        /** On taking over, a whole read finds what the other server could not tell. */
+        @Override
+        public void follow(long now) {
+            opened = -1;
+        }
+
 
         @Override
         public void delivered() {
-            sent.putAll(pending);
+            pending.forEach((id, told) -> {
+                if (sent.size() < REMEMBERED || sent.containsKey(id)) sent.put(id, told);
+            });
             pending.clear();
             then.run();
             then = () -> {};
@@ -187,22 +229,51 @@ public final class LiteBansSource implements BanSource {
 
     /** One row: a null {@code ban} bans no player this server can name, as a ban of an address alone. */
     private record Row(long id, @Nullable ReportedBan ban, @Nullable ReportedUnban unban) {
-        /** What tells whether the row says anything new: when it was lifted is not, as one without a date moves. */
-        List<Object> report() {
-            return List.of(ban, unban != null);
+    }
+
+    /**
+     * What was reported of a row, enough to tell whether it says anything new: when it was lifted is not, as one
+     * without a date moves.
+     */
+    private record Told(UUID player, long start, long end, boolean lifted, int text) {
+        static Told of(Row row) {
+            ReportedBan ban = row.ban();
+            return new Told(
+                    ban.player(),
+                    ban.start(),
+                    ban.end() == null ? Long.MAX_VALUE : ban.end(),
+                    row.unban() != null,
+                    Objects.hash(ban.reason(), ban.staff(), ban.server()));
+        }
+
+        boolean runs(long now) {
+            return !lifted && end > now;
+        }
+
+        Told lift() {
+            return new Told(player, start, end, true, text);
         }
     }
 
-    private static List<Row> read(PreparedStatement statement, long now) throws SQLException {
+    private List<Row> read(PreparedStatement statement, long now) throws SQLException {
         statement.setMaxRows(MOST);
         List<Row> rows = new ArrayList<>();
         try (ResultSet results = statement.executeQuery()) {
+            Set<String> columns = columns(results.getMetaData());
+            dates = columns.contains("removed_by_date");
+            marked = columns.contains("active");
             while (rows.size() < MOST && results.next()) rows.add(row(results, now));
         }
         return rows;
     }
 
-    private static Row row(ResultSet row, long now) throws SQLException {
+    private static Set<String> columns(ResultSetMetaData table) throws SQLException {
+        Set<String> names = new HashSet<>();
+        for (int i = 1; i <= table.getColumnCount(); i++) names.add(table.getColumnName(i).toLowerCase(Locale.ROOT));
+        return names;
+    }
+
+    private Row row(ResultSet row, long now) throws SQLException {
         long id = row.getLong("id");
         UUID player = uuid(row.getString("uuid"));
         long start = row.getLong("time");
@@ -222,14 +293,17 @@ public final class LiteBansSource implements BanSource {
         String by = row.getString("removed_by_name");
         // LiteBans itself signs with names such as #expired.
         boolean itself = by != null && by.startsWith("#");
-        if (by == null || by.isBlank() || itself && ban.over(now)) return new Row(id, ban, null);
+        boolean nobody = by == null || by.isBlank();
+        // A ban LiteBans itself no longer counts as active is not in force, whoever ended it.
+        if (nobody && (ban.over(now) || !marked || row.getBoolean("active"))) return new Row(id, ban, null);
+        if (itself && ban.over(now)) return new Row(id, ban, null);
         long at = removedAt(row, now);
         if (ban.end() != null && at >= ban.end()) return new Row(id, ban, null);
         return new Row(
                 id,
                 ban,
                 new ReportedUnban(
-                        name, player, Math.max(start, at), itself ? null : by, row.getString("removed_by_reason")));
+                        name, player, Math.max(start, at), itself || nobody ? null : by, row.getString("removed_by_reason")));
     }
 
     private static long removedAt(ResultSet row, long now) {

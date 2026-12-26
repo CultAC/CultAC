@@ -29,14 +29,14 @@ import org.jetbrains.annotations.Nullable;
  * {@code Authorization} header.
  */
 public final class BanReporter {
-    /** How a batch and the look after it are spaced, so a first report stays under the service's rows a minute. */
-    static final long BETWEEN_MILLIS = 12_000;
+    /** The wait each reported row costs, so a first report stays under the service's 3,000 rows a minute. */
+    static final long ROW_MILLIS = 24;
 
     private static final long MINUTE = TimeUnit.MINUTES.toMillis(1);
     private static final long LONGEST_WAIT = 10 * MINUTE;
     /** How long to leave a service alone that has no ban reports yet. */
     private static final long UNKNOWN_WAIT = 60 * MINUTE;
-    /** Full batches between two asks whether to go on. */
+    /** Batches between two asks whether to go on. */
     private static final int BATCHES_A_ROUND = 5;
 
     private static final Generation GENERATION = new Generation();
@@ -172,9 +172,8 @@ public final class BanReporter {
             open = plugin;
             reader = null;
         }
-        Reply reply = send("GET", "/api/v1/bans/reporting?server=" + url(server) + "&plugin="
-                + url(plugin == null ? "" : plugin.plugin()) + "&store="
-                + url(plugin == null ? null : plugin.store()), null);
+        // Until the service wants the bans, their database is left alone.
+        Reply reply = ask(plugin, reader == null ? null : plugin.store());
         if (reply.status() == 404) {
             reader = null;
             say("");
@@ -183,12 +182,21 @@ public final class BanReporter {
         if (!reply.taken()) return Math.max(reply.retryMillis(), backoff());
         failures = 0;
         Asked asked = asked(reply.body());
-        if (plugin == null || !asked.on() || !asked.reads()) {
+        if (plugin == null || !asked.on()) {
             reader = null;
-            say(plugin == null || !asked.on() ? "" : plugin.plugin() + " bans are reported by another server");
+            say("");
             return plugin == null ? Math.max(asked.waitMillis(), 5 * MINUTE) : asked.waitMillis();
         }
-        if (reader == null) reader = plugin.open();
+        if (reader == null) {
+            reader = plugin.open();
+            // The next ask names the database, which another server may already read.
+            return 0;
+        }
+        if (!asked.reads()) {
+            say(plugin.plugin() + " bans are reported by another server");
+            reader.follow(clock.getAsLong());
+            return asked.waitMillis();
+        }
         say(plugin.plugin() + " bans are reported");
         for (int batch = 0; batch < BATCHES_A_ROUND && latest.getAsBoolean(); batch++) {
             BanSource.Changes changes = reader.next(clock.getAsLong());
@@ -199,9 +207,17 @@ public final class BanReporter {
             }
             if (refused != null) return Math.max(refused.retryMillis(), backoff());
             reader.delivered();
-            if (changes.full()) sleep.millis(BETWEEN_MILLIS);
+            sleep.millis(changes.size() * ROW_MILLIS);
         }
         return 0;
+    }
+
+    private Reply ask(@Nullable BanSource plugin, @Nullable String store) throws InterruptedException {
+        return send(
+                "GET",
+                "/api/v1/bans/reporting?server=" + url(server) + "&plugin="
+                        + url(plugin == null ? "" : plugin.plugin()) + "&store=" + url(store),
+                null);
     }
 
     /**

@@ -34,6 +34,30 @@ public record ReportedBan(
         if (server != null && server.length() > 128) server = server.substring(0, 128);
     }
 
+    /**
+     * A ban on the ban list of {@code server} itself, which holds there alone. Its times count in whole seconds, all
+     * the list's file keeps, so it is the same ban after a restart.
+     */
+    public static ReportedBan listed(
+            UUID player,
+            @Nullable String name,
+            long start,
+            @Nullable Long end,
+            @Nullable String reason,
+            @Nullable String staff,
+            @Nullable String server) {
+        long second = start / 1000 * 1000;
+        return new ReportedBan(
+                "vanilla-" + player + "-" + second,
+                player,
+                name,
+                second,
+                end == null ? null : Long.valueOf(end / 1000 * 1000),
+                reason,
+                staff,
+                server);
+    }
+
     static @Nullable String text(@Nullable String value) {
         if (value == null) return null;
         String line = UNPRINTABLE.matcher(value).replaceAll(" ").strip();

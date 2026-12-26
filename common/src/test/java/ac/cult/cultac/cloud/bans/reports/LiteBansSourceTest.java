@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Proxy;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
@@ -79,8 +80,17 @@ class LiteBansSourceTest {
                         switch (method.getName()) {
                             case "next" -> ++at[0] < rows.size();
                             case "getLong", "getString", "getTimestamp" -> rows.get(at[0]).get((String) args[0]);
+                            case "getBoolean" -> !Boolean.FALSE.equals(rows.get(at[0]).get((String) args[0]));
+                            case "getMetaData" -> columns();
                             default -> null;
                         });
+    }
+
+    private ResultSetMetaData columns() {
+        List<String> names = dated ? List.of("ID", "ACTIVE", "REMOVED_BY_DATE") : List.of("id");
+        return (ResultSetMetaData) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {ResultSetMetaData.class}, (proxy, method, args) ->
+                        method.getName().equals("getColumnCount") ? names.size() : names.get((Integer) args[0] - 1));
     }
 
     private BanSource.Changes take(long now) throws Exception {
@@ -168,5 +178,40 @@ class LiteBansSourceTest {
         table.clear();
         ban(1, NOW + 1, 0);
         assertNotEquals(store, new LiteBansSource(this::prepare).store());
+    }
+
+    @Test
+    void aWholeReadAgainSendsOnlyWhatChanged() throws Exception {
+        for (long id = 1; id <= 700; id++) ban(id, NOW - DAY, 0);
+        assertEquals(500, take(NOW).bans().size());
+        assertEquals(200, take(NOW).bans().size());
+        take(NOW);
+        table.get(300).put("reason", "Appeal denied");
+        long later = NOW + DAY + MINUTE;
+        assertEquals(List.of("Appeal denied"), take(later).bans().stream().map(ReportedBan::reason).toList());
+        assertTrue(take(later + MINUTE).isEmpty());
+    }
+
+    @Test
+    void aRunningBanWhoseRowIsGoneTwiceWasLifted() throws Exception {
+        ban(1, NOW - DAY, 0);
+        ban(2, NOW - DAY, NOW + MINUTE);
+        ban(3, NOW - DAY, 0);
+        take(NOW);
+        take(NOW);
+        table.removeIf(row -> (long) row.get("id") < 3);
+        long later = NOW + DAY + MINUTE;
+        assertTrue(take(later).isEmpty());
+        BanSource.Changes gone = take(later + LiteBansSource.AGAIN_WHEN_GONE + MINUTE);
+        assertEquals(
+                List.of(new ReportedUnban("litebans-1-" + (NOW - DAY), new UUID(0, 1), later, null, null)),
+                gone.unbans());
+        assertTrue(take(later + 2 * LiteBansSource.AGAIN_WHEN_GONE + 2 * MINUTE).isEmpty());
+    }
+
+    @Test
+    void aBanLiteBansNoLongerCountsIsLifted() throws Exception {
+        ban(1, NOW - DAY, 0).put("active", false);
+        assertEquals(1, take(NOW).unbans().size());
     }
 }
