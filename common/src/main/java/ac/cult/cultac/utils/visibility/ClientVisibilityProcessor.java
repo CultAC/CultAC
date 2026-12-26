@@ -80,7 +80,7 @@ public final class ClientVisibilityProcessor extends CultProcessor
 
     public boolean blockFaceHidden(BlockPos position, Direction face) {
         if (untrackedCamera()) return false;
-        return inClientLevel(() -> visibility.blockFaceHidden(position, face, positionError()));
+        return hidden(() -> visibility.blockFaceHidden(position, face, positionError()));
     }
 
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
@@ -135,12 +135,17 @@ public final class ClientVisibilityProcessor extends CultProcessor
 
     public ClientVisibility.Sight entitySight(PacketEntity entity) {
         if (untrackedView(entity)) return ClientVisibility.Sight.VISIBLE;
-        return inClientLevel(() -> visibility.entitySight(entity, positionError()));
+        ClientVisibility.Sight sight = inClientLevel(() -> visibility.entitySight(entity, positionError()));
+        if (sight == ClientVisibility.Sight.VISIBLE || !player.compensatedWorld.mayRefuseUnlitCrops()) return sight;
+        ClientVisibility.Sight without = player.compensatedWorld.withoutUnlitCrops(
+                () -> inClientLevel(() -> visibility.entitySight(entity, positionError())));
+        // Out of range hides less than blocked: the reach check still judges the distance.
+        return without == ClientVisibility.Sight.BLOCKED ? sight : without;
     }
 
     public boolean entityHidden(PacketEntity entity, SimpleCollisionBox box) {
         if (untrackedView(entity)) return false;
-        return inClientLevel(() -> visibility.entityHidden(entity, box, positionError()));
+        return hidden(() -> visibility.entityHidden(entity, box, positionError()));
     }
 
     /** The longest Java pick ray of this tick's selections; Bedrock rays are not modeled here. */
@@ -154,7 +159,14 @@ public final class ClientVisibilityProcessor extends CultProcessor
 
     public boolean entityInteractionHidden(PacketEntity entity) {
         if (untrackedView(entity)) return false;
-        return inClientLevel(() -> visibility.entityInteractionHidden(entity, positionError()));
+        return hidden(() -> visibility.entityInteractionHidden(entity, positionError()));
+    }
+
+    /** Whether {@code query} hides the target both with and without the crops the client may have refused. */
+    private boolean hidden(Supplier<Boolean> query) {
+        var world = player.compensatedWorld;
+        return inClientLevel(query)
+                && (!world.mayRefuseUnlitCrops() || world.withoutUnlitCrops(() -> inClientLevel(query)));
     }
 
     /**

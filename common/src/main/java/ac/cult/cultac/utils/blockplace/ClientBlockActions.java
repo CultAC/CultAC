@@ -89,12 +89,7 @@ public final class ClientBlockActions {
         if (!player.usesModernJavaItemUse()
                 || !item.components().has("minecraft:consumable")
                 || placedCell(prediction, item, place) == null
-                || !DataTables.defaults()
-                        .registry()
-                        .block(item.definition().block())
-                        .bindings()
-                        .get("classHierarchy")
-                        .contains("net.minecraft.world.level.block.CropBlock")) return 0;
+                || !placesCrop(item)) return 0;
         var use = predict(player, new SimAction.Use(hand(place.getHand())), player.xRot, player.yRot)
                 .result();
         var active = use.decline() == null ? use.player().activeUse() : null;
@@ -303,6 +298,17 @@ public final class ClientBlockActions {
         if (cell == null) return;
         player.visibilityDebug.onBlockPlaced(cell);
         player.compensatedWorld.declaredPlacements().placed(cell, item);
+        if (placesCrop(item)) player.compensatedWorld.plantedCrop(cell);
+    }
+
+    /** Whether {@code item} places a block whose CropBlock#canSurvive reads LevelReader#getRawBrightness. */
+    private static boolean placesCrop(SimItemStack item) {
+        return DataTables.defaults()
+                .registry()
+                .block(item.definition().block())
+                .bindings()
+                .get("classHierarchy")
+                .contains("net.minecraft.world.level.block.CropBlock");
     }
 
     /** The cell BlockItem#place filled with the block of {@code item}, or {@code null} for any other outcome. */

@@ -198,6 +198,9 @@ public class CompensatedWorld {
     private @Nullable List<ReplacedBlock> replacedBlocks;
     private final UnsentSlotStart unsentSlotStart;
     private final DeclaredPlacements declaredPlacements;
+    /** Cells of {@link #plantedCrop} by the sequence of their use. */
+    private final Long2IntOpenHashMap unlitCrops = new Long2IntOpenHashMap();
+    private boolean cropsRefused;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<BlockEntityData> selectionOriginalBlockEntities =
             new Long2ObjectOpenHashMap<>();
@@ -888,6 +891,7 @@ public class CompensatedWorld {
         refusedUnsupported.clear();
         unsentSlotStart.clear();
         declaredPlacements.clear();
+        unlitCrops.clear();
     }
 
     /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */
@@ -1138,6 +1142,7 @@ public class CompensatedWorld {
             player.getGhostBlockMitigator().onClientAck(prediction);
             clientOnly.endUpTo(prediction);
             declaredPlacements.endUpTo(prediction);
+            unlitCrops.values().removeIf(sequence -> sequence <= prediction);
         });
     }
 
@@ -1166,6 +1171,30 @@ public class CompensatedWorld {
     public void forgetClientOnly(BlockPos pos, int sequence) {
         long position = pos.asLong();
         if (clientOnly.holds(position) && clientOnly.sequence(position) == sequence) clientOnly.forget(position);
+    }
+
+    /**
+     * A predicted use wrote a crop at {@code pos}. Its CropBlock#canSurvive reads the client's light, which is unknown.
+     * Until the client applies the acknowledgement of that use it holds either the crop or the block before it.
+     */
+    public void plantedCrop(BlockPos pos) {
+        if (!player.isBedrockMovement()) unlitCrops.put(pos.asLong(), clientWireSequence);
+    }
+
+    /** Whether the client may have refused a crop of {@link #plantedCrop}. */
+    public boolean mayRefuseUnlitCrops() {
+        return !unlitCrops.isEmpty();
+    }
+
+    /** {@code query} in the level of a client that refused every crop of {@link #plantedCrop}. */
+    public <T> T withoutUnlitCrops(java.util.function.Supplier<T> query) {
+        boolean previous = cropsRefused;
+        cropsRefused = true;
+        try {
+            return query.get();
+        } finally {
+            cropsRefused = previous;
+        }
     }
 
     /** Whether the movement from {@code from} to {@code to} meets the block at {@code pos}. */
@@ -2853,6 +2882,11 @@ public class CompensatedWorld {
     }
 
     private int blockStateIdAt(int x, int y, int z, boolean ownerRead) {
+        if (cropsRefused) {
+            long position = new BlockPos(x, y, z).asLong();
+            BlockPrediction crop = unlitCrops.containsKey(position) ? originalServerBlocks.get(position) : null;
+            if (crop != null) return stateIdOrAir(crop.getOriginalBlockId());
+        }
         // A view opened inside a pick exchanges the states of the world, which the pick's originals only hide.
         if (readingSelectionSnapshot && !viewWrite) {
             long position = new BlockPos(x, y, z).asLong();
