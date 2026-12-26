@@ -36,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -291,17 +292,29 @@ public final class IntakeWire {
 
     /** Team sync: one {@code TeamRoles} message of {@code roles}, at most 100. */
     public static byte[] team(List<TeamRole> roles) {
+        return team(roles, 0);
+    }
+
+    /** As {@link #team(List)}, checked against the {@code TeamState} of {@code revision}. */
+    public static byte[] team(List<TeamRole> roles, int revision) {
         return entry(IntakeMessage.newBuilder()
-                .setTeam(TeamRoles.newBuilder().addAllPlayers(roles))
+                .setTeam(TeamRoles.newBuilder().addAllPlayers(roles).setRevision(revision))
                 .build());
     }
 
     /** Team sync: one player's entry; {@code name} null leaves it out. */
     public static TeamRole teamRole(UUID player, String name, PortalRole role, boolean offline) {
+        return teamRole(player, name, role, offline, List.of());
+    }
+
+    /** As the other, with every portal node the player holds. */
+    public static TeamRole teamRole(
+            UUID player, String name, PortalRole role, boolean offline, Collection<String> held) {
         TeamRole.Builder entry = TeamRole.newBuilder()
                 .setPlayer(ByteString.copyFrom(uuid(player)))
                 .setRole(role)
-                .setOffline(offline);
+                .setOffline(offline)
+                .addAllHeld(held);
         if (name != null) entry.setName(name);
         return entry.build();
     }
@@ -340,7 +353,10 @@ public final class IntakeWire {
         }
         if (kept.size() <= MAX_PROFILE_NAMES) return List.copyOf(kept);
         Map<String, ArrayDeque<String>> byNamespace = new LinkedHashMap<>();
-        for (String name : kept) byNamespace.computeIfAbsent(namespace(name), ignored -> new ArrayDeque<>()).add(name);
+        for (String name : kept)
+            byNamespace
+                    .computeIfAbsent(namespace(name), ignored -> new ArrayDeque<>())
+                    .add(name);
         TreeSet<String> chosen = new TreeSet<>();
         while (chosen.size() < MAX_PROFILE_NAMES - 1) {
             for (ArrayDeque<String> namespace : byNamespace.values()) {
@@ -1526,7 +1542,7 @@ public final class IntakeWire {
     public record DiagCutReply(UUID player, Cut cut) implements Reply {}
 
     /** Team sync: whether the organization takes portal roles now; replaces the last state. */
-    public record TeamStateReply(boolean enabled) implements Reply {
+    public record TeamStateReply(boolean enabled, List<String> nodes, int revision) implements Reply {
         @Override
         public UUID player() {
             return null;
@@ -1610,7 +1626,11 @@ public final class IntakeWire {
                                         cut.getFullToSeq())));
                     }
                 }
-                case TEAM_STATE -> replies.add(new TeamStateReply(reply.getTeamState().getEnabled()));
+                case TEAM_STATE ->
+                    replies.add(new TeamStateReply(
+                            reply.getTeamState().getEnabled(),
+                            List.copyOf(reply.getTeamState().getNodesList()),
+                            reply.getTeamState().getRevision()));
                 case TEAM_SWEEP -> {
                     List<UUID> players = new ArrayList<>(reply.getTeamSweep().getPlayersCount());
                     for (ByteString player : reply.getTeamSweep().getPlayersList()) {

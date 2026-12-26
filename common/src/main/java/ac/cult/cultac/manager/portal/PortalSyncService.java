@@ -9,6 +9,7 @@ import ac.cult.cultac.manager.init.stop.StoppableInitable;
 import ac.cult.cultac.manager.portal.PortalSync.OfflineLookup;
 import ac.cult.cultac.manager.portal.PortalSync.Online;
 import ac.cult.cultac.manager.portal.PortalSync.Role;
+import ac.cult.cultac.manager.portal.PortalSync.Terms;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.scheduler.TaskHandle;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -108,9 +109,9 @@ public final class PortalSyncService implements StartableInitable, StoppableInit
         }
 
         @Override
-        public void state(TeamSocket socket, boolean enabled) {
+        public void state(TeamSocket socket, TeamSocket.State state) {
             PortalSync current = sync;
-            if (current != null) current.state(socket, enabled);
+            if (current != null) current.state(socket, state);
         }
 
         @Override
@@ -137,10 +138,13 @@ public final class PortalSyncService implements StartableInitable, StoppableInit
         }
 
         @Override
-        public @Nullable Online check(UUID uuid) {
+        public @Nullable Online check(UUID uuid, Terms terms) {
             PlatformPlayer player = CultAPI.INSTANCE.getPlatformPlayerFactory().getFromUUID(uuid);
             if (player == null) return null;
-            return new Online(player.getName(), Role.highest(node -> player.hasPermission(node, false)));
+            return new Online(
+                    player.getName(),
+                    Role.highest(node -> player.hasPermission(node, false)),
+                    terms.held(node -> player.hasPermission(node, false)));
         }
     }
 }
