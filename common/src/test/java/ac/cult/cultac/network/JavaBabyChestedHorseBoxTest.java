@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -15,7 +16,7 @@ import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/** AbstractChestedHorse#babyDimensions is half the adult's in every version; from 26.1 a baby horse's is 0.7 of it. */
+/** AbstractChestedHorse#babyDimensions and Llama.BABY_DIMENSIONS are half the adult's in every version; from 26.1 a baby horse's is 0.7 of it. */
 class JavaBabyChestedHorseBoxTest {
     private static final int MOB = 100;
 
@@ -23,9 +24,11 @@ class JavaBabyChestedHorseBoxTest {
     @EnumSource(
             value = ClientVersion.class,
             names = {"V_1_21_4", "V_1_21_11", "V_26_1", "V_26_2", "V_26_4"})
-    void aBabyDonkeyOrMuleIsHalfTheAdult(ClientVersion version) throws Exception {
+    void aBabyWithAChestIsHalfTheAdult(ClientVersion version) throws Exception {
         assertBaby(version, EntityTypeIds.DONKEY, 0.5F);
         assertBaby(version, EntityTypeIds.MULE, 0.5F);
+        assertBaby(version, EntityTypeIds.LLAMA, 0.5F);
+        assertBaby(version, EntityTypes.defaults().byKey("trader_llama").id(), 0.5F);
         assertBaby(version, EntityTypeIds.HORSE, version.isOlderThan(ClientVersion.V_26_1) ? 0.5F : 0.7F);
     }
 

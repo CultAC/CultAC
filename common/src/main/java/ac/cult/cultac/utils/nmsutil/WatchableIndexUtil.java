@@ -90,6 +90,16 @@ public final class WatchableIndexUtil {
         return version.atLeast(ProtocolVersion.V26_1) ? 18 : 17;
     }
 
+    /** The DATA_BABY_ID of a type that has one, or -1. Piglin's follows AbstractPiglin's one field. */
+    public static int baby(int type) {
+        if (EntityTypeUtil.isAgeable(type)) return AGEABLE_BABY;
+        return switch (EntityTypeUtil.getKey(type).getPath()) {
+            case "zombie", "husk", "drowned", "zombie_villager", "zombified_piglin", "frostbite", "zoglin" -> 16;
+            case "piglin" -> 17;
+            default -> -1;
+        };
+    }
+
     /** Whether {@link #getIndex} finds an entry. */
     public static boolean has(List<EntityMetadata.Entry> objects, int index) {
         if (objects instanceof EntityMetadata.Entries entries) return entries.has(index);

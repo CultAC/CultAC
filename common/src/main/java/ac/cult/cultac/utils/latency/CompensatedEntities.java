@@ -1841,9 +1841,10 @@ public class CompensatedEntities {
     }
 
     private void applyAgeableMetadata(PacketEntity entity, List<EntityMetadata.Entry> watchableObjects) {
-        if (!entity.isAgeable()) return;
+        int index = WatchableIndexUtil.baby(entity.type);
+        if (index < 0) return;
 
-        Object value = WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.AGEABLE_BABY);
+        Object value = WatchableIndexUtil.value(watchableObjects, index);
         // Required because bukkit Ageable doesn't align with minecraft's ageable
         if (value instanceof Boolean) {
             entity.isBaby = (boolean) value;
@@ -1852,7 +1853,7 @@ public class CompensatedEntities {
         } else {
             return;
         }
-        // AgeableMob#onSyncedDataUpdated refreshes dimensions on DATA_BABY_ID.
+        // AgeableMob, Zombie, Piglin and Zoglin#onSyncedDataUpdated refresh dimensions on DATA_BABY_ID.
         if (!player.isBedrockMovement()) entity.refreshDimensions(player);
     }
 

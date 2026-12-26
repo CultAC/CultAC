@@ -26,7 +26,8 @@ final class CameraEyeHeight {
         } else if (entity instanceof PacketEntityArmorStand stand) {
             var shape = stand.actionBounds(new SimpleCollisionBox(0, 0, 0, 0, 0, 0));
             if (stand.actionMarker()) height = 0;
-            else if (shape.maxY() < EntityTypeUtil.modelType(entity.type).height() * entity.dimensionScale) height = .9875F;
+            else if (shape.maxY() < EntityTypeUtil.modelType(entity.type).height() * entity.dimensionScale)
+                height = .9875F;
         } else if (entity instanceof PacketEntitySizeable sizeable) {
             if (EntityTypeUtil.isCubeMob(entity.type)) height *= sizeable.size;
             else if (type.equals("phantom")) height *= 1.0F + .15F * sizeable.size;
@@ -41,7 +42,12 @@ final class CameraEyeHeight {
 
     private static float baby(String type, float adult, EntityPose pose, ClientVersion version) {
         if (version.isOlderThan(ClientVersion.V_26_1)) {
-            return adult * (type.equals("turtle") ? .3F : .5F);
+            return switch (type) {
+                case "zombie", "husk", "drowned", "zombie_villager", "zombified_piglin" -> .93F;
+                case "piglin" -> .97F;
+                case "turtle" -> adult * .3F;
+                default -> adult * .5F;
+            };
         }
         // 26.2 concrete BABY_DIMENSIONS carry independent eye heights; using half
         // the adult eye height is incorrect even where body dimensions halve.
@@ -65,7 +71,7 @@ final class CameraEyeHeight {
             case "zombie_villager" -> .67F;
             case "hoglin", "zoglin" -> .625F;
             case "turtle" -> adult * .3F;
-            case "horse", "skeleton_horse", "zombie_horse", "donkey", "mule" -> adult * .7F;
+            case "horse", "skeleton_horse", "zombie_horse" -> adult * .7F;
             case "camel", "camel_husk" -> pose == EntityPose.SITTING ? .41F : 1.38F;
             default -> adult * .5F;
         };

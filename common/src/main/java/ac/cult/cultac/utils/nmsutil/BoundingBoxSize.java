@@ -133,9 +133,8 @@ public class BoundingBoxSize {
 
         // Vanilla Entity#positionRider subtracts the rider's current, scaled attachment
         // after the vehicle supplies its passenger point, including for stationary seats.
-        var vehicleAttachment =
-                baseDimensions(passenger)
-                        .vehicleAttachment(passenger.scale, getAttachmentYaw(passenger, player), roundedMth);
+        var vehicleAttachment = baseDimensions(passenger)
+                .vehicleAttachment(passenger.scale, getAttachmentYaw(passenger, player), roundedMth);
         return new Vec3(
                 x + passengerAttachment.x - vehicleAttachment.x(),
                 y + passengerAttachment.y - vehicleAttachment.y(),
@@ -425,7 +424,9 @@ public class BoundingBoxSize {
             return version.isNewerThanOrEquals(ClientVersion.V_26_1) ? 0.6F : 0.45F;
         if (version.isNewerThanOrEquals(ClientVersion.V_26_1)) {
             if (path.equals("goat")) return 0.55F;
-            if (EntityTypeUtil.isHorseFamily(entity.type)) return 0.7F;
+            // AbstractChestedHorse#babyDimensions and Llama.BABY_DIMENSIONS stay half the adult's.
+            if (EntityTypeUtil.isHorseFamily(entity.type) && !EntityTypeUtil.isChestedHorseFamily(entity.type))
+                return 0.7F;
         }
         return 0.5F;
     }
@@ -451,8 +452,6 @@ public class BoundingBoxSize {
             case "axolotl", "squid", "glow_squid" -> 0.5F;
             case "chicken" -> 0.3F;
             case "rabbit" -> 0.24F;
-            // AbstractChestedHorse#babyDimensions scales the adult's by 0.5, AbstractHorse's age scale is 0.7.
-            case "donkey", "mule" -> 1.3964844F * 0.5F;
             case "zombie",
                     "frostbite",
                     "drowned",
@@ -497,8 +496,6 @@ public class BoundingBoxSize {
             case "axolotl" -> 0.25F;
             case "chicken", "rabbit" -> 0.4F;
             case "squid", "glow_squid" -> 0.63F;
-            case "donkey" -> 1.5F * 0.5F;
-            case "mule" -> 1.6F * 0.5F;
             case "zombie",
                     "frostbite",
                     "drowned",
