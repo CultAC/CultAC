@@ -336,6 +336,14 @@ public class SimulationContext implements DebugText.Recordable {
         pistonShoveBeforeTravel = shove;
     }
 
+    /**
+     * Where this tick's Entity#baseTick finds the client: Level#tickBlockEntities of the tick before follows its
+     * LocalPlayer#sendPosition before 26.3, so a shove of that pass moved it from the place it reported.
+     */
+    public Vec3 getTravelStart() {
+        return pistonShoveBeforeTravel == null ? start : start.add(pistonShoveBeforeTravel);
+    }
+
     public DesyncStatus getLastOnGround() {
         return worldData.getLastOnGround();
     }

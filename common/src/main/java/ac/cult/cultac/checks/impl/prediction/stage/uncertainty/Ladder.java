@@ -39,6 +39,27 @@ public class Ladder implements UncertaintyHandler {
                         || context.getWorldData().mustBeInLiquid());
     }
 
+    /** The shove a trace holds beside its travel is an Entity#move of its own, which handleOnClimbable never sees. */
+    @Override
+    public MovementTrace handleMovementTrace(
+            CultPlayer player,
+            ValidMovements valid,
+            PredictionResult result,
+            SimulationContext context,
+            PredictionResult lastResult,
+            MovementTrace trace,
+            Vec3 end) {
+        Vec3 shove = trace.collisionBaseOffset();
+        PredVector moved = trace.position();
+        if (shove.lengthSqr() <= 1.0E-14) {
+            return trace.withPosition(handleUncertainty(player, valid, result, context, lastResult, moved, end));
+        }
+        PredVector travel = moved.with(moved.subtract(shove), "climb without the shove");
+        PredVector climbed =
+                handleUncertainty(player, valid, result, context, lastResult, travel, end.subtract(shove));
+        return climbed == travel ? trace : trace.withPosition(climbed.add(shove, "climb with the shove"));
+    }
+
     @Override
     public PredVector handleUncertainty(
             CultPlayer player,
@@ -163,7 +184,7 @@ public class Ladder implements UncertaintyHandler {
         double clampedX = CultMath.clamp(delta.x, -0.15F, 0.15F);
         double clampedZ = CultMath.clamp(delta.z, -0.15F, 0.15F);
         double clampedY = Math.max(delta.y, -0.15F);
-        Vec3 from = context.getStart();
+        Vec3 from = context.getTravelStart();
         // Only a Player suppresses sliding down, not the vehicle its rider sneaks on.
         if (clampedY < 0
                 && context.getVehicle() == null

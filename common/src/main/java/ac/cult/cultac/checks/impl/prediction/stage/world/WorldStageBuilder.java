@@ -115,21 +115,29 @@ public class WorldStageBuilder {
             PredictionResult lastPrediction,
             DesyncStatus lastOnGround) {
         Vec3 to = simulationContext.getEnd();
-        Vec3 from = simulationContext.getStart();
-        double deltaX = to.x - from.x;
-        double deltaZ = to.z - from.z;
+        Vec3 start = simulationContext.getStart();
+        Vec3 from = simulationContext.getTravelStart();
+        double deltaX = to.x - start.x;
+        double deltaZ = to.z - start.z;
 
         // -0.001 is mojang's magic value, not ours.
         double expandAmount = 0.001;
-        SimpleCollisionBox minFluid =
-                simulationContext.getFromMinimumExtent(minFluidBox).expand(-expandAmount);
-        SimpleCollisionBox maxFluid =
-                simulationContext.getFromMaximumExtent(maxFluidBox).expand(-expandAmount);
+        double shoveX = from.x - start.x;
+        double shoveY = from.y - start.y;
+        double shoveZ = from.z - start.z;
+        SimpleCollisionBox minFluid = simulationContext
+                .getFromMinimumExtent(minFluidBox)
+                .offset(shoveX, shoveY, shoveZ)
+                .expand(-expandAmount);
+        SimpleCollisionBox maxFluid = simulationContext
+                .getFromMaximumExtent(maxFluidBox)
+                .offset(shoveX, shoveY, shoveZ)
+                .expand(-expandAmount);
 
-        double minFluidReferenceY = simulationContext.getFromMinimumExtent(extentBox).minY;
+        double minFluidReferenceY = simulationContext.getFromMinimumExtent(extentBox).minY + shoveY;
         double maxFluidReferenceY = simulationContext.getVehicle() != null
                 ? minFluidReferenceY
-                : simulationContext.getFromMaximumExtent(extentBox).minY;
+                : simulationContext.getFromMaximumExtent(extentBox).minY + shoveY;
 
         FluidState minFluidState = getFluidState(player, minFluid, minFluidReferenceY);
         // Vehicles have the same thing as the fluid state as before.
@@ -458,7 +466,7 @@ public class WorldStageBuilder {
         if (!poseBoxDecidesSwim(player, context, poseBandOnly)) {
             return isInWater.determineOptimistically();
         }
-        Vec3 from = context.getStart();
+        Vec3 from = context.getTravelStart();
         return swimsIn(player, from, player.pose) || poseMayHoldSwim(player, from);
     }
 
@@ -547,7 +555,7 @@ public class WorldStageBuilder {
     // EntityFluidInteraction#update finds the eye only among the fluids inside Entity#getFluidInteractionBox.
     private static boolean eyeInWater(
             CultPlayer player, SimulationContext context, Pose pose, SimpleCollisionBox body) {
-        Vec3 from = context.getStart();
+        Vec3 from = context.getTravelStart();
         if (context.getVehicle() != null) {
             if (player.isBedrockMovement()) {
                 return ClientFluidQueries.eyesInWater(
@@ -578,7 +586,7 @@ public class WorldStageBuilder {
                 || world.isEyeInWater()
                 || context.getVersion().isOlderThan(ClientVersion.V_26_1)
                 || !context.getVersion().isOlderThanOrEquals(ClientVersion.V_26_3)
-                || bodyFluid(player, context.getStart(), context.getPose()).isInWater()) return world.isEyeInWater();
+                || bodyFluid(player, context.getTravelStart(), context.getPose()).isInWater()) return world.isEyeInWater();
         return eyeInWater(player, end, context.getPose(), extentBox);
     }
 
@@ -589,7 +597,7 @@ public class WorldStageBuilder {
     }
 
     private DesyncStatus sampleClimbingAtStart(CultPlayer player, SimulationContext context) {
-        Vec3 position = context.getStart();
+        Vec3 position = context.getTravelStart();
         DesyncStatus climbingAtStart = DesyncStatus.fromBoolean(
                 Collisions.onClimbable(player, position.x, position.y, position.z, context.isGliding()));
         return climbingAtStart;
