@@ -177,14 +177,27 @@ final class VehicleColliderGather {
      */
     static boolean mayLandOnEntity(CultPlayer player, PredictionResult result) {
         double landing = result.getTarget().y;
-        boolean still = result.getTarget().lengthSqr() == 0.0D;
-        boolean mayDescend = false;
         for (PredictionResult reality : result.getRealities()) {
             SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
-            mayDescend |= valid.minY < Math.min(landing, 0.0D);
+            if (valid.minY < Math.min(landing, 0.0D)) return mayStopAtEntity(player, result, false);
         }
-        if (!mayDescend) return false;
+        return false;
+    }
 
+    /** {@link #mayLandOnEntity} for a rise that ends under such an entity, which leaves the boat no vertical speed. */
+    static boolean mayRiseToEntity(CultPlayer player, PredictionResult result) {
+        double rise = result.getTarget().y;
+        if (rise < 0.0D) return false;
+        for (PredictionResult reality : result.getRealities()) {
+            SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
+            if (valid.maxY > rise) return mayStopAtEntity(player, result, true);
+        }
+        return false;
+    }
+
+    private static boolean mayStopAtEntity(CultPlayer player, PredictionResult result, boolean above) {
+        double stop = result.getTarget().y;
+        boolean still = result.getTarget().lengthSqr() == 0.0D;
         CompensatedEntities entities = player.compensatedEntities;
         SimpleCollisionBox box = result.getSimulationContext().getFromActualPose();
         PacketEntity vehicle = result.getSimulationContext().getVehicle();
@@ -192,39 +205,72 @@ final class VehicleColliderGather {
         SimpleCollisionBox scratch = new SimpleCollisionBox();
         for (PacketEntity entity : entities.entityMap.values()) {
             if (!EntityPositionWorlds.boatMayCollideWith(entity)
-                    || entities.isUntrackedRider(entity)
                     || entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
+            if (entities.isUntrackedRider(entity)) {
+                for (SimpleCollisionBox seat : seats(player, vehicle, entity)) {
+                    if (stops(EntityPositionWorlds.boundingBox(player, entity, seat), box, stop, still, above)) {
+                        return true;
+                    }
+                }
+                continue;
+            }
             // An entity that ticks before the ridden boat has stepped when the boat moves.
             SimpleCollisionBox stepped = EntityPositionWorlds.boxAfterItsTick(player, vehicle, entity);
             int count = stepped != null ? 1 : entity.possibleMovementCollisionBoxCandidateCount();
             for (int i = 0; i < count; i++) {
-                SimpleCollisionBox floor = EntityPositionWorlds.boundingBox(
+                SimpleCollisionBox other = EntityPositionWorlds.boundingBox(
                         player,
                         entity,
                         stepped != null
                                 ? scratch.set(stepped)
                                 : entity.possibleMovementCollisionBoxCandidate(i, scratch));
-                if (stopsDescent(floor, box, landing, still)) return true;
+                if (stops(other, box, stop, still, above)) return true;
             }
         }
         return false;
     }
 
+    /** Where untracked {@code rider} may sit while {@code vehicle} moves: Entity#rideTick seats it in its root's tick. */
+    private static List<SimpleCollisionBox> seats(CultPlayer player, PacketEntity vehicle, PacketEntity rider) {
+        if (rider.heldSeat != null) return List.of(rider.heldSeat.box().copy());
+        PacketEntity root = rider;
+        for (int hops = 0; root.getRiding() != null; hops++) {
+            // A riding cycle has no root and is never ticked.
+            if (hops > player.compensatedEntities.entityMap.size()) return List.of();
+            root = root.getRiding();
+        }
+        // The seat follows the centre and the feet of the box that holds every place of the root.
+        SimpleCollisionBox seat = player.compensatedEntities.currentMovementBox(rider);
+        SimpleCollisionBox all = root.getPossibleMovementCollisionBoxes();
+        SimpleCollisionBox stepped = EntityPositionWorlds.boxAfterItsTick(player, vehicle, root);
+        SimpleCollisionBox scratch = new SimpleCollisionBox();
+        List<SimpleCollisionBox> seats = new ArrayList<>();
+        for (int i = 0, count = stepped != null ? 1 : root.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
+            SimpleCollisionBox at = stepped != null ? stepped : root.possibleMovementCollisionBoxCandidate(i, scratch);
+            seats.add(seat.copy()
+                    .offset(
+                            (at.minX + at.maxX - all.minX - all.maxX) / 2.0D,
+                            at.minY - all.minY,
+                            (at.minZ + at.maxZ - all.minZ - all.maxZ) / 2.0D));
+        }
+        return seats;
+    }
+
     /**
-     * Whether the top of {@code floor} is under {@code box} and ends its descent after {@code landing}. Entity#move
-     * leaves the position alone when that cut move is at most 1.0E-7 long squared, so a boat that did not move may stand
-     * that far above it.
+     * Whether the top of {@code other} ends the descent of {@code box}, or its bottom the rise, after {@code stop}.
+     * Entity#move leaves the position alone when that cut move is at most 1.0E-7 long squared, so a boat that did not
+     * move may be that far from it.
      */
-    private static boolean stopsDescent(
-            SimpleCollisionBox floor, SimpleCollisionBox box, double landing, boolean still) {
+    private static boolean stops(
+            SimpleCollisionBox other, SimpleCollisionBox box, double stop, boolean still, boolean above) {
         double epsilon = SimpleCollisionBox.COLLISION_EPSILON;
-        double drop = floor.maxY - box.minY;
-        return floor.maxX - epsilon > box.minX
-                && floor.minX + epsilon < box.maxX
-                && floor.maxZ - epsilon > box.minZ
-                && floor.minZ + epsilon < box.maxZ
-                && drop < epsilon
-                && (Math.abs(drop - landing) < epsilon || still && drop * drop <= SHORTEST_CUT_MOVE_SQUARED);
+        double distance = above ? other.minY - box.maxY : other.maxY - box.minY;
+        return other.maxX - epsilon > box.minX
+                && other.minX + epsilon < box.maxX
+                && other.maxZ - epsilon > box.minZ
+                && other.minZ + epsilon < box.maxZ
+                && (above ? distance > -epsilon : distance < epsilon)
+                && (Math.abs(distance - stop) < epsilon || still && distance * distance <= SHORTEST_CUT_MOVE_SQUARED);
     }
 
     /**

@@ -40,6 +40,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     private PredictionResult zeroVerticalCarry;
     private PacketEntity zeroVerticalCarryVehicle;
     private int zeroVerticalCarryTick;
+    /** The last hand-over tick that left more than one vertical start open. */
+    private int handOverStartsTick = Integer.MIN_VALUE;
     private Carry zeroVerticalCarryKind = Carry.NONE;
     // Every vertical deltaMovement Carry.SPEEDS leaves possible.
     private double[] verticalCarrySpeeds;
@@ -97,6 +99,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     /** The client ran the tick whose end the timer rejects, which acceptedClientTick does not count. */
     public void onRejectedTickEnd() {
         zeroVerticalCarryTick--;
+        handOverStartsTick--;
         endClientTick(true);
     }
 
@@ -288,6 +291,15 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 border = DesyncStatus.FALSE;
             }
             lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, carry, epsilonMoves);
+            if (gather != DesyncStatus.FALSE && riding.isBoat() && handOver) {
+                // The report picks the start whose distance is nearest to the target, whichever the last gather left.
+                if (handOverStartsTick + 1 == tick || result.getInitialStartingVel().y != 0.0D) {
+                    lastOnGround = DesyncStatus.UNKNOWN;
+                }
+                handOverStartsTick = tick;
+                // The committed deltaMovement is the root's own distance, which a gather zeroes.
+                player.checkManager.getSimulationProcessor().addVerticalStarts(new double[] {0.0D});
+            }
             if (gather != DesyncStatus.TRUE && riding.isBoat() && !handOver) {
                 // The height shows none of these distances, and without a gather the deltaMovement keeps them.
                 player.checkManager
@@ -324,6 +336,14 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                     && VehicleColliderGather.borderAlone(player, result, moves) != DesyncStatus.FALSE) {
                 verticalMayStayAboveZero = riding;
             }
+        }
+
+        if (riding != null
+                && riding.isBoat()
+                && !handOver
+                && !player.isBedrockMovement()
+                && VehicleColliderGather.mayRiseToEntity(player, result)) {
+            player.checkManager.getSimulationProcessor().addVerticalStarts(new double[] {0.0D});
         }
 
         DesyncStatus nextLastOnGround = lastOnGround == null ? DesyncStatus.UNKNOWN : lastOnGround;

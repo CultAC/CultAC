@@ -65,6 +65,47 @@ class SecondRiderTakesBoatTest {
         }
     }
 
+    /** While the path still has the boat below its resting height, floatBoat lifts it: a stop that is no ground. */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, 0",
+        "V1_21_11, V_1_21_11, 1",
+        "V26_2, V_26_2, 0",
+        "V26_2, V_26_2, 1",
+        "V26_3, V_26_3, 0",
+        "V26_3, V_26_3, 1"
+    })
+    void aBoatStillRisingAlongItsPathIsNotOnTheGround(ProtocolVersion protocol, ClientVersion version, int ticksAfterSync)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            Vec3 end = takeOver(f, REST_Y - 1.0E-6, REST_Y + 1.0E-7, ticksAfterSync, true);
+            // Only the last of the path's three steps puts the boat above its resting height.
+            for (int tick = ticksAfterSync; tick < 2; tick++) {
+                PredictionResult result = f.rideTick(end, false);
+                assertTrue(result.getFlags().isEmpty(), describe(result));
+                assertEquals(0.0, groundViolations(f));
+            }
+            for (int tick = 0; tick < 3; tick++) {
+                f.rideTick(end, true);
+                assertEquals(0.0, groundViolations(f), "tick " + tick);
+            }
+        }
+    }
+
+    /** The path's second step takes the boat past its resting height, so floatBoat sinks it from there on. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    void aBoatPastItsRestingHeightBeforeItsPathEndsIsOnTheGround(ProtocolVersion protocol, ClientVersion version)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            Vec3 end = takeOver(f, REST_Y - 1.0E-6, REST_Y + 6.0E-7, 0, true);
+            for (int tick = 0; tick < 5; tick++) {
+                f.rideTick(end, tick > 0);
+                assertEquals(0.0, groundViolations(f), "tick " + tick);
+            }
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
     void aFloatingBoatWithNothingNearItIsNotOnTheGround(ProtocolVersion protocol, ClientVersion version)

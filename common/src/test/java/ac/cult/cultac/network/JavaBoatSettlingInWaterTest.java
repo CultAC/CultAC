@@ -286,6 +286,39 @@ class JavaBoatSettlingInWaterTest {
         }
     }
 
+    /**
+     * A boat that rises to the feet of a player who stands on it stops there with no vertical deltaMovement left, so its
+     * next falls start from 0.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("releases")
+    void aBoatThatRisesToTheFeetOfAPlayerSendsItsGround(String release, ClientVersion version) throws Exception {
+        for (double gap : new double[] {3.7E-8, 1.0E-7, 1.4E-7}) {
+            Boat boat = new Boat();
+            boat.y = REST_Y + 2.1E-7;
+            boat.z = 0.5;
+            try (var f = mount(version, boat.at(), false)) {
+                // From 26.3 a mounted boat follows the path its spawn left for three more ticks.
+                for (int tick = 0; tick < 5; tick++) {
+                    boat.tick(false, false);
+                    f.rideTick(boat.at(), false);
+                }
+                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 2.331E-7, 0.0));
+                boat.y += gap;
+                boat.vy = 0.0;
+                Vec3 on = new Vec3(X, boat.y + 0.5625F, boat.z);
+                f.player.compensatedEntities.addEntity(COW, EntityTypeIds.PLAYER, on, 0, 0, 0);
+                f.rideTick(boat.at(), false);
+                assertEquals(0.0, violations(f), release + " gap " + gap + " rose");
+                for (int tick = 0; tick < 5; tick++) {
+                    boat.tick(false, true);
+                    f.rideTick(boat.at(), boat.ground);
+                    assertEquals(0.0, violations(f), release + " gap " + gap + " tick " + tick);
+                }
+            }
+        }
+    }
+
     /** With nothing to gather a settling boat reports no ground. */
     @ParameterizedTest(name = "{0} drop {2}")
     @MethodSource("drops")
