@@ -18,11 +18,14 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.PistonData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
@@ -53,6 +56,10 @@ public final class CompensatedWorldPistons {
     private Direction noClip;
     // The last block-entity pass's shoves of the local player; null when it had none or the position was set since.
     private UnreportedShove unreportedShove;
+    // Entity#getBlockSpeedFactor of every shove of the last pass, multiplied; 1 without one.
+    private float shoveSpeedFactor = 1.0F;
+    // Whether an entity may have ended a shove of that pass elsewhere.
+    private boolean shoveSpeedFactorOpen;
     // The unreportedShove of the pass before the one that ended this client tick.
     private UnreportedShove shoveBeforeTick;
     private boolean judgesEndedTravel;
@@ -369,7 +376,22 @@ public final class CompensatedWorldPistons {
         if (!activePistons.isEmpty()) activePistons.removeIf(data -> data.getTransaction() < transactionId);
     }
 
+    /**
+     * What the pass that ended this client tick multiplies the x and z of the player's deltaMovement by: Entity#move
+     * ends with Entity#getBlockSpeedFactor for MoverType.PISTON too. 1 where the pass is not modeled for the client.
+     */
+    public float shoveSpeedFactor() {
+        return shoveSpeedFactor;
+    }
+
+    /** Whether an entity may have ended a shove elsewhere, on a block with another factor. */
+    public boolean isShoveSpeedFactorOpen() {
+        return shoveSpeedFactorOpen;
+    }
+
     void tickClientTickEnd() {
+        shoveSpeedFactor = 1.0F;
+        shoveSpeedFactorOpen = false;
         shoveBeforeTick = unreportedShove;
         unreportedShove = null;
         fitsBeforePass = null;
@@ -842,6 +864,10 @@ public final class CompensatedWorldPistons {
                 finishMovingPistonState(state);
             }
         }
+        if (pass != null) {
+            shoveSpeedFactor = pass.speedFactor;
+            shoveSpeedFactorOpen = pass.mayMeetEntity;
+        }
         if (pass != null && (pass.moved || pass.cutVertically)) {
             unreportedShove = new UnreportedShove(
                     pass.from, pass.position, pass.onGround, pass.cutVertically, pass.mayMeetEntity);
@@ -976,6 +1002,7 @@ public final class CompensatedWorldPistons {
         boolean moved;
         private boolean cutVertically;
         private boolean mayMeetEntity;
+        private float speedFactor = 1.0F;
 
         private ShovePass(Vec3 from, SimpleCollisionBox box, boolean onGround, boolean localPlayer) {
             this.from = from;
@@ -1100,6 +1127,19 @@ public final class CompensatedWorldPistons {
             onGround = wanted.y < 0.0D && wanted.y != collided.y;
             moved |= applied.x != 0.0D || applied.y != 0.0D || applied.z != 0.0D;
             cutVertically |= wanted.y != 0.0D && (entity || wanted.y != collided.y);
+            if (localPlayer) speedFactor *= blockSpeedFactor(applied);
+        }
+
+        /** LivingEntity#getBlockSpeedFactor where the shove {@code applied} left the player. */
+        private float blockSpeedFactor(Vec3 applied) {
+            // Entity#checkSupportingBlock clears the supporting block of an entity off the ground.
+            MainSupportingBlockData support = onGround
+                    ? player.checkManager.getSimulationProcessor().mainSupportingBlockAfter(box, applied, true)
+                    : new MainSupportingBlockData(null, false);
+            return CultMath.lerp(
+                    (float) player.compensatedEntities.getSelf().movementEfficiency,
+                    BlockProperties.getBlockSpeedFactor(player, support, position),
+                    1.0F);
         }
     }
 

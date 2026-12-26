@@ -92,6 +92,7 @@ import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.latency.UnsentSlotStart;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -548,6 +549,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
             }
         }
+        if (!this.player.isBedrockMovement()) this.slowByPistonShoves();
         if (this.player.packetStateData.flyingStopAfterTravel) {
             this.stopFlyingAfterTravel();
         }
@@ -555,6 +557,23 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (!aiStepSkipped) this.recordInputItemUse();
         this.endTickForChangedStuckSpeed(aiStepSkipped);
         this.player.packetEntityReplication.tickEntitiesAfterTravel();
+    }
+
+    /** The Entity#getBlockSpeedFactor of the piston shoves after this tick's travel, on the velocity it left. */
+    private void slowByPistonShoves() {
+        CompensatedWorldPistons pistons = this.player.compensatedWorld.pistons;
+        float factor = pistons.shoveSpeedFactor();
+        if (factor == 1.0F) return;
+        Set<Vec3> slowed = new HashSet<>();
+        for (Vec3 velocity : this.validPlayerStartingVels) {
+            if (pistons.isShoveSpeedFactorOpen()) slowed.add(velocity);
+            slowed.add(new Vec3(velocity.x * factor, velocity.y, velocity.z * factor));
+        }
+        this.validPlayerStartingVels = slowed;
+        if (this.profileCarry instanceof JavaPredictionCarry carry
+                && carry.actor() == this.player.compensatedEntities.getSelf()) {
+            this.profileCarry = carry.withSpeedFactor(factor, pistons.isShoveSpeedFactorOpen());
+        }
     }
 
     /** LocalPlayer#modifyInput of the client tick that ends: the item in use slows no passenger's input. */
