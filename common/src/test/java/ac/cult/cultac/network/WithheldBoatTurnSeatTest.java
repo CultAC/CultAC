@@ -69,6 +69,28 @@ class WithheldBoatTurnSeatTest {
         }
     }
 
+    /** ClientPacketListener#handleMoveVehicle answers between two ticks: the answer is not the next tick's move. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_4", "V_1_21_11", "V_26_2", "V_26_3"})
+    void aBoatTurnsInAWithheldTickAfterAnAnsweredVehicleMove(ClientVersion version) throws Exception {
+        try (var answered = driven(version);
+                var twin = driven(version)) {
+            answered.serverMoveVehicle(AT, 0, 0);
+            var answer = answered.moveVehicle(AT, 0, 0, true);
+            assertTrue(answer.answersTeleport());
+            answered.pongThrough(answered.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 3; tick++) {
+                withholdTick(answered);
+                withholdTick(twin);
+                assertEquals(
+                        twin.player.boatData.clientYaw(boat(twin)),
+                        answered.player.boatData.clientYaw(boat(answered)),
+                        "tick " + tick);
+                assertNotEquals(0, twin.player.boatData.clientYaw(boat(twin)));
+            }
+        }
+    }
+
     private static void assertServersYaw(JavaTickFixture f) {
         assertEquals(boat(f).clientPhysicalYaw, f.player.boatData.clientYaw(boat(f)));
     }
@@ -84,6 +106,14 @@ class WithheldBoatTurnSeatTest {
 
     /** A driven boat that turned in a tick before the client read a correction. */
     private static JavaTickFixture turnedInAWithheldTick(ClientVersion version) throws Exception {
+        var f = driven(version);
+        withholdTick(f);
+        assertNotEquals(boat(f).clientPhysicalYaw, f.player.boatData.clientYaw(boat(f)), "the boat did not turn");
+        return f;
+    }
+
+    /** A boat just mounted, with the left key held. */
+    private static JavaTickFixture driven(ClientVersion version) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
         f.addRemotePlayer(OTHER, AT.add(3, 0, 0), GameMode.SURVIVAL);
@@ -96,13 +126,15 @@ class WithheldBoatTurnSeatTest {
         f.player.checkManager.getSimulationProcessor().seedStartingVelocity(Vec3.ZERO);
         f.input(new ServerboundPlayerInput(false, false, true, false, false, false, false));
         f.tickEnd();
+        return f;
+    }
+
+    private static void withholdTick(JavaTickFixture f) {
         f.player.getSetbackTeleportUtil().executeNonSimulatingSetback();
         assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "no correction is pending");
         var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
         assertTrue(f.moveVehicle(AT, -1, 0, true).isCancelled());
         f.tickEnd();
-        assertNotEquals(boat(f).clientPhysicalYaw, f.player.boatData.clientYaw(boat(f)), "the boat did not turn");
-        return f;
     }
 }

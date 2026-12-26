@@ -775,15 +775,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         boolean startedOnGround = tickMove && clientReportsOnGround && !vehicles.clientHoldsAirborne(root);
         boolean claimsAir = clientReportsOnGround && !packet.onGround();
         if (tickMove) vehicles.onTickMoveGround(root, !claimsAir);
-        // ClientPacketListener#handleMoveVehicle answers between two ticks, and the next need not steer such a root.
-        boolean answersBetweenTicks =
-                teleport.isTeleport() && !paired && root != null && vehicles.isSteeredWithItem(root);
-        if (fromClientTick && !answersBetweenTicks) {
+        // ClientPacketListener#handleMoveVehicle answers between two ticks: an answer is no tick's move.
+        if (fromClientTick && !teleport.isTeleport()) {
             state.clientTickVehicleMoveThisClientTick = true;
-            if (!teleport.isTeleport()) {
-                state.receivedMovementThisClientTick = true;
-                state.sentPositionCache.onTickVehicleMovement();
-            }
+            state.receivedMovementThisClientTick = true;
+            state.sentPositionCache.onTickVehicleMovement();
         }
 
         // LocalPlayer#tick sends one vehicle move per client tick, after the root's own tick.
