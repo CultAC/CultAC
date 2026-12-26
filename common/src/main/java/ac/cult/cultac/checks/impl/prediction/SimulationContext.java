@@ -893,6 +893,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", horseInputs=").append(horseInputs);
         sb.append(", boatInputs=").append(boatInputs);
         sb.append(", keys=").append(keys);
+        sb.append(", unreportedSprintHit=").append(unreportedSprintHit);
         sb.append(", lastTickMainSupportingBlockData=").append(lastTickMainSupportingBlockData);
         sb.append(", pose=").append(pose);
         sb.append(", scale=").append(scale);
