@@ -12,6 +12,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.utils.latency.ClientBlockEntityPass;
 import ac.cult.cultac.utils.data.ClientPistonDeltas;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
@@ -224,10 +225,9 @@ public final class PassengerRideTick {
 
     /**
      * Where the passenger is after a client tick that left it on {@code seats} and then ran the Level#tickBlockEntities
-     * of the tick in progress. The recorded states do not change.
+     * {@code pass}. The recorded states do not change.
      */
-    public List<Vec3> afterBlockEntities(CultPlayer player, List<Vec3> seats) {
-        var pass = player.compensatedWorld.nextBlockEntityPass();
+    public List<Vec3> afterBlockEntities(CultPlayer player, List<Vec3> seats, ClientBlockEntityPass pass) {
         if (pass.isEmpty() || states.isEmpty()) return seats;
         var positions = new ArrayList<Vec3>();
         for (State state : states) {

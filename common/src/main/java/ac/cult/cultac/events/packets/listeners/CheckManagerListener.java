@@ -83,6 +83,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
+import ac.cult.cultac.utils.latency.ClientBlockEntityPass;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
@@ -1478,6 +1479,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.checkManager.doChecksWithKnownLook();
             BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
             if (useRotation != null) useRotation.onRejectedTickEnd();
+            ClientBlockEntityPass pass = player.compensatedWorld.onRejectedTickEnd();
             player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
             player.checkManager.getSimulationProcessor().travelRejectedSilentTick();
             endRejectedBoatTick(player);
@@ -1501,7 +1503,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // ClientLevel#tickNonPassenger ticks the mount before Entity#rideTick seats the player on it.
             player.packetEntityReplication.onRejectedTickEnd();
             player.compensatedEntities.vehicles.onRejectedTickEnd();
-            player.compensatedEntities.onRejectedTickEnd();
+            player.compensatedEntities.onRejectedTickEnd(pass);
             player.checkManager.getSimulationProcessor().onTickAfterRejected();
             PlayerObserver observer = player.observer;
             if (observer != null) observer.tickRejected();

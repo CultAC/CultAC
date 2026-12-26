@@ -2041,6 +2041,19 @@ public class CompensatedWorld {
         processPendingReinterns();
     }
 
+    /**
+     * ClientLevel#tickTime of a client tick whose end the timer rejected. Returns the Level#tickBlockEntities pass that ran
+     * before it.
+     */
+    public ClientBlockEntityPass onRejectedTickEnd() {
+        if (player.isBedrockMovement()) return ClientBlockEntityPass.EMPTY;
+        ClientBlockEntityPass pass = nextBlockEntityPass();
+        endedTickGameTime = clientGameTime;
+        if (clientRunsNormally()) clientClocks.tick(++clientGameTime);
+        clientEnvironment.tick();
+        return pass;
+    }
+
     /** A pass mover with its Level#blockEntityTickers position. */
     record OrderedMover(long order, ClientBlockEntityPass.Mover mover) {}
 
