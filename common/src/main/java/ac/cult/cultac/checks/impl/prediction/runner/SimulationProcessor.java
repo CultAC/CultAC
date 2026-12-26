@@ -2218,7 +2218,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
         // Standing still does not explain this tick, and nothing the client sent says that it stood still.
         if (unreported && !result.getFlags().isEmpty()) result.exempt();
-        if (result.getFlags().isEmpty() && !result.isExempt() && !result.isGroundHeld()) {
+        if (result.getFlags().isEmpty()
+                && (!result.isExempt() || !unreported && this.landedFromFlight(result))
+                && !result.isGroundHeld()) {
             PredictionResult committed = result;
             if (end != position) {
                 // The withheld position lies anywhere within the threshold; the client is where it travelled.
@@ -2470,6 +2472,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean isExempt(MovementProfile movementProfile, SimulationContext context) {
         return this.isMovementModeExempt(movementProfile, context)
                 || this.player.getSetbackTeleportUtil().shouldBlockMovement();
+    }
+
+    /** Whether a still tick explains {@code result}, which is exempt only because the player flew a moment ago. */
+    private boolean landedFromFlight(PredictionResult result) {
+        return !this.player.isBedrockMovement()
+                && result.getOffset() < SILENT_TRAVEL_OFFSET
+                && !this.player.isFlying
+                && this.lastFlying.hasOccurredSince(2)
+                && !this.player.isInBed
+                && this.player.gamemode != GameMode.SPECTATOR
+                && !this.isClientSpectator()
+                && this.player.cameraEntity.isSelf()
+                && result.getSimulationContext().getVehicle() == null
+                && !this.player.getSetbackTeleportUtil().shouldBlockMovement();
     }
 
     private boolean isMovementModeExempt(MovementProfile movementProfile, SimulationContext context) {
