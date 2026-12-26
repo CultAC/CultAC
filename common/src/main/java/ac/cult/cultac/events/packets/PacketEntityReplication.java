@@ -753,7 +753,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (entity == locallyTickedRoot) {
             return false;
         }
+        Vec3 beforeStep = entity.clientPhysicalPositionExact ? entity.clientPhysicalPosition : null;
         entity.onMovement(player, highBound);
+        vehicles.pushUnsteeredMountByCurrents(entity, beforeStep);
         if (entity == player.compensatedEntities.selfRidingRoot()) entity.hangRestingBat(player);
         Vec3 unpushed = entity.unpushedDeltaMovement() == entity.deltaMovement ? null : entity.unpushedDeltaMovement();
         if (entity.deltaMovement != Vec3.ZERO) {

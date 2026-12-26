@@ -40,6 +40,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -153,21 +154,24 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     public void onClientTickEnd() {
-        PacketEntity root = getVelocityMovementVehicle();
+        endUncontrolledRootTick(getVelocityMovementVehicle());
+        entities.updatePassengerPositions();
+    }
+
+    /** Ends the client tick of a root the client does not move, after its interpolation step and its currents. */
+    void endUncontrolledRootTick(@Nullable PacketEntity root) {
         settleUncontrolledRoot(root);
         if (decaysAsUncontrolledRoot(root)) {
             decayUncontrolledRootVelocity(root);
         }
         itemSteeredStates.ticked(root);
-
-        entities.updatePassengerPositions();
     }
 
     /**
      * A root the client does not move rests on its tracked server position once its interpolation has ended. A pig or
      * strider stays where the last tick that steered it left it until a server move takes it on.
      */
-    void settleUncontrolledRoot(@Nullable PacketEntity root) {
+    private void settleUncontrolledRoot(@Nullable PacketEntity root) {
         if (player.isBedrockMovement()
                 || root == null
                 || isItemControlledVehicleType(root)
@@ -202,27 +206,25 @@ public final class CompensatedVehicleState implements Debuggable {
         if (!itemSteered) itemSteeredStates.tick(root, eitherHand, () -> tickUnsteeredRoot(root));
     }
 
-    /** {@link #onClientTickEnd} of a pig or strider the player rides, for a tick whose end the timer rejects. */
-    void endRejectedItemTick(@Nullable PacketEntity root) {
-        if (!isItemControlledVehicleType(root)) return;
-        if (decaysAsUncontrolledRoot(root)) decayUncontrolledRootVelocity(root);
-        itemSteeredStates.ticked(root);
-    }
-
     /** The client tick of {@code entity} outside any riding tree, on the other states its last rider left it in. */
     public void tickLeftRootStates(PacketEntity entity) {
         if (!itemSteeredStates.leftBy(entity)) return;
         itemSteeredStates.tickLeft(entity, () -> {
-            entity.recordAiStepInterpolation();
-            entity.onMovement(player, true);
+            stepAndPush(entity);
             tickRemoteLivingVelocity(entity);
         });
     }
 
     private void tickUnsteeredRoot(PacketEntity root) {
-        root.recordAiStepInterpolation();
-        root.onMovement(player, true);
+        stepAndPush(root);
         decayUncontrolledRootVelocity(root);
+    }
+
+    private void stepAndPush(PacketEntity mount) {
+        mount.recordAiStepInterpolation();
+        Vec3 beforeStep = mount.clientPhysicalPositionExact ? mount.clientPhysicalPosition : null;
+        mount.onMovement(player, true);
+        pushUnsteeredMountByCurrents(mount, beforeStep);
     }
 
     private void startItemTick() {
@@ -427,7 +429,7 @@ public final class CompensatedVehicleState implements Debuggable {
         }
     }
 
-    /** Whether {@link #onClientTickEnd} takes this root's LivingEntity#aiStep damping. */
+    /** Whether {@link #endUncontrolledRootTick} takes this root's LivingEntity#aiStep damping. */
     private boolean decaysAsUncontrolledRoot(@Nullable PacketEntity root) {
         return !player.isBedrockMovement()
                 && root != null
@@ -474,6 +476,43 @@ public final class CompensatedVehicleState implements Debuggable {
                 || velocity.equals(Vec3.ZERO)
                 || !isRiderlessRoot(entity)) return;
         entity.deltaMovement = uncontrolledLivingAiStep(velocity, aiStepInterpolates(entity));
+    }
+
+    /**
+     * Entity#baseTick's push by the currents a mount's box touches, before {@link #uncontrolledLivingAiStep}. It is in
+     * the delta movement of a mount no player steers too, whose first steered travel moves it by all of it. The box is
+     * the one before the interpolation step, {@code beforeStep}, through 26.2 and the one after it from 26.3.
+     */
+    public void pushUnsteeredMountByCurrents(PacketEntity entity, @Nullable Vec3 beforeStep) {
+        if (player.isBedrockMovement() || !isPushedMount(entity)) return;
+        boolean carriesSelf = entity == entities.playerEntity.getRiding();
+        if (!carriesSelf && !isRiderlessRoot(entity) || entity.riding != null) return;
+        if (entity.passengers.size() > 1 && entity.passengers.get(0) != entities.playerEntity) return;
+        Vec3 at = player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                ? beforeStep
+                : entity.clientPhysicalPositionExact ? entity.clientPhysicalPosition : null;
+        if (at == null) return;
+        SimpleCollisionBox box = GetBoundingBox.getPacketEntityBoundingBox(pushBox, player, at.x, at.y, at.z, entity);
+        Vec3 unpushed = entity.unpushedDeltaMovement();
+        Vec3 velocity = WaterCurrent.withNonPlayerCurrents(player, box, entity.deltaMovement);
+        entity.setPushedDeltaMovement(
+                velocity,
+                unpushed == entity.deltaMovement
+                        ? velocity
+                        : WaterCurrent.withNonPlayerCurrents(player, box, unpushed));
+        if (!carriesSelf) return;
+        List<Vec3> velocities = new ArrayList<>();
+        for (Vec3 start : player.checkManager.getSimulationProcessor().getValidPlayerStartingVels()) {
+            Vec3 pushed = WaterCurrent.withNonPlayerCurrents(player, box, start);
+            if (!velocities.contains(pushed)) velocities.add(pushed);
+        }
+        player.checkManager.getSimulationProcessor().seedStartingVelocities(velocities);
+    }
+
+    private static boolean isPushedMount(PacketEntity entity) {
+        return entity instanceof PacketEntityHorse
+                || entity instanceof PacketEntityHappyGhast
+                || entity instanceof PacketEntityRideable;
     }
 
     /**

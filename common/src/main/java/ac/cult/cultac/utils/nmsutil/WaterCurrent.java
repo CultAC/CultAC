@@ -94,6 +94,15 @@ public final class WaterCurrent {
         return impulse == null ? velocity : velocity.add(FluidCurrent.pushedImpulse(velocity.x, velocity.z, impulse));
     }
 
+    /** {@code velocity} after Entity#updateFluidInteraction pushes a non-player entity in {@code entityBox}. */
+    public static Vec3 withNonPlayerCurrents(CultPlayer player, SimpleCollisionBox entityBox, Vec3 velocity) {
+        if (sumsImpulses(player)) return withSummedNonPlayerCurrents(player, entityBox, velocity);
+        Vec3 water = calculateNonPlayerWaterCurrent(player, entityBox, velocity);
+        if (water != null) velocity = velocity.add(water);
+        Vec3 lava = calculateFluidCurrent(player, entityBox, false, velocity, FluidTags.LAVA, lavaCurrentScale(player));
+        return lava == null ? velocity : velocity.add(lava);
+    }
+
     public static Vec3 calculateNonPlayerWaterCurrent(
             CultPlayer player, SimpleCollisionBox entityBox, Vec3 velocityBeforeCurrent) {
         return calculateWaterCurrent(player, entityBox, false, velocityBeforeCurrent);
