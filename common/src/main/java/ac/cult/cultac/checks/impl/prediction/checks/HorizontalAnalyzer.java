@@ -578,7 +578,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         CollideAxisData.CollideResult axisCollide =
                 collide == null ? null : axis == Collisions.Axis.X ? collide.getX() : collide.getZ();
         if (axisCollide == null || !axisCollide.isLikelyCollide()) return 0;
-        if (axisCollide.getSide() == 0) return flushFaces(player, result, axis);
+        if (axisCollide.getSide() == 0) return flushFaces(player, result, axis) | flushFacesAtEnd(player, result, axis);
         double moved = axis == Collisions.Axis.X ? result.getTarget().x : result.getTarget().z;
         double past = axisCollide.getSide() * (moved - axisCollide.getResult());
         if (!(past > SimpleCollisionBox.COLLISION_EPSILON)) return 0;
@@ -610,9 +610,34 @@ public class HorizontalAnalyzer implements EngineCheck {
                 ? null
                 : result.getValidMovements().getClosestTrace();
         if (player == null || result.getSimulationContext() == null || trace == null) return 0;
-        SimpleCollisionBox box =
-                result.getSimulationContext().getFromActualPose().copy().offset(trace.position());
-        double moved = axis == Collisions.Axis.X ? trace.position().x : trace.position().z;
+        return flushFaces(
+                player,
+                result.getSimulationContext().getFromActualPose().copy().offset(trace.position()),
+                axis == Collisions.Axis.X ? trace.position().x : trace.position().z,
+                axis);
+    }
+
+    /**
+     * {@link #flushFaces(CultPlayer, PredictionResult, Collisions.Axis)} where the reported travel ends: the accepted
+     * move lacks the key input that took the travel to a face the probe could not place.
+     */
+    private static int flushFacesAtEnd(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
+        MovementTrace trace = result.getValidMovements() == null
+                ? null
+                : result.getValidMovements().getClosestTrace();
+        if (player == null || result.getSimulationContext() == null || trace == null) return 0;
+        Vec3 end = result.getSimulationContext().getPacketMovement();
+        Vec3 shove = trace.collisionBaseOffset();
+        Vec3 travel = end.subtract(shove);
+        if (player.compensatedWorld.pistons.reportsAfterBlockEntities()) end = travel;
+        return flushFaces(
+                player,
+                result.getSimulationContext().getFromActualPose().copy().offset(end),
+                axis == Collisions.Axis.X ? travel.x : travel.z,
+                axis);
+    }
+
+    private static int flushFaces(CultPlayer player, SimpleCollisionBox box, double moved, Collisions.Axis axis) {
         double probe = SimpleCollisionBox.COLLISION_EPSILON;
         List<SimpleCollisionBox> colliders = player.entityCollisionBoxes();
         SimpleCollisionBox query = axis == Collisions.Axis.X
