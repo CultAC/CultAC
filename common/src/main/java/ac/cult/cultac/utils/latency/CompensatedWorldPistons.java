@@ -641,7 +641,8 @@ public final class CompensatedWorldPistons {
             if (currentPass && movementBoxes.isEmpty()) continue;
             double movementAmount = 0.0D;
             for (SimpleCollisionBox box : movementBoxes) {
-                if (playerBox.isIntersected(box)) {
+                // The box a client reports after block entities is computed from its travel, not reported.
+                if (currentPass ? playerBox.isIntersected(box) : overlaps(playerBox, box)) {
                     movementAmount =
                             Math.max(movementAmount, movementNeededToExit(box, data.getMovementDirection(), playerBox));
                 } else if (currentPass
@@ -655,7 +656,9 @@ public final class CompensatedWorldPistons {
             boolean movementIntersects = movementAmount > 0.0D;
             boolean sourceFixIntersects = !data.retractingSourceFixBoxes.isEmpty()
                     && (!currentPass || hasCurrentRetractingSource(data))
-                    && intersectsAny(playerBox, data.retractingSourceFixBoxes);
+                    && (currentPass
+                            ? intersectsAny(playerBox, data.retractingSourceFixBoxes)
+                            : overlapsAny(playerBox, data.retractingSourceFixBoxes));
 
             if (!movementIntersects && !sourceFixIntersects) {
                 continue;
@@ -763,6 +766,21 @@ public final class CompensatedWorldPistons {
             if (movementNeededToExit(area, direction, end)
                     >= -PISTON_ENTITY_PUSH_EPSILON - SimpleCollisionBox.COLLISION_EPSILON) return true;
         }
+        return false;
+    }
+
+    /** AABB#intersects, by which PistonMovingBlockEntity finds the entities it moves: any overlap counts. */
+    private static boolean overlaps(SimpleCollisionBox box, SimpleCollisionBox other) {
+        return box.minX < other.maxX
+                && box.maxX > other.minX
+                && box.minY < other.maxY
+                && box.maxY > other.minY
+                && box.minZ < other.maxZ
+                && box.maxZ > other.minZ;
+    }
+
+    private static boolean overlapsAny(SimpleCollisionBox box, List<SimpleCollisionBox> others) {
+        for (SimpleCollisionBox other : others) if (overlaps(box, other)) return true;
         return false;
     }
 
@@ -1045,7 +1063,7 @@ public final class CompensatedWorldPistons {
             Direction direction = state.movementDirection();
             double movement = 0.0D;
             for (SimpleCollisionBox area : state.getCurrentMovementCollisionBoxes(world, state.pos())) {
-                if (box.isIntersected(area)) movement = Math.max(movement, movementNeededToExit(area, direction, box));
+                if (overlaps(box, area)) movement = Math.max(movement, movementNeededToExit(area, direction, box));
             }
             if (movement > 0.0D) {
                 move(direction, direction, pushFor(movement));
@@ -1062,7 +1080,7 @@ public final class CompensatedWorldPistons {
         // PistonMovingBlockEntity#fixEntityWithinPistonBase
         private void fixWithinBase(BlockPos pos, Direction direction) {
             SimpleCollisionBox base = blockBox(pos);
-            if (!box.isIntersected(base)) return;
+            if (!overlaps(box, base)) return;
             Direction out = direction.getOpposite();
             SimpleCollisionBox inside = new SimpleCollisionBox(
                     Math.max(box.minX, base.minX),
@@ -1084,7 +1102,7 @@ public final class CompensatedWorldPistons {
                         state.pos(),
                         new SimpleCollisionBox(0.0D, honey.maxY, 0.0D, 1.0D, 1.5000010000000001D, 1.0D),
                         state.progress());
-                if (box.isIntersected(above)
+                if (overlaps(box, above)
                         && (state.pos().equals(support)
                                 || position.x >= above.minX
                                         && position.x <= above.maxX
