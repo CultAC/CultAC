@@ -151,6 +151,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private PredictionResult touchAttackTick;
 
     boolean lastWorldEyeInWater = false;
+    /** The eye the last Entity#rideTick sampled. */
+    private boolean rideTickEyeInWater;
     PredCheckRunner flagger = new PredCheckRunner(this.player);
     private final TeleportGroundHold groundHold = new TeleportGroundHold(this.player);
     private final UnsentLook unsentLook = new UnsentLook();
@@ -1952,7 +1954,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         this.startingVelsBeforeRide = null;
         this.player.riptideSpinCertain = false;
-        this.lastWorldEyeInWater = WorldStageBuilder.passengerEyeInWater(this.player);
+        this.rideTickEyeInWater = WorldStageBuilder.passengerEyeInWater(this.player);
+        this.lastWorldEyeInWater = this.rideTickEyeInWater;
         Vec3 seat = this.player.compensatedEntities.lastRideTickSeat();
         if (seat == null) {
             this.passengerRideTick.record(this.player, this.player.x, this.player.y, this.player.z, true);
@@ -1965,6 +1968,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.player.compensatedEntities.playerEntity.getRiding(),
                 seat,
                 this.passengerRideTick.inFluid());
+        // Player#updatePlayerPose ends the passenger's own tick, before Entity#positionRider seats it again.
+        Vec3 at = seat == null ? new Vec3(this.player.x, this.player.y, this.player.z) : seat;
+        Pose pose = this.player.updatedPose(false, at.x, at.y, at.z);
+        if (pose == this.player.pose) return;
+        float pickScale = this.player.pickScale;
+        this.player.refreshPlayerPose(pose);
+        this.player.pickScale = pickScale;
     }
 
     /** Whether the current ride has executed Entity#rideTick, rather than only passenger packet handlers. */
@@ -3804,8 +3814,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return info != null && info.mode() == GameMode.SPECTATOR;
     }
 
-    /** Whether the eye of the last predicted tick was in water at its end; a new LocalPlayer's is not. */
+    /**
+     * Whether the eye of the last predicted tick, or of the ride tick the player got off after, was in water at its
+     * end; a new LocalPlayer's is not.
+     */
     public boolean lastTickLeftEyeInWater(@Nullable PredictionResult lastPrediction) {
+        if (this.rideTicksSinceLastPrediction && !this.lastPredictionOfReplacedPlayer) return this.rideTickEyeInWater;
         return lastPrediction != null
                 && !this.lastPredictionOfReplacedPlayer
                 && lastPrediction.getSimulationContext().getWorldData().isEyeLeftInWater();
