@@ -468,7 +468,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (!this.player.isBedrockMovement()) {
             if (!this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
                     && !this.player.packetStateData.hasPassengerRotationThisClientTick()) {
-                // The shove meets the pose the tick began with; an idle travel commits the next tick's pose.
+                // The shove meets the pose Player#updatePlayerPose leaves at the tick's end, in the world before the
+                // block entities move. An idle travel picks its pose in the world after them, so the pose the tick began
+                // with stands in.
                 SimpleCollisionBox pistonPush = this.currentPredictionVehicle() == null
                                 && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
                         ? this.player.compensatedWorld.pistons.pushOnLastClientTick(

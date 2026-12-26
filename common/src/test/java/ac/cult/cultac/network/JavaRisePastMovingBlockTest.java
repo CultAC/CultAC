@@ -15,6 +15,8 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Knockback lifts a player and carries it against a block that a piston raised, too high to step onto. Entity#collide
@@ -25,9 +27,12 @@ class JavaRisePastMovingBlockTest {
     private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
     private static final double RISE = 0.4;
 
-    @Test
-    void theRiseGoesOnAfterTheFirstTick() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1"})
+    void theRiseGoesOnAfterTheFirstTick(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             Vec3 at = risen(f);
             PredictionResult next = f.tick(at.add(0, (RISE - 0.08) * 0.98F, 0), false);
             assertTrue(exact(next), describe(next));
