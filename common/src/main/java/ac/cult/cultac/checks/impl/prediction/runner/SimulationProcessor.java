@@ -45,6 +45,7 @@ import ac.cult.cultac.checks.impl.prediction.profile.MovementProfile;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
@@ -3657,29 +3658,43 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             for (int stateIndex = 0, stateCount = states.size(); stateIndex < stateCount; stateIndex++) {
                 var state = states.get(stateIndex);
                 if (world != null && stateIndex == stateCount - 1) world.handOff = true;
-                SimulationContext context = this.createSimulationContext(
-                        player,
-                        lastPrediction,
-                        target,
-                        start,
-                        end,
-                        lastTickSkip,
-                        testing,
-                        xRot,
-                        yRot,
-                        authoredMovementFrame,
-                        movementProfile,
-                        false,
-                        this.currentPredictionVehicle(),
-                        world);
-                if (world == null && carried.states().size() > 1) world = CarryWorld.of(context);
-                context.setProfileCarry(new ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry(
-                        carry.actor(), state.fallDistance(), List.of(state)));
-                Vec3 stuck =
-                        player.boatData.adjustStuckSpeedMultiplierForCurrentTick(player, context, state.stuckSpeed());
-                context.setRequiredCurrentMoveStuckSpeed(stuck);
-                context.handleLastRequiredStuckSpeed(stuck);
-                contexts.add(context);
+                // A boat an entity may keep from landing on the water: lands first, keeps its fall in a second context.
+                boolean open = false;
+                boolean blocked = false;
+                do {
+                    SimulationContext context = this.createSimulationContext(
+                            player,
+                            lastPrediction,
+                            target,
+                            start,
+                            end,
+                            lastTickSkip,
+                            testing,
+                            xRot,
+                            yRot,
+                            authoredMovementFrame,
+                            movementProfile,
+                            false,
+                            this.currentPredictionVehicle(),
+                            blocked ? null : world);
+                    if (blocked) {
+                        context.setBoatEntryBlocked(DesyncStatus.TRUE);
+                    } else if (state.stuckSpeed() != null
+                            && BoatTransform.mayMeetEntityEnteringWater(player, context)) {
+                        // The multiplier scales a kept fall and not the landing.
+                        context.setBoatEntryBlocked(DesyncStatus.FALSE);
+                        open = true;
+                    }
+                    if (world == null && carried.states().size() > 1) world = CarryWorld.of(context);
+                    context.setProfileCarry(new ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry(
+                            carry.actor(), state.fallDistance(), List.of(state)));
+                    Vec3 stuck = player.boatData.adjustStuckSpeedMultiplierForCurrentTick(
+                            player, context, state.stuckSpeed());
+                    context.setRequiredCurrentMoveStuckSpeed(stuck);
+                    context.handleLastRequiredStuckSpeed(stuck);
+                    contexts.add(context);
+                    blocked = open && !blocked;
+                } while (blocked);
             }
             return contexts;
         }

@@ -189,6 +189,10 @@ public class SimulationContext implements DebugText.Recordable {
     @Setter
     Vec3 requiredCurrentMoveStuckSpeed;
 
+    /** Whether an entity blocks AbstractBoat#floatBoat's landing in this context; UNKNOWN where nothing was assumed. */
+    @Setter
+    DesyncStatus boatEntryBlocked = DesyncStatus.UNKNOWN;
+
     /** Entity#noPhysics, which Player#tick sets for a client that is a spectator. */
     @Setter
     boolean noPhysics;
@@ -878,6 +882,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", normalizedRootClientVelocityAtPrediction=").append(normalizedRootClientVelocityAtPrediction);
         sb.append(", rootClientVelocityPendingAtPrediction=").append(rootClientVelocityPendingAtPrediction);
         sb.append(", requiredCurrentMoveStuckSpeed=").append(requiredCurrentMoveStuckSpeed);
+        sb.append(", boatEntryBlocked=").append(boatEntryBlocked);
         sb.append(", noPhysics=").append(noPhysics);
         sb.append(", profileCarry=").append(profileCarry);
         sb.append(", authoredInput=").append(authoredInput);

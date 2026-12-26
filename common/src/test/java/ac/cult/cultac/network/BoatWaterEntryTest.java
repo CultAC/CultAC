@@ -7,6 +7,7 @@ import static ac.cult.cultac.network.JavaTickFixture.vec3d;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -174,6 +175,32 @@ class BoatWaterEntryTest {
             double y = HEIGHTS[1] + (HEIGHTS[1] - HEIGHTS[0]);
             assertVehicleExact(f.rideTick(at(y), false), 2);
             fallOn(f, y);
+        }
+    }
+
+    /**
+     * AbstractBoat#floatBoat's landing is a setPos, which Entity#move's stuck multiplier does not scale; a boat that
+     * keeps its fall moves by all of it. A cow the client may have pushed aside leaves both open.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aBoatOutOfAWebLandsBesideACowThatMayBeThere(boolean cow) throws Exception {
+        double fall = HEIGHTS[1] - HEIGHTS[0];
+        assertVehicleExact(outOfAWeb(HEIGHTS[2], cow), 2);
+        if (cow) assertVehicleExact(outOfAWeb(HEIGHTS[1] + fall * 0.05F, true), 2);
+        else assertRejected(outOfAWeb(HEIGHTS[1] + fall, false), "VehicleOffset");
+        assertRejected(outOfAWeb(HEIGHTS[2] + fall, cow), "VehicleOffset");
+    }
+
+    /** The third tick's move, to {@code y}, of a boat that ended its second tick in a web. */
+    private static PredictionResult outOfAWeb(double y, boolean cow) throws Exception {
+        try (var f = mount()) {
+            if (cow) f.player.compensatedEntities.addEntity(BLOCKER, EntityTypeIds.COW, at(61.22), 0, 0, 0);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertVehicleExact(f.rideTick(at(HEIGHTS[0]), false), 0);
+            f.player.compensatedWorld.updateBlock(new BlockPos(0, WATER_Y + 1, 0), BlockIds.COBWEB.defaultState());
+            assertVehicleExact(f.rideTick(at(HEIGHTS[1]), false), 1);
+            return f.rideTick(at(y), false);
         }
     }
 
