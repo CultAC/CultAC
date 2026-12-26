@@ -301,6 +301,7 @@ public final class ExternalMovementUncertainty {
         MovementTrace trace = result.getValidMovements().getClosestTrace();
         if (trace == null || trace.collisionBaseOffset().horizontalDistanceSqr() == 0.0D) return unshoved;
         CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        if (pistons.reportsAfterBlockEntities()) return beforeShove(player, context, trace, starts, unshoved);
         Vec3 shove = pistons.unreportedMovement(context.getStart());
         if (shove == null || pistons.mayHaveMetEntity(context.getStart())) return unshoved;
         Snapshot snapshot = capture(player, context, lastResult);
@@ -323,6 +324,31 @@ public final class ExternalMovementUncertainty {
                 shoved,
                 side(meets(player, end, -TOUCH, 0.0D), meets(player, end, TOUCH, 0.0D)),
                 side(meets(player, end, 0.0D, -TOUCH), meets(player, end, 0.0D, TOUCH)));
+    }
+
+    /**
+     * The travel of a client that reports after block entities: it starts where the client reported, and the shove of
+     * {@code trace} follows it. The blocks are the ones at the travel's end, which the shove may have left.
+     * {@code unshoved} where no block ends the travel.
+     */
+    private static ShoveEnd beforeShove(
+            CultPlayer player,
+            SimulationContext context,
+            MovementTrace trace,
+            SimpleCollisionBox starts,
+            ShoveEnd unshoved) {
+        Vec3 stuck = context.getLastStuckSpeed();
+        if (stuck.x != 1.0D || stuck.z != 1.0D || !pushesFollowTravel(player, context.getWorldData().getPistonPushes()))
+            return unshoved;
+        Vec3 shove = trace.collisionBaseOffset();
+        Vec3 travelled = context.getPacketMovement().subtract(shove);
+        SimpleCollisionBox end = context.getFromActualPose().copy().offset(travelled.x, travelled.y, travelled.z);
+        ShoveEnd before = new ShoveEnd(
+                context.getStart(),
+                starts.copy().offset(shove.x, 0.0D, shove.z),
+                side(meets(player, end, -TOUCH, 0.0D), meets(player, end, TOUCH, 0.0D)),
+                side(meets(player, end, 0.0D, -TOUCH), meets(player, end, 0.0D, TOUCH)));
+        return before.atBlock() ? before : unshoved;
     }
 
     private static int side(boolean negative, boolean positive) {
