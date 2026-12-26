@@ -29,6 +29,10 @@ class JavaPistonShoveTeleportGroundTest {
     private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput SHIFT =
+            new ServerboundPlayerInput(false, false, false, false, false, true, false);
+    private static final ServerboundPlayerInput NONE =
+            new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final float WEST = 90.0F;
     private static final Vec3 TARGET = new Vec3(-3.5, FLOOR_Y, 0.5);
 
@@ -54,31 +58,64 @@ class JavaPistonShoveTeleportGroundTest {
         }
     }
 
+    /**
+     * Player#tick ends with updatePlayerPose, and Level#tickBlockEntities follows, so the shove meets the pose of the
+     * tick's end: a client that crouches on a slab, clear of a block that moves in above it, stands up in its reach.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aClientThatStandsUpInTheTickOfTheShoveIsShoved(ClientVersion version) throws Exception {
+        for (boolean stands : new boolean[] {true, false}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                for (int x = -8; x <= 0; x++) {
+                    for (int z = -1; z <= 1; z++) {
+                        f.player.compensatedWorld.updateBlock(
+                                new BlockPos(x, FLOOR_Y, z),
+                                REGISTRY.block("minecraft:smooth_stone_slab").defaultState());
+                    }
+                }
+                Vec3 at = new Vec3(-0.137, FLOOR_Y + 0.5, 0.5);
+                PredictionResult first = airStep(f, true, FLOOR_Y + 2, at, TARGET.add(0, 0.5, 0), stands);
+                if (stands) assertTrue(exact(first), describe(first));
+                else assertFalse(first.getFlags().isEmpty(), describe(first));
+            }
+        }
+    }
+
     /** Stands in reach of the block's second pass, takes the teleport and plays a step with the input of the air. */
     private static PredictionResult airStep(JavaTickFixture f, boolean piston) throws Exception {
-        BlockPos base = new BlockPos(2, FLOOR_Y + 1, 0);
+        return airStep(f, piston, FLOOR_Y + 1, new Vec3(-0.137, FLOOR_Y, 0.5), TARGET, null);
+    }
+
+    /** {@code standsUp}: whether a crouching client stands up in the tick of the second pass; null for a standing one. */
+    private static PredictionResult airStep(
+            JavaTickFixture f, boolean piston, int blockY, Vec3 at, Vec3 target, Boolean standsUp) throws Exception {
+        BlockPos base = new BlockPos(2, blockY, 0);
         int state = REGISTRY.with(REGISTRY.block("minecraft:sticky_piston").defaultState(), "facing", "west");
         f.player.compensatedWorld.updateBlock(base, state);
         f.player.compensatedWorld.updateBlock(
-                new BlockPos(1, FLOOR_Y + 1, 0), REGISTRY.block("minecraft:stone").defaultState());
+                new BlockPos(1, blockY, 0), REGISTRY.block("minecraft:stone").defaultState());
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.player.xRot = WEST;
         f.player.yRot = 0.0F;
-        Vec3 at = new Vec3(-0.137, FLOOR_Y, 0.5);
         f.place(at, new Vec3(0, -0.08 * (double) 0.98F, 0));
         f.player.onGround = f.player.lastOnGround = true;
+        if (standsUp != null) f.input(SHIFT);
         stand(f, at);
         stand(f, at);
         if (piston) {
             JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, Direction.WEST.get3DDataValue(), state);
         }
         f.tickEnd();
+        if (standsUp == Boolean.TRUE) f.input(NONE);
         f.tickEnd();
         f.input(FORWARD);
-        JavaShulkerLidPushTest.serverTeleport(f, TARGET, new RelativeFlag(0), TARGET);
+        JavaShulkerLidPushTest.serverTeleport(f, target, new RelativeFlag(0), target);
         f.player.xRot = WEST;
         f.player.yRot = 0.0F;
-        return f.tick(TARGET.add(ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, WEST).x, 0, 0), false);
+        return f.tick(target.add(ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, WEST).x, 0, 0), false);
     }
 
     private static void stand(JavaTickFixture f, Vec3 at) {

@@ -21,6 +21,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
@@ -55,6 +56,8 @@ public final class CompensatedWorldPistons {
     // The unreportedShove of the pass before the one that ended this client tick.
     private UnreportedShove shoveBeforeTick;
     private boolean judgesEndedTravel;
+    // Until settleShovedEntities; null when no moving block of the pass that ended this client tick was near the player.
+    private PoseFits fitsBeforePass;
     // The last pass's remote entities, until settleShovedEntities.
     private List<EntityPass> shovedEntities = List.of();
 
@@ -369,6 +372,7 @@ public final class CompensatedWorldPistons {
     void tickClientTickEnd() {
         shoveBeforeTick = unreportedShove;
         unreportedShove = null;
+        fitsBeforePass = null;
         shovedEntities = List.of();
         if (!activePistons.isEmpty()) {
             captureClientTickPistonMovement();
@@ -388,6 +392,7 @@ public final class CompensatedWorldPistons {
     public void newLocalPlayer() {
         unreportedShove = null;
         shoveBeforeTick = null;
+        fitsBeforePass = null;
         Arrays.fill(pistonDeltas, 0.0D);
         pistonDeltasGameTime = 0L;
     }
@@ -791,8 +796,36 @@ public final class CompensatedWorldPistons {
         return boxes;
     }
 
+    /** Which poses fit the client where it stood, in the world Player#updatePlayerPose of the ended tick read. */
+    private record PoseFits(Vec3 at, boolean swimming, boolean crouching, boolean standing) {}
+
+    private PoseFits poseFits() {
+        if (player.isBedrockMovement() || !nearMovingPiston(player.x, player.y, player.z)) return null;
+        return new PoseFits(
+                new Vec3(player.x, player.y, player.z),
+                player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, player.x, player.y, player.z),
+                player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, player.x, player.y, player.z),
+                player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.STANDING, player.x, player.y, player.z));
+    }
+
+    /**
+     * While the tick-end handlers simulate a client tick, whether {@code pose} fits at {@code (x, y, z)} in the world
+     * before Level#tickBlockEntities, which follows Player#updatePlayerPose; null when the world now answers it.
+     */
+    public Boolean fitBeforePass(Pose pose, double x, double y, double z) {
+        PoseFits fits = fitsBeforePass;
+        if (fits == null || fits.at().x != x || fits.at().y != y || fits.at().z != z) return null;
+        return switch (pose) {
+            case SWIMMING, FALL_FLYING, SPIN_ATTACK -> fits.swimming();
+            case CROUCHING -> fits.crouching();
+            case STANDING -> fits.standing();
+            default -> null;
+        };
+    }
+
     private void tickMovingPistonStates() {
         if (movingPistonStates.isEmpty()) return;
+        fitsBeforePass = poseFits();
         ShovePass pass = shovesUnreported() ? localPlayerPass() : null;
         List<EntityPass> entityPasses = entityPasses();
         // PistonMovingBlockEntity#tick sets its finished block before the next block entity's tick.
@@ -821,6 +854,7 @@ public final class CompensatedWorldPistons {
      * pushed from their old places, so it must run after the tick-end handlers.
      */
     void settleShovedEntities() {
+        fitsBeforePass = null;
         List<EntityPass> shoved = shovedEntities;
         shovedEntities = List.of();
         for (EntityPass entityPass : shoved) entityPass.settle();
@@ -858,13 +892,16 @@ public final class CompensatedWorldPistons {
 
     private boolean nearMovingPiston(PacketEntity entity) {
         Vec3 position = entity.clientPhysicalPosition;
-        if (position == null) return false;
+        return position != null && nearMovingPiston(position.x, position.y, position.z);
+    }
+
+    private boolean nearMovingPiston(double x, double y, double z) {
         for (MovingPistonState state : movingPistonStates.values()) {
             BlockPos pos = state.pos();
             if (state.progress() < 1.0F
-                    && Math.abs(position.x - pos.getX()) < 4.0D
-                    && Math.abs(position.y - pos.getY()) < 6.0D
-                    && Math.abs(position.z - pos.getZ()) < 4.0D) return true;
+                    && Math.abs(x - pos.getX()) < 4.0D
+                    && Math.abs(y - pos.getY()) < 6.0D
+                    && Math.abs(z - pos.getZ()) < 4.0D) return true;
         }
         return false;
     }
@@ -923,7 +960,7 @@ public final class CompensatedWorldPistons {
     private ShovePass localPlayerPass() {
         return new ShovePass(
                 new Vec3(player.x, player.y, player.z),
-                GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z),
+                GetBoundingBox.getPlayerBoundingBox(player, player.poseAtTickEnd(), player.x, player.y, player.z),
                 player.onGround,
                 true);
     }

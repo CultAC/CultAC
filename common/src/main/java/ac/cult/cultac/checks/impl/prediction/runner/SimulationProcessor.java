@@ -471,14 +471,19 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (!this.player.isBedrockMovement()) {
             if (!this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
                     && !this.player.packetStateData.hasPassengerRotationThisClientTick()) {
-                // The shove meets the pose Player#updatePlayerPose leaves at the tick's end, in the world before the
-                // block entities move. An idle travel picks its pose in the world after them, so the pose the tick began
-                // with stands in.
+                // The shove meets the pose Player#updatePlayerPose left at the end of the tick.
                 SimpleCollisionBox pistonPush = this.currentPredictionVehicle() == null
                                 && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
                         ? this.player.compensatedWorld.pistons.pushOnLastClientTick(
-                                GetBoundingBox.getCollisionBoxForPlayer(
-                                        this.player, this.player.x, this.player.y, this.player.z))
+                                this.player.compensatedEntities.getSelf().getRiding() != null
+                                        ? GetBoundingBox.getCollisionBoxForPlayer(
+                                                this.player, this.player.x, this.player.y, this.player.z)
+                                        : GetBoundingBox.getPlayerBoundingBox(
+                                                this.player,
+                                                this.player.poseAtTickEnd(),
+                                                this.player.x,
+                                                this.player.y,
+                                                this.player.z))
                         : null;
                 // LocalPlayer#tickDeath removes the player at deathTime 20: that tick skips aiStep, later ones skip
                 // LocalPlayer#tick, until login or respawn.

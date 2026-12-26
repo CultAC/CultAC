@@ -1409,6 +1409,16 @@ public class CultPlayer implements GrimUser {
         return updatedPose(swimState.swimming(), x, y, z);
     }
 
+    /**
+     * The pose Player#updatePlayerPose left at the end of the client tick whose tick-end is handled: the one its
+     * movement packet committed, or, of a tick that sent none, the one its world gives.
+     */
+    public Pose poseAtTickEnd() {
+        return isBedrockMovement() || packetStateData.receivedMovementThisClientTick || !localPlayerTicks()
+                ? pose
+                : determineCurrentPoseLikeVanilla();
+    }
+
     /** Player#updatePlayerPose with the player at {@code (x, y, z)} and Entity#isSwimming {@code swimming}. */
     public Pose updatedPose(boolean swimming, double x, double y, double z) {
         Pose desiredPose = getDesiredPoseLikeVanilla(swimming);
@@ -1467,6 +1477,8 @@ public class CultPlayer implements GrimUser {
      */
     public boolean canPlayerFitWithinBlocksAndEntitiesWhen(Pose newPose, double x, double y, double z) {
         setFitPosition(x, y, z);
+        Boolean beforePass = compensatedWorld.pistons.fitBeforePass(newPose, x, y, z);
+        if (beforePass != null) return beforePass;
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
