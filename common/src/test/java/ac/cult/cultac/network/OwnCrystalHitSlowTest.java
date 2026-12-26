@@ -13,11 +13,13 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.ClientSideCrystals;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -154,6 +156,72 @@ class OwnCrystalHitSlowTest {
         }
     }
 
+    /** Player#causeExtraKnockback ends the sprint that made the hit a knockback one. */
+    @ParameterizedTest
+    @EnumSource(Target.class)
+    void aSprintDampsOncePerTick(Target target) throws Exception {
+        for (int dampings = 0; dampings <= 5; dampings++) {
+            try (var a = new Sprinter()) {
+                a.attribute("minecraft:attack_speed", 40.0);
+                target.attack(a, 5);
+                PredictionResult result = a.tick(Math.pow(DAMPING, dampings));
+                if (dampings <= 1) assertExact(result);
+                else assertRejected(result, "InputKeys");
+            }
+        }
+    }
+
+    /** With attack_knockback every hit is a knockback one. */
+    @ParameterizedTest
+    @EnumSource(Target.class)
+    void everyHitWithTheAttributeMayDamp(Target target) throws Exception {
+        for (int dampings = 0; dampings <= 3; dampings++) {
+            try (var a = new Sprinter()) {
+                a.attribute("minecraft:attack_knockback", 1.0);
+                target.attack(a, 3);
+                assertExact(a.tick(Math.pow(DAMPING, dampings)));
+            }
+        }
+    }
+
+    /** The next tick's LocalPlayer#aiStep sprints again, so its hit is a knockback one as well. */
+    @ParameterizedTest
+    @EnumSource(Target.class)
+    void aHitInEveryTickDampsEveryTick(Target target) throws Exception {
+        for (double knockback : new double[] {0.0, 1.0}) {
+            try (var a = new Sprinter()) {
+                a.attribute("minecraft:attack_speed", 40.0);
+                a.attribute("minecraft:attack_knockback", knockback);
+                for (int tick = 0; tick < 4; tick++) {
+                    target.attack(a, 1);
+                    assertExact(a.tick(DAMPING));
+                }
+                assertExact(a.tick(1.0));
+            }
+        }
+    }
+
+    private enum Target {
+        OWN_CRYSTAL,
+        CRYSTAL,
+        PLAYER_IN_FLIGHT;
+
+        void attack(Sprinter a, int hits) {
+            if (this == OWN_CRYSTAL) {
+                int tick = a.f.player.packetStateData.acceptedClientTick;
+                if (!a.f.player.clientSideCrystals.isShownCrystal(OWN, tick)) {
+                    a.f.player.clientSideCrystals.placed(SEQUENCE);
+                }
+            } else if (a.f.player.compensatedEntities.getEntity(IN_FLIGHT) == null
+                    && a.f.player.compensatedEntities.unprovenEntityType(IN_FLIGHT) < 0) {
+                String type = this == CRYSTAL ? "minecraft:end_crystal" : "minecraft:player";
+                a.f.addEntity(IN_FLIGHT, type, new Vec3(0.5, FLOOR_Y, a.z + 3.0));
+                if (this == CRYSTAL) a.f.pongThrough(a.f.player.lastTransactionSent.get());
+            }
+            for (int hit = 0; hit < hits; hit++) a.attack(this == OWN_CRYSTAL ? OWN : IN_FLIGHT);
+        }
+    }
+
     private static void assertExact(PredictionResult result) {
         assertTrue(exact(result), describe(result));
     }
@@ -187,6 +255,10 @@ class OwnCrystalHitSlowTest {
             z += delta;
             velocity = delta * FRICTION;
             return f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+        }
+
+        void attribute(String name, double value) {
+            f.player.combatAttributes.onServerSnapshot(new AttributeSnapshot(name, value, List.of()));
         }
 
         void attackOwn(int id, int hits) {

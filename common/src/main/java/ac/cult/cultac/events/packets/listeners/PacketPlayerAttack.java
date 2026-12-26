@@ -189,7 +189,11 @@ public class PacketPlayerAttack {
         boolean sprinting = player.sprintState.flag() || !sprintKnown;
 
         boolean knockback = current.attackKnockback() > 0.0;
-        if (!knockback && !(sprinting && player.attackStrength.canBeFullStrength(delay))) {
+        // An earlier hit that may have ended the sprint already counts the one damping it can give.
+        if (!knockback
+                && !(player.sprintState.flagKnown()
+                        && sprinting
+                        && player.attackStrength.canBeFullStrength(delay))) {
             return AttackReset.NONE;
         }
 
