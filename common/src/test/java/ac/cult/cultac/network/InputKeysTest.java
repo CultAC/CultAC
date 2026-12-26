@@ -94,27 +94,9 @@ class InputKeysTest {
     private static final ServerboundPlayerInput SPRINT_FORWARD_LEFT =
             new ServerboundPlayerInput(true, false, true, false, false, false, true);
     private static final float SPRINTING_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
-    private static final double CAPTURE_SHIFT_X = 271;
-    private static final double CAPTURE_SHIFT_Z = -272;
-    private static final double[][] CAPTURED_BACKWARD_RUN = {
-        {-270.7928108610354, 273.6888251723098, 206.0403},
-        {-270.88745851906776, 273.882823763336, 206.0403},
-        {-270.9950597641237, 274.1032167028535, 206.0403},
-        {-271.10973366851607, 274.3380209583212, 206.0403},
-        {-271.2284009037546, 274.5806293840209, 206.10739},
-        {-271.34978533353376, 274.8272342870383, 206.37576},
-        {-271.47331990937334, 275.0756883468893, 206.71123},
-        {-271.60041600946215, 275.3239191063504, 207.91896},
-    };
-    private static final double[][] CAPTURED_DIAGONAL_RUN = {
-        {-268.9056159321453, 271.0051404492622, 506.7137},
-        {-269.17454010897364, 271.017824580888, 502.08386},
-        {-269.45113641362155, 271.01691526516476, 498.46057},
-        {-269.73207489590686, 271.0117708500871, 497.0514},
-        {-270.0153998721764, 271.0047749551218, 496.85007},
-        {-270.3000326082465, 270.9969176435168, 496.78296},
-        {-270.5853793812508, 270.98858999837194, 496.78296},
-    };
+    /** The yaw of each tick of a ground run that keeps turning; the first is the tick before the judged ones. */
+    private static final float[] RUN_YAWS = {215.0F, 215.0F, 215.0F, 216.0F, 218.0F, 220.0F, 222.0F};
+    private static final Vec3 RUN_START = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final double MINECART_MIN_X = 0.01;
     private static final double MINECART_MAX_X = 0.99;
 
@@ -193,14 +175,13 @@ class InputKeysTest {
     /**
      * Player#tick clears a spectator's onGround every tick, and LocalPlayer#sendPosition sends nothing while another
      * entity is the camera, so the first travel after the respawn teleport out of spectator adds the keys in the air.
-     * Bundle 01a1b37b: grounded at seq 2901, spectator 2900-3060, teleport 35 accepted and moved at 3062.
      */
     @Test
     void theFirstMoveAfterSpectatingTravelsInTheAir() throws Exception {
         try (var f = new JavaTickFixture()) {
             Vec3 respawn = respawnAfterSpectating(f);
-            Vec3 recorded = new Vec3(-0.012369420508548501, 0, -0.022276171646808507);
-            PredictionResult moved = f.tick(respawn.add(recorded), false);
+            Vec3 air = ClientMoveInput.of(f, SPRINT_FORWARD_JUMP, 1.0F, 0.025999999F, f.player.xRot);
+            PredictionResult moved = f.tick(respawn.add(air), false);
             assertExact(moved);
         }
     }
@@ -229,9 +210,9 @@ class InputKeysTest {
         f.tickEnd();
         gameMode(f, 0);
         f.input(SPRINT_FORWARD_JUMP);
-        Vec3 respawn = new Vec3(0.062556976562, FLOOR_Y, 0.69858804031);
+        Vec3 respawn = new Vec3(.5, FLOOR_Y, .5);
         f.playerPosition(respawn, Vec3.ZERO, Set.of());
-        f.player.xRot = 150.96312F;
+        f.player.xRot = 140.0F;
         return respawn;
     }
 
@@ -396,12 +377,11 @@ class InputKeysTest {
         try (var f = new JavaTickFixture()) {
             f.player.compensatedEntities.addEntity(100, EntityTypeIds.SHULKER, new Vec3(0.5, FLOOR_Y, 0.5), 0, 0, 0);
             f.player.compensatedEntities.entityMap.get(100).setClientTickOrder(-1L);
-            Vec3 start = new Vec3(1.23274584128289, FLOOR_Y, (1.0 + (1.0 + 0.6F)) / 2);
-            double velocity = 0.044379499469431094;
+            Vec3 start = new Vec3(1.24, FLOOR_Y, (1.0 + (1.0 + 0.6F)) / 2);
+            double velocity = 0.04;
             f.place(start, new Vec3(velocity, GROUNDED.y, 0));
-            float yaw = 154.91962F;
+            float yaw = 150.0F;
             f.player.xRot = yaw;
-            f.player.yRot = 36.494892F;
             var keys = new ServerboundPlayerInput(true, false, false, true, false, false, false);
             f.input(keys);
             Vec3 input = ClientMoveInput.of(f, keys, 1.0F, 0.1F, yaw);
@@ -462,9 +442,12 @@ class InputKeysTest {
     @Test
     void sprintingBackwardIsFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
-            startCapturedRun(f, SPRINT_BACK, CAPTURED_BACKWARD_RUN[0], CAPTURED_BACKWARD_RUN[1]);
+            Run run = startRun(f, SPRINT_BACK);
             f.command(PlayerCommandAction.START_SPRINTING);
-            assertRunFlagged(f, CAPTURED_BACKWARD_RUN);
+            for (int tick = 1; tick < RUN_YAWS.length; tick++) {
+                PredictionResult result = run.tick(RUN_YAWS[tick]);
+                assertTrue(result.hasFlag(InputKeys.class), "tick " + tick + " " + describe(result));
+            }
         }
     }
 
@@ -472,9 +455,9 @@ class InputKeysTest {
     void sprintingDiagonallyForwardIsNotFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.command(PlayerCommandAction.START_SPRINTING);
-            startCapturedRun(f, SPRINT_FORWARD_LEFT, CAPTURED_DIAGONAL_RUN[0], CAPTURED_DIAGONAL_RUN[1]);
-            for (int row = 2; row < CAPTURED_DIAGONAL_RUN.length; row++) {
-                assertExact(replay(f, CAPTURED_DIAGONAL_RUN[row]));
+            Run run = startRun(f, SPRINT_FORWARD_LEFT);
+            for (int tick = 1; tick < RUN_YAWS.length; tick++) {
+                assertExact(run.tick(RUN_YAWS[tick]));
             }
 
             assertNoFlags(f);
@@ -986,25 +969,34 @@ class InputKeysTest {
         assertTrue(exact(result), describe(result));
     }
 
-    private static void startCapturedRun(JavaTickFixture f, ServerboundPlayerInput keys, double[] from, double[] to) {
-        f.player.xRot = (float) to[2];
-        f.place(captured(to), new Vec3((to[0] - from[0]) * FRICTION, GROUNDED.y, (to[1] - from[1]) * FRICTION));
+    /** A sprinting ground run of {@code keys}, one tick of it behind the player. */
+    private static Run startRun(JavaTickFixture f, ServerboundPlayerInput keys) {
+        f.player.xRot = RUN_YAWS[0];
+        Vec3 carried = ClientMoveInput.of(f, keys, 1.0F, SPRINTING_SPEED, RUN_YAWS[0]).scale(FRICTION);
+        f.place(RUN_START, new Vec3(carried.x, GROUNDED.y, carried.z));
         f.input(keys);
+        return new Run(f, keys, carried);
     }
 
-    private static void assertRunFlagged(JavaTickFixture f, double[][] run) {
-        for (int row = 2; row < run.length; row++) {
-            PredictionResult result = replay(f, run[row]);
-            assertTrue(result.hasFlag(InputKeys.class), "row " + row + " " + describe(result));
+    private static final class Run {
+        private final JavaTickFixture f;
+        private final ServerboundPlayerInput keys;
+        private Vec3 carried;
+        private Vec3 at = RUN_START;
+
+        Run(JavaTickFixture f, ServerboundPlayerInput keys, Vec3 carried) {
+            this.f = f;
+            this.keys = keys;
+            this.carried = carried;
         }
-    }
 
-    private static PredictionResult replay(JavaTickFixture f, double[] row) {
-        f.player.xRot = (float) row[2];
-        return f.tick(captured(row), true);
-    }
-
-    private static Vec3 captured(double[] row) {
-        return new Vec3(row[0] + CAPTURE_SHIFT_X, FLOOR_Y, row[1] + CAPTURE_SHIFT_Z);
+        /** LivingEntity#travelInAir: the carried movement plus the keys' input, then the ground's friction. */
+        PredictionResult tick(float yaw) {
+            f.player.xRot = yaw;
+            Vec3 move = carried.add(ClientMoveInput.of(f, keys, 1.0F, SPRINTING_SPEED, yaw));
+            at = at.add(move.x, 0, move.z);
+            carried = move.scale(FRICTION);
+            return f.tick(at, true);
+        }
     }
 }

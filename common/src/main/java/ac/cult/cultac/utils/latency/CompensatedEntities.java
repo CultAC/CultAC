@@ -471,11 +471,18 @@ public class CompensatedEntities {
     }
 
     /**
-     * After {@code rider} mounts a vehicle that {@link #seatsNoPassengers}: Entity#startRiding moves nothing. A rider
-     * of the local player's own tree keeps its place for the time it leaves that tree.
+     * After {@code rider} mounts a vehicle, whose next tick seats it: Entity#startRiding moves nothing. A rider of the
+     * local player's own tree keeps its place for the time it leaves that tree.
      */
     public void holdWhereItStood(PacketEntity rider, PacketEntity.HeldSeat stood) {
         if (rider.heldSeat == null && rider != getSelf()) holdSeat(rider, stood);
+    }
+
+    /** After Entity#snapTo of {@code entity}: an untracked rider stays there until its vehicle's next tick seats it. */
+    public void holdWhereItSnapped(PacketEntity entity) {
+        if (!isUntrackedRider(entity)) return;
+        SimpleCollisionBox box = entity.getPossibleMovementCollisionBoxes().copy();
+        holdSeat(entity, new PacketEntity.HeldSeat(box, box));
     }
 
     /** Seats the held riders of every root the client ticks. */
@@ -531,6 +538,11 @@ public class CompensatedEntities {
             if (seat != null) return seat;
         }
         return entity.getPossibleMovementCollisionBoxes();
+    }
+
+    /** Entity#position of {@code entity}; an untracked rider's own stays where it mounted, so its seat counts. */
+    public Vec3 currentPosition(PacketEntity entity) {
+        return isUntrackedRider(entity) ? feet(currentMovementBox(entity)) : entity.clientPhysicalPosition;
     }
 
     /**
@@ -1239,9 +1251,17 @@ public class CompensatedEntities {
         recordPickSeats();
     }
 
-    /** The client ran the tick whose end the timer rejects: its Entity#rideTick seated the player on what it rides. */
+    /**
+     * The client ran the tick whose end the timer rejects: the vehicle took that tick's interpolation step and
+     * Entity#positionRider seated the player on it.
+     */
     public void onRejectedTickEnd() {
         if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
+        vehicles.recordItemSteering();
+        player.packetEntityReplication.tickOwnVehicle();
+        vehicles.settleUncontrolledRoot(selfRidingRoot());
+        vehicles.endRejectedItemTick(selfRidingRoot());
+        updatePassengerPositions();
         player.checkManager.getSimulationProcessor().recordRideTick();
         recordRideTickSeat();
     }
@@ -1327,6 +1347,7 @@ public class CompensatedEntities {
      * Entity#positionRider was part of leaves the player where its mount found it.
      */
     void localPlayerDismounted() {
+        player.boatData.endWithheldTurn(player);
         if (heldBeforeMount != null) player.packetStateData.clientSidePosition = heldBeforeMount;
         heldBeforeMount = null;
     }
@@ -1974,7 +1995,7 @@ public class CompensatedEntities {
     /** ClientLevel root/passenger order and client ticking membership. */
     public boolean isTicking(PacketEntity entity) {
         if (entity.type == EntityTypeIds.PLAYER) return true;
-        Vec3 position = entity.clientPhysicalPosition;
+        Vec3 position = currentPosition(entity);
         return position != null && entity.isInLoadedChunk(player.compensatedWorld, position);
     }
 
@@ -2122,6 +2143,17 @@ public class CompensatedEntities {
         if (entity.type == EntityTypeIds.PLAYER) return true;
         for (PacketEntity passenger : entity.passengers) if (containsPlayer(passenger)) return true;
         return false;
+    }
+
+    /** Ticks and seats the local player's own riding tree, unless the player steers its root. */
+    public void tickOwnTree(Consumer<PacketEntity> tick) {
+        if (ticksOwnTree()) tickEntityTree(selfRidingRoot(), tick);
+    }
+
+    /** Whether the local player rides a ticking vehicle it does not steer. */
+    public boolean ticksOwnTree() {
+        PacketEntity root = selfRidingRoot();
+        return root != null && isTicking(root) && !vehicles.isLocallyTickedVelocityRoot(root);
     }
 
     private void tickEntityTree(PacketEntity entity, Consumer<PacketEntity> tick) {

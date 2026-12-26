@@ -547,7 +547,8 @@ class JavaShulkerEntityCollisionTest {
     /** The client ticks until the shulker's box rests and no push is left to show. */
     private static int ticksToRest(JavaTickFixture f) {
         int ticks = 0;
-        while (!f.player.compensatedWorld.openShulkerBoxes.isEmpty() && ticks < 100) {
+        while (f.player.compensatedWorld.openShulkerBoxes.stream().anyMatch(ShulkerData::isAnimationActive)
+                && ticks < 100) {
             ticks(f, 1);
             ticks++;
         }

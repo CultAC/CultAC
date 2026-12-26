@@ -1,24 +1,33 @@
 package ac.cult.cultac.utils.latency;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.blocksim.data.ItemDefinition;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehiclePredictionState;
 import ac.cult.cultac.bedrock.prediction.state.BedrockHorseProperties;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.anticheat.StringReturner;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.TrackerData;
+import ac.cult.cultac.utils.data.packetentity.ItemSteeredRootStates;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
@@ -40,6 +49,8 @@ import org.jetbrains.annotations.Nullable;
 public final class CompensatedVehicleState implements Debuggable {
     private static final String DEBUG_NAME = "Buffer";
     private static final int VEHICLE_SWITCH_BUFFER_CLIENT_TICKS = 5;
+    /** Java clients move in doubles, so the state that made an own move leaves no more than this. */
+    private static final double OWN_MOVE_EPSILON = 1.0E-5D;
     private static final double VEHICLE_SWITCH_BUFFER_MAX = 0.20D;
     private static final double VEHICLE_SWITCH_BUFFER_REFILL_PER_PREDICTION = 0.01D;
     private static final double VEHICLE_SWITCH_BUFFER_MAX_PER_CLIENT_TICK = 0.05D;
@@ -87,12 +98,44 @@ public final class CompensatedVehicleState implements Debuggable {
     /** Counts the sent mounts and dismounts of the local player; see {@link #serverVehicleSends()}. */
     private int serverVehicleSends;
 
+    /** The pig or strider the last ended client tick rode, whether that tick steered it, and its number. */
+    @Nullable
+    private PacketEntity itemSteerRoot;
+
+    private boolean itemSteered;
+    private int itemSteerTick = Integer.MIN_VALUE;
+    private final ItemSteeredRootStates itemSteeredStates;
+    /** Whether the slot at the last client tick's end can hold its steering item, by the claimed one while riding. */
+    private boolean itemClaimed;
+    /** Whether any slot claimed in this client tick does. */
+    private boolean itemClaimedThisTick;
+    /** Whether this client tick sent a move of the mount, and whether every one of them could steer it. */
+    private boolean itemMoved;
+
+    private boolean itemMovesSteer = true;
+
+    /** Whether this client tick claimed a slot, and whether that slot stays the hand's until the tick ends. */
+    private boolean slotClaimed;
+
+    private boolean handSettled;
+    /** Whether this client tick steered a mount without the item in the off hand. */
+    private boolean steeredWithMainHand;
+    /** Whether this client tick claimed a slot where the client claims none. */
+    private boolean impossibleClaim;
+
     @Nullable
     private Integer dismountedMountTransaction;
+
+    private int airborneVehicle = Integer.MIN_VALUE;
 
     CompensatedVehicleState(CultPlayer player, CompensatedEntities entities) {
         this.player = player;
         this.entities = entities;
+        this.itemSteeredStates = new ItemSteeredRootStates(player);
+    }
+
+    public ItemSteeredRootStates itemSteeredStates() {
+        return itemSteeredStates;
     }
 
     @Override
@@ -111,19 +154,277 @@ public final class CompensatedVehicleState implements Debuggable {
 
     public void onClientTickEnd() {
         PacketEntity root = getVelocityMovementVehicle();
-        if (!player.isBedrockMovement()
-                && root != null
-                && !clientTicksOwnRoot(root)
-                && !canServerPlayerVehicleBeLocalAuthoritative()
-                && !hasActiveInterpolationTarget(root)) {
-            snapToTrackedServerPosition(root);
-            root.hangRestingBat(player);
-        }
+        settleUncontrolledRoot(root);
         if (decaysAsUncontrolledRoot(root)) {
             decayUncontrolledRootVelocity(root);
         }
+        itemSteeredStates.ticked(root);
 
         entities.updatePassengerPositions();
+    }
+
+    /**
+     * A root the client does not move rests on its tracked server position once its interpolation has ended. A pig or
+     * strider stays where the last tick that steered it left it until a server move takes it on.
+     */
+    void settleUncontrolledRoot(@Nullable PacketEntity root) {
+        if (player.isBedrockMovement()
+                || root == null
+                || isItemControlledVehicleType(root)
+                || clientTicksOwnRoot(root)
+                || canServerPlayerVehicleBeLocalAuthoritative()
+                || hasActiveInterpolationTarget(root)) return;
+        snapToTrackedServerPosition(root);
+        root.hangRestingBat(player);
+    }
+
+    /**
+     * Pig and Strider#getControllingPassenger read the item the rider holds when the client ticks them, and
+     * LocalPlayer#sendChanges sends a MoveVehicle in exactly the ticks that steer. The slot follows only with the next
+     * tick's MultiPlayerGameMode#tick, so the tick's own packets decide, not the slot sent so far. Call at a client
+     * tick's end before its entities are ticked.
+     */
+    public void recordItemSteering() {
+        // The server can have seated the rider before the client handles it.
+        PacketEntity riding = entities.playerEntity.getRiding();
+        PacketEntity root = getVelocityMovementVehicle() == riding ? riding : null;
+        itemSteerRoot = !player.isBedrockMovement() && isItemControlledVehicleType(root) ? root : null;
+        if (itemSteerRoot == null) {
+            if (root != null) itemSteeredStates.clear();
+            startItemTick();
+            return;
+        }
+        boolean eitherHand = mayHaveHeldSteeringItem(root);
+        itemSteered = player.packetStateData.clientTickVehicleMoveThisClientTick && itemMoved && itemMovesSteer;
+        itemClaimed = holdsSteeringItem(root);
+        startItemTick();
+        itemSteerTick = player.packetStateData.acceptedClientTick;
+        if (!itemSteered) itemSteeredStates.tick(root, eitherHand, () -> tickUnsteeredRoot(root));
+    }
+
+    /** {@link #onClientTickEnd} of a pig or strider the player rides, for a tick whose end the timer rejects. */
+    void endRejectedItemTick(@Nullable PacketEntity root) {
+        if (!isItemControlledVehicleType(root)) return;
+        if (decaysAsUncontrolledRoot(root)) decayUncontrolledRootVelocity(root);
+        itemSteeredStates.ticked(root);
+    }
+
+    /** The client tick of {@code entity} outside any riding tree, on the other states its last rider left it in. */
+    public void tickLeftRootStates(PacketEntity entity) {
+        if (!itemSteeredStates.leftBy(entity)) return;
+        itemSteeredStates.tickLeft(entity, () -> {
+            entity.recordAiStepInterpolation();
+            entity.onMovement(player, true);
+            tickRemoteLivingVelocity(entity);
+        });
+    }
+
+    private void tickUnsteeredRoot(PacketEntity root) {
+        root.recordAiStepInterpolation();
+        root.onMovement(player, true);
+        decayUncontrolledRootVelocity(root);
+    }
+
+    private void startItemTick() {
+        itemClaimedThisTick = false;
+        itemMoved = false;
+        itemMovesSteer = true;
+    }
+
+    /** Call when the client claims a slot: a tick can claim one at its start and another for an attack or a use. */
+    public void onSlotClaimed() {
+        PacketEntity root = getVelocityMovementVehicle();
+        if (isItemControlledVehicleType(root)) itemClaimedThisTick |= holdsSteeringItem(root);
+        if (!settlesHandInTick()) return;
+        if (handSettled || steeredWithMainHand) impossibleClaim = true;
+        // MultiPlayerGameMode#tick claims one slot; only an attack or a use, after the hotbar keys, claims another.
+        handSettled |= slotClaimed;
+        slotClaimed = true;
+        correctWhatFollowsTheMove();
+    }
+
+    /**
+     * Call for every packet received. MultiPlayerGameMode#ensureHasSentCarriedItem claims the slot before an attack, a
+     * use, a release and the end of a dig. #startDestroyBlock and #stopDestroyBlock claim none.
+     */
+    public void onActionReceived(Object packet) {
+        boolean claims = packet instanceof ServerboundInteract
+                || packet instanceof ServerboundUseItem
+                || packet instanceof ServerboundUseItemOn
+                || packet instanceof ServerboundPlayerAction dig
+                        && (dig.action() == PlayerAction.RELEASE_USE_ITEM
+                                || dig.action() == PlayerAction.STAB
+                                || dig.action() == PlayerAction.STOP_DESTROY_BLOCK);
+        if (!claims || !settlesHandInTick()) return;
+        handSettled = true;
+        correctWhatFollowsTheMove();
+    }
+
+    /** Minecraft#tick runs handleKeybinds, with each claim and action, before the entities' tick moves the mount. */
+    private void correctWhatFollowsTheMove() {
+        if (steeredWithMainHand) player.getSetbackTeleportUtil().executeForceResync("slot used after the mount moved");
+    }
+
+    /** Whether the client's own packets end its ticks and nothing but hotbar keys changes the slot within one. */
+    private boolean settlesHandInTick() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4);
+    }
+
+    /** Call when a client tick ended, also when a timer rejects its end. */
+    public void onSlotTickEnd() {
+        slotClaimed = false;
+        handSettled = false;
+        steeredWithMainHand = false;
+        impossibleClaim = false;
+    }
+
+    /** Whether the rider may have held the item of {@code root} between the last client tick and this one. */
+    private boolean mayHaveHeldSteeringItem(PacketEntity root) {
+        return itemSteered || itemClaimed || itemClaimedThisTick || holdsSteeringItem(root);
+    }
+
+    /** Whether a client tick can send the move of {@code root} it sent; call once for each such move. */
+    public boolean steersWithItem(PacketEntity root) {
+        if (!isItemControlledVehicleType(root) || player.isBedrockMovement()) return true;
+        boolean steers = maySteerWithItem(root);
+        itemMoved = true;
+        itemMovesSteer &= steers;
+        return steers;
+    }
+
+    /**
+     * Whether the client can have steered {@code root} with the move at hand. Minecraft#handleKeybinds selects a slot
+     * after MultiPlayerGameMode#tick claimed one. An attack or a use claims the slot after the hotbar keys, and nothing
+     * claims one after the entities' tick.
+     */
+    private boolean maySteerWithItem(PacketEntity root) {
+        if (player.getInventory().getOffHand().getItem() == steeringItem(root)) return true;
+        steeredWithMainHand = true;
+        return !impossibleClaim && (holdsSteeringItem(root) || !handSettled && canHoldSteeringItem(root));
+    }
+
+    private static ItemDefinition steeringItem(PacketEntity root) {
+        return root.type == EntityTypeIds.PIG
+                ? ac.cult.cultac.utils.inventory.ItemTypes.CARROT_ON_A_STICK
+                : ac.cult.cultac.utils.inventory.ItemTypes.WARPED_FUNGUS_ON_A_STICK;
+    }
+
+    private boolean holdsSteeringItem(PacketEntity root) {
+        return player.getInventory().hasClientSelectedHandItem(steeringItem(root));
+    }
+
+    /**
+     * Whether the last ended tick still tells who steers {@code vehicle}: at its end, and for the packets the client
+     * handles before its next tick, until that tick claims a slot or moves or the server changes the hands.
+     */
+    private boolean itemSteeringHolds(PacketEntity vehicle) {
+        PacketStateData state = player.packetStateData;
+        return itemSteerRoot == vehicle
+                && (itemSteerTick == state.acceptedClientTick
+                        || itemSteerTick == state.acceptedClientTick - 1
+                                && !state.carriedItemClaimedThisClientTick
+                                && !state.receivedMovementThisClientTick);
+    }
+
+    /** Call when a server packet the client handled changes its selected slot or a hand: the hands decide again. */
+    public void onServerHandChange() {
+        itemSteerRoot = null;
+    }
+
+    /**
+     * Call before a client tick's move of {@code root}. A pig or strider whose rider takes the item back in hand goes
+     * on along the server path it followed meanwhile, as a mount saddled on its way does.
+     */
+    public void onControlledTickMove(PacketEntity root, Vec3 report, boolean onGround, float yaw, float pitch) {
+        if (player.isBedrockMovement() || !isItemControlledVehicleType(root)) return;
+        player.checkManager.getSimulationProcessor().endUnsentPositions();
+        boolean eitherHand = mayHaveHeldSteeringItem(root);
+        itemSteeredStates.settle(root, eitherHand, new ItemSteeredTravel(report, onGround, yaw, pitch));
+        startSaddleHandOver(root);
+    }
+
+    /**
+     * Call after {@link #onControlledTickMove} and the path's step for a tick whose move an unanswered correction
+     * withholds. ClientPacketListener#handleMoveVehicle leaves the ground such ticks end with, and leaves a root on its
+     * path, with their travel, when the correction names the path's target. A root that did not make the move stays, as
+     * the correction places it. The ground a move claims has to be under the engine's root before the tick or after
+     * it.
+     */
+    public void endWithheldTick(PacketEntity root, Vec3 report, boolean claimsGround, float yaw, float pitch) {
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        Vec3 from = root.clientPhysicalPosition;
+        ItemSteeredTravel travel = new ItemSteeredTravel(report, claimsGround, yaw, pitch);
+        boolean made = travel.sends(root);
+        boolean onGround = claimsGround
+                && (root.onGround
+                        || simulation.standsOnBlock(root, from)
+                        || made
+                                && simulation.standsOnBlock(
+                                        root, simulation.hiddenTravelEnd(from, report, travel.yaw(root), pitch)));
+        if (made) new ItemSteeredTravel(report, onGround, yaw, pitch).finish(root);
+        else setServerGround(root, onGround);
+    }
+
+    /** The tick a pig's or strider's rider sends {@code report} for, from each state the root can be in. */
+    private final class ItemSteeredTravel implements ItemSteeredRootStates.Travel {
+        private final Vec3 report;
+        private final boolean onGround;
+        private final float yaw;
+        private final float pitch;
+
+        private ItemSteeredTravel(Vec3 report, boolean onGround, float yaw, float pitch) {
+            this.report = report;
+            this.onGround = onGround;
+            this.yaw = yaw;
+            this.pitch = pitch;
+        }
+
+        /** Pig and Strider#tickRidden turn the root to the rider, while a move on a path names the path's rotation. */
+        private float yaw(PacketEntity root) {
+            return hasActiveServerPath(root) ? player.xRot : yaw;
+        }
+
+        @Override
+        public boolean makes(PacketEntity root) {
+            Integer handOverVehicle = saddleHandOverVehicleId;
+            int handOverTick = saddleHandOverLastClientTick;
+            try {
+                startSaddleHandOver(root);
+                root.interpolateBeforeLocalTravel(player);
+                return sends(root);
+            } finally {
+                saddleHandOverVehicleId = handOverVehicle;
+                saddleHandOverLastClientTick = handOverTick;
+            }
+        }
+
+        /** Whether the travel of {@code root}, after its path's step, sends the reported move. */
+        private boolean sends(PacketEntity root) {
+            player.packetStateData.vehicleMovementStartOnGround = root.onGround;
+            if (hasActiveServerPath(root)) return reportsHandOverTarget(root, report);
+            Vec3 from = root.clientPhysicalPosition;
+            return from != null
+                    && player.checkManager.getSimulationProcessor().vehicleMoveMissedBy(from, report, yaw, pitch)
+                            < OWN_MOVE_EPSILON;
+        }
+
+        @Override
+        public boolean namesTarget(PacketEntity root) {
+            // ServerboundMoveVehiclePacket#fromEntity names it while a step is left.
+            return hasActiveServerPath(root);
+        }
+
+        @Override
+        public void finish(PacketEntity root) {
+            Vec3 from = root.clientPhysicalPosition;
+            float yaw = yaw(root);
+            Vec3 end = from.add(player.checkManager
+                    .getSimulationProcessor()
+                    .endHiddenTravel(from, report, onGround, yaw, pitch));
+            root.moveLocallyControlledRoot(
+                    GetBoundingBox.getPacketEntityBoundingBox(player, end.x, end.y, end.z, root), yaw, pitch);
+            setServerGround(root, onGround);
+        }
     }
 
     /** Whether {@link #onClientTickEnd} takes this root's LivingEntity#aiStep damping. */
@@ -395,12 +696,12 @@ public final class CompensatedVehicleState implements Debuggable {
             entity.onBundleTransaction(false, true, position.x, position.y, position.z, yaw, pitch, player);
             entity.deltaMovement = deltaMovement;
             if (onGround != null) {
-                entity.onGround = onGround;
+                setServerGround(entity, onGround);
             }
         } else {
             applyAcceptedVehiclePositionState(entityId, position, yaw, pitch, deltaMovement);
             if (onGround != null) {
-                entity.onGround = onGround;
+                setServerGround(entity, onGround);
             }
             // ClientPacketListener#setValuesFromPositionPacket sets the yaw AbstractBoat#controlBoat turns next tick.
             if (entity.isBoat() && entity == entities.getSelf().getRiding()) player.boatYawBeforeTurn = yaw;
@@ -645,6 +946,26 @@ public final class CompensatedVehicleState implements Debuggable {
         if (steersRoot(root)) startSaddleHandOver(root);
     }
 
+    /** A packet the client took an onGround from, in place of the one its last tick left. */
+    public void setServerGround(PacketEntity entity, boolean onGround) {
+        entity.onGround = onGround;
+        if (onGround) {
+            if (airborneVehicle == entity.getEntityId()) airborneVehicle = Integer.MIN_VALUE;
+        } else if (entity == entities.playerEntity.getRiding()) {
+            airborneVehicle = entity.getEntityId();
+        }
+    }
+
+    /** The client ticked {@code root}, whose Entity#move left it with the claimed onGround. */
+    public void onTickMoveGround(PacketEntity root, boolean onGround) {
+        airborneVehicle = onGround ? Integer.MIN_VALUE : root.getEntityId();
+    }
+
+    /** Whether {@code root} is off the ground on the client: by its last tick there, or by a packet handled since. */
+    public boolean clientHoldsAirborne(PacketEntity root) {
+        return airborneVehicle == root.getEntityId();
+    }
+
     /** Whether the client has seated its player on {@code root} and moves it itself. */
     public boolean steersRoot(PacketEntity root) {
         return !player.isBedrockMovement()
@@ -693,6 +1014,11 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /** The client ran the tick whose end the timer rejected, which acceptedClientTick does not count. */
     public void onRejectedTickEnd() {
+        int clientTick = player.packetStateData.acceptedClientTick;
+        for (PacketEntity entity : entities.entityMap.values()) entity.onRejectedTickEnd(clientTick);
+        if (lastVehicleSwitchClientTick != Integer.MIN_VALUE) lastVehicleSwitchClientTick--;
+        lastVehicleSwitchBufferSpendClientTick = Integer.MIN_VALUE;
+        if (itemSteerRoot != null) itemSteerTick--;
         if (saddleHandOverVehicleId == null) return;
         saddleHandOverLastClientTick--;
         saddleHandOverTravelClientTick--;
@@ -753,6 +1079,7 @@ public final class CompensatedVehicleState implements Debuggable {
             return new Vec3(closest.x, closest.y, closest.z);
         }
         Vec3 delta = trace.preCollisionMovement();
+        result.setHandOverDelta(delta);
         return Collisions.collideWithStepComparison(
                         player,
                         context.getFromActualPose(),
@@ -1059,9 +1386,11 @@ public final class CompensatedVehicleState implements Debuggable {
         if (vehicle == null || passengerIndex(vehicle) != 0 || !hasSaddle(vehicle)) {
             return false;
         }
-        if (hasUnprovenCurrentTickItemControl(vehicle)) {
-            return false;
-        }
+        return !hasUnprovenCurrentTickItemControl(vehicle) && canHoldSteeringItem(vehicle);
+    }
+
+    /** Whether the client has the item that steers {@code vehicle} in its off hand or hotbar. */
+    private boolean canHoldSteeringItem(PacketEntity vehicle) {
         if (vehicle.type == EntityTypeIds.PIG) {
             return player.getInventory()
                     .hasClientSelectableHandItem(ac.cult.cultac.utils.inventory.ItemTypes.CARROT_ON_A_STICK);
@@ -1184,6 +1513,7 @@ public final class CompensatedVehicleState implements Debuggable {
     public void applyClientVisibleDismount() {
         PacketEntity previousRoot = entities.playerEntity.getRiding();
         entities.playerEntity.eject();
+        player.boatData.endWithheldTurn(player);
         clearServerVehicle();
         seedStartingVelocityIfRootChanged(previousRoot);
     }
@@ -1208,9 +1538,9 @@ public final class CompensatedVehicleState implements Debuggable {
         for (PacketEntity passenger : vehicle.passengers) {
             if (!containsId(passengerIds, passenger.getEntityId())) entities.settleDroppedRider(passenger);
         }
-        PacketEntity.HeldSeat[] stood = null;
-        if (!player.isBedrockMovement() && entities.seatsNoPassengers(vehicle)) {
-            stood = new PacketEntity.HeldSeat[passengerIds.length];
+        PacketEntity.HeldSeat[] stood = new PacketEntity.HeldSeat[passengerIds.length];
+        if (!player.isBedrockMovement()) {
+            // Entity#startRiding moves nobody: a rider keeps its place until the vehicle's next tick seats it.
             for (int i = 0; i < passengerIds.length; i++) {
                 PacketEntity passenger = entities.getEntity(passengerIds[i]);
                 if (passenger != null) stood[i] = entities.placeOf(passenger);
@@ -1230,7 +1560,7 @@ public final class CompensatedVehicleState implements Debuggable {
             if (fromRidingNothing) entities.startUntrackedRiderInterpolation(passenger);
             // The seat is placed before the client's next ride tick confirms it.
             passenger.markPositionInexact();
-            if (stood != null && stood[i] != null) entities.holdWhereItStood(passenger, stood[i]);
+            if (stood[i] != null) entities.holdWhereItStood(passenger, stood[i]);
         }
         PacketEntity riding = entities.playerEntity.getRiding();
         if (riding != null && riding != previousRoot) {
@@ -1241,9 +1571,11 @@ public final class CompensatedVehicleState implements Debuggable {
         }
         entities.updatePassengerPositions();
         seedStartingVelocityIfRootChanged(previousRoot);
+        PacketEntity root = entities.playerEntity.getRiding();
+        boolean steers = root != null && root.passengers.indexOf(entities.playerEntity) == 0;
+        if (root != previousRoot || steers != steeredBefore) player.boatData.endWithheldTurn(player);
         // ServerboundMoveVehiclePacket#fromEntity reports a newly controlled root's interpolation target while it runs.
         // A rider also takes control of the root it already rides, once the passenger before it leaves.
-        PacketEntity root = entities.playerEntity.getRiding();
         if (!player.isBedrockMovement()
                 && root != null
                 && (root != previousRoot || !steeredBefore)
@@ -1269,6 +1601,15 @@ public final class CompensatedVehicleState implements Debuggable {
                     .onVehicleMountSwitch();
         }
 
+        airborneVehicle = Integer.MIN_VALUE;
+        boolean gotOff =
+                currentRoot == null && !player.isBedrockMovement() && isItemControlledVehicleType(previousRoot);
+        if (gotOff) {
+            itemSteeredStates.leave(
+                    previousRoot, mayHaveHeldSteeringItem(previousRoot), () -> keepLeftRootVelocity(previousRoot));
+        }
+        // A key can have selected another slot than the claimed one by the last tick on foot, which tells no hand.
+        itemClaimed = isItemControlledVehicleType(currentRoot) && canHoldSteeringItem(currentRoot);
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
         keepLeftRootVelocity(previousRoot);
         Vec3 rootDeltaMovement = currentRoot == null ? entities.playerEntity.deltaMovement : currentRoot.deltaMovement;
@@ -1279,6 +1620,13 @@ public final class CompensatedVehicleState implements Debuggable {
                         unpushed == rootDeltaMovement
                                 ? List.of(rootDeltaMovement)
                                 : List.of(rootDeltaMovement, unpushed));
+        if (!gotOff) {
+            itemSteeredStates.mount(
+                    currentRoot,
+                    () -> player.checkManager
+                            .getSimulationProcessor()
+                            .seedStartingVelocities(List.of(currentRoot.deltaMovement)));
+        }
         if (player.isBedrockMovement() && previousRoot != null && currentRoot == null) {
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()
@@ -1395,11 +1743,21 @@ public final class CompensatedVehicleState implements Debuggable {
         return isItemControlledVehicleType(vehicle) && passengerIndex(vehicle) == 0;
     }
 
+    /** Whether {@code vehicle} is the pig or strider the player rides first and steers with a held item. */
+    public boolean isSteeredWithItem(PacketEntity vehicle) {
+        return !player.isBedrockMovement()
+                && vehicle == entities.playerEntity.getRiding()
+                && isCurrentItemControlledVehicle(vehicle);
+    }
+
     private boolean isItemControlledVehicleType(@Nullable PacketEntity vehicle) {
         return vehicle != null && (vehicle.type == EntityTypeIds.PIG || vehicle.type == EntityTypeIds.STRIDER);
     }
 
     private boolean canLocalClientAuthoritativelyMove(PacketEntity vehicle) {
+        if (!player.isBedrockMovement() && isItemControlledVehicleType(vehicle) && itemSteeringHolds(vehicle)) {
+            return itemSteered && hasSaddle(vehicle);
+        }
         if ("cushion"
                 .equals(ac.cult.cultac.utils.nmsutil.EntityTypeUtil.getKey(vehicle.type)
                         .getPath())) return false;
@@ -1436,9 +1794,7 @@ public final class CompensatedVehicleState implements Debuggable {
     private boolean hasActiveServerPath(PacketEntity vehicle) {
         return hasActiveInterpolationTarget(vehicle)
                 && (vehicle.newPacketLocation.usesSteppedInterpolation()
-                        || (vehicle.usesLinearInterpolationHandler()
-                                && vehicle.newPacketLocation.followsInterpolationHandler())
-                        || (isLinearHandlerBoat(vehicle)
+                        || ((vehicle.usesLinearInterpolationHandler() || isLinearHandlerBoat(vehicle))
                                 && vehicle.newPacketLocation.followsInterpolationHandler()
                                 && !vehicle.holdsSpawnLocation())
                         || vehicle.hasActiveAiStepInterpolation());

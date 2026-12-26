@@ -209,6 +209,63 @@ class CamelDashCooldownTest {
         }
     }
 
+    /** The timer rejects the end of one tick of the cooldown, beside the camel, on it, or the release's. */
+    @Test
+    void theCooldownRunsDownInARejectedTick() throws Exception {
+        for (int rejected : new int[] {10, DASH_COOLDOWN - 4, DASH_COOLDOWN - 2}) {
+            try (var f = new JavaTickFixture()) {
+                PacketEntityCamel camel = spawn(f);
+                metadata(f, false);
+                assertExact(f.tick(ON_FOOT, true));
+
+                metadata(f, true);
+                // The fixture runs the ticks faster than a client.
+                f.passDashTime(camel, 10_000_000_000L);
+                for (int tick = 0; tick < DASH_COOLDOWN - 2 - SETTLE_TICKS; tick++) {
+                    if (tick == rejected) f.rejectedTickEnd(f::tickEnd);
+                    else assertExact(f.tick(ON_FOOT, true));
+                }
+                board(f, IDLE);
+                for (int tick = DASH_COOLDOWN - 1 - SETTLE_TICKS; tick < DASH_COOLDOWN - 1; tick++) {
+                    assertExact(rideOrReject(f, tick == rejected));
+                }
+                assertEquals(1, camel.dashCooldown, "rejected " + rejected);
+
+                f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+                assertExact(rideOrReject(f, false));
+                assertEquals(TAPPED_CHARGE, camel.horseJump, "Camel#onPlayerJump refused the release");
+                dash(f, START, TAPPED_CHARGE, 12);
+            }
+        }
+    }
+
+    /** LocalPlayer#aiStep releases the jump after Camel#tick, in a tick whose end the timer rejects. */
+    @Test
+    void aReleaseInARejectedTickArmsTheDash() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            PacketEntityCamel camel = spawn(f);
+            metadata(f, false);
+            assertExact(f.tick(ON_FOOT, true));
+            metadata(f, true);
+            f.passDashTime(camel, 10_000_000_000L);
+            for (int tick = 0; tick < DASH_COOLDOWN - 2 - SETTLE_TICKS; tick++) assertExact(f.tick(ON_FOOT, true));
+            board(f, IDLE);
+            for (int tick = 0; tick < SETTLE_TICKS; tick++) assertExact(rideOrReject(f, false));
+
+            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+            assertExact(rideOrReject(f, true));
+            assertEquals(TAPPED_CHARGE, camel.horseJump, "Camel#onPlayerJump refused the release");
+            dash(f, START, TAPPED_CHARGE, 12);
+        }
+    }
+
+    /** A still tick on the camel at {@link #START}, whose end the timer rejects if {@code rejected}. */
+    private static PredictionResult rideOrReject(JavaTickFixture f, boolean rejected) throws Exception {
+        if (!rejected) return ride(f, START, true);
+        f.rejectedTickEnd(() -> ride(f, START, true));
+        return f.player.checkManager.getSimulationProcessor().getLastPrediction();
+    }
+
     /**
      * The camel's move lands it before the rider's LocalPlayer#aiStep releases a full charge, so Camel#onPlayerJump
      * reads the new ground and the camel dashes on its next tick.

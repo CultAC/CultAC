@@ -275,6 +275,35 @@ class JavaPistonShoveGroundTest {
         }
     }
 
+    /**
+     * From 26.3 the packet holds the pass after its travel. The ceiling ends the lift of both passes and zeroes the fall
+     * with it, so the client that walks on the head hangs below the ceiling for one more travel, and then falls.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aClientWalksBelowTheCeilingThatEndedItsLift(ClientVersion version) throws Exception {
+        for (boolean hangs : new boolean[] {false, true}) {
+            try (var f = onThePistonBelowACeiling(version)) {
+                f.input(FORWARD);
+                double walk = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, 0.0F).z;
+                double air = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, 0.0F).z;
+                double z = 0.0;
+                double[] heights = {UNDER_CEILING, UNDER_CEILING, UNDER_CEILING, UNDER_CEILING + FIRST_FALL};
+                for (int tick = 0; tick < heights.length; tick++) {
+                    z += walk;
+                    boolean last = tick == heights.length - 1;
+                    double y = hangs && last ? UNDER_CEILING : heights[tick];
+                    PredictionResult moved = f.tick(FLOOR.add(0, y, z), false);
+                    if (hangs && last) assertFalse(moved.getFlags().isEmpty(), "hangs " + describe(moved));
+                    else assertExact("tick " + tick, moved);
+                    walk = walk * (tick == 0 ? 0.6F * 0.91F : 0.91F) + air;
+                }
+            }
+        }
+    }
+
     private static final BlockPos FACE = new BlockPos(0, FLOOR_Y - 1, 0);
 
     private static int pistonUp() {

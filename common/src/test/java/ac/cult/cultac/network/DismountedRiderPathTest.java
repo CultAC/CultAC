@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +33,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
@@ -264,8 +266,138 @@ class DismountedRiderPathTest {
         }
     }
 
+    /**
+     * ClientPacketListener#handleEntityPositionSync snaps an entity over 64 blocks from its Entity#position, which for a
+     * rider is its seat. A rider carried further than that from where it mounted still interpolates to a sync beside its
+     * vehicle, and stands on its seat until the tick after it leaves.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aRiderCarriedFarFromWhereItMountedInterpolatesToASyncBesideIt(ClientVersion version) throws Exception {
+        try (var f = eastbound(version, EntityTypeIds.PLAYER, new Vec3(TURNS_BEGAN - 100, FLOOR_Y, EAST_Z))) {
+            double seat = centerX(box(f));
+            assertEquals(TURNS_BEGAN, seat, 2.0);
+            Vec3d beside = new Vec3d(TURNS_BEGAN - 1.5, FLOOR_Y, EAST_Z);
+            sync(f, TARGET, beside);
+            f.setPassengers(BOAT, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(seat, centerX(box(f)), 1.0E-6);
+            f.tickEnd();
+            double step = version == ClientVersion.V_26_3 ? 1.0 : 1.0 / 3.0;
+            assertEquals(seat + step * (beside.x() - seat), centerX(box(f)), 1.0E-6);
+        }
+    }
+
+    /**
+     * The 64 blocks of ClientPacketListener#handleEntityPositionSync count from the seat, wherever the rider mounted
+     * from: just inside them the rider is still on its seat when it leaves, just outside it stands on the synced place.
+     * A hit where the client does not show it flags.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_4,63.9", "V_1_21_11,63.9", "V_26_2,63.9", "V_26_3,63.9", "V_26_4,63.9",
+        "V_1_21_4,64.1", "V_1_21_11,64.1", "V_26_2,64.1", "V_26_3,64.1", "V_26_4,64.1"
+    })
+    void aSyncSnapsARiderOnlyPast64BlocksFromItsSeat(ClientVersion version, double distance) throws Exception {
+        boolean snaps = distance > 64;
+        // The place it mounted from is on the other side of the limit.
+        Vec3 mountedFrom = new Vec3(TURNS_BEGAN, FLOOR_Y + (snaps ? 64 : -64), EAST_Z);
+        for (boolean atSeat : new boolean[] {true, false}) {
+            try (var f = eastbound(version, EntityTypeIds.PLAYER, mountedFrom)) {
+                double seat = box(f).minY;
+                double x = centerX(box(f));
+                double synced = seat + distance;
+                sync(f, TARGET, new Vec3d(x, synced, EAST_Z));
+                f.setPassengers(BOAT, List.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertEquals(snaps ? synced : seat, box(f).minY, 1.0E-6);
+                Vec3 attacker = new Vec3(x, atSeat ? FLOOR_Y : synced, EAST_Z + 2);
+                double flags = attack(f, attacker, 180, 35);
+                if (atSeat == snaps) assertTrue(flags > 0, "a hit where the client does not show it");
+                else assertEquals(0, flags);
+            }
+        }
+    }
+
+    /**
+     * ClientLevel#isTickingEntity goes by where an entity is, for a rider its seat: a mob on a seat in a loaded chunk
+     * interpolates to a sync after the chunk it mounted in is unloaded, and one outside the loaded chunks is put there.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aSyncSnapsAMobWhoseSeatIsOutsideTheLoadedChunks(ClientVersion version) throws Exception {
+        for (boolean loaded : new boolean[] {true, false}) {
+            Vec3 mountedFrom = new Vec3(loaded ? 8.5 : TURNS_BEGAN, FLOOR_Y, EAST_Z);
+            try (var f = eastbound(version, EntityTypeIds.COW, mountedFrom)) {
+                if (loaded) {
+                    f.player.sendTransaction();
+                    f.player.compensatedWorld.removeChunkLater(0, 0);
+                    f.pongThrough(f.player.lastTransactionSent.get());
+                    assertFalse(f.player.compensatedWorld.isChunkLoaded(0, 0));
+                } else {
+                    leaveLoadedChunks(f);
+                }
+                double seat = centerX(box(f));
+                assertEquals(loaded, seat < LOADED_END);
+                sync(f, TARGET, new Vec3d(TURNS_BEGAN - 1.5, FLOOR_Y, EAST_Z));
+                f.setPassengers(BOAT, List.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertEquals(loaded ? seat : TURNS_BEGAN - 1.5, centerX(box(f)), 1.0E-6);
+            }
+        }
+    }
+
+    /**
+     * A sync after the passenger list that seats a rider and before the vehicle's tick finds it where it stood: the 64
+     * blocks count from there, not from the seat it gets in that tick.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aSyncBetweenTheMountAndTheTickCountsFromWhereTheRiderStood(ClientVersion version) throws Exception {
+        for (boolean snaps : new boolean[] {false, true}) {
+            try (var f = eastbound(version)) {
+                f.setPassengers(BOAT, List.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.player.compensatedEntities.removeEntity(TARGET);
+                double stood = FLOOR_Y + 40;
+                f.player.packetEntityReplication.addEntity(
+                        TARGET, EntityTypeIds.PLAYER, new Vec3(TURNS_BEGAN, stood, EAST_Z), 0, 0, 0, -1);
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.setPassengers(BOAT, List.of(TARGET));
+                // Within 64 blocks of only one of the two places.
+                double synced = snaps ? stood - 64.1 : stood + 63.9;
+                sync(f, TARGET, new Vec3d(TURNS_BEGAN, synced, EAST_Z));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertEquals(snaps ? synced : stood, box(f).minY, 1.0E-6);
+                f.setPassengers(BOAT, List.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertEquals(snaps ? synced : stood, box(f).minY, 1.0E-6);
+            }
+        }
+    }
+
+    private static void sync(JavaTickFixture f, int entity, Vec3d position) {
+        var path = new PositionPath.Stepped(List.of(new PositionPath.Step(position, 1)));
+        var packet = new ClientboundEntityPositionSync(entity, path, 20.0F, 0.0F, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
+        f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+    }
+
     /** The target on a boat that rests in the last loaded chunk. */
     private static JavaTickFixture eastbound(ClientVersion version) throws Exception {
+        return eastbound(version, EntityTypeIds.PLAYER, new Vec3(TURNS_BEGAN, FLOOR_Y, EAST_Z));
+    }
+
+    /** {@link #eastbound(ClientVersion)} with a target of {@code type} mounting from {@code mountedFrom}. */
+    private static JavaTickFixture eastbound(ClientVersion version, int type, Vec3 mountedFrom) throws Exception {
         JavaTickFixture f = new JavaTickFixture();
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.player.observer = new PlayerObserver() {};
@@ -279,7 +411,7 @@ class DismountedRiderPathTest {
         f.place(new Vec3(TURNS_BEGAN, FLOOR_Y, EAST_Z + 2), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
         Vec3 start = new Vec3(TURNS_BEGAN, FLOOR_Y, EAST_Z);
         f.player.packetEntityReplication.addEntity(BOAT, EntityTypeIds.OAK_BOAT, start, 0, 0, 0, -1);
-        f.player.packetEntityReplication.addEntity(TARGET, EntityTypeIds.PLAYER, start, 0, 0, 0, -1);
+        f.player.packetEntityReplication.addEntity(TARGET, type, mountedFrom, 0, 0, 0, -1);
         f.setPassengers(BOAT, List.of(TARGET));
         f.pongThrough(f.player.lastTransactionSent.get());
         f.tickEnd();

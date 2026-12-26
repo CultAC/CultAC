@@ -155,6 +155,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private final UnsentLook unsentLook = new UnsentLook();
     /** Whether the last accepted movement in a teleport's window was predicted with the sent columns. */
     private boolean preferInFlight;
+    // Above the rounding of a travel that ends where it started, below any move of a falling client.
+    private static final double SILENT_TRAVEL_OFFSET = 1.0E-9;
     // A tick without a position is judged by the prediction that probes it.
     private boolean judgesProbe;
     /** The travels the last vehicle move may hide, and the starting velocities it left. */
@@ -466,6 +468,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (!this.player.isBedrockMovement()) {
             if (!this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
                     && !this.player.packetStateData.hasPassengerRotationThisClientTick()) {
+                // The shove meets the pose Player#updatePlayerPose leaves at the tick's end, in the world before the
+                // block entities move. An idle travel picks its pose in the world after them, so the pose the tick began
+                // with stands in.
+                SimpleCollisionBox pistonPush = this.currentPredictionVehicle() == null
+                                && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                        ? this.player.compensatedWorld.pistons.pushOnLastClientTick(
+                                GetBoundingBox.getCollisionBoxForPlayer(
+                                        this.player, this.player.x, this.player.y, this.player.z))
+                        : null;
                 // LocalPlayer#tickDeath removes the player at deathTime 20: that tick skips aiStep, later ones skip
                 // LocalPlayer#tick, until login or respawn.
                 if (!this.player.packetStateData.receivedMovementThisClientTick
@@ -521,17 +532,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // From 26.3 Minecraft#tick sends changes after block entities, so a shove that changes onGround
                 // always sends a movement packet.
                 this.groundBeforePistonPass = this.lastOnGround;
-                if (this.currentPredictionVehicle() == null
-                        && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()) {
-                    SimpleCollisionBox push = this.player.compensatedWorld.pistons.pushOnLastClientTick(
-                            GetBoundingBox.getCollisionBoxForPlayer(
-                                    this.player, this.player.x, this.player.y, this.player.z));
-                    if (!push.isEmpty()) {
-                        boolean staysOff = this.lastOnGround == DesyncStatus.FALSE && push.minY >= 0.0D;
-                        this.lastOnGround = staysOff || this.player.compensatedWorld.pistons.shovedUp()
-                                ? DesyncStatus.FALSE
-                                : DesyncStatus.UNKNOWN;
-                    }
+                if (pistonPush != null && !pistonPush.isEmpty()) {
+                    boolean staysOff = this.lastOnGround == DesyncStatus.FALSE && pistonPush.minY >= 0.0D;
+                    this.lastOnGround = staysOff || this.player.compensatedWorld.pistons.shovedUp()
+                            ? DesyncStatus.FALSE
+                            : DesyncStatus.UNKNOWN;
                 }
             }
         }
@@ -776,6 +781,32 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
     }
 
+    /**
+     * Entity#setOnGround of a movement packet the client handled for {@code root}: its checkSupportingBlock looks for
+     * the supporting block where the root is.
+     */
+    public void applyPacketGround(PacketEntity root, boolean onGround) {
+        if (this.lastPrediction == null
+                || this.lastPrediction.getSimulationContext().getVehicle() != root) return;
+        if (root.clientPhysicalPosition == null) return;
+        this.supportAfterCorrection = this.supportUnder(root, root.clientPhysicalPosition, onGround);
+    }
+
+    /** Whether Entity#checkSupportingBlock finds a block under {@code root} at {@code at}. */
+    public boolean standsOnBlock(PacketEntity root, @Nullable Vec3 at) {
+        return at != null && this.supportUnder(root, at, true).getBlockPos() != null;
+    }
+
+    private MainSupportingBlockData supportUnder(PacketEntity root, Vec3 at, boolean onGround) {
+        return this.worldStageBuilder.findMainSupportingBlockPos(
+                this.player,
+                null,
+                0.0D,
+                0.0D,
+                GetBoundingBox.getPacketEntityBoundingBox(this.player, at.x, at.y, at.z, root),
+                onGround);
+    }
+
     public PredictionResult onVehiclePositionUpdate(VehiclePositionUpdate positionUpdate) {
         this.player.checkManager.getExplosionHandler().beforeLocalTravel(positionUpdate.getFrom());
 
@@ -883,6 +914,61 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (root.newPacketLocation.remainingPathTicks() > 1) return report.distanceTo(target);
         PredictionResult result = this.probeVehicleMove(target, report, xRot, yRot);
         return result.getTarget().distanceTo(result.getAcceptedClosestToTarget());
+    }
+
+    /** What a root's next travel starts from beside the root's own fields. */
+    public record RootStart(
+            Set<Vec3> velocities,
+            DesyncStatus onGround,
+            @Nullable MainSupportingBlockData support,
+            @Nullable PredictionCarry carry) {}
+
+    public RootStart captureRootStart() {
+        return new RootStart(
+                Set.copyOf(this.validPlayerStartingVels),
+                this.lastOnGround,
+                this.supportAfterCorrection,
+                this.profileCarry);
+    }
+
+    public void restoreRootStart(RootStart start) {
+        this.validPlayerStartingVels = new HashSet<>(start.velocities());
+        this.lastOnGround = start.onGround();
+        this.supportAfterCorrection = start.support();
+        this.profileCarry = start.carry();
+    }
+
+    /**
+     * The travel of a root's tick from {@code from} whose move {@code report} names its path's target, after which the
+     * root's next travel starts from what this one leaves.
+     */
+    public Vec3 endHiddenTravel(Vec3 from, Vec3 report, boolean onGround, float xRot, float yRot) {
+        PredictionResult result = this.probeVehicleMove(from, report, xRot, yRot);
+        Vec3 travel = this.player.compensatedEntities.vehicles.acceptHandOverTravel(result);
+        PredictionCommit commit = MovementEngines.requireForProfile(MovementProfiles.forPlayer(this.player))
+                .commitNextTick(this.player, result, this.lastPrediction, travel, this.profileCarry);
+        this.validPlayerStartingVels = new HashSet<>(commit.startingVelocities());
+        this.profileCarry = commit.carry();
+        this.lastOnGround = DesyncStatus.fromBoolean(onGround);
+        PacketEntity root = result.getSimulationContext().getVehicle();
+        Vec3 end = from.add(travel);
+        this.supportAfterCorrection = this.mainSupportingBlockAfter(
+                GetBoundingBox.getPacketEntityBoundingBox(this.player, end.x, end.y, end.z, root), travel, onGround);
+        return travel;
+    }
+
+    /** Where the travel of {@link #endHiddenTravel} ends. */
+    public Vec3 hiddenTravelEnd(Vec3 from, Vec3 report, float xRot, float yRot) {
+        PredictionResult result = this.probeVehicleMove(from, report, xRot, yRot);
+        return from.add(this.player.compensatedEntities.vehicles.acceptHandOverTravel(result));
+    }
+
+    /** How far the travel of a root's tick from {@code from} ends from its reported move to {@code to}. */
+    public double vehicleMoveMissedBy(Vec3 from, Vec3 to, float xRot, float yRot) {
+        PredictionResult result = this.probeVehicleMove(from, to, xRot, yRot);
+        return result == null
+                ? Double.POSITIVE_INFINITY
+                : result.getTarget().distanceTo(result.getAcceptedClosestToTarget());
     }
 
     private PredictionResult probeVehicleMove(Vec3 from, Vec3 to, float xRot, float yRot) {
@@ -1559,6 +1645,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.lastMovementWasSetback = false;
             }
             this.validPlayerStartingVels.clear();
+            if (this.predictingReportedMove && !this.player.isBedrockMovement()) {
+                result.setFallEndedByPiston(this.player.compensatedWorld.pistons.endedFallAfterTravel(
+                        result.getSimulationContext().getToActualPose()));
+            }
             PredictionCommit commit = preparedCommit;
             if (commit == null) {
                 // The movement's end state is resolved in the world it was predicted in.
@@ -1820,10 +1910,26 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.seedStartingVelocities(List.of(velocity));
     }
 
+    /** Adds a start with each of {@code speeds} as its vertical deltaMovement to the next tick's starts. */
+    public void addVerticalStarts(double[] speeds) {
+        Set<Vec3> starts = new HashSet<>(this.validPlayerStartingVels);
+        for (Vec3 start : this.validPlayerStartingVels) {
+            for (double speed : speeds) starts.add(start.with(Direction.Axis.Y, speed));
+        }
+        this.validPlayerStartingVels = starts;
+        if (this.profileCarry instanceof JavaPredictionCarry carry) this.profileCarry = carry.withVelocitiesY(speeds);
+    }
+
     public void seedStartingVelocities(Collection<Vec3> velocities) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
         this.keptVelocityTurn = null;
         if (this.lastPrediction != null) this.lastPrediction.setSneakEdgeDelta(null);
+    }
+
+    /** A rider sends each move of the mount it steers, so its own unsent positions on foot leave the mount's exact. */
+    public void endUnsentPositions() {
+        this.couldPotentiallyTickSkip = false;
+        this.lastTickSkip.setRaw(100);
     }
 
     /** A passenger packet changes the simulated actor, but does not consume the player's on-foot motion. */
@@ -2049,6 +2155,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      */
     private PredictionResult advanceNoPositionClientTick(
             Vec3 position, float xRot, float yRot, boolean unreported) {
+        // LocalPlayer#sendPosition sends StatusOnly when onGround differs from the one it last sent, so a silent tick
+        // ends on that one, which Minecraft#handleKeybinds of the next tick reads.
+        if (!unreported) {
+            this.player.packetStateData.packetPlayerOnGround = this.player.packetStateData.lastSendPositionOnGround;
+        }
         boolean flyingThroughTravel = this.keepsFlyingThroughTravel(this.player.onGround);
         // LocalPlayer#sendPosition withholds a move within 2.0E-4 of xLast; no travel reaches one past the guard.
         Vec3 sent = this.player.packetStateData.lastSentTickPosition;
@@ -2143,6 +2254,62 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
 
         return result;
+    }
+
+    /**
+     * LocalPlayer#travel of a tick in the air that sent no movement and whose end the timer rejected. A client at rest
+     * starts to fall in it and moves only in the next tick. A travel that does not end where it started is not one the
+     * client kept to itself, and changes nothing.
+     */
+    public void travelRejectedSilentTick() {
+        if (this.player.isBedrockMovement()
+                || this.player.packetStateData.lastSendPositionOnGround
+                || this.player.packetStateData.receivedMovementThisClientTick
+                || this.player.packetStateData.hasPassengerRotationThisClientTick()
+                || !this.player.localPlayerTicks()
+                || this.player.localPlayerRemovedThisTick()
+                || !this.player.cameraEntity.isSelf()
+                || this.player.compensatedEntities.getSelf().inVehicle()
+                || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
+                || this.player.getSetbackTeleportUtil().isPendingSetback()) return;
+        Vec3 position = new Vec3(this.player.x, this.player.y, this.player.z);
+        // LocalPlayer#sendPosition sends a position that is not the one it last sent.
+        Vec3 sent = this.player.packetStateData.lastSentTickPosition;
+        if (sent != null && sent.distanceTo(position) > this.player.getMovementThreshold()) return;
+        // A client with a vertical speed moves by it, or lands and sends its onGround.
+        boolean startsAtRest = false;
+        for (Vec3 speed : this.validPlayerStartingVels)
+            startsAtRest |= Math.abs(speed.y) <= this.player.getMovementThreshold();
+        if (!startsAtRest) return;
+        MovementProfile profile = MovementProfiles.forPlayer(this.player);
+        boolean groundBefore = this.player.onGround;
+        boolean tickEyeInWater = this.lastWorldEyeInWater;
+        this.player.onGround = false;
+        boolean stopsFlying = this.player.packetStateData.flyingStopAfterTravel;
+        this.keepsFlyingThroughTravel(false);
+        this.judgesProbe = true;
+        try {
+            PredictionResult travel = this.callPrediction(
+                    Vec3.ZERO, position, position, true, this.player.xRot, this.player.yRot, null, profile);
+            // A view of the world other than the packets' lasts only through the prediction.
+            if (!travel.getFlags().isEmpty()
+                    || travel.getOffset() >= SILENT_TRAVEL_OFFSET
+                    || travel.isInFlightWorld()
+                    || travel.isClientOnlyWorld()
+                    || travel.isClientLevelEnd()
+                    || travel.isClientRestWorld()
+                    || travel.isServerStateWorld()) return;
+            this.applyProfileCommit(MovementEngines.requireForProfile(profile)
+                    .commitNextTick(this.player, travel, this.lastPrediction, Vec3.ZERO, this.profileCarry));
+            this.lastPrediction = travel;
+            this.lastOnGround = DesyncStatus.FALSE;
+        } finally {
+            this.lastWorldEyeInWater = tickEyeInWater;
+            this.judgesProbe = false;
+            this.player.onGround = groundBefore;
+            // Player#updatePlayerPose ends every tick, whether or not its travel is the client's.
+            if (stopsFlying) this.player.refreshPlayerPose();
+        }
     }
 
     // LocalPlayer#aiStep stops flight after a grounded travel; any other stop is the double-jump toggle before it.

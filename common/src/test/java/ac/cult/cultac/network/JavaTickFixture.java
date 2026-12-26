@@ -1,5 +1,6 @@
 package ac.cult.cultac.network;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -57,6 +58,7 @@ import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
@@ -124,6 +126,28 @@ final class JavaTickFixture implements AutoCloseable {
     }
 
     /** Gives the timer checks ten seconds of client ticks ahead of the wall clock. */
+    /** Lets {@code nanos} more pass since {@code mount}'s dash cooldown started. */
+    void passDashTime(PacketEntity mount, long nanos) throws Exception {
+        Field clock = mount.getClass().getDeclaredField("dashClock");
+        clock.setAccessible(true);
+        Object dashClock = clock.get(mount);
+        Field startedAt = dashClock.getClass().getDeclaredField("startedAt");
+        startedAt.setAccessible(true);
+        startedAt.setLong(dashClock, startedAt.getLong(dashClock) - nanos);
+    }
+
+    /** Runs {@code tick}, whose tick end is over TimerCheck's budget and below the violations that set back. */
+    void rejectedTickEnd(Runnable tick) throws Exception {
+        TimerCheck timer = player.checkManager.getCheck(TimerCheck.class);
+        int ticks = player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        tick.run();
+        timer.setEnabled(false);
+        resetTimerBalances();
+        assertEquals(ticks, player.packetStateData.acceptedClientTick, "the tick end was accepted");
+    }
+
     void resetTimerBalances() throws Exception {
         // These synchronous fixtures exercise packet ordering, not wall-clock pacing.
         setField(
@@ -456,7 +480,7 @@ final class JavaTickFixture implements AutoCloseable {
         var packet = new ServerboundSetCarriedItem(slot);
         var event = event(ServerboundPackets.SET_CARRIED_ITEM, packet);
         digging.onSetCarriedItem(event, player, packet);
-        CheckManagerListener.receiveGeneric(event, player);
+        listener.onSetCarriedItem(event, player, packet);
     }
 
     /** The client answers every ping up to {@code transaction}. */

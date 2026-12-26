@@ -1064,6 +1064,18 @@ public class WorldStageBuilder {
      * player from where its interpolation step that tick left it, not from where it was when the player moved.
      */
     public static void recountCollidingTickingAfterPlayer(CultPlayer player, PredictionResult prediction) {
+        recountTickingAfterPlayer(player, prediction, false);
+    }
+
+    /**
+     * Recounts {@code prediction}'s riders that tick after the player in a client tick without a travel, which counts
+     * them otherwise. Call it before that tick's entities step: a rider pushes from the seat the tick before gave it.
+     */
+    public static void recountRidersTickingAfterPlayer(CultPlayer player, PredictionResult prediction) {
+        recountTickingAfterPlayer(player, prediction, true);
+    }
+
+    private static void recountTickingAfterPlayer(CultPlayer player, PredictionResult prediction, boolean riders) {
         SimulationContext context = prediction.getSimulationContext();
         if (context == null
                 || context.getVehicle() != null
@@ -1084,13 +1096,13 @@ public class WorldStageBuilder {
         PacketEntity serverVehicleRoot = entities.serverVehicleRoot();
         long playerTickOrder = entities.getSelf().getClientTickOrder();
         int tickingAfterPlayer = 0;
-        SimpleCollisionBox pushes = context.getWorldData().getRiderPushesAfterPlayer();
+        SimpleCollisionBox pushes = riders ? null : context.getWorldData().getRiderPushesAfterPlayer();
         List<PacketEntity> candidates = entities.pushOrCollideCandidates();
         for (int i = 0; i < candidates.size(); i++) {
             PacketEntity entity = candidates.get(i);
             if (!entity.mayPushOrCollide() || entities.clientTickOrder(entity) < playerTickOrder) continue;
             // A rider pushes from the seat its vehicle gave it before this tick: the movement's own count holds it.
-            if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) continue;
+            if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot) != riders) continue;
             SimpleCollisionBox entityBox = collidingPusherBox(
                     player,
                     entities,
@@ -1108,6 +1120,11 @@ public class WorldStageBuilder {
             }
         }
         WorldData world = context.getWorldData();
+        if (riders) {
+            world.setNumRidersTickingAfterPlayer(tickingAfterPlayer);
+            world.setRiderPushesAfterPlayer(pushes);
+            return;
+        }
         world.setNumCollidingTickingAfterPlayer(tickingAfterPlayer + world.getNumRidersTickingAfterPlayer());
         world.setEntityPushesAfterPlayer(pushes);
     }
@@ -1187,7 +1204,8 @@ public class WorldStageBuilder {
     /**
      * The box of an entity that pushes or collides with the player when it touches {@code playerBox}, else null. A living
      * entity that ticks before the player runs its interpolation step and then LivingEntity#pushEntities ahead of the
-     * player's travel, so while that step is still to come, {@code stepsBeforePlayer}, its box is the one it leaves.
+     * player's travel, and a boat its step and then its push in AbstractBoat#tick, so while that step is still to come,
+     * {@code stepsBeforePlayer}, its box is the one it leaves.
      */
     private static SimpleCollisionBox collidingPusherBox(
             CultPlayer player,
@@ -1225,7 +1243,7 @@ public class WorldStageBuilder {
             // MCP-Reborn push/collision checks use the entity's concrete
             // bounding box, not the reach-expanded uncertainty box.
             SimpleCollisionBox place = entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch);
-            if (stepsBeforePlayer && entity.isLivingEntity() && !player.isBedrockMovement()) {
+            if (stepsBeforePlayer && (entity.isLivingEntity() || entity.isBoat()) && !player.isBedrockMovement()) {
                 place = entity.stepForClientTick(player, place);
             }
             entityBox = entity.toBoundingBox(player, place);

@@ -325,9 +325,8 @@ public class PacketServerTeleport {
         // shares an earlier ping. A setback's echo keeps the transaction of the setback it completes.
         int lastSent = player.lastTransactionSent.get();
         CultPlayer.TrackedTransaction response = player.appendResponseProofTransaction(event);
-        int proofTransaction = player.getSetbackTeleportUtil().isSendingSetback() || response == null
-                ? lastSent
-                : response.transaction();
+        boolean answeredBefore = response != null && !player.getSetbackTeleportUtil().isSendingSetback();
+        int proofTransaction = answeredBefore ? response.transaction() : lastSent;
         trackClientboundMoveVehicle(
                 player,
                 rootVehicleId,
@@ -336,6 +335,7 @@ public class PacketServerTeleport {
                 finalYaw,
                 finalPitch,
                 proofTransaction,
+                answeredBefore,
                 snaps);
     }
 
@@ -347,6 +347,7 @@ public class PacketServerTeleport {
             float finalYaw,
             float finalPitch,
             int proofTransaction,
+            boolean answeredBefore,
             boolean snaps) {
         player.latencyUtils.addRealTimeTask(proofTransaction, () -> {
             Integer currentServerVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
@@ -355,6 +356,15 @@ public class PacketServerTeleport {
             }
 
             PacketEntity controlledRoot = player.compensatedEntities.getEntity(rootVehicleId);
+            // A pig or strider whose rider holds no item at that moment is left alone, any other move was answered.
+            if (controlledRoot != null && player.compensatedEntities.vehicles.isSteeredWithItem(controlledRoot)) {
+                if (answeredBefore) {
+                    player.getSetbackTeleportUtil()
+                            .vehicleTeleports()
+                            .dropUnanswered(rootVehicleId, proofTransaction, expectedResponsePosition);
+                }
+                return;
+            }
             if (controlledRoot != null) {
                 // The handler compares with the root as every earlier packet left it, which its proof shows.
                 if (player.compensatedEntities.vehicles.comparesMoveVehicleWithClientPosition()
@@ -373,7 +383,10 @@ public class PacketServerTeleport {
                     }
                     // The snapped yaw is the one AbstractBoat#controlBoat turns in the client's next tick.
                     PacketEntity riding = player.compensatedEntities.getSelf().getRiding();
-                    if (controlledRoot.isBoat() && controlledRoot == riding) player.boatYawBeforeTurn = finalYaw;
+                    if (controlledRoot.isBoat() && controlledRoot == riding) {
+                        player.boatData.endWithheldTurn(player);
+                        player.boatYawBeforeTurn = finalYaw;
+                    }
                 }
             }
         });

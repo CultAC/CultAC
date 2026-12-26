@@ -109,6 +109,7 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.PacketTypeTable;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
@@ -1177,8 +1178,9 @@ public class CheckManager {
         if (route != null) route.dispatch(event, player, routedPacket);
     }
 
-    /** An early handler cancelled {@code packet}, which skips every ordinary handler; these two follow what was sent. */
+    /** An early handler cancelled {@code packet}, which skips every ordinary handler; these follow what was sent. */
     public void onEarlyCancel(Object packet) {
+        if (packet instanceof ServerboundSetCarriedItem) player.compensatedEntities.vehicles.onSlotClaimed();
         BadPacketsH sequences = getListener(BadPacketsH.class);
         if ((!skipsUnheld || runs(sequences)) && shouldDispatch(sequences)) sequences.onEarlyCancel(packet);
         PositionBreakB faces = getListener(PositionBreakB.class);

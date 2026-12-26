@@ -164,6 +164,110 @@ class BoatRiderInventoryLookTickOrderTest {
         }
     }
 
+    /**
+     * The timer rejects the boat's move of one tick, its first turn or one in the middle: the driver's looks carry the
+     * boat's turns in that tick and the ones after it, also while a correction is on its way, and only a mouse turn is a
+     * look of its own.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void theTurnsAroundABoatMoveTheTimerRejectsAreNoMouseLooks(ClientVersion version) throws Exception {
+        for (int lost : new int[] {1, 4}) {
+            for (boolean endRejected : new boolean[] {false, true}) {
+                for (int mouse : new int[] {-1, lost, lost + 2, 11}) {
+                    String at = "lost " + lost + ", end rejected " + endRejected + ", mouse " + mouse;
+                    assertEquals(mouse < 0 ? 0 : 1, turnPastARejectedMove(version, lost, endRejected, mouse), at);
+                }
+            }
+        }
+    }
+
+    /** The boat's own move is corrected: its turn of that tick is still the driver's, a mouse turn is not. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void theTurnOfATickWhoseMoveIsCorrectedIsNoMouseLook(ClientVersion version) throws Exception {
+        for (int corrected : new int[] {2, 4}) {
+            for (int mouse : new int[] {-1, corrected, corrected + 2}) {
+                assertLooksThroughACorrectedMove(version, corrected, mouse, 0);
+            }
+            // AbstractBoat#clampRotation turns a driver that looks as far back as it can with the boat.
+            assertLooksThroughACorrectedMove(version, corrected, -1, -105);
+        }
+    }
+
+    /** The driver starts with the yaw {@code look} and turns 20 degrees by mouse in tick {@code mouse}. */
+    private static void assertLooksThroughACorrectedMove(ClientVersion version, int corrected, int mouse, float look)
+            throws Exception {
+        String at = "corrected " + corrected + ", mouse " + mouse + ", look " + look;
+        float[] turns = vanillaDeltaRotations(RELEASE_TICK);
+        try (var f = board(version, true)) {
+            rot(f, look, LOOK_PITCH);
+            moveBoat(f, 0);
+            f.tickEnd();
+            MultiActionsO check = enable(f);
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            float boatYaw = 0;
+            float yaw = look;
+            for (int tick = 0; tick < 8; tick++) {
+                steer(f, tick, RELEASE_TICK);
+                if (tick == mouse) yaw += 20;
+                boatYaw += turns[tick];
+                float turned = clampRotation(yaw + turns[tick], boatYaw);
+                rot(f, sendsTurnOfItsTick(version) ? turned : yaw, LOOK_PITCH);
+                yaw = turned;
+                if (tick == corrected) f.moveVehicle(SEAT.add(0.5, 0, 0), boatYaw, 0, true);
+                else moveBoat(f, boatYaw);
+                assertEquals(tick >= corrected, f.player.getSetbackTeleportUtil().isPendingSetback());
+                float clientYaw = f.player.boatData.clientYaw(f.player.compensatedEntities.getEntity(BOAT));
+                assertEquals(boatYaw, clientYaw, 1.0E-4F, at + ", tick " + tick);
+                f.tickEnd();
+            }
+            assertEquals(mouse < 0 ? 0 : 1, check.violations, at);
+        }
+    }
+
+    /** The violations of a driver that turns 20 degrees by mouse in tick {@code mouse}, with the inventory open. */
+    private static double turnPastARejectedMove(ClientVersion version, int lost, boolean endRejected, int mouse)
+            throws Exception {
+        float[] turns = vanillaDeltaRotations(RELEASE_TICK);
+        try (var f = board(version, true)) {
+            MultiActionsO check = enable(f);
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            VehicleTimer timer = f.player.checkManager.getCheck(VehicleTimer.class);
+            float boatYaw = 0;
+            float yaw = 0;
+            for (int tick = 0; tick < 14; tick++) {
+                steer(f, tick, RELEASE_TICK);
+                if (tick == mouse) yaw += 20;
+                boatYaw += turns[tick];
+                float turned = clampRotation(yaw + turns[tick], boatYaw);
+                rot(f, sendsTurnOfItsTick(version) ? turned : yaw, LOOK_PITCH);
+                yaw = turned;
+                if (tick == lost) {
+                    timer.setEnabled(true);
+                    JavaTickFixture.setField(
+                            AbstractTimerCheck.class,
+                            timer,
+                            "timerBalanceRealTime",
+                            System.nanoTime() + 60_000_000_000L);
+                    timer.violations = 0;
+                }
+                moveBoat(f, boatYaw);
+                timer.setEnabled(false);
+                if (tick == lost) assertEquals(1, timer.violations, "the move was accepted");
+                if (tick == lost && endRejected) rejectedTickEnd(f);
+                else f.tickEnd();
+            }
+            // The boat's own travel in the lost tick is off the prediction, which corrects it ticks later.
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "the client met no correction");
+            return check.violations;
+        }
+    }
+
     /** A rider behind the driver: a boat it does not drive turns it no further, whatever became of the tick ends. */
     @ParameterizedTest
     @EnumSource(

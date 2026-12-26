@@ -564,7 +564,7 @@ public class CultPlayer implements GrimUser {
         PacketEntity self = compensatedEntities.getSelf();
         PacketEntity boat = self.getRiding();
         if (boat == null || !boat.isBoat()) return;
-        float boatYaw = boat.clientPhysicalYaw;
+        float boatYaw = boatData.clientYaw(boat);
         boatYawBeforeTurn = boatYaw;
         float turn = boatTurn(boat);
         float yaw = before + turn;
@@ -602,7 +602,7 @@ public class CultPlayer implements GrimUser {
     public float yawWithoutLook(float before) {
         PacketEntity boat = compensatedEntities.getSelf().getRiding();
         if (boat == null || !boat.isBoat()) return before;
-        return clampToBoat(before + boatTurn(boat), boat.clientPhysicalYaw);
+        return clampToBoat(before + boatTurn(boat), boatData.clientYaw(boat));
     }
 
     /**
@@ -617,7 +617,7 @@ public class CultPlayer implements GrimUser {
         if (boat == null || !boat.isBoat()) return xRot;
         if (!boatYawFollowsTurn()) return Float.NaN;
         float turn = drivesBoat(boat) ? boatData.deltaRotation : boatData.deltaRotationOf(boat);
-        return clampToBoat(xRot + turn, boat.clientPhysicalYaw);
+        return clampToBoat(xRot + turn, boatData.clientYaw(boat));
     }
 
     /**
@@ -628,7 +628,7 @@ public class CultPlayer implements GrimUser {
     public boolean boatYawFollowsTurn() {
         PacketEntity boat = compensatedEntities.getSelf().getRiding();
         if (boat == null || !boat.isBoat() || !drivesBoat(boat)) return true;
-        return boat.clientPhysicalYaw == boatYawBeforeTurn + boatData.deltaRotation;
+        return boatData.clientYaw(boat) == boatYawBeforeTurn + boatData.deltaRotation;
     }
 
     // AbstractBoat#deltaRotation only turns a boat its controlling passenger drives.

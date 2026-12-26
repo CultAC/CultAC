@@ -2300,6 +2300,14 @@ public class CompensatedWorld {
         processPendingReinterns();
     }
 
+    /** ClientLevel#tickTime of a client tick whose end the timer rejected. */
+    public void onRejectedTickEnd() {
+        if (player.isBedrockMovement()) return;
+        endedTickGameTime = clientGameTime;
+        if (clientRunsNormally()) clientClocks.tick(++clientGameTime);
+        clientEnvironment.tick();
+    }
+
     /**
      * Level#tickBlockEntities of the client tick that ended, after its LocalPlayer#tick: the tick-end handlers
      * simulate the travel of a tick that sent no movement, so it must run after them.
@@ -2719,6 +2727,42 @@ public class CompensatedWorld {
                 && box.maxY > area.minY
                 && box.minZ < area.maxZ
                 && box.maxZ > area.minZ;
+    }
+
+    /**
+     * Whether a shulker that ticks after the player may have pushed it to {@code end} in the client tick this packet
+     * reports, from 26.3, where Minecraft#tick sends the position after ClientLevel#tickEntities.
+     */
+    public boolean mayLidPushAfterTravel(SimpleCollisionBox end) {
+        if (openShulkerBoxes.isEmpty() || !pistons.reportsAfterBlockEntities() || player.isBedrockMovement())
+            return false;
+        long self = player.compensatedEntities.clientTickOrder(player.compensatedEntities.getSelf());
+        for (ShulkerData data : openShulkerBoxes) {
+            if (data.entity instanceof PacketEntityShulker shulker
+                    && !ridesUntracked(data)
+                    && player.compensatedEntities.clientTickOrder(shulker) > self
+                    && shulker.mayPushTo(data.getCollision(), end)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether Shulker#onPeekAmountChange of a shulker that ticks after the player may have pushed it from {@code end},
+     * the last position it reported: before 26.3 LocalPlayer#sendPosition runs before the later entities' ticks. With
+     * {@code down} only a lid that opens downward counts, whose push alone can set Entity#onGround.
+     */
+    public boolean mayLidHavePushedSinceReport(SimpleCollisionBox end, boolean down) {
+        if (openShulkerBoxes.isEmpty() || pistons.reportsAfterBlockEntities() || player.isBedrockMovement())
+            return false;
+        long self = player.compensatedEntities.clientTickOrder(player.compensatedEntities.getSelf());
+        for (ShulkerData data : openShulkerBoxes) {
+            if (data.entity instanceof PacketEntityShulker shulker
+                    && !ridesUntracked(data)
+                    && player.compensatedEntities.clientTickOrder(shulker) > self
+                    && (!down || shulker.facing == Direction.UP)
+                    && shulker.pushedLastTick(data.getCollision(), end)) return true;
+        }
+        return false;
     }
 
     // Expands the query box by every colliding open shulker box lid and

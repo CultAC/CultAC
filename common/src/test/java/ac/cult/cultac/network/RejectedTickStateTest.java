@@ -37,6 +37,7 @@ import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMountScreenOpen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
@@ -56,6 +57,7 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -640,6 +642,63 @@ class RejectedTickStateTest {
                 assertEquals(0, hitAfter(version, approaching, 1, later, inside), when);
             }
         }
+    }
+
+    /** Two rejected ticks, with 19 or 20 accepted ones between them, against as many accepted ones. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aSecondRejectedTickStepsATargetTwentyTicksLater(ClientVersion version) throws Exception {
+        for (int between : new int[] {19, 20}) {
+            Vec3[] at = new Vec3[2];
+            for (int run = 0; run < 2; run++) {
+                try (Client c = moving(version, false, 0)) {
+                    for (int end = 0; end < 2; end++) {
+                        if (run == 0) c.tickEnd();
+                        else c.rejectedTick(() -> {});
+                        if (end == 0) follow(c, false, between);
+                        c.sprintTarget(false);
+                    }
+                    at[run] = c.f.player.compensatedEntities.getEntity(TARGET).clientPhysicalPosition;
+                }
+            }
+            assertEquals(between == 20, at[0].equals(at[1]), between + " between: " + at[0] + " and " + at[1]);
+        }
+    }
+
+    /** A sync over 64 blocks snaps a vehicle between two ticks, and Entity#rideTick seats its rider in the next one. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aRiderOfAnotherVehicleTakesItsSeatInARejectedTick(ClientVersion version) throws Exception {
+        double[] seat = new double[2];
+        for (int run = 0; run < 2; run++) {
+            try (Client c = target(version, true, 2.5)) {
+                var entities = c.f.player.compensatedEntities;
+                c.f.player.compensatedWorld.ensureValidationChunkLoaded(4, 0);
+                c.f.addEntity(TARGET + 1, "minecraft:minecart", new Vec3(70.5, JavaTickFixture.FLOOR_Y, 2.5));
+                c.f.setPassengers(TARGET + 1, List.of(TARGET));
+                c.f.pongThrough(c.f.player.lastTransactionSent.get());
+                c.lookTick();
+                double before = entities.currentMovementBox(entities.getEntity(TARGET)).minX;
+
+                var sync = new ClientboundEntityPositionSync(
+                        TARGET + 1, new PositionPath.Linear(new Vec3d(0.5, JavaTickFixture.FLOOR_Y, 2.5)), 0, 0, false);
+                var event = new PacketSendEvent<>(
+                        c.f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, sync, false);
+                c.f.player.packetEntityReplication.onEntityPositionSync(event, c.f.player, sync);
+                event.tasksAfter().forEach(Runnable::run);
+                c.f.pongThrough(c.f.player.lastTransactionSent.get());
+                assertEquals(before, entities.currentMovementBox(entities.getEntity(TARGET)).minX, 1.0E-9);
+                if (run == 0) c.tickEnd();
+                else c.rejectedTick(() -> {});
+                seat[run] = entities.currentMovementBox(entities.getEntity(TARGET)).minX - before;
+            }
+        }
+        assertEquals(-70, seat[0], 1.0E-6, "accepted");
+        assertEquals(-70, seat[1], 1.0E-6, "rejected");
     }
 
     /** Several tick ends at once, and a hit on a target that approaches from beyond reach. */

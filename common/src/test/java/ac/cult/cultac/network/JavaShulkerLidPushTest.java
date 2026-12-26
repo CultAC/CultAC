@@ -666,7 +666,7 @@ class JavaShulkerLidPushTest {
     }
 
     /** A server player_position to {@code location} under {@code flags}, accepted at {@code accepted}. */
-    private static void serverTeleport(JavaTickFixture f, Vec3 location, RelativeFlag flags, Vec3 accepted) {
+    static void serverTeleport(JavaTickFixture f, Vec3 location, RelativeFlag flags, Vec3 accepted) {
         int transaction = f.player.sendTrailingTransaction();
         f.player
                 .getSetbackTeleportUtil()

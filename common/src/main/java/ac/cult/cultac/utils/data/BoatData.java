@@ -14,6 +14,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import org.jetbrains.annotations.Nullable;
 
 public class BoatData {
     public record BoatStatusSample(BoatEntityStatus status, double waterLevel, float landFriction) {}
@@ -34,6 +35,10 @@ public class BoatData {
     public KnownInput nextVehicleKeys = KnownInput.DEFAULT;
     public KnownInput vehicleKeys = KnownInput.DEFAULT;
     public float deltaRotation = 0f;
+    // The boat's yaw on the client during the ticks a correction in flight withholds, and that boat; the boat itself
+    // keeps the yaw it was corrected at.
+    private float withheldYaw;
+    private @Nullable PacketEntity withheldBoat;
     public SimpleCollisionBox fluidInteractionBox;
     public boolean oldStatusMayBeInAir;
     private PacketEntity controlledBoat;
@@ -78,6 +83,29 @@ public class BoatData {
      */
     public float deltaRotationOf(PacketEntity boat) {
         return boat == controlledBoat ? deltaRotation : boat.boatDeltaRotation;
+    }
+
+    /** AbstractBoat#controlBoat turned {@code boat} by deltaRotation in a tick a correction in flight withholds. */
+    public void turnWithheld(PacketEntity boat) {
+        withheldYaw = clientYaw(boat) + deltaRotation;
+        withheldBoat = boat;
+    }
+
+    /** The yaw {@code boat} has on the client. */
+    public float clientYaw(PacketEntity boat) {
+        return boat == withheldBoat ? withheldYaw : boat.clientPhysicalYaw;
+    }
+
+    /**
+     * The client answered the correction, a tick of the boat it drives is withheld no more, or it left the driver's
+     * seat.
+     */
+    public void endWithheldTurn(CultPlayer player) {
+        if (withheldBoat == null) return;
+        if (withheldBoat == player.compensatedEntities.getSelf().getRiding()) {
+            player.boatYawBeforeTurn = withheldBoat.clientPhysicalYaw;
+        }
+        withheldBoat = null;
     }
 
     /**

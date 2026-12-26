@@ -5,6 +5,7 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
 import static ac.cult.cultac.network.JavaTickFixture.vec3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.Check;
@@ -15,14 +16,17 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -273,6 +277,36 @@ class VehicleTeleportUnderRiderTest {
     private static PredictionResult drive(JavaTickFixture f, Vec3 to, float yaw) {
         f.player.xRot = yaw;
         return f.rideTick(to, true);
+    }
+
+    /**
+     * ClientPacketListener#handleMoveEntity sets the onGround of a horse its rider does not control, and leaves that of
+     * one the client moves itself.
+     */
+    @Test
+    void aServerMoveSetsTheGroundOfAHorseItsRiderDoesNotControl() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            mounted(f, "horse");
+            var vehicles = f.player.compensatedEntities.vehicles;
+            var horse = (PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE);
+            vehicles.onTickMoveGround(horse, false);
+            turn(f, true);
+            assertTrue(vehicles.clientHoldsAirborne(horse));
+            horse.hasSaddle = false;
+            turn(f, true);
+            assertFalse(vehicles.clientHoldsAirborne(horse));
+            turn(f, false);
+            assertTrue(vehicles.clientHoldsAirborne(horse));
+        }
+    }
+
+    private static void turn(JavaTickFixture f, boolean onGround) {
+        var packet = new ClientboundMoveEntity(VEHICLE, EntityDelta.ZERO, 0F, 0F, onGround, false, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, packet, false);
+        f.player.packetEntityReplication.onMoveEntity(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.sendTrailingTransaction());
     }
 
     /** The player on a saddled horse or a boat at rest on the floor, two ride ticks after the client seated it. */

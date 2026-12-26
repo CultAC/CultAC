@@ -11,6 +11,11 @@ public final class PacketEntityShulkerBullet extends PacketEntity {
         super(player, id, EntityTypeIds.SHULKER_BULLET, position.x, position.y, position.z);
     }
 
+    @Override
+    public boolean movesItself() {
+        return true;
+    }
+
     /**
      * {@code ShulkerBullet#tick} on the client: {@code setPos} one delta movement on. Homing, gravity and the hit test
      * run only on the server, and {@code setPos} neither collides nor changes the delta movement. Inside-block effects

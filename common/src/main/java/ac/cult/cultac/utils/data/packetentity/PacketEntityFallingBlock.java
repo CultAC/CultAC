@@ -33,6 +33,11 @@ public final class PacketEntityFallingBlock extends PacketEntity {
         super(player, id, EntityTypeIds.FALLING_BLOCK, position.x, position.y, position.z);
     }
 
+    @Override
+    public boolean movesItself() {
+        return true;
+    }
+
     /**
      * {@code FallingBlockEntity#tick} on the client: {@code applyGravity}, {@code move(MoverType.SELF)}, then
      * {@code getAirDrag}. Each possible location moves from its own position; the client-physical one decides the delta

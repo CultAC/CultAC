@@ -219,6 +219,20 @@ class MultiActionsOTeleportLookTest {
         }
     }
 
+    /** Yaws whole turns apart are one direction. */
+    @Test
+    void theTeleportLookSentWithItsWholeTurnsIsNoTurn() throws Exception {
+        for (boolean latest : new boolean[] {false, true}) {
+            for (float sent : new float[] {SENT, GIVEN + 360.0F, GIVEN - 1080.0F}) {
+                try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                    teleport(f);
+                    look(f, sent, PITCH);
+                    assertEquals(0, violations(f), "latest " + latest + ", sent " + sent);
+                }
+            }
+        }
+    }
+
     @Test
     void aTurnFromTheTeleportLookFlags() throws Exception {
         try (var f = chestOpen()) {

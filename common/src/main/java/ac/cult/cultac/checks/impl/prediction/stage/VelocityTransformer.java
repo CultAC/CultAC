@@ -347,12 +347,9 @@ public class VelocityTransformer {
             return input;
         }
 
-        boolean keepOriginalInput = isVehicleControlSwitchTimingUnproven(player, vehicle);
-        List<PredVector> transformed =
-                new ArrayList<>(input.size() * (inputVectors.size() + (keepOriginalInput ? 1 : 0)));
-        if (keepOriginalInput) {
-            transformed.addAll(input);
-        }
+        // LocalPlayer#sendChanges sends a tick's MoveVehicle only for a root its player controls, so the root travelled
+        // on this input whichever slot the client has claimed so far.
+        List<PredVector> transformed = new ArrayList<>(input.size() * inputVectors.size());
         for (PredVector vector : input) {
             for (Vec3 inputVector : inputVectors) {
                 addDistinctPredVector(transformed, vector.add(inputVector, RIDEABLE_INPUT_REASON));

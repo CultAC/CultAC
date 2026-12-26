@@ -11,6 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
@@ -48,8 +50,11 @@ import ac.cult.cultac.utils.data.packetentity.UntrackedRiderInterpolation;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** ClientLevel#tickEntities order: an entity ticking before the player pushes this travel, one after it the next. */
 class JavaEntityPushTest {
@@ -74,14 +79,10 @@ class JavaEntityPushTest {
     /** Three interpolation steps of -0.4 each. */
     private static final double STEPPING_DZ = -1.2;
 
-    /**
-     * A recorded interaction at (593.6777343125403, 61.675, 1176.112483456511) less the player's
-     * (593.5222185027443, 62.92159999847412, 1175.578128188504).
-     */
-    private static final Vec3 INTERACTION_FROM_CONTACT =
-            new Vec3(593.6777343125403 - 593.5222185027443, 61.675 - 62.92159999847412, 1176.112483456511 - 1175.578128188504);
+    /** An interaction below and beside the player at contact. */
+    private static final Vec3 INTERACTION_FROM_CONTACT = new Vec3(0.2, -1.25, 0.5);
     /** The update_attributes scale of the slime riding that interaction. */
-    private static final double INTERACTION_SLIME_SCALE = 1.2254902194528017;
+    private static final double INTERACTION_SLIME_SCALE = 1.3;
     /** Entity#push on the player from the slime at {@link #INTERACTION_FROM_CONTACT}. */
     private static final double INTERACTION_PUSH_X = -push(INTERACTION_FROM_CONTACT.x, INTERACTION_FROM_CONTACT.z);
     private static final double INTERACTION_PUSH_Z = -push(INTERACTION_FROM_CONTACT.z, INTERACTION_FROM_CONTACT.x);
@@ -123,6 +124,43 @@ class JavaEntityPushTest {
             assertEquals(0, first.getSimulationContext().getWorldData().getNumPushing());
             assertExact(f.tick(START.add(0, FIRST_FALL + SECOND_FALL, PUSH), false));
         }
+    }
+
+    /** A player that stands still sends no movement in the tick a pusher steps up to it, whatever its end's fate. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPusherThatArrivesInATickWithoutAMovementPushesTheNext(ClientVersion version) throws Exception {
+        for (boolean rejected : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                Vec3 at = new Vec3(0.5, FLOOR_Y, 0.5);
+                f.place(at, GROUNDED);
+                f.input(NONE);
+                PacketEntity pusher = entity(f, 100, at.add(0, 0, 0.9));
+                assertExact(f.tick(at, true));
+                f.tickEnd();
+                pusher.onBundleFirstTransaction(true, true, 0, 0, STEPPING_DZ, f.player);
+                pusher.onSecondTransaction();
+
+                if (rejected) rejectedTickEnd(f);
+                else f.tickEnd();
+                PredictionResult pushed = f.tick(at.add(0, 0, PUSH), true);
+                assertTrue(exact(pushed), "rejected " + rejected + ": " + describe(pushed));
+            }
+        }
+    }
+
+    private static void rejectedTickEnd(JavaTickFixture f) throws Exception {
+        TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
+        int ticks = f.player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        f.tickEnd();
+        timer.setEnabled(false);
+        f.resetTimerBalances();
+        assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
     }
 
     @Test
@@ -406,12 +444,39 @@ class JavaEntityPushTest {
      */
     @Test
     void aRiderPushesFromWhereItMountedOnItsFirstRideTick() throws Exception {
-        try (var f = mountedAtHubSpawn()) {
+        try (var f = mountedOnASpawnedPlayer()) {
             f.tickEnd();
-            PredictionResult pushed = f.tick(STANDING.add(HUB_PUSH_X, 0, HUB_PUSH_Z), true);
+            PredictionResult pushed = f.tick(STANDING.add(SPAWNED_PUSH_X, 0, SPAWNED_PUSH_Z), true);
             assertFalse(pushed.hasFlag(InputKeys.class), describe(pushed));
             assertEquals(1, pushed.getSimulationContext().getWorldData().getNumPushing());
             assertExact(pushed);
+        }
+    }
+
+    /**
+     * On its first ride tick a rider pushes from where it mounted, and from the next one from its seat, whether the
+     * timer accepts the tick ends or not: {@code ends} gives those between the mount and the pushed move.
+     */
+    @Test
+    void aRiderPushesFromWhereItMountedInItsFirstRideTickOnly() throws Exception {
+        for (String ends : new String[] {"accepted", "rejected", "accepted accepted", "rejected accepted"}) {
+            try (var f = new JavaTickFixture()) {
+                f.place(STANDING, GROUNDED);
+                f.input(NONE);
+                assertExact(f.tick(STANDING, true));
+                f.addRemotePlayer(100, FAR_VEHICLE, GameMode.SURVIVAL);
+                f.player.compensatedEntities.addEntity(
+                        RIDER, EntityTypeIds.ZOMBIE, STANDING.add(TOUCHING.subtract(START)), 0, 0, 0);
+                f.setPassengers(100, List.of(RIDER));
+                f.pongThrough(f.player.lastTransactionSent.get());
+
+                for (String end : ends.split(" ")) {
+                    if (end.equals("rejected")) rejectedTickEnd(f);
+                    else f.tickEnd();
+                }
+                PredictionResult pushed = f.tick(STANDING.add(0, 0, PUSH), true);
+                assertEquals(!ends.contains(" "), exact(pushed), ends + ": " + describe(pushed));
+            }
         }
     }
 
@@ -421,8 +486,8 @@ class JavaEntityPushTest {
      */
     @Test
     void aRiderTickingBeforeThePlayerPushesFromWhereItMountedInTheSameTick() throws Exception {
-        try (var f = mountedAtHubSpawn(true)) {
-            PredictionResult pushed = f.tick(STANDING.add(HUB_PUSH_X, 0, HUB_PUSH_Z), true);
+        try (var f = mountedOnASpawnedPlayer(true)) {
+            PredictionResult pushed = f.tick(STANDING.add(SPAWNED_PUSH_X, 0, SPAWNED_PUSH_Z), true);
             assertFalse(pushed.hasFlag(InputKeys.class), describe(pushed));
             assertEquals(1, pushed.getSimulationContext().getWorldData().getNumPushing());
             assertExact(pushed);
@@ -816,7 +881,7 @@ class JavaEntityPushTest {
             f.addRemotePlayer(101, STANDING.add(0, 0, 0.5), GameMode.SURVIVAL);
 
             steppedPositionSync(f, synced, -90.0F, 0.0F, true);
-            steppedPositionSync(f, synced, -146.38482666015625F, 13.008872985839844F, false);
+            steppedPositionSync(f, synced, -120.0F, 10.0F, false);
             assertExact(f.tick(STANDING, true));
             assertTrue(moving.clientPhysicalPosition.z > 64.0, () -> moving.clientPhysicalPosition.toString());
 
@@ -1132,72 +1197,59 @@ class JavaEntityPushTest {
     }
 
     /**
-     * Bundle 01a1c27d: the player slides to a stop at seq 3434 (12044.706876643548, 99.0, 12000.329102427044); seq 3449
-     * adds slime 12937 at the hub spawn (12043.5, 100.0, 12000.5) with size 4, mounts it on player 10920, then sends
-     * 10920 a stepped entity_position_sync to that spawn over three ticks.
+     * The player slides to a stop at {@link #STANDING}; the server adds a size 4 slime just beside and above it,
+     * mounts it on a player far below, then sends that player a stepped entity_position_sync to the slime's place
+     * over three ticks.
      */
-    private static final Vec3 HUB_SPAWN_FROM_STANDING =
-            new Vec3(12043.5 - 12044.706876643548, 100.0 - 99.0, 12000.5 - 12000.329102427044);
-    /** 01a1c27d seq 3451 move: (0.05000000074505806, 0, -0.007080159202814684). */
-    private static final double HUB_PUSH_X = -push(HUB_SPAWN_FROM_STANDING.x, HUB_SPAWN_FROM_STANDING.z);
-    private static final double HUB_PUSH_Z = -push(HUB_SPAWN_FROM_STANDING.z, HUB_SPAWN_FROM_STANDING.x);
-    private static final int HUB_SLIME_SIZE = 4;
-    /** 01a1c27d seqs 3429 to 3434: the player's positions, keys none, less the last. */
-    private static final double[][] HUB_SLIDE = {
-        {12044.65851172794 - 12044.706876643548, 12000.2666478383 - 12000.329102427044},
-        {12044.681589226833 - 12044.706876643548, 12000.296448276997 - 12000.329102427044},
-        {12044.694189542693 - 12044.706876643548, 12000.312719318415 - 12000.329102427044},
-        {12044.701069315952 - 12044.706876643548, 12000.32160330806 - 12000.329102427044},
-        {12044.704825672587 - 12044.706876643548, 12000.32645396697 - 12000.329102427044},
-        {0, 0}
-    };
-    /** 01a1c27d seq 3430 move: (0.02307749889405386, 0, 0.029800438696838683). */
-    private static final Vec3 HUB_SLIDE_START = new Vec3(0.02307749889405386, 0, 0.029800438696838683);
-    /** 01a1c27d seqs 3435 to 3449: client ticks without a position. */
-    private static final int HUB_STILL_TICKS = 15;
-    /**
-     * 01a1c27d player 10920 before the mount: seq 3441 entity_position_sync (12049.716645393893, 37.360800830128795,
-     * 12008.801731773907) plus the move_entity_pos deltas of seqs 3442 to 3448, in 1/4096 blocks.
-     */
-    private static final Vec3 HUB_VEHICLE_FROM_STANDING = new Vec3(
-            12049.716645393893 + (128 + 115 + 106 + 96 + 87 + 79 + 72) / 4096.0 - 12044.706876643548,
-            37.360800830128795 + (1127 + 783 + 447 + 117 - 207 - 524 - 834) / 4096.0 - 99.0,
-            12008.801731773907 + (963 + 876 + 798 + 726 + 660 + 601 + 547) / 4096.0 - 12000.329102427044);
-    /** 01a1c27d seq 3449 entity_position_sync 10920: stepped, tickOffset 3, yaw -90, pitch 0, not on ground. */
-    private static final int HUB_VEHICLE_SYNC_TICKS = 3;
+    private static final Vec3 SPAWNED_FROM_STANDING = new Vec3(-1.1, 1.0, 0.3);
+    private static final double SPAWNED_PUSH_X = -push(SPAWNED_FROM_STANDING.x, SPAWNED_FROM_STANDING.z);
+    private static final double SPAWNED_PUSH_Z = -push(SPAWNED_FROM_STANDING.z, SPAWNED_FROM_STANDING.x);
+    private static final int SPAWNED_SLIME_SIZE = 4;
+    /** The movement the slide starts with; each tick keeps 0.6 * 0.91 of it until LivingEntity#aiStep zeroes it. */
+    private static final Vec3 SLIDE_START = new Vec3(0.02, 0, 0.03);
+
+    private static final double SLIDE_FRICTION = 0.6F * 0.91F;
+    private static final int STILL_TICKS = 15;
+    private static final Vec3 VEHICLE_FROM_STANDING = new Vec3(6.0, -55.0, 9.0);
+    private static final int VEHICLE_SYNC_TICKS = 3;
 
     /**
      * A player with no keys that slid to a stop at {@link #STANDING}, after a set_passengers it answered put a size
-     * {@link #HUB_SLIME_SIZE} slime, added at {@link #HUB_SPAWN_FROM_STANDING}, on remote player 100 at
-     * {@link #HUB_VEHICLE_FROM_STANDING}, whose answered stepped sync then heads for the spawn.
+     * {@link #SPAWNED_SLIME_SIZE} slime, added at {@link #SPAWNED_FROM_STANDING}, on remote player 100 at
+     * {@link #VEHICLE_FROM_STANDING}, whose answered stepped sync then heads for the spawn.
      */
-    private static JavaTickFixture mountedAtHubSpawn() throws Exception {
-        return mountedAtHubSpawn(false);
+    private static JavaTickFixture mountedOnASpawnedPlayer() throws Exception {
+        return mountedOnASpawnedPlayer(false);
     }
 
-    /** {@link #mountedAtHubSpawn()}, with player 100 ahead of the local player in the client's tick order or not. */
-    private static JavaTickFixture mountedAtHubSpawn(boolean vehicleTicksBeforePlayer) throws Exception {
+    /** {@link #mountedOnASpawnedPlayer()}, with player 100 ahead of the local player in the client's tick order or not. */
+    private static JavaTickFixture mountedOnASpawnedPlayer(boolean vehicleTicksBeforePlayer) throws Exception {
         JavaTickFixture f = new JavaTickFixture();
-        f.player.xRot = 9.300004F;
-        f.player.yRot = -6.900001F;
-        f.place(STANDING.add(HUB_SLIDE[0][0], 0, HUB_SLIDE[0][1]), HUB_SLIDE_START.add(GROUNDED));
-        f.input(NONE);
-        for (int row = 1; row < HUB_SLIDE.length; row++) {
-            assertExact(f.tick(STANDING.add(HUB_SLIDE[row][0], 0, HUB_SLIDE[row][1]), true));
+        List<Vec3> moves = new ArrayList<>();
+        Vec3 from = STANDING;
+        for (Vec3 move = SLIDE_START; move.lengthSqr() >= 0.003 * 0.003; move = move.scale(SLIDE_FRICTION)) {
+            moves.add(move);
+            from = from.add(-move.x, 0, -move.z);
         }
-        for (int tick = 0; tick < HUB_STILL_TICKS; tick++) f.tickEnd();
-        Vec3 spawn = STANDING.add(HUB_SPAWN_FROM_STANDING);
-        f.addRemotePlayer(100, STANDING.add(HUB_VEHICLE_FROM_STANDING), GameMode.SURVIVAL);
+        f.place(from, SLIDE_START.add(GROUNDED));
+        f.input(NONE);
+        for (Vec3 move : moves) {
+            from = from.add(move);
+            assertExact(f.tick(from, true));
+        }
+        for (int tick = 0; tick < STILL_TICKS; tick++) f.tickEnd();
+        Vec3 spawn = STANDING.add(SPAWNED_FROM_STANDING);
+        f.addRemotePlayer(100, STANDING.add(VEHICLE_FROM_STANDING), GameMode.SURVIVAL);
         var entities = f.player.compensatedEntities;
         if (vehicleTicksBeforePlayer) entities.appendSelfToClientTickOrder();
         entities.addEntity(RIDER, EntityTypeIds.SLIME, spawn, 0, 0, 0);
         entities.updateEntityMetadata(
-                RIDER, List.of(new EntityMetadata.Entry(18, HUB_SLIME_SIZE, ByteBuffer.allocate(0))));
+                RIDER, List.of(new EntityMetadata.Entry(18, SPAWNED_SLIME_SIZE, ByteBuffer.allocate(0))));
         f.setPassengers(100, List.of(RIDER));
         var sync = new ClientboundEntityPositionSync(
                 100,
                 new PositionPath.Stepped(List.of(
-                        new PositionPath.Step(new Vec3d(spawn.x, spawn.y, spawn.z), HUB_VEHICLE_SYNC_TICKS))),
+                        new PositionPath.Step(new Vec3d(spawn.x, spawn.y, spawn.z), VEHICLE_SYNC_TICKS))),
                 -90.0F,
                 0.0F,
                 false);

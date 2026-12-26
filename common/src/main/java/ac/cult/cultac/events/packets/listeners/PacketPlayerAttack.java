@@ -1,6 +1,7 @@
 package ac.cult.cultac.events.packets.listeners;
 
 import ac.cult.blocksim.data.ItemComponents;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.packet.InventoryPackets.CreativeSlot;
@@ -131,28 +132,32 @@ public class PacketPlayerAttack {
         PacketEntity held = entities.getEntity(entityId);
         if (held != null) {
             if (EntityTypeUtil.isPickable(held.type)) {
-                onLocalAttack(player, clientHurt(held.type), true);
+                onLocalAttack(player, clientHurt(held.type));
                 if (held instanceof PacketEntityHurtingProjectile projectile) projectile.onLocalAttack(player);
             }
             return;
         }
         int unproven = entities.unprovenEntityType(entityId);
         if (unproven >= 0) {
-            if (EntityTypeUtil.isPickable(unproven)) onLocalAttack(player, possibleHurt(unproven), false);
+            if (EntityTypeUtil.isPickable(unproven)) onLocalAttack(player, possibleHurt(unproven));
             return;
         }
         // An EnderDragonPart is picked and hurts its dragon, which Entity#hurtClient leaves unhurt.
         OptionalInt dragon = entities.enderDragonOfPart(entityId);
         if (dragon.isPresent()) {
-            onLocalAttack(player, AttackReset.NONE, entities.getEntity(dragon.getAsInt()) != null);
+            onLocalAttack(player, AttackReset.NONE);
+            return;
+        }
+        if (player.clientSideCrystals.isShownCrystal(entityId, player.packetStateData.acceptedClientTick)) {
+            onLocalAttack(player, possibleHurt(EntityTypeIds.END_CRYSTAL));
         }
     }
 
     /**
-     * MultiPlayerGameMode#attack: Player#attack samples attack strength, then resetAttackStrengthTicker. An entity the
-     * client has not proven it holds may not be the one the client attacked, so its reset is only possible.
+     * MultiPlayerGameMode#attack: Player#attack samples attack strength, then resetAttackStrengthTicker, whichever
+     * entity the client holds under the id.
      */
-    private static void onLocalAttack(CultPlayer player, AttackReset hurt, boolean held) {
+    private static void onLocalAttack(CultPlayer player, AttackReset hurt) {
         player.attackStrength.onClaimedMainHand(player.getInventory().getHeldItem());
         player.attackStrength.onEntityAttack();
         AttackReset reset = attackReset(player, hurt);
@@ -164,11 +169,7 @@ public class PacketPlayerAttack {
                 player.attackSlowsAfterTravel += 1;
             }
         }
-        if (held) {
-            player.attackStrength.onReset();
-        } else {
-            player.attackStrength.onPossibleReset();
-        }
+        player.attackStrength.onReset();
     }
 
     /**
@@ -188,7 +189,11 @@ public class PacketPlayerAttack {
         boolean sprinting = player.sprintState.flag() || !sprintKnown;
 
         boolean knockback = current.attackKnockback() > 0.0;
-        if (!knockback && !(sprinting && player.attackStrength.canBeFullStrength(delay))) {
+        // An earlier hit that may have ended the sprint already counts the one damping it can give.
+        if (!knockback
+                && !(player.sprintState.flagKnown()
+                        && sprinting
+                        && player.attackStrength.canBeFullStrength(delay))) {
             return AttackReset.NONE;
         }
 

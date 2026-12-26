@@ -7,6 +7,7 @@ public class PacketEntityCamel extends PacketEntityHorse {
 
     public boolean dashing = false;
     public int dashCooldown;
+    private final DashClock dashClock;
     public boolean lastPredictedInLiquid;
     // Camel LAST_POSE_CHANGE_TICK: negative while sitting; its magnitude is the game time of the last pose change.
     public long lastPoseChangeTick;
@@ -15,6 +16,7 @@ public class PacketEntityCamel extends PacketEntityHorse {
 
     public PacketEntityCamel(CultPlayer player, int entityId, int type, double x, double y, double z, float xRot) {
         super(player, entityId, type, x, y, z, xRot);
+        dashClock = new DashClock(player);
         applyCamelAttributeDefaults();
     }
 
@@ -31,16 +33,31 @@ public class PacketEntityCamel extends PacketEntityHorse {
         return true;
     }
 
-    public void tickDashCooldown() {
+    /** {@code rejected}: the timer rejects the tick's end. */
+    public void tickDashCooldown(boolean rejected) {
         if (dashing && dashCooldown < 50 && (onGround || lastPredictedInLiquid || getRiding() != null)) {
             dashing = false;
             // Camel#setDashing changes the DASH entry, and Camel#onSyncedDataUpdated sets a spent cooldown to 55.
-            if (dashCooldown == 0) dashCooldown = 55;
+            if (dashCooldown == 0) startDashCooldown();
         }
-        if (dashCooldown > 0) {
+        if (dashCooldown > 0 && (!rejected || dashClock.hasTimeForTick())) {
             dashCooldown--;
+            dashClock.count();
         }
         firstTick = false;
+    }
+
+    private void startDashCooldown() {
+        dashCooldown = 55;
+        dashClock.start();
+    }
+
+    /** Camel#executeRidersJump starts the dash. */
+    @Override
+    public void takeRidingJump() {
+        super.takeRidingJump();
+        startDashCooldown();
+        dashing = true;
     }
 
     /**
@@ -48,7 +65,7 @@ public class PacketEntityCamel extends PacketEntityHorse {
      * rider's LocalPlayer#aiStep releases it after Camel#tick, so read this after the camel's move and
      * tickDashCooldown.
      */
-    public boolean takesRidingJump() {
+    public boolean takesRidingJump(boolean onGround) {
         return hasSaddle && dashCooldown <= 0 && onGround;
     }
 
@@ -87,9 +104,7 @@ public class PacketEntityCamel extends PacketEntityHorse {
 
     /** Camel#onSyncedDataUpdated: every DASH entry after the first tick sets a spent dash cooldown to 55. */
     public void setDashingFromMetadata(boolean dashing) {
-        if (!firstTick && dashCooldown == 0) {
-            dashCooldown = 55;
-        }
+        if (!firstTick && dashCooldown == 0) startDashCooldown();
         this.dashing = dashing;
     }
 }

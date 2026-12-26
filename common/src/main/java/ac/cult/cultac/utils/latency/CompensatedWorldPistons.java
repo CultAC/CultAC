@@ -439,6 +439,11 @@ public final class CompensatedWorldPistons {
         judgesEndedTravel = ended;
     }
 
+    /** Whether the travel being judged is the one of the client tick this world has ended already. */
+    public boolean judgesEndedTravel() {
+        return judgesEndedTravel;
+    }
+
     private UnreportedShove shoveBeforeTravel() {
         return judgesEndedTravel ? shoveBeforeTick : unreportedShove;
     }
@@ -564,11 +569,23 @@ public final class CompensatedWorldPistons {
         if (!shover.extending
                 && shover.source
                 && shoved.isIntersected(blockBox(shover.pos()))) return null;
-        return new Shove(moved, dy != collided.y && dy < 0.0D);
+        return new Shove(moved, dy != collided.y && dy < 0.0D, dy != collided.y);
     }
 
-    /** One Entity#move(MoverType.PISTON): its collided movement and the Entity#onGround it leaves. */
-    public record Shove(Vec3 movement, boolean onGround) {}
+    /**
+     * One Entity#move(MoverType.PISTON): its collided movement, the Entity#onGround it leaves, and whether a block cut
+     * it up or down, which zeroes the y of deltaMovement.
+     */
+    public record Shove(Vec3 movement, boolean onGround, boolean cutVertically) {}
+
+    /**
+     * Whether a block cut a shove up or down that ended at {@code end}, the reported box: a moving block still reaches
+     * it there, and Entity#collide leaves none of its shove. Only for clients that report after block entities.
+     */
+    public boolean endedFallAfterTravel(SimpleCollisionBox end) {
+        Shove rest = shoveAfterTravel(end, false);
+        return rest != null && rest.cutVertically() && rest.movement().y == 0.0D;
+    }
 
     public PistonPushes tickPlayerInPistonPushingArea(SimpleCollisionBox playerBox) {
         return tickPlayerInPistonPushingArea(playerBox, null);

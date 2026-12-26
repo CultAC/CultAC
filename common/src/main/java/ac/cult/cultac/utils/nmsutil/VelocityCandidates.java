@@ -219,6 +219,11 @@ public final class VelocityCandidates {
             isX |= meetsClientOnlyBlock(player, result, committed, true);
             isZ |= meetsClientOnlyBlock(player, result, committed, false);
         }
+        Vec3 handOverDelta = result.getHandOverDelta();
+        if (handOverDelta != null) {
+            isX = !CultMath.equal(handOverDelta.x, committed.x);
+            isZ = !CultMath.equal(handOverDelta.z, committed.z);
+        }
 
         // Before 1.21.2, BouncyBlock handles vertical bounce uncertainty. Do not
         // replace its falling/zero carry with a mandatory bounce from a probe.
@@ -517,7 +522,23 @@ public final class VelocityCandidates {
         MovementTrace trace = result.getValidMovements().getClosestTrace();
         return tracesVerticalClip(result, trace)
                 && trace.position().y != trace.preCollisionMovement().y
-                && (!exactPoseRise(result) || !shortensRise(trace) || meetsCeiling(result, trace));
+                && (!roundsRise(result, trace) && (!exactPoseRise(result) || !shortensRise(trace))
+                        || meetsCeiling(result, trace));
+    }
+
+    /**
+     * Whether {@code trace}'s accepted rise is the one before collision but for the rounding of the reported heights
+     * it is the difference of. A step up leaves a rise of its own height.
+     */
+    private static boolean roundsRise(PredictionResult result, MovementTrace trace) {
+        SimulationContext context = result.getSimulationContext();
+        PistonPushes pushes = context.getWorldData().getPistonPushes();
+        double rise = trace.preCollisionMovement().y;
+        double height = Math.max(Math.abs(context.getStart().y), Math.abs(context.getEnd().y));
+        return rise > 0.0D
+                && Math.abs(trace.position().y - rise) <= Math.ulp(height)
+                && context.getVehicle() == null
+                && (pushes == null || pushes.getShulkerBoxShoveResult() == null);
     }
 
     /**

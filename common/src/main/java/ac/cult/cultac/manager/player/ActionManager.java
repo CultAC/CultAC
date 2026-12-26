@@ -213,6 +213,7 @@ public class ActionManager extends CultProcessor implements CheckListener, Clien
     public void onSetHeldSlot(
             PacketSendEvent<ClientboundSetHeldSlot> event, CultPlayer player, ClientboundSetHeldSlot packet) {
         player.itemUseBurst.serverHeldSlot(packet.slot());
+        if (packet.slot() >= 0 && packet.slot() <= 8) player.packetStateData.serverSelectedSlot = packet.slot();
         if (!player.usesModernJavaItemUse()) player.packetStateData.setSlowedByUsingItem(false);
     }
 

@@ -61,6 +61,7 @@ public class WorldData implements DebugText.Recordable {
     int numCollidingTickingAfterPlayer;
 
     /** The riders outside the player's riding trees among {@link #numCollidingTickingAfterPlayer}. */
+    @Setter
     int numRidersTickingAfterPlayer;
 
     int numPushing;
@@ -71,6 +72,7 @@ public class WorldData implements DebugText.Recordable {
     SimpleCollisionBox entityPushes;
 
     /** The part of {@link #entityPushesAfterPlayer} from the riders in {@link #numRidersTickingAfterPlayer}. */
+    @Setter
     SimpleCollisionBox riderPushesAfterPlayer;
 
     /** The x/z range of the entity pushes of this client tick after this travel, as {@link #entityPushes}. */

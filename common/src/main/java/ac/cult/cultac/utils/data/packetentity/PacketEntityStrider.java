@@ -40,6 +40,12 @@ public class PacketEntityStrider extends PacketEntityRideable {
         return lastTick + 1 == tick ? inLavaAfterTick : DesyncStatus.UNKNOWN;
     }
 
+    @Override
+    public void onRejectedTickEnd(int clientTick) {
+        super.onRejectedTickEnd(clientTick);
+        lastTick--;
+    }
+
     /** The server's movement_speed, whose suffocating modifier the client's own Strider#tick replaces. */
     public void onMovementSpeed(AttributeSnapshot snapshot, ToDoubleFunction<AttributeSnapshot> value) {
         List<AttributeModifier> modifiers = new ArrayList<>(snapshot.modifiers());

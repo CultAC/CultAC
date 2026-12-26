@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.movement;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.CultProcessor;
+import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaStriderFloat;
@@ -39,13 +40,17 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     private PredictionResult zeroVerticalCarry;
     private PacketEntity zeroVerticalCarryVehicle;
     private int zeroVerticalCarryTick;
+    /** The last hand-over tick that left more than one vertical start open. */
+    private int handOverStartsTick = Integer.MIN_VALUE;
     private Carry zeroVerticalCarryKind = Carry.NONE;
+    // Every vertical deltaMovement Carry.SPEEDS leaves possible.
+    private double[] verticalCarrySpeeds;
     // The vehicle whose vertical deltaMovement may be above 0 where a gathered border would have zeroed it.
     private PacketEntity verticalMayStayAboveZero;
     // A vehicle velocity the client applies by this transaction's answer.
     private int vehicleVelocitySettledTransaction;
 
-    /** The vehicle's position or deltaMovement changed outside Entity#move. */
+    /** The vehicle's deltaMovement changed outside Entity#move. */
     public void dropZeroVerticalCarry() {
         zeroVerticalCarry = null;
     }
@@ -88,6 +93,21 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
 
     @Override
     public void onPlayerTickEnd(final PacketReceiveEvent event) {
+        endClientTick(false);
+    }
+
+    /** The client ran the tick whose end the timer rejects, which acceptedClientTick does not count. */
+    public void onRejectedTickEnd() {
+        zeroVerticalCarryTick--;
+        handOverStartsTick--;
+        endClientTick(true);
+    }
+
+    private void endClientTick(boolean rejected) {
+        long period = ItemUseBurst.periodNanos(player.packetStateData.serverTickRate, false);
+        player.vehicleData.tickClock = Math.min(
+                System.nanoTime(),
+                Math.max(player.vehicleData.tickClock + period, player.getPlayerClockAtLeast()));
         // LocalPlayer#sendChanges ends a controlling rider's tick with its sprint flag equal to the last command sent.
         // LocalPlayer#aiStep ends a passenger's tick with the flag cleared unless the input it sent holds forward
         // impulse (LocalPlayer#canStartSprinting, LocalPlayer#shouldStopRunSprinting).
@@ -100,13 +120,25 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         player.vehicleData.camelSprintingState = riderSprinting ? SprintingState.STARTED : SprintingState.STOPPED;
         PacketEntity root = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
         if (root instanceof PacketEntityNautilus nautilus) {
-            nautilus.tickClientState();
+            nautilus.tickClientState(rejected);
         }
         // ClientLevel#tickEntities runs Camel#tick for every camel, ridden or not.
         List<PacketEntityCamel> camels = player.compensatedEntities.camels();
         for (int i = 0, size = camels.size(); i < size; i++) {
-            camels.get(i).tickDashCooldown();
+            camels.get(i).tickDashCooldown(rejected);
         }
+        endHorseTick();
+
+        promoteInputAfterClientTickEnd();
+    }
+
+    /** The ground the camel's own tick left, which Camel#onPlayerJump reads, also when its move was withheld. */
+    private boolean tickEndedOnGround(PacketEntityCamel camel) {
+        Boolean withheldGround = player.packetStateData.withheldVehicleGround;
+        return withheldGround != null ? withheldGround : camel.onGround;
+    }
+
+    private void endHorseTick() {
         PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
         if (horse != null) {
             // MCP-Reborn AbstractHorse#tick ends with the standCounter/allowStandSliding tail after travel.
@@ -120,7 +152,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // camel's tick, and Camel#canJump is false while the camel refuses to move. Camel#onPlayerJump then reads
             // the ground the camel's move and the cooldown the tickDashCooldown above left.
             if (horse instanceof PacketEntityCamel camel
-                    && (camel.refuseToMove(player.compensatedWorld.endedTickGameTime()) || !camel.takesRidingJump())) {
+                    && (camel.refuseToMove(player.compensatedWorld.endedTickGameTime())
+                            || !camel.takesRidingJump(tickEndedOnGround(camel)))) {
                 camel.dropRidingJump();
             }
             // MCP-Reborn ClientLevel#tickPassenger runs LocalPlayer#rideTick
@@ -142,8 +175,6 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // The same onPlayerJump calls standIfPossible(), which only stands a horse the client ticks itself.
             horse.promoteClientRidingJumpStand(locallyTicked);
         }
-
-        promoteInputAfterClientTickEnd();
     }
 
     @Override
@@ -153,6 +184,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         PredictionResult previous = player.checkManager.getSimulationProcessor().getLastPrediction();
         PredictionResult carried = zeroVerticalCarry;
         Carry carriedKind = zeroVerticalCarryKind;
+        double[] carriedSpeeds = verticalCarrySpeeds;
         zeroVerticalCarry = null;
         correctedYaw = Float.NaN;
         // We previously didn't do vehicle setbacks because vehicle netcode sucks
@@ -222,8 +254,33 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 && zeroVerticalCarryVehicle == riding
                 && zeroVerticalCarryTick + 1 == tick;
         Carry carry = known ? carriedKind : Carry.NONE;
+        StillBoat still = riding == null
+                        || !riding.isBoat()
+                        || handOver
+                        || player.isBedrockMovement()
+                        || !vehicleUpdate.isHasOnGround()
+                ? null
+                : StillBoat.judge(
+                        player,
+                        result,
+                        carry == Carry.SPEEDS ? carriedSpeeds : carry == Carry.ZERO ? new double[] {0.0D} : null);
         SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding, carry == Carry.ZERO, handOver);
-        if (epsilonMoves != null) {
+        if (still != null) {
+            boolean above = !still.gathered() && verticalMayStayAboveZero == riding;
+            lastOnGround = above && still.ground() == DesyncStatus.TRUE ? DesyncStatus.UNKNOWN : still.ground();
+            verticalMayStayAboveZero = above ? riding : null;
+            double[] speeds = still.speedsAfter(vehicleUpdate.isOnGround());
+            player.checkManager.getSimulationProcessor().addVerticalStarts(speeds);
+            if (!above
+                    && player.lastTransactionReceived.get() >= vehicleVelocitySettledTransaction
+                    && !VehicleColliderGather.nearBubbleColumn(player, result)) {
+                zeroVerticalCarry = result;
+                zeroVerticalCarryVehicle = riding;
+                zeroVerticalCarryTick = tick;
+                zeroVerticalCarryKind = speeds.length == 1 && speeds[0] == 0.0D ? Carry.ZERO : Carry.SPEEDS;
+                verticalCarrySpeeds = speeds;
+            }
+        } else if (epsilonMoves != null) {
             DesyncStatus gather = VehicleColliderGather.gathers(player, result, epsilonMoves);
             DesyncStatus border = gather == DesyncStatus.UNKNOWN
                     ? VehicleColliderGather.borderAlone(player, result, epsilonMoves)
@@ -234,6 +291,21 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 border = DesyncStatus.FALSE;
             }
             lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, carry, epsilonMoves);
+            if (gather != DesyncStatus.FALSE && riding.isBoat() && handOver) {
+                // The report picks the start whose distance is nearest to the target, whichever the last gather left.
+                if (handOverStartsTick + 1 == tick || result.getInitialStartingVel().y != 0.0D) {
+                    lastOnGround = DesyncStatus.UNKNOWN;
+                }
+                handOverStartsTick = tick;
+                // The committed deltaMovement is the root's own distance, which a gather zeroes.
+                player.checkManager.getSimulationProcessor().addVerticalStarts(new double[] {0.0D});
+            }
+            if (gather != DesyncStatus.TRUE && riding.isBoat() && !handOver) {
+                // The height shows none of these distances, and without a gather the deltaMovement keeps them.
+                player.checkManager
+                        .getSimulationProcessor()
+                        .addVerticalStarts(new double[] {epsilonMoves.minY, epsilonMoves.maxY});
+            }
             // A gather zeroes the vertical deltaMovement, and without one it stays at or below 0 only from a start and
             // a distance that are, as AbstractBoat#floatBoat is monotone in the vertical speed it starts from.
             boolean above = gather != DesyncStatus.TRUE
@@ -251,12 +323,27 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 zeroVerticalCarryTick = tick;
                 zeroVerticalCarryKind = left;
             }
+        } else if (riding != null
+                && (!handOver && Math.abs(result.getTarget().y) >= SimpleCollisionBox.COLLISION_EPSILON
+                        || StillBoat.stopsVertically(result.getCollideAxisData()))) {
+            // The move or the stop gives the vertical deltaMovement.
+            verticalMayStayAboveZero = null;
         } else if (riding != null && result.getTarget().y == 0.0D) {
             // A candidate past the collision epsilon keeps its rise without a gather.
             SimpleCollisionBox moves = validMovements(result);
-            if (moves != null && VehicleColliderGather.borderAlone(player, result, moves) != DesyncStatus.FALSE) {
+            if (moves != null
+                    && moves.maxY > 0.0D
+                    && VehicleColliderGather.borderAlone(player, result, moves) != DesyncStatus.FALSE) {
                 verticalMayStayAboveZero = riding;
             }
+        }
+
+        if (riding != null
+                && riding.isBoat()
+                && !handOver
+                && !player.isBedrockMovement()
+                && VehicleColliderGather.mayRiseToEntity(player, result)) {
+            player.checkManager.getSimulationProcessor().addVerticalStarts(new double[] {0.0D});
         }
 
         DesyncStatus nextLastOnGround = lastOnGround == null ? DesyncStatus.UNKNOWN : lastOnGround;
@@ -340,11 +427,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             if (velocity != null) {
                 riding.deltaMovement = velocity;
             }
-            if (nautilus.pendingJumpScale > 0.0D) {
-                nautilus.pendingJumpScale = 0.0D;
-                nautilus.dashCooldown = 40;
-                nautilus.dashing = true;
-            }
+            nautilus.takeRidingJump();
         }
 
         if (riding instanceof PacketEntityCamel camel && camel.actionAlive) {
@@ -368,16 +451,13 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 // regardless of whether executeRidersJump runs or the horse is
                 // already jumping. So a client-grounded tick provably consumes
                 // the currently active pending jump scale.
-                horse.horseJump = 0.0D;
-                if (horse instanceof PacketEntityCamel camel) {
-                    camel.dashCooldown = 55;
-                    camel.dashing = true;
-                }
+                horse.takeRidingJump();
             }
         }
     }
 
-    void evaluateItemControlledVehicle(PacketEntity riding) {
+    /** Whether the rider has the item its pig or strider needs, for a move of it that is judged or refused. */
+    public void evaluateItemControlledVehicle(PacketEntity riding) {
         // VehicleC is a Java-only check. This direct callback bypasses the
         // CheckManager dispatch routes, so preserve their Bedrock support gate
         // explicitly here.
@@ -402,11 +482,6 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         } else {
             vehicleC.flag();
         }
-    }
-
-    /** LocalPlayer#rideTick handed the boat its keys in the tick whose end the timer rejected. */
-    public void onRejectedBoatTickEnd() {
-        promoteInputAfterClientTickEnd();
     }
 
     private void promoteInputAfterClientTickEnd() {
@@ -514,12 +589,14 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     }
 
     /**
-     * The vertical deltaMovement the last tick's collision left: none known, exactly 0, or at most 0.
+     * The vertical deltaMovement the last tick's collision left: none known, exactly 0, at most 0, or one of
+     * {@link #verticalCarrySpeeds}.
      */
     private enum Carry {
         NONE,
         ZERO,
-        AT_MOST_ZERO
+        AT_MOST_ZERO,
+        SPEEDS
     }
 
     /**
