@@ -451,6 +451,8 @@ public class BoundingBoxSize {
             case "axolotl", "squid", "glow_squid" -> 0.5F;
             case "chicken" -> 0.3F;
             case "rabbit" -> 0.24F;
+            // AbstractChestedHorse#babyDimensions scales the adult's by 0.5, AbstractHorse's age scale is 0.7.
+            case "donkey", "mule" -> 1.3964844F * 0.5F;
             case "zombie",
                     "frostbite",
                     "drowned",
@@ -495,6 +497,8 @@ public class BoundingBoxSize {
             case "axolotl" -> 0.25F;
             case "chicken", "rabbit" -> 0.4F;
             case "squid", "glow_squid" -> 0.63F;
+            case "donkey" -> 1.5F * 0.5F;
+            case "mule" -> 1.6F * 0.5F;
             case "zombie",
                     "frostbite",
                     "drowned",
