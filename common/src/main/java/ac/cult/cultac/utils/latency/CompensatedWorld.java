@@ -2738,6 +2738,25 @@ public class CompensatedWorld {
         return false;
     }
 
+    /**
+     * Whether Shulker#onPeekAmountChange of a shulker that ticks after the player may have pushed it from {@code end},
+     * the last position it reported: before 26.3 LocalPlayer#sendPosition runs before the later entities' ticks. With
+     * {@code down} only a lid that opens downward counts, whose push alone can set Entity#onGround.
+     */
+    public boolean mayLidHavePushedSinceReport(SimpleCollisionBox end, boolean down) {
+        if (openShulkerBoxes.isEmpty() || pistons.reportsAfterBlockEntities() || player.isBedrockMovement())
+            return false;
+        long self = player.compensatedEntities.clientTickOrder(player.compensatedEntities.getSelf());
+        for (ShulkerData data : openShulkerBoxes) {
+            if (data.entity instanceof PacketEntityShulker shulker
+                    && !ridesUntracked(data)
+                    && player.compensatedEntities.clientTickOrder(shulker) > self
+                    && (!down || shulker.facing == Direction.UP)
+                    && shulker.pushedLastTick(data.getCollision(), end)) return true;
+        }
+        return false;
+    }
+
     // Expands the query box by every colliding open shulker box lid and
     // accumulates the resulting entity push direction.
     private SimpleCollisionBox accumulateShulkerPushes(SimpleCollisionBox queryBox) {

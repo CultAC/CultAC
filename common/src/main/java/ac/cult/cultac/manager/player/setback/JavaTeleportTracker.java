@@ -3,6 +3,7 @@ package ac.cult.cultac.manager.player.setback;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsN;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
@@ -15,6 +16,7 @@ import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 /**
@@ -231,8 +233,14 @@ public final class JavaTeleportTracker {
     /** ClientPacketListener#handleMovePlayer replaces the position a shove left and keeps its Entity#onGround. */
     private void keepGroundOfLastShoves() {
         ShulkerBoxShoveResult shoves = player.compensatedWorld.lastTickShulkerBoxShoves();
-        if (shoves == null) return;
-        player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(shoves.onGround()));
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        if (shoves != null) {
+            simulation.setLastOnGround(DesyncStatus.fromBoolean(shoves.onGround()));
+        } else if (player.compensatedWorld.mayLidHavePushedSinceReport(
+                GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z),
+                simulation.getLastOnGround() == DesyncStatus.FALSE)) {
+            simulation.setLastOnGround(DesyncStatus.UNKNOWN);
+        }
     }
 
     public TeleportAcceptData checkRotationTeleportQueue(float yaw, float pitch) {

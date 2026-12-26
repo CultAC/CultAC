@@ -132,6 +132,14 @@ public class PacketEntityShulker extends PacketEntity {
     }
 
     /**
+     * Whether Shulker#onPeekAmountChange of the last client tick may have moved an entity at {@code entity};
+     * {@code box} is the closed box.
+     */
+    public boolean pushedLastTick(SimpleCollisionBox box, SimpleCollisionBox entity) {
+        return lastGrowth.reaches(this, box, entity);
+    }
+
+    /**
      * The smallest physical peek a growing step of one client tick may start from, the largest it may reach, and the
      * largest growth of one step.
      */
