@@ -15,7 +15,7 @@ public final class GeyserConnections {
         try {
             for (var connectionInfo : GeyserApi.api().onlineConnections()) {
                 if (!(connectionInfo instanceof GeyserSession session) || session.getDownstream() == null) continue;
-                var transport = session.getDownstream().getSession();
+                var transport = GeyserDownstreams.session(session.getDownstream());
                 if (!transport.isConnected()) continue;
                 Channel downstream = transport.getChannel();
                 if (downstream != null

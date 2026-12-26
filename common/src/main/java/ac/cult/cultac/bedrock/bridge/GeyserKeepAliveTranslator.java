@@ -29,7 +29,7 @@ final class GeyserKeepAliveTranslator extends PacketTranslator<ClientboundKeepAl
 
     @Override
     public void translate(GeyserSession session, ClientboundKeepAlivePacket packet) {
-        var downstream = session.getDownstream().getSession();
+        var downstream = GeyserDownstreams.session(session.getDownstream());
         if (downstream.getPacketProtocol().getInboundState() == ProtocolState.CONFIGURATION) {
             if (!downstream.getFlag(MinecraftConstants.AUTOMATIC_KEEP_ALIVE_MANAGEMENT, true)) {
                 downstream.send(new ServerboundKeepAlivePacket(packet.getPingId()));

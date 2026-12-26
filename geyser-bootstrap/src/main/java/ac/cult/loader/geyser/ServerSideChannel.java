@@ -14,6 +14,8 @@ import io.netty.channel.DefaultChannelConfig;
 import io.netty.channel.EventLoop;
 import io.netty.util.ReferenceCountUtil;
 import java.net.SocketAddress;
+import java.util.ArrayDeque;
+import java.util.Queue;
 
 /**
  * Geyser's Java connection seen from the server's side. Geyser is the Java client of its downstream connection, so
@@ -28,6 +30,8 @@ final class ServerSideChannel extends AbstractChannel {
     private final ChannelHandlerContext transport;
     private final Object session;
     private volatile boolean open = true;
+    /** The packet IDs of the login frames that have left already, whose copies end here; oldest first. */
+    private final Queue<Integer> observed = new ArrayDeque<>(2);
 
     /** {@code transport} is the tap's context in Geyser's pipeline, between its flow control and its codec. */
     ServerSideChannel(Channel downstream, ChannelHandlerContext transport, Object session) {
@@ -41,6 +45,15 @@ final class ServerSideChannel extends AbstractChannel {
     /** The Geyser session whose Java connection this is. */
     Object session() {
         return session;
+    }
+
+    /**
+     * The serverbound login frame with this packet ID has left already, and its copy ends here. CultAC hands frames
+     * back in the order it took them, so the copies arrive in the order of these calls. An online-mode login of 26.4
+     * has two such frames, and the second leaves while CultAC still has the copy of the first. On the event loop.
+     */
+    void observed(int packetId) {
+        observed.add(packetId);
     }
 
     /** A serverbound frame Geyser wrote. On the event loop. */
@@ -68,6 +81,12 @@ final class ServerSideChannel extends AbstractChannel {
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object frame) {
             if (!transport.channel().isActive()) {
+                ReferenceCountUtil.release(frame);
+                return;
+            }
+            Integer copy = observed.peek();
+            if (copy != null && frame instanceof ByteBuf bytes && DownstreamTap.packetId(bytes) == copy) {
+                observed.remove();
                 ReferenceCountUtil.release(frame);
                 return;
             }

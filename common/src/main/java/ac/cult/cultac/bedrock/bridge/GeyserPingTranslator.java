@@ -30,7 +30,7 @@ final class GeyserPingTranslator extends PacketTranslator<ClientboundPingPacket>
 
     @Override
     public void translate(GeyserSession session, ClientboundPingPacket packet) {
-        var downstream = session.getDownstream().getSession();
+        var downstream = GeyserDownstreams.session(session.getDownstream());
         if (downstream.getPacketProtocol().getInboundState() == ProtocolState.CONFIGURATION) {
             downstream.send(new ServerboundPongPacket(packet.getId()));
             return;
