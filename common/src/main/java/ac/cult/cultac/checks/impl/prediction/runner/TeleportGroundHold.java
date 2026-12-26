@@ -30,7 +30,7 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
  * keeps the player's level and that no world explains, while a column under the box is not in the world, is accepted
  * as standing on terrain the client already has: it raises no ground or vertical flag, and the server still receives
  * onGround=false, as for any ground claim the engine finds no floor for. Horizontal movement is judged as on any other
- * tick.
+ * tick; after such a tick over a column the server has not sent, the next one may start on the ground or off it.
  *
  * <p>On the first tick after a teleport whose packets leave the client's onGround alone, a client can make the zero
  * move the engine predicts while keeping the onGround it held before the teleport. When that ground claim is the
@@ -110,17 +110,23 @@ public final class TeleportGroundHold {
 
     /**
      * The onGround the next tick starts from. After a tick held while a column was in flight, once every column under
-     * the box is in the world, it is the vertical collision below the client's box that Entity#move gave the client
-     * standing there: true where the arrived columns hold the floor it stood on, {@code lastOnGround} otherwise. After
-     * a held claim of the onGround a client kept through the teleport, made standing still, it is that onGround.
+     * the box is sent, it is the vertical collision below the client's box that Entity#move gave the client
+     * standing there: true where the arrived columns hold the floor it stood on, {@code lastOnGround} otherwise. While
+     * the server has sent no column for a part of the box, only the client's kept terrain can hold that floor, so the
+     * tick starts from either onGround. After a held claim of the onGround a client kept through the teleport, made
+     * standing still, it is that onGround.
      */
     DesyncStatus startGround(DesyncStatus lastOnGround) {
         if (this.heldGroundFromBefore) {
             this.heldGroundFromBefore = false;
             return DesyncStatus.TRUE;
         }
-        if (!this.heldInFlight || !this.columnsUnderBoxProven()) return lastOnGround;
-        this.heldInFlight = false;
+        if (!this.heldInFlight) return lastOnGround;
+        if (this.columnsUnderBoxProven()) {
+            this.heldInFlight = false;
+        } else if (lastOnGround == DesyncStatus.FALSE && this.columnUnderBoxUnsent()) {
+            return DesyncStatus.UNKNOWN;
+        }
         Vec3 standing = Collisions.collide(this.player, 0.0D, STANDING_FALL, 0.0D, false);
         return standing.y == 0.0D ? DesyncStatus.TRUE : lastOnGround;
     }
@@ -134,6 +140,17 @@ public final class TeleportGroundHold {
             }
         }
         return true;
+    }
+
+    private boolean columnUnderBoxUnsent() {
+        CompensatedWorld world = this.player.compensatedWorld;
+        SimpleCollisionBox box = this.boxAt(new Vec3(this.player.x, this.player.y, this.player.z));
+        for (int chunkX = minChunk(box.minX); chunkX <= maxChunk(box.maxX); chunkX++) {
+            for (int chunkZ = minChunk(box.minZ); chunkZ <= maxChunk(box.maxZ); chunkZ++) {
+                if (world.getChunk(chunkX, chunkZ) == null && !world.hasInFlightColumn(chunkX, chunkZ)) return true;
+            }
+        }
+        return false;
     }
 
     /**
