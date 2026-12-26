@@ -58,14 +58,20 @@ class JavaMixedStepLandingTest {
         }
     }
 
-    /** SlimeBlock#bounceUp turns the fall the step started with into a rise. */
+    /**
+     * SlimeBlock#bounceUp turns the fall the step started with into a rise. From 26.2
+     * Entity#restituteMovementAfterCollisions weighs it by the share of the fall the whole move, step included, covers.
+     */
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1"})
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
     void aStepOntoSlimeBouncesItsFall(ClientVersion version) throws Exception {
         try (var f = stepped(version, BlockIds.SLIME_BLOCK.defaultState())) {
-            PredictionResult bounce = f.tick(STEPPED.add(0.0, inWater(-FALL), NEXT_Z), false);
+            double rise = inWater(bounce(version));
+            // SlimeBlock#stepOn slows the slide of an entity whose vertical speed is under 0.1.
+            double slide = INPUT * 0.8F * (rise < 0.1 ? 0.4 + rise * 0.2 : 1.0) + INPUT;
+            PredictionResult bounce = f.tick(STEPPED.add(0.0, rise, slide), false);
             assertTrue(exact(bounce), describe(bounce));
         }
     }
@@ -73,11 +79,17 @@ class JavaMixedStepLandingTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
     void aRiseOffSlimeByTheHeightOfTheStepFlags(ClientVersion version) throws Exception {
         try (var f = stepped(version, BlockIds.SLIME_BLOCK.defaultState())) {
             assertRejected(f.tick(STEPPED.add(0.0, inWater(LEDGE - START.y), NEXT_Z), false), "VerticalOffset");
         }
+    }
+
+    private static double bounce(ClientVersion version) {
+        if (version.isOlderThan(ClientVersion.V_26_2)) return -FALL;
+        double portion = (LEDGE - START.y) / FALL;
+        return (portion * 0.08 - FALL) * (1.0 + portion * (0.98F - 1.0));
     }
 
     /** What LivingEntity#travelInWater leaves of a vertical deltaMovement. */

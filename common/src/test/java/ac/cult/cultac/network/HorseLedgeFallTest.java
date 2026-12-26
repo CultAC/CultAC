@@ -38,7 +38,7 @@ class HorseLedgeFallTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
 
     @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_1, V_26_1", "V26_2, V_26_2", "V26_3, V_26_3"})
     void theFallGoesOn(ProtocolVersion protocol, ClientVersion version) throws Exception {
         try (var horse = new WalkedOff(protocol, version)) {
             for (int tick = 0; tick < 4; tick++) assertExact(horse.airborne());
@@ -46,7 +46,7 @@ class HorseLedgeFallTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_1, V_26_1", "V26_2, V_26_2", "V26_3, V_26_3"})
     void aFallThatStartsAgainFlags(ProtocolVersion protocol, ClientVersion version) throws Exception {
         try (var horse = new WalkedOff(protocol, version)) {
             double next = (horse.fall - 0.08) * (double) 0.98F;

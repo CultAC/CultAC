@@ -18,7 +18,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -60,31 +59,40 @@ class JavaLandingVelocityTest {
         }
     }
 
-    /** A 26.2 client falls through lava onto slime at one of two speeds; each bounces with its own. */
-    @Test
-    void aSlimeBounceInLavaHoldsTheClientsOwnFall() throws Exception {
+    /** A client falls through lava onto slime at one of two speeds; each bounces with its own. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aSlimeBounceInLavaHoldsTheClientsOwnFall(ClientVersion version) throws Exception {
         for (double fall : FALLS) {
-            try (var f = landInLava(BlockIds.SLIME_BLOCK.defaultState())) {
-                double y = LEDGE + bounce(fall) * 0.5 - 0.02;
+            try (var f = landInLava(version, BlockIds.SLIME_BLOCK.defaultState())) {
+                double y = LEDGE + bounce(version, fall) * 0.5 - 0.02;
                 PredictionResult result = f.tick(new Vec3(0.5, y, 0.5), false);
                 assertTrue(exact(result), fall + " " + describe(result));
             }
         }
     }
 
-    @Test
-    void aSlimeBounceAboveBothFallsStillFlags() throws Exception {
-        try (var f = landInLava(BlockIds.SLIME_BLOCK.defaultState())) {
-            double y = LEDGE + bounce(FALLS[0]) * 0.5 - 0.02 + 0.35;
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aSlimeBounceAboveBothFallsStillFlags(ClientVersion version) throws Exception {
+        try (var f = landInLava(version, BlockIds.SLIME_BLOCK.defaultState())) {
+            double y = LEDGE + bounce(version, FALLS[0]) * 0.5 - 0.02 + 0.35;
             assertRejected(f.tick(new Vec3(0.5, y, 0.5), false), "VerticalOffset");
         }
     }
 
     /** Stone leaves no bounce, whichever fall the client had. */
-    @Test
-    void theSameRiseOffStoneFlags() throws Exception {
-        try (var f = landInLava(BlockIds.STONE.defaultState())) {
-            double y = LEDGE + bounce(FALLS[1]) * 0.5 - 0.02;
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void theSameRiseOffStoneFlags(ClientVersion version) throws Exception {
+        try (var f = landInLava(version, BlockIds.STONE.defaultState())) {
+            double y = LEDGE + bounce(version, FALLS[1]) * 0.5 - 0.02;
             assertRejected(f.tick(new Vec3(0.5, y, 0.5), false), "VerticalOffset");
         }
     }
@@ -111,14 +119,15 @@ class JavaLandingVelocityTest {
         }
     }
 
-    /** 26.2 Entity#restituteMovementAfterCollisions on slime, whose restitution is 1. */
-    private static double bounce(double fall) {
+    /** SlimeBlock#bounceUp, from 26.2 Entity#restituteMovementAfterCollisions with slime's restitution of 1. */
+    private static double bounce(ClientVersion version, double fall) {
+        if (version.isOlderThan(ClientVersion.V_26_2)) return -fall;
         double portion = -DROP / fall;
         return (portion * 0.08 - fall) * (1.0 + portion * (0.98F - 1.0));
     }
 
-    private static JavaTickFixture landInLava(int floor) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_2);
+    private static JavaTickFixture landInLava(ClientVersion version, int floor) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         for (int x = -2; x <= 2; x++) {
             for (int z = -2; z <= 2; z++) {
                 set(f, x, FLOOR_Y, z, floor);
