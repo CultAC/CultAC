@@ -2350,7 +2350,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
 
         movement.ridingWhenHandled = player.compensatedEntities.vehicles.serverPlayerVehicle != null
-                && player.compensatedEntities.vehicles.serverPlayerVehicle == movement.entityId;
+                && player.compensatedEntities.vehicles.serverPlayerVehicle == movement.entityId
+                && !player.compensatedEntities.vehicles.hasPendingServerDismountOf(movement.entityId);
         boolean ignoredMovement = movement.kind.shouldSkip(this, movement.entityId);
         // ClientPacketListener#handleTeleportEntity can echo a MoveVehicle packet for local-authoritative ridden
         // roots. EntityPositionSync only updates the position codec for those roots and sends no response.
@@ -2359,7 +2360,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 && movement.hasPosition
                 && absolutePositionKnown
                 && player.compensatedEntities.vehicles.serverPlayerVehicle != null
-                && player.compensatedEntities.vehicles.serverPlayerVehicle == movement.entityId) {
+                && player.compensatedEntities.vehicles.serverPlayerVehicle == movement.entityId
+                && !player.compensatedEntities.vehicles.hasPendingServerDismountOf(movement.entityId)) {
             Vec3 vehicleTarget = new Vec3(absoluteX, absoluteY, absoluteZ);
             VehicleTeleportData vehicleTeleportData = new VehicleTeleportData(
                     movement.entityId,
@@ -2664,6 +2666,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private boolean isLocalAuthoritativeRootVehicle(int entityId) {
         return player.compensatedEntities.vehicles.serverPlayerVehicle != null
                 && player.compensatedEntities.vehicles.serverPlayerVehicle == entityId
+                && !player.compensatedEntities.vehicles.hasPendingServerDismountOf(entityId)
                 && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(
                         player.compensatedEntities.getEntity(entityId));
     }
