@@ -1352,8 +1352,7 @@ public class CompensatedEntities {
         if (player.isBedrockMovement()) return;
         if (playerEntity.getRiding() != null) {
             recordRideTickSeat();
-            recordRideTickSeats(
-                    player.checkManager.getSimulationProcessor().riderPositionsAfterBlockEntities(rideTickSeats, pass));
+            player.checkManager.getSimulationProcessor().recordRejectedRideTick(pass);
         }
         for (PacketEntity entity : entityMap.values()) entity.onTickAfterRejected(player);
     }

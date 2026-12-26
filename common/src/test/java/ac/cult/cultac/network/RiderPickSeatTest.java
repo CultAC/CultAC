@@ -1057,4 +1057,54 @@ class RiderPickSeatTest {
         event.tasksAfter().forEach(Runnable::run);
         return f.player.lastTransactionSent.get();
     }
+
+    /** A player seated by a later frame answers the teleport of its dismount from that seat. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aClientSeatedByALaterFrameAnswersItsDismountFromTheSeat(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mountStand(f, STANDING.add(0, 0, 2.5));
+            PlatformPlayer world = Mockito.mock(PlatformPlayer.class);
+            Mockito.when(world.getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            f.player.platformPlayer = world;
+            var entities = f.player.compensatedEntities;
+            Vec3 seat = BoundingBoxSize.getRidingOffsetFromVehicle(entities.getSelf().getRiding(), f.player);
+            long mounted = System.nanoTime();
+            for (int ms = 50; ms <= 2500; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + (ms + 30) * MS);
+
+            dismount(f, STAND, seat);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "the teleport is answered");
+        }
+    }
+
+    /**
+     * ClientPacketListener#handleMovePlayer moves no passenger and answers with the passenger's own position, so the
+     * teleport ahead of a dismount has to name the seat the client's ride tick gave it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aClientAnswersTheDismountAfterARejectedRideTickFromItsSeat(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mountStand(f, STANDING.add(0, 0, 2.5));
+            PlatformPlayer world = Mockito.mock(PlatformPlayer.class);
+            Mockito.when(world.getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            f.player.platformPlayer = world;
+            var entities = f.player.compensatedEntities;
+            Vec3 seat = BoundingBoxSize.getRidingOffsetFromVehicle(entities.getSelf().getRiding(), f.player);
+            rejectRideTick(f);
+
+            dismount(f, STAND, seat);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(entities.getSelf().inVehicle());
+            assertEquals(
+                    List.of(seat),
+                    f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
+        }
+    }
 }

@@ -2779,15 +2779,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             if (!this.player.isBedrockMovement()) this.passengerRideTick.offVehicle(this.player, this.lastPrediction);
             return;
         }
-        this.startingVelsBeforeRide = null;
-        this.player.riptideSpinCertain = false;
-        this.player.compensatedEntities.fishingPulls.rideTick(this.player.compensatedEntities.getSelf());
+        this.endOnFootMotion();
         this.passengerRideTick.record(this.player);
     }
 
-    /** The riding local player's positions after a client tick that seated it on {@code seats}. */
-    public List<Vec3> riderPositionsAfterBlockEntities(List<Vec3> seats, ClientBlockEntityPass pass) {
-        return this.passengerRideTick.afterBlockEntities(this.player, seats, pass);
+    /** Records the local player's Entity#rideTick in a client tick whose end the timer rejected, before {@code pass}. */
+    public void recordRejectedRideTick(ClientBlockEntityPass pass) {
+        this.rideTicked = true;
+        this.endOnFootMotion();
+        this.passengerRideTick.recordRejected(this.player, pass);
+    }
+
+    /** Entity#rideTick zeroes the motion the local player mounted with. */
+    private void endOnFootMotion() {
+        this.startingVelsBeforeRide = null;
+        this.player.riptideSpinCertain = false;
+        this.player.compensatedEntities.fishingPulls.rideTick(this.player.compensatedEntities.getSelf());
     }
 
     /** Whether the current ride has executed Entity#rideTick, rather than only passenger packet handlers. */

@@ -147,8 +147,25 @@ public final class PassengerRideTick {
         int tick = player.packetStateData.acceptedClientTick;
         if (recordedTick == tick) return;
         recordedTick = tick;
+        record(player, player.compensatedWorld.lastBlockEntityPass());
+    }
+
+    /**
+     * The ride tick of a client tick whose end the timer rejected, before that tick's Level#tickBlockEntities {@code pass}.
+     * The tick end that is accepted next records its own.
+     */
+    public void recordRejected(CultPlayer player, ClientBlockEntityPass pass) {
+        try (var ignored = player.compensatedWorld.beginBlockEntityReplay(pass)) {
+            record(player, pass);
+        }
+        recordedTick = Integer.MIN_VALUE;
+    }
+
+    private void record(CultPlayer player, ClientBlockEntityPass pass) {
         if (states.isEmpty()) begin(player, null, DesyncStatus.fromBoolean(player.onGround), List.of());
         var riding = player.compensatedEntities.getSelf().getRiding();
+        // The vehicle has ticked: its committed boxes are the ones this ride tick seats the player on.
+        var boxes = player.compensatedEntities.ridingPositionCandidates(riding);
         long phase = player.compensatedEntities.passTickedThroughOrder();
         // ClientLevel#tickNonPassenger ticks the riding root before recursing into this passenger's rideTick.
         player.compensatedEntities.setPassTickedThroughOrder(
@@ -161,7 +178,6 @@ public final class PassengerRideTick {
                 State first = states.getFirst();
                 updateInput(player, context(player, first.move().position(), first), null, true);
             }
-            var boxes = player.compensatedEntities.ridingPositionCandidates(riding);
             var next = new ArrayList<State>();
             JavaPassState frost = null;
             for (State prior : states) {
@@ -197,7 +213,7 @@ public final class PassengerRideTick {
                                         player.compensatedEntities.getSelf(), player, box);
                                 if (frost == null && playerTicks) frost = replay.state();
                                 for (var moved : JavaPassengerTravel.afterTick(
-                                        player, context, replay.state(), seat, pose, before.state().position())) {
+                                        player, context, replay.state(), seat, pose, before.state().position(), pass)) {
                                     var state = new State(
                                             moved.state(), replay.jumpDelay(), patch, order, pose, moved.recorded());
                                     if (!next.contains(state)) next.add(state);
@@ -221,23 +237,6 @@ public final class PassengerRideTick {
         } finally {
             player.compensatedEntities.setPassTickedThroughOrder(phase);
         }
-    }
-
-    /**
-     * Where the passenger is after a client tick that left it on {@code seats} and then ran the Level#tickBlockEntities
-     * {@code pass}. The recorded states do not change.
-     */
-    public List<Vec3> afterBlockEntities(CultPlayer player, List<Vec3> seats, ClientBlockEntityPass pass) {
-        if (pass.isEmpty() || states.isEmpty()) return seats;
-        var positions = new ArrayList<Vec3>();
-        for (State state : states) {
-            for (Vec3 seat : seats) {
-                for (Vec3 position : JavaPassengerTravel.afterPass(
-                        player, context(player, seat, state), state.move(), seat, state.pose(), pass))
-                    if (!positions.contains(position)) positions.add(position);
-            }
-        }
-        return positions;
     }
 
     private void updateInput(

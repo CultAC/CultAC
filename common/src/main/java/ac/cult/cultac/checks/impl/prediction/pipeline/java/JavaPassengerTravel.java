@@ -209,10 +209,11 @@ public final class JavaPassengerTravel {
 
     /**
      * positionRider replaces only position; later entity/block-entity moves retain their complete result. The travel
-     * consumed every recorded movement, so the moves after it start the next ride tick's.
+     * consumed every recorded movement, so the moves after it, {@code pass} last, start the next ride tick's.
      */
     public static List<Pass> afterTick(
-            CultPlayer player, SimulationContext context, JavaPassState state, Vec3 seat, Pose pose, Vec3 tickStart) {
+            CultPlayer player, SimulationContext context, JavaPassState state, Vec3 seat, Pose pose, Vec3 tickStart,
+            ClientBlockEntityPass pass) {
         state = new JavaPassState(seat, state.velocity(), state.onGround(), state.support(), state.stuckSpeed(),
                 0, state.pistonDeltas(), state.powderContact(), state.inWater(), state.inLava(),
                 state.playerEyeFluidContact(), state.sweptWater());
@@ -232,22 +233,8 @@ public final class JavaPassengerTravel {
             after = peek.tickOrder();
         }
         states = applyLateVelocities(player, context, states, pose, after, Long.MAX_VALUE);
-        var pass = player.compensatedWorld.lastBlockEntityPass();
         if (pass.isEmpty()) return states;
         return applyPass(player, context, states, pass, pose, tickStart);
-    }
-
-    /** Where {@code pass} leaves a passenger that Entity#positionRider put on {@code seat}. */
-    public static List<Vec3> afterPass(
-            CultPlayer player, SimulationContext context, JavaPassState state, Vec3 seat, Pose pose,
-            ClientBlockEntityPass pass) {
-        var seated = new Pass(state.withPosition(seat).withVelocity(Vec3.ZERO), List.of());
-        var positions = new ArrayList<Vec3>();
-        for (var moved : applyPass(player, context, List.of(seated), pass, pose, seat)) {
-            Vec3 position = moved.state().position();
-            if (!positions.contains(position)) positions.add(position);
-        }
-        return positions;
     }
 
     private static List<Pass> applyLateVelocities(
