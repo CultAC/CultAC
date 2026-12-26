@@ -67,15 +67,15 @@ class SprintETest {
 
     @Test
     void sprintingAfterAMoveThatEndsShortOfAWallIsNotFlagged() {
-        // Flush with a -X wall at yaw -21.8, the move drifts X off the wall. Entity#collide returns the attempted X,
+        // Flush with a -X wall at yaw -30, the move drifts X off the wall. Entity#collide returns the attempted X,
         // so Entity#move leaves horizontalCollision false and the sprint start after it is vanilla.
         run(rig -> {
-            Vec3 drift = new Vec3(4.67E-4, 0, 0.1015);
+            Vec3 drift = new Vec3(5.0E-4, 0, 0.1);
             PredictionResult away =
-                    rig.move(-21.8F, drift, drift, JavaMoveCollision.of(drift, drift, NO_STUCK, List.of()));
+                    rig.move(-30, drift, drift, JavaMoveCollision.of(drift, drift, NO_STUCK, List.of()));
             assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hardForEveryReality(away));
             rig.complete(away);
-            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
+            rig.complete(rig.move(-30, Vec3.ZERO, new Vec3(0, 0, 0.1)));
             assertEquals(0, rig.sprintE.violations);
             verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
         });
@@ -83,23 +83,19 @@ class SprintETest {
 
     @Test
     void sprintingAfterAWallMinorFromAnAcceptedSiblingStartIsNotFlagged() {
-        // 01a17ffe move 2156: W at yaw -1.2172644 sprint-falls into a +Z wall. The selected start has X at 0, which W
-        // cannot turn into the reported -0.0018 X; the accepted start (-0.0023563, 0.371) reaches it with W exactly,
-        // 1.6 degrees off the collided movement, so LocalPlayer#isHorizontalCollisionMinor keeps the sprint.
+        // W at yaw -2 sprint-falls into a +Z wall. The selected start has X at 0, which W cannot turn into the reported
+        // -0.003 X; the accepted sibling start reaches it with W exactly, 2.9 degrees off the collided movement, so
+        // LocalPlayer#isHorizontalCollisionMinor keeps the sprint.
         run(rig -> {
             rig.player.packetStateData.knownInput = new KnownInput(true, false, false, false, false, false, true);
-            float yaw = -1.2172644F;
-            Vec3 target = new Vec3(-0.0018164858938689576, -0.15523200451660557, 0.24328455423164996);
+            float yaw = -2.0F;
+            double fall = (-0.0784000015258789 - 0.08) * (double) 0.98F;
+            Vec3 input = ClientHorizontalCollisionTest.input(yaw, 0, 1, (double) 0.98F * (double) 0.025999999F);
+            Vec3 target = new Vec3(-0.003, fall, 0.2);
             CollideAxisData wall = Rig.wallAtPositiveZ(target, target.z);
             List<PredictionResult> realities = new ArrayList<>();
-            PredictionResult selected = rig.reality(
-                    yaw, new Vec3(0.0, -0.1552320045166016, 0.37103305941942144), target, wall, realities);
-            rig.reality(
-                    yaw,
-                    new Vec3(-0.002356318533208103, -0.15523200451660105, 0.37103305941942144),
-                    target,
-                    wall,
-                    realities);
+            PredictionResult selected = rig.reality(yaw, new Vec3(0.0, fall, 0.3), target, wall, realities);
+            rig.reality(yaw, new Vec3(target.x - input.x, fall, 0.3), target, wall, realities);
             rig.complete(selected);
             rig.complete(rig.move(yaw, Vec3.ZERO, new Vec3(0, 0, 0.1)));
             assertEquals(0, rig.sprintE.violations);
@@ -109,14 +105,15 @@ class SprintETest {
 
     @Test
     void sprintingAfterALadderJumpThatStopsShortOfAWallIsNotFlagged() {
-        // A W+D sprint-jump onto a ladder at yaw -2452.5981. LivingEntity#handleOnClimbable clamps
+        // A W+D sprint-jump onto a ladder at yaw 90. LivingEntity#handleOnClimbable clamps
         // the X the input pushes past -0.15 back to it, so the input stays free to land Z 9e-4 short of the +Z wall.
         run(rig -> {
             rig.player.packetStateData.knownInput = new KnownInput(true, false, false, true, true, false, false);
-            Vec3 jump = new Vec3(-0.30004172400405343, 0.41999998688697815, 0.1343276239849551);
-            Vec3 target = new Vec3(-0.15000000596046448, 0.41999998688697815, 0.08477459692926459);
-            rig.complete(rig.climb(-2452.5981F, jump, target, 0.08568146244738273));
-            rig.complete(rig.move(-2457.7805F, Vec3.ZERO, new Vec3(0, 0, -0.1)));
+            Vec3 jump = new Vec3(-0.32, 0.42F, 0.15);
+            Vec3 input = ClientHorizontalCollisionTest.input(90, -1, 1, 0.13F);
+            Vec3 target = new Vec3(-(double) 0.15F, 0.42F, jump.z + input.z);
+            rig.complete(rig.climb(90, jump, target, target.z + 9.0E-4));
+            rig.complete(rig.move(85, Vec3.ZERO, new Vec3(0, 0, -0.1)));
             assertEquals(0, rig.sprintE.violations);
             verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
         });

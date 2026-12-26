@@ -19,6 +19,8 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -26,21 +28,19 @@ import org.junit.jupiter.api.Test;
  * client still travels and sends its moves; none of them reaches the server.
  */
 class DeadLocalPlayerTravelTest {
-    private static final double X = -1148.6871780866577 + 1149;
-    private static final double Z = -1017.0722963683052 + 1018;
-    private static final double Y_SHIFT = FLOOR_Y - 84;
-    private static final float YAW = -512.17426F;
-    private static final float PITCH = 13.90925F;
-    /** The dying client's sent y from its teleport answer to its landing on the floor. */
-    private static final double[] SLIDE = {
-        84.75220334025373,
-        84.67380333872785,
-        84.52380333276739,
-        84.37380332680692,
-        84.22380332084646,
-        84.07380331488599,
-        84.0
-    };
+    private static final double X = 0.5;
+    private static final double Z = 0.5;
+    private static final float YAW = 90.0F;
+    private static final float PITCH = 0.0F;
+    /** The dying client's y from its teleport answer to its landing on the floor. */
+    private static final double[] SLIDE = slide(FLOOR_Y + 0.8);
+
+    /** Gravity from rest, then LivingEntity#handleOnClimbable's -0.15F each tick until the floor. */
+    private static double[] slide(double start) {
+        List<Double> ys = new ArrayList<>(List.of(start, start + JavaTickFixture.RESTING_Y));
+        while (ys.get(ys.size() - 1) > FLOOR_Y) ys.add(Math.max(FLOOR_Y, ys.get(ys.size() - 1) - (double) 0.15F));
+        return ys.stream().mapToDouble(Double::doubleValue).toArray();
+    }
 
     @Test
     void everyTickOfADyingPlayersSlideIsPredictedAndHeldFromTheServer() throws Exception {
@@ -71,7 +71,7 @@ class DeadLocalPlayerTravelTest {
         }
     }
 
-    /** 01a1b68d-6b7a seq 32265: killed in a vine column, then placed back above the floor it slides down to. */
+    /** Killed in a vine column, then placed back above the floor it slides down to. */
     private static JavaTickFixture dyingInAVine() throws Exception {
         JavaTickFixture f = new JavaTickFixture();
         f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), BlockIds.VINE.defaultState());
@@ -89,7 +89,7 @@ class DeadLocalPlayerTravelTest {
     }
 
     private static Vec3 at(double y) {
-        return new Vec3(X, y + Y_SHIFT, Z);
+        return new Vec3(X, y, Z);
     }
 
     private static PredictionResult lastPrediction(JavaTickFixture f) {

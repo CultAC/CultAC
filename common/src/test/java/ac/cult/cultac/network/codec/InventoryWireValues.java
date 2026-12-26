@@ -8,9 +8,9 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 
-/** Recorded inventory wire values, as hex after the packet ID, read through the connection's codecs. */
-public final class RecordedInventoryValues {
-    private RecordedInventoryValues() {}
+/** Inventory wire values, as hex after the packet ID, read through the connection's codecs. */
+public final class InventoryWireValues {
+    private InventoryWireValues() {}
 
     public static InventoryClick click(ProtocolVersion version, String hex) {
         var values = new ModelInventoryValues(ProtocolCodecs.decoder(), version, registries(version));

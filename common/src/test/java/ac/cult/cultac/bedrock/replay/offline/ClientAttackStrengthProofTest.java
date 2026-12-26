@@ -231,9 +231,9 @@ public final class ClientAttackStrengthProofTest {
     }
 
     /**
-     * 01a29397 seq 1598-1630: the client attacks holding a trident in hotbar slot 2, charges and throws it, the server
-     * empties that slot, a hotbar key selects the trident in slot 4, and 15 ticks later the client sprint-attacks with
-     * the 0.6 slow of a full-strength hit at attack speed 1.1.
+     * The client attacks holding a trident in hotbar slot 2, charges and throws it, the server empties that slot, a
+     * hotbar key selects the trident in slot 4, and 15 ticks later the client sprint-attacks with the 0.6 slow of a
+     * full-strength hit at attack speed 1.1.
      */
     @Test
     public void hotbarKeyToAnotherTridentAfterTheServerEmptiedTheThrownOneAllowsAFullStrengthHit() throws Exception {
@@ -243,27 +243,27 @@ public final class ClientAttackStrengthProofTest {
             storage.setItem(Inventory.HOTBAR_OFFSET + 2, ItemUtil.modelItems().stack("minecraft:trident", 1));
             storage.setItem(Inventory.HOTBAR_OFFSET + 4, ItemUtil.modelItems().stack("minecraft:trident", 1));
             var attack = new PacketPlayerAttack();
-            // 1598: set_carried_item 2, then interact attack.
+            // set_carried_item 2, then interact attack.
             setCarriedItem(player, 2);
             player.attackStrength.onReset();
             tick(player);
-            // 1599: use_item, the trident charges until release_use_item at 1611.
+            // use_item, the trident charges until release_use_item.
             var use = new ServerboundUseItem(Hand.MAIN_HAND, 0, 0, 0);
             attack.onUseItem(
                     new PacketReceiveEvent<>(player.user, ConnectionPhase.PLAY, ServerboundPackets.USE_ITEM, use),
                     player,
                     use);
-            for (int seq = 1599; seq < 1611; seq++) tick(player);
+            for (int i = 0; i < 12; i++) tick(player);
             var release = new ServerboundPlayerAction(
                     PlayerAction.RELEASE_USE_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
             attack.onPlayerAction(RecordReceiveTestEvents.playerAction(player, release), player, release);
-            for (int seq = 1611; seq < 1614; seq++) tick(player);
-            // 1612: container_set_slot 38 empty, proven by the pong at 1614.
+            for (int i = 0; i < 3; i++) tick(player);
+            // container_set_slot 38 empty, proven by its pong.
             setSlot(player, Inventory.HOTBAR_OFFSET + 2, ItemUtil.empty());
             tick(player);
-            // 1615: set_carried_item 4.
+            // set_carried_item 4.
             setCarriedItem(player, 4);
-            for (int seq = 1615; seq < 1630; seq++) tick(player);
+            for (int i = 0; i < 15; i++) tick(player);
 
             assertTrue(player.attackStrength.canBeFullStrength(ClientAttackStrength.delay(1.1F)));
         } finally {
