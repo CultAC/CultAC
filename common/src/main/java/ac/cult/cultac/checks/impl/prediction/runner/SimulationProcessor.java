@@ -2744,7 +2744,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             boolean memoise) {
         if (player.isBedrockMovement() || !this.groundHold.inFlightWorld()) {
             this.preferInFlight = false;
-            return predictBorderGathers(
+            return predictBorderWalls(
                     player,
                     startingVel,
                     lastPrediction,
@@ -2766,7 +2766,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         world.watchInFlight();
         world.setInFlightView(preferred);
         try {
-            selected = predictBorderGathers(
+            selected = predictBorderWalls(
                     player,
                     startingVel,
                     lastPrediction,
@@ -2791,7 +2791,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 collisionProbe.openGatherMemo(memoise);
                 world.setInFlightView(false);
                 try {
-                    PredictionResult engine = predictBorderGathers(
+                    PredictionResult engine = predictBorderWalls(
                             player,
                             startingVel,
                             lastPrediction,
@@ -2818,7 +2818,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             collisionProbe.openGatherMemo(memoise);
             world.setInFlightView(!preferred);
             world.watchInFlight();
-            PredictionResult other = predictBorderGathers(
+            PredictionResult other = predictBorderWalls(
                     player,
                     startingVel,
                     lastPrediction,
@@ -2870,6 +2870,68 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 (int) Math.floor(Math.max(from.maxX, to.maxX) + 1.0E-7) >> 4,
                 (int) Math.floor(Math.min(from.minZ, to.minZ) - 1.0E-7) >> 4,
                 (int) Math.floor(Math.max(from.maxZ, to.maxZ) + 1.0E-7) >> 4);
+    }
+
+    /**
+     * {@link #predictBorderGathers}, and when it fails the same against the border the client can hold whose wall the
+     * player's box touches at {@code end}.
+     */
+    private PredictionResult predictBorderWalls(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            LastInstance lastTickSkip,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile,
+            boolean memoise) {
+        PredictionResult selected = predictBorderGathers(
+                player,
+                startingVel,
+                lastPrediction,
+                target,
+                start,
+                end,
+                lastTickSkip,
+                testing,
+                xRot,
+                yRot,
+                authoredMovementFrame,
+                movementProfile,
+                memoise);
+        if (selected.getFlags().isEmpty() || selected.isExempt()) return selected;
+        var border = player.checkManager.getWorldBorder();
+        if (!border.viewWallAt(
+                GetBoundingBox.getCollisionBoxForPlayer(player, start.x, start.y, start.z),
+                GetBoundingBox.getCollisionBoxForPlayer(player, end.x, end.y, end.z))) return selected;
+        // Both memos hold colliders gathered with the engine's border.
+        stepCollisionMemo.open(memoise);
+        collisionProbe.openGatherMemo(memoise);
+        try {
+            PredictionResult other = predict(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    lastTickSkip,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            return JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected) ? other : selected;
+        } finally {
+            border.viewEngineBorder();
+            stepCollisionMemo.open(memoise);
+            collisionProbe.openGatherMemo(memoise);
+        }
     }
 
     /**

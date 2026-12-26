@@ -16,6 +16,9 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderSize;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
 
 public class PacketWorldBorder extends CultProcessor implements CheckListener, ClientTickEndListener {
     /** Minecraft#runTick runs at most this many client ticks a frame. */
@@ -45,6 +48,12 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     private boolean pendingPlacement;
     /** Whether the client holds one of the two pending diameters, neither from a lerp, and no size between them. */
     private boolean pendingTwoSizes;
+    /** The borders the client held before each packet whose ping is open. */
+    private final List<Supplier<HeldBorder>> heldBorders = new ArrayList<>();
+    /** The engine's border while the prediction reads one of the client's others, and the size it reads. */
+    private HeldBorder replacedBorder;
+
+    private double viewedDiameter;
     // World ticks the client's border has run, and the sizes of a tick lerp the client may have started later.
     private long worldTicks;
     private int extentChanges;
@@ -78,6 +87,7 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     }
 
     public double getCurrentDiameter() {
+        if (replacedBorder != null) return viewedDiameter;
         if (tickBasedLerp) {
             if (lerpDurationTicks <= 0L) {
                 return newDiameter;
@@ -128,7 +138,7 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
 
     /** Whether the client may still run a MovingBorderExtent on its clock, as clients before 1.21.11 do. */
     public boolean holdsClockLerp() {
-        return !tickBasedLerp && oldDiameter != newDiameter;
+        return replacedBorder == null && !tickBasedLerp && oldDiameter != newDiameter;
     }
 
     @Override
@@ -206,6 +216,8 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
             boolean oneSize = player.lastTransactionReceived.get() >= settledTransaction
                     && !tickBasedLerp
                     && worldTicks >= unprovenUntilWorldTick;
+            if (player.lastTransactionReceived.get() >= settledTransaction) heldBorders.clear();
+            heldBorders.add(borderLeftBehind());
             boolean placed = placeClientBorder(true);
             double minDiameter = clientMinDiameter;
             double maxDiameter = clientMaxDiameter;
@@ -280,9 +292,13 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
 
     /** MovingBorderExtent#calculateSize of the last tick lerp after {@code updates} updates. */
     private double unprovenDiameter(long updates) {
-        if (unprovenLerpTicks <= 0L) return unprovenToDiameter;
-        double progress = (double) updates / (double) unprovenLerpTicks;
-        return progress < 1.0D ? CultMath.lerp(progress, unprovenFromDiameter, unprovenToDiameter) : unprovenToDiameter;
+        return lerpSize(unprovenFromDiameter, unprovenToDiameter, unprovenLerpTicks, updates);
+    }
+
+    /** MovingBorderExtent#calculateSize {@code elapsed} into a lerp of {@code duration}. */
+    private static double lerpSize(double from, double to, double duration, double elapsed) {
+        double progress = elapsed / duration;
+        return duration > 0.0D && progress < 1.0D ? CultMath.lerp(progress, from, to) : to;
     }
 
     /** MovingBorderExtent#calculateSize after {@code updates} updates. */
@@ -373,6 +389,7 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
      */
     public boolean gathers(double x, double z, double size) {
         double bbMax = Math.max(size, 1.0D);
+        if (replacedBorder != null) return admits(x, z, bbMax, viewedDiameter);
         DesyncStatus close = isInsideCloseToBorder(x, z, bbMax, bbMax);
         if (close != DesyncStatus.UNKNOWN) return close == DesyncStatus.TRUE;
         uncertainGatherRead = true;
@@ -427,9 +444,131 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     }
 
     private boolean collides(double x, double z, SimpleCollisionBox box, double bbMax, double diameter) {
-        return distanceToBorder(x, z, diameter) < bbMax * 2.0D
-                && isWithinBounds(x, z, diameter, bbMax)
-                && isOutside(box, diameter);
+        return admits(x, z, bbMax, diameter) && isOutside(box, diameter);
+    }
+
+    /** WorldBorder#isInsideCloseToBorder against a border of {@code diameter}. */
+    private boolean admits(double x, double z, double bbMax, double diameter) {
+        return distanceToBorder(x, z, diameter) < bbMax * 2.0D && isWithinBounds(x, z, diameter, bbMax);
+    }
+
+    /**
+     * Makes the prediction read a border the client can hold in place of the engine's when a wall of it stops a move
+     * from {@code from} at {@code to}; false when there is none. {@link #viewEngineBorder} ends it.
+     */
+    public boolean viewWallAt(SimpleCollisionBox from, SimpleCollisionBox to) {
+        if (player.isBedrockMovement()) return false;
+        if (player.lastTransactionReceived.get() >= settledTransaction) heldBorders.clear();
+        HeldBorder engine = heldBorder();
+        double engineDiameter = getCurrentDiameter();
+        boolean clockLerp = holdsClockLerp();
+        for (int i = heldBorders.size(); i >= 0; i--) {
+            if (i == heldBorders.size() && clockLerp) continue;
+            HeldBorder held =
+                    i == heldBorders.size() ? engine : heldBorders.get(i).get();
+            double diameter = held.diameterOfWallAt(from, to);
+            if (Double.isNaN(diameter) || held == engine && diameter == engineDiameter) continue;
+            replacedBorder = engine;
+            viewedDiameter = diameter;
+            place(held);
+            return true;
+        }
+        return false;
+    }
+
+    public void viewEngineBorder() {
+        if (replacedBorder == null) return;
+        place(replacedBorder);
+        replacedBorder = null;
+    }
+
+    private void place(HeldBorder border) {
+        setCenter(border.centerX, border.centerZ);
+        setAbsoluteMaxSize(border.absoluteMaxSize);
+    }
+
+    /** The engine's border with every size it can have on this tick for a client that has handled its last packet. */
+    private HeldBorder heldBorder() {
+        placeClientBorder(false);
+        return new HeldBorder(centerX, centerZ, absoluteMaxSize, clientMinDiameter, clientMaxDiameter);
+    }
+
+    /**
+     * The border a client keeps until it handles the packet about to be applied, with every size it can have on the
+     * tick it is read: its lerp runs on from where it is.
+     */
+    private Supplier<HeldBorder> borderLeftBehind() {
+        HeldBorder left = heldBorder();
+        if (holdsClockLerp()) {
+            double from = oldDiameter;
+            double to = newDiameter;
+            long begin = startTime;
+            double millis = (double) endTime - startTime;
+            // The time the client's ticks prove, as in clockLerpEnded.
+            double proven = Math.max(0.0D, (clockLerpTicks - 2L * FRAME_TICKS) / TICKS_PER_MILLI);
+            double earliest = lerpSize(from, to, millis, proven);
+            return () -> left.withSizes(earliest, lerpSize(from, to, millis, System.currentTimeMillis() - begin));
+        }
+        if (!tickBasedLerp && worldTicks >= unprovenUntilWorldTick) return () -> left;
+        double from = unprovenFromDiameter;
+        double to = unprovenToDiameter;
+        long ticks = unprovenLerpTicks;
+        long start = unprovenStartWorldTick;
+        long knownLag = unprovenLag;
+        int lerp = extentChanges;
+        return () -> {
+            long elapsed = worldTicks - start;
+            long lag = lerp == extentChanges ? unprovenLag : knownLag;
+            long earliest = lag < 0L ? 0L : Math.max(0L, elapsed - lag - 1L);
+            return left.withSizes(lerpSize(from, to, ticks, earliest), lerpSize(from, to, ticks, elapsed));
+        };
+    }
+
+    private record HeldBorder(
+            double centerX, double centerZ, double absoluteMaxSize, double minDiameter, double maxDiameter) {
+        HeldBorder withSizes(double first, double second) {
+            return new HeldBorder(centerX, centerZ, absoluteMaxSize, Math.min(first, second), Math.max(first, second));
+        }
+
+        /**
+         * The largest size with a wall that {@code to} touches and {@code from} is inside of, or NaN. Where walls of
+         * both axes are touched, a size that has both, if there is one.
+         */
+        double diameterOfWallAt(SimpleCollisionBox from, SimpleCollisionBox to) {
+            double east = diameterOfWallAt(centerX, from.maxX, to.maxX);
+            double south = diameterOfWallAt(centerZ, from.maxZ, to.maxZ);
+            double west = diameterOfWallAt(-centerX, -from.minX, -to.minX);
+            double north = diameterOfWallAt(-centerZ, -from.minZ, -to.minZ);
+            double eastOrWest = firstNumber(east, west);
+            double southOrNorth = firstNumber(south, north);
+            double both = Math.min(eastOrWest, southOrNorth);
+            if (both >= minDiameter
+                    && hasWall(east == eastOrWest ? centerX : -centerX, eastOrWest, both)
+                    && hasWall(south == southOrNorth ? centerZ : -centerZ, southOrNorth, both)) return both;
+            return firstNumber(firstNumber(east, south), firstNumber(west, north));
+        }
+
+        /** Whether the wall of {@code diameter} stays at the same block plane with the size {@code other}. */
+        private boolean hasWall(double center, double diameter, double other) {
+            return wall(center, diameter) == wall(center, other);
+        }
+
+        private double wall(double center, double diameter) {
+            return Math.ceil(CultMath.clamp(center + diameter / 2.0D, -absoluteMaxSize, absoluteMaxSize));
+        }
+
+        private double diameterOfWallAt(double center, double from, double to) {
+            double wall = Math.rint(to);
+            double epsilon = SimpleCollisionBox.COLLISION_EPSILON;
+            if (Math.abs(to - wall) > epsilon || from > wall + epsilon) return Double.NaN;
+            double diameter = Math.min(maxDiameter, (wall - center) * 2.0D);
+            if (diameter < minDiameter) return Double.NaN;
+            return wall(center, diameter) == wall ? diameter : Double.NaN;
+        }
+
+        private static double firstNumber(double first, double second) {
+            return Double.isNaN(first) ? second : first;
+        }
     }
 
     /** WorldBorder#isInsideCloseToBorder's bbMax for a query of {@code box}. */
