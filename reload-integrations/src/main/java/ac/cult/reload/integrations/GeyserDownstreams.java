@@ -13,20 +13,34 @@ import org.geysermc.mcprotocollib.network.ClientSession;
  */
 public final class GeyserDownstreams {
     private static final MethodHandle SESSION;
+    /**
+     * Why there is no handle. It is thrown by each call: an initializer that throws fails every later call with
+     * NoClassDefFoundError, which callers take for Geyser being absent.
+     */
+    private static final Throwable CHANGED;
 
     static {
+        MethodHandle session = null;
+        Throwable changed = null;
         try {
-            SESSION = MethodHandles.publicLookup()
+            session = MethodHandles.publicLookup()
                     .unreflect(DownstreamSession.class.getMethod("getSession"))
                     .asType(MethodType.methodType(ClientSession.class, DownstreamSession.class));
-        } catch (ReflectiveOperationException changed) {
-            throw new ExceptionInInitializerError(changed);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            changed = failure;
         }
+        SESSION = session;
+        CHANGED = changed;
     }
 
     private GeyserDownstreams() {}
 
     public static ClientSession session(DownstreamSession downstream) {
+        if (SESSION == null) {
+            var error = new IncompatibleClassChangeError("Geyser changed DownstreamSession#getSession");
+            error.initCause(CHANGED);
+            throw error;
+        }
         try {
             return (ClientSession) SESSION.invokeExact(downstream);
         } catch (RuntimeException | Error failure) {
