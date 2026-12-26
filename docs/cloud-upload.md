@@ -51,8 +51,8 @@ While the upload is on, each player's session is streamed from the moment they r
   players holding a `cult.portal.*` permission, and of synced players who lost it, are sent to the intake service so
   its portal lists them in your organization. See [Team sync](#team-sync).
 - **Your network's bans, only once a network admin turns that on in the panel.** See [Ban reports](#ban-reports).
-  While it is off, a server only asks about once a minute whether it is on, naming itself, its ban plugin and a hash
-  that tells apart two ban databases.
+  While it is off, a server only asks about once a minute whether it is on, naming itself and its ban plugin; it
+  reads no ban. Once it is on, the question also carries a hash that tells apart two ban databases.
 - **Server settings.** After a network admin enables remote config, servers that allow it report the settings
   available in the portal, each check's alert thresholds and the punishment groups with their kick and ban commands.
   Passwords, keys, tokens and addresses stay local. For other commands in `punishments.yml`, the report only
@@ -404,7 +404,7 @@ information for your staff: it never bans or unbans anyone.
 | LiteBans | the server or proxy it runs on | Running bans, those of the last 12 months, and who lifted a ban and why |
 | LibertyBans | the server or proxy it runs on | Running bans and when one is lifted |
 | AdvancedBan | the server it runs on | Running bans and when one is lifted. On a server behind a proxy AdvancedBan stores names alone, so only bans of players that server has seen lately are sent |
-| EssentialsX, or the server's own `/ban` | the server | Running bans and when one is lifted |
+| EssentialsX, or the server's own `/ban` | the server | Running bans and when one is lifted, as bans on that server alone |
 
 The first one found in that order is read. Bans of an IP address alone are never sent. Servers that share one ban
 database are recognized, and one of them reads it. The players last reported as banned are kept in

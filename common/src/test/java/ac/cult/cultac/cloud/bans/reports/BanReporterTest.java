@@ -38,6 +38,8 @@ class BanReporterTest {
     private volatile String refusedId;
     private final List<String> said = new ArrayList<>();
     private int opened;
+    private int followed;
+    private int stores;
     private HttpServer http;
     private BanReporter reporter;
 
@@ -49,6 +51,7 @@ class BanReporterTest {
 
         @Override
         public String store() {
+            stores++;
             return "abc";
         }
 
@@ -60,6 +63,11 @@ class BanReporterTest {
                 public Changes next(long now) {
                     return new Changes(
                             List.copyOf(bans.subList(0, Math.min(MOST, bans.size()))), List.copyOf(unbans));
+                }
+
+                @Override
+                public void follow(long now) {
+                    followed++;
                 }
 
                 @Override
@@ -100,6 +108,13 @@ class BanReporterTest {
         reporter = reporter(source);
     }
 
+    /** Past the first ask, which only finds out whether the network wants its bans reported. */
+    private void open() throws Exception {
+        assertEquals(0, reporter.round());
+        assertEquals("GET /api/v1/bans/reporting?server=sky.1&plugin=Lite+Bans&store=", calls.removeFirst());
+        assertEquals(0, stores);
+    }
+
     private BanReporter reporter(BanSource from) {
         CloudSettings settings = new CloudSettings(
                 "http://127.0.0.1:" + http.getAddress().getPort(), "key", "{server}", "test", List.of(5), false);
@@ -117,6 +132,7 @@ class BanReporterTest {
 
     @Test
     void asksThenReportsBansAndUnbans() throws Exception {
+        open();
         bans.add(ban("a"));
         unbans.add(new ReportedUnban("a", new UUID(0, 1), 2_000, "Mod", null));
         assertEquals(MINUTE, reporter.round());
@@ -129,18 +145,22 @@ class BanReporterTest {
     }
 
     @Test
-    void reportsNothingWhileItIsOffOrAnotherServerDoes() throws Exception {
+    void readsNothingUntilTheNetworkWantsItAndFollowsWhileAnotherServerReports() throws Exception {
         bans.add(ban("a"));
         asked = "{\"on\":false,\"pollSeconds\":120,\"reads\":true}";
         assertEquals(2 * MINUTE, reporter.round());
+        assertEquals(0, stores);
+        assertEquals(0, opened);
         asked = "{\"on\":true,\"pollSeconds\":60,\"reads\":false}";
+        assertEquals(0, reporter.round());
         assertEquals(MINUTE, reporter.round());
         assertTrue(taken.isEmpty());
-        assertEquals(0, opened);
+        assertEquals(1, followed);
         assertEquals(List.of("", "Lite Bans bans are reported by another server"), said);
         asked = "{\"on\":true,\"pollSeconds\":60}";
         reporter.round();
         assertEquals(List.of("bans a"), taken);
+        assertEquals(1, opened);
     }
 
     @Test
@@ -160,6 +180,7 @@ class BanReporterTest {
 
     @Test
     void theSameBatchGoesAgainAfterAFailure() throws Exception {
+        open();
         bans.add(ban("a"));
         postStatus = 503;
         assertEquals(MINUTE, reporter.round());
@@ -172,6 +193,7 @@ class BanReporterTest {
 
     @Test
     void oneRowTheServiceCannotTakeCostsThatRowAlone() throws Exception {
+        open();
         for (String id : List.of("a", "b", "bad", "c", "d")) bans.add(ban(id));
         refusedId = "bad";
         assertEquals(MINUTE, reporter.round());
@@ -181,10 +203,11 @@ class BanReporterTest {
 
     @Test
     void aLongListIsSpacedOut() throws Exception {
+        open();
         for (int i = 0; i < 6 * BanSource.MOST; i++) bans.add(ban("ban-" + i));
         assertEquals(0, reporter.round());
         assertEquals(5 * BanSource.MOST, taken.size());
-        assertEquals(List.of(BanReporter.BETWEEN_MILLIS), waits.stream().distinct().toList());
+        assertEquals(List.of(BanSource.MOST * BanReporter.ROW_MILLIS), waits.stream().distinct().toList());
         assertEquals(5, waits.size());
         assertFalse(bans.isEmpty());
     }

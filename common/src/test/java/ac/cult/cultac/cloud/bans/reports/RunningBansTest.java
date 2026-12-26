@@ -86,7 +86,7 @@ class RunningBansTest {
     void aFullAnswerIsCutAndGoesOn() throws Exception {
         for (int i = 0; i < BanSource.MOST + 20; i++) running.add(ban("ban-" + i, null, null));
         BanSource.Changes first = take(bans, 10_000);
-        assertTrue(first.full());
+        assertEquals(BanSource.MOST, first.size());
         assertEquals(20, take(bans, 10_001).bans().size());
         assertTrue(take(bans, 10_002).isEmpty());
     }
@@ -101,5 +101,29 @@ class RunningBansTest {
         RunningBans restarted = new RunningBans(() -> List.copyOf(running), file);
         assertEquals(List.of("b"), take(restarted, 10_000 + MINUTE).bans().stream().map(ReportedBan::id).toList());
         assertEquals(List.of("a"), take(restarted, 10_000 + 2 * MINUTE).unbans().stream().map(ReportedUnban::id).toList());
+    }
+
+    @Test
+    void takingOverTellsWhatWasLiftedMeanwhile() throws Exception {
+        running.add(ban("a", null, null));
+        running.add(ban("b", null, null));
+        bans.follow(10_000);
+        running.removeFirst();
+        long step = RunningBans.FOLLOW_MILLIS;
+        bans.follow(10_000 + step);
+        bans.follow(10_000 + 2 * step);
+        BanSource.Changes taken = take(bans, 10_000 + 2 * step + MINUTE);
+        assertEquals(List.of("b"), taken.bans().stream().map(ReportedBan::id).toList());
+        assertEquals(List.of("a"), taken.unbans().stream().map(ReportedUnban::id).toList());
+        assertEquals(10_000 + step, taken.unbans().getFirst().at());
+    }
+
+    @Test
+    void aBanOfTheServersListIsTheSameOnceItsFileIsReadAgain() {
+        UUID player = new UUID(0, 1);
+        ReportedBan before = ReportedBan.listed(player, "Steve", 1_798_242_571_466L, 1_798_250_000_900L, null, null, "smp");
+        ReportedBan after = ReportedBan.listed(player, "Steve", 1_798_242_571_000L, 1_798_250_000_000L, null, null, "smp");
+        assertEquals(after, before);
+        assertEquals("smp", before.server());
     }
 }

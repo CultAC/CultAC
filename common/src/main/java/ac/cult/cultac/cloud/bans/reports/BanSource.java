@@ -26,6 +26,9 @@ public interface BanSource {
 
         /** The last answer arrived. */
         void delivered();
+
+        /** Another server reports this ban database: called now and then to be ready to take over from it. */
+        void follow(long now) throws Exception;
     }
 
     /** The most bans, and the most unbans, of one answer: what the service takes in one request. */
@@ -38,8 +41,8 @@ public interface BanSource {
             return bans.isEmpty() && unbans.isEmpty();
         }
 
-        boolean full() {
-            return bans.size() >= MOST || unbans.size() >= MOST;
+        int size() {
+            return bans.size() + unbans.size();
         }
     }
 }
