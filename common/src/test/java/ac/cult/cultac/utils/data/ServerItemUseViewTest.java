@@ -1515,6 +1515,100 @@ class ServerItemUseViewTest {
         assertTrue(releasedIntoTheFrame(h, 0).debt() >= 9);
     }
 
+    /**
+     * A use of two ticks that a stale clear pauses behind a gap of {@code gap} periods. {@code inPause} tick ends arrive
+     * before the answer to the confirming flag, sent one period after that clear, and {@code behind} after it.
+     */
+    private static Harness tickedInThePauseBehindAGap(
+            double gap, int inPause, int behind, ServerItemUseView.Evidence evidence) {
+        var h = new Harness();
+        h.profile = CROSSBOW;
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.view.release(h.now);
+        h.view.serverFlags(false, false, 5, h.now);
+        h.now += TICK;
+        h.view.tickEnd(SLOWED, 0, h.now);
+        h.view.use(false, 2, h.now, List.of());
+        h.view.serverFlags(true, false, 6, h.now);
+        h.ticks(2, evidence, false);
+        h.now += (long) (gap * TICK);
+        h.view.acknowledge(5, h.now);
+        frame(h, inPause, UNSLOWED);
+        h.view.acknowledge(6, h.now);
+        frame(h, behind, evidence);
+        h.view.release(h.now);
+        h.ticks(3, UNSLOWED, false);
+        return h;
+    }
+
+    @Test
+    void aStallTheClientTicksBehindInThePauseIsChargedByTheTicksSentForIt() {
+        var outcome = tickedInThePauseBehindAGap(22, 1, 0, SLOWED).last();
+        // The use's two periods. The late tick is the pause's own.
+        assertEquals(2, outcome.expected(), 1e-9);
+        assertEquals(2, outcome.ticks());
+        assertEquals(0, outcome.debt(), 1e-9);
+    }
+
+    @Test
+    void ticksWithheldUntilThePausePayForTheStall() {
+        // 22 periods less the one between the clear and the flag, whichever side of the flag's answer they arrive on.
+        for (int inPause : new int[] {1, 5, 21, 22, 40}) {
+            var outcome = tickedInThePauseBehindAGap(22, inPause, 40 - inPause, UNSLOWED)
+                    .last();
+            assertEquals(2 + 21, outcome.expected(), 1e-9);
+            assertEquals(outcome.expected(), outcome.debt(), 1e-9);
+        }
+    }
+
+    /**
+     * A running use whose packets the network holds and delivers at once: {@code before} slowed ticks, the answer to an
+     * earlier use's clear, {@code pause} ticks out of the use, the answer to its flag, {@code after} slowed ticks.
+     */
+    private static double heldAcrossAPause(int before, int pause, int after) {
+        var h = new Harness();
+        h.profile = CROSSBOW;
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.view.release(h.now);
+        h.view.serverFlags(false, false, 5, h.now);
+        h.now += pause * TICK;
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.use(false, 2, h.now, List.of());
+        h.view.serverFlags(true, false, 6, h.now);
+        h.ticks(2, SLOWED, false);
+        h.now += (before + pause + after) * TICK;
+        frame(h, before, SLOWED);
+        h.view.acknowledge(5, h.now);
+        frame(h, pause, UNSLOWED);
+        h.view.acknowledge(6, h.now);
+        frame(h, after, SLOWED);
+        h.view.release(h.now);
+        h.ticks(3, UNSLOWED, false);
+        return h.last().debt();
+    }
+
+    @Test
+    void ticksOfAPauseBehindAStallAreNotOwed() {
+        for (int before : new int[] {0, 1, 2, 5, 10})
+            for (int pause : new int[] {1, 2, 3, 4, 6, 8})
+                for (int after : new int[] {5, 15}) {
+                    // A hold of one frame's ticks opens no stall.
+                    if (before + pause + after <= 10) continue;
+                    String held = before + ", " + pause + ", " + after;
+                    assertEquals(0, Math.max(0, heldAcrossAPause(before, pause, after)), 1e-9, held);
+                }
+    }
+
+    @Test
+    void aStallInThePauseExcludesNoTimeTwice() {
+        for (double gap : new double[] {9, 11, 12, 22, 60}) {
+            var paused = tickedInThePauseBehindAGap(gap, 1, 0, SLOWED).last();
+            assertEquals(gap <= 10 ? 2 + gap - 1 : 2, paused.expected(), 1e-9);
+        }
+    }
+
     @Test
     void theConfirmingFlagRestartsAUsePausedByAStaleClear() {
         var h = pausedThreeTicksAfterTheClear(CROSSBOW);

@@ -206,6 +206,9 @@ public final class ServerItemUseView {
         long stallFrom = Long.MIN_VALUE;
         long stallTo;
         long stallCharged;
+        // Whether the latest stall opened in the open pause, and the pause's time its own ticks have not covered.
+        boolean stalledInPause;
+        long pauseTicksFree;
         // Client ticks due within the use that have not arrived, at most the rest of one frame's.
         double due;
         // The used hand's same-item stack this tick, NaN when unknown (LivingEntity#updatingUsingItem uses it).
@@ -243,6 +246,7 @@ public final class ServerItemUseView {
             pausedAt = at;
             pauseClearSentAt = clearSentAt;
             pauseCap = Math.max(0, flagSentAt - clearSentAt);
+            stalledInPause = false;
             pausedTicks = ticks;
             pausedUnslowed = unslowed;
             pausedDue = due;
@@ -315,20 +319,38 @@ public final class ServerItemUseView {
             return Math.max(Math.max(previous, start), excludedUntil);
         }
 
-        /** A counted client tick end arriving {@code gap} after the previous one, at {@code previous}. */
+        /** The end of the time an open pause takes out of the use when it lasts until {@code now} or longer. */
+        long pauseExcludes(long now) {
+            return paused() ? pausedAt + Math.min(Math.max(0, now - pausedAt), pauseCap) : Long.MIN_VALUE;
+        }
+
+        /** A client tick end arriving {@code gap} after the previous one, at {@code previous}. */
         void arrival(long previous, long gap, long now) {
             if (previous == Long.MIN_VALUE) return;
             if (gap > STALL_PERIODS * maxPeriod) {
                 stalledEarlier = stalled(Long.MAX_VALUE);
-                stallFrom = usingFrom(previous);
+                stallFrom = Math.max(usingFrom(previous), pauseExcludes(now));
                 stallTo = serverActive() ? now : Math.min(now, serverEnd);
-                stallCharged = maxPeriod;
-            } else if (stallFrom != Long.MIN_VALUE) {
+                stallCharged = 0;
+                stalledInPause = paused();
+                pauseTicksFree = pauseCap;
+                chargeStall(maxPeriod);
+            } else if (stallFrom != Long.MIN_VALUE && (!paused() || stalledInPause)) {
                 long end = serverActive() ? now : Math.min(now, serverEnd);
                 // The due ticks of a later late frame are not the stall's.
                 double passed = (double) Math.max(0, end - usingFrom(previous)) / maxPeriod + due;
-                stallCharged += (long) (maxPeriod * Math.max(0, 1 - passed));
+                chargeStall((long) (maxPeriod * Math.max(0, 1 - passed)));
             }
+        }
+
+        /** The ticks of a pause cover the time it takes out of the use before they charge its stall back. */
+        private void chargeStall(long time) {
+            if (paused()) {
+                long free = Math.min(time, pauseTicksFree);
+                pauseTicksFree -= free;
+                time -= free;
+            }
+            stallCharged += time;
         }
 
         /** The due ticks left unsent once a tick end or stop arrives {@code now}, {@code waited} after the last. */
@@ -1031,7 +1053,8 @@ public final class ServerItemUseView {
             count(open, evidence);
         }
         if (session == null) return;
-        if (!session.paused()) session.arrival(previous, gap, now);
+        // The flag resent behind a returned item sets how much time its pause takes out of the use.
+        if (!session.paused() || !session.awaitsResentFlag) session.arrival(previous, gap, now);
         session.due = session.dueAfter(waited, now);
         count(session, evidence);
         // An unresolved local stop is settled by the server's next packets, not provisionally.
