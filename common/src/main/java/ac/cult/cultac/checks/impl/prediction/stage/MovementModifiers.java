@@ -276,7 +276,11 @@ public class MovementModifiers {
     private static void addPistonStep(
             CultPlayer player, List<PredVector> start, SimulationContext state, PredictionResult lastResult) {
         if (player.isBedrockMovement() || state.getVehicle() != null) return;
-        if (player.compensatedWorld.pistons.endedFall(state.getStart())
+        // Entity#move that ends the stuck multiplier zeroes deltaMovement, also for MoverType.PISTON.
+        boolean shovedStuck = state.consumesStuckSpeed()
+                && player.compensatedWorld.pistons.unreportedMovement(state.getStart()) != null;
+        if (shovedStuck
+                || player.compensatedWorld.pistons.endedFall(state.getStart())
                 || lastResult != null && lastResult.isFallEndedByPiston()) {
             addWithoutFall(start);
             return;
