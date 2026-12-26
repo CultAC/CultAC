@@ -212,11 +212,15 @@ public final class ClientVisibilityProcessor extends CultProcessor
     @Override
     public void onRejectedTickEnd(boolean movementArrived) {
         unreportedPick = null;
+        endPick();
     }
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        if (player.isBedrockMovement()) return;
+        if (!player.isBedrockMovement()) endPick();
+    }
+
+    private void endPick() {
         if (!movedThisTick) positionReported = false;
         movedThisTick = false;
         visibility.endSelection();
