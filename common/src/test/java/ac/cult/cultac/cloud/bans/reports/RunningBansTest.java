@@ -1,6 +1,7 @@
 package ac.cult.cultac.cloud.bans.reports;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -125,5 +126,22 @@ class RunningBansTest {
         ReportedBan after = ReportedBan.listed(player, "Steve", 1_798_242_571_000L, 1_798_250_000_000L, null, null, "smp");
         assertEquals(after, before);
         assertEquals("smp", before.server());
+        ReportedBan copied = ReportedBan.listed(player, "Steve", 1_798_242_571_000L, null, null, null, "hub");
+        assertNotEquals(after.id(), copied.id());
+        assertTrue(after.id().length() <= 64);
+    }
+
+    @Test
+    void whatWasLiftedIsStillToldAfterARefusedPostAndAnotherReader() throws Exception {
+        running.add(ban("a", null, null));
+        bans.follow(10_000);
+        running.clear();
+        long step = RunningBans.FOLLOW_MILLIS;
+        bans.follow(10_000 + step);
+        bans.follow(10_000 + 2 * step);
+        assertEquals(1, bans.next(10_000 + 2 * step + MINUTE).unbans().size());
+        bans.follow(10_000 + 3 * step);
+        assertEquals("a", take(bans, 10_000 + 3 * step + MINUTE).unbans().getFirst().id());
+        assertTrue(take(bans, 10_000 + 3 * step + 3 * MINUTE).isEmpty());
     }
 }

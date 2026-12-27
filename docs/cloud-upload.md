@@ -395,9 +395,9 @@ that should not ban. `/cult reload` applies changes.
 
 Your network's own bans can show in the cloud panel: whether a player is banned, until when, why and by whom. A network
 admin turns this on in the panel, under Connect; it is off until then, and there is nothing to set in CultAC. While it
-is on, a server reads its ban plugin about once a minute and sends the player's UUID, the ban's start, end, reason,
-staff member and server, and an unban's time, staff member and reason where the plugin keeps them. A report is
-information for your staff: it never bans or unbans anyone.
+is on, a server reads its ban plugin about once a minute and sends the player's UUID and, where the plugin gives it,
+name, the ban's start, end, reason, staff member and server, and an unban's time, staff member and reason where the
+plugin keeps them. A report is information for your staff: it never bans or unbans anyone.
 
 | Ban plugin | Read on | What is sent |
 |---|---|---|
@@ -408,7 +408,8 @@ information for your staff: it never bans or unbans anyone.
 
 The first one found in that order is read. Bans of an IP address alone are never sent. Servers that share one ban
 database are recognized, and one of them reads it. The players last reported as banned are kept in
-`reported-bans-<plugin>.json` in CultAC's folder, so an unban while the server was down is still seen. `/cult cloud`
+`reported-bans-<plugin>.json` in CultAC's folder, so an unban while the server was down is still seen. LiteBans
+keeps its lifted bans itself; only a ban deleted from its database while the server was down is missed. `/cult cloud`
 says when bans are reported.
 
 With another ban plugin, send each ban to the service's web request yourself; the panel's Connect page shows how.

@@ -26,7 +26,7 @@ public final class LiteBansSource implements BanSource {
     static final long AGAIN = TimeUnit.DAYS.toMillis(1);
     /** As {@link #AGAIN}, once a running ban's row was gone: it was lifted when it still is. */
     static final long AGAIN_WHEN_GONE = TimeUnit.MINUTES.toMillis(10);
-    /** How many bans are remembered as reported; those past it go out again with each whole read. */
+    /** How many bans are remembered as reported. The ones that no longer run are forgotten first. */
     static final int REMEMBERED = 200_000;
     /** As {@link #AGAIN}, where the removals can't be asked for by their date. */
     static final long AGAIN_WITHOUT_DATES = TimeUnit.HOURS.toMillis(1);
@@ -99,6 +99,7 @@ public final class LiteBansSource implements BanSource {
         private long opened = -1;
         private long lastId;
         private boolean caughtUp;
+        private long looked;
         /** Where a look for removals goes on; 0 when none is under way. */
         private long removedAfter;
 
@@ -108,6 +109,7 @@ public final class LiteBansSource implements BanSource {
         @Override
         public Changes next(long now) throws Exception {
             if (!last.isEmpty()) return last;
+            looked = now;
             long again = !gone.isEmpty() ? AGAIN_WHEN_GONE : dates ? AGAIN : AGAIN_WITHOUT_DATES;
             if (opened < 0 || now - opened > again && caughtUp) {
                 opened = now;
@@ -212,9 +214,9 @@ public final class LiteBansSource implements BanSource {
             opened = -1;
         }
 
-
         @Override
         public void delivered() {
+            if (sent.size() + pending.size() > REMEMBERED) sent.values().removeIf(told -> !told.runs(looked));
             pending.forEach((id, told) -> {
                 if (sent.size() < REMEMBERED || sent.containsKey(id)) sent.put(id, told);
             });
