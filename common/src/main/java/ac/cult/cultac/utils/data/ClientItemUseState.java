@@ -67,7 +67,11 @@ public final class ClientItemUseState {
 
     private record Use(Hand hand, SimItemStack stack, int remaining, SimItemStack boundStack) {}
 
-    private record LastCrop(SimItemStack stack, int tick, BooleanSupplier stillHeld) {}
+    private record LastCrop(Hand hand, SimItemStack stack, int tick, BooleanSupplier stillHeld) {
+        boolean matches(Use use) {
+            return hand == use.hand() && sameItem(stack, use.stack());
+        }
+    }
 
     /**
      * A use the client started on its own in client tick {@code tick} while a completion of its previous use was in
@@ -165,7 +169,7 @@ public final class ClientItemUseState {
     public void startLastCrop(Hand hand, SimItemStack crop, int remainingTicks, int tick, BooleanSupplier stillHeld) {
         if (crop.isEmpty() || !inactive) return;
         startUnlessSwung(hand, crop, remainingTicks);
-        lastCrop = new LastCrop(crop, tick, stillHeld);
+        lastCrop = new LastCrop(hand, crop, tick, stillHeld);
     }
 
     /** A later handleKeybinds pass can send another use only after the earlier meal ended. */
@@ -341,10 +345,11 @@ public final class ClientItemUseState {
         } else {
             var next = new ArrayList<Use>();
             for (Use use : candidates) {
-                // The refused placement left the original stack in this hand. It is a candidate for
-                // updatingUsingItem only, never an item in the predicted inventory.
-                if (lastCrop != null && use.boundStack() == lastCrop.stack() && lastCrop.stillHeld().getAsBoolean()) {
-                    merge(next, new Use(use.hand(), use.stack(), nextRemaining(use.remaining()), use.boundStack()));
+                // LivingEntity.updatingUsingItem can rebind from another stack of this type back to
+                // the unanswered crop. Only completion requires the previous stack object's identity.
+                if (lastCrop != null && lastCrop.matches(use) && lastCrop.stillHeld().getAsBoolean()) {
+                    SimItemStack held = lastCrop.stack();
+                    merge(next, new Use(use.hand(), held.copy(), nextRemaining(use.remaining()), held));
                 }
                 // Minecraft.tick syncs the selected slot BEFORE handleKeybinds. Selection
                 // during keybinds can therefore be unreported for this tick (and scroll
@@ -363,10 +368,9 @@ public final class ClientItemUseState {
             }
             candidates = List.copyOf(next);
         }
-        if (candidates.isEmpty()) {
-            inactive = true;
-            lastCrop = null;
-        }
+        if (candidates.isEmpty()) inactive = true;
+        // An unrelated use from metadata cannot keep the refused meal alive for a later start.
+        if (lastCrop != null && candidates.stream().noneMatch(lastCrop::matches)) lastCrop = null;
         if (obligation != null) {
             SimItemStack held = obligation.hand() == Hand.MAIN_HAND ? main : off;
             if (sameItem(obligation.stack(), held))

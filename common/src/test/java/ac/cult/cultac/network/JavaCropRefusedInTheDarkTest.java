@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.nbt.CanonicalSnbt;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.blockplace.PlaceHandler;
@@ -16,7 +17,10 @@ import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
@@ -31,6 +35,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * BlockItem#useOn returns Item#use when its placement fails and the item can be eaten. CropBlock#canSurvive fails below
@@ -60,6 +65,76 @@ class JavaCropRefusedInTheDarkTest {
             assertTrue(f.player.getInventory().getHandItem(hand).isEmpty());
             assertFalse(f.player.clientItemUse.hasObligation());
         }
+    }
+
+    /** LivingEntity#updatingUsingItem rebinds to each selected potato before travel, including the first one again. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void returningToTheUnansweredCropRestoresItsOwnUseEffects(boolean replaceBeforeReturn) throws Exception {
+        try (var f = click("minecraft:potato", 10, 1)) {
+            f.tickEnd();
+            var spare = ItemUtil.modelItems().stack("minecraft:potato", 2);
+            spare.setComponent("minecraft:use_effects", CanonicalSnbt.parse("{speed_multiplier:0.5f}"));
+            correct(f, 1, spare);
+            f.selectHotbarSlot(1);
+            f.tickEnd();
+            if (replaceBeforeReturn) correct(f, 1, SimItemStack.EMPTY);
+            f.selectHotbarSlot(0);
+            if (!replaceBeforeReturn) {
+                f.tickEnd();
+                correct(f, 1, SimItemStack.EMPTY);
+            }
+            f.input(FORWARD);
+            assertWalks(f, EATING);
+            assertTrue(f.player.getInventory().getHandItem(Hand.MAIN_HAND).isEmpty());
+            assertFalse(f.player.clientItemUse.hasObligation());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"minecraft:carrot,", "minecraft:potato, minecraft:carrot", "minecraft:potato, minecraft:air"})
+    void anInterruptedMealOrAnsweredSlotCannotRecoverTheCrop(String spare, String answer) throws Exception {
+        try (var f = click("minecraft:potato", 10, 1)) {
+            f.tickEnd();
+            correct(f, 1, ItemUtil.modelItems().stack(spare, 2));
+            f.selectHotbarSlot(1);
+            f.tickEnd();
+            if (answer != null) correct(f, 0, ItemUtil.modelItems().stack(answer, 1));
+            correct(f, 1, SimItemStack.EMPTY);
+            f.selectHotbarSlot(0);
+            f.input(FORWARD);
+            assertRejected(f.tick(START.add(0, 0, input(f, EATING)), true), "InputKeys");
+        }
+    }
+
+    @Test
+    void completionEndsTheReturningMealOnlyOnProof() throws Exception {
+        try (var f = click("minecraft:potato", 10, 1)) {
+            f.tickEnd();
+            correct(f, 1, ItemUtil.modelItems().stack("minecraft:potato", 2));
+            f.selectHotbarSlot(1);
+            f.tickEnd();
+            correct(f, 1, SimItemStack.EMPTY);
+            var player = f.player;
+            var packet = new ClientboundEntityEvent(player.entityID, (byte) 9);
+            var event = ItemUseTestSupport.sendEvent(player, ClientboundPackets.ENTITY_EVENT, packet);
+            player.packetEntityReplication.onEntityEvent(event, player, packet);
+            int ping = ((ClientboundPing) event.writesAfter().getLast().packet()).id();
+            event.tasksAfter().forEach(Runnable::run);
+            f.selectHotbarSlot(0);
+            f.input(FORWARD);
+            double step = input(f, EATING);
+            var result = f.tick(START.add(0, 0, step), true);
+            assertTrue(exact(result), describe(result));
+            assertTrue(player.addTransactionResponse(ping));
+            assertRejected(f.tick(START.add(0, 0, step + step * FRICTION + step), true), "InputKeys");
+        }
+    }
+
+    private static void correct(JavaTickFixture f, int slot, SimItemStack stack) {
+        f.player.getInventory().applySlotCorrection(
+                new InventoryPackets.Slot(0, 1, Inventory.HOTBAR_OFFSET + slot, stack),
+                f.player.blockActionReconciler.stacksUsed());
     }
 
     @Test
