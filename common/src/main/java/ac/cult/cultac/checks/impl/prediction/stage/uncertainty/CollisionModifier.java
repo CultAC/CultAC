@@ -1750,8 +1750,8 @@ public class CollisionModifier implements UncertaintyHandler {
     }
 
     /**
-     * The collisions of a move whose only unknown colliders are moving pistons, when a horizontal axis is cleared; null
-     * when neither is. Entity#collide clips a move along each axis without flipping its sign, so a reported move along
+     * The collisions of a move whose only unknown colliders are moving pistons, when an axis is cleared; null
+     * when none is. Entity#collide clips a move along each axis without flipping its sign, so a reported move along
      * an axis, less any shove after the travel, is the sign of the requested one; an axis clears when no moving piston
      * shape can stop it (CompensatedWorldPistons#mayStopMove) and no block can stop it at any height and offset the
      * move and a step-up (Entity#collide) can hold it at. A cleared axis takes the blocks' own result.
@@ -1790,7 +1790,17 @@ public class CollisionModifier implements UncertaintyHandler {
         boolean clearZ = clearsBesideMovingPistons(
                 player, context, from, grabBoxesBB, Collisions.Axis.Z, target, requested, horizontalInputReach,
                 playerPos, actor, pool);
-        if (!clearX && !clearZ) return null;
+        // For a shove after travel, Entity#collide tests the fall first at the original footprint.
+        // With nothing below the feet, neither the airborne travel nor a sideways shove can step.
+        PistonPushes pushes = pushes(context);
+        SimpleCollisionBox push = pushes == null ? null : pushes.getPistonPush();
+        boolean clearFall = present(push)
+                && push.minY == 0.0D
+                && push.maxY == 0.0D
+                && !context.getLastOnGround().determineOptimistically()
+                && !extendsBelow(found, from.minY)
+                && !extendsBelow(collisions, from.minY);
+        if (!clearX && !clearZ && !clearFall) return null;
         CollideAxisData blocks = probeAxes(
                 context,
                 minY,
@@ -1820,9 +1830,16 @@ public class CollisionModifier implements UncertaintyHandler {
         return new CollideAxisData(
                 clearX || atWall ? blocks.getX() : new CollideAxisData.CollideResult(true, 0),
                 new CollideAxisData.CollideResult(true, 0),
-                new CollideAxisData.CollideResult(true, 0),
+                clearFall ? blocks.getYNeg() : new CollideAxisData.CollideResult(true, 0),
                 clearZ || atWall ? blocks.getZ() : new CollideAxisData.CollideResult(true, 0),
                 List.copyOf(found));
+    }
+
+    private static boolean extendsBelow(List<SimpleCollisionBox> boxes, double feet) {
+        for (int i = 0; i < boxes.size(); i++) {
+            if (boxes.get(i).minY < feet) return true;
+        }
+        return false;
     }
 
     /**
