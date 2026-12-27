@@ -383,7 +383,7 @@ public final class TeleportGroundHold {
         return version.isNewerThanOrEquals(ClientVersion.V_1_21_11) && version.isOlderThanOrEquals(ClientVersion.V_26_3);
     }
 
-    /** The stuck speed multiplier {@code result}'s Entity#move applied to a zero vector, else null. */
+    /** The multiplier a client skipping its first zero move could still have at tick end. */
     private static Vec3 skippedMoveStuckSpeed(PredictionResult result) {
         if (result == null || result.isExempt() || result.isTeleport()) return null;
         SimulationContext context = result.getSimulationContext();
@@ -392,6 +392,11 @@ public final class TeleportGroundHold {
         if (trace == null) return null;
         Vec3 move = trace.preCollisionVelocity();
         if (move.x != 0.0D || move.y != 0.0D || move.z != 0.0D) return null;
+        // A shove or riptide lift is a separate Entity#move. Even PISTON, which skips scaling,
+        // clears the multiplier. Without such a move, travel can still move from rest via moveRelative.
+        if (!context.isNoPhysics() && (trace.positionOnlyDelta().lengthSqr() != 0.0D || !standsStill(result))) {
+            return null;
+        }
         return context.getRequiredCurrentMoveStuckSpeed();
     }
 
