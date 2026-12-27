@@ -2636,6 +2636,21 @@ public class CompensatedWorld {
         SimpleCollisionBox shulkerPushes = accumulateShulkerPushes(queryBox);
 
         SimpleCollisionBox pistonPush = pistonResult.getPistonPush();
+        // From 26.3 LocalPlayer#sendPosition reports onGround after Level#tickBlockEntities.
+        // Entity#move clears it on every horizontal piston move, even a clipped one. If no other
+        // shove can follow and set it, the grounded packet carries the travel alone. In particular,
+        // a head retracting above a crawling player cannot take any of its velocity away.
+        if (!pistonPush.isEmpty()
+                && pistonPush.minY == 0.0D
+                && pistonPush.maxY == 0.0D
+                && pistons.reportsAfterBlockEntities()
+                && context.getVehicle() == null
+                && context.isOnGround()
+                && shulkerPushes.isEmpty()
+                && shulkerBoxShoves.isEmpty()
+                && player.checkManager.getSimulationProcessor().isPredictingReportedMove()) {
+            pistonPush = new SimpleCollisionBox();
+        }
         SimpleCollisionBox combinedPushes = pistonPush.copy().union(shulkerPushes);
         PistonPushes pushes =
                 new PistonPushes(combinedPushes, pistonPush, shulkerPushes, pistonResult.getSlimeBlockLaunches());
