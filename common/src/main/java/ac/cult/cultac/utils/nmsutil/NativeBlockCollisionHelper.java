@@ -157,10 +157,12 @@ public final class NativeBlockCollisionHelper {
 
     public static VoxelShape getCollisionShape(
             CultPlayer player, int state, int x, int y, int z, double entityBottom, JavaCollisionState actor) {
-        if (player == null
-                || player.compensatedWorld == null
-                || state < 0
-                || DataTables.defaults().registry().facts(state).has(StateFacts.AIR)) {
+        if (player == null || player.compensatedWorld == null || state < 0) {
+            return Shapes.empty();
+        }
+        VoxelShape direct = ClientBlockGeometry.directStaticCollision(state);
+        if (direct != null) return direct;
+        if (DataTables.defaults().registry().facts(state).has(StateFacts.AIR)) {
             return Shapes.empty();
         }
 
@@ -191,10 +193,12 @@ public final class NativeBlockCollisionHelper {
             double entityBottom,
             JavaCollisionState actor,
             EntityCollisionContext context) {
-        if (player == null
-                || player.compensatedWorld == null
-                || state < 0
-                || DataTables.defaults().registry().facts(state).has(StateFacts.AIR)) return Shapes.empty();
+        if (player == null || player.compensatedWorld == null || state < 0) return Shapes.empty();
+        if (context == null || !context.alwaysCollideWithFluid()) {
+            VoxelShape direct = ClientBlockGeometry.directStaticCollision(state);
+            if (direct != null) return direct;
+        }
+        if (DataTables.defaults().registry().facts(state).has(StateFacts.AIR)) return Shapes.empty();
         if (BlockIds.is(state, BlockIds.POWDER_SNOW) && actor != null)
             return actor.powderSnowShape(pos.y(), entityBottom);
         if (BlockIds.is(state, BlockIds.LAVA) && actor != null)

@@ -2,8 +2,10 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.behavior.BehaviorRegistry;
 import ac.cult.blocksim.behavior.BlockBehavior;
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.engine.BlockPos;
 import ac.cult.blocksim.engine.BlockRaycast;
@@ -36,6 +38,7 @@ public final class ClientBlockGeometry {
         static final BehaviorRegistry BEHAVIORS = new BehaviorRegistry(DATA);
         static final ac.cult.blocksim.engine.Direction[] DIRECTIONS = ac.cult.blocksim.engine.Direction.values();
         static final boolean[] STATE_ONLY_COLLISION = stateOnlyCollision();
+        static final VoxelShape[] DIRECT_STATIC_COLLISION = directStaticCollisionTable();
 
         private static boolean[] stateOnlyCollision() {
             var blocks = DATA.registry().blocks();
@@ -46,6 +49,28 @@ public final class ClientBlockGeometry {
             for (int index = 0; index < blocks.size(); index++) {
                 var type = BEHAVIORS.apply(blocks.get(index).defaultState()).getClass();
                 result[index] = classes.computeIfAbsent(type, ClientBlockGeometry::inheritsStateOnlyCollision);
+            }
+            return result;
+        }
+
+        private static VoxelShape[] directStaticCollisionTable() {
+            var registry = DATA.registry();
+            var shapes = registry.shapes();
+            int count = registry.stateCount();
+            var result = new VoxelShape[count];
+            for (int state = 0; state < count; state++) {
+                if (registry.facts(state).has(StateFacts.AIR)
+                        || BlockIds.is(state, BlockIds.POWDER_SNOW)
+                        || BlockIds.is(state, BlockIds.LAVA)
+                        || BlockIds.is(state, BlockIds.MOVING_PISTON)) {
+                    continue;
+                }
+                if (STATE_ONLY_COLLISION[registry.blockIndex(state)]
+                        || BlockIds.is(state, BlockIds.WATER)
+                        || BlockIds.is(state, BlockIds.BUBBLE_COLUMN)
+                        || BlockIds.is(state, BlockIds.PISTON_HEAD)) {
+                    result[state] = shapes.collision(state);
+                }
             }
             return result;
         }
@@ -107,6 +132,16 @@ public final class ClientBlockGeometry {
         return Rules.STATE_ONLY_COLLISION[Rules.DATA.registry().blockIndex(state)]
                 ? Rules.DATA.registry().shapes().collision(state)
                 : null;
+    }
+
+    /**
+     * Immutable movement collision shape for a non-air, non-actor, non-moving-piston state whose collision shape
+     * depends only on state when {@code alwaysCollideWithFluid} is false (including water, bubble column, and piston
+     * head); null when the caller must run air, actor, moving-piston, or dynamic behavior resolution.
+     */
+    static VoxelShape directStaticCollision(int state) {
+        VoxelShape[] table = Rules.DIRECT_STATIC_COLLISION;
+        return state >= 0 && state < table.length ? table[state] : null;
     }
 
     static boolean inheritsStateOnlyCollision(Class<?> type) {
