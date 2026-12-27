@@ -44,7 +44,11 @@ public class Sneaking implements UncertaintyHandler {
         if (replaced != null && replaced.isKnockback() && !thisEdge.isOnEdge()) return start;
 
         if (thisEdge.isGap() && (lastOnEdge == null || !lastOnEdge.isOnEdge())) {
-            if (!carried(lastResult, start) && !hidesNothing(lastResult, lastOnEdge, start)) return start;
+            if (lastResult == null || start.isTickSkip()) return start;
+            // A gap can hold the same axis for several ticks. VelocityCandidates keeps the deltas that
+            // reproduced the previous gap's move even when the start was uncertain. Test each one against
+            // this tick's keys and require its back-off and collision to reproduce the move again.
+            if (!lastResult.isSneakEdgeExact() && (lastOnEdge == null || !lastOnEdge.isGap())) return start;
             // Player#maybeBackOffFromEdge reads the delta itself, without the unsent move PointThree adds to it. The
             // shift is the accepted move's for every end tested, which keeps the extents around the shifted start.
             Vec3 delta = start.vectorBeforeFirstReason(UncertaintyHelper.CIRCULAR);

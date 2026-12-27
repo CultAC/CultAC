@@ -4,6 +4,7 @@ import ac.cult.blocksim.data.Box;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.latency.ClientPlayerModes;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.UUID;
@@ -13,6 +14,8 @@ public final class PacketEntityPlayer extends PacketEntity {
     public UUID profile;
     public boolean actionPresent = true;
     public ClientPlayerModes.Entry cachedInfo;
+    // The path whose target a piston can move independently of the relative movement codec.
+    ReachInterpolationData pistonPath;
 
     public PacketEntityPlayer(CultPlayer player, int id, int type, Vec3 pos) {
         super(player, id, type, pos.x, pos.y, pos.z);

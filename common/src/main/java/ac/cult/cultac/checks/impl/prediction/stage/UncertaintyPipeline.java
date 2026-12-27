@@ -14,6 +14,7 @@ public class UncertaintyPipeline {
             new BoatTransform(),
             new PistonShulkerPush(),
             new FluidPush(true),
+            new AquaticUpdateSwim(true),
             new CollisionModifier(),
             new StepTransform(), // Relies on collisions
             new Honey(), // This fucks up elytras.
@@ -25,7 +26,7 @@ public class UncertaintyPipeline {
             new StuckSpeed(),
             new BubbleColumn(),
             new SwimSpaceShift(),
-            new AquaticUpdateSwim(),
+            new AquaticUpdateSwim(false),
             new FluidPush(),
             new InsideBlock(),
             new EntityPush(),

@@ -1209,6 +1209,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         breakPassengerRotationPair(event, player);
         int useOnsThisTick = ++player.packetStateData.useItemOnsThisClientTick;
         try {
+            player.clientItemUse.endLastCropBeforeUse(player.packetStateData.acceptedClientTick);
             player.checkManager.dispatchPrePredictionReceive(event);
             withholdDroppedAction(event, player);
             Hand hand = packet.hand();
@@ -1360,6 +1361,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         }
         int usesThisTick = ++player.packetStateData.useItemsThisClientTick;
         try {
+            player.clientItemUse.endLastCropBeforeUse(player.packetStateData.acceptedClientTick);
             player.checkManager.dispatchPrePredictionReceive(event);
             withholdDroppedAction(event, player);
             withholdUnhandledUse(event, player, usesThisTick);
@@ -1367,6 +1369,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                     && player.clientItemUse.restartsBeforeCompletion();
             SimItemStack restartStack = restart ? player.getInventory().getHandItem(packet.hand()) : null;
+            if (player.usesModernJavaItemUse()) player.clientItemUse.beforeUseItem();
             // The blocks of a use the server does not receive stay the server's.
             boolean entersWorld = reachesServer(event, player) || player.isBedrockMovement();
             var use = new PredictedUse(player, packet, entersWorld);
@@ -1763,7 +1766,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.useSwing.dug(dig);
                 // Minecraft#startUseItem sends nothing between a use and its swing.
                 player.getInventory().useAnswered(false);
-                player.compensatedWorld.unsentSlotStart().dug(dig);
+            }
+            player.compensatedWorld.unsentSlotStart().received(packet);
+            if (packet instanceof ServerboundPlayerAction dig) {
                 declared.dug(dig);
             } else if (packet instanceof ServerboundUseItemOn
                     || packet instanceof ServerboundUseItem
@@ -1772,6 +1777,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.getInventory().useAnswered(false);
             }
             if (packet instanceof ServerboundUseItemOn use) {
+                player.compensatedWorld.unsentSlotStart().usedOnBlock(use.blockPosition());
                 player.clientFluidShapes.using(use.hand(), true);
                 player.useSwing.using(use.blockPosition());
             } else if (packet instanceof ServerboundUseItem use) {
