@@ -6,10 +6,10 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 
 public class SwimSpaceShift implements UncertaintyHandler {
@@ -101,10 +101,14 @@ public class SwimSpaceShift implements UncertaintyHandler {
         // A water current adds at most 0.014 and a lava current at most 0.007 to an axis.
         if (Math.abs(sinkY) >= 0.003D + 0.014D + 0.007D || context.getStart() == null) return 0.0D;
         if (context.getWorldData().getInFlowingLiquid() != DesyncStatus.TRUE) return 0.0D;
-        ClientVersion version = context.getVersion();
-        if (version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_3) return 0.0D;
         if (player.isBedrockMovement()) return 0.0D;
         Vec3 velocity = vector.carriedStart();
+        if (WaterCurrent.sumsImpulses(player)) {
+            Vec3 impulse = WaterCurrent.calculateImpulse(player, context, context.getStart());
+            return impulse == null || !Double.isFinite(impulse.y)
+                    ? 0.0D
+                    : FluidCurrent.pushedImpulse(velocity.x, velocity.z, impulse).y;
+        }
         double y = 0.0D;
         Vec3 water = WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), velocity);
         if (water != null && Double.isFinite(water.y)) {

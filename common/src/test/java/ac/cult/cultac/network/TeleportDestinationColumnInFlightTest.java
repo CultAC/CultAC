@@ -456,10 +456,42 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /** A client that kept the destination's terrain from an earlier visit walks on it before the server sends it. */
     @Test
-    void aGroundWalkOverAColumnTheServerNeverSentFlags() throws Exception {
+    void walkingOnKeptTerrainBeforeItsColumnIsSentRaisesNoFlag() throws Exception {
         try (var f = teleportedTo(FAR)) {
-            assertGroundWalkFlags(f);
+            move(f, FAR, false);
+            assertHeld(f, move(f, FAR, true), "standing");
+            f.input(FORWARD);
+            Vec3 first = FAR.add(0, 0, GROUND_WALK);
+            assertHeld(f, move(f, first, true), "first step");
+            assertHeld(f, move(f, first.add(0, 0, GROUND_WALK + GROUND_WALK_CARRY), true), "second step");
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
+        }
+    }
+
+    @Test
+    void aWalkFasterThanTheGroundAllowsOnUnsentTerrainFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            move(f, FAR, false);
+            assertHeld(f, move(f, FAR, true), "standing");
+            f.input(FORWARD);
+            PredictionResult walking =
+                    move(f, FAR.add(0, 0, 1.4 * GROUND_WALK), true).result();
+            assertFalse(walking.getFlags().isEmpty(), describe(walking));
+            assertFalse(walking.isGroundHeld(), describe(walking));
+        }
+    }
+
+    @Test
+    void aGroundWalkOnUnsentTerrainWithoutAGroundClaimBeforeItFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            move(f, FAR, false);
+            f.input(FORWARD);
+            PredictionResult walking =
+                    move(f, FAR.add(0, 0, GROUND_WALK), true).result();
+            assertFalse(walking.getFlags().isEmpty(), describe(walking));
         }
     }
 

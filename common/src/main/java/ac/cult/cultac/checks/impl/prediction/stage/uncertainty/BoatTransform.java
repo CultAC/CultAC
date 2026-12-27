@@ -175,6 +175,17 @@ public class BoatTransform implements UncertaintyHandler {
                 + "]";
     }
 
+    /** Whether an entity that may be there decides if the boat of {@code context} lands on the water this tick. */
+    public static boolean mayMeetEntityEnteringWater(CultPlayer player, SimulationContext context) {
+        if (context.getVehicle() == null || !EntityTypeUtil.isBoat(context.getVehicle().type)) return false;
+        BoatTickState state = BoatTickState.capture(player);
+        return state.oldStatus() == BoatEntityStatus.IN_AIR
+                && state.status() != BoatEntityStatus.IN_AIR
+                && state.status() != BoatEntityStatus.ON_LAND
+                && waterEntrySnapHasNoCollision(player, context, waterEntryBox(player, context, state))
+                && waterEntryMeetsEntity(player, context, state) == DesyncStatus.UNKNOWN;
+    }
+
     public static boolean usesProvenWaterEntryPositionSnap(CultPlayer player, SimulationContext context) {
         if (context.getVehicle() == null || !EntityTypeUtil.isBoat(context.getVehicle().type)) {
             return false;
@@ -355,9 +366,10 @@ public class BoatTransform implements UncertaintyHandler {
                 .offset(0.0D, waterEntryY(player, context, state) - context.getStart().y, 0.0D);
     }
 
-    /** Whether Level#noCollision finds an entity in {@link #waterEntryBox}; UNKNOWN where its place decides. */
+    /** Whether Level#noCollision finds an entity in {@link #waterEntryBox}; UNKNOWN where its place decides and {@code context} assumes neither. */
     private static DesyncStatus waterEntryMeetsEntity(
             CultPlayer player, SimulationContext context, BoatTickState state) {
+        if (context.getBoatEntryBlocked() != DesyncStatus.UNKNOWN) return context.getBoatEntryBlocked();
         return EntityPositionWorlds.boatMeetsEntity(player, waterEntryBox(player, context, state));
     }
 

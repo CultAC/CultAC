@@ -6,12 +6,10 @@ import ac.cult.cultac.checks.EyePositions;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.PostFlyingBlockBreakListener;
-import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -28,15 +26,12 @@ import java.util.List;
         stableKey = "cult.breaking.rotation_break",
         description = "Tried to break a block without looking at it",
         experimental = true)
-public class RotationBreak extends Check
-        implements BlockBreakListener, PostFlyingBlockBreakListener, RejectedTickListener {
+public class RotationBreak extends Check implements BlockBreakListener, PostFlyingBlockBreakListener {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying], action={digging}");
 
     // Once the player has flagged, its digs wait for the look they were made with and reach the server only if it hits.
     private double flagBuffer = 0;
     private final ClientVisibilityProcessor visibility;
-    private int unreportedPickTick;
-    private BlockPos unreportedPick;
 
     public RotationBreak(CultPlayer player, ClientVisibilityProcessor visibility) {
         super(player);
@@ -46,7 +41,6 @@ public class RotationBreak extends Check
     @Override
     protected void onResume() {
         flagBuffer = 0;
-        unreportedPick = null;
     }
 
     // Minecraft#tick sends a dig from handleKeybinds, before LocalPlayer#sendPosition sends the look Minecraft#pick
@@ -81,15 +75,6 @@ public class RotationBreak extends Check
         if (drop) player.onPacketCancel();
     }
 
-    @Override
-    public void onRejectedTickMovement() {}
-
-    /** The next tick picks again, with acceptedClientTick still this one's. */
-    @Override
-    public void onRejectedTickEnd(boolean movementArrived) {
-        unreportedPick = null;
-    }
-
     // Minecraft#tick ends every client tick with ServerboundClientTickEndPacket, which bounds the hold
     private boolean holdsDigs() {
         return shouldModifyPackets()
@@ -103,8 +88,7 @@ public class RotationBreak extends Check
     }
 
     private boolean didRayTraceHit(BlockBreak blockBreak) {
-        boolean lookUnreported = player.lookUnreported();
-        if (lookUnreported && !sharesUnreportedPick(blockBreak.position)) return false;
+        if (player.lookUnreported()) return visibility.unreportedLookPicks(blockBreak.position);
         SimpleCollisionBox box = new SimpleCollisionBox(blockBreak.position);
 
         // Start checking if player is in the block
@@ -126,7 +110,6 @@ public class RotationBreak extends Check
         possibleLookDirs.add(new float[] {player.lastTickXRot, player.lastTickYRot});
 
         List<SimpleCollisionBox> outline = visibility.outlineBoxes(blockBreak.position);
-        if (lookUnreported) return anyLookHits(outline);
         for (double d : player.getPossibleEyeHeights()) {
             for (float[] lookDir : possibleLookDirs) {
                 Ray trace = new Ray(player, player.x, player.y + d, player.z, lookDir[0], lookDir[1]);
@@ -134,30 +117,6 @@ public class RotationBreak extends Check
             }
         }
 
-        return false;
-    }
-
-    // Minecraft#tick runs pick(1.0F) once before handleKeybinds, so every dig of one client tick names its block
-    private boolean sharesUnreportedPick(BlockPos position) {
-        int tick = player.packetStateData.acceptedClientTick;
-        if (unreportedPick != null && unreportedPickTick == tick) return unreportedPick.equals(position);
-        unreportedPickTick = tick;
-        unreportedPick = position;
-        return true;
-    }
-
-    // LocalPlayer#pick hits the outline within blockInteractionRange along some look from the eye
-    private boolean anyLookHits(List<SimpleCollisionBox> outline) {
-        double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
-        for (double d : player.getPossibleEyeHeights()) {
-            double eyeY = player.y + d;
-            for (SimpleCollisionBox box : outline) {
-                double dx = Math.max(0, Math.max(box.minX - player.x, player.x - box.maxX));
-                double dy = Math.max(0, Math.max(box.minY - eyeY, eyeY - box.maxY));
-                double dz = Math.max(0, Math.max(box.minZ - player.z, player.z - box.maxZ));
-                if (dx * dx + dy * dy + dz * dz < range * range) return true;
-            }
-        }
-        return false;
+        return visibility.headLookPicks(blockBreak.position, outline);
     }
 }

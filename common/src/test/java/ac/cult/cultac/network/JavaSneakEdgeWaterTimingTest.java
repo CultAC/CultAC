@@ -19,7 +19,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * A crouched player held at the floor's edge at x = 9 by Player#maybeBackOffFromEdge, on ticks after a water block in
+ * A crouched player held at the floor's edge at x = 9 by Player#maybeBackOffFromEdge, on ticks after the water blocks in
  * its box changed, where the client may hold either water state. In flowing water Entity#baseTick's current and the
  * keys build deltaMovement toward the drop; on the dry floor the keys alone do. Releasing shift moves on all of the
  * hidden deltaMovement.
@@ -217,13 +217,20 @@ class JavaSneakEdgeWaterTimingTest {
         }
     }
 
-    /** A water level change in the player's box that the next tick's state undoes: the client may hold either. */
+    /**
+     * A level change of every water block the player's box meets that the next tick's state undoes: the client may hold
+     * either, and no block's water stays.
+     */
     private static void changeWaterInTheBox(JavaTickFixture f) {
         int flowing = DataTables.defaults().registry().with(BlockIds.WATER.defaultState(), "level", "1");
         int lower = DataTables.defaults().registry().with(BlockIds.WATER.defaultState(), "level", "2");
-        BlockPos pos = new BlockPos(9, FLOOR_Y, 0);
-        f.player.compensatedWorld.updateBlock(pos, lower);
-        f.player.compensatedWorld.updateBlock(pos, flowing);
+        for (int z = 0; z <= 1; z++) {
+            BlockPos edge = new BlockPos(9, FLOOR_Y, z), still = new BlockPos(8, FLOOR_Y, z);
+            f.player.compensatedWorld.updateBlock(edge, lower);
+            f.player.compensatedWorld.updateBlock(edge, flowing);
+            f.player.compensatedWorld.updateBlock(still, lower);
+            f.player.compensatedWorld.updateBlock(still, BlockIds.WATER.defaultState());
+        }
     }
 
     /** Still water up to x = 8 over the floor, level-1 water at x = 9 flowing over the edge: both push +x. */

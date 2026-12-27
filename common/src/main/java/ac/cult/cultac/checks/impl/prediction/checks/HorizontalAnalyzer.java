@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoSneakSlow;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -34,6 +35,9 @@ import lombok.Data;
 
 public class HorizontalAnalyzer implements EngineCheck {
     public static final double HORIZONTAL_INPUT_UNCERTAINTY = 0.001D;
+    private static final double MAX_ANGLE = 7.0D;
+    // Key directions are 45 degrees apart.
+    private static final double NO_KEY_ANGLE = 45.0D;
     // Read only within one handleResult call on the owning player's thread; never stored.
     private final SimpleCollisionBox crawlBox = new SimpleCollisionBox();
     private final double[] theoreticalInput = new double[2];
@@ -207,8 +211,6 @@ public class HorizontalAnalyzer implements EngineCheck {
         // From here on are checks we cannot do if the player doesn't have inputs, is sneaking, or is colliding with a
         // wall
         if (inputScaledToSpeed < 0.01
-                || result.getCollideAxisData().getX().isLikelyCollide()
-                || result.getCollideAxisData().getZ().isLikelyCollide()
                 || (lastOnEdge != null && lastOnEdge.isOnEdge())
                 || (lastResult != null
                         && lastResult
@@ -222,7 +224,20 @@ public class HorizontalAnalyzer implements EngineCheck {
                 result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(),
                 playerSpeed * sprintMultiplier);
         double playerAngle = normalizeAngle(result.getSimulationContext().getXRot());
-        AngleResult angleResult = getAngleRange(starts, target, playerAngle);
+        ExternalMovementUncertainty.ShoveEnd shoveEnd =
+                ExternalMovementUncertainty.afterShove(player, result, lastResult, starts);
+        List<Vec3> cutInputs = shoveEnd.atBlock()
+                ? ReportedKeyInput.travelInputsFrom(player, result, lastResult, shoveEnd.position())
+                : null;
+        boolean collidesX = result.getCollideAxisData().getX().isLikelyCollide();
+        boolean collidesZ = result.getCollideAxisData().getZ().isLikelyCollide();
+        if (collidesX || collidesZ) {
+            // angleToCutInput judges a cut input only at the blocks the shove's travel ends at.
+            if (cutInputs != null
+                    && (!collidesX || shoveEnd.blockX() != 0)
+                    && (!collidesZ || shoveEnd.blockZ() != 0)) flagCutInput(player, result, cutInputs, shoveEnd, target);
+            return;
+        }
 
         if (sprintHasForwardImpulse(result.getSimulationContext())) {
             double sprintOffset = distanceToForwardImpulse(
@@ -240,7 +255,9 @@ public class HorizontalAnalyzer implements EngineCheck {
         }
 
         final Check angleCheck = player.checkManager.getAngleCheck();
-        if (starts.isHorizEmpty()) {
+        if (cutInputs != null) {
+            flagCutInput(player, result, cutInputs, shoveEnd, target);
+        } else if (starts.isHorizEmpty()) {
             double absX = Math.abs(minimumInputX);
             double absZ = Math.abs(minimumInputZ);
 
@@ -253,16 +270,32 @@ public class HorizontalAnalyzer implements EngineCheck {
             }
         } else {
             // Angle check - make sure the player isn't moving in (0.8, 0.2) for example
+            AngleResult angleResult =
+                    getAngleRange(openAtBlocks(shoveEnd, result.getHorizontalInputRadius()), target, playerAngle);
             double distanceToValid =
                     minDistanceToValidMovementAngle(angleResult.getMinAngle(), angleResult.getMaxAngle());
 
-            if (distanceToValid > 7) { // Highly lenient but sane threshold
+            if (distanceToValid > MAX_ANGLE) { // Highly lenient but sane threshold
                 result.addFlag(
                         angleCheck,
                         () -> "2: " + NumFormatter.formatNumberStandard(distanceToValid),
                         distanceToValid / 500); // Not that bad to flag
             }
         }
+    }
+
+    private static void flagCutInput(
+            CultPlayer player,
+            PredictionResult result,
+            List<Vec3> inputs,
+            ExternalMovementUncertainty.ShoveEnd shoveEnd,
+            Vec3 target) {
+        double distanceToKeys = angleToCutInput(inputs, shoveEnd, target);
+        if (distanceToKeys <= MAX_ANGLE) return;
+        result.addFlag(
+                player.checkManager.getAngleCheck(),
+                () -> "3: " + NumFormatter.formatNumberStandard(distanceToKeys),
+                distanceToKeys / 500);
     }
 
     static boolean sprintHasForwardImpulse(SimulationContext context) {
@@ -381,6 +414,60 @@ public class HorizontalAnalyzer implements EngineCheck {
         return minDistance;
     }
 
+    /** The shoved starts, open by {@code input} against each block the travel ends at. */
+    private static SimpleCollisionBox openAtBlocks(ExternalMovementUncertainty.ShoveEnd end, double input) {
+        if (!end.atBlock()) return end.starts();
+        SimpleCollisionBox open = end.starts().copy();
+        if (end.blockX() > 0) open.minX -= input;
+        if (end.blockX() == -1 || end.blockX() == 2) open.maxX += input;
+        if (end.blockZ() > 0) open.minZ -= input;
+        if (end.blockZ() == -1 || end.blockZ() == 2) open.maxZ += input;
+        return open;
+    }
+
+    /**
+     * The least angle in degrees any of {@code inputs} must turn by to end at {@code target}, at most {@link
+     * #NO_KEY_ANGLE}. Entity#collide cuts only the part of an input toward the block, so its part along the block is
+     * the one the client moved.
+     */
+    static double angleToCutInput(List<Vec3> inputs, ExternalMovementUncertainty.ShoveEnd end, Vec3 target) {
+        SimpleCollisionBox starts = end.starts();
+        boolean x = end.blockX() != 0;
+        int block = x ? end.blockX() : end.blockZ();
+        double sign = block == -1 ? -1.0D : 1.0D;
+        double toward = x
+                ? block == -1 ? starts.minX - target.x : target.x - starts.maxX
+                : block == -1 ? starts.minZ - target.z : target.z - starts.maxZ;
+        if (block == 2) toward = Double.NEGATIVE_INFINITY;
+        double low = x ? target.z - starts.maxZ : target.x - starts.maxX;
+        double high = x ? target.z - starts.minZ : target.x - starts.minX;
+        int beside = x ? end.blockZ() : 0;
+        if (beside == -1 || beside == 2) low = Double.NEGATIVE_INFINITY;
+        if (beside > 0) high = Double.POSITIVE_INFINITY;
+
+        double best = NO_KEY_ANGLE;
+        for (Vec3 input : inputs) {
+            double length = Math.sqrt(input.x * input.x + input.z * input.z);
+            if (low > length + HORIZONTAL_INPUT_UNCERTAINTY || high < -length - HORIZONTAL_INPUT_UNCERTAINTY) continue;
+            if (length == 0.0D) {
+                if (toward <= HORIZONTAL_INPUT_UNCERTAINTY) return 0.0D;
+                continue;
+            }
+            // 0 is straight at the block, 90 along it and 180 straight away from it.
+            double from = Math.toDegrees(Math.atan2(x ? input.z : input.x, sign * (x ? input.x : input.z)));
+            double lowest = Math.toDegrees(Math.asin(CultMath.clamp(low / length, -1.0D, 1.0D)));
+            double highest = Math.toDegrees(Math.asin(CultMath.clamp(high / length, -1.0D, 1.0D)));
+            for (int away = 0; away < 2; away++) {
+                double angle = away == 0 ? from : from < 0 ? -180.0D - from : 180.0D - from;
+                double nearest = CultMath.clamp(angle, lowest, highest);
+                double reach = length * Math.cos(Math.toRadians(nearest));
+                if ((away == 0 ? reach : -reach) + HORIZONTAL_INPUT_UNCERTAINTY < toward) continue;
+                best = Math.min(best, Math.abs(angle - nearest));
+            }
+        }
+        return best;
+    }
+
     private double normalizeAngle(double angle) {
         angle = angle % 360;
         if (angle < 0) angle += 360;
@@ -491,7 +578,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         CollideAxisData.CollideResult axisCollide =
                 collide == null ? null : axis == Collisions.Axis.X ? collide.getX() : collide.getZ();
         if (axisCollide == null || !axisCollide.isLikelyCollide()) return 0;
-        if (axisCollide.getSide() == 0) return flushFaces(player, result, axis);
+        if (axisCollide.getSide() == 0) return flushFaces(player, result, axis) | flushFacesAtEnd(player, result, axis);
         double moved = axis == Collisions.Axis.X ? result.getTarget().x : result.getTarget().z;
         double past = axisCollide.getSide() * (moved - axisCollide.getResult());
         if (!(past > SimpleCollisionBox.COLLISION_EPSILON)) return 0;
@@ -523,9 +610,34 @@ public class HorizontalAnalyzer implements EngineCheck {
                 ? null
                 : result.getValidMovements().getClosestTrace();
         if (player == null || result.getSimulationContext() == null || trace == null) return 0;
-        SimpleCollisionBox box =
-                result.getSimulationContext().getFromActualPose().copy().offset(trace.position());
-        double moved = axis == Collisions.Axis.X ? trace.position().x : trace.position().z;
+        return flushFaces(
+                player,
+                result.getSimulationContext().getFromActualPose().copy().offset(trace.position()),
+                axis == Collisions.Axis.X ? trace.position().x : trace.position().z,
+                axis);
+    }
+
+    /**
+     * {@link #flushFaces(CultPlayer, PredictionResult, Collisions.Axis)} where the reported travel ends: the accepted
+     * move lacks the key input that took the travel to a face the probe could not place.
+     */
+    private static int flushFacesAtEnd(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
+        MovementTrace trace = result.getValidMovements() == null
+                ? null
+                : result.getValidMovements().getClosestTrace();
+        if (player == null || result.getSimulationContext() == null || trace == null) return 0;
+        Vec3 end = result.getSimulationContext().getPacketMovement();
+        Vec3 shove = trace.collisionBaseOffset();
+        Vec3 travel = end.subtract(shove);
+        if (player.compensatedWorld.pistons.reportsAfterBlockEntities()) end = travel;
+        return flushFaces(
+                player,
+                result.getSimulationContext().getFromActualPose().copy().offset(end),
+                axis == Collisions.Axis.X ? travel.x : travel.z,
+                axis);
+    }
+
+    private static int flushFaces(CultPlayer player, SimpleCollisionBox box, double moved, Collisions.Axis axis) {
         double probe = SimpleCollisionBox.COLLISION_EPSILON;
         List<SimpleCollisionBox> colliders = player.entityCollisionBoxes();
         SimpleCollisionBox query = axis == Collisions.Axis.X

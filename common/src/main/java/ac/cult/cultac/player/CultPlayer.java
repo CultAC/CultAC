@@ -47,6 +47,8 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.cult.cultac.utils.anticheat.NettyScheduler;
+import ac.cult.cultac.utils.blockplace.ClientFluidShapes;
+import ac.cult.cultac.utils.blockplace.UseSwing;
 import ac.cult.cultac.utils.blockplace.LookPlaceRecheck;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.BoatData;
@@ -251,6 +253,8 @@ public class CultPlayer implements GrimUser {
     public final ac.cult.cultac.utils.latency.BlockActionReconciler blockActionReconciler =
             new ac.cult.cultac.utils.latency.BlockActionReconciler(this);
     public final LookPlaceRecheck lookPlaceRecheck = new LookPlaceRecheck(this);
+    public final ClientFluidShapes clientFluidShapes = new ClientFluidShapes(this);
+    public final UseSwing useSwing = new UseSwing(this);
     public long rawTransactionPing = 0;
     public long lastTransSent = 0;
 
@@ -389,6 +393,8 @@ public class CultPlayer implements GrimUser {
     public int maxPlayerAttackSlow = 0;
     // Certain dampings from attacks after this tick's travel, which the next travel carries.
     public int attackSlowsAfterTravel = 0;
+    // An attack since the last travel that would have damped X/Z had the client been sprinting without reporting it.
+    public boolean unreportedSprintHit = false;
     // A prediction committed since the last tick end packet, accepted or not.
     public boolean travelPredictedThisClientTick = false;
     public @MonotonicNonNull GameMode gamemode;
@@ -1405,6 +1411,16 @@ public class CultPlayer implements GrimUser {
         return updatedPose(swimState.swimming(), x, y, z);
     }
 
+    /**
+     * The pose Player#updatePlayerPose left at the end of the client tick whose tick-end is handled: the one its
+     * movement packet committed, or, of a tick that sent none, the one its world gives.
+     */
+    public Pose poseAtTickEnd() {
+        return isBedrockMovement() || packetStateData.receivedMovementThisClientTick || !localPlayerTicks()
+                ? pose
+                : determineCurrentPoseLikeVanilla();
+    }
+
     /** Player#updatePlayerPose with the player at {@code (x, y, z)} and Entity#isSwimming {@code swimming}. */
     public Pose updatedPose(boolean swimming, double x, double y, double z) {
         Pose desiredPose = getDesiredPoseLikeVanilla(swimming);
@@ -1463,6 +1479,8 @@ public class CultPlayer implements GrimUser {
      */
     public boolean canPlayerFitWithinBlocksAndEntitiesWhen(Pose newPose, double x, double y, double z) {
         setFitPosition(x, y, z);
+        Boolean beforePass = compensatedWorld.pistons.fitBeforePass(newPose, x, y, z);
+        if (beforePass != null) return beforePass;
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);

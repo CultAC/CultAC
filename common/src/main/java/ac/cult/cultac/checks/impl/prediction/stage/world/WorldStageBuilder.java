@@ -40,6 +40,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.RiderInterpolation;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
@@ -107,6 +108,8 @@ public class WorldStageBuilder {
     private int closestSpaceStepX;
     private int closestSpaceStepZ;
     private int closestSpaceEscapes;
+    private double closestSpaceMinY;
+    private double closestSpaceMaxY;
 
     public WorldData generateWorldData(
             CultPlayer player,
@@ -114,21 +117,29 @@ public class WorldStageBuilder {
             PredictionResult lastPrediction,
             DesyncStatus lastOnGround) {
         Vec3 to = simulationContext.getEnd();
-        Vec3 from = simulationContext.getStart();
-        double deltaX = to.x - from.x;
-        double deltaZ = to.z - from.z;
+        Vec3 start = simulationContext.getStart();
+        Vec3 from = simulationContext.getTravelStart();
+        double deltaX = to.x - start.x;
+        double deltaZ = to.z - start.z;
 
         // -0.001 is mojang's magic value, not ours.
         double expandAmount = 0.001;
-        SimpleCollisionBox minFluid =
-                simulationContext.getFromMinimumExtent(minFluidBox).expand(-expandAmount);
-        SimpleCollisionBox maxFluid =
-                simulationContext.getFromMaximumExtent(maxFluidBox).expand(-expandAmount);
+        double shoveX = from.x - start.x;
+        double shoveY = from.y - start.y;
+        double shoveZ = from.z - start.z;
+        SimpleCollisionBox minFluid = simulationContext
+                .getFromMinimumExtent(minFluidBox)
+                .offset(shoveX, shoveY, shoveZ)
+                .expand(-expandAmount);
+        SimpleCollisionBox maxFluid = simulationContext
+                .getFromMaximumExtent(maxFluidBox)
+                .offset(shoveX, shoveY, shoveZ)
+                .expand(-expandAmount);
 
-        double minFluidReferenceY = simulationContext.getFromMinimumExtent(extentBox).minY;
+        double minFluidReferenceY = simulationContext.getFromMinimumExtent(extentBox).minY + shoveY;
         double maxFluidReferenceY = simulationContext.getVehicle() != null
                 ? minFluidReferenceY
-                : simulationContext.getFromMaximumExtent(extentBox).minY;
+                : simulationContext.getFromMaximumExtent(extentBox).minY + shoveY;
 
         FluidState minFluidState = getFluidState(player, minFluid, minFluidReferenceY);
         // Vehicles have the same thing as the fluid state as before.
@@ -144,11 +155,13 @@ public class WorldStageBuilder {
 
         boolean poseBandOnly = isInWater == DesyncStatus.UNKNOWN && player.packetStateData.riptideLevel <= 0;
         if (minFluidState.isWaterTimingUncertain() || maxFluidState.isWaterTimingUncertain()) {
+            isInFlowingFluid = DesyncStatus.UNKNOWN;
+        }
+        if (minFluidState.leavesInWaterOpen() || maxFluidState.leavesInWaterOpen()) {
             poseBandOnly = player.packetStateData.riptideLevel <= 0
                     && !minFluidState.isWaterUntimed()
                     && !maxFluidState.isWaterUntimed();
-            isInWater = DesyncStatus.UNKNOWN;
-            isInFlowingFluid = DesyncStatus.UNKNOWN;
+            isInWater = poseInSettledWater(player, simulationContext) ? DesyncStatus.TRUE : DesyncStatus.UNKNOWN;
         }
         if (minFluidState.isLavaTimingUncertain() || maxFluidState.isLavaTimingUncertain()) {
             isInLava = DesyncStatus.UNKNOWN;
@@ -455,7 +468,7 @@ public class WorldStageBuilder {
         if (!poseBoxDecidesSwim(player, context, poseBandOnly)) {
             return isInWater.determineOptimistically();
         }
-        Vec3 from = context.getStart();
+        Vec3 from = context.getTravelStart();
         return swimsIn(player, from, player.pose) || poseMayHoldSwim(player, from);
     }
 
@@ -471,6 +484,14 @@ public class WorldStageBuilder {
     private boolean swimsIn(CultPlayer player, Vec3 from, Pose pose) {
         FluidState state = bodyFluid(player, from, pose);
         return state.isWaterUntimed() || state.isInWater();
+    }
+
+    /** Whether the box Entity#baseTick samples, that of the pose the player ended the last tick in, is in settled water. */
+    private boolean poseInSettledWater(CultPlayer player, SimulationContext context) {
+        return context.getVehicle() == null
+                && !context.isPoseMayBeOutOfSwim()
+                && samplesPoseBox(player, context.getVersion())
+                && bodyFluid(player, context.getStart(), player.pose).isInSettledWater();
     }
 
     /** The fluid Entity#baseTick finds in the box of {@code pose} at {@code from}. */
@@ -521,20 +542,22 @@ public class WorldStageBuilder {
 
     private DesyncStatus waterAt(CultPlayer player, SimpleCollisionBox body) {
         FluidState fluid = getFluidState(player, body.expand(-0.001), body.minY);
-        return fluid.isWaterTimingUncertain() ? DesyncStatus.UNKNOWN : DesyncStatus.fromBoolean(fluid.isInWater());
+        return fluid.leavesInWaterOpen() ? DesyncStatus.UNKNOWN : DesyncStatus.fromBoolean(fluid.isInWater());
     }
 
     private static boolean poseBoxDecidesSwim(CultPlayer player, SimulationContext context, boolean poseBandOnly) {
-        ClientVersion version = context.getVersion();
-        return poseBandOnly
-                && !player.isBedrockMovement()
+        return poseBandOnly && samplesPoseBox(player, context.getVersion());
+    }
+
+    private static boolean samplesPoseBox(CultPlayer player, ClientVersion version) {
+        return !player.isBedrockMovement()
                 && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3));
     }
 
     // EntityFluidInteraction#update finds the eye only among the fluids inside Entity#getFluidInteractionBox.
     private static boolean eyeInWater(
             CultPlayer player, SimulationContext context, Pose pose, SimpleCollisionBox body) {
-        Vec3 from = context.getStart();
+        Vec3 from = context.getTravelStart();
         if (context.getVehicle() != null) {
             if (player.isBedrockMovement()) {
                 return ClientFluidQueries.eyesInWater(
@@ -565,7 +588,7 @@ public class WorldStageBuilder {
                 || world.isEyeInWater()
                 || context.getVersion().isOlderThan(ClientVersion.V_26_1)
                 || !context.getVersion().isOlderThanOrEquals(ClientVersion.V_26_3)
-                || bodyFluid(player, context.getStart(), context.getPose()).isInWater()) return world.isEyeInWater();
+                || bodyFluid(player, context.getTravelStart(), context.getPose()).isInWater()) return world.isEyeInWater();
         return eyeInWater(player, end, context.getPose(), extentBox);
     }
 
@@ -576,7 +599,7 @@ public class WorldStageBuilder {
     }
 
     private DesyncStatus sampleClimbingAtStart(CultPlayer player, SimulationContext context) {
-        Vec3 position = context.getStart();
+        Vec3 position = context.getTravelStart();
         DesyncStatus climbingAtStart = DesyncStatus.fromBoolean(
                 Collisions.onClimbable(player, position.x, position.y, position.z, context.isGliding()));
         return climbingAtStart;
@@ -613,6 +636,13 @@ public class WorldStageBuilder {
         boolean waterTimingUncertain;
         boolean waterUntimed;
         boolean lavaTimingUncertain;
+        /** Whether the box is in water of a block that did not change recently, below one that did not either. */
+        boolean inSettledWater;
+
+        /** Whether a recent water change leaves Entity#isInWater open: any one block's water in the box sets it. */
+        private boolean leavesInWaterOpen() {
+            return waterTimingUncertain && !inSettledWater;
+        }
 
         /** Whether a shallow fluid leaves the ground jump; with {@code everyFluid}, only while no fluid is deep. */
         private boolean canGroundJumpFromFluid(boolean everyFluid) {
@@ -623,7 +653,7 @@ public class WorldStageBuilder {
     }
 
     private FluidState getFluidState(CultPlayer player, SimpleCollisionBox box, double entityBoundingBoxMinY) {
-        FluidState state = new FluidState(false, false, false, 0.0D, 0.0D, false, false, false);
+        FluidState state = new FluidState(false, false, false, 0.0D, 0.0D, false, false, false, false);
         state.setWaterTimingUncertain(player.compensatedWorld.hasRecentClientWaterChanges(box));
         state.setWaterUntimed(
                 state.isWaterTimingUncertain() && player.compensatedWorld.hasUntimedRecentClientWaterChanges(box));
@@ -650,6 +680,12 @@ public class WorldStageBuilder {
                 if (status) {
                     state.setMaxWaterHeight(
                             Math.max(state.getMaxWaterHeight(), getFluidHeightAboveMinY(depthMinY, fluidTop)));
+                    if (state.isWaterTimingUncertain()
+                            && !state.isInSettledWater()
+                            && !player.compensatedWorld.waterChangedRecently(pos)
+                            && !player.compensatedWorld.waterChangedRecently(pos.above())) {
+                        state.setInSettledWater(true);
+                    }
                 }
                 isInsideFluid = status;
             }
@@ -688,14 +724,40 @@ public class WorldStageBuilder {
         closestSpaceStepZ = 0;
         closestSpaceEscapes = 0;
         if (player.compensatedEntities.getSelf().inVehicle()) return false;
-        Vec3 oldPos = context.getStart();
         if (player.isBedrockMovement()) return false;
+        // LocalPlayer#aiStep follows the last tick's Level#tickBlockEntities, whose shoves the client has not reported.
+        Vec3 start = context.getStart();
+        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        Vec3 shove = pistons.unreportedMovement(start);
+        if (shove == null) return pushedOutOfBlocks(player, context, start, 0.0D);
+        boolean pushed = pushedOutOfBlocks(player, context, start.add(shove), shove.y);
+        if (pistons.mayHaveMetEntity(start)) pushed |= pushedOutOfBlocks(player, context, start, 0.0D);
+        return pushed;
+    }
+
+    /** The pushes out of a block for a box at {@code at}, {@code rise} above the reported one. */
+    private boolean pushedOutOfBlocks(CultPlayer player, SimulationContext context, Vec3 at, double rise) {
+        closestSpaceMinY = player.boundingBox.minY + rise;
         // TODO: Does 0.03 affect this and if so, how?
         float bbWidth = context.getPose().width * context.getScale();
-        boolean pushed = moveTowardsClosestSpace(player, oldPos.x - bbWidth * 0.35D, oldPos.z + bbWidth * 0.35D);
-        pushed |= moveTowardsClosestSpace(player, oldPos.x - bbWidth * 0.35D, oldPos.z - bbWidth * 0.35D);
-        pushed |= moveTowardsClosestSpace(player, oldPos.x + bbWidth * 0.35D, oldPos.z - bbWidth * 0.35D);
-        pushed |= moveTowardsClosestSpace(player, oldPos.x + bbWidth * 0.35D, oldPos.z + bbWidth * 0.35D);
+        // A swim the last tick may have ended leaves the client in the taller box of its next pose.
+        Pose outOfSwim = context.getPoseOutOfSwim();
+        boolean pushed = outOfSwim != null
+                && pushedOutOfBlocks(
+                        player,
+                        at,
+                        bbWidth,
+                        player.boundingBox.minY + outOfSwim.height * context.getScale() + rise);
+        return pushedOutOfBlocks(player, at, bbWidth, player.boundingBox.maxY + rise) || pushed;
+    }
+
+    /** LocalPlayer#aiStep's four LocalPlayer#moveTowardsClosestSpace calls for a box that ends at {@code maxY}. */
+    private boolean pushedOutOfBlocks(CultPlayer player, Vec3 from, float width, double maxY) {
+        closestSpaceMaxY = maxY;
+        boolean pushed = moveTowardsClosestSpace(player, from.x - width * 0.35D, from.z + width * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, from.x - width * 0.35D, from.z - width * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, from.x + width * 0.35D, from.z - width * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, from.x + width * 0.35D, from.z + width * 0.35D);
         return pushed;
     }
 
@@ -770,7 +832,7 @@ public class WorldStageBuilder {
     // Does minY to maxY exist in a block?
     private boolean suffocatesAt(CultPlayer player, int x, int z) {
         SimpleCollisionBox axisAlignedBB = extentBox
-                .set(x, player.boundingBox.minY, z, x + 1.0, player.boundingBox.maxY, z + 1.0, false)
+                .set(x, closestSpaceMinY, z, x + 1.0, closestSpaceMaxY, z + 1.0, false)
                 .expand(-1.0E-7);
         return Collisions.suffocatesAt(player, axisAlignedBB);
     }

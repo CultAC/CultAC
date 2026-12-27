@@ -422,6 +422,8 @@ public class CompensatedEntities {
         if (isUntrackedRider(rider)) {
             settleIfUntrackedRider(rider);
         } else if (!player.isBedrockMovement() && rider != playerEntity) {
+            // No tick has seated it since it was held.
+            if (rider.heldSeat != null) rider.setPassengerPosition(player, rider.heldSeat.box());
             rider.settleAtCommittedSeat(player);
             // setPassengerPosition leaves a stepped path of the rider's own running.
             if (rider.newPacketLocation == null || !rider.newPacketLocation.usesSteppedInterpolation()) {
@@ -478,10 +480,9 @@ public class CompensatedEntities {
         if (rider.heldSeat == null && rider != getSelf()) holdSeat(rider, stood);
     }
 
-    /** After Entity#snapTo of {@code entity}: an untracked rider stays there until its vehicle's next tick seats it. */
-    public void holdWhereItSnapped(PacketEntity entity) {
-        if (!isUntrackedRider(entity)) return;
-        SimpleCollisionBox box = entity.getPossibleMovementCollisionBoxes().copy();
+    /** After Entity#snapTo of {@code entity} to {@code box}: a rider stays there until its vehicle's next tick. */
+    public void holdWhereItSnapped(PacketEntity entity, SimpleCollisionBox box) {
+        if (entity.getRiding() == null || entity == getSelf()) return;
         holdSeat(entity, new PacketEntity.HeldSeat(box, box));
     }
 
@@ -1259,8 +1260,7 @@ public class CompensatedEntities {
         if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
         vehicles.recordItemSteering();
         player.packetEntityReplication.tickOwnVehicle();
-        vehicles.settleUncontrolledRoot(selfRidingRoot());
-        vehicles.endRejectedItemTick(selfRidingRoot());
+        vehicles.endUncontrolledRootTick(selfRidingRoot());
         updatePassengerPositions();
         player.checkManager.getSimulationProcessor().recordRideTick();
         recordRideTickSeat();
@@ -1841,9 +1841,10 @@ public class CompensatedEntities {
     }
 
     private void applyAgeableMetadata(PacketEntity entity, List<EntityMetadata.Entry> watchableObjects) {
-        if (!entity.isAgeable()) return;
+        int index = WatchableIndexUtil.baby(entity.type);
+        if (index < 0) return;
 
-        Object value = WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.AGEABLE_BABY);
+        Object value = WatchableIndexUtil.value(watchableObjects, index);
         // Required because bukkit Ageable doesn't align with minecraft's ageable
         if (value instanceof Boolean) {
             entity.isBaby = (boolean) value;
@@ -1852,7 +1853,7 @@ public class CompensatedEntities {
         } else {
             return;
         }
-        // AgeableMob#onSyncedDataUpdated refreshes dimensions on DATA_BABY_ID.
+        // AgeableMob, Zombie, Piglin and Zoglin#onSyncedDataUpdated refresh dimensions on DATA_BABY_ID.
         if (!player.isBedrockMovement()) entity.refreshDimensions(player);
     }
 

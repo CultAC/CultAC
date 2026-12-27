@@ -769,11 +769,11 @@ public class CheckManager {
         registerRejectedTick(packetChecks.get(AutoclickerThrow.class));
         registerRejectedTick(packetChecks.get(PlayerReach.class));
         registerRejectedTick(packetChecks.get(EntityReach.class));
+        registerRejectedTick(packetChecks.get(ClientVisibilityProcessor.class));
         for (Class<? extends CheckListener> type : List.of(
                 PacketOrderI.class,
                 PacketOrderM.class,
                 PacketOrderO.class,
-                RotationBreak.class,
                 BadPacketsE.class,
                 BadPacketsR.class,
                 BadPacketsX.class,

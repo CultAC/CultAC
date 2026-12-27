@@ -27,6 +27,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import java.util.List;
@@ -65,6 +66,30 @@ class PistonPickEyeTest {
             try (var s = shovedTwice(version, SECOND_ROW, 0)) {
                 dig(s, SECOND_ROW);
                 assertEquals(0, breakFlags(s), version + " " + s.flags);
+            }
+        }
+    }
+
+    /**
+     * Player#updatePlayerPose reads the world before Level#tickBlockEntities, where the client stands clear of the head,
+     * so it still stands after a silent tick whose pass shoved it. Its eyes are then inside a sign it digs from there.
+     */
+    @Test
+    void aClientShovedInASilentTickPicksFromItsStandingEyes() throws Exception {
+        BlockPos sign = new BlockPos(0, FLOOR_Y + 1, 1);
+        Vec3 clear = new Vec3(0.5, FLOOR_Y, 0.9);
+        for (boolean shoved : new boolean[] {true, false}) {
+            for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_2)) {
+                try (var s = session(version, clear, FIRST_ROW, NO_WALL)) {
+                    block(s, sign, "minecraft:oak_sign");
+                    settle(s);
+                    if (shoved) extend(s, PISTON, Direction.SOUTH);
+                    s.endTick();
+                    s.endTick();
+                    assertEquals(Pose.STANDING, s.f.player.pose, version.toString());
+                    dig(s, sign);
+                    assertEquals(shoved, breakFlags(s) == 0, version + " " + s.flags);
+                }
             }
         }
     }

@@ -67,6 +67,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     // What the server sent or silently accepted; resynchronization resends only from this.
     private final ServerInventoryView serverView = new ServerInventoryView();
     private final UnsentSlotDrop unsentSlotDrop = new UnsentSlotDrop();
+    private Runnable useWithDroppedStack;
     private boolean lastClickMirrored;
     private int observedWindowId;
     private AbstractContainerMenu observedMenu;
@@ -1106,6 +1107,34 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     /** From 26.3 MultiPlayerGameMode#dropItem calls ensureHasSentCarriedItem before it sends the drop. */
     private boolean dropsBeforeSendingItsSlot() {
         return !player.isBedrockMovement() && player.getClientVersion().isOlderThan(ClientVersion.V_26_3);
+    }
+
+    /**
+     * The main hand is empty, unless an {@link UnsentSlotDrop} left the client its stack. A use_item_on of an empty hand
+     * looks the same, but Minecraft#startUseItem swings right after it only when the use succeeded.
+     */
+    public boolean mayHoldDroppedStack() {
+        return getHeldItem().isEmpty()
+                && unsentSlotDrop.droppedFrom(inventory.selected + Inventory.HOTBAR_OFFSET) != null;
+    }
+
+    /** {@code again} predicts the use_item_on just received with the stack the drop left, once the client swings for it. */
+    public void awaitUseSwing(Runnable again) {
+        useWithDroppedStack = again;
+    }
+
+    /** The server does not receive the use {@code again} was given for. */
+    public void stopAwaitingUseSwing(Runnable again) {
+        if (useWithDroppedStack == again) useWithDroppedStack = null;
+    }
+
+    /** The client swung its main hand right after the last use, or sent something else, which ends the wait. */
+    public void useAnswered(boolean swung) {
+        Runnable again = useWithDroppedStack;
+        useWithDroppedStack = null;
+        if (again == null || !swung || !mayHoldDroppedStack()) return;
+        settleUnsentSlotDrop();
+        again.run();
     }
 
     /** Settles an {@link UnsentSlotDrop} from the selected slot when the client uses its main hand. */

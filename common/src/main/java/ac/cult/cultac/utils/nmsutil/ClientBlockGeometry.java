@@ -207,8 +207,7 @@ public final class ClientBlockGeometry {
                 new ac.cult.blocksim.engine.Vec3(to.x, to.y, to.z),
                 blocks,
                 (state, pos) -> pickFluid.test(state)
-                        ? ClientFluidQueries.raycastShape(
-                                world, new ac.cult.cultac.protocol.value.BlockPos(pos.x(), pos.y(), pos.z()), state)
+                        ? ClientFluidQueries.raycastShape(world.player, state)
                         : Shapes.empty());
     }
 

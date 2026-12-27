@@ -28,8 +28,13 @@ import org.junit.jupiter.api.Test;
 class JavaFallingWaterSinkThresholdTest {
     private static final ServerboundPlayerInput JUMP_SHIFT =
             new ServerboundPlayerInput(false, false, false, false, true, true, false);
-    private static final List<ClientVersion> CLIENTS =
-            List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3);
+    private static final List<ClientVersion> CLIENTS = List.of(
+            ClientVersion.V_1_21_4,
+            ClientVersion.V_1_21_11,
+            ClientVersion.V_26_1,
+            ClientVersion.V_26_2,
+            ClientVersion.V_26_3,
+            ClientVersion.V_26_4);
     private static final Vec3 START = new Vec3(22.562295541524538, 102.42876518372, -14.699999988079071);
     private static final double CARRIED = 0.05501704876831582;
     private static final double MOVE = 0.03999999910593033;

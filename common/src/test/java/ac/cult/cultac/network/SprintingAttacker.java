@@ -44,7 +44,7 @@ final class SprintingAttacker implements AutoCloseable {
 
     final JavaTickFixture f;
     private final PacketPlayerAttack attacks = new PacketPlayerAttack();
-    private final Vec3 input;
+    private Vec3 input;
     private Vec3 delta;
     private Vec3 at;
     private double fall;
@@ -74,6 +74,20 @@ final class SprintingAttacker implements AutoCloseable {
         assertTrue(exact(move(1.0D)));
     }
 
+    /** The client reports the end of its sprint and moves on with {@code keys}. */
+    void stopSprinting(ServerboundPlayerInput keys) {
+        f.command(PlayerCommandAction.STOP_SPRINTING);
+        f.input(keys);
+        input = keys.forward() ? ClientMoveInput.of(f, keys, 1.0F, 0.02F, 0.0F) : Vec3.ZERO;
+    }
+
+    /** The client reports a sprint again, with forward held. */
+    void startSprinting() {
+        f.command(PlayerCommandAction.START_SPRINTING);
+        f.input(SPRINT);
+        input = ClientMoveInput.of(f, SPRINT, 1.0F, 0.025999999F, 0.0F);
+    }
+
     /** The next travel, the carried X/Z kept by {@code damping} on top of the air friction; sends its move. */
     void travel(double damping) {
         fall = (fall - GRAVITY) * AIR_DRAG;
@@ -83,6 +97,14 @@ final class SprintingAttacker implements AutoCloseable {
         delta = new Vec3(x, 0.0D, z).add(input);
         at = at.add(delta.x, fall, delta.z);
         f.move(at, false);
+    }
+
+    /** The server sets the client's velocity, which its next travel starts with. */
+    void velocity(Vec3 velocity) {
+        f.velocity(velocity);
+        pong();
+        delta = new Vec3(velocity.x / AIR_FRICTION, 0.0D, velocity.z / AIR_FRICTION);
+        fall = velocity.y / AIR_DRAG + GRAVITY;
     }
 
     private static double inertia(double axis) {

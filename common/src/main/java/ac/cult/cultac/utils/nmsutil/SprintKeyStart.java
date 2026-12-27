@@ -6,8 +6,6 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.MovementEffect;
-import ac.cult.cultac.utils.data.KnownInput;
-import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.enums.Pose;
 
 /**
@@ -25,14 +23,17 @@ public final class SprintKeyStart {
     /** Whether this client tick's LocalPlayer#aiStep certainly ran setSprinting(true) from the held sprint key. */
     public static boolean certain(CultPlayer player) {
         // PLAYER_INPUT reports the keys KeyboardInput#tick read for this aiStep, sprint included.
-        if (player.isBedrockMovement()
-                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
-                || !player.cameraEntity.isSelf()
-                || player.inVehicle()) return false;
-        PacketStateData data = player.packetStateData;
-        KnownInput keys = data.knownInput;
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && player.cameraEntity.isSelf()
+                && player.packetStateData.knownInput.sprint()
+                && allowed(player);
+    }
+
+    /** Whether canStartSprinting certainly allows this client tick's LocalPlayer#aiStep a sprint on foot. */
+    public static boolean allowed(CultPlayer player) {
+        if (player.isBedrockMovement() || player.inVehicle()) return false;
         // ClientInput#hasForwardImpulse.
-        if (!keys.sprint() || keys.forwardImpulse() <= 0) return false;
+        if (player.packetStateData.knownInput.forwardImpulse() <= 0) return false;
         // isSprintingPossible: Player#isMobilityRestricted and hasEnoughFoodToDoExhaustiveManoeuvres.
         if (player.compensatedEntities.hasPotionEffect(MovementEffect.BLINDNESS) || player.food <= 6 && !player.canFly)
             return false;

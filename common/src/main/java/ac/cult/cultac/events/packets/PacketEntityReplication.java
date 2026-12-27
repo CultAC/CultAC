@@ -753,7 +753,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (entity == locallyTickedRoot) {
             return false;
         }
+        Vec3 beforeStep = entity.clientPhysicalPositionExact ? entity.clientPhysicalPosition : null;
         entity.onMovement(player, highBound);
+        vehicles.pushUnsteeredMountByCurrents(entity, beforeStep);
         if (entity == player.compensatedEntities.selfRidingRoot()) entity.hangRestingBat(player);
         Vec3 unpushed = entity.unpushedDeltaMovement() == entity.deltaMovement ? null : entity.unpushedDeltaMovement();
         if (entity.deltaMovement != Vec3.ZERO) {
@@ -2666,14 +2668,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         && (!player.compensatedEntities.isTicking(entity) || movesTooFar(entity, movement))) {
             Vec3 target = movement.path().endPosition();
             player.compensatedEntities.holdRiderSeats(entity);
-            entity.snapTo(
-                    player,
-                    ac.cult.cultac.utils.nmsutil.GetBoundingBox.getPacketEntityBoundingBox(
-                            player, target.x, target.y, target.z, entity),
-                    movement.yaw(),
-                    movement.pitch());
+            SimpleCollisionBox box = ac.cult.cultac.utils.nmsutil.GetBoundingBox.getPacketEntityBoundingBox(
+                    player, target.x, target.y, target.z, entity);
+            entity.snapTo(player, box, movement.yaw(), movement.pitch());
             entity.onSecondTransaction();
-            player.compensatedEntities.holdWhereItSnapped(entity);
+            player.compensatedEntities.holdWhereItSnapped(entity, box.copy());
             // A sync can be near in another feasible client position.
             entity.markPositionInexact();
             return true;
