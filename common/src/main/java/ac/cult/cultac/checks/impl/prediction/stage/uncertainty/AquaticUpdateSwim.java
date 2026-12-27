@@ -68,7 +68,7 @@ public class AquaticUpdateSwim implements UncertaintyHandler {
         if (lastContext != null
                 && lastContext.getJavaBubbleHops() != null
                 && (lastContext.isBlockedColumnExit()
-                        || lastContext.getJavaBubbleHops().contains(start.carriedStart()))) {
+                        || lastContext.carriesColumnHop(context, start.carriedStart()))) {
             if (!context.getWorldData().isSwimming()) return start;
             double pulledY = SneakEdgeBackoff.swimPull(player, context, start.y);
             if (context.getWorldData().isSwimMayHaveEnded()

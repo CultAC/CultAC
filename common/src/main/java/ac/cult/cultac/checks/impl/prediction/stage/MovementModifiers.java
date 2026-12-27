@@ -162,7 +162,8 @@ public class MovementModifiers {
         for (Vec3 vector : unrebounded) {
             PredVector carried = PredVector.fromStartingVector(vector);
             // Keep the hop lineage for the liquid jump and climb gates without replacing the column push.
-            if (bubbleHops != null && bubbleHops.contains(vector)) carried = carried.withY(vector.y, FLUID_HOP_REASON);
+            if (bubbleHops != null && lastResult.carriesColumnHop(state, vector))
+                carried = carried.withY(vector.y, FLUID_HOP_REASON);
             start.add(carried);
             if (turn != null && state.getVehicle() == null) turn.addStarts(player, start, carried, state);
         }

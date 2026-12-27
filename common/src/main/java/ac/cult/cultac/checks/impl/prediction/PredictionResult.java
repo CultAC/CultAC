@@ -56,12 +56,27 @@ public class PredictionResult {
     @ToString.Exclude
     Set<Vec3> javaBubbleHops;
 
+    /**
+     * Before 26.3 a shulker lid can clip deltaMovement between sendPosition and the next travel.
+     * Match JavaMovementEngine's starting velocities without changing the carry shared by other poses.
+     */
+    public boolean carriesColumnHop(SimulationContext next, Vec3 velocity) {
+        if (javaBubbleHops == null || javaBubbleHops.isEmpty()) return false;
+        var pushes = next.getWorldData().getPistonPushes();
+        var shove = pushes == null ? null : pushes.getShulkerBoxShoveResult();
+        if (shove == null) return javaBubbleHops.contains(velocity);
+        for (Vec3 hop : javaBubbleHops) {
+            if (shove.velocityAfter(hop).equals(velocity)) return true;
+        }
+        return false;
+    }
+
     /** A water wall slide that carries a hop from the preceding column pass. */
     public boolean followsColumnHop(PredictionResult last) {
         return last != null
                 && last.javaBubbleHops != null
                 && initialStartingVel != null
-                && last.javaBubbleHops.contains(initialStartingVel.carriedStart())
+                && last.carriesColumnHop(simulationContext, initialStartingVel.carriedStart())
                 && simulationContext.getVehicle() == null
                 && simulationContext.getWorldData().getInWater() == DesyncStatus.TRUE
                 && collideAxisData.couldCollideHorizontally()
