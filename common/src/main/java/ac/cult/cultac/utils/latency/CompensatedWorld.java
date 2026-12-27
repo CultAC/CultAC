@@ -39,6 +39,7 @@ import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -144,7 +145,9 @@ public class CompensatedWorld {
     // A view's exchange writes states the client or the server already holds: no block entity, piston or terrain
     // listener learns of it.
     private boolean viewWrite;
-    private final Map<PendingReinternSection, PendingReinternState> pendingReinternSections = new LinkedHashMap<>();
+    private final Long2ObjectLinkedOpenHashMap<PendingReinternState> pendingReinternSections =
+            new Long2ObjectLinkedOpenHashMap<>();
+    private @Nullable Map<PendingReinternSection, PendingReinternState> overflowPendingReinternSections;
     /** One tick end's reintern candidates, empty outside processPendingReinterns; owned by the packet thread. */
     private final List<PendingReinternCandidate> reinternCandidates = new ArrayList<>();
     // While known, no pending section was written before this: none is stable earlier than it plus the delay.
@@ -2413,33 +2416,83 @@ public class CompensatedWorld {
         return !player.packetStateData.serverTicksFrozen || player.packetStateData.serverFrozenTickStepsRemaining > 0;
     }
 
+    private boolean hasPendingReinterns() {
+        return !pendingReinternSections.isEmpty()
+                || (overflowPendingReinternSections != null && !overflowPendingReinternSections.isEmpty());
+    }
+
+    private static boolean fitsPackedPendingReintern(int chunkX, int sectionIndex, int chunkZ) {
+        return (chunkX >> 23) == (chunkX >> 31)
+                && (chunkZ >> 23) == (chunkZ >> 31)
+                && (sectionIndex & ~0xFFFF) == 0;
+    }
+
+    private static long packPendingReintern(int chunkX, int sectionIndex, int chunkZ) {
+        return ((long) chunkX << 40) | (((long) chunkZ & 0xFFFFFFL) << 16) | (sectionIndex & 0xFFFFL);
+    }
+
+    private static int unpackPendingChunkX(long packed) {
+        return (int) (packed >> 40);
+    }
+
+    private static int unpackPendingChunkZ(long packed) {
+        return (int) (packed << 24 >> 40);
+    }
+
+    private static int unpackPendingSectionIndex(long packed) {
+        return (int) (packed & 0xFFFFL);
+    }
+
     private void processPendingReinterns() {
-        if (pendingReinternSections.isEmpty()) return;
+        if (!hasPendingReinterns()) return;
 
         long now = System.nanoTime();
         if (earliestPendingMutatedKnown && now - earliestPendingMutatedNanos < SectionPool.STABILITY_DELAY_NANOS)
             return;
         earliestPendingMutatedKnown = false;
         CachedSection oldest = null;
-        Iterator<Map.Entry<PendingReinternSection, PendingReinternState>> iterator =
-                pendingReinternSections.entrySet().iterator();
-        while (iterator.hasNext()) {
-            Map.Entry<PendingReinternSection, PendingReinternState> entry = iterator.next();
-            PendingReinternSection key = entry.getKey();
-            PendingReinternState state = entry.getValue();
-            CachedChunk column = getChunk(key.chunkX, key.chunkZ);
-            if (column == null) {
-                iterator.remove();
-                continue;
-            }
+        if (!pendingReinternSections.isEmpty()) {
+            var iterator = pendingReinternSections.long2ObjectEntrySet().fastIterator();
+            while (iterator.hasNext()) {
+                var entry = iterator.next();
+                long packed = entry.getLongKey();
+                PendingReinternState state = entry.getValue();
+                CachedChunk column = getChunk(unpackPendingChunkX(packed), unpackPendingChunkZ(packed));
+                if (column == null) {
+                    iterator.remove();
+                    continue;
+                }
 
-            CachedSection section = column.getSection(key.sectionIndex);
-            if (section == null || section.isShared() || section != state.section()) {
-                iterator.remove();
-                continue;
-            }
+                CachedSection section = column.getSection(unpackPendingSectionIndex(packed));
+                if (section == null || section.isShared() || section != state.section()) {
+                    iterator.remove();
+                    continue;
+                }
 
-            if (oldest == null || section.getLastMutatedNanos() < oldest.getLastMutatedNanos()) oldest = section;
+                if (oldest == null || section.getLastMutatedNanos() < oldest.getLastMutatedNanos()) oldest = section;
+            }
+        }
+        if (overflowPendingReinternSections != null && !overflowPendingReinternSections.isEmpty()) {
+            Iterator<Map.Entry<PendingReinternSection, PendingReinternState>> iterator =
+                    overflowPendingReinternSections.entrySet().iterator();
+            while (iterator.hasNext()) {
+                Map.Entry<PendingReinternSection, PendingReinternState> entry = iterator.next();
+                PendingReinternSection key = entry.getKey();
+                PendingReinternState state = entry.getValue();
+                CachedChunk column = getChunk(key.chunkX, key.chunkZ);
+                if (column == null) {
+                    iterator.remove();
+                    continue;
+                }
+
+                CachedSection section = column.getSection(key.sectionIndex);
+                if (section == null || section.isShared() || section != state.section()) {
+                    iterator.remove();
+                    continue;
+                }
+
+                if (oldest == null || section.getLastMutatedNanos() < oldest.getLastMutatedNanos()) oldest = section;
+            }
         }
         // Candidates run oldest write first and stop at the first unstable one.
         if (oldest == null) return;
@@ -2455,12 +2508,45 @@ public class CompensatedWorld {
                 MAX_REINTERN_ATTEMPTED_COMPARISONS_PER_TICK);
         List<PendingReinternCandidate> candidates = reinternCandidates;
         try {
-            for (Map.Entry<PendingReinternSection, PendingReinternState> entry : pendingReinternSections.entrySet()) {
-                PendingReinternSection key = entry.getKey();
-                PendingReinternState state = entry.getValue();
-                CachedSection section = state.section();
-                candidates.add(new PendingReinternCandidate(
-                        key, state, getChunk(key.chunkX, key.chunkZ), section, section.getLastMutatedNanos()));
+            if (!pendingReinternSections.isEmpty()) {
+                var iterator = pendingReinternSections.long2ObjectEntrySet().fastIterator();
+                while (iterator.hasNext()) {
+                    var entry = iterator.next();
+                    long packed = entry.getLongKey();
+                    int chunkX = unpackPendingChunkX(packed);
+                    int sectionIndex = unpackPendingSectionIndex(packed);
+                    int chunkZ = unpackPendingChunkZ(packed);
+                    PendingReinternState state = entry.getValue();
+                    CachedSection section = state.section();
+                    candidates.add(new PendingReinternCandidate(
+                            packed,
+                            null,
+                            chunkX,
+                            sectionIndex,
+                            chunkZ,
+                            state,
+                            getChunk(chunkX, chunkZ),
+                            section,
+                            section.getLastMutatedNanos()));
+                }
+            }
+            if (overflowPendingReinternSections != null && !overflowPendingReinternSections.isEmpty()) {
+                for (Map.Entry<PendingReinternSection, PendingReinternState> entry :
+                        overflowPendingReinternSections.entrySet()) {
+                    PendingReinternSection key = entry.getKey();
+                    PendingReinternState state = entry.getValue();
+                    CachedSection section = state.section();
+                    candidates.add(new PendingReinternCandidate(
+                            0L,
+                            key,
+                            key.chunkX,
+                            key.sectionIndex,
+                            key.chunkZ,
+                            state,
+                            getChunk(key.chunkX, key.chunkZ),
+                            section,
+                            section.getLastMutatedNanos()));
+                }
             }
 
             candidates.sort(BY_LAST_MUTATED);
@@ -2471,9 +2557,9 @@ public class CompensatedWorld {
                     break;
                 }
 
-                String dimension = dimensionForChunk(candidate.key().chunkX, candidate.key().chunkZ);
+                String dimension = dimensionForChunk(candidate.chunkX(), candidate.chunkZ());
                 SectionPool pool = SectionPool.forChunk(
-                        dimension, candidate.key().chunkX, candidate.key().sectionIndex, candidate.key().chunkZ);
+                        dimension, candidate.chunkX(), candidate.sectionIndex(), candidate.chunkZ());
                 SectionPool.ReinternResult result = pool.tryReinternRetained(
                         section, candidate.state().nextComparisonIndex(), comparisonBudget, emptyHoldOnlyAir);
                 if (!result.complete()) {
@@ -2483,9 +2569,13 @@ public class CompensatedWorld {
 
                 CachedSection reinterned = result.section();
                 if (reinterned != section) {
-                    candidate.column().setSection(candidate.key().sectionIndex, reinterned);
+                    candidate.column().setSection(candidate.sectionIndex(), reinterned);
                 }
-                pendingReinternSections.remove(candidate.key());
+                if (candidate.overflowKey() == null) {
+                    pendingReinternSections.remove(candidate.packedKey());
+                } else {
+                    overflowPendingReinternSections.remove(candidate.overflowKey());
+                }
             }
         } finally {
             candidates.clear();
@@ -2495,16 +2585,27 @@ public class CompensatedWorld {
     private void queuePendingReintern(int chunkX, int sectionIndex, int chunkZ, CachedSection section) {
         if (earliestPendingMutatedKnown && section.getLastMutatedNanos() - earliestPendingMutatedNanos < 0)
             earliestPendingMutatedNanos = section.getLastMutatedNanos();
-        var key = new PendingReinternSection(chunkX, sectionIndex, chunkZ);
-        if (pendingReinternSections.isEmpty()) {
+        if (!hasPendingReinterns()) {
             lowestPendingSectionIndex = highestPendingSectionIndex = sectionIndex;
         } else if (sectionIndex < lowestPendingSectionIndex) {
             lowestPendingSectionIndex = sectionIndex;
         } else if (sectionIndex > highestPendingSectionIndex) {
             highestPendingSectionIndex = sectionIndex;
         }
-        var pending = pendingReinternSections.get(key);
-        if (pending == null) pendingReinternSections.put(key, new PendingReinternState(section, 0));
+        if (fitsPackedPendingReintern(chunkX, sectionIndex, chunkZ)) {
+            long key = packPendingReintern(chunkX, sectionIndex, chunkZ);
+            var pending = pendingReinternSections.get(key);
+            if (pending == null) pendingReinternSections.put(key, new PendingReinternState(section, 0));
+            else {
+                pending.section = section;
+                pending.nextComparisonIndex = 0;
+            }
+            return;
+        }
+        if (overflowPendingReinternSections == null) overflowPendingReinternSections = new LinkedHashMap<>();
+        var key = new PendingReinternSection(chunkX, sectionIndex, chunkZ);
+        var pending = overflowPendingReinternSections.get(key);
+        if (pending == null) overflowPendingReinternSections.put(key, new PendingReinternState(section, 0));
         else {
             pending.section = section;
             pending.nextComparisonIndex = 0;
@@ -2541,18 +2642,34 @@ public class CompensatedWorld {
     }
 
     private void removePendingReinternSections(int chunkX, int chunkZ) {
-        if (pendingReinternSections.isEmpty()) return;
-        if (highestPendingSectionIndex - lowestPendingSectionIndex >= pendingReinternSections.size()) {
-            pendingReinternSections.keySet().removeIf(key -> key.chunkX == chunkX && key.chunkZ == chunkZ);
-            return;
+        if (!pendingReinternSections.isEmpty() && fitsPackedPendingReintern(chunkX, 0, chunkZ)) {
+            if (highestPendingSectionIndex - lowestPendingSectionIndex >= pendingReinternSections.size()) {
+                var iterator = pendingReinternSections.long2ObjectEntrySet().fastIterator();
+                while (iterator.hasNext()) {
+                    long packed = iterator.next().getLongKey();
+                    if (unpackPendingChunkX(packed) == chunkX && unpackPendingChunkZ(packed) == chunkZ) {
+                        iterator.remove();
+                    }
+                }
+            } else {
+                int lo = Math.max(0, lowestPendingSectionIndex);
+                int hi = Math.min(0xFFFF, highestPendingSectionIndex);
+                for (int sectionIndex = lo; sectionIndex <= hi; sectionIndex++) {
+                    pendingReinternSections.remove(packPendingReintern(chunkX, sectionIndex, chunkZ));
+                }
+            }
         }
-        for (int sectionIndex = lowestPendingSectionIndex; sectionIndex <= highestPendingSectionIndex; sectionIndex++) {
-            removePendingReinternSection(chunkX, sectionIndex, chunkZ);
+        if (overflowPendingReinternSections != null && !overflowPendingReinternSections.isEmpty()) {
+            overflowPendingReinternSections.keySet().removeIf(key -> key.chunkX == chunkX && key.chunkZ == chunkZ);
         }
     }
 
     private void removePendingReinternSection(int chunkX, int sectionIndex, int chunkZ) {
-        pendingReinternSections.remove(new PendingReinternSection(chunkX, sectionIndex, chunkZ));
+        if (fitsPackedPendingReintern(chunkX, sectionIndex, chunkZ)) {
+            pendingReinternSections.remove(packPendingReintern(chunkX, sectionIndex, chunkZ));
+        } else if (overflowPendingReinternSections != null) {
+            overflowPendingReinternSections.remove(new PendingReinternSection(chunkX, sectionIndex, chunkZ));
+        }
     }
 
     private record PendingReinternSection(int chunkX, int sectionIndex, int chunkZ) {}
@@ -2576,7 +2693,11 @@ public class CompensatedWorld {
     }
 
     private record PendingReinternCandidate(
-            PendingReinternSection key,
+            long packedKey,
+            @Nullable PendingReinternSection overflowKey,
+            int chunkX,
+            int sectionIndex,
+            int chunkZ,
             PendingReinternState state,
             CachedChunk column,
             CachedSection section,
@@ -3817,6 +3938,7 @@ public class CompensatedWorld {
         chunksChanged();
         chunkDimensions.clear();
         pendingReinternSections.clear();
+        if (overflowPendingReinternSections != null) overflowPendingReinternSections.clear();
         geysers.clear();
         clientBlockEntities.clear();
         bedrockClientWrites.clear();

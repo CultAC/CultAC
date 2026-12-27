@@ -193,8 +193,40 @@ public final class SectionPool {
      * a non-air state keeps its contents; without it, that section becomes the canonical air section.
      */
     CachedSection internRetained(CachedSection section, boolean emptyKeepsContents) {
-        return intern(section, 0, ComparisonBudget.unlimited(), true, emptyKeepsContents)
-                .section();
+        internCallCounter.incrementAndGet();
+
+        if (section.isEmpty() && !section.hasFluid() && !(emptyKeepsContents && holdsBlocks(section))) {
+            internDedupCounter.incrementAndGet();
+            return CANONICAL_AIR;
+        }
+
+        if (isUniform(section)) {
+            return section;
+        }
+
+        synchronized (this) {
+            if (nonUniformSections == null || nonUniformSections.isEmpty()) {
+                return addNonUniformSectionDirectly(section, true);
+            }
+
+            if (!section.hasCachedContentHash()) {
+                section.cacheContentHash(section.states().contentHash());
+            }
+
+            int hash = section.cachedContentHash();
+            for (int i = 0, size = nonUniformSections.size(); i < size; i++) {
+                CachedSection candidate = nonUniformSections.get(i);
+                if (!candidate.hasCachedContentHash()) {
+                    candidate.cacheContentHash(candidate.states().contentHash());
+                }
+                if (hash == candidate.cachedContentHash() && contentEquals(section, candidate)) {
+                    internDedupCounter.incrementAndGet();
+                    candidate.retainPoolReference();
+                    return candidate;
+                }
+            }
+            return addNonUniformSectionDirectly(section, true);
+        }
     }
 
     private ReinternResult intern(
@@ -217,7 +249,7 @@ public final class SectionPool {
         synchronized (this) {
             int startIndex = Math.max(0, startComparisonIndex);
             if (nonUniformSections == null || startIndex >= nonUniformSections.size()) {
-                return addNonUniformSection(section, retainReference);
+                return new ReinternResult(addNonUniformSectionDirectly(section, retainReference), true, 0);
             }
 
             if (!ensureContentHash(section, comparisonBudget)) {
@@ -249,11 +281,11 @@ public final class SectionPool {
                     return new ReinternResult(candidate, true, 0);
                 }
             }
-            return addNonUniformSection(section, retainReference);
+            return new ReinternResult(addNonUniformSectionDirectly(section, retainReference), true, 0);
         }
     }
 
-    private ReinternResult addNonUniformSection(CachedSection section, boolean retainReference) {
+    private CachedSection addNonUniformSectionDirectly(CachedSection section, boolean retainReference) {
         if (nonUniformSections == null) {
             nonUniformSections = new ArrayList<>(2);
         }
@@ -263,7 +295,7 @@ public final class SectionPool {
             section.retainPoolReference();
         }
         nonUniformSections.add(section);
-        return new ReinternResult(section, true, 0);
+        return section;
     }
 
     ReinternResult tryReinternRetained(
