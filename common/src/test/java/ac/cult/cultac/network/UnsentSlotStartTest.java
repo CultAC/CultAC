@@ -96,6 +96,100 @@ class UnsentSlotStartTest {
         }
     }
 
+    /** An instant replacement leaves the old dig active until continueAttack(false) stops it. */
+    @Test
+    void stoppingTheOldDigDoesNotUndoAnInstantReplacement() throws Exception {
+        for (var version : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
+            try (var s = Session.withBreakChecks(LATE)) {
+                var digs = swordOnLeaves(s, 4.5);
+                JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
+                replaceDig(s, digs);
+                digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s, 3);
+                assertTrue(s.flags.isEmpty(), s.flags.toString());
+                assertEquals(AIR, s.world(AT_EYES));
+                for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+                assertEquals(LEAVES, s.world(AT_EYES));
+            }
+        }
+    }
+
+    @Test
+    void stoppingASlowOrAcknowledgedReplacementLeavesTheBlockInTheWay() throws Exception {
+        for (int delay : new int[] {LATE, 0}) {
+            try (var s = Session.withBreakChecks(delay)) {
+                var digs = swordOnLeaves(s, delay == LATE ? 4.49 : 4.5);
+                replaceDig(s, digs);
+                digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s, 3);
+                assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                assertEquals(LEAVES, s.world(AT_EYES));
+            }
+        }
+    }
+
+    @Test
+    void onlyTheImmediateStopOfTheOldTargetCanLeaveAReplacementBreak() throws Exception {
+        for (boolean interrupted : new boolean[] {true, false}) {
+            try (var s = Session.withBreakChecks(LATE)) {
+                var digs = swordOnLeaves(s, 4.5);
+                replaceDig(s, digs);
+                if (interrupted) s.swing();
+                digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, interrupted ? AT_EYES : BEHIND, Direction.DOWN);
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s, 3);
+                assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                assertEquals(LEAVES, s.world(AT_EYES));
+            }
+        }
+    }
+
+    @Test
+    void pickingTheAbortedBlockAgainKeepsItInTheLevel() throws Exception {
+        try (var s = Session.withBreakChecks(LATE)) {
+            var digs = swordOnLeaves(s, 4.5);
+            replaceDig(s, digs);
+            digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+            s.endTick();
+            digs.select(SWORD_SLOT);
+            s.f.player.xRot = -90F;
+            s.f.player.yRot = 0F;
+            s.recordedUses(AT_EYES, Direction.WEST, new Vec3d(0, START.y + 1.62F - AT_EYES.getY(), 0.5), 3);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(LEAVES, s.world(AT_EYES));
+        }
+    }
+
+    @Test
+    void releasingAnOrdinaryDigBeforeScrollingDoesNotBreakTheBlock() throws Exception {
+        try (var s = Session.withBreakChecks(LATE)) {
+            var digs = swordOnLeaves(s, 4.5);
+            digs.start(AT_EYES);
+            s.swing();
+            digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+            s.endTick();
+            digs.select(SWORD_SLOT);
+            useBehind(s);
+            assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+            assertEquals(LEAVES, s.world(AT_EYES));
+        }
+    }
+
+    private static void replaceDig(Session s, Digs digs) {
+        digs.start(AT_EYES);
+        s.swing();
+        s.swing();
+        s.endTick();
+        digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES);
+        digs.start(AT_EYES);
+        s.swing();
+    }
+
     @Test
     void abortBeforeUseLeavesTheBlockInTheWay() throws Exception {
         try (var s = Session.withBreakChecks(LATE)) {
@@ -120,11 +214,15 @@ class UnsentSlotStartTest {
     }
 
     private static void useBehind(Session s) {
+        useBehind(s, 2);
+    }
+
+    private static void useBehind(Session s, int sequence) {
         // Session answers every use-on with a placement. Observe the dig acknowledgement before those answers.
         s.answerLate = LATE + 3;
         s.f.player.xRot = -90F;
         s.f.player.yRot = 0F;
-        s.recordedUses(BEHIND, Direction.WEST, new Vec3d(0, START.y + 1.62F - BEHIND.getY(), 0.5), 2);
+        s.recordedUses(BEHIND, Direction.WEST, new Vec3d(0, START.y + 1.62F - BEHIND.getY(), 0.5), sequence);
     }
 
     @Test

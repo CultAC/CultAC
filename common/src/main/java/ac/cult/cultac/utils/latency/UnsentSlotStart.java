@@ -5,10 +5,14 @@ import ac.cult.blocksim.interaction.MiningSpeed;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.ClientMiningState;
@@ -41,6 +45,7 @@ public final class UnsentSlotStart {
 
     private final CultPlayer player;
     private @Nullable Pending pending;
+    private @Nullable ServerboundPlayerAction replacing;
 
     private static final class Pending {
         final BlockPos position;
@@ -52,6 +57,9 @@ public final class UnsentSlotStart {
         final @Nullable List<CompensatedWorld.ReplacedBlock> broke;
 
         final int transaction;
+        final SimItemStack heldItem;
+        boolean swung;
+        boolean stoppedOldDig;
         int tickEnds;
         @Nullable SimItemStack carried;
         int answeredBy = NOT_ANSWERED;
@@ -65,7 +73,8 @@ public final class UnsentSlotStart {
                 int localSequence,
                 int wireSequence,
                 @Nullable List<CompensatedWorld.ReplacedBlock> broke,
-                int transaction) {
+                int transaction,
+                SimItemStack heldItem) {
             this.position = position;
             this.state = state;
             this.mining = mining;
@@ -73,6 +82,7 @@ public final class UnsentSlotStart {
             this.wireSequence = wireSequence;
             this.broke = broke;
             this.transaction = transaction;
+            this.heldItem = heldItem;
         }
     }
 
@@ -101,7 +111,8 @@ public final class UnsentSlotStart {
                 localSequence,
                 start.sequence(),
                 breaks ? player.compensatedWorld.trackReplacedBlocks() : null,
-                player.lastTransactionReceived.get());
+                player.lastTransactionReceived.get(),
+                player.getInventory().getHeldItem());
     }
 
     /** The client versions whose MultiPlayerGameMode and Minecraft#tick this models: 1.21.11 and 26.2 to 26.4. */
@@ -117,6 +128,12 @@ public final class UnsentSlotStart {
         if (start == null || start.carried != null || slot < 0 || slot > 8) return;
         start.carried =
                 player.getInventory().inventory.getInventoryStorage().getItem(Inventory.HOTBAR_OFFSET + slot);
+        // sameDestroyTarget compares the stack, not its slot. continueDestroyBlock would flush a slot
+        // before digging again. Only the next tick can send it after stopDestroyBlock.
+        if (start.stoppedOldDig && (start.tickEnds != 1 || ItemUtil.isSameItemSameTags(start.heldItem, start.carried))) {
+            pending = null;
+            return;
+        }
         if (start.broke == null) {
             if (!breaks(start, start.carried)) release(start);
             return;
@@ -146,8 +163,44 @@ public final class UnsentSlotStart {
             start.answeredBy = transaction;
     }
 
-    /** Any dig action; the client's next START, STOP or ABORT settles the START, ahead of every check of it. */
-    public void dug(ServerboundPlayerAction dig) {
+    /**
+     * MultiPlayerGameMode#startDestroyBlock aborts the old target with the new face before sending START. An
+     * instant break does not overwrite isDestroying or destroyBlockPos. Minecraft#startAttack swings, then
+     * continueAttack(false) stops the old dig with a DOWN abort. Keep this START for the next slot and block
+     * use only. A plain START, swing and release followed by a scroll cannot show such a break.
+     */
+    private boolean continuesReplacement(ServerboundPlayerAction old, Object packet) {
+        if (pending == null
+                && packet instanceof ServerboundPlayerAction dig
+                && dig.action() == PlayerAction.START_DESTROY_BLOCK
+                && dig.direction() == old.direction()) {
+            return true;
+        }
+        if (pending != null
+                && !pending.swung
+                && packet instanceof ServerboundSwing swing
+                && swing.hand() == Hand.MAIN_HAND) {
+            pending.swung = true;
+            return true;
+        }
+        replacing = null;
+        if (pending != null
+                && pending.swung
+                && pending.broke == null
+                && packet instanceof ServerboundPlayerAction dig
+                && dig.action() == PlayerAction.ABORT_DESTROY_BLOCK
+                && dig.direction() == Direction.DOWN
+                && dig.position().equals(old.position())) {
+            pending.stoppedOldDig = true;
+            return true;
+        }
+        return false;
+    }
+
+    /** Settle a dig before its own prediction, checking the consecutive packets of a replacement. */
+    public void received(Object packet) {
+        if (replacing != null && continuesReplacement(replacing, packet)) return;
+        if (!(packet instanceof ServerboundPlayerAction dig)) return;
         PlayerAction action = dig.action();
         if (action != PlayerAction.START_DESTROY_BLOCK
                 && action != PlayerAction.STOP_DESTROY_BLOCK
@@ -156,20 +209,31 @@ public final class UnsentSlotStart {
         if (start == null) return;
         pending = null;
         release(start);
+        if (start.stoppedOldDig) return;
+        if (action == PlayerAction.ABORT_DESTROY_BLOCK
+                && start.tickEnds > 0
+                && start.carried == null
+                && start.broke == null
+                && dig.position().equals(start.position)
+                && ItemUtil.isSameItemSameTags(start.heldItem, player.getInventory().getHeldItem())) {
+            replacing = dig;
+        }
         if (action != PlayerAction.START_DESTROY_BLOCK || dig.position().equals(start.position)) return;
         predictBreak(start);
     }
 
     /**
      * Minecraft#startUseItem cannot use a block while MultiPlayerGameMode is still destroying one. With no
-     * intervening ABORT or STOP, the earlier START broke its block. A use in the START's own tick still picks
+     * intervening ABORT or STOP of that START, the earlier START broke its block. A use in its own tick picks
      * from the level before the break.
      */
-    public void usedOnBlock() {
+    public void usedOnBlock(BlockPos target) {
         Pending start = pending;
         if (start == null || start.tickEnds == 0 || start.carried == null) return;
         pending = null;
         release(start);
+        // Picking the very block again rules out an instant break followed by a stop of the old dig.
+        if (start.stoppedOldDig && target.equals(start.position)) return;
         if (start.answeredBy != NOT_ANSWERED && player.lastTransactionReceived.get() >= start.answeredBy) return;
         predictBreak(start);
     }
@@ -193,7 +257,8 @@ public final class UnsentSlotStart {
     public boolean holdBroken(Vec3 from, Vec3 to) {
         Pending start = pending;
         CompensatedWorld world = player.compensatedWorld;
-        if (start == null || start.broke != null || start.held != null || !mayBreak(start)) return false;
+        if (start == null || start.stoppedOldDig || start.broke != null || start.held != null || !mayBreak(start))
+            return false;
         if (start.answeredBy != NOT_ANSWERED && player.lastTransactionReceived.get() >= start.answeredBy) return false;
         if (!world.movementMeets(start.position, from, to)
                 || world.clientLevelStateAt(start.position) != start.state) return false;
@@ -244,6 +309,7 @@ public final class UnsentSlotStart {
     }
 
     public void clear() {
+        replacing = null;
         pending = null;
     }
 }

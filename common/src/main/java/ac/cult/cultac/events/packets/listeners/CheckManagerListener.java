@@ -1766,7 +1766,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.useSwing.dug(dig);
                 // Minecraft#startUseItem sends nothing between a use and its swing.
                 player.getInventory().useAnswered(false);
-                player.compensatedWorld.unsentSlotStart().dug(dig);
+            }
+            player.compensatedWorld.unsentSlotStart().received(packet);
+            if (packet instanceof ServerboundPlayerAction dig) {
                 declared.dug(dig);
             } else if (packet instanceof ServerboundUseItemOn
                     || packet instanceof ServerboundUseItem
@@ -1775,7 +1777,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.getInventory().useAnswered(false);
             }
             if (packet instanceof ServerboundUseItemOn use) {
-                player.compensatedWorld.unsentSlotStart().usedOnBlock();
+                player.compensatedWorld.unsentSlotStart().usedOnBlock(use.blockPosition());
                 player.clientFluidShapes.using(use.hand(), true);
                 player.useSwing.using(use.blockPosition());
             } else if (packet instanceof ServerboundUseItem use) {
