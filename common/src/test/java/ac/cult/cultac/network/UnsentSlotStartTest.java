@@ -20,6 +20,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
@@ -50,8 +51,81 @@ class UnsentSlotStartTest {
     private static final int SHOVEL_SLOT = 8;
     private static final int STICK_SLOT = 2;
     private static final int SHEARS_SLOT = 3;
+    private static final int SWORD_SLOT = 5;
     /** Efficiency IV's mining_efficiency, which the client holds from the pickaxe. */
     private static final double PICKAXE_EFFICIENCY = 17;
+
+    /** A sword mines leaves at 1.5. Instant damage needs 0.2 * 30, so the synced bonus must reach 4.5. */
+    @Test
+    void useBehindLeavesProvesThePreviousTicksHotbarBreak() throws Exception {
+        for (double efficiency : new double[] {4.5, 4.49}) {
+            try (var s = Session.withBreakChecks(LATE)) {
+                var digs = swordOnLeaves(s, efficiency);
+                digs.start(AT_EYES);
+                s.swing();
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s);
+
+                if (efficiency == 4.5) {
+                    assertTrue(s.flags.isEmpty(), s.flags.toString());
+                    assertEquals(AIR, s.world(AT_EYES));
+                    for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+                    assertEquals(LEAVES, s.world(AT_EYES));
+                } else {
+                    assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                    assertEquals(LEAVES, s.world(AT_EYES));
+                }
+            }
+        }
+    }
+
+    @Test
+    void useCannotSeeThroughLeavesInTheDigTickOrAfterAcknowledgement() throws Exception {
+        for (boolean sameTick : new boolean[] {true, false}) {
+            try (var s = Session.withBreakChecks(0)) {
+                var digs = swordOnLeaves(s, PICKAXE_EFFICIENCY);
+                digs.start(AT_EYES);
+                s.swing();
+                if (!sameTick) s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s);
+                assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                assertEquals(LEAVES, s.world(AT_EYES));
+            }
+        }
+    }
+
+    @Test
+    void abortBeforeUseLeavesTheBlockInTheWay() throws Exception {
+        try (var s = Session.withBreakChecks(LATE)) {
+            var digs = swordOnLeaves(s, PICKAXE_EFFICIENCY);
+            digs.start(AT_EYES);
+            s.swing();
+            s.endTick();
+            digs.select(SWORD_SLOT);
+            digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES);
+            useBehind(s);
+            assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+            assertEquals(LEAVES, s.world(AT_EYES));
+        }
+    }
+
+    private static Digs swordOnLeaves(Session s, double efficiency) throws Exception {
+        var digs = setUp(s, efficiency, LEAVES);
+        JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_26_3);
+        var storage = s.f.player.getInventory().inventory.getInventoryStorage();
+        storage.setItem(Inventory.HOTBAR_OFFSET + SWORD_SLOT, OfflineCultTestBootstrap.item("minecraft:iron_sword"));
+        return digs;
+    }
+
+    private static void useBehind(Session s) {
+        // Session answers every use-on with a placement. Observe the dig acknowledgement before those answers.
+        s.answerLate = LATE + 3;
+        s.f.player.xRot = -90F;
+        s.f.player.yRot = 0F;
+        s.recordedUses(BEHIND, Direction.WEST, new Vec3d(0, START.y + 1.62F - BEHIND.getY(), 0.5), 2);
+    }
 
     @Test
     void aStartDugWithTheSlotTheNextTickSendsBreaksItsBlockInTheClientsLevel() throws Exception {

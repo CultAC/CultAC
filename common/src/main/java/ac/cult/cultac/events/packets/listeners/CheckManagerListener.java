@@ -1773,6 +1773,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.getInventory().useAnswered(false);
             }
             if (packet instanceof ServerboundUseItemOn use) {
+                player.compensatedWorld.unsentSlotStart().usedOnBlock();
                 player.clientFluidShapes.using(use.hand(), true);
                 player.useSwing.using(use.blockPosition());
             } else if (packet instanceof ServerboundUseItem use) {

@@ -157,6 +157,24 @@ public final class UnsentSlotStart {
         pending = null;
         release(start);
         if (action != PlayerAction.START_DESTROY_BLOCK || dig.position().equals(start.position)) return;
+        predictBreak(start);
+    }
+
+    /**
+     * Minecraft#startUseItem cannot use a block while MultiPlayerGameMode is still destroying one. With no
+     * intervening ABORT or STOP, the earlier START broke its block. A use in the START's own tick still picks
+     * from the level before the break.
+     */
+    public void usedOnBlock() {
+        Pending start = pending;
+        if (start == null || start.tickEnds == 0 || start.carried == null) return;
+        pending = null;
+        release(start);
+        if (start.answeredBy != NOT_ANSWERED && player.lastTransactionReceived.get() >= start.answeredBy) return;
+        predictBreak(start);
+    }
+
+    private void predictBreak(Pending start) {
         if (start.broke != null || start.carried == null) return;
         if (player.compensatedWorld.clientLevelStateAt(start.position) != start.state) return;
         if (!breaks(start, start.carried)) return;
