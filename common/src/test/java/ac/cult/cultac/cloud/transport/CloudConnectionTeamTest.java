@@ -44,8 +44,8 @@ class CloudConnectionTeamTest {
         }
 
         @Override
-        public void state(TeamSocket socket, boolean enabled) {
-            events.add("state " + enabled);
+        public void state(TeamSocket socket, TeamSocket.State state) {
+            events.add("state " + state.enabled() + (state.revision() > 0 ? " " + state.nodes() : ""));
         }
 
         @Override
@@ -105,8 +105,8 @@ class CloudConnectionTeamTest {
             reply(
                     channel,
                     Reply.newBuilder()
-                            .setTeamSweep(TeamSweep.newBuilder()
-                                    .addPlayers(ByteString.copyFrom(IntakeWire.uuid(PLAYER)))));
+                            .setTeamSweep(
+                                    TeamSweep.newBuilder().addPlayers(ByteString.copyFrom(IntakeWire.uuid(PLAYER)))));
             assertEquals("sweep [" + PLAYER + "]", heard.next());
 
             channel.close();
@@ -127,7 +127,9 @@ class CloudConnectionTeamTest {
             assertEquals("opened false", heard.next());
             Channel channel = receiver.handshakes.poll(5, TimeUnit.SECONDS);
             assertNotNull(channel);
-            reply(channel, Reply.newBuilder().setTeamState(TeamState.newBuilder().setEnabled(true)));
+            reply(
+                    channel,
+                    Reply.newBuilder().setTeamState(TeamState.newBuilder().setEnabled(true)));
             assertEquals("state true", heard.next());
         }
     }
@@ -145,12 +147,14 @@ class CloudConnectionTeamTest {
             assertEquals("opened null", heard.next());
             Channel channel = receiver.handshakes.poll(5, TimeUnit.SECONDS);
             assertNotNull(channel);
-            reply(channel, Reply.newBuilder().setTeamState(TeamState.newBuilder().setEnabled(true)));
+            reply(
+                    channel,
+                    Reply.newBuilder().setTeamState(TeamState.newBuilder().setEnabled(true)));
             reply(
                     channel,
                     Reply.newBuilder()
-                            .setTeamSweep(TeamSweep.newBuilder()
-                                    .addPlayers(ByteString.copyFrom(IntakeWire.uuid(PLAYER)))));
+                            .setTeamSweep(
+                                    TeamSweep.newBuilder().addPlayers(ByteString.copyFrom(IntakeWire.uuid(PLAYER)))));
             channel.close();
 
             assertNull(heard.events.poll(500, TimeUnit.MILLISECONDS));

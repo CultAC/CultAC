@@ -47,8 +47,8 @@ While the upload is on, each player's session is streamed from the moment they r
   player receives or forgets is summarized: its position and, per section, the non-air and fluid block counts and a
   hash of the block states. Staff with `cult.capture` can ask the service to watch a named player for a while with
   `/cult capture` (see [Commands](#commands)).
-- **Staff portal roles, only with `cloud.team-sync`.** Off by default. When on, the UUID, name and portal role of
-  players holding a `cult.portal.*` permission, and of synced players who lost it, are sent to the intake service so
+- **Staff portal roles, only with `cloud.team-sync`.** Off by default. When on, the UUID, name, portal role and
+  `cult.portal.*` permissions of players holding any, and of synced players who lost them, are sent to the intake service so
   its portal lists them in your organization. See [Team sync](#team-sync).
 - **Your network's bans, only once a network admin turns that on in the panel.** See [Ban reports](#ban-reports).
   While it is off, a server only asks about once a minute whether it is on, naming itself and its ban plugin; it
@@ -212,9 +212,14 @@ player's Minecraft account a member of your organization in the portal with that
 approval; an admin role always waits for an owner. The nodes default to false, so operators do not get them
 implicitly, but a LuckPerms `*` grants admin.
 
+An owner can also add permissions of the organization's own in the portal, `cult.portal.<name>` with 2 to 32 lower-case
+letters, digits or hyphens, and pick the rank each one gives. Adding one needs neither a config change nor a restart.
+CultAC then reports every portal permission a player holds. It checks no permission outside `cult.portal.`. They are not
+registered on Paper, so give them by name; they default to false like the others, and a LuckPerms `*` grants them all.
+
 - A player still online two minutes after joining who holds a node is reported.
-- With LuckPerms, a permission change for that player reports the new role when it differs, and none once every node
-  is gone. When the service sends the accounts it manages, CultAC reports the role LuckPerms stores for those not
+- With LuckPerms, a permission change for that player reports what they hold when it differs, and nothing held once
+  every node is gone. When the service sends the accounts it manages, CultAC reports the role LuckPerms stores for those not
   online, at most once an hour. Without LuckPerms these lists are ignored, and the service removes members not
   reported for 30 days.
 - Only version-4 (Mojang) UUIDs are reported, at most 100 players in one message every 30 seconds, on one socket the
