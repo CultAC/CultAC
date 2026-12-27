@@ -113,6 +113,11 @@ public class Ladder implements UncertaintyHandler {
             }
 
             double bestY = CultMath.clamp(end.y, minimumPossibleY, maximumPossibleY);
+            // Entity#move sets onGround only when a downward move clips. Selecting zero
+            // from the climb range before collision loses that clip and the fall BedBlock#bounceUp reverses.
+            if (bestY == 0.0D && start.y < 0.0D && context.isOnGround() && context.getVehicle() == null) {
+                bestY = start.y;
+            }
             // MCP-Reborn LivingEntity#travelInWater does not call handleOnClimbable,
             // so water movement can retain flowing-current horizontal speed while
             // still using the climbable vertical boost.
