@@ -72,4 +72,22 @@ class PortableNbtTest {
             input.release();
         }
     }
+
+    @Test
+    void emptyAndSingleEntryCompoundsPreserveEqualityAndNullLookupSemantics() {
+        var empty = (NbtValue.Compound) PortableNbt.read(new CompoundTag(), MODEL);
+        assertTrue(empty.values().isEmpty());
+        assertEquals(new NbtValue.Compound(Map.of()), empty);
+        assertSame(NbtValue.Compound.of(Map.of()), NbtValue.Compound.of(new HashMap<>()));
+
+        var singleTag = new CompoundTag();
+        singleTag.putString("text", "hi");
+        var single = (NbtValue.Compound) PortableNbt.read(singleTag, MODEL);
+        assertEquals(1, single.values().size());
+        assertEquals(new NbtValue.Text("hi"), single.values().get("text"));
+        assertNull(single.values().get(null));
+        assertFalse(single.values().containsKey(null));
+        assertThrows(UnsupportedOperationException.class, () -> single.values().put("x", new NbtValue.Text("y")));
+        assertEquals(NbtValue.Compound.of(Map.of("text", new NbtValue.Text("hi"))), single);
+    }
 }

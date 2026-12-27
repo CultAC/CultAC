@@ -62,6 +62,10 @@ final class PackedSectionUpdates extends AbstractList<WorldPackets.BlockUpdate> 
         return originZ + (entries[index] >>> 4 & 15);
     }
 
+    int state(int index) {
+        return entries[index] >>> 12;
+    }
+
     void runUpdates(WorldPackets.BlockUpdateConsumer consumer) {
         for (int entry : entries) {
             consumer.accept(

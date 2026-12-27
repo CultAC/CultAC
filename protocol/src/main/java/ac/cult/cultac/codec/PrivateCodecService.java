@@ -658,6 +658,17 @@ public final class PrivateCodecService implements WireValueDecoder {
     private <T> DecodedItem<T> item(
             Item item, Registries registries, ProtocolVersion version, byte[] wirePatch, NbtFactory<T> factory) {
         if (item == null || item.isEmpty()) return new DecodedItem<>(0, 0, null, null, Map.of(), null);
+        if (item.dataContainer().data().isEmpty()) {
+            return new DecodedItem<>(
+                    item.identifier(),
+                    item.amount(),
+                    factory.compound(Map.of()),
+                    null,
+                    Map.of(),
+                    wirePatch == null
+                            ? null
+                            : ComponentEncoding.adopting(version.protocol(), wirePatch, Map.of(), Map.of()));
+        }
         var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.MODEL));
         var values = ComponentValues.components(item, context);
         var encodings = values.encodings(scratchCapacity(wirePatch));
@@ -898,7 +909,7 @@ public final class PrivateCodecService implements WireValueDecoder {
         if (Wire.readVarInt(input) == 0 && Wire.readVarInt(input) == 0)
             return id == 0
                     ? new DecodedItem<>(0, 0, null, null, Map.of(), null)
-                    : new DecodedItem<>(id, count, PortableNbt.read(new CompoundTag(), factory), null, Map.of(), null);
+                    : new DecodedItem<>(id, count, factory.compound(Map.of()), null, Map.of(), null);
         input.readerIndex(start);
         return null;
     }

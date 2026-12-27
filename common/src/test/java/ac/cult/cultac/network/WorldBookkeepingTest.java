@@ -267,12 +267,58 @@ class WorldBookkeepingTest {
                 player.latencyUtils.handleNettySyncTransaction(transaction);
                 boolean applied = loaded == null ? world.getChunk(x, 0) == null : world.getChunk(x, 0) == loaded;
                 List<Object> expected = new ArrayList<>();
-                for (Object key : before) if (!applied || (int) field(key, "chunkX") != x) expected.add(key);
+                for (Object key : before) if (!applied || (int) ((long) key >> 40) != x) expected.add(key);
                 assertEquals(expected, new ArrayList<>(pending.keySet()), "step " + step);
                 world.ensureValidationChunkLoaded(x, 0);
             }
             assertTrue(scanned > 20, "scanned " + scanned);
             assertTrue(indexed > 40, "indexed " + indexed);
+        }
+    }
+
+    @Test
+    void overflowPendingReinternSectionsSurvivePackedColumnRemovalAndClearCleanly() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            var player = fixture.player;
+            var world = player.compensatedWorld;
+            int stone = DataTables.defaults()
+                    .registry()
+                    .block("minecraft:stone")
+                    .defaultState();
+            int farChunkX = 9_000_000;
+            int farChunkZ = -9_000_000;
+            world.ensureValidationChunkLoaded(0, 0);
+            world.ensureValidationChunkLoaded(farChunkX, farChunkZ);
+
+            world.applyBlockChangeRawDANGER(0, world.getMinHeight() + 16, 0, stone);
+            world.applyBlockChangeRawDANGER(farChunkX << 4, world.getMinHeight() + 16, farChunkZ << 4, stone);
+
+            var packed = (Map<?, ?>) field(world, "pendingReinternSections");
+            var overflow = (Map<?, ?>) field(world, "overflowPendingReinternSections");
+            assertEquals(1, packed.size());
+            assertNotNull(overflow);
+            assertEquals(1, overflow.size());
+
+            // Unloading a packed column leaves the overflow column pending.
+            int tx1 = player.lastTransactionReceived.get() + 1;
+            world.removeChunkLater(world.getVisibleDimension(), 0, 0, tx1);
+            player.latencyUtils.handleNettySyncTransaction(tx1);
+            assertTrue(packed.isEmpty());
+            assertEquals(1, overflow.size());
+
+            // Unloading the overflow column removes its pending entry.
+            int tx2 = player.lastTransactionReceived.get() + 1;
+            world.removeChunkLater(world.getVisibleDimension(), farChunkX, farChunkZ, tx2);
+            player.latencyUtils.handleNettySyncTransaction(tx2);
+            assertTrue(overflow.isEmpty());
+
+            // clearChunks() clears overflow entries too.
+            world.ensureValidationChunkLoaded(farChunkX, farChunkZ);
+            world.applyBlockChangeRawDANGER(farChunkX << 4, world.getMinHeight() + 16, farChunkZ << 4, stone);
+            assertEquals(1, overflow.size());
+            world.clearChunks();
+            assertTrue(overflow.isEmpty());
         }
     }
 
