@@ -182,7 +182,7 @@ public final class JavaMovementEngine implements MovementEngine {
     /**
      * A clean candidate from the carried velocity beats a clean tick-skip start. Of two equally flagged candidates from
      * the same start (tick skip and packet velocities), the one nearer the client's move is the movement it ran; across
-     * other starts the start-velocity sort order stands.
+     * other starts the start-velocity sort order stands, including confirmed motion across stuck-speed contexts.
      */
     @Override
     public boolean isBetterCandidate(PredictionResult candidate, PredictionResult currentBest) {
@@ -195,10 +195,17 @@ public final class JavaMovementEngine implements MovementEngine {
                 && !candidate.getInitialStartingVel().isTickSkip()) {
             return true;
         }
-        if (currentBest == null
-                || candidate.getFlagSeverity() != currentBest.getFlagSeverity()
-                || !candidate.getInitialStartingVel().hasSameStartAs(currentBest.getInitialStartingVel())) {
+        if (currentBest == null || candidate.getFlagSeverity() != currentBest.getFlagSeverity()) {
             return candidate.isBetterThan(currentBest);
+        }
+        if (!candidate.getInitialStartingVel().hasSameStartAs(currentBest.getInitialStartingVel())) {
+            // Starting velocities are sorted within each context. Keep confirmed motion first across
+            // contexts too, when the previous move may have left a stuck-speed multiplier.
+            return candidate.getFlagSeverity() == 0.0
+                    && !candidate.getInitialStartingVel().isTickSkip()
+                    && (candidate.getSimulationContext().consumesStuckSpeed()
+                            != currentBest.getSimulationContext().consumesStuckSpeed())
+                    && VelocityCandidates.tookConfirmedMotionInsteadOfCarry(candidate, currentBest);
         }
         if (candidate.getFlagSeverity() == 0.0) {
             // LocalPlayer#modifyInput slows the input of an item in use, so of two clean moves the client ran the one

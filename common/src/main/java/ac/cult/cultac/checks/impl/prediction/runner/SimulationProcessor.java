@@ -3251,6 +3251,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             boolean java = !player.isBedrockMovement();
             TransactionVel receivedVelocity =
                     java ? unread(player.checkManager.getKnockbackHandler().secondBread) : null;
+            if (curSimulationContext.getVehicle() == null) curSimulationContext.setConfirmedSelfMotion(receivedVelocity);
             TransactionVel receivedExplosion =
                     java ? unread(player.checkManager.getExplosionHandler().secondBread) : null;
             // Empty or single-candidate lists need no ordering and may be immutable.

@@ -306,12 +306,22 @@ public final class VelocityCandidates {
         }
     }
 
+    /** ClientPacketListener#handleSetEntityMotion replaces deltaMovement before Entity#move takes a multiplier. */
+    public static boolean tookConfirmedMotionInsteadOfCarry(PredictionResult move, PredictionResult other) {
+        var motion = move.getSimulationContext().getConfirmedSelfMotion();
+        return motion != null
+                && move.getInitialStartingVel().hasPacketModifier(motion)
+                && !other.getInitialStartingVel().isEntityMotion();
+    }
+
     /** Whether a clean move beside the committed one took a stuck-speed multiplier the committed one did not. */
     private static boolean anotherMoveConsumedStuckSpeed(PredictionResult result) {
         List<PredictionResult> realities = result.getRealities();
         for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
-            if (reality.getFlagSeverity() == 0.0 && consumedRequiredStuckSpeedThisMove(reality)) return true;
+            if (reality.getFlagSeverity() == 0.0
+                    && consumedRequiredStuckSpeedThisMove(reality)
+                    && !tookConfirmedMotionInsteadOfCarry(result, reality)) return true;
         }
         return false;
     }
