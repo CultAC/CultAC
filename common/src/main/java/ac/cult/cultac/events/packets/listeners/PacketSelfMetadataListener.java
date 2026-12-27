@@ -124,12 +124,16 @@ public class PacketSelfMetadataListener {
                 }
             }
 
-            EntityMetadata.Entry frozen =
-                    WatchableIndexUtil.getIndex(entityMetadata, WatchableIndexUtil.ENTITY_TICKS_FROZEN);
-            if (frozen != null) {
-                if (!hasSendTransaction) player.sendTransaction();
-                hasSendTransaction = true;
-                player.latencyUtils.addRealTimeTaskNow(() -> player.powderSnowFrozenTicks = (int) frozen.value());
+            // Java applies frozen ticks with the entity data. A synchronous ping here would reach the wire
+            // ahead of the earlier transaction reserved for that bundle and prove its attributes too soon.
+            if (player.isBedrockMovement()) {
+                EntityMetadata.Entry frozen =
+                        WatchableIndexUtil.getIndex(entityMetadata, WatchableIndexUtil.ENTITY_TICKS_FROZEN);
+                if (frozen != null) {
+                    player.sendTransaction();
+                    hasSendTransaction = true;
+                    player.latencyUtils.addRealTimeTaskNow(() -> player.powderSnowFrozenTicks = (int) frozen.value());
+                }
             }
 
             EntityMetadata.Entry bedObject =

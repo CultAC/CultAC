@@ -1730,6 +1730,12 @@ public class CompensatedEntities {
                     instanceof Integer value) entity.onDisplayTeleportDuration(value);
         }
         if (entity.isLivingEntity()) {
+            if (entity == playerEntity
+                    && !player.isBedrockMovement()
+                    && WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.ENTITY_TICKS_FROZEN)
+                            instanceof Integer frozen) {
+                player.powderSnowFrozenTicks = frozen;
+            }
             if (WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.ENTITY_POSE)
                     instanceof EntityPose value) {
                 entity.onPose(value, provenAt);
