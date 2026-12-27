@@ -32,6 +32,10 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
  * onGround=false, as for any ground claim the engine finds no floor for. Horizontal movement is judged as on any other
  * tick; after such a tick over a column the server has not sent, the next one may start on the ground or off it.
  *
+ * <p>Such a claim at a block's top over a column the server has not sent is also predicted on a floor there
+ * ({@link #standsOnKeptFloor}). A tick that floor explains is held the same way, and the next one starts on the ground:
+ * Entity#onGround stays with the client when the column arrives and through a teleport that leaves it alone.
+ *
  * <p>On the first tick after a teleport whose packets leave the client's onGround alone, a client can make the zero
  * move the engine predicts while keeping the onGround it held before the teleport. When that ground claim is the
  * tick's only flag, it is accepted the same way. A correction's bundle sets the client's onGround itself, so the first
@@ -62,6 +66,7 @@ public final class TeleportGroundHold {
     private boolean groundFromBefore;
     private boolean onGroundBefore;
     private boolean heldInFlight;
+    private boolean keptGround;
     private boolean heldGroundFromBefore;
     private Vec3 lateStuckSpeed;
 
@@ -75,8 +80,9 @@ public final class TeleportGroundHold {
         this.acceptTick = true;
         this.groundFromBefore = teleport.getSentOnGround() == null;
         boolean keptGround = this.heldGroundFromBefore && this.groundFromBefore;
-        this.onGroundBefore =
-                (onGroundBefore == DesyncStatus.TRUE || keptGround) && this.keepsGroundThroughTeleport();
+        this.keptGround = this.keptGround && this.groundFromBefore;
+        this.onGroundBefore = (onGroundBefore == DesyncStatus.TRUE || keptGround || this.keptGround)
+                && this.keepsGroundThroughTeleport();
         this.heldInFlight = false;
         this.heldGroundFromBefore = keptGround;
         this.lateStuckSpeed = null;
@@ -91,6 +97,7 @@ public final class TeleportGroundHold {
         this.ticksLeft = 0;
         this.acceptTick = false;
         this.heldInFlight = false;
+        this.keptGround = false;
         this.heldGroundFromBefore = false;
         this.lateStuckSpeed = null;
     }
@@ -114,13 +121,15 @@ public final class TeleportGroundHold {
      * standing there: true where the arrived columns hold the floor it stood on, {@code lastOnGround} otherwise. While
      * the server has sent no column for a part of the box, only the client's kept terrain can hold that floor, so the
      * tick starts from either onGround. After a held claim of the onGround a client kept through the teleport, made
-     * standing still, it is that onGround.
+     * standing still, it is that onGround. After a tick on a kept floor it is true while a column under the box is not
+     * proven, and on the first tick after a further teleport.
      */
     DesyncStatus startGround(DesyncStatus lastOnGround) {
         if (this.heldGroundFromBefore) {
             this.heldGroundFromBefore = false;
             return DesyncStatus.TRUE;
         }
+        if (this.keptGround && (this.acceptTick || !this.columnsUnderBoxProven())) return DesyncStatus.TRUE;
         if (!this.heldInFlight) return lastOnGround;
         if (this.columnsUnderBoxProven()) {
             this.heldInFlight = false;
@@ -143,8 +152,12 @@ public final class TeleportGroundHold {
     }
 
     private boolean columnUnderBoxUnsent() {
+        return this.columnUnderBoxUnsent(new Vec3(this.player.x, this.player.y, this.player.z));
+    }
+
+    private boolean columnUnderBoxUnsent(Vec3 position) {
         CompensatedWorld world = this.player.compensatedWorld;
-        SimpleCollisionBox box = this.boxAt(new Vec3(this.player.x, this.player.y, this.player.z));
+        SimpleCollisionBox box = this.boxAt(position);
         for (int chunkX = minChunk(box.minX); chunkX <= maxChunk(box.maxX); chunkX++) {
             for (int chunkZ = minChunk(box.minZ); chunkZ <= maxChunk(box.maxZ); chunkZ++) {
                 if (world.getChunk(chunkX, chunkZ) == null && !world.hasInFlightColumn(chunkX, chunkZ)) return true;
@@ -171,6 +184,20 @@ public final class TeleportGroundHold {
     }
 
     /**
+     * Whether {@code result} is a walk that claims the ground at a block's top inside the window, over a column the
+     * server has not sent. A gliding client is left out.
+     */
+    boolean standsOnKeptFloor(PredictionResult result) {
+        if (this.ticksLeft <= 0 || this.player.isDisabled() || this.player.isBedrockMovement()) return false;
+        if (!keepsLevel(result) || this.player.isGliding) return false;
+        SimulationContext context = result.getSimulationContext();
+        Vec3 start = context.getStart();
+        Vec3 end = context.getEnd();
+        if (!context.isOnGround() || start == null || end == null || start.y != Math.rint(start.y)) return false;
+        return this.columnUnderBoxUnsent(start) || this.columnUnderBoxUnsent(end);
+    }
+
+    /**
      * Whether {@code result} is the accept tick's zero move keeping the onGround held before the teleport, with that
      * ground claim its only flag. Entity#move gives a zero move onGround=false on any floor, so such a claim shows no
      * column the client holds.
@@ -189,10 +216,20 @@ public final class TeleportGroundHold {
      */
     boolean apply(PredictionResult result) {
         this.heldInFlight = false;
+        this.keptGround = false;
         this.heldGroundFromBefore = false;
         this.lateStuckSpeed = null;
         if (this.worldTicksLeft > 0) this.worldTicksLeft--;
         if (this.ticksLeft <= 0) return false;
+        if (result != null && result.isKeptFloorWorld() && !result.isExempt()) {
+            this.ticksLeft--;
+            this.acceptTick = false;
+            result.setDesiredOnGround(false);
+            result.setGroundHeld(true);
+            this.heldInFlight = true;
+            this.keptGround = true;
+            return true;
+        }
         boolean earlierGround = this.acceptTick && this.groundFromBefore;
         if (earlierGround && this.keepsGroundThroughTeleport()) this.lateStuckSpeed = skippedMoveStuckSpeed(result);
         this.acceptTick = false;

@@ -84,6 +84,7 @@ public class CompensatedWorld {
     private int chunkCacheInFlightMask;
     private final Long2ObjectOpenHashMap<InFlightColumn> inFlight = new Long2ObjectOpenHashMap<>();
     private boolean inFlightView;
+    private CachedChunk keptFloor;
     private boolean readInFlight;
     private final LongOpenHashSet inFlightRead = new LongOpenHashSet();
     private boolean watchingInFlight;
@@ -2969,6 +2970,7 @@ public class CompensatedWorld {
             if (watchingInFlight) inFlightRead.add(chunkPosition);
         }
         if (sent != null && (inFlightView || sent.handled())) chunk = sent.chunk();
+        if (chunk == null && sent == null) chunk = keptFloor;
         chunkCachePositions[slot] = chunkPosition;
         chunkCache[slot] = chunk;
         chunkCacheValidMask |= bit;
@@ -3059,6 +3061,32 @@ public class CompensatedWorld {
         chunksChanged();
     }
 
+    /**
+     * Shows every column the server has not sent as one layer of stone whose top is {@code level}, with air above and
+     * below: the floor of a client standing at that level on terrain it kept from an earlier visit. Off outside a
+     * prediction that asks for it.
+     */
+    public void showKeptFloor(int level) {
+        int floorY = level - 1;
+        if (floorY < minHeight || floorY >= maxHeight) return;
+        PalettedSection states = PalettedSection.blocks();
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) {
+                states.getAndSet(CachedChunk.index(x, floorY & 15, z), BlockIds.STONE.defaultState());
+            }
+        }
+        CachedSection[] sections = new CachedSection[getHeight() >> 4];
+        sections[(floorY - minHeight) >> 4] = CachedSection.received(states, 16 * 16, 0);
+        keptFloor = new CachedChunk(sections, 0);
+        chunksChanged();
+    }
+
+    public void hideKeptFloor() {
+        if (keptFloor == null) return;
+        keptFloor = null;
+        chunksChanged();
+    }
+
     /** Whether a column sent for the chunk position is in flight in the client's current level. */
     public boolean hasInFlightColumn(int chunkX, int chunkZ) {
         if (inFlight.isEmpty()) return false;
@@ -3098,7 +3126,7 @@ public class CompensatedWorld {
     }
 
     public boolean isChunkLoaded(int chunkX, int chunkZ) {
-        if (inFlightView && !inFlight.isEmpty()) return getChunk(chunkX, chunkZ) != null;
+        if (keptFloor != null || inFlightView && !inFlight.isEmpty()) return getChunk(chunkX, chunkZ) != null;
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
         if (handledInFlight && !inFlight.isEmpty()) {
             InFlightColumn sent = inFlightOver(chunkPosition, chunks.get(chunkPosition));

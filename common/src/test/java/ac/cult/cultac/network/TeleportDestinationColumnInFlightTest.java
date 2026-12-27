@@ -471,6 +471,82 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /**
+     * A second teleport leaves the onGround of a client standing on kept terrain alone, so its next LivingEntity#travel
+     * is a ground sprint; Entity#move gives that zero vertical move onGround=false, so the one after it is an air sprint
+     * onto the kept floor.
+     */
+    @Test
+    void aSprintOnKeptTerrainThroughASecondTeleportRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            f.input(SPRINT_FORWARD);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            Vec3 at = FAR.add(0, 0, GROUND_SPRINT);
+            assertTrue(move(f, at, false).result().getFlags().isEmpty(), "accept tick");
+            double speed = GROUND_SPRINT * GROUND_DRAG + AIR_SPRINT;
+            assertHeld(f, move(f, at.add(0, 0, speed), true), "landing");
+
+            f.teleport(FAR, new RelativeFlag(0));
+            at = FAR.add(0, 0, GROUND_SPRINT);
+            PredictionResult ground = move(f, at, false).result();
+            assertTrue(ground.getFlags().isEmpty(), "ground sprint " + describe(ground));
+            speed = GROUND_SPRINT * GROUND_DRAG + AIR_SPRINT;
+            at = at.add(0, 0, speed);
+            assertHeld(f, move(f, at, true), "air sprint onto the floor");
+            speed = speed * AIR_DRAG + GROUND_SPRINT;
+            at = at.add(0, 0, speed);
+            assertHeld(f, move(f, at, true), "first step");
+            speed = speed * GROUND_DRAG + GROUND_SPRINT;
+            at = at.add(0, 0, speed);
+            assertHeld(f, move(f, at, true), "second step");
+            speed = speed * GROUND_DRAG + GROUND_SPRINT + 0.2F;
+            f.input(new ServerboundPlayerInput(true, false, false, false, true, false, true));
+            PredictionResult jump = move(f, at.add(0, JUMP_POWER, speed), false).result();
+            assertTrue(jump.getFlags().isEmpty(), "jump " + describe(jump));
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
+        }
+    }
+
+    @Test
+    void aSprintFasterThanTheGroundAllowsThroughASecondTeleportFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            move(f, FAR, false);
+            assertHeld(f, move(f, FAR, true), "standing");
+            f.teleport(FAR, new RelativeFlag(0));
+            f.input(SPRINT_FORWARD);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            PredictionResult ground =
+                    move(f, FAR.add(0, 0, 1.2 * GROUND_SPRINT), false).result();
+            assertFalse(ground.getFlags().isEmpty(), describe(ground));
+        }
+    }
+
+    /** A second teleport after a tick in the air: the client falls on its kept floor, then walks and jumps from it. */
+    @Test
+    void landingOnKeptTerrainAfterTwoTeleportsInTheAirRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            f.input(FORWARD);
+            assertTrue(move(f, FAR.add(0, 0, GROUND_WALK), false).result().getFlags().isEmpty(), "first accept tick");
+            f.teleport(FAR, new RelativeFlag(0));
+            Vec3 at = FAR.add(0, 0, AIR_WALK);
+            assertTrue(move(f, at, false).result().getFlags().isEmpty(), "second accept tick");
+            double speed = AIR_WALK * AIR_DRAG + AIR_WALK;
+            at = at.add(0, 0, speed);
+            assertHeld(f, move(f, at, true), "landing");
+            speed = speed * AIR_DRAG + GROUND_WALK;
+            f.input(new ServerboundPlayerInput(true, false, false, false, true, false, false));
+            PredictionResult jump = move(f, at.add(0, JUMP_POWER, speed), false).result();
+            assertTrue(jump.getFlags().isEmpty(), "jump " + describe(jump));
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+        }
+    }
+
+    private static final double AIR_DRAG = 0.91F;
+    private static final double GROUND_DRAG = 0.6F * 0.91F;
+    private static final double AIR_SPRINT = 0.98F * 0.025999999F;
+    private static final double GROUND_SPRINT = 0.98F * 0.1F * 1.3F;
+
     @Test
     void aWalkFasterThanTheGroundAllowsOnUnsentTerrainFlags() throws Exception {
         try (var f = teleportedTo(FAR)) {

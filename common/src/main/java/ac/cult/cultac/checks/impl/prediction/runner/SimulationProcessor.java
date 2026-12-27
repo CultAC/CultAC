@@ -1681,6 +1681,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             if (commit == null) {
                 // The movement's end state is resolved in the world it was predicted in.
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
+                if (result.isKeptFloorWorld()) {
+                    this.player.compensatedWorld.showKeptFloor(
+                            (int) result.getSimulationContext().getStart().y);
+                }
                 this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
                 this.player.compensatedWorld.setRestView(result.isClientRestWorld());
                 this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
@@ -1693,6 +1697,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         result.getSimulationContext().getWorldData().setEyeLeftInWater(this.lastWorldEyeInWater);
                     }
                 } finally {
+                    this.player.compensatedWorld.hideKeptFloor();
                     this.player.compensatedWorld.setInFlightView(false);
                     this.player.compensatedWorld.setClientOnlyView(false);
                     this.player.compensatedWorld.setRestView(false);
@@ -2625,7 +2630,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             AuthoredMovementFrame authoredMovementFrame,
             MovementProfile movementProfile,
             boolean memoise) {
-        PredictionResult selected = predictInFlightColumns(
+        PredictionResult selected = predictKeptFloor(
                 player,
                 startingVel,
                 lastPrediction,
@@ -2766,6 +2771,73 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             return selected;
         } finally {
             world.setClientOnlyView(false);
+            stepCollisionMemo.open(memoise);
+            collisionProbe.openGatherMemo(memoise);
+        }
+    }
+
+    /**
+     * {@link #predictInFlightColumns}, and when it fails while the client claims to stand on a column the server has
+     * not sent, the same with a floor at the client's level in every such column: LivingEntity#travel on terrain the
+     * client kept from an earlier visit.
+     */
+    private PredictionResult predictKeptFloor(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            LastInstance lastTickSkip,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile,
+            boolean memoise) {
+        PredictionResult selected = predictInFlightColumns(
+                player,
+                startingVel,
+                lastPrediction,
+                target,
+                start,
+                end,
+                lastTickSkip,
+                testing,
+                xRot,
+                yRot,
+                authoredMovementFrame,
+                movementProfile,
+                memoise);
+        if (selected.getFlags().isEmpty() || !this.groundHold.standsOnKeptFloor(selected)) return selected;
+        CompensatedWorld world = player.compensatedWorld;
+        // Both memos hold colliders gathered in the other world.
+        stepCollisionMemo.open(memoise);
+        collisionProbe.openGatherMemo(memoise);
+        world.setInFlightView(true);
+        world.showKeptFloor((int) start.y);
+        try {
+            PredictionResult kept = predictBorderWalls(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    lastTickSkip,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile,
+                    memoise);
+            if (!kept.getFlags().isEmpty() || kept.isExempt()) return selected;
+            kept.setInFlightWorld(true);
+            kept.setKeptFloorWorld(true);
+            return kept;
+        } finally {
+            world.hideKeptFloor();
+            world.setInFlightView(false);
             stepCollisionMemo.open(memoise);
             collisionProbe.openGatherMemo(memoise);
         }
