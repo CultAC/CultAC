@@ -48,6 +48,11 @@ public class PredictionResult {
     @ToString.Exclude
     JavaFallDistance.Moved javaCommittedMove;
 
+    /** The climb was already applied in travel, before the block entity tick. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean javaClimbBoost;
+
     /**
      * Velocities whose water hop ran before the column callbacks. Empty when every probe was blocked,
      * null when the commit left the hop to MovementModifiers.

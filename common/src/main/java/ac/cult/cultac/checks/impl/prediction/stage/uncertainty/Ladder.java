@@ -26,17 +26,17 @@ public class Ladder implements UncertaintyHandler {
 
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
-        boolean previousClimbBoost = lastResult != null
-                && lastResult
-                        .getSimulationContext()
-                        .getWorldData()
-                        .getClimbing()
-                        .determineOptimistically()
-                && !lastResult.getSimulationContext().usesFallFlyingMovement();
-        return !previousClimbBoost
+        return !mayCarryClimb(lastResult)
                 && (!context.getWorldData().getClimbingAtStart().determineOptimistically()
                         || context.usesFallFlyingMovement()
                         || context.getWorldData().mustBeInLiquid());
+    }
+
+    private static boolean mayCarryClimb(PredictionResult lastResult) {
+        return lastResult != null
+                && !lastResult.isJavaClimbBoost()
+                && lastResult.getSimulationContext().getWorldData().getClimbing().determineOptimistically()
+                && !lastResult.getSimulationContext().usesFallFlyingMovement();
     }
 
     /** The shove a trace holds beside its travel is an Entity#move of its own, which handleOnClimbable never sees. */
@@ -70,16 +70,8 @@ public class Ladder implements UncertaintyHandler {
             PredVector start,
             Vec3 end) {
         // TODO: Stop people in lava from climbing ladders
-        boolean previousClimbBoost = lastResult != null
-                && lastResult
-                        .getSimulationContext()
-                        .getWorldData()
-                        .getClimbing()
-                        .determineOptimistically()
-                && !lastResult.getSimulationContext().usesFallFlyingMovement();
-
         // LivingEntity#jumpOutOfFluid replaces the y a climb left before it.
-        if (previousClimbBoost && !start.hasReason(MovementModifiers.FLUID_HOP_REASON)) {
+        if (mayCarryClimb(lastResult) && !start.hasReason(MovementModifiers.FLUID_HOP_REASON)) {
             double maximumPossibleY = start.y;
             double minimumPossibleY = start.y;
 

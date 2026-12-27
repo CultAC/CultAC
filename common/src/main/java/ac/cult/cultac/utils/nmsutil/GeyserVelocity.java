@@ -74,17 +74,28 @@ public final class GeyserVelocity {
         PacketEntity actor =
                 context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle();
         if (actor.isDead || player.gamemode == GameMode.SPECTATOR) return state;
-        PredictionScratch scratch = PredictionScratch.of(player);
-        SimpleCollisionBox box =
-                movedToActualPose(scratch == null ? new SimpleCollisionBox() : scratch.geyserBox, context, end);
         boolean launch = canLaunch(actor, context.getVehicle() == null, player.isFlying, player.gamemode);
-        for (float cap : findIntersectingColumnCaps(player, box)) {
+        for (float cap : columnCapsAt(player, context, end)) {
             double distance = capFallDistance(state.fallDistance(), state.velocity().y);
             Vec3 velocity =
                     launch && state.velocity().y < cap ? state.velocity().add(0, LAUNCH_FORCE, 0) : state.velocity();
             state = new JavaInsideBlockEffects.State(distance, velocity, state.stuckSpeed());
         }
         return state;
+    }
+
+    public static boolean playerInPlume(CultPlayer player, SimulationContext context, Vec3 end) {
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)
+                && context.getVehicle() == null
+                && canLaunch(context.getEntities().getSelf(), true, player.isFlying, player.gamemode)
+                && !columnCapsAt(player, context, end).isEmpty();
+    }
+
+    private static List<Float> columnCapsAt(CultPlayer player, SimulationContext context, Vec3 end) {
+        PredictionScratch scratch = PredictionScratch.of(player);
+        SimpleCollisionBox box =
+                movedToActualPose(scratch == null ? new SimpleCollisionBox() : scratch.geyserBox, context, end);
+        return findIntersectingColumnCaps(player, box);
     }
 
     /** {@code context.getToActualPose().copy().offset(end.subtract(context.getEnd()))} written into {@code out}. */

@@ -309,10 +309,19 @@ public final class JavaMovementEngine implements MovementEngine {
         if (contextUsesExactEffects(result.getSimulationContext())) {
             var moved = JavaFallDistance.afterCollision(player, result, acceptedDiff);
             result.setJavaCommittedMove(moved);
-            Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(
-                    player, result, lastPrediction, moved.movement(), scratch);
             SimulationContext context = result.getSimulationContext();
             Vec3 end = context.getStart().add(moved.movement());
+            // LivingEntity#handleRelativeFrictionAndCalculateMovement replaces Y after moving. A plume's ticker
+            // needs that climb after gravity and drag, before the next tick can resolve Ladder.
+            result.setJavaClimbBoost(context.getWorldData().getClimbing() == DesyncStatus.TRUE
+                    && context.getKeys().jump()
+                    && VelocityTransformer.reportsJumping(player, context)
+                    && !player.isInBed
+                    && !context.getWorldData().maybeInLiquid()
+                    && !context.usesFallFlyingMovement()
+                    && GeyserVelocity.playerInPlume(player, context, end));
+            Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(
+                    player, result, lastPrediction, moved.movement(), scratch);
             var states = new ArrayList<JavaPredictionCarry.State>(velocities.size());
             List<Vec3> kept = context.isNoPhysics() ? keptStuckSpeeds(context, currentCarry) : null;
             // Entity#applyEffectsFromBlocks reads the ClientLevel, which holds the predictions the server never got.
