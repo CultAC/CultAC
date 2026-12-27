@@ -130,7 +130,7 @@ public class PacketSelfMetadataListener {
                 EntityMetadata.Entry frozen =
                         WatchableIndexUtil.getIndex(entityMetadata, WatchableIndexUtil.ENTITY_TICKS_FROZEN);
                 if (frozen != null) {
-                    player.sendTransaction();
+                    if (!hasSendTransaction) player.sendTransaction();
                     hasSendTransaction = true;
                     player.latencyUtils.addRealTimeTaskNow(() -> player.powderSnowFrozenTicks = (int) frozen.value());
                 }
