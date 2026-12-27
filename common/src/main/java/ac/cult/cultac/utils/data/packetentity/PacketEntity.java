@@ -948,6 +948,7 @@ public class PacketEntity {
             settledFlag = false;
         }
         if (dropped == spawnInterpolation) spawnInterpolation = null;
+        if (this instanceof PacketEntityPlayer remote && dropped == remote.pistonPath) remote.pistonPath = null;
         if (dropped.isFinished()) spareFinishedInterpolation = dropped;
         else spareInterpolation = dropped;
     }
@@ -1439,6 +1440,9 @@ public class PacketEntity {
     }
 
     private void syncDesyncClientPosToInterpolationTarget(ReachInterpolationData interpolationData) {
+        // RemotePlayer's InterpolationHandler can carry a piston move into its target. Only the packet
+        // handler updates the VecDeltaCodec base used by the next relative move.
+        if (this instanceof PacketEntityPlayer remote && interpolationData == remote.pistonPath) return;
         if (!interpolationData.usesSteppedInterpolation()
                 && interpolationData == newPacketLocation
                 && interpolationData.hasActiveInterpolationTarget()) {
@@ -1724,9 +1728,26 @@ public class PacketEntity {
         }
     }
 
-    /** The one position box the client holds the entity in, before and after its interpolation's next steps, else null. */
-    public @Nullable SimpleCollisionBox restingBox() {
+    /** The box at Level#tickBlockEntities, after RemotePlayer#aiStep but before the first piston moves. */
+    public @Nullable SimpleCollisionBox pistonBox(CultPlayer player) {
         if (riding != null || oldPacketLocation != null || newPacketLocation == null) return null;
+        if (this instanceof PacketEntityPlayer remote && hasActiveAiStepInterpolation()) {
+            if (!clientPhysicalPositionExact
+                    || !newPacketLocation.hasOnePositionAfterClientTick()
+                    || remote.profile != null && remote.actionSpectator(player.compensatedEntities.clientPlayerModes)) {
+                return null;
+            }
+            if (snappedPhysicalBox != null && newPacketLocation == remote.pistonPath) {
+                // Test the previous shove's carry against the world before the pistons advance. Rebase the
+                // current step so the normal entity tick starts here without carrying the same move twice.
+                carryInterpolationTargetByLocalPhysics(player);
+                newPacketLocation.setExactMovementLocation(snappedPhysicalBox);
+            }
+            // Avatar's pose and the scale refreshed in LivingEntity#tick size the box the sweep meets.
+            Vec3 feet = newPacketLocation.exactPositionAfterClientTickFromPhysical(clientPhysicalPosition);
+            return GetBoundingBox.getBoundingBoxFromPosAndSize(
+                    feet.x, feet.y, feet.z, avatarWidth(actionPose, scale), avatarHeight(actionPose, scale));
+        }
         List<SimpleCollisionBox> boxes = getPossibleMovementCollisionBoxCandidates();
         SimpleCollisionBox resting = boxes.getFirst();
         for (int i = 1; i < boxes.size(); i++) {
@@ -1747,10 +1768,16 @@ public class PacketEntity {
     }
 
     /**
-     * Places a resting entity at {@code box}, where an Entity#move of the client's own left it. Entity#setPos leaves the
-     * codec base alone: the server's next relative move adds to the last position it sent.
+     * Entity#move leaves a player's running InterpolationHandler at its last step. The next step sees
+     * the displacement unless a new packet starts another path from the shoved position.
      */
-    public void moveResting(SimpleCollisionBox box) {
+    public void moveByPiston(SimpleCollisionBox box) {
+        if (this instanceof PacketEntityPlayer remote && hasActiveAiStepInterpolation()) {
+            remote.pistonPath = newPacketLocation;
+            clientPhysicalPosition = positionFromCollisionBox(box);
+            snappedPhysicalBox = box;
+            return;
+        }
         Vec3 codecBase = desyncClientPos;
         setPositionRaw(box, clientPhysicalYaw, clientPhysicalPitch);
         markPositionInexact();

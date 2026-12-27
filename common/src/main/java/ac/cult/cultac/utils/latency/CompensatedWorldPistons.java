@@ -22,6 +22,7 @@ import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.PistonData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -909,7 +910,7 @@ public final class CompensatedWorldPistons {
     }
 
     /**
-     * The resting entities around the moving pistons that can push the player: PistonMovingBlockEntity shoves every
+     * Resting entities and interpolating players around the moving pistons: PistonMovingBlockEntity shoves every
      * entity on the client too, and one the server never moves stays where the shove left it. Only for the clients whose
      * look packets {@link PacketEntity} interpolates to the entity's own position. The vehicle the local player rides is
      * left to {@link #tickPlayerInPistonPushingArea}: its next travel takes the shove from the place it reported.
@@ -929,8 +930,9 @@ public final class CompensatedWorldPistons {
                     || entity.type == EntityTypeIds.SHULKER
                     || entity == selfRoot
                     || entity == serverRoot
+                    || entity.getRiding() != null
                     || !nearMovingPiston(entity)) continue;
-            SimpleCollisionBox box = entity.restingBox();
+            SimpleCollisionBox box = entity.pistonBox(player);
             if (box == null) continue;
             if (passes == null) passes = new ArrayList<>();
             passes.add(new EntityPass(entity, box));
@@ -940,6 +942,10 @@ public final class CompensatedWorldPistons {
 
     private boolean nearMovingPiston(PacketEntity entity) {
         Vec3 position = entity.clientPhysicalPosition;
+        if (position != null && nearMovingPiston(position.x, position.y, position.z)) return true;
+        // A long interpolation step may enter the sweep from outside the search area.
+        if (!(entity instanceof PacketEntityPlayer) || !entity.hasActiveAiStepInterpolation()) return false;
+        position = entity.exactPositionAfterClientTick(player);
         return position != null && nearMovingPiston(position.x, position.y, position.z);
     }
 
@@ -1165,23 +1171,21 @@ public final class CompensatedWorldPistons {
         }
     }
 
-    /** A resting remote entity's pass; Entity#limitPistonMovement counts its own shoves. */
+    /** A remote entity's pass; Entity#limitPistonMovement counts its own shoves. */
     private final class EntityPass extends ShovePass {
         private final PacketEntity entity;
-        private final SimpleCollisionBox resting;
         private final double[] deltas = new double[3];
 
-        private EntityPass(PacketEntity entity, SimpleCollisionBox resting) {
+        private EntityPass(PacketEntity entity, SimpleCollisionBox before) {
             super(
                     new Vec3(
-                            (resting.minX + resting.maxX) / 2.0D,
-                            resting.minY,
-                            (resting.minZ + resting.maxZ) / 2.0D),
-                    entity.toBoundingBox(player, resting.copy()),
+                            (before.minX + before.maxX) / 2.0D,
+                            before.minY,
+                            (before.minZ + before.maxZ) / 2.0D),
+                    entity.toBoundingBox(player, before),
                     entity.onGround,
                     false);
             this.entity = entity;
-            this.resting = resting;
         }
 
         @Override
@@ -1193,8 +1197,9 @@ public final class CompensatedWorldPistons {
 
         private void settle() {
             if (!moved || entity.getRiding() != null) return;
-            entity.moveResting(
-                    resting.copy().offset(position.x - from.x, position.y - from.y, position.z - from.z));
+            // Apply only the displacement to the position box the entity tick left, not the pose-sized sweep box.
+            entity.moveByPiston(entity.getPossibleMovementCollisionBoxes()
+                    .offset(position.x - from.x, position.y - from.y, position.z - from.z));
         }
     }
 
