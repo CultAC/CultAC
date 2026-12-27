@@ -1654,11 +1654,15 @@ public class PacketEntity {
     }
 
     public void eject() {
+        CompensatedEntities owner = this.tracker;
         if (riding != null && riding.passengers.remove(this) && riding.tracker != null) {
             riding.tracker.onPassengerRemoved();
         }
         this.riding = null;
-        this.heldSeat = null;
+        if (this.heldSeat != null) {
+            this.heldSeat = null;
+            if (owner != null) owner.onHeldSeatCleared();
+        }
     }
 
     public @Nullable CompensatedEntities getTracker() {

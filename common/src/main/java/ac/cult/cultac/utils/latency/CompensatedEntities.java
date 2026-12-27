@@ -123,6 +123,7 @@ public class CompensatedEntities {
     private final SimpleCollisionBox nearRiderScratch = new SimpleCollisionBox();
     // The riders given a heldSeat, until a ride tick below their vehicle.
     private final ArrayList<PacketEntity> heldRiders = new ArrayList<>();
+    private int activeHeldSeats;
     // The entities whose scale the client handled since their last tick, and those of them the ending tick ticks.
     private final ArrayList<PacketEntity> resizing = new ArrayList<>();
     private final ArrayList<PacketEntity> tickedResizing = new ArrayList<>();
@@ -167,6 +168,7 @@ public class CompensatedEntities {
         for (PacketEntity entity : entityMap.values()) untrack(entity);
         for (PacketEntity rider : heldRiders) rider.heldSeat = null;
         heldRiders.clear();
+        activeHeldSeats = 0;
         resizing.clear();
         tickedResizing.clear();
         entityMap.clear();
@@ -285,6 +287,13 @@ public class CompensatedEntities {
         trackedPassengers -= entity.passengers.size();
         if (entity instanceof PacketEntityRavager ravager) {
             player.checkManager.getExplosionHandler().onCountdownEnd(ravager);
+        }
+    }
+
+    /** Called when an entity clears its heldSeat so {@link #activeHeldSeats} stays current. */
+    public void onHeldSeatCleared() {
+        if (activeHeldSeats > 0 && --activeHeldSeats == 0) {
+            heldRiders.clear();
         }
     }
 
@@ -454,8 +463,20 @@ public class CompensatedEntities {
     }
 
     private void holdSeat(PacketEntity rider, PacketEntity.HeldSeat seat) {
+        boolean wasNull = rider.heldSeat == null;
         rider.heldSeat = seat;
-        if (!heldRiders.contains(rider)) heldRiders.add(rider);
+        if (wasNull) {
+            if (!heldRiders.contains(rider)) heldRiders.add(rider);
+            activeHeldSeats++;
+            if (heldRiders.size() > activeHeldSeats * 2 + 16) compactHeldRiders();
+        }
+    }
+
+    private void compactHeldRiders() {
+        for (int i = heldRiders.size() - 1; i >= 0; i--) {
+            if (heldRiders.get(i).heldSeat == null) heldRiders.remove(i);
+        }
+        activeHeldSeats = heldRiders.size();
     }
 
     /** Whether no client tick seats the passengers of {@code vehicle}: ClientLevel does not tick its root. */
@@ -488,23 +509,43 @@ public class CompensatedEntities {
 
     /** Seats the held riders of every root the client ticks. */
     public void seatHeldRiders() {
-        if (heldRiders.isEmpty()) return;
-        heldRiders.removeIf(rider -> rider.heldSeat == null);
-        for (int i = heldRiders.size() - 1; i >= 0; i--) {
-            PacketEntity root = i < heldRiders.size() ? rootOf(heldRiders.get(i)) : null;
-            if (root != null && isTicking(root) && !(areTicksFrozen() && !containsPlayer(root))) seatHeldRiders(root);
+        if (activeHeldSeats == 0) {
+            if (!heldRiders.isEmpty()) heldRiders.clear();
+            return;
         }
+        boolean frozen = areTicksFrozen();
+        for (int i = heldRiders.size() - 1; i >= 0; i--) {
+            PacketEntity rider = heldRiders.get(i);
+            if (rider.heldSeat == null) {
+                heldRiders.remove(i);
+                continue;
+            }
+            PacketEntity root = rootOf(rider);
+            if (root != null
+                    && isTicking(root)
+                    && !(frozen && !containsPlayer(root))
+                    && isTickingAt(rider, rider.heldSeat.box())) {
+                rider.heldSeat = null;
+                if (activeHeldSeats > 0) activeHeldSeats--;
+                heldRiders.remove(i);
+            }
+        }
+        if (heldRiders.isEmpty()) activeHeldSeats = 0;
     }
 
     // Entity#rideTick seats the riders of a ticked root; ClientLevel#tickPassenger skips one that does not tick itself.
-    private void seatHeldRiders(PacketEntity root) {
-        for (int i = heldRiders.size() - 1; i >= 0; i--) {
-            PacketEntity rider = heldRiders.get(i);
-            if (rider.heldSeat != null) {
-                if (rootOf(rider) != root || !isTickingAt(rider, rider.heldSeat.box())) continue;
-                rider.heldSeat = null;
+    private void seatHeldPassengers(PacketEntity vehicle, int depth) {
+        if (depth > entityMap.size()) return;
+        List<PacketEntity> passengers = vehicle.passengers;
+        for (int i = 0, size = passengers.size(); i < size; i++) {
+            PacketEntity passenger = passengers.get(i);
+            if (passenger.heldSeat != null && isTickingAt(passenger, passenger.heldSeat.box())) {
+                passenger.heldSeat = null;
+                onHeldSeatCleared();
             }
-            heldRiders.remove(i);
+            if (activeHeldSeats > 0 && !passenger.passengers.isEmpty()) {
+                seatHeldPassengers(passenger, depth + 1);
+            }
         }
     }
 
@@ -2079,7 +2120,12 @@ public class CompensatedEntities {
             @Nullable PacketEntity selfRoot,
             @Nullable PacketEntity serverRoot) {
         if (frozen && !containsPlayer(root)) return;
-        if (!heldRiders.isEmpty() && isTicking(root)) seatHeldRiders(root);
+        if (activeHeldSeats > 0
+                && root.getRiding() == null
+                && !root.passengers.isEmpty()
+                && isTicking(root)) {
+            seatHeldPassengers(root, 0);
+        }
         if (root == selfRoot || root == serverRoot) {
             tickEntityTree(root, tick);
         } else if (root != getSelf()) {
