@@ -60,9 +60,9 @@ final class JavaBubbleColumnHop {
         var context = result.getSimulationContext();
         double dy = velocity.y + 0.6F - scan.end().y + context.getStart().y;
         var box = scan.to().copy().offset(velocity.x, dy, velocity.z);
-        if (!JavaAutoJumpGeometry.loaded(player, box)
-                || !Collisions.isEmpty(player, box, scan.end().y)
-                || JavaAutoJumpGeometry.hasEntityCollision(player, box)) return false;
+        // BlockCollisions skips absent chunks and ClientChunkCache supplies empty cells for liquid reads.
+        if (!Collisions.isEmpty(player, box, scan.end().y) || JavaAutoJumpGeometry.hasEntityCollision(player, box))
+            return false;
 
         // LevelReader#containsAnyLiquid used exclusive ceil before findBlocksIn's inclusive floor.
         if (context.getVersion().isOlderThan(ClientVersion.V_26_3)) {

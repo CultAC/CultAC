@@ -5,6 +5,7 @@ import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -12,9 +13,14 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundForgetLevelChunk;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -87,6 +93,52 @@ class JavaBubbleColumnHopTest {
     void theProbeMovesHorizontallyWithTheDraggedVelocity() throws Exception {
         // The end box stops short of x=1. Only the shifted probe reaches the water beside it.
         assertRejected(exit(ClientVersion.V_26_3, Layout.SHIFTED_WATER, RISE, HOP + SURFACE), "VerticalOffset");
+    }
+
+    @Test
+    void anUnloadedNeighborDoesNotBlockTheShiftedProbe() throws Exception {
+        double pushed = HOP + SURFACE;
+        check(chunkEdge(false, pushed));
+        assertRejected(chunkEdge(false, pushed + 0.01), "VerticalOffset");
+        assertRejected(chunkEdge(false, RISE * 0.8F + SURFACE), "VerticalOffset");
+        check(chunkEdge(true, RISE * 0.8F + SURFACE));
+        assertRejected(chunkEdge(true, pushed), "VerticalOffset");
+    }
+
+    // Swimming west along a south wall, the left face moves from 1.20 to 1.06. Both fluid
+    // samples have their full neighborhood. Only the probe (min X .934) searches chunk -1.
+    private static PredictionResult chunkEdge(boolean wet, double next) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
+            var world = f.player.compensatedWorld;
+            f.water(new BlockPos(0, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
+            world.updateBlock(
+                    new BlockPos(1, TOP, 0), BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false));
+            if (wet) world.updateBlock(new BlockPos(0, TOP + 1, 0), BlockIds.WATER.defaultState());
+            for (int y = TOP; y <= TOP + 2; y++)
+                world.updateBlock(new BlockPos(1, y, 1), BlockIds.STONE.defaultState());
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
+
+            var forget = new ClientboundForgetLevelChunk(-1, 0);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.FORGET_LEVEL_CHUNK, forget, false);
+            new BasePacketWorldReader().onForgetLevelChunk(event, f.player, forget);
+            event.tasksAfter().forEach(Runnable::run);
+            assertTrue(world.isChunkLoaded(-1, 0));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(world.isChunkLoaded(-1, 0));
+
+            double dx = -0.14;
+            Vec3 start = new Vec3(1.5, TOP + 0.2, 1 - (double) 0.3F);
+            f.player.pose = Pose.SWIMMING;
+            f.place(start, new Vec3(dx, RISE, 0));
+            f.player.swimState.onClientTick(true, false, false);
+            f.player.isSprinting = true;
+            f.player.sprintState.onClientTick(true);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, true));
+            Vec3 at = start.add(dx, RISE, 0);
+            check(move(f, at, true, -75));
+            return move(f, at.add(dx * 0.9F, next, 0), true, -74.85F);
+        }
     }
 
     @Test
