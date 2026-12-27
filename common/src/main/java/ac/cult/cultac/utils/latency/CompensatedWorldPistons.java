@@ -35,6 +35,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,7 +49,7 @@ public final class CompensatedWorldPistons {
 
     private final CultPlayer player;
     private final CompensatedWorld world;
-    private final Set<PistonData> activePistons = new HashSet<>();
+    private final Set<PistonData> activePistons;
     // In creation order, the order Level#tickBlockEntities runs them in.
     private final Long2ObjectLinkedOpenHashMap<MovingPistonState> movingPistonStates =
             new Long2ObjectLinkedOpenHashMap<>();
@@ -75,6 +76,9 @@ public final class CompensatedWorldPistons {
     CompensatedWorldPistons(CultPlayer player, CompensatedWorld world) {
         this.player = player;
         this.world = world;
+        // Java Level#tickBlockEntities visits new tickers in registration order. An earlier
+        // block event can shove the player into a later sweep during the same pass.
+        this.activePistons = player.isBedrockMovement() ? new HashSet<>() : new LinkedHashSet<>();
     }
 
     public Set<PistonData> activePistons() {
