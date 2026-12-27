@@ -9,6 +9,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.blockplace.SmoketestPredictionSafety;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.TraverseBlocks;
@@ -21,6 +22,11 @@ public class PlaceHandler {
             CultPlayer player, ServerboundUseItem place) {
         return handleQueuedPlace(
                 player, true, place.yaw(), place.pitch(), place.sequence(), () -> handleUseItem(player, place));
+    }
+
+    /** {@link #handleQueuedUseItem} within {@link CompensatedWorld#repeatPrediction}, which files its blocks. */
+    public static @Nullable ClientBlockActions.Prediction repeatUseItem(CultPlayer player, ServerboundUseItem place) {
+        return atClientPosition(player, true, place.yaw(), place.pitch(), () -> handleUseItem(player, place));
     }
 
     /**
@@ -62,6 +68,27 @@ public class PlaceHandler {
                         0,
                         0,
                         () -> ClientBlockActions.predictUseOn(
+                                player,
+                                createUseItemOnBlockPlace(
+                                        player, place, player.getInventory().getHandItem(place.hand())))));
+    }
+
+    /** {@link #handleQueuedUseItemOn} within {@link CompensatedWorld#repeatPrediction}, which files its blocks. */
+    public static ClientBlockActions.Prediction repeatUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
+        return inClientLevel(
+                player, () -> atClientPosition(player, false, 0, 0, () -> handleUseItemOn(player, place)));
+    }
+
+    /** A use-on whose answer the client has handled: its blocks are the server's again, its hand is not. */
+    public static void handleAnsweredUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
+        inClientLevel(
+                player,
+                () -> atClientPosition(
+                        player,
+                        false,
+                        0,
+                        0,
+                        () -> ClientBlockActions.useOnAnswered(
                                 player,
                                 createUseItemOnBlockPlace(
                                         player, place, player.getInventory().getHandItem(place.hand())))));

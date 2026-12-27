@@ -42,9 +42,9 @@ class JavaSwimFlagEchoTest {
     /** Entity shared flags: crouching, sprinting, swimming. */
     private static final byte ECHO = 0x02 | 0x08 | 0x10;
     private static final BlockPos WATER = new BlockPos(0, FLOOR_Y + 1, 0);
-    private static final double Z = 1.2;
-    private static final double SWIM_INPUT = 0.98F * 0.02F;
-    private static final double SNEAK_INPUT = 0.98F * 0.3F * 0.1F;
+    static final double Z = 1.2;
+    static final double SWIM_INPUT = 0.98F * 0.02F;
+    static final double SNEAK_INPUT = 0.98F * 0.3F * 0.1F;
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
 
     @ParameterizedTest
@@ -120,12 +120,12 @@ class JavaSwimFlagEchoTest {
     }
 
     /** The recent water change passes, which the engine allows for in the tick after it. */
-    private static void settle(JavaTickFixture f) {
+    static void settle(JavaTickFixture f) {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /** The echo, then the swimmer's first tick with the sprint its client reports; the speed it moved with. */
-    private static double echoedSprint(JavaTickFixture f, double carried) {
+    static double echoedSprint(JavaTickFixture f, double carried) {
         sharedFlags(f, ECHO);
         command(f, PlayerCommandAction.START_SPRINTING);
         double speed = carried + SWIM_INPUT;
@@ -134,11 +134,11 @@ class JavaSwimFlagEchoTest {
         return speed;
     }
 
-    private static PredictionResult walk(JavaTickFixture f, double speed) {
+    static PredictionResult walk(JavaTickFixture f, double speed) {
         return f.tick(new Vec3(f.player.x - speed, FLOOR_Y, Z), true);
     }
 
-    private static JavaTickFixture crouched(ClientVersion version, boolean water) throws Exception {
+    static JavaTickFixture crouched(ClientVersion version, boolean water) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         if (water) f.water(WATER, WATER);
         f.player.xRot = 0.0F;
@@ -153,7 +153,7 @@ class JavaSwimFlagEchoTest {
         return f;
     }
 
-    private static void command(JavaTickFixture f, PlayerCommandAction action) {
+    static void command(JavaTickFixture f, PlayerCommandAction action) {
         var command = new ServerboundPlayerCommand(f.player.entityID, action, 0);
         new PacketEntityAction().onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, command), f.player, command);
     }

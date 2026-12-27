@@ -133,9 +133,8 @@ public class BoundingBoxSize {
 
         // Vanilla Entity#positionRider subtracts the rider's current, scaled attachment
         // after the vehicle supplies its passenger point, including for stationary seats.
-        var vehicleAttachment =
-                baseDimensions(passenger)
-                        .vehicleAttachment(passenger.scale, getAttachmentYaw(passenger, player), roundedMth);
+        var vehicleAttachment = baseDimensions(passenger)
+                .vehicleAttachment(passenger.scale, getAttachmentYaw(passenger, player), roundedMth);
         return new Vec3(
                 x + passengerAttachment.x - vehicleAttachment.x(),
                 y + passengerAttachment.y - vehicleAttachment.y(),
@@ -425,7 +424,9 @@ public class BoundingBoxSize {
             return version.isNewerThanOrEquals(ClientVersion.V_26_1) ? 0.6F : 0.45F;
         if (version.isNewerThanOrEquals(ClientVersion.V_26_1)) {
             if (path.equals("goat")) return 0.55F;
-            if (EntityTypeUtil.isHorseFamily(entity.type)) return 0.7F;
+            // AbstractChestedHorse#babyDimensions and Llama.BABY_DIMENSIONS stay half the adult's.
+            if (EntityTypeUtil.isHorseFamily(entity.type) && !EntityTypeUtil.isChestedHorseFamily(entity.type))
+                return 0.7F;
         }
         return 0.5F;
     }

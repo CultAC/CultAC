@@ -135,7 +135,7 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     /** Entity event 9 (Player#handleEntityEvent completes the use), at send, with its proof. */
     public void serverComplete(CultPlayer.TrackedTransaction proof) {
         if (!player.usesModernJavaItemUse()) return;
-        view.serverComplete(transaction(proof), now.getAsLong(), (long) (1_000_000_000D / sentTickRate));
+        view.serverComplete(transaction(proof), now.getAsLong());
     }
 
     /**

@@ -50,10 +50,10 @@ public final class ClientFluidQueries {
         return modelFluid(world.getBlockStateIdAt(pos));
     }
 
-    /** Uses the same owned shape cache as action raycasts. Ordinary fluid height queries stay uncached. */
-    public static VoxelShape raycastShape(CompensatedWorld world, BlockPos pos, int state) {
-        return FluidQueries.shape(
-                modelFluid(state), () -> modelFluid(world.getBlockStateIdAt(pos.getX(), pos.getY() + 1, pos.getZ())));
+    /** The shape the raycasts of the client's item uses hit. */
+    public static VoxelShape raycastShape(CultPlayer player, int state) {
+        SimFluidState fluid = modelFluid(state);
+        return FluidQueries.shape(fluid, player.clientFluidShapes.wholeBlock(fluid));
     }
 
     public static float height(CompensatedWorld world, BlockPos pos, SimFluidState fluid) {

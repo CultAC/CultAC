@@ -10,11 +10,17 @@ import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.Collection;
 
 public final class ExternalMovementUncertainty {
+    // Entity#collide leaves a client it stops against a block this close to it.
+    private static final double TOUCH = 1.0E-4;
+
     private ExternalMovementUncertainty() {}
 
     /**
@@ -87,7 +93,10 @@ public final class ExternalMovementUncertainty {
         return EntityPositionWorlds.mayStandOnEntity(player, start, ends);
     }
 
-    /** Whether the move goes further along a horizontal axis of the computed shove than a travel alone. */
+    /**
+     * Whether the move goes further along a horizontal axis of the computed shove than a travel alone, or ends at a
+     * block from the side only the shove takes the client to.
+     */
     private static boolean holdsSidewaysShove(
             CultPlayer player, SimulationContext context, Collection<Vec3> velocities) {
         Vec3 shove = player.compensatedWorld.pistons.unreportedMovement(context.getStart());
@@ -101,7 +110,30 @@ public final class ExternalMovementUncertainty {
         // LivingEntity#moveRelative on the ground with the sprint modifier, and jumpFromGround's sprint push.
         double input = context.getMoveRelativeSpeed(player, true, false, false) * 1.3D + 0.2D;
         return shove.x != 0.0D && moved.x * Math.signum(shove.x) > x + input
-                || shove.z != 0.0D && moved.z * Math.signum(shove.z) > z + input;
+                || shove.z != 0.0D && moved.z * Math.signum(shove.z) > z + input
+                || endsAtBlockItWasShovedPast(player, context, shove, moved);
+    }
+
+    /**
+     * Whether the client reported its position inside a block that now stands there, and {@code moved} goes along
+     * {@code shove} and ends touching that block's far side. Entity#collide lets no travel through a block, so the
+     * client came to that side by the shove, which the moving block it comes from does not stop.
+     */
+    private static boolean endsAtBlockItWasShovedPast(
+            CultPlayer player, SimulationContext context, Vec3 shove, Vec3 moved) {
+        SimpleCollisionBox end = context.getFromActualPose().offset(moved.x, moved.y, moved.z);
+        double x = Math.signum(shove.x);
+        double z = Math.signum(shove.z);
+        boolean touches = moved.x * x > TOUCH && meets(player, end, -x * TOUCH, 0.0D)
+                || moved.z * z > TOUCH && meets(player, end, 0.0D, -z * TOUCH);
+        return touches
+                && !Collisions.isEmpty(
+                        player, context.getFromActualPose().expand(-SimpleCollisionBox.COLLISION_EPSILON));
+    }
+
+    private static boolean meets(CultPlayer player, SimpleCollisionBox box, double x, double z) {
+        Vec3 moved = Collisions.collide(player, box, x, 0.0D, z, false);
+        return moved.x != x || moved.z != z;
     }
 
     /**
@@ -245,6 +277,82 @@ public final class ExternalMovementUncertainty {
                 currentShulker,
                 combined,
                 multiplyEnvelope(combined, context.getLastStuckSpeed()));
+    }
+
+    /**
+     * Where a piston pass leaves the client and the starts of the travel after it, and the blocks that travel ends at: -1 or 1 for the
+     * side of the axis, 2 for both sides and 0 for none.
+     */
+    public record ShoveEnd(Vec3 position, SimpleCollisionBox starts, int blockX, int blockZ) {
+        public boolean atBlock() {
+            return blockX != 0 || blockZ != 0;
+        }
+    }
+
+    /**
+     * {@code starts} where the computed piston pass before the travel leaves them: Entity#move with MoverType.PISTON
+     * moves the position alone, so the key input points from there. Where the travel ends at a block, Entity#collide
+     * cut the input toward it.
+     */
+    public static ShoveEnd afterShove(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult, SimpleCollisionBox starts) {
+        SimulationContext context = result.getSimulationContext();
+        ShoveEnd unshoved = new ShoveEnd(context.getStart(), starts, 0, 0);
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (trace == null || trace.collisionBaseOffset().horizontalDistanceSqr() == 0.0D) return unshoved;
+        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        if (pistons.reportsAfterBlockEntities()) return beforeShove(player, context, trace, starts, unshoved);
+        Vec3 shove = pistons.unreportedMovement(context.getStart());
+        if (shove == null || pistons.mayHaveMetEntity(context.getStart())) return unshoved;
+        Snapshot snapshot = capture(player, context, lastResult);
+        if (!snapshot.lastShulkerTargetEnvelope().isEmpty()
+                || !snapshot.currentShulkerTargetEnvelope().isEmpty()) return unshoved;
+        // The target is in the scale of the stuck speed, which MoverType.PISTON is not multiplied by.
+        double scale = context.getTargetScalarHoriz();
+        SimpleCollisionBox shoved = starts.copy().offset(shove.x * scale, 0.0D, shove.z * scale);
+        Vec3 moved = context.getPacketMovement();
+        // Where the pose is swimming ReportedKeyInput#travelInputsFrom takes the client as crawling or not.
+        Pose pose = context.getPose() == Pose.SWIMMING ? Pose.STANDING : context.getPose();
+        SimpleCollisionBox end = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                context.getStart().x + moved.x,
+                context.getStart().y + moved.y,
+                context.getStart().z + moved.z,
+                pose.width * context.getScale(),
+                pose.height * context.getScale());
+        return new ShoveEnd(
+                context.getStart().add(shove),
+                shoved,
+                side(meets(player, end, -TOUCH, 0.0D), meets(player, end, TOUCH, 0.0D)),
+                side(meets(player, end, 0.0D, -TOUCH), meets(player, end, 0.0D, TOUCH)));
+    }
+
+    /**
+     * The travel of a client that reports after block entities: it starts where the client reported, and the shove of
+     * {@code trace} follows it. The blocks are the ones at the travel's end, which the shove may have left.
+     * {@code unshoved} where no block ends the travel.
+     */
+    private static ShoveEnd beforeShove(
+            CultPlayer player,
+            SimulationContext context,
+            MovementTrace trace,
+            SimpleCollisionBox starts,
+            ShoveEnd unshoved) {
+        Vec3 stuck = context.getLastStuckSpeed();
+        if (stuck.x != 1.0D || stuck.z != 1.0D || !pushesFollowTravel(player, context.getWorldData().getPistonPushes()))
+            return unshoved;
+        Vec3 shove = trace.collisionBaseOffset();
+        Vec3 travelled = context.getPacketMovement().subtract(shove);
+        SimpleCollisionBox end = context.getFromActualPose().copy().offset(travelled.x, travelled.y, travelled.z);
+        ShoveEnd before = new ShoveEnd(
+                context.getStart(),
+                starts.copy().offset(shove.x, 0.0D, shove.z),
+                side(meets(player, end, -TOUCH, 0.0D), meets(player, end, TOUCH, 0.0D)),
+                side(meets(player, end, 0.0D, -TOUCH), meets(player, end, 0.0D, TOUCH)));
+        return before.atBlock() ? before : unshoved;
+    }
+
+    private static int side(boolean negative, boolean positive) {
+        return negative && positive ? 2 : positive ? 1 : negative ? -1 : 0;
     }
 
     private static SimpleCollisionBox push(PistonPushes pushes, boolean piston) {

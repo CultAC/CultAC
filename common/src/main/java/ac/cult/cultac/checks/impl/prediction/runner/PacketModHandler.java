@@ -169,12 +169,14 @@ public class PacketModHandler extends Check implements EngineCheck, PostPredicti
         boolean usedSecondBread =
                 predictionComplete.getPredictionResult().getInitialStartingVel().hasPacketModifier(this.secondBread);
 
-        // A pending correction replaces the state an exempt move starts from.
-        boolean beforePendingCorrection =
-                predictionComplete.isExempt() && player.getSetbackTeleportUtil().isPendingSetback();
+        // A pending correction replaces the state an exempt move starts from. On a column the server has unloaded the
+        // client may still collide with blocks the prediction lacks. MovementGate withholds both moves.
+        var setbacks = player.getSetbackTeleportUtil();
+        boolean unjudged =
+                predictionComplete.isExempt() && (setbacks.isPendingSetback() || setbacks.tooFarFromUnloadedChunk());
         if (this.secondBread != null
                 && this.secondBread.getOffset() > offsetToFlag
-                && !beforePendingCorrection
+                && !unjudged
                 && !player.compensatedEntities.getSelf().isDead
                 && player.gamemode != GameMode.SPECTATOR) {
             // TODO: Perhaps if the velocity overrode other velocities, we flag multiple times?

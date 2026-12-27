@@ -89,12 +89,7 @@ public final class ClientBlockActions {
         if (!player.usesModernJavaItemUse()
                 || !item.components().has("minecraft:consumable")
                 || placedCell(prediction, item, place) == null
-                || !DataTables.defaults()
-                        .registry()
-                        .block(item.definition().block())
-                        .bindings()
-                        .get("classHierarchy")
-                        .contains("net.minecraft.world.level.block.CropBlock")) return 0;
+                || !placesCrop(item)) return 0;
         var use = predict(player, new SimAction.Use(hand(place.getHand())), player.xRot, player.yRot)
                 .result();
         var active = use.decline() == null ? use.player().activeUse() : null;
@@ -106,6 +101,13 @@ public final class ClientBlockActions {
         var look = useOnLook(player, place);
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         predictUseOnSwing(player, prediction, place);
+        return prediction;
+    }
+
+    /** {@link #predictUseOn} with the stacks it leaves the client; its blocks are not applied. */
+    public static Prediction useOnAnswered(CultPlayer player, BlockPlace place) {
+        var prediction = predictUseOn(player, place);
+        if (prediction.result().decline() == null) applyInventory(player, prediction);
         return prediction;
     }
 
@@ -178,7 +180,8 @@ public final class ClientBlockActions {
         }
         var item = player.getInventory().getHandItem(hand);
         boolean wasUsingItem = player.isClientUsingItem();
-        var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
+        var prediction = player.clientFluidShapes.predict(
+                hand, () -> predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot));
         apply(player, prediction, null);
         var result = prediction.result();
         if (!wasUsingItem
@@ -200,7 +203,8 @@ public final class ClientBlockActions {
     public static @Nullable Prediction useWithheld(CultPlayer player, Hand hand) {
         if (player.getInventory().getHandItem(hand).is("minecraft:trident")) return null;
         boolean wasUsingItem = player.isClientUsingItem();
-        var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
+        var prediction = player.clientFluidShapes.predict(
+                hand, () -> predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot));
         var result = prediction.result();
         if (result.decline() != null) return prediction;
         // MultiPlayerGameMode#useItem sets the held item the use transformed to until the correction restores it.
@@ -294,6 +298,17 @@ public final class ClientBlockActions {
         if (cell == null) return;
         player.visibilityDebug.onBlockPlaced(cell);
         player.compensatedWorld.declaredPlacements().placed(cell, item);
+        if (placesCrop(item)) player.compensatedWorld.plantedCrop(cell);
+    }
+
+    /** Whether {@code item} places a block whose CropBlock#canSurvive reads LevelReader#getRawBrightness. */
+    private static boolean placesCrop(SimItemStack item) {
+        return DataTables.defaults()
+                .registry()
+                .block(item.definition().block())
+                .bindings()
+                .get("classHierarchy")
+                .contains("net.minecraft.world.level.block.CropBlock");
     }
 
     /** The cell BlockItem#place filled with the block of {@code item}, or {@code null} for any other outcome. */
@@ -446,7 +461,8 @@ public final class ClientBlockActions {
                 active,
                 new SimPlayer.Sight(
                         new Vec3(player.x, player.y + player.getEyeHeight(), player.z),
-                        player.compensatedEntities.getSelf().getBlockInteractionRange()),
+                        player.compensatedEntities.getSelf().getBlockInteractionRange(),
+                        player.clientFluidShapes::lookUp),
                 new EntityCollisionContext(
                         player.boundingBox.minY,
                         player.isServerShiftKeyDown(),

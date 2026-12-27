@@ -62,6 +62,7 @@ public class CompensatedWorld {
     private static final int RECENT_CLIENT_FLUID_CHANGE_TICKS = 3;
     private static final int RECENT_CHANGE_TRIM_PEAK = 64;
     private static final int MAX_PENDING_PREDICTIONS = 1024;
+    private static final int MAX_ANSWERS = 16;
     private static final int MAX_REINTERN_CONTENT_COMPARISONS_PER_TICK = 10;
     private static final int MAX_REINTERN_HASH_CALCULATIONS_PER_TICK = 50;
     private static final int MAX_REINTERN_ATTEMPTED_COMPARISONS_PER_TICK = 100;
@@ -183,6 +184,8 @@ public class CompensatedWorld {
     private int clientWireSequence;
     /** The newest block-changed ack sequence sent to the client: the server answered every prediction up to it. */
     private int answeredPredictionSequence = -1;
+    /** The last answers that reached a higher sequence, oldest first: the sequence and the ping written behind it. */
+    private final ArrayDeque<Answer> answers = new ArrayDeque<>();
     /** BlockStatePredictionHandler#lastTeleportSequence: the prediction sequence when the client last took a teleport. */
     private int lastTeleportPredictionSequence = -1;
 
@@ -195,6 +198,9 @@ public class CompensatedWorld {
     private @Nullable List<ReplacedBlock> replacedBlocks;
     private final UnsentSlotStart unsentSlotStart;
     private final DeclaredPlacements declaredPlacements;
+    /** Cells of {@link #plantedCrop} by the sequence of their use. */
+    private final Long2IntOpenHashMap unlitCrops = new Long2IntOpenHashMap();
+    private boolean cropsRefused;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<BlockEntityData> selectionOriginalBlockEntities =
             new Long2ObjectOpenHashMap<>();
@@ -870,6 +876,7 @@ public class CompensatedWorld {
         clientPredictionSequence = 0;
         clientWireSequence = 0;
         answeredPredictionSequence = -1;
+        answers.clear();
         lastTeleportPredictionSequence = -1;
         isCurrentlyPredicting = false;
         currentlyChangedBlocks.clear();
@@ -884,6 +891,7 @@ public class CompensatedWorld {
         refusedUnsupported.clear();
         unsentSlotStart.clear();
         declaredPlacements.clear();
+        unlitCrops.clear();
     }
 
     /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */
@@ -898,6 +906,10 @@ public class CompensatedWorld {
      * {@link #restOn}: the caller resyncs the client once the acknowledgement is written.
      */
     public boolean handlePredictionConfirmation(int prediction, int transaction) {
+        if (prediction > answeredPredictionSequence) {
+            if (answers.size() >= MAX_ANSWERS) answers.removeFirst();
+            answers.addLast(new Answer(prediction, transaction));
+        }
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
         unsentSlotStart.answered(prediction, transaction);
         declaredPlacements.answered(prediction, transaction);
@@ -1130,6 +1142,7 @@ public class CompensatedWorld {
             player.getGhostBlockMitigator().onClientAck(prediction);
             clientOnly.endUpTo(prediction);
             declaredPlacements.endUpTo(prediction);
+            unlitCrops.values().removeIf(sequence -> sequence <= prediction);
         });
     }
 
@@ -1158,6 +1171,30 @@ public class CompensatedWorld {
     public void forgetClientOnly(BlockPos pos, int sequence) {
         long position = pos.asLong();
         if (clientOnly.holds(position) && clientOnly.sequence(position) == sequence) clientOnly.forget(position);
+    }
+
+    /**
+     * A predicted use wrote a crop at {@code pos}. Its CropBlock#canSurvive reads the client's light, which is unknown.
+     * Until the client applies the acknowledgement of that use it holds either the crop or the block before it.
+     */
+    public void plantedCrop(BlockPos pos) {
+        if (!player.isBedrockMovement()) unlitCrops.put(pos.asLong(), clientWireSequence);
+    }
+
+    /** Whether the client may have refused a crop of {@link #plantedCrop}. */
+    public boolean mayRefuseUnlitCrops() {
+        return !unlitCrops.isEmpty();
+    }
+
+    /** {@code query} in the level of a client that refused every crop of {@link #plantedCrop}. */
+    public <T> T withoutUnlitCrops(java.util.function.Supplier<T> query) {
+        boolean previous = cropsRefused;
+        cropsRefused = true;
+        try {
+            return query.get();
+        } finally {
+            cropsRefused = previous;
+        }
     }
 
     /** Whether the movement from {@code from} to {@code to} meets the block at {@code pos}. */
@@ -1647,6 +1684,36 @@ public class CompensatedWorld {
         predictPastAction(localSequence, wireSequence, answeredBy, true, action);
     }
 
+    /**
+     * Predicts {@code action} for a use the client shows only now to have succeeded, under the counter and the wire
+     * sequence it was sent with. The server may have answered it already: the client's own change then ends at that
+     * answer's ping, and is not predicted once the client has handled it. Returns whether it was predicted.
+     */
+    public boolean repeatPrediction(int localSequence, int wireSequence, Runnable action) {
+        int answeredBy = answeredBy(wireSequence);
+        int received = player.lastTransactionReceived.get();
+        // A counter not reached yet belongs to a level the client has left.
+        if (isCurrentlyPredicting
+                || localSequence > clientPredictionSequence
+                || answeredBy != UnsentSlotStart.NOT_ANSWERED && received >= answeredBy) return false;
+        predictPastAction(localSequence, wireSequence, answeredBy, false, action);
+        return true;
+    }
+
+    /**
+     * The ping behind the first answer that covers {@code wireSequence}, the last one received where that answer is no
+     * longer kept, or {@link UnsentSlotStart#NOT_ANSWERED}.
+     */
+    private int answeredBy(int wireSequence) {
+        if (wireSequence > answeredPredictionSequence) return UnsentSlotStart.NOT_ANSWERED;
+        Answer oldest = answers.peekFirst();
+        if (oldest == null || answers.size() >= MAX_ANSWERS && wireSequence <= oldest.sequence()) {
+            return player.lastTransactionReceived.get();
+        }
+        for (Answer answer : answers) if (answer.sequence() >= wireSequence) return answer.transaction();
+        return player.lastTransactionReceived.get();
+    }
+
     /** {@link #predictEarlierAction} for an action of this client tick, whose pick came before it. */
     void predictActionOfThisTick(int localSequence, int wireSequence, int answeredBy, Runnable action) {
         predictPastAction(localSequence, wireSequence, answeredBy, false, action);
@@ -1708,6 +1775,8 @@ public class CompensatedWorld {
     }
 
     private record PredictionBatch(int wireSequence, List<BlockPos> blocks) {}
+
+    private record Answer(int sequence, int transaction) {}
 
     public static long chunkPositionToLong(int x, int z) {
         return ((x & 0xFFFFFFFFL) << 32L) | (z & 0xFFFFFFFFL);
@@ -1935,6 +2004,13 @@ public class CompensatedWorld {
 
     public boolean hasRecentClientWaterChanges(SimpleCollisionBox queryBox) {
         return hasRecentClientFluidChanges(queryBox, RECENT_FLUID_WATER);
+    }
+
+    /** {@link #hasRecentClientWaterChanges} for the block at {@code pos} alone. */
+    public boolean waterChangedRecently(BlockPos pos) {
+        long key = pos.asLong();
+        return recentClientFluidChanges.containsKey(key)
+                && (recentClientFluidChangeKinds.get(key) & RECENT_FLUID_WATER) != 0;
     }
 
     public boolean hasRecentClientLavaChanges(SimpleCollisionBox queryBox) {
@@ -2806,6 +2882,11 @@ public class CompensatedWorld {
     }
 
     private int blockStateIdAt(int x, int y, int z, boolean ownerRead) {
+        if (cropsRefused) {
+            long position = new BlockPos(x, y, z).asLong();
+            BlockPrediction crop = unlitCrops.containsKey(position) ? originalServerBlocks.get(position) : null;
+            if (crop != null) return stateIdOrAir(crop.getOriginalBlockId());
+        }
         // A view opened inside a pick exchanges the states of the world, which the pick's originals only hide.
         if (readingSelectionSnapshot && !viewWrite) {
             long position = new BlockPos(x, y, z).asLong();

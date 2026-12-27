@@ -28,6 +28,7 @@ import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Friction;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.SprintKeyStart;
 import java.util.List;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -161,6 +162,14 @@ public class SimulationContext implements DebugText.Recordable {
     @Setter
     KnownInput keys = KnownInput.DEFAULT;
 
+    /** See {@link CultPlayer#unreportedSprintHit}. */
+    @Setter
+    boolean unreportedSprintHit;
+
+    /** With {@link #unreportedSprintHit}: see {@link SprintKeyStart#allowed}. */
+    @Setter
+    boolean sprintAllowed;
+
     MainSupportingBlockData lastTickMainSupportingBlockData;
     Pose pose;
     float scale;
@@ -188,6 +197,10 @@ public class SimulationContext implements DebugText.Recordable {
 
     @Setter
     Vec3 requiredCurrentMoveStuckSpeed;
+
+    /** Whether an entity blocks AbstractBoat#floatBoat's landing in this context; UNKNOWN where nothing was assumed. */
+    @Setter
+    DesyncStatus boatEntryBlocked = DesyncStatus.UNKNOWN;
 
     /** Entity#noPhysics, which Player#tick sets for a client that is a spectator. */
     @Setter
@@ -330,6 +343,14 @@ public class SimulationContext implements DebugText.Recordable {
 
     public void setPistonShoveBeforeTravel(Vec3 shove) {
         pistonShoveBeforeTravel = shove;
+    }
+
+    /**
+     * Where this tick's Entity#baseTick finds the client: Level#tickBlockEntities of the tick before follows its
+     * LocalPlayer#sendPosition before 26.3, so a shove of that pass moved it from the place it reported.
+     */
+    public Vec3 getTravelStart() {
+        return pistonShoveBeforeTravel == null ? start : start.add(pistonShoveBeforeTravel);
     }
 
     public DesyncStatus getLastOnGround() {
@@ -746,6 +767,17 @@ public class SimulationContext implements DebugText.Recordable {
     }
 
     /**
+     * The most X/Z dampings a candidate from {@code start} may carry. Toggle-sprint mods call setSprinting(true) at the
+     * start of a tick while forward is held, so Player#attack damps the movement and clears a sprint the client never
+     * reported. A start with a server velocity or an explosion needs a sprint the client could have started.
+     */
+    public int getMostAttackSlows(PredVector start) {
+        boolean unreported =
+                unreportedSprintHit && keys.forward() && (sprintAllowed || start.packetModifiersLength() == 0);
+        return maxAttackSlow == 0 && unreported ? 1 : maxAttackSlow;
+    }
+
+    /**
      * The controller's sprint flag when Camel#getRiddenSpeed reads it. Minecraft#tick handles the attack key before
      * the level tick, so Player#causeExtraKnockback's setSprinting(false) holds through the camel's travel; the
      * passenger's LocalPlayer#aiStep then re-sprints before sendIsSprintingIfNeeded, so no STOP_SPRINTING is sent.
@@ -869,6 +901,8 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", horseInputs=").append(horseInputs);
         sb.append(", boatInputs=").append(boatInputs);
         sb.append(", keys=").append(keys);
+        sb.append(", unreportedSprintHit=").append(unreportedSprintHit);
+        sb.append(", sprintAllowed=").append(sprintAllowed);
         sb.append(", lastTickMainSupportingBlockData=").append(lastTickMainSupportingBlockData);
         sb.append(", pose=").append(pose);
         sb.append(", scale=").append(scale);
@@ -878,6 +912,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", normalizedRootClientVelocityAtPrediction=").append(normalizedRootClientVelocityAtPrediction);
         sb.append(", rootClientVelocityPendingAtPrediction=").append(rootClientVelocityPendingAtPrediction);
         sb.append(", requiredCurrentMoveStuckSpeed=").append(requiredCurrentMoveStuckSpeed);
+        sb.append(", boatEntryBlocked=").append(boatEntryBlocked);
         sb.append(", noPhysics=").append(noPhysics);
         sb.append(", profileCarry=").append(profileCarry);
         sb.append(", authoredInput=").append(authoredInput);

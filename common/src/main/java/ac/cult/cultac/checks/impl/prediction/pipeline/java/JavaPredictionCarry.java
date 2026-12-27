@@ -20,6 +20,22 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
         states = List.copyOf(states);
     }
 
+    /** Every carried state with x and z of its deltaMovement times {@code factor}; beside the unchanged ones where {@code open}. */
+    public JavaPredictionCarry withSpeedFactor(float factor, boolean open) {
+        var next = new ArrayList<State>(states.size() * (open ? 2 : 1));
+        for (var state : states) {
+            Vec3 velocity = state.velocity();
+            if (open) addOnce(next, state);
+            addOnce(
+                    next,
+                    new State(
+                            new Vec3(velocity.x * factor, velocity.y, velocity.z * factor),
+                            state.fallDistance(),
+                            state.stuckSpeed()));
+        }
+        return new JavaPredictionCarry(actor, fallDistance, next);
+    }
+
     /** LocalPlayer#onGameModeChanged changes only deltaMovement.Y of every carried state. */
     public JavaPredictionCarry withVelocityY(double y) {
         var next = new ArrayList<State>(states.size());

@@ -244,8 +244,8 @@ class UntrackedRiderTest {
         // Players tick on every client, loaded chunk or not; the test world has no chunks.
         add(player, VEHICLE, EntityTypeIds.PLAYER, 12, 0);
         add(player, MOUNTED, EntityTypeIds.PLAYER, 12, 0);
-        add(player, OWN_VEHICLE, EntityTypeIds.ZOMBIE, 10, 4);
-        add(player, CO_RIDER, EntityTypeIds.ZOMBIE, 10, 4);
+        add(player, OWN_VEHICLE, EntityTypeIds.PLAYER, 10, 4);
+        add(player, CO_RIDER, EntityTypeIds.PLAYER, 10, 4);
         add(player, BOAT_VEHICLE, EntityTypeIds.OAK_BOAT, -12, 0);
         add(player, RIDING_BOAT, EntityTypeIds.OAK_BOAT, -12, 0);
         mount(player, VEHICLE, MOUNTED);
