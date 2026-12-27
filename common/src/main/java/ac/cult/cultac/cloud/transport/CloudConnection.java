@@ -267,7 +267,11 @@ public final class CloudConnection {
     private volatile long lastLifeNanos = -1;
 
     private final Backoff backoff = new Backoff(
-            MIN_BACKOFF, MAX_BACKOFF, STABLE_NANOS, BACKOFF_SPREAD, () -> ThreadLocalRandom.current().nextDouble());
+            MIN_BACKOFF,
+            MAX_BACKOFF,
+            STABLE_NANOS,
+            BACKOFF_SPREAD,
+            () -> ThreadLocalRandom.current().nextDouble());
     private final SocketLiveness liveness;
     private final LongSupplier clock;
     private boolean failing;
@@ -1561,7 +1565,10 @@ public final class CloudConnection {
                         if (reply instanceof IntakeWire.TeamStateReply state) {
                             Team team = teamSocket;
                             if (team != null && team.generation() == generation) {
-                                owner.team().state(team, state.enabled());
+                                owner.team()
+                                        .state(
+                                                team,
+                                                new TeamSocket.State(state.enabled(), state.nodes(), state.revision()));
                             }
                             continue;
                         }

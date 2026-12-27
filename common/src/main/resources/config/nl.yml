@@ -247,8 +247,8 @@ cloud:
   # punishments run there as everywhere else. On a server, a name matching proxy-id stops the capture on the whole
   # server. Empty captures every backend.
   uncaptured-servers: []
-  # When true, the upload sockets also report the UUID, name and portal role (viewer, moderator or admin) of
-  # players holding cult.portal.viewer, .moderator or .admin, and the stored role of synced players who are offline
+  # When true, the upload sockets also report the UUID, name, portal role (viewer, moderator or admin) and
+  # cult.portal.* permissions of players holding any, and the stored ones of synced players who are offline
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
