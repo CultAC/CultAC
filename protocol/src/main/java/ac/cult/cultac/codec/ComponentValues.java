@@ -17,6 +17,7 @@ import io.netty.buffer.Unpooled;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -62,11 +63,13 @@ final class ComponentValues {
     }
 
     static CompoundTag patch(Item item, CodecContext context) {
-        var patch = new CompoundTag();
-        for (var data : item.dataContainer().data().values()) {
-            String name = Key.stripMinecraftNamespace(data.key().identifier());
+        var values = item.dataContainer().data().values();
+        if (values.isEmpty()) return new CompoundTag();
+        var patch = new CompoundTag(LinkedHashMap.newLinkedHashMap(values.size()));
+        for (var data : values) {
+            String key = ValueContext.qualified(data.key().identifier());
             patch.put(
-                    (data.isEmpty() ? "!" : "") + Key.namespaced(name),
+                    data.isEmpty() ? "!" + key : key,
                     data.isEmpty() ? new CompoundTag() : component(data, context));
         }
         return patch;
@@ -79,7 +82,7 @@ final class ComponentValues {
     static final class ItemComponents {
         private final Item item;
         private final ValueContext context;
-        private final CompoundTag patch = new CompoundTag();
+        private final CompoundTag patch;
         private CompoundTag layouts;
         private final ArrayList<ValueContext> forks;
         /** The namespaced key of each present component, in the order of {@link #forks}. */
@@ -89,16 +92,18 @@ final class ComponentValues {
             this.item = item;
             this.context = context;
             var values = item.dataContainer().data().values();
+            this.patch = values.isEmpty()
+                    ? new CompoundTag()
+                    : new CompoundTag(LinkedHashMap.newLinkedHashMap(values.size()));
             forks = new ArrayList<>(values.size());
             keys = new ArrayList<>(values.size());
             for (var data : values) {
-                String name = Key.stripMinecraftNamespace(data.key().identifier());
+                String key = ValueContext.qualified(data.key().identifier());
                 if (data.isEmpty()) {
-                    patch.put("!" + Key.namespaced(name), new CompoundTag());
+                    patch.put("!" + key, new CompoundTag());
                     continue;
                 }
                 var fork = context.fork();
-                String key = Key.namespaced(name);
                 patch.put(key, component(data, fork));
                 forks.add(fork);
                 keys.add(key);
