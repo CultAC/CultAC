@@ -1837,13 +1837,13 @@ public class CollisionModifier implements UncertaintyHandler {
         if (low <= 1.0E-7 && high >= -1.0E-7) return false;
         boolean positive = low > 0.0D;
         double move = positive ? high : low;
-        if (player.compensatedWorld.pistons.mayStopMove(grabBoxesBB, from, axis, positive)) return false;
-
         double reach = (alongX
                         ? Math.max(Math.abs(requested.minX), Math.abs(requested.maxX))
                         : Math.max(Math.abs(requested.minZ), Math.abs(requested.maxZ)))
                 + horizontalInputReach
                 + Math.abs(move);
+        if (player.compensatedWorld.pistons.mayStopMove(grabBoxesBB, from, axis, positive, reach)) return false;
+
         double across = (alongX
                         ? Math.max(Math.abs(requested.minZ), Math.abs(requested.maxZ))
                         : Math.max(Math.abs(requested.minX), Math.abs(requested.maxX)))

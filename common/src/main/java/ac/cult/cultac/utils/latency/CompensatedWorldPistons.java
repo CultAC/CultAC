@@ -343,15 +343,15 @@ public final class CompensatedWorldPistons {
 
     /**
      * Whether a moving piston's collision shape that reaches {@code query} can stop {@code moving} along {@code axis},
-     * toward its positive end when {@code positive}, at any progress. VoxelShape#collideX stops a move only at a solid
-     * cell that starts past the moving box's leading face less 1.0E-7, a shape's cells split each of its boxes at every
-     * coordinate of the shape, and the shape moves only along its piston's axis as it progresses.
+     * within {@code reach} toward its positive end when {@code positive}, at any progress.
+     * VoxelShape#collideX stops a move only at a solid cell starting past the leading face less 1.0E-7.
+     * Each coordinate of the shape can split its boxes into cells.
      */
     public boolean mayStopMove(
-            SimpleCollisionBox query, SimpleCollisionBox moving, Collisions.Axis axis, boolean positive) {
+            SimpleCollisionBox query, SimpleCollisionBox moving, Collisions.Axis axis, boolean positive, double reach) {
         if (movingPistonStates.isEmpty()) return false;
         for (MovingPistonState movingPiston : movingPistonStates.values()) {
-            if (movingPiston.mayStopMove(world, query, moving, axis, positive)) return true;
+            if (movingPiston.mayStopMove(world, query, moving, axis, positive, reach)) return true;
         }
         return false;
     }
@@ -1585,7 +1585,19 @@ public final class CompensatedWorldPistons {
                 SimpleCollisionBox query,
                 SimpleCollisionBox moving,
                 Collisions.Axis axis,
-                boolean positive) {
+                boolean positive,
+                double reach) {
+            boolean alongX = axis == Collisions.Axis.X;
+            boolean perpendicular = (alongX ? direction.getStepZ() : direction.getStepX()) != 0;
+            if (perpendicular && (!source || extending)) {
+                int state = source
+                        ? BlockProps.FACING.with(BlockIds.PISTON_HEAD.defaultState(), direction.get3DDataValue())
+                        : movedState;
+                VoxelShape shape = level.geometry().collision(state, pos);
+                if ((source || shape == Shapes.block()) && !hasReachableCell(shape, moving, axis, positive, reach)) {
+                    return false;
+                }
+            }
             List<SimpleCollisionBox> base = new ArrayList<>();
             if (!extending && source && BlockFamilies.PISTON_BASE.test(movedState)) {
                 for (SimpleCollisionBox box : NativeBlockCollisionHelper.toBoxes(
@@ -1595,6 +1607,22 @@ public final class CompensatedWorldPistons {
             }
             if (sweepMayStop(level, 0.0F, base, query, moving, axis, positive)) return true;
             return source && sweepMayStop(level, 0.5F, base, query, moving, axis, positive);
+        }
+
+        // VoxelShape#collideX begins beyond the cell holding the leading face. Across a horizontal
+        // extending head the plate and rod keep the same cuts even when the rod shortens. A full
+        // block keeps one cell. Vertical heads and retracting bases can add cuts during optimization.
+        private boolean hasReachableCell(
+                VoxelShape shape, SimpleCollisionBox moving, Collisions.Axis axis, boolean positive, double reach) {
+            int grid = axis == Collisions.Axis.X ? 0 : 2;
+            int origin = grid == 0 ? pos.getX() : pos.getZ();
+            double face = positive ? max(moving, axis) : min(moving, axis);
+            for (int i = 0; i < shape.coordinateCount(grid) - 1; i++) {
+                double edge = origin + shape.coordinateAt(grid, positive ? i : i + 1);
+                double distance = positive ? edge - face : face - edge;
+                if (distance >= -1.0E-7 && distance <= reach + 1.0E-7) return true;
+            }
+            return false;
         }
 
         /**
