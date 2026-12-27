@@ -5,12 +5,14 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.StuckEdgeData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -429,10 +431,39 @@ public final class VelocityCandidates {
                 || result.getAcceptedClosestToTarget() == null) {
             return fallback;
         }
-        return result.getValidMovements()
-                .getClosestTrace()
-                .preCollisionVelocity()
-                .add(acceptedInput(result));
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        Vec3 velocity = trace.preCollisionVelocity();
+        SimulationContext context = result.getSimulationContext();
+        if (context.getVehicle() == null
+                && context.getWorldData().getInFlowingLiquid() != DesyncStatus.FALSE
+                && !result.getPlayer().isBedrockMovement()
+                && result.getPlayer().getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)) {
+            // checkFallDamage tests the velocity including baseTick's current and moveRelative, before
+            // restitution. A large enough move rules out the minimum even at a wall. A short move ending
+            // at a wall can hide velocity or input in FluidPush's disk, so keep the pre-collision estimate.
+            FluidPush.Current current = FluidPush.currentAt(trace.position());
+            if (current != null && current.before().x == velocity.x && current.before().z == velocity.z) {
+                Vec3 moved = result.getLegacyLikePredictionVector();
+                if (!FluidCurrent.belowMinimumPushThreshold(moved.x, moved.z)) return moved;
+                CollideAxisData collide = result.getCollideAxisData();
+                // Player#maybeBackOffFromEdge can also shorten the move without changing deltaMovement,
+                // including over gaps narrower than a back-off step.
+                // An unresolved entity shape can hide a clipped axis without recording a face.
+                StuckEdgeData edge = context.getWorldData().getSneak();
+                if (collide.getUnknown().isEmpty()
+                        && !edge.isOnEdge()
+                        && !edge.isGap()
+                        && !endsAtWall(collide.getX(), moved.x)
+                        && !endsAtWall(collide.getZ(), moved.z)) return moved;
+            }
+        }
+        return velocity.add(acceptedInput(result));
+    }
+
+    private static boolean endsAtWall(CollideAxisData.CollideResult axis, double moved) {
+        return axis.isLikelyCollide()
+                && (Math.abs(axis.getResult() - moved) <= CLIENT_ONLY_CONTACT
+                        || Math.abs(axis.farthestFace(axis.getSide()) - moved) <= CLIENT_ONLY_CONTACT);
     }
 
     /** The accepted LivingEntity#moveRelative input: the circular allowance the closest movement used. */
