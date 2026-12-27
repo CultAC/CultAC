@@ -4,12 +4,15 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -18,6 +21,8 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * A ridden horse sinks onto the floor of deep water in a corner and floats up along the walls while its rider drives
@@ -39,6 +44,8 @@ class HorseWaterFloatTest {
     /** The sink the horse lands from, and how far above the floor it starts. */
     private static final double SINK = -0.38256221753731146;
     private static final double ABOVE_FLOOR = 0.05568513103004591;
+    /** Less than the tolerance of a height comparison. */
+    private static final double HAIR = 0.0004;
     /** The first rise off the floor: the landing leaves no vertical motion. */
     private static final double FIRST_RISE = 0.0D * FLUID_DRAG - FLUID_GRAVITY + FLOAT;
 
@@ -68,6 +75,42 @@ class HorseWaterFloatTest {
         }
     }
 
+    /** Entity#move sets onGround only on a vertical collision, so a sink that ends a hair above the floor has none. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    void aSinkThatEndsJustAboveTheFloorIsOffTheGround(ProtocolVersion protocol, ClientVersion version)
+            throws Exception {
+        try (JavaTickFixture f = sinkTo(new JavaTickFixture(protocol, version), HAIR);
+                var ignored = observeOnly()) {
+            assertVehicleExact(f.rideTick(CORNER.add(0, HAIR, 0), false), 1);
+            assertEquals(0, f.player.checkManager.getCheck(VehicleGround.class).violations);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    void aSinkOntoTheFloorIsOnTheGround(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (JavaTickFixture f = sinkTo(new JavaTickFixture(protocol, version), -0.01);
+                var ignored = observeOnly()) {
+            PredictionResult landing = f.rideTick(CORNER, false);
+            assertTrue(f.player.checkManager.getCheck(VehicleGround.class).violations > 0, describe(landing));
+        }
+    }
+
+    /** One tick of {@link #SINK} in deep water, after which the floated travel ends {@code above} the floor. */
+    private static JavaTickFixture sinkTo(JavaTickFixture f, double above) {
+        Vec3 at = CORNER.add(0, above - (SINK * FLUID_DRAG - FLUID_GRAVITY + FLOAT), 0);
+        mount(f, at.add(0, -SINK, 0));
+        f.player.platformPlayer = MountDuringLinearInterpolationTest.inWorld();
+        f.player.setExperimentalChecks(true);
+        VehicleGround ground = f.player.checkManager.getCheck(VehicleGround.class);
+        ground.setEnabled(true);
+        ground.reload();
+        assertVehicleExact(f.rideTick(at, false), 0);
+        assertEquals(0, ground.violations);
+        return f;
+    }
+
     /** Lands the horse on the floor, then floats it up for {@code ticks} ticks; where it ends. */
     private static Vec3 floatUp(JavaTickFixture f, int ticks) {
         assertVehicleExact(f.rideTick(CORNER, true), -1);
@@ -91,6 +134,10 @@ class HorseWaterFloatTest {
      * the floor in their corner, sprinting into them with jump held.
      */
     private static JavaTickFixture mount(JavaTickFixture f) {
+        return mount(f, CORNER.add(0, ABOVE_FLOOR, 0));
+    }
+
+    private static JavaTickFixture mount(JavaTickFixture f, Vec3 start) {
         f.water(new BlockPos(-3, FLOOR_Y, -3), new BlockPos(3, FLOOR_Y + 3, 3));
         for (int y = FLOOR_Y; y < FLOOR_Y + 3; y++) {
             for (int i = -3; i <= 3; i++) {
@@ -99,7 +146,6 @@ class HorseWaterFloatTest {
             }
         }
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-        Vec3 start = CORNER.add(0, ABOVE_FLOOR, 0);
         f.player.xRot = f.player.lastTickXRot = YAW;
         f.player.yRot = f.player.lastTickYRot = 0.0F;
         f.place(start, Vec3.ZERO);

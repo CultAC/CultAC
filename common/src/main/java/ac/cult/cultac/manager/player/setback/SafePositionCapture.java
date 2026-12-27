@@ -156,7 +156,8 @@ public final class SafePositionCapture {
             if (!player.isBedrockMovement()
                     && moved != null
                     && (player.compensatedWorld.meetsUnansweredPrediction(moved.getStart(), moved.getEnd())
-                            || completedPrediction.isClientRestWorld())) return;
+                            || completedPrediction.isClientRestWorld()
+                            || completedPrediction.isKeptFloorWorld())) return;
             SetbackPosWithVector safe = new SetbackPosWithVector(to, afterTickFriction, profileState)
                     .provenBy(
                             SetbackEntity.of(player.getRidingVehicleId()),

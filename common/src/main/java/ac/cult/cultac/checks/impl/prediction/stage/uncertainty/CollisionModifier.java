@@ -463,8 +463,9 @@ public class CollisionModifier implements UncertaintyHandler {
                 && collide.getYPos().isLikelyCollide()
                 && start.y > 0
                 && start.y > collide.getYPos().getResult()
-                // Mirrored: a ceiling up to 1e-7 below the head can clip a rise slightly downward.
-                && end.y >= Math.min(0.0D, collide.getYPos().getResult())) {
+                // Mirrored: a ceiling up to 1e-7 below the head can clip a rise slightly downward. The probe raises its
+                // box to the ceiling, so its own result shows none of that overlap; the pose boxes' faces do.
+                && end.y >= Math.min(-SimpleCollisionBox.COLLISION_EPSILON, collide.getYPos().getResult())) {
             if (collide.hasCeilingFaces()) {
                 // Entity#collide moves along Y first: a rise ends at the ceiling face of the client's pose box.
                 double clipped = collide.closestCeilingEnd(start.y, end.y);
