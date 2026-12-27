@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.checks.ReportedKeyInput;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.CollideAxisData.CollideResult;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Collisions;
@@ -30,6 +31,12 @@ final class JavaBubbleColumnHop {
 
         // Reconstruct a movement the wall actually shortened by Mth.equal's threshold.
         var inputs = ReportedKeyInput.liquidTravelInputs(player, context, result.getInitialStartingVel());
+        // LocalPlayer#aiStep cannot crouch where even that pose doesn't fit. In water
+        // Entity#isVisuallyCrawling is false, so modifyInput uses the same keys as a swimmer.
+        Vec3 start = context.getStart();
+        if (inputs == null
+                && !player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, start.x, start.y, start.z))
+            inputs = ReportedKeyInput.swimmingTravelInputs(player, result);
         if (inputs == null) return false;
         var trace = result.getValidMovements().getClosestTrace();
         Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(context);

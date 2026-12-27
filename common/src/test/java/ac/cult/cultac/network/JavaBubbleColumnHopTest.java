@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockProps;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -108,6 +109,52 @@ class JavaBubbleColumnHopTest {
         double jumped = HOP + SURFACE + 0.04F;
         check(exit(ClientVersion.V_1_21_11, Layout.JUMP, RISE, jumped));
         assertRejected(exit(ClientVersion.V_1_21_11, Layout.JUMP, RISE, jumped + 0.01), "VerticalOffset");
+    }
+
+    @Test
+    void descendingOutOfACoveredColumnHopsBeforeItsLastPush() throws Exception {
+        check(coveredExit(HOP + 0.06, null));
+        assertRejected(coveredExit(HOP + 0.07, null), "VerticalOffset");
+        assertRejected(coveredExit(HOP, null), "VerticalOffset");
+    }
+
+    @Test
+    void theNextProbeHitsTheLidOverPlainWater() throws Exception {
+        double pushed = HOP + 0.06;
+        check(coveredExit(pushed, pushed * 0.8F - 0.005));
+    }
+
+    // Slide east along the south wall. The Y segment overlaps the column by .005, then X leaves it.
+    // The top trapdoor forces the low pose without sprint. The probe tops are 1.735 and 2.003 above
+    // the water block's base, on opposite sides of the lid at 1 + 13/16.
+    private static PredictionResult coveredExit(double rise, Double next) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
+            var world = f.player.compensatedWorld;
+            int bubble = BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false);
+            world.updateBlock(new BlockPos(0, TOP, 0), bubble);
+            var registry = DataTables.defaults().registry();
+            int lid = registry.with(registry.block("minecraft:oak_trapdoor").defaultState(), "half", "top");
+            for (int x = 0; x <= 2; x++) {
+                world.updateBlock(new BlockPos(x, TOP + 1, 0), lid);
+                for (int y = TOP; y <= TOP + 1; y++) {
+                    world.updateBlock(new BlockPos(x, y, 1), BlockIds.STONE.defaultState());
+                }
+            }
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
+            Vec3 start = new Vec3(1.295, TOP + 0.62, 1 - (double) 0.3F);
+            double dx = 0.15;
+            f.player.pose = Pose.SWIMMING;
+            f.place(start, new Vec3(dx, -0.1, 0));
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            Vec3 at = start.add(dx, -0.1, 0);
+            check(move(f, at, true, 15));
+            Vec3 afterHop = at.add(dx * 0.8F, rise, 0);
+            PredictionResult result = move(f, afterHop, true, 15);
+            if (next == null) return result;
+            check(result);
+            return move(f, afterHop.add(dx * 0.8F * 0.8F, next, 0), true, 15);
+        }
     }
 
     private static void check(PredictionResult result) {
