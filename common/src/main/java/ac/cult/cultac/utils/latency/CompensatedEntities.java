@@ -334,11 +334,11 @@ public class CompensatedEntities {
      * it at its seat.
      */
     private boolean isSeatedShulker(PacketEntity entity) {
+        if (entity.type != EntityTypeIds.SHULKER) return false;
         PacketEntity vehicle = entity.getRiding();
         return vehicle != null
                 && vehicle != playerEntity
                 && vehicle.getRiding() == null
-                && entity.type == EntityTypeIds.SHULKER
                 && !player.isBedrockMovement();
     }
 
@@ -383,6 +383,7 @@ public class CompensatedEntities {
      */
     public boolean isUntrackedRider(PacketEntity entity) {
         if (entity.getRiding() == null || isSeatedShulker(entity)) return false;
+        if (playerEntity.getRiding() == null && vehicles.serverPlayerVehicle == null) return true;
         return isUntrackedRider(entity, selfRidingRoot(), serverVehicleRoot());
     }
 
@@ -2086,15 +2087,14 @@ public class CompensatedEntities {
     public boolean forEachTrackedEntityBeforeSelf(Consumer<PacketEntity> tick) {
         rootsAfterSelf.clear();
         rootsAfterSelfTick = null;
-        if (selfRidingRoot() != null || serverVehicleRoot() != null) {
+        if ((playerEntity.getRiding() != null || vehicles.serverPlayerVehicle != null)
+                && (selfRidingRoot() != null || serverVehicleRoot() != null)) {
             forEachTrackedEntity(tick);
             return false;
         }
-        long selfOrder = getSelf().getClientTickOrder();
-        forEachTrackedEntity(entity -> {
-            if (clientTickOrder(entity) > selfOrder) rootsAfterSelf.add(entity);
-            else tick.accept(entity);
-        });
+        if (!entityMap.isEmpty()) {
+            entityMap.forEachTrackedBeforeSelf(this, getSelf().getClientTickOrder(), tick, rootsAfterSelf);
+        }
         rootsAfterSelfTick = tick;
         rootsAfterSelfFrozen = areTicksFrozen();
         return true;
@@ -2265,13 +2265,19 @@ public class CompensatedEntities {
             PacketEntity selfRoot = null;
             PacketEntity serverRoot = null;
             boolean rootsResolved = false;
+            boolean noOwnRoots = false;
             if (this.containsNullKey) {
                 PacketEntity entity = (PacketEntity) values[this.n];
                 if (entity.getRiding() != null) {
-                    selfRoot = owner.selfRidingRoot();
-                    serverRoot = owner.serverVehicleRoot();
+                    if (owner.playerEntity.getRiding() == null && owner.vehicles.serverPlayerVehicle == null) {
+                        noOwnRoots = true;
+                    } else {
+                        selfRoot = owner.selfRidingRoot();
+                        serverRoot = owner.serverVehicleRoot();
+                        noOwnRoots = selfRoot == null && serverRoot == null;
+                    }
                     rootsResolved = true;
-                    if (!owner.isUntrackedRider(entity, selfRoot, serverRoot)) {
+                    if (noOwnRoots ? owner.isSeatedShulker(entity) : !owner.isUntrackedRider(entity, selfRoot, serverRoot)) {
                         tick.accept(entity);
                     }
                 } else {
@@ -2283,13 +2289,54 @@ public class CompensatedEntities {
                 PacketEntity entity = (PacketEntity) values[pos];
                 if (entity.getRiding() != null) {
                     if (!rootsResolved) {
-                        selfRoot = owner.selfRidingRoot();
-                        serverRoot = owner.serverVehicleRoot();
+                        if (owner.playerEntity.getRiding() == null && owner.vehicles.serverPlayerVehicle == null) {
+                            noOwnRoots = true;
+                        } else {
+                            selfRoot = owner.selfRidingRoot();
+                            serverRoot = owner.serverVehicleRoot();
+                            noOwnRoots = selfRoot == null && serverRoot == null;
+                        }
                         rootsResolved = true;
                     }
-                    if (owner.isUntrackedRider(entity, selfRoot, serverRoot)) continue;
+                    if (noOwnRoots) {
+                        if (!owner.isSeatedShulker(entity)) continue;
+                    } else if (owner.isUntrackedRider(entity, selfRoot, serverRoot)) {
+                        continue;
+                    }
                 }
                 tick.accept(entity);
+            }
+        }
+
+        // Walks backing table in values() order when the local player has no own riding or server vehicle root.
+        void forEachTrackedBeforeSelf(
+                CompensatedEntities owner,
+                long selfOrder,
+                Consumer<PacketEntity> tick,
+                ArrayList<PacketEntity> afterSelf) {
+            final int[] keys = this.key;
+            final Object[] values = this.value;
+            if (this.containsNullKey) {
+                PacketEntity entity = (PacketEntity) values[this.n];
+                if (entity.getRiding() == null) {
+                    if (entity.getClientTickOrder() > selfOrder) afterSelf.add(entity);
+                    else tick.accept(entity);
+                } else if (owner.isSeatedShulker(entity)) {
+                    if (owner.clientTickOrder(entity) > selfOrder) afterSelf.add(entity);
+                    else tick.accept(entity);
+                }
+            }
+            for (int pos = this.n; pos-- != 0; ) {
+                if (keys[pos] == 0) continue;
+                PacketEntity entity = (PacketEntity) values[pos];
+                if (entity.getRiding() != null) {
+                    if (!owner.isSeatedShulker(entity)) continue;
+                    if (owner.clientTickOrder(entity) > selfOrder) afterSelf.add(entity);
+                    else tick.accept(entity);
+                } else {
+                    if (entity.getClientTickOrder() > selfOrder) afterSelf.add(entity);
+                    else tick.accept(entity);
+                }
             }
         }
 
