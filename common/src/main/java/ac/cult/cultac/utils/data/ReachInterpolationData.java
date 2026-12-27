@@ -563,10 +563,14 @@ public class ReachInterpolationData {
     }
 
     private SimpleCollisionBox steppedBox(Vec3 position, SimpleCollisionBox out) {
+        return steppedBox(position.x, position.y, position.z, out);
+    }
+
+    private SimpleCollisionBox steppedBox(double x, double y, double z, SimpleCollisionBox out) {
         double feetX = (targetLocation.minX + targetLocation.maxX) / 2.0D;
         double feetY = targetLocation.minY;
         double feetZ = (targetLocation.minZ + targetLocation.maxZ) / 2.0D;
-        return out.set(targetLocation).offset(position.x - feetX, position.y - feetY, position.z - feetZ);
+        return out.set(targetLocation).offset(x - feetX, y - feetY, z - feetZ);
     }
 
     /** The transform the next stepped tick moves to, without advancing this interpolation. */
@@ -574,14 +578,6 @@ public class ReachInterpolationData {
         if (!hasActiveInterpolationTarget()) return steppedCurrent;
         Transform sampled = peekSteppedSample();
         return new Transform(sampled.position(), sampled.yaw() % 360.0F, sampled.pitch() % 360.0F);
-    }
-
-    /** {@link #nextSteppedTransform()}'s position. */
-    private Vec3 nextSteppedPosition() {
-        if (!hasActiveInterpolationTarget()) return steppedCurrent.position();
-        return locateSteppedSample()
-                ? sampleFrom.position().lerp(sampleTo.position(), sampleAmount)
-                : steppedTarget.position();
     }
 
     /** {@link #nextSteppedTransform()}'s yaw. */
@@ -863,6 +859,15 @@ public class ReachInterpolationData {
         double maxStepX = (target.maxX - start.maxX) / steps;
         double maxStepY = (target.maxY - start.maxY) / steps;
         double maxStepZ = (target.maxZ - start.maxZ) / steps;
+        if (low == high) {
+            return out.set(
+                    start.minX + low * minStepX,
+                    start.minY + low * minStepY,
+                    start.minZ + low * minStepZ,
+                    start.maxX + low * maxStepX,
+                    start.maxY + low * maxStepY,
+                    start.maxZ + low * maxStepZ);
+        }
         return out.set(
                 Math.min(start.minX + low * minStepX, start.minX + high * minStepX),
                 Math.min(start.minY + low * minStepY, start.minY + high * minStepY),
@@ -940,7 +945,16 @@ public class ReachInterpolationData {
      */
     public SimpleCollisionBox exactMovementLocationAfterClientTick(SimpleCollisionBox out) {
         if (interpolationQueue != null) {
-            return steppedBox(nextSteppedPosition(), out);
+            if (!hasActiveInterpolationTarget()) return steppedBox(steppedCurrent.position(), out);
+            if (!locateSteppedSample()) return steppedBox(steppedTarget.position(), out);
+            Vec3 from = sampleFrom.position();
+            Vec3 to = sampleTo.position();
+            double amount = sampleAmount;
+            return steppedBox(
+                    CultMath.lerp(amount, from.x, to.x),
+                    CultMath.lerp(amount, from.y, to.y),
+                    CultMath.lerp(amount, from.z, to.z),
+                    out);
         }
         int step = Math.min(interpolationStepsLowBound + 1, getInterpolationSteps());
         return movementLocationAtStep(step, out);
@@ -1461,17 +1475,20 @@ public class ReachInterpolationData {
 
     public void tickMovement(boolean incrementLowBound, boolean tickingReliably) {
         clearSettled();
-        invalidateBounds();
         if (interpolationQueue != null) {
             Transform transform = tickSteppedMovement(relativeTickSpeed());
             currentYaw = transform.yaw();
             currentPitch = transform.pitch();
             return;
         }
-        if (!tickingReliably) this.interpolationStepsHighBound = getInterpolationSteps();
-        if (incrementLowBound)
-            this.interpolationStepsLowBound = Math.min(interpolationStepsLowBound + 1, getInterpolationSteps());
-        this.interpolationStepsHighBound = Math.min(interpolationStepsHighBound + 1, getInterpolationSteps());
+        int steps = getInterpolationSteps();
+        int nextHigh = tickingReliably ? Math.min(interpolationStepsHighBound + 1, steps) : steps;
+        int nextLow = incrementLowBound ? Math.min(interpolationStepsLowBound + 1, steps) : interpolationStepsLowBound;
+        if (nextLow != interpolationStepsLowBound || nextHigh != interpolationStepsHighBound) {
+            invalidateBounds();
+            this.interpolationStepsLowBound = nextLow;
+            this.interpolationStepsHighBound = nextHigh;
+        }
     }
 
     @Override

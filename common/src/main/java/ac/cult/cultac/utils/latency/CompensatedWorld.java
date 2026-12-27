@@ -623,6 +623,11 @@ public class CompensatedWorld {
             return states.get(index & 4095);
         }
 
+        /** The state at every index of a single-entry local palette; -1 for any other section. */
+        public int singleValue() {
+            return states.singleValue();
+        }
+
         public int setStateId(int index, int state) {
             if (this == SectionPool.canonicalAir()) throw new IllegalStateException(CANONICAL_AIR_WRITE);
             int replacement = stateIdOrAir(state);
