@@ -29,7 +29,7 @@ import org.jetbrains.annotations.Nullable;
  * {@code Authorization} header.
  */
 public final class BanReporter {
-    /** The wait each reported row costs, so a first report stays under the service's 3,000 rows a minute. */
+    /** The wait each reported row costs, so a long first report is spread out. */
     static final long ROW_MILLIS = 24;
 
     private static final long MINUTE = TimeUnit.MINUTES.toMillis(1);
@@ -150,7 +150,6 @@ public final class BanReporter {
                 long wait;
                 try {
                     wait = round();
-                    failures = 0;
                 } catch (InterruptedException stopped) {
                     throw stopped;
                 } catch (Exception | LinkageError failure) {
@@ -180,9 +179,9 @@ public final class BanReporter {
             return UNKNOWN_WAIT;
         }
         if (!reply.taken()) return Math.max(reply.retryMillis(), backoff());
-        failures = 0;
         Asked asked = asked(reply.body());
         if (plugin == null || !asked.on()) {
+            failures = 0;
             reader = null;
             say("");
             return plugin == null ? Math.max(asked.waitMillis(), 5 * MINUTE) : asked.waitMillis();
@@ -195,18 +194,23 @@ public final class BanReporter {
         if (!asked.reads()) {
             say(plugin.plugin() + " bans are reported by another server");
             reader.follow(clock.getAsLong());
+            failures = 0;
             return asked.waitMillis();
         }
         say(plugin.plugin() + " bans are reported");
         for (int batch = 0; batch < BATCHES_A_ROUND && latest.getAsBoolean(); batch++) {
             BanSource.Changes changes = reader.next(clock.getAsLong());
-            if (changes.isEmpty()) return asked.waitMillis();
+            if (changes.isEmpty()) {
+                failures = 0;
+                return asked.waitMillis();
+            }
             Reply refused = post("bans", changes.bans().stream().map(ReportedBan::json).toList());
             if (refused == null) {
                 refused = post("unbans", changes.unbans().stream().map(ReportedUnban::json).toList());
             }
             if (refused != null) return Math.max(refused.retryMillis(), backoff());
             reader.delivered();
+            failures = 0;
             sleep.millis(changes.size() * ROW_MILLIS);
         }
         return 0;

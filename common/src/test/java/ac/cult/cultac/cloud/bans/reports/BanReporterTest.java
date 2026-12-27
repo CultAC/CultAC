@@ -184,10 +184,16 @@ class BanReporterTest {
         bans.add(ban("a"));
         postStatus = 503;
         assertEquals(MINUTE, reporter.round());
+        assertEquals(2 * MINUTE, reporter.round());
+        postStatus = 429;
+        assertEquals(4 * MINUTE, reporter.round());
+        postStatus = 202;
+        assertEquals(MINUTE, reporter.round());
+        bans.add(ban("b"));
         postStatus = 429;
         assertEquals(90_000, reporter.round());
         postStatus = 202;
-        reporter.round();
+        bans.clear();
         assertEquals(List.of("bans a"), taken);
     }
 

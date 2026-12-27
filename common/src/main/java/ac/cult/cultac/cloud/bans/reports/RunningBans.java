@@ -74,7 +74,6 @@ final class RunningBans implements BanSource.Reader {
             pace.read(now, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             compare(running, now);
             unbans.addAll(lifted.values());
-            lifted.clear();
         }
         last = new BanSource.Changes(
                 List.copyOf(bans.subList(0, Math.min(BanSource.MOST, bans.size()))),
@@ -134,7 +133,10 @@ final class RunningBans implements BanSource.Reader {
             sent.put(ban.id(), ban);
             reported.put(ban.id(), new Kept(ban.player(), ban.end()));
         }
-        for (ReportedUnban unban : last.unbans()) reported.remove(unban.id());
+        for (ReportedUnban unban : last.unbans()) {
+            reported.remove(unban.id());
+            lifted.remove(unban.id());
+        }
         bans = bans.subList(last.bans().size(), bans.size());
         unbans = unbans.subList(last.unbans().size(), unbans.size());
         last = BanSource.Changes.NONE;

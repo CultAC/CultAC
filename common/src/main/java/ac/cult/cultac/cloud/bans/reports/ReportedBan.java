@@ -36,7 +36,8 @@ public record ReportedBan(
 
     /**
      * A ban on the ban list of {@code server} itself, which holds there alone. Its times count in whole seconds, all
-     * the list's file keeps, so it is the same ban after a restart.
+     * the list's file keeps, so it is the same ban after a restart. Two servers with a copy of one list each have their
+     * own ban by it: its id names the server too.
      */
     public static ReportedBan listed(
             UUID player,
@@ -48,7 +49,7 @@ public record ReportedBan(
             @Nullable String server) {
         long second = start / 1000 * 1000;
         return new ReportedBan(
-                "vanilla-" + player + "-" + second,
+                "vanilla-" + RunningSource.hash(server + "/" + player + "/" + second),
                 player,
                 name,
                 second,
