@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import org.jetbrains.annotations.Nullable;
 
 /** Selection geometry shared by block use, digging, entity attacks and entity interactions. */
 public final class ClientVisibility {
@@ -355,13 +356,25 @@ public final class ClientVisibility {
         return entitySight(entity, positionError) != Sight.VISIBLE;
     }
 
-    /** The entity's sight under every selection this tick: any selection that selects it makes it visible. */
+    /**
+     * The entity's sight under every selection this tick: any selection that selects it makes it visible. Attacks and
+     * uses take the target of the one LocalPlayer#raycastHitResult, so a fresh wind charge may be where it stood one
+     * client tick earlier here as well.
+     */
     public Sight entitySight(PacketEntity entity, double positionError) {
+        Sight sight = entitySight(entity, pickedBox(entity), positionError);
+        SimpleCollisionBox previous = sight == Sight.VISIBLE ? null : previousTickBox(entity);
+        return previous != null && entitySight(entity, previous, positionError) == Sight.VISIBLE
+                ? Sight.VISIBLE
+                : sight;
+    }
+
+    private Sight entitySight(PacketEntity entity, SimpleCollisionBox picked, double positionError) {
         // ProjectileUtil#getEntityHitResult clips the physical bounding box,
         // inflated only by the native pick radius/item margin. Reach's separate
         // 0.03125 expansion can invent an exposed point across a solid corner.
         boolean[] inRange = {false};
-        if (!hiddenForEverySelection(() -> entityHidden(pickedBox(entity), positionError, pickRadius(entity), inRange)))
+        if (!hiddenForEverySelection(() -> entityHidden(picked, positionError, pickRadius(entity), inRange)))
             return Sight.VISIBLE;
         return inRange[0] ? Sight.BLOCKED : Sight.OUT_OF_RANGE;
     }
@@ -397,10 +410,15 @@ public final class ClientVisibility {
     public boolean entityInteractionHidden(PacketEntity entity, double positionError) {
         double pickRadius = EntityTypeUtil.modelType(entity.type).has(EntityTypes.PROJECTILE) ? 1.0F : 0;
         if (!entityInteractionHidden(pickedBox(entity), positionError, pickRadius)) return false;
+        SimpleCollisionBox previous = previousTickBox(entity);
+        return previous == null || entityInteractionHidden(previous, positionError, pickRadius);
+    }
+
+    /** The box of a fresh wind charge one client tick earlier; null for any other entity. */
+    private @Nullable SimpleCollisionBox previousTickBox(PacketEntity entity) {
         SimpleCollisionBox previous =
                 entity instanceof PacketEntityHurtingProjectile projectile ? projectile.previousTickBox() : null;
-        return previous == null
-                || entityInteractionHidden(entity.toBoundingBox(player, previous), positionError, pickRadius);
+        return previous == null ? null : entity.toBoundingBox(player, previous);
     }
 
     private boolean entityInteractionHidden(SimpleCollisionBox picked, double positionError, double pickRadius) {
