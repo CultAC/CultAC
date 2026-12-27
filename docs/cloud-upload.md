@@ -50,6 +50,9 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Staff portal roles, only with `cloud.team-sync`.** Off by default. When on, the UUID, name and portal role of
   players holding a `cult.portal.*` permission, and of synced players who lost it, are sent to the intake service so
   its portal lists them in your organization. See [Team sync](#team-sync).
+- **Your network's bans, only once a network admin turns that on in the panel.** See [Ban reports](#ban-reports).
+  While it is off, a server only asks about once a minute whether it is on, naming itself and its ban plugin; it
+  reads no ban. Once it is on, the question also carries a hash that tells apart two ban databases.
 - **Server settings.** After a network admin enables remote config, servers that allow it report the settings
   available in the portal, each check's alert thresholds and the punishment groups with their kick and ban commands.
   Passwords, keys, tokens and addresses stay local. For other commands in `punishments.yml`, the report only
@@ -387,6 +390,29 @@ When the service cannot be reached to take a result, CultAC retries every 10 sec
 claim lapses. Staff bans are not punishments: `punishments.yml` and observe-only do not apply to them. A server never
 runs the same ban twice, and a server without the matching command never claims one, so leave both empty on servers
 that should not ban. `/cult reload` applies changes.
+
+### Ban reports
+
+Your network's own bans can show in the cloud panel: whether a player is banned, until when, why and by whom. A network
+admin turns this on in the panel, under Connect; it is off until then, and there is nothing to set in CultAC. While it
+is on, a server reads its ban plugin about once a minute and sends the player's UUID and, where the plugin gives it,
+name, the ban's start, end, reason, staff member and server, and an unban's time, staff member and reason where the
+plugin keeps them. A report is information for your staff: it never bans or unbans anyone.
+
+| Ban plugin | Read on | What is sent |
+|---|---|---|
+| LiteBans | the server or proxy it runs on | Running bans, those of the last 12 months, and who lifted a ban and why |
+| LibertyBans | the server or proxy it runs on | Running bans and when one is lifted |
+| AdvancedBan | the server it runs on | Running bans and when one is lifted. On a server behind a proxy AdvancedBan stores names alone, so only bans of players that server has seen lately are sent |
+| EssentialsX, or the server's own `/ban` | the server | Running bans and when one is lifted, as bans on that server alone |
+
+The first one found in that order is read. Bans of an IP address alone are never sent. Servers that share one ban
+database are recognized, and one of them reads it. The players last reported as banned are kept in
+`reported-bans-<plugin>.json` in CultAC's folder, so an unban while the server was down is still seen. LiteBans
+keeps its lifted bans itself; only a ban deleted from its database while the server was down is missed. `/cult cloud`
+says when bans are reported.
+
+With another ban plugin, send each ban to the service's web request yourself; the panel's Connect page shows how.
 
 ### Cloud flags
 
