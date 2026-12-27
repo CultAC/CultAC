@@ -3,6 +3,7 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
 import ac.cult.cultac.manager.init.start.PacketManager;
@@ -24,6 +25,7 @@ import io.netty.buffer.ByteBuf;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class PrimedTntPacketTest {
@@ -88,6 +90,34 @@ class PrimedTntPacketTest {
         // Using the host's packet velocity would put the near face at 3.11 instead of 2.91.
         assertTrue(interact());
         assertEquals(3.9, player.compensatedEntities.getEntity(ID).clientPhysicalPosition.z, 1e-12);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V1_21_3,4.22,true", "V1_21_3,4.24,false", "V1_21_4,4.22,false", "V1_21_4,4.19,true"})
+    void horizontalMoveAfterLandingRefreshesGroundOnlyOnProtocol768(
+            ProtocolVersion client, double z, boolean reachable) throws Exception {
+        connect(client, client);
+        int stone = DataTables.defaults().registry().block("minecraft:stone").defaultState();
+        player.compensatedWorld.applyBlockChangeRawDANGER(0, 64, 4, stone);
+        spawn(z, 0);
+        answerPings();
+        tick();
+        var tnt = player.compensatedEntities.getEntity(ID);
+        assertEquals(65, tnt.clientPhysicalPosition.y);
+        assertEquals(-.04 * .98 * -.5, tnt.deltaMovement.y, 1e-12);
+
+        // 320 / 8000 exactly cancels gravity. Only 1.21.4 keeps the previous landing's factor here.
+        motion(-1000, 320);
+        answerPings();
+        tick();
+        assertEquals(z - .125, tnt.clientPhysicalPosition.z, 1e-12);
+        double carry = tnt.deltaMovement.z;
+        tick();
+        // From z=4.22 the near face is 2.9825 away on 1.21.3 and 3.01925 away on 1.21.4.
+        assertEquals(reachable, interact());
+        double expected = -.125 * .98 * (client == ProtocolVersion.V1_21_3 ? 1 : .7);
+        assertEquals(expected, carry, 1e-12);
+        assertEquals(z - .125 + expected, tnt.clientPhysicalPosition.z, 1e-12);
     }
 
     private void connect(ProtocolVersion wire, ProtocolVersion client) throws Exception {

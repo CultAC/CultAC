@@ -23,7 +23,7 @@ import java.util.function.UnaryOperator;
  * The client moves falling blocks and primed TNT by gravity and delta movement between server positions.
  */
 public final class PacketEntityMovingBlock extends PacketEntity {
-    // Entity#verticalCollision and onGround, which Entity#move refreshes only on a move with vertical delta.
+    // Entity#verticalCollision and onGround from Entity#move.
     private boolean verticalCollision;
     private boolean onGround;
     // Entity#stuckSpeedMultiplier, which applyEffectsFromBlocks sets and the next Entity#move consumes.
@@ -75,7 +75,9 @@ public final class PacketEntityMovingBlock extends PacketEntity {
             clientPhysicalPosition = from.add(applied);
             boolean xCollision = !CultMath.equal(delta.x, movement.x);
             boolean zCollision = !CultMath.equal(delta.z, movement.z);
-            if (delta.y != 0.0D) {
+            // In 1.21.3 Entity#move refreshes ground even on a horizontal move. In 1.21.4 a
+            // non-local TNT keeps its last landing in that case, including the bounce after drag.
+            if (delta.y != 0.0D || type == EntityTypeIds.TNT && player.getClientVersion() == ClientVersion.V_1_21_2) {
                 verticalCollision = delta.y != movement.y;
                 onGround = verticalCollision && delta.y < 0.0D;
             }
