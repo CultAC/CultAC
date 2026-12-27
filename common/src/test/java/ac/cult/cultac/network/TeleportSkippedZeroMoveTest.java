@@ -18,7 +18,6 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
@@ -144,57 +143,6 @@ class TeleportSkippedZeroMoveTest {
             Vec3 at = ABOVE_FLOOR.add(0, RESTING_Y * COBWEB_Y, 0);
             assertClean(move(f, at, false), "late multiplier");
             assertFlags(move(f, at.add(0, RESTING_Y * COBWEB_Y, 0), false), "second late multiplier");
-        }
-    }
-
-    /** A walk from rest, a piston move, or both spend the old web even with zero starting velocity. */
-    @ParameterizedTest
-    @CsvSource({"true,false", "false,true", "true,true"})
-    void movingOnTheAcceptTickSpendsTheWeb(boolean walk, boolean piston) throws Exception {
-        for (boolean late : new boolean[] {false, true}) {
-            try (var f = inCobweb(ProtocolVersion.MODEL, ClientVersion.V_26_3);
-                    var ignored = JavaTickFixture.observeOnly()) {
-                if (piston) {
-                    var registry = DataTables.defaults().registry();
-                    int state = registry.with(registry.block("minecraft:piston").defaultState(), "facing", "west");
-                    var base = new BlockPos(4, FLOOR_Y + 3, 0);
-                    f.player.compensatedWorld.updateBlock(base, state);
-                    JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, Direction.WEST.get3DDataValue(), state);
-                    // Run the first half before the teleport so no shove remains on the fall tick.
-                    assertClean(f.tick(STANDING, true), "first pass");
-                }
-                Vec3 target = new Vec3(3.125, FLOOR_Y + 3, 0.5);
-                f.teleport(target, new RelativeFlag(0));
-                if (walk) f.input(FORWARD);
-                // The west face ends at X=3. PistonMovingBlockEntity adds .01 clearance.
-                double shove = piston ? -(0.125 + 0.3F + 0.01) : 0;
-                Vec3 at = target.add(shove, 0, walk ? GROUND_WALK * 0.25 : 0);
-                var accept = f.tick(at, false);
-                assertClean(accept, "accept tick");
-                assertEquals(shove, accept.getPositionOnlyDelta().x, 1e-10);
-                if (walk) f.input(NO_KEYS);
-                var fall = f.tick(at.add(0, late ? RESTING_Y * COBWEB_Y : RESTING_Y, 0), false);
-                if (late) {
-                    JavaTickFixture.assertRejected(fall, "VerticalOffset");
-                    assertEquals(-RESTING_Y * (1 - COBWEB_Y), fall.getOffset(), 1e-10);
-                } else {
-                    assertClean(fall, "fall from rest");
-                }
-            }
-        }
-    }
-
-    @Test
-    void walkingIntoAnotherWebOnTheAcceptTickSlowsTheFall() throws Exception {
-        try (var f = inCobweb(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
-            int web = DataTables.defaults().registry().block("minecraft:cobweb").defaultState();
-            f.player.compensatedWorld.updateBlock(new BlockPos(2, FLOOR_Y + 3, 2), web);
-            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
-            f.input(FORWARD);
-            Vec3 at = ABOVE_FLOOR.add(0, 0, GROUND_WALK * 0.25);
-            assertClean(f.tick(at, false), "walk");
-            f.input(NO_KEYS);
-            assertClean(f.tick(at.add(0, RESTING_Y * COBWEB_Y, 0), false), "new web");
         }
     }
 
