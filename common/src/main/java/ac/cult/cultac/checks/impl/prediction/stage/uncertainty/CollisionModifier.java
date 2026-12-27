@@ -911,8 +911,10 @@ public class CollisionModifier implements UncertaintyHandler {
             if (worlds == null
                     && !player.isBedrockMovement()
                     && !context.getLastOnGround().determineOptimistically()
-                    && !pushedBeforeTravel(player, context)) {
+                    && (!pushedBeforeTravel(player, context)
+                            || knownSidewaysPass(player, context, shove, grabBoxesBB, found))) {
                 // Entity#collide moves an airborne player along Y first, against shapes over its starting footprint.
+                // A computed sideways piston pass has already moved that footprint before the travel.
                 SimpleCollisionBox start = context.getFromMaximumExtent(probeStartBox);
                 if (clientShove != null) start.offset(clientShove);
                 if (!overlapsFootprint(found, start)) {
@@ -1801,12 +1803,53 @@ public class CollisionModifier implements UncertaintyHandler {
                 followCandidateVerticalMovement,
                 collisions,
                 null);
+        boolean atWall = clearX != clearZ
+                && !ExternalMovementUncertainty.mayShove(
+                        player, context, player.checkManager.getSimulationProcessor().getLastPrediction())
+                && !player.compensatedWorld.hasOpenShulkerCollision(grabBoxesBB)
+                && !context.getLastOnGround().determineOptimistically()
+                && target.y >= 0.0D
+                && stopsAtBlock(
+                        player,
+                        context,
+                        grabBoxesBB,
+                        target,
+                        clearX ? blocks.getZ() : blocks.getX(),
+                        clearX ? Collisions.Axis.Z : Collisions.Axis.X,
+                        collisions);
         return new CollideAxisData(
-                clearX ? blocks.getX() : new CollideAxisData.CollideResult(true, 0),
+                clearX || atWall ? blocks.getX() : new CollideAxisData.CollideResult(true, 0),
                 new CollideAxisData.CollideResult(true, 0),
                 new CollideAxisData.CollideResult(true, 0),
-                clearZ ? blocks.getZ() : new CollideAxisData.CollideResult(true, 0),
+                clearZ || atWall ? blocks.getZ() : new CollideAxisData.CollideResult(true, 0),
                 List.copyOf(found));
+    }
+
+    /**
+     * An airborne travel without a step or shove moves Y first. Keep the signed block face on the other
+     * axis when the piston cannot stop it and the shortest pose reaches that face in either horizontal order.
+     */
+    private boolean stopsAtBlock(
+            CultPlayer player,
+            SimulationContext context,
+            SimpleCollisionBox query,
+            Vec3 target,
+            CollideAxisData.CollideResult block,
+            Collisions.Axis axis,
+            List<SimpleCollisionBox> collisions) {
+        double moved = getAxisOfVector(target, axis);
+        if (block == null
+                || block.getSide() * moved <= Shapes.EPSILON
+                || getAxisOfVector(context.getLastStuckSpeed(), axis) != 1.0D
+                || Math.abs(block.getResult() - moved) > Shapes.EPSILON) return false;
+        SimpleCollisionBox box = context.getFromMinimumExtent(probeBox);
+        if (player.compensatedWorld.pistons.mayStopMove(query, box, axis, moved > 0, Math.abs(moved))) return false;
+        double reach = block.getResult() + block.getSide() * Shapes.EPSILON;
+        box.offset(0, target.y, 0);
+        var epsilon = SimpleCollisionBox.AxisEpsilon.JAVA;
+        if (Collisions.collideAxisEachShape(reach, box, collisions, axis, epsilon) != block.getResult()) return false;
+        box.offset(axis == Collisions.Axis.Z ? target.x : 0, 0, axis == Collisions.Axis.X ? target.z : 0);
+        return Collisions.collideAxisEachShape(reach, box, collisions, axis, epsilon) == block.getResult();
     }
 
     /**
@@ -1900,6 +1943,22 @@ public class CollisionModifier implements UncertaintyHandler {
                 && (alongX
                         ? box.minZ >= from.maxZ - 1.0E-7 || box.maxZ <= from.minZ + 1.0E-7
                         : box.minX >= from.maxX - 1.0E-7 || box.maxX <= from.minX + 1.0E-7);
+    }
+
+    /** Only the computed piston pass moves the start, and only piston sweeps remain unknown. */
+    private boolean knownSidewaysPass(
+            CultPlayer player,
+            SimulationContext context,
+            Vec3 shove,
+            SimpleCollisionBox query,
+            List<SimpleCollisionBox> found) {
+        if (shove == null || shove.y != 0.0D || !shove.equals(context.getPistonShoveBeforeTravel())) return false;
+        PistonPushes pushes = pushes(context);
+        if (pushes == null || present(pushes.getShulkerBoxPush()) || present(pushes.getShulkerPush())) return false;
+        // The piston sweeps are a subset of the unknowns gathered with this same query.
+        probePistonBoxes.clear();
+        player.compensatedWorld.pistons.addDynamicBlockCollisionUncertaintyBoxes(query, probePistonBoxes);
+        return probePistonBoxes.size() == found.size();
     }
 
     /** Whether any of {@code boxes} overlaps {@code box} along both X and Z, so that a vertical move can meet it. */
