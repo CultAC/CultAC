@@ -376,6 +376,8 @@ public class PacketPlayerRespawn {
             // KEEP_ENTITY_DATA.
             if (!keepEntityData || player.isBedrockMovement()) player.isGliding = false;
             if (!player.isBedrockMovement()) {
+                // Entity#onGround starts false on the new LocalPlayer, even with KEEP_ENTITY_DATA.
+                player.onGround = false;
                 // The copied living flags keep a riptide pose, and the copied sleeping position keeps the player
                 // asleep until the server wakes it; LivingEntity only checks the bed on the server. A new
                 // LocalPlayer's autoSpinAttackTicks always start at 0.
