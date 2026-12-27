@@ -37,6 +37,7 @@ public final class SimPlayer {
     private float saturationLevel;
     public record ActiveUse(Hand hand, SimItemStack stack, int remainingTicks) { }
     private ActiveUse activeUse;
+    private int refusedFoodTicks;
     private boolean yawRead;
 
     public SimPlayer(State state, SimItemStack mainHand, SimItemStack offHand) {
@@ -103,6 +104,9 @@ public final class SimPlayer {
         if (!stack.isEmpty() && activeUse == null) activeUse = new ActiveUse(hand, stack, duration);
     }
     public boolean canEat(boolean canAlwaysEat) { return state.invulnerable() || canAlwaysEat || foodLevel < 20; }
+    /** Duration of the use this action refused solely because FoodData was full. */
+    public int refusedFoodTicks() { return refusedFoodTicks; }
+    public void refuseFood(int ticks) { refusedFoodTicks = ticks; }
     public void eat(int food, float saturationModifier) {
         addFood(food, food * saturationModifier * 2.0F);
     }

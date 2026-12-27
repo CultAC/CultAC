@@ -180,8 +180,7 @@ public final class ClientBlockActions {
         }
         var item = player.getInventory().getHandItem(hand);
         boolean wasUsingItem = player.isClientUsingItem();
-        var prediction = player.clientFluidShapes.predict(
-                hand, () -> predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot));
+        var prediction = predictUse(player, hand);
         apply(player, prediction, null);
         var result = prediction.result();
         if (!wasUsingItem
@@ -196,6 +195,22 @@ public final class ClientBlockActions {
         return prediction;
     }
 
+    private static Prediction predictUse(CultPlayer player, Hand hand) {
+        var prediction = player.clientFluidShapes.predict(
+                hand, () -> predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot));
+        // completeUse retains the highest food level. Where only some completions filled the player,
+        // Consumable#startConsuming starts a timed use on the still-hungry client before travel.
+        var result = prediction.result();
+        if (player.usesModernJavaItemUse()
+                && player.clientItemUse.possiblyFull()
+                && result.decline() == null
+                && result.player().activeUse() == null) {
+            int ticks = result.player().refusedFoodTicks();
+            if (ticks > 0) player.clientItemUse.startPossibleMeal(hand, player.getInventory().getHandItem(hand), ticks);
+        }
+        return prediction;
+    }
+
     /**
      * A use the server does not receive: the client keeps the cooldown and use it started, and is sent the server's
      * blocks and stacks in place of its own. {@code null} for a trident, as in {@link #use}.
@@ -203,8 +218,7 @@ public final class ClientBlockActions {
     public static @Nullable Prediction useWithheld(CultPlayer player, Hand hand) {
         if (player.getInventory().getHandItem(hand).is("minecraft:trident")) return null;
         boolean wasUsingItem = player.isClientUsingItem();
-        var prediction = player.clientFluidShapes.predict(
-                hand, () -> predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot));
+        var prediction = predictUse(player, hand);
         var result = prediction.result();
         if (result.decline() != null) return prediction;
         // MultiPlayerGameMode#useItem sets the held item the use transformed to until the correction restores it.
@@ -274,7 +288,7 @@ public final class ClientBlockActions {
         var food = new ArrayList<Integer>();
         for (var outcome : outcomes) food.add(outcome.result().player().foodLevel());
         if (unchanged) food.add(player.food);
-        // Every reader treats higher food as the permissive reality: fewer eats start, more sprinting is legal.
+        // Higher food permits sprinting and can refuse a meal. Keep the hungry start possible in predictUse.
         player.food = food.stream().max(Integer::compare).orElseThrow();
         if (player.food == 20 && !food.stream().allMatch(food.getFirst()::equals)) state.markPossiblyFull();
     }

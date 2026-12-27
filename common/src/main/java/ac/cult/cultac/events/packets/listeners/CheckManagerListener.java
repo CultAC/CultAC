@@ -1367,6 +1367,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                     && player.clientItemUse.restartsBeforeCompletion();
             SimItemStack restartStack = restart ? player.getInventory().getHandItem(packet.hand()) : null;
+            if (player.usesModernJavaItemUse()) player.clientItemUse.beforeUseItem();
             // The blocks of a use the server does not receive stay the server's.
             boolean entersWorld = reachesServer(event, player) || player.isBedrockMovement();
             var use = new PredictedUse(player, packet, entersWorld);

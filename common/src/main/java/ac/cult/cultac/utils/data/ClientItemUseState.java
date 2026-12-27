@@ -116,12 +116,21 @@ public final class ClientItemUseState {
     private int endedFrom;
     private boolean endedPending;
     private boolean openUntilSwing;
+    private boolean mealFromUncertainFood;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
      * server may equally have refused it, so it opens no use obligation.
      */
     public void start(Hand hand, SimItemStack stack, int remainingTicks, boolean certain) {
+        start(hand, stack, remainingTicks, certain, false);
+    }
+
+    public void startPossibleMeal(Hand hand, SimItemStack stack, int remainingTicks) {
+        start(hand, stack, remainingTicks, false, true);
+    }
+
+    private void start(Hand hand, SimItemStack stack, int remainingTicks, boolean certain, boolean possibleMeal) {
         if (stack.isEmpty()) return;
         // A predicted successful use is LocalPlayer.startUsingItem, not a server flag assignment.
         // After a slot change the server uses nothing, so it starts a use the client sends then.
@@ -130,6 +139,7 @@ public final class ClientItemUseState {
         candidates = List.of(use);
         inactive = !certain;
         openUntilSwing = false;
+        mealFromUncertainFood = possibleMeal;
         if (!certain) return;
         obligation = use;
         stopped = null;
@@ -153,6 +163,17 @@ public final class ClientItemUseState {
         candidates = List.of();
     }
 
+    /**
+     * SetHealth changes FoodData without stopping an existing meal. A use_item after its proof is a new
+     * Minecraft#handleKeybinds pass, which can call startUseItem only if the earlier meal is no longer held.
+     * Without that boundary several queued clicks can belong to the same pass.
+     */
+    public void beforeUseItem() {
+        if (!mealFromUncertainFood || possiblyFull) return;
+        mealFromUncertainFood = false;
+        candidates = List.of();
+    }
+
     public void serverFlags(boolean active, Hand hand, SimItemStack main, SimItemStack off, List<SimItemStack> hotbar) {
         if (!active) {
             release();
@@ -171,6 +192,7 @@ public final class ClientItemUseState {
         candidates = List.copyOf(next);
         inactive = couldNotStart || candidates.isEmpty();
         openUntilSwing = false;
+        mealFromUncertainFood = false;
         // Repeated metadata calls LocalPlayer's callback even when the byte is unchanged,
         // but does not restart an already active local hand or reset its timer.
         SimItemStack held = hand == Hand.MAIN_HAND ? main : off;
@@ -193,6 +215,7 @@ public final class ClientItemUseState {
         candidates = List.of();
         inactive = true;
         openUntilSwing = false;
+        mealFromUncertainFood = false;
         obligation = null;
         stopped = null;
         // Do not rewrite prepared: a later release cannot excuse this tick's earlier movement.
