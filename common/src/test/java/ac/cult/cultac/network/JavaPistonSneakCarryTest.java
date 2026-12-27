@@ -349,22 +349,52 @@ class JavaPistonSneakCarryTest {
     }
 
     @Test
+    void coastingIntoTheSecondPassCarriesTheWholeTravel() throws Exception {
+        returnToHead(true, 0);
+    }
+
+    @Test
     void aTurnBeforeTheShoveKeepsTheApproachVelocity() throws Exception {
-        returnToHead(15, FORWARD_SHIFT, 0);
+        returnToHead(false, 0);
     }
 
     @Test
     void theHeadCannotHideExtraInputAlongItsFace() throws Exception {
-        returnToHead(15, FORWARD_SHIFT, 0.008);
+        returnToHead(true, 0.008);
+        returnToHead(false, 0.008);
+    }
+
+    @Test
+    void theClearanceDoesNotGiveAStationaryPlayerReturnVelocity() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            fire(f, SHIFT, 0.1);
+            assertExact(f.tick(new Vec3(0.1, FLOOR_Y, 0.5), true));
+            assertExact(f.tick(new Vec3(pushedPast(0.1, 0.0), FLOOR_Y, 0.5), false));
+            f.input(LEFT_SHIFT);
+            // From rest the air input cannot reach the head even with the collision bit set.
+            assertRejected(atHead(f, 0.5), "NoSneakSlow");
+        }
+    }
+
+    private static PredictionResult atHead(JavaTickFixture f, double z) {
+        var packet = new ServerboundMovePlayer(-HALF_WIDTH, FLOOR_Y, z, 0, 0, true, true, true, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
+        f.tickEnd();
+        return f.player.checkManager.getSimulationProcessor().getLastPrediction();
     }
 
     // The first sweep misses. Travel toward the halfway face ends before the second sweep pushes the player
-    // 0.01 clear. The next travel starts with ground drag but adds air input and clips to that clearance.
-    private static void returnToHead(float yaw, ServerboundPlayerInput next, double extra) throws Exception {
+    // 0.01 clear. Ground drag carries the diagonal approach back to the face even with no new input.
+    // Turning on the shove tick leaves a shorter approach that needs the next air input to reach it.
+    private static void returnToHead(boolean coast, double extra) throws Exception {
         try (var f = new JavaTickFixture()) {
-            fire(f, LEFT_SHIFT, 0.1);
+            float yaw = coast ? -45 : 15;
+            ServerboundPlayerInput next = coast ? SHIFT : FORWARD_SHIFT;
+            ServerboundPlayerInput approach = coast ? FORWARD_LEFT_SHIFT : LEFT_SHIFT;
+            ServerboundPlayerInput returning = coast ? SHIFT : LEFT_SHIFT;
+            fire(f, approach, 0.1);
             f.player.xRot = yaw;
-            Vec3 walk = ClientMoveInput.of(f, LEFT_SHIFT, 0.3F, 0.1F, yaw);
+            Vec3 walk = ClientMoveInput.of(f, approach, 0.3F, 0.1F, yaw);
             Vec3 at = new Vec3(0.1, FLOOR_Y, 0.5).add(walk);
             assertExact(f.tick(at, true));
 
@@ -376,15 +406,11 @@ class JavaPistonSneakCarryTest {
             PredictionResult shove = f.tick(pushed, false);
             assertExact(shove);
 
-            f.input(LEFT_SHIFT);
+            f.input(returning);
             Vec3 carry = travel.scale(GROUND_FRICTION);
-            Vec3 wanted = carry.add(ClientMoveInput.of(f, LEFT_SHIFT, 0.3F, 0.02F, 0));
+            Vec3 wanted = carry.add(ClientMoveInput.of(f, returning, 0.3F, 0.02F, 0));
             assertTrue(wanted.x > 0.01);
-            Vec3 to = new Vec3(-HALF_WIDTH, FLOOR_Y, pushed.z + wanted.z + extra);
-            var packet = new ServerboundMovePlayer(to.x, to.y, to.z, 0, 0, true, true, true, true);
-            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
-            f.tickEnd();
-            PredictionResult landed = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            PredictionResult landed = atHead(f, pushed.z + wanted.z + extra);
             if (extra != 0) {
                 assertRejected(landed, "NoSneakSlow");
             } else {

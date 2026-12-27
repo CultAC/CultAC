@@ -150,27 +150,32 @@ public final class JavaMovementEngine implements MovementEngine {
         if (trace == null || trace.preCollisionMovement() == null) return null;
         List<Vec3> inputs = CollisionModifier.travelInputs(player, context, result, lastResult);
         if (inputs == null) return null;
-        Vec3 start = context.getStart();
         for (Vec3 input : inputs) {
-            Vec3 delta = trace.preCollisionMovement().add(input);
-            Vec3 travel = Collisions.collide(
-                    player,
-                    context.getFromActualPose(),
-                    delta.x,
-                    delta.y,
-                    delta.z,
-                    context.getLastOnGround().determineOptimistically());
-            Vec3 end = start.add(Collisions.appliedMove(delta, travel));
-            Pose pose = player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z);
-            SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                    end.x, end.y, end.z, pose.width * context.getScale(), pose.height * context.getScale());
-            CompensatedWorldPistons.Shove shove = player.compensatedWorld.pistons.shoveAfterTravel(
-                    box, delta.y < 0.0D && delta.y != travel.y);
-            if (shove != null && end.add(shove.movement()).distanceToSqr(context.getEnd()) < EXACT_END * EXACT_END) {
-                return shove;
-            }
+            var shove = pistonShoveAfterTravel(player, context, trace.preCollisionMovement().add(input));
+            if (shove != null) return shove;
         }
         return null;
+    }
+
+    /** The shove after Entity#move of this delta, only when both moves together reach the reported position. */
+    public static CompensatedWorldPistons.Shove pistonShoveAfterTravel(
+            CultPlayer player, SimulationContext context, Vec3 delta) {
+        Vec3 travel = Collisions.collide(
+                player,
+                context.getFromActualPose(),
+                delta.x,
+                delta.y,
+                delta.z,
+                context.getLastOnGround().determineOptimistically());
+        Vec3 end = context.getStart().add(Collisions.appliedMove(delta, travel));
+        Pose pose = player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z);
+        SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                end.x, end.y, end.z, pose.width * context.getScale(), pose.height * context.getScale());
+        CompensatedWorldPistons.Shove shove = player.compensatedWorld.pistons.shoveAfterTravel(
+                box, delta.y < 0.0D && delta.y != travel.y);
+        return shove != null && end.add(shove.movement()).distanceToSqr(context.getEnd()) < EXACT_END * EXACT_END
+                ? shove
+                : null;
     }
 
     @Override
