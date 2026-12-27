@@ -2834,14 +2834,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             int extraData,
             int transaction,
             java.util.UUID uuid,
-            Vec3 velocity) {
+            Vec3 packetVelocity) {
         int spawnTransaction = transaction >= 0 ? transaction : player.lastTransactionSent.get();
         TrackerData tracked = new TrackerData(position.x, position.y, position.z, xRot, yRot, type, spawnTransaction);
         player.compensatedEntities.serverPositionsMap.put(entityID, tracked);
         boolean item = type == EntityTypeIds.ITEM;
         if (item) player.compensatedEntities.clientItems.addSent(entityID, position.x, position.y, position.z);
-        // ClientPacketListener#handleAddEntity: Entity#recreateFromPacket places the entity and sets its delta
-        // movement, which later handlers in the same client tick start from.
+        // On protocols 768 and 769 PrimedTnt inherits Entity#recreateFromPacket, which leaves the
+        // constructor's zero velocity until a separate set_entity_motion, even within the same bundle.
+        boolean ignoresVelocity = type == EntityTypeIds.TNT
+                && !player.isBedrockMovement()
+                && (player.getClientVersion() == ClientVersion.V_1_21_2
+                        || player.getClientVersion() == ClientVersion.V_1_21_4);
+        Vec3 velocity = ignoresVelocity ? Vec3.ZERO : packetVelocity;
         tracked.setHandlerTransform(position.x, position.y, position.z, xRot, yRot, transformTick);
         int spawnDeltaSequence = recordPacketHandlerDeltaMovement(entityID, velocity);
         // A Java login clears entities; Bedrock actors leave at Geyser's own removals.
@@ -2850,7 +2855,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (item) player.compensatedEntities.clientItems.handled(entityID);
             if (!player.isBedrockMovement() && level != player.compensatedWorld.level()) return;
             player.compensatedEntities.addEntity(entityID, type, position, xRot, yRot, extraData);
-            // Entity#recreateFromPacket sets the spawn's delta movement.
             PacketEntity spawned = player.compensatedEntities.getEntity(entityID);
             if (spawned != null) {
                 spawned.deltaMovement = velocity;
