@@ -177,6 +177,16 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
     }
 
+    /** Whether {@code reality} gives the reported descent without the floor that {@code floor} stops at. */
+    private static boolean endsAboveFloor(
+            PredictionResult reality, SimpleCollisionBox valid, CollideAxisData.CollideResult floor) {
+        double y = reality.getTarget().y;
+        double stop = floor.inMovementSpace(reality.getSimulationContext().getLastStuckSpeed().y);
+        return y > stop + SimpleCollisionBox.COLLISION_EPSILON
+                && y >= valid.minY - SimpleCollisionBox.COLLISION_EPSILON
+                && y <= valid.maxY + SimpleCollisionBox.COLLISION_EPSILON;
+    }
+
     @Override
     public void process(final VehiclePositionUpdate vehicleUpdate) {
         correctedOnGround = null;
@@ -215,6 +225,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         boolean canCollideDown = downCollide != null && downCollide.isLikelyCollide();
 
         DesyncStatus lastOnGround = null;
+        boolean mayEndAboveFloor = false;
         // Such a move names the interpolation target, not where the root's own travel ended.
         boolean handOver = riding != null && player.compensatedEntities.vehicles.isSaddleHandOverTravelFor(riding);
 
@@ -246,7 +257,11 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 // Must be on the ground
                 lastOnGround = lastOnGround == null ? DesyncStatus.TRUE : lastOnGround.addBoolean(true);
             }
+            mayEndAboveFloor |= canCollideDown && endsAboveFloor(reality, valid, downCollide);
         }
+        // Entity#move leaves a root whose own descent ends above the floor off the ground, however close to it another
+        // possible move, which the floor stops, comes.
+        if (mayEndAboveFloor && lastOnGround == DesyncStatus.TRUE) lastOnGround = DesyncStatus.UNKNOWN;
 
         int tick = player.packetStateData.acceptedClientTick;
         boolean known = carried != null
