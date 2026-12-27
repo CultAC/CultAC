@@ -16,6 +16,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A server seats a scaled shulker on a block display to give the display a collision box. Entity#positionRider places
@@ -30,9 +31,10 @@ class JavaSeatedShulkerCollisionTest {
     // Past the box of a shulker standing where the packets spawned this one, and inside the seated one's.
     private static final double Z = -0.8D;
 
-    @Test
-    void thePlayerLandsAndStaysOnAShulkerRidingADisplay() throws Exception {
-        try (var f = seatedShulker()) {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void thePlayerLandsAndStaysOnAShulkerRidingADisplay(boolean tracked) throws Exception {
+        try (var f = seatedShulker(ClientVersion.V_1_21_11, tracked)) {
             assertBox(f);
             double fall = JavaTickFixture.RESTING_Y;
             f.place(at(TOP + 0.05D), new Vec3(0.0D, fall, 0.0D));
@@ -62,13 +64,14 @@ class JavaSeatedShulkerCollisionTest {
         }
     }
 
-    @Test
-    void standingAboveOrBesideThatShulkerFlags() throws Exception {
-        try (var f = seatedShulker()) {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void standingAboveOrBesideThatShulkerFlags(boolean tracked) throws Exception {
+        try (var f = seatedShulker(ClientVersion.V_1_21_11, tracked)) {
             f.place(at(TOP + 0.3D), new Vec3(0.0D, JavaTickFixture.RESTING_Y, 0.0D));
             assertRejected(f.tick(at(TOP + 0.3D), true), "GroundSpoof");
         }
-        try (var f = seatedShulker()) {
+        try (var f = seatedShulker(ClientVersion.V_1_21_11, tracked)) {
             Vec3 beside = new Vec3(0.5D, TOP, SEAT.z - SCALE / 2.0D - 0.31D);
             f.place(beside, new Vec3(0.0D, JavaTickFixture.RESTING_Y, 0.0D));
             assertRejected(f.tick(beside, true), "GroundSpoof");
@@ -111,8 +114,13 @@ class JavaSeatedShulkerCollisionTest {
     }
 
     private static JavaTickFixture seatedShulker(ClientVersion version) throws Exception {
+        return seatedShulker(version, false);
+    }
+
+    private static JavaTickFixture seatedShulker(ClientVersion version, boolean tracked) throws Exception {
         var f = new JavaTickFixture(
                 version == ClientVersion.V_26_3 ? ProtocolVersion.V26_3 : ProtocolVersion.V1_21_11, version);
+        f.trackDisplays(tracked);
         f.addEntity(DISPLAY, "minecraft:block_display", SEAT);
         f.addEntity(SHULKER, "minecraft:shulker", new Vec3(0.5D, FLOOR_Y, 0.5D));
         f.pongThrough(f.player.lastTransactionSent.get());

@@ -539,6 +539,11 @@ final class JavaTickFixture implements AutoCloseable {
         return () -> field.setBoolean(manager, original);
     }
 
+    /** Sets {@code track-display-entities} for this fixture's players. */
+    void trackDisplays(boolean on) throws Exception {
+        setField(BaseConfigManager.class, CultAPI.INSTANCE.getConfigManager(), "trackDisplayEntities", on);
+    }
+
     static Vec3d vec3d(Vec3 position) {
         return new Vec3d(position.x, position.y, position.z);
     }

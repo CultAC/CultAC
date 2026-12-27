@@ -20,6 +20,7 @@ import ac.cult.cultac.bedrock.prediction.state.BedrockCameraWaterState;
 import ac.cult.cultac.bedrock.protocol.BedrockProtocolVersion;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.visibility.BedrockAttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.BedrockAttackPlayerVisibility;
@@ -51,6 +52,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 // PlayerReach and EntityReach run this check for a Java client's attack targets, BedrockPlayerReach and
 // BedrockEntityReach for a Bedrock client's.
 @RunsUnheld
+@ReadsRide
 public abstract class ReachCheck extends Check implements ClientTickEndListener, RejectedTickListener {
     private record QueuedAttack(
             int index,

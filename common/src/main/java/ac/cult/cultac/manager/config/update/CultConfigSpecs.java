@@ -103,11 +103,13 @@ public final class CultConfigSpecs {
      * <p>v24 → v25: adds {@code cloud.remote-config} and local overrides. Allow the panel by default and keep
      * an explicit opt-out. The network must also turn it on in the panel.
      *
+     * <p>v25 → v26: adds {@code track-display-entities}; default rewriting adds the key.
+     *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
-        return ConfigUpdater.Spec.builder("/config/", 25, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/config/", 26, ConfigUpdater.ConfigFlavor.V2)
                 .keepOperatorKeys()
                 .retires(10, "history")
                 .retires(

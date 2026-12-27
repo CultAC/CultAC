@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 import ac.cult.cultac.checks.BedrockSupported;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 @BedrockSupported
+@ReadsRide
 public class Phase extends Check implements PostPredictionListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("Phase")

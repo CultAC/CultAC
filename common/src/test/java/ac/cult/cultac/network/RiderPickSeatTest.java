@@ -1031,7 +1031,8 @@ class RiderPickSeatTest {
      * Seats the local player and {@code others} on a marker stand on a display at {@link #DISPLAY_AT}, adding each
      * other as a player unless it is already tracked; the seat the first ride tick left.
      */
-    private static Vec3 seatOnMarker(JavaTickFixture f, List<Integer> others) {
+    private static Vec3 seatOnMarker(JavaTickFixture f, List<Integer> others) throws Exception {
+        f.trackDisplays(true);
         f.player.observer = new PlayerObserver() {};
         f.input(NONE);
         f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, -0.08 * 0.98F, 0));

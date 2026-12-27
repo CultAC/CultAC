@@ -54,6 +54,7 @@ import ac.cult.cultac.utils.latency.CompensatedEntities.EntityMap;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.UntrackedDisplays;
 import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
 import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
 import ac.cult.cultac.utils.math.TrigHandler;
@@ -479,6 +480,7 @@ class ObserveOnlyTest {
             EntityMap entityMap = new EntityMap();
             entityMap.put(99, target);
             set(entities, "entityMap", entityMap);
+            set(entities, "displays", mock(UntrackedDisplays.class));
             when(entities.getSelf()).thenReturn(mock(PacketEntitySelf.class));
             player.compensatedEntities = entities;
             player.compensatedWorld = mock(CompensatedWorld.class);

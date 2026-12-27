@@ -24,6 +24,7 @@ import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.anticheat.StringReturner;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.DisplayTracker;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.TrackerData;
@@ -1416,6 +1417,7 @@ public final class CompensatedVehicleState implements Debuggable {
                 || entities.getEntity(vehicle) != null) return null;
         TrackerData sent = entities.getTrackedEntity(vehicle);
         if (sent == null
+                || (sent instanceof DisplayTracker display && display.getClientTickOrder() != 0L)
                 || "cushion".equals(EntityTypeUtil.getKey(sent.getEntityType()).getPath())) return null;
         return vehicle;
     }

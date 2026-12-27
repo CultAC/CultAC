@@ -80,6 +80,9 @@ public class Check extends CultProcessor implements AbstractCheck {
     /** {@link CloudVerboseOnly}: the check's flags reach the player's observer and nothing else. */
     private final boolean cloudVerboseOnly;
 
+    @Getter(AccessLevel.NONE)
+    private final boolean readsRide;
+
     /** config.yml's {@value #SKIP_UNHELD_KEY}: a check no punishments.yml group holds stops running and recording. */
     @Getter(AccessLevel.NONE)
     private boolean skipUnheld;
@@ -124,6 +127,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         }
         this.runsUnheld = runsUnheld(names, getClass());
         this.cloudVerboseOnly = getClass().isAnnotationPresent(CloudVerboseOnly.class);
+        this.readsRide = getClass().isAnnotationPresent(ReadsRide.class);
 
         reload();
     }
@@ -143,6 +147,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         this.stableKey = Objects.requireNonNull(checkInfo.getStableKey(), "checkInfo.stableKey");
         this.runsUnheld = runsUnheld(names, getClass());
         this.cloudVerboseOnly = getClass().isAnnotationPresent(CloudVerboseOnly.class);
+        this.readsRide = getClass().isAnnotationPresent(ReadsRide.class);
 
         reload();
     }
@@ -283,7 +288,13 @@ public class Check extends CultProcessor implements AbstractCheck {
                 && !player.isDisabled()
                 && !player.noModifyPacketPermission
                 && !noModifyPacketPermission
-                && !exemptPermission;
+                && !exemptPermission
+                && !rideUntracked();
+    }
+
+    /** Whether the check reads the player's ride, which goes over a display nothing tracks: see {@link ReadsRide}. */
+    private boolean rideUntracked() {
+        return readsRide && player.compensatedEntities.displays.carrySelfUntracked();
     }
 
     /**
@@ -402,7 +413,8 @@ public class Check extends CultProcessor implements AbstractCheck {
         return !switchedOff
                 && !player.isDisabled()
                 && (!experimental || player.isExperimentalChecks())
-                && !exemptPermission;
+                && !exemptPermission
+                && !rideUntracked();
     }
 
     /**
@@ -412,7 +424,7 @@ public class Check extends CultProcessor implements AbstractCheck {
      */
     private boolean observeFlag(@NotNull Supplier<String> verbose) {
         PlayerObserver observer = player.observer;
-        if (observer == null || switchedOff || player.isDisabled() || exemptPermission) return false;
+        if (observer == null || switchedOff || player.isDisabled() || exemptPermission || rideUntracked()) return false;
         observer.flagged(this, ++observedViolations, verbose);
         return false;
     }
@@ -613,6 +625,7 @@ public class Check extends CultProcessor implements AbstractCheck {
                 && !switchedOff
                 && !noSetbackPermission
                 && !player.isObserveOnly()
+                && !rideUntracked()
                 && violations + deferredFlags > setbackVL;
     }
 
@@ -620,6 +633,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         return !cloudVerboseOnly
                 && !switchedOff
                 && !noSetbackPermission
+                && !rideUntracked()
                 && player.getSetbackTeleportUtil().executeViolationSetback(this);
     }
 

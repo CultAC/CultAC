@@ -18,6 +18,7 @@ import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientSprintState;
+import ac.cult.cultac.utils.data.DisplayTracker;
 import ac.cult.cultac.utils.data.FishingRodPull;
 import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.data.ShulkerData;
@@ -63,6 +64,7 @@ public class CompensatedEntities {
     // Removed spawns the client had not proven: it may hold them from its spawn until it proves the removal.
     private final Int2ObjectOpenHashMap<UnprovenRemoval> unprovenRemovals = new Int2ObjectOpenHashMap<>();
     public final CompensatedVehicleState vehicles;
+    public final UntrackedDisplays displays;
     public List<FishingRodPull> fishingRodPulls = new EvictingQueue<>(100); // sanity limit to prevent leaks.
     private long nextClientEntityTickOrder = 1L;
     // The entityMap values in the order addEntity put them.
@@ -137,6 +139,7 @@ public class CompensatedEntities {
         this.player = player;
         this.playerEntity = new PacketEntitySelf(player);
         this.vehicles = new CompensatedVehicleState(player, this);
+        this.displays = new UntrackedDisplays(player, this);
         resetClientTickOrder();
         this.selfTrackedEntity = new TrackerData(0, 0, 0, 0, 0, EntityTypeIds.PLAYER, player.lastTransactionSent.get());
     }
@@ -1534,7 +1537,23 @@ public class CompensatedEntities {
     public void addEntity(int entityID, int entityType, Vec3 position, float xRot, float yRot, int data) {
         // ClientItemPositions holds dropped items: nothing collides with, pushes, picks or reaches them.
         if (entityType == EntityTypeIds.ITEM) return;
+        addEntity(entityID, entityType, position, xRot, yRot, data, nextClientEntityTickOrder++);
+    }
 
+    /** The client added {@code display} to its level under {@code entityID}, replacing the entity that held it. */
+    public void displayAdded(int entityID, DisplayTracker display) {
+        PacketEntity replaced = entityMap.remove(entityID);
+        if (replaced != null) {
+            untrack(replaced);
+            addOrder.remove(replaced);
+            addOrderMapped = false;
+        }
+        display.setClientTickOrder(nextClientEntityTickOrder++);
+    }
+
+    /** Adds the entity at its place {@code tickOrder} in ClientLevel#tickEntities. */
+    PacketEntity addEntity(
+            int entityID, int entityType, Vec3 position, float xRot, float yRot, int data, long tickOrder) {
         PacketEntity packetEntity = createTrackedEntity(entityID, entityType, position, xRot, data);
         packetEntity.setClientPhysicalRotation(xRot, yRot);
         if (packetEntity.newPacketLocation != null) {
@@ -1546,15 +1565,18 @@ public class CompensatedEntities {
         // in receive order. ClientLevel#tickEntities then iterates EntityTickList
         // in that insertion order, so mirror the client's add sequence instead of
         // assuming server entity IDs match tick order.
-        packetEntity.setClientTickOrder(nextClientEntityTickOrder++);
+        packetEntity.setClientTickOrder(tickOrder);
         PacketEntity replaced = entityMap.put(entityID, packetEntity);
         if (replaced != null) {
             untrack(replaced);
             addOrder.remove(replaced);
         }
-        addOrder.add(packetEntity);
+        int index = addOrder.size();
+        while (index > 0 && addOrder.get(index - 1).getClientTickOrder() > tickOrder) index--;
+        addOrder.add(index, packetEntity);
         addOrderMapped = false;
         track(packetEntity);
+        return packetEntity;
     }
 
     private PacketEntity createTrackedEntity(int entityID, int entityType, Vec3 position, float xRot, int data) {
@@ -1663,7 +1685,7 @@ public class CompensatedEntities {
     /** A removal of {@code tracked} sent to the client, which it handles before answering {@code removedAt}. */
     public void onRemovalSent(int entityID, TrackerData tracked, int removedAt) {
         if (getEntity(entityID) == null) {
-            unprovenRemovals.put(entityID, new UnprovenRemoval(tracked.getEntityType(), removedAt));
+            unprovenRemovals.put(entityID, new UnprovenRemoval(tracked, removedAt));
         }
     }
 
@@ -1680,10 +1702,15 @@ public class CompensatedEntities {
         TrackerData sent = serverPositionsMap.get(entityID);
         if (sent != null) return sent.getEntityType();
         UnprovenRemoval removal = unprovenRemovals.get(entityID);
-        return removal == null ? -1 : removal.type();
+        return removal == null ? -1 : removal.sent().getEntityType();
     }
 
-    private record UnprovenRemoval(int type, int removedAt) {}
+    /** What was sent of each entity missing from entityMap whose removal the client may not have handled. */
+    List<TrackerData> unprovenRemovals() {
+        return unprovenRemovals.values().stream().map(UnprovenRemoval::sent).toList();
+    }
+
+    private record UnprovenRemoval(TrackerData sent, int removedAt) {}
 
     public void updateEntityEquipment(int entityID, List<EquipmentEntry> slots) {
         PacketEntity entity = getEntity(entityID);

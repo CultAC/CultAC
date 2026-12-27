@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.visibility;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -17,6 +18,7 @@ import java.util.List;
  * Java packets. A pick is judged from the eye path between the client's tick positions (BedrockSight) and the blocks
  * certain to stop it, not from Java's single eye and outline shapes.
  */
+@ReadsRide
 abstract class BedrockVisibilityCheck extends Check implements CheckListener {
     protected BedrockVisibilityCheck(CultPlayer player) {
         super(player);

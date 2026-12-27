@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.visibility;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -13,6 +14,7 @@ import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibility.Sight;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 
+@ReadsRide
 abstract class VisibilityCheck extends Check implements CheckListener {
     protected final ClientVisibilityProcessor visibility;
 

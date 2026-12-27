@@ -54,6 +54,9 @@ launch-safety:
 # 在你不知道你在干什么的情况下，不要启用。
 disable-pong-cancelling: false
 
+# Track display entities. Off saves CPU, but can affect checks while players ride display entities.
+track-display-entities: false
+
 # 在 Velocity 代理上，通过 antistutter:linear_3 频道向客户端提供 AntiStutter 和 Interpolation Fix 使用的 26.2 风格实体线性插值。
 # Cult 是唯一提供该频道的组件：其他插件对该频道的注册不会转发给客户端。
 # 更改从玩家下次进入或切换服务器时生效。
@@ -474,4 +477,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 25
+config-version: 26

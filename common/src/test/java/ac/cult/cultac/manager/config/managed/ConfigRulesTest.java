@@ -35,7 +35,8 @@ class ConfigRulesTest {
             "cloud.remote-config-keep",
             "skip-unheld-checks",
             "TimerA.client-clock-tolerance-ppm",
-            "VehicleC.setbackvl");
+            "VehicleC.setbackvl",
+            "track-display-entities");
 
     private final ConfigRules rules = ConfigRules.get();
 
