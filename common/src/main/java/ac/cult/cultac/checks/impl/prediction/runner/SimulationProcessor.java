@@ -466,6 +466,33 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState());
     }
 
+    /**
+     * LocalPlayer#tick waits for the level while ClientLevel ticks the other entities. Entity#rideTick runs the
+     * rider's push before positionRider, so read its previous seat before the vehicle steps.
+     */
+    public boolean beginLoadingLevelTick() {
+        var state = this.player.packetStateData;
+        if (state.playerLoadedIntoLevel
+                || this.player.isBedrockMovement()
+                || this.player.localPlayerTicks()
+                || state.localPlayerRemoved
+                || state.receivedMovementThisClientTick
+                || state.hasPassengerRotationThisClientTick()
+                || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
+                || this.ticksWhileLoadingLevel >= MAX_LOADING_LEVEL_TICKS) return false;
+        this.ticksWhileLoadingLevel++;
+        if (this.pushesWhileLoadingLevel == null) {
+            this.pushesWhileLoadingLevel = new SimpleCollisionBox(0, 0, 0, 0, 0, 0);
+        }
+        this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, true);
+        return true;
+    }
+
+    /** The other pushers have taken their interpolation step. No travel or friction separates the pushes. */
+    public void finishLoadingLevelTick() {
+        this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, false);
+    }
+
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         // LocalPlayer#tick skips LivingEntity#aiStep while removed, in its deathTime-20 tick, and before the level loads.
         boolean aiStepSkipped = !this.player.packetStateData.receivedMovementThisClientTick
@@ -523,14 +550,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             this.player.onGround = false;
                             this.lastOnGround = DesyncStatus.FALSE;
                         }
-                    } else if (this.ticksWhileLoadingLevel < MAX_LOADING_LEVEL_TICKS) {
-                        // Entity#push adds to the waiting player's deltaMovement with no travel or friction between.
-                        this.ticksWhileLoadingLevel++;
-                        if (this.pushesWhileLoadingLevel == null) {
-                            this.pushesWhileLoadingLevel = new SimpleCollisionBox(0, 0, 0, 0, 0, 0);
-                        }
-                        this.worldStageBuilder.addPushesOnStandingPlayer(
-                                this.player, this.player.x, this.player.y, this.player.z, this.pushesWhileLoadingLevel);
                     }
                 }
                 // Minecraft#tick runs piston block entities after LocalPlayer#tick

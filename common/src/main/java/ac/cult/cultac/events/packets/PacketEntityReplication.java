@@ -571,14 +571,17 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         player.compensatedEntities.vehicles.recordItemSteering();
         if (player.checkManager.isDispatchingTickEnd()) player.compensatedEntities.findTickedResizing();
+        var simulation = player.checkManager.getSimulationProcessor();
+        boolean loading = simulation.beginLoadingLevelTick();
         tickEntityInterpolationAtClientTickEnd(
                 holdsEntitiesAfterUnsentTravel(), receivedClientTickEnd(), entity -> true);
         player.compensatedEntities.tickUntrackedRiderInterpolations();
         if (!entitiesHeldAfterTravel) recountPushersAfterPlayer(false);
         player.compensatedEntities.vehicles.onClientTickEnd();
-        player.checkManager.getSimulationProcessor().recordRideTick();
+        simulation.recordRideTick();
         player.compensatedEntities.recordRideTickSeat();
         player.compensatedEntities.vehicles.updateServerControlledSafeSetbackPositionOnTickEnd();
+        if (loading) simulation.finishLoadingLevelTick();
         transformTick++;
     }
 
