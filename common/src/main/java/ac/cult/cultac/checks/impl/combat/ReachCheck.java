@@ -130,6 +130,11 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
     /** Whether this check judges a Bedrock client's attacks; the others judge a Java client's. */
     protected abstract boolean judgesBedrock();
 
+    /** Whether the ordinary pick uses the preceding head yaw with this tick's pitch. */
+    protected boolean picksAlongHead() {
+        return false;
+    }
+
     /** The reach check that owns {@code player}'s attacks on targets of {@code type}. */
     public static Class<? extends ReachCheck> owner(CultPlayer player, int type) {
         boolean avatar = type == EntityTypeIds.PLAYER;
@@ -735,7 +740,9 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
         int lookCount = addLook(0, player.xRot, player.yRot);
         // If we are a tick behind, we don't know their next look so don't bother doing this
         if (!isPrediction) {
-            lookCount = addLook(lookCount, player.lastTickXRot, player.lastTickYRot);
+            lookCount = picksAlongHead()
+                    ? addLook(lookCount, player.headYaw, player.yRot)
+                    : addLook(lookCount, player.lastTickXRot, player.lastTickYRot);
         }
 
         // The item ray looks along Entity#getHeadLookAngle: the pitch, with the yaw of LocalPlayer#yHeadRot.
