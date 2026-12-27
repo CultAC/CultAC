@@ -691,6 +691,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
     }
 
+    /** The server receives {@code packet} of a Java client. */
+    public void onMovementForwarded(ServerboundMovePlayer packet) {
+        this.groundHold.movementForwarded(packet);
+    }
+
     private void handleTeleport(TeleportAcceptData teleportAcceptData) {
         TeleportData teleportData = teleportAcceptData.getTeleportData();
         PredictionResult result =
@@ -1683,7 +1688,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
                 if (result.isKeptFloorWorld()) {
                     this.player.compensatedWorld.showKeptFloor(
-                            (int) result.getSimulationContext().getStart().y);
+                            (int) result.getSimulationContext().getEnd().y);
                 }
                 this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
                 this.player.compensatedWorld.setRestView(result.isClientRestWorld());
@@ -2778,7 +2783,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /**
      * {@link #predictInFlightColumns}, and when it fails while the client claims to stand on a column the server has
-     * not sent, the same with a floor at the client's level in every such column: LivingEntity#travel on terrain the
+     * not sent, the same with a floor at the claimed level in every such column: LivingEntity#travel on terrain the
      * client kept from an earlier visit.
      */
     private PredictionResult predictKeptFloor(
@@ -2815,7 +2820,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         stepCollisionMemo.open(memoise);
         collisionProbe.openGatherMemo(memoise);
         world.setInFlightView(true);
-        world.showKeptFloor((int) start.y);
+        world.showKeptFloor((int) end.y);
         try {
             PredictionResult kept = predictBorderWalls(
                     player,
