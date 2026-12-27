@@ -1764,6 +1764,21 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 heldPoseOutOfSwim = this.player.swimState.poseOutOfSwim();
                 this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
             }
+            this.updatePoseAfterTravel(result, heldPoseOutOfSwim);
+        } else {
+            this.applyProfileCommit(preparedCommit);
+        }
+        this.trustedCarrySqr = !result.isExempt() && result.getFlags().isEmpty()
+                ? maxLengthSqr(this.validPlayerStartingVels)
+                : 0.0;
+    }
+
+    private void updatePoseAfterTravel(PredictionResult result, Pose heldPoseOutOfSwim) {
+        // Player#updatePlayerPose tests the same ClientLevel the player just moved in. A correction can put the
+        // player below a placement whose acknowledgement has not yet removed it from that level.
+        boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
+        if (clientLevel) this.player.compensatedWorld.setClientOnlyView(true);
+        try {
             this.player.refreshPlayerPose();
             // Player#updatePlayerPose changes no pose while not even the swimming box fits.
             boolean keepsPose = heldPoseOutOfSwim != null
@@ -1777,12 +1792,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
                                 : null);
             }
-        } else {
-            this.applyProfileCommit(preparedCommit);
+        } finally {
+            if (clientLevel) this.player.compensatedWorld.setClientOnlyView(false);
         }
-        this.trustedCarrySqr = !result.isExempt() && result.getFlags().isEmpty()
-                ? maxLengthSqr(this.validPlayerStartingVels)
-                : 0.0;
     }
 
     /**
