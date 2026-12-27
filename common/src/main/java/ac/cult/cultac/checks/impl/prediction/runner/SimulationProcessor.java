@@ -45,6 +45,7 @@ import ac.cult.cultac.checks.impl.prediction.profile.MovementProfile;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.AquaticUpdateSwim;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
@@ -2273,7 +2274,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 Vec3 keyed = travels
                         ? keyedTravelWithinMovementThreshold(
                                 travelled,
-                                ReportedKeyInput.travelInputs(this.player, travelled, this.lastPrediction),
+                                AquaticUpdateSwim.pullsBeforeCollision(this.player, travelled.getSimulationContext())
+                                        ? ReportedKeyInput.swimmingTravelInputs(this.player, travelled)
+                                        : ReportedKeyInput.travelInputs(this.player, travelled, this.lastPrediction),
                                 position,
                                 sent,
                                 this.player.getMovementThreshold())

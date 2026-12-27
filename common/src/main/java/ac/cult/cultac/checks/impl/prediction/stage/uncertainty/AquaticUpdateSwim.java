@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -11,9 +12,31 @@ import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 
 public class AquaticUpdateSwim implements UncertaintyHandler {
+    private final boolean beforeCollision;
+
+    public AquaticUpdateSwim(boolean beforeCollision) {
+        this.beforeCollision = beforeCollision;
+    }
+
+    /**
+     * A withheld move clips in the probe itself. Both the probe and the travel it commits need Player#travel's
+     * full pull of the known liquid jump before Entity#move picks a ceiling. Shift leaves the sink open and
+     * a riptide push can replace the jump. Reported moves already select a pull before clipping.
+     */
+    public static boolean pullsBeforeCollision(CultPlayer player, SimulationContext context) {
+        return context.getWorldData().isSwimming()
+                && !context.getWorldData().isSwimMayHaveEnded()
+                && context.getWorldData().getInWater() == DesyncStatus.TRUE
+                && !context.isSneaking()
+                && context.getRiptideLevel() == 0
+                && VelocityTransformer.jumpsInLiquid(player, context)
+                && !player.checkManager.getSimulationProcessor().isPredictingReportedMove();
+    }
+
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
         return context.getVehicle() != null
+                || beforeCollision != pullsBeforeCollision(player, context)
                 || context.getWorldData().getInWater() == DesyncStatus.FALSE
                         && !context.getWorldData().isSwimming();
     }
@@ -28,6 +51,10 @@ public class AquaticUpdateSwim implements UncertaintyHandler {
             PredVector start,
             Vec3 end) {
         if (skipsContext(player, context, lastContext)) return start;
+        if (beforeCollision) {
+            double pulledY = SneakEdgeBackoff.swimPull(player, context, start.y);
+            return start.withXYZOrSelf(start.x, pulledY, start.z, "AquaticSwim");
+        }
         if (context.getWorldData().getInWater() == DesyncStatus.FALSE) {
             // Entity#updateSwimming starts a swim on the last tick's eye while the client sprints.
             if (start.getAttackSlows() > 0) return start;
