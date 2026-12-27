@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -66,6 +67,8 @@ public final class ClientItemUseState {
 
     private record Use(Hand hand, SimItemStack stack, int remaining, SimItemStack boundStack) {}
 
+    private record LastCrop(SimItemStack stack, int tick, BooleanSupplier stillHeld) {}
+
     /**
      * A use the client started on its own in client tick {@code tick} while a completion of its previous use was in
      * flight to it. {@code duration} is a consumable's use duration, which caps how long the restart may slow the
@@ -116,6 +119,7 @@ public final class ClientItemUseState {
     private int endedFrom;
     private boolean endedPending;
     private boolean openUntilSwing;
+    private @Nullable LastCrop lastCrop;
     private boolean mealFromUncertainFood;
 
     /**
@@ -139,6 +143,7 @@ public final class ClientItemUseState {
         candidates = List.of(use);
         inactive = !certain;
         openUntilSwing = false;
+        lastCrop = null;
         mealFromUncertainFood = possibleMeal;
         if (!certain) return;
         obligation = use;
@@ -156,10 +161,29 @@ public final class ClientItemUseState {
         openUntilSwing = true;
     }
 
+    /** Only the planting prediction consumed this stack. The meal can still bind to it in the same slot. */
+    public void startLastCrop(Hand hand, SimItemStack crop, int remainingTicks, int tick, BooleanSupplier stillHeld) {
+        if (crop.isEmpty() || !inactive) return;
+        startUnlessSwung(hand, crop, remainingTicks);
+        lastCrop = new LastCrop(crop, tick, stillHeld);
+    }
+
+    /** A later handleKeybinds pass can send another use only after the earlier meal ended. */
+    public void endLastCropBeforeUse(int tick) {
+        if (lastCrop == null || tick == lastCrop.tick()) return;
+        lastCrop = null;
+        discardUnconfirmedCrop();
+    }
+
     /** The client swung a hand on its own. */
     public void swung() {
+        discardUnconfirmedCrop();
+    }
+
+    private void discardUnconfirmedCrop() {
         if (!openUntilSwing) return;
         openUntilSwing = false;
+        lastCrop = null;
         candidates = List.of();
     }
 
@@ -215,6 +239,7 @@ public final class ClientItemUseState {
         candidates = List.of();
         inactive = true;
         openUntilSwing = false;
+        lastCrop = null;
         mealFromUncertainFood = false;
         obligation = null;
         stopped = null;
@@ -316,6 +341,11 @@ public final class ClientItemUseState {
         } else {
             var next = new ArrayList<Use>();
             for (Use use : candidates) {
+                // The refused placement left the original stack in this hand. It is a candidate for
+                // updatingUsingItem only, never an item in the predicted inventory.
+                if (lastCrop != null && use.boundStack() == lastCrop.stack() && lastCrop.stillHeld().getAsBoolean()) {
+                    merge(next, new Use(use.hand(), use.stack(), nextRemaining(use.remaining()), use.boundStack()));
+                }
                 // Minecraft.tick syncs the selected slot BEFORE handleKeybinds. Selection
                 // during keybinds can therefore be unreported for this tick (and scroll
                 // can restore it before the next sync). Only inventory-proven stacks apply.
@@ -333,7 +363,10 @@ public final class ClientItemUseState {
             }
             candidates = List.copyOf(next);
         }
-        if (candidates.isEmpty()) inactive = true;
+        if (candidates.isEmpty()) {
+            inactive = true;
+            lastCrop = null;
+        }
         if (obligation != null) {
             SimItemStack held = obligation.hand() == Hand.MAIN_HAND ? main : off;
             if (sameItem(obligation.stack(), held))

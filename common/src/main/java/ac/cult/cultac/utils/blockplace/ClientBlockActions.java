@@ -72,7 +72,21 @@ public final class ClientBlockActions {
         apply(player, prediction, place);
         if (eatingTicks > 0) {
             Hand hand = place.getHand();
-            player.clientItemUse.startUnlessSwung(hand, player.getInventory().getHandItem(hand), eatingTicks);
+            var held = player.getInventory().getHandItem(hand);
+            if (held.isEmpty()) {
+                // Only successful planting spent the last crop. Keep the refused meal bound to the exact
+                // stack taken from this hand, until the slot is answered or the hand changes.
+                var crop = place.getItemStack();
+                player.clientItemUse.startLastCrop(
+                        hand,
+                        crop,
+                        eatingTicks,
+                        player.packetStateData.acceptedClientTick,
+                        () -> player.getInventory().getHandItem(hand).isEmpty()
+                                && player.blockActionReconciler.judgedHandItem(hand) == crop);
+            } else {
+                player.clientItemUse.startUnlessSwung(hand, held, eatingTicks);
+            }
         }
         predictUseOnSwing(player, prediction, place);
         placed(player, prediction, place.getItemStack(), place);

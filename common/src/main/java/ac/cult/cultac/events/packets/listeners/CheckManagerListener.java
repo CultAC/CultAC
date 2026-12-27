@@ -1209,6 +1209,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         breakPassengerRotationPair(event, player);
         int useOnsThisTick = ++player.packetStateData.useItemOnsThisClientTick;
         try {
+            player.clientItemUse.endLastCropBeforeUse(player.packetStateData.acceptedClientTick);
             player.checkManager.dispatchPrePredictionReceive(event);
             withholdDroppedAction(event, player);
             Hand hand = packet.hand();
@@ -1360,6 +1361,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         }
         int usesThisTick = ++player.packetStateData.useItemsThisClientTick;
         try {
+            player.clientItemUse.endLastCropBeforeUse(player.packetStateData.acceptedClientTick);
             player.checkManager.dispatchPrePredictionReceive(event);
             withholdDroppedAction(event, player);
             withholdUnhandledUse(event, player, usesThisTick);
