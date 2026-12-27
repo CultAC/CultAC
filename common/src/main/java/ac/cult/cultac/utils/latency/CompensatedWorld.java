@@ -1455,21 +1455,28 @@ public class CompensatedWorld {
     }
 
     public void queueServerBlockUpdates(SectionBlocksUpdate update, int transaction) {
-        long[] ids = new long[update.size()];
-        int[] sent = {0};
-        update.runUpdates((x, y, z, state) -> ids[sent[0]++] = serverBlockView.sent(
-                BlockPos.asLong(x, y, z), ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state))));
+        int count = update.size();
+        if (count == 0) return;
+        serverBlockView.ensureCapacity(count);
+        long baseId = serverBlockView.lastIssuedId();
+        for (int i = 0; i < count; i++) {
+            serverBlockView.sent(
+                    BlockPos.asLong(update.x(i), update.y(i), update.z(i)),
+                    ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(update.state(i))));
+        }
         int queuedLevel = level;
         player.latencyUtils.addRealTimeTask(transaction, () -> {
-            int[] applied = {0};
-            update.runUpdates((x, y, z, state) -> {
+            for (int i = 0; i < count; i++) {
+                int x = update.x(i);
+                int y = update.y(i);
+                int z = update.z(i);
                 long position = BlockPos.asLong(x, y, z);
-                long id = ids[applied[0]++];
+                long id = baseId + i + 1;
                 if (!answeredAfter(position, id) && queuedLevel == level) {
-                    handleServerBlockUpdate(x, y, z, state, transaction);
+                    handleServerBlockUpdate(x, y, z, update.state(i), transaction);
                 }
                 serverBlockView.applied(position, id);
-            });
+            }
         });
     }
 

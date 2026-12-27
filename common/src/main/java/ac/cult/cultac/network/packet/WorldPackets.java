@@ -71,6 +71,12 @@ public final class WorldPackets {
                     : updates.get(index).position().getZ();
         }
 
+        public int state(int index) {
+            return updates instanceof PackedSectionUpdates packed
+                    ? packed.state(index)
+                    : updates.get(index).state();
+        }
+
         public void runUpdates(BlockUpdateConsumer consumer) {
             Objects.requireNonNull(consumer);
             if (updates instanceof PackedSectionUpdates packed) packed.runUpdates(consumer);
