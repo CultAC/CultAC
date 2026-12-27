@@ -70,10 +70,10 @@ import ac.cult.cultac.utils.data.packetentity.ClientSaddle;
 import ac.cult.cultac.utils.data.packetentity.ItemSteeredRootStates;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityFallingBlock;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHook;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityMovingBlock;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
@@ -1013,8 +1013,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         });
     }
 
-    // Movement, projectile and falling block ticks and the camera's Entity#getKnownMovement consume receipt-time
-    // velocity.
+    // Movement, projectile, falling block and primed TNT ticks and the camera's Entity#getKnownMovement
+    // consume receipt-time velocity.
     // Other entities retain it until a later proven packet makes them the vehicle.
     private boolean readsVelocityOnReceipt(int entityId) {
         Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
@@ -1024,11 +1024,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 || serverVehicle != null && serverVehicle == entityId
                 || player.cameraEntity.isServerCamera(entityId)
                 || entity instanceof PacketEntityHurtingProjectile
-                || entity instanceof PacketEntityFallingBlock
+                || entity instanceof PacketEntityMovingBlock
                 || entity instanceof PacketEntityHook
                 || tracked != null
                         && (PacketEntityHurtingProjectile.isHurtingProjectile(tracked.getEntityType())
-                                || tracked.getEntityType() == EntityTypeIds.FALLING_BLOCK
+                                || PacketEntityMovingBlock.isMovingBlock(player, tracked.getEntityType())
                                 || tracked.getEntityType() == EntityTypeIds.FISHING_BOBBER);
     }
 
