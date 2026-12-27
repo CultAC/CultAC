@@ -2217,6 +2217,25 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 : stopped;
     }
 
+    /**
+     * Entity#move scales the last rise of a jump before LocalPlayer#sendPosition compares it to yLast.
+     * The probe can fit zero, but the client still travelled the scaled distance before clearing its velocity.
+     */
+    private @Nullable Vec3 withheldStuckRise(PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        if (context == null || !context.consumesStuckSpeed() || context.getVehicle() != null) return null;
+        PredVector start = result.getInitialStartingVel();
+        if (start.isTickSkip()
+                || this.player.checkManager.getKnockbackHandler().hasPacketVelocity()
+                || this.player.checkManager.getExplosionHandler().hasPacketVelocity()
+                || start.x != 0.0D
+                || start.z != 0.0D
+                || context.getKeys().forwardImpulse() != 0
+                || context.getKeys().strafeImpulse() != 0) return null;
+        double rise = start.y * context.getLastStuckSpeed().y;
+        return rise > 0.0D && rise <= this.player.getMovementThreshold() ? new Vec3(0.0D, rise, 0.0D) : null;
+    }
+
     /** A probe between client ticks: the eye the last tick left stands. */
     public PredictionResult tryToAchievePointThree(Vec3 withPos, float xRot, float yRot) {
         boolean tickEyeInWater = this.lastWorldEyeInWater;
@@ -2266,7 +2285,23 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && (!result.isExempt() || !unreported && this.landedFromFlight(result))
                 && !result.isGroundHeld()) {
             PredictionResult committed = result;
-            if (end != position) {
+            if (!unreported && position.equals(sent) && !result.isExempt()) {
+                Vec3 rise = this.withheldStuckRise(result);
+                if (rise != null) {
+                    Vec3 apex = position.add(rise);
+                    PredictionResult travelled =
+                            this.callPrediction(rise, position, apex, false, xRot, yRot, null, movementProfile);
+                    if (travelled.getFlags().isEmpty()
+                            && !travelled.isExempt()
+                            && travelled.getOffset() < SILENT_TRAVEL_OFFSET) {
+                        this.handlePossibleRealities(travelled);
+                        committed = travelled;
+                        movement = rise;
+                        end = apex;
+                        this.commitPlayerPosition(end);
+                    }
+                }
+            } else if (end != position) {
                 // The withheld position lies anywhere within the threshold; the client is where it travelled.
                 PredictionResult travelled =
                         this.callPrediction(movement, position, end, false, xRot, yRot, null, movementProfile);
