@@ -107,6 +107,7 @@ import ac.cult.cultac.utils.nmsutil.PassengerRideTick;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
 import ac.cult.cultac.utils.nmsutil.RideTickStuckContact;
 import ac.cult.cultac.utils.nmsutil.RootVehicleInterpolationCollision;
+import ac.cult.cultac.utils.nmsutil.SprintKeyStart;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -4006,6 +4007,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         context.setBoatInputs(player.boatData.vehicleKeys);
         context.setKeys(player.packetStateData.knownInput);
         context.setUnreportedSprintHit(player.unreportedSprintHit);
+        context.setSprintAllowed(player.unreportedSprintHit && SprintKeyStart.allowed(player));
         context.setPoseMayBeOutOfSwim(!player.isBedrockMovement() && player.swimState.mayHaveEnded());
         context.setPoseOutOfSwim(player.isBedrockMovement() ? null : player.swimState.poseOutOfSwim());
         context.setRiptideReleaseCertain(player.packetStateData.riptideReleaseCertain);

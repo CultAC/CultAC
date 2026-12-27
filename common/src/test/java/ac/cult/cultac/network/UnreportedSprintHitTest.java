@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -63,6 +64,21 @@ class UnreportedSprintHitTest {
         try (var s = unreported(NONE)) {
             s.attack(TARGET);
             assertRejected(s.move(0.6D), "Strafe");
+        }
+    }
+
+    @Test
+    void aServerVelocityIsDampedOnlyWhereTheClientCouldSprint() throws Exception {
+        for (int food : new int[] {20, 6}) {
+            for (double damping : new double[] {1.0D, 0.6D}) {
+                try (var s = unreported(FORWARD)) {
+                    s.f.player.food = food;
+                    s.velocity(new Vec3(0.4D, 0.36D, -0.8D));
+                    s.attack(TARGET);
+                    PredictionResult hit = s.move(damping);
+                    assertEquals(food > 6 || damping == 1.0D, exact(hit), food + " " + damping + describe(hit));
+                }
+            }
         }
     }
 

@@ -99,6 +99,14 @@ final class SprintingAttacker implements AutoCloseable {
         f.move(at, false);
     }
 
+    /** The server sets the client's velocity, which its next travel starts with. */
+    void velocity(Vec3 velocity) {
+        f.velocity(velocity);
+        pong();
+        delta = new Vec3(velocity.x / AIR_FRICTION, 0.0D, velocity.z / AIR_FRICTION);
+        fall = velocity.y / AIR_DRAG + GRAVITY;
+    }
+
     private static double inertia(double axis) {
         return Math.abs(axis) < 0.003D ? 0.0D : axis;
     }

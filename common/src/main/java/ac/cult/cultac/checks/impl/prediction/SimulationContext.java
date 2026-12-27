@@ -28,6 +28,7 @@ import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Friction;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.SprintKeyStart;
 import java.util.List;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -164,6 +165,10 @@ public class SimulationContext implements DebugText.Recordable {
     /** See {@link CultPlayer#unreportedSprintHit}. */
     @Setter
     boolean unreportedSprintHit;
+
+    /** With {@link #unreportedSprintHit}: see {@link SprintKeyStart#allowed}. */
+    @Setter
+    boolean sprintAllowed;
 
     MainSupportingBlockData lastTickMainSupportingBlockData;
     Pose pose;
@@ -762,11 +767,14 @@ public class SimulationContext implements DebugText.Recordable {
     }
 
     /**
-     * The most X/Z dampings a candidate may carry. Toggle-sprint mods call setSprinting(true) at the start of a tick
-     * while forward is held, so Player#attack damps the movement and clears a sprint the client never reported.
+     * The most X/Z dampings a candidate from {@code start} may carry. Toggle-sprint mods call setSprinting(true) at the
+     * start of a tick while forward is held, so Player#attack damps the movement and clears a sprint the client never
+     * reported. A start with a server velocity or an explosion needs a sprint the client could have started.
      */
-    public int getMostAttackSlows() {
-        return maxAttackSlow == 0 && unreportedSprintHit && keys.forward() ? 1 : maxAttackSlow;
+    public int getMostAttackSlows(PredVector start) {
+        boolean unreported =
+                unreportedSprintHit && keys.forward() && (sprintAllowed || start.packetModifiersLength() == 0);
+        return maxAttackSlow == 0 && unreported ? 1 : maxAttackSlow;
     }
 
     /**
@@ -894,6 +902,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", boatInputs=").append(boatInputs);
         sb.append(", keys=").append(keys);
         sb.append(", unreportedSprintHit=").append(unreportedSprintHit);
+        sb.append(", sprintAllowed=").append(sprintAllowed);
         sb.append(", lastTickMainSupportingBlockData=").append(lastTickMainSupportingBlockData);
         sb.append(", pose=").append(pose);
         sb.append(", scale=").append(scale);
