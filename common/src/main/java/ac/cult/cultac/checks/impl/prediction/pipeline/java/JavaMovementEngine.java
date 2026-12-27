@@ -320,6 +320,7 @@ public final class JavaMovementEngine implements MovementEngine {
                     && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
             try {
                 boolean exit = result.followsColumnHop(lastPrediction);
+                boolean blockedByEntity = false;
                 List<JavaInsideBlockEffects.Scan> scans =
                         JavaInsideBlockEffects.scans(player, result, moved.movement(), exit);
                 for (JavaInsideBlockEffects.Scan scan : scans) {
@@ -327,7 +328,9 @@ public final class JavaMovementEngine implements MovementEngine {
                         boolean hopped = false;
                         if (JavaBubbleColumnHop.hitsWall(player, result, scan, velocity, exit)) {
                             if (result.getJavaBubbleHops() == null) result.setJavaBubbleHops(new LinkedHashSet<>());
-                            hopped = JavaBubbleColumnHop.isFree(player, result, scan, velocity);
+                            var probe = JavaBubbleColumnHop.probe(player, result, scan, velocity);
+                            hopped = probe == JavaBubbleColumnHop.Probe.FREE;
+                            blockedByEntity |= probe == JavaBubbleColumnHop.Probe.ENTITY;
                         }
                         if (hopped) velocity = new Vec3(velocity.x, MovementModifiers.FLUID_HOP_Y, velocity.z);
                         Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
@@ -357,7 +360,9 @@ public final class JavaMovementEngine implements MovementEngine {
                         }
                     }
                 }
-                result.setBlockedColumnExit(exit
+                // An occupied probe leaves the dragged rise. The next swim still needs jump for a liquid jump
+                // or for an upward pull through a dry look sample, even on the first column tick.
+                result.setBlockedColumnExit((exit || blockedByEntity)
                         && result.getJavaBubbleHops() != null
                         && result.getJavaBubbleHops().isEmpty());
             } finally {

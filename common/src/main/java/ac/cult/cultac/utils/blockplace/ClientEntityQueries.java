@@ -113,6 +113,16 @@ public final class ClientEntityQueries {
 
     /** Concrete compensated boxes selected by EntityGetter#getEntityCollisions for a player source. */
     public List<Box> playerCollisionBoxes(Box query) {
+        return playerCollisionBoxes(query, false);
+    }
+
+    /** Entity#isFree during local travel. At an unsent tick's end the earlier roots have already stepped. */
+    public boolean hasPlayerTravelCollision(SimpleCollisionBox box) {
+        var query = new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+        return !playerCollisionBoxes(query, !player.checkManager.isDispatchingTickEnd()).isEmpty();
+    }
+
+    private List<Box> playerCollisionBoxes(Box query, boolean stepEarlierBoats) {
         var result = new ArrayList<Box>();
         var search = query.inflate(1.0E-7);
         SimpleCollisionBox candidate = null;
@@ -123,7 +133,20 @@ public final class ClientEntityQueries {
             if (!present(entity) || spectator(entity) || !collidable(entity)) continue;
             if (candidate == null) candidate = new SimpleCollisionBox();
             for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-                var bounds = entity.toBoundingBox(player, entity.possibleMovementCollisionBoxCandidate(i, candidate));
+                var position = entity.possibleMovementCollisionBoxCandidate(i, candidate);
+                // A boat retained across a same-level respawn ticks before the replacement LocalPlayer.
+                if (stepEarlierBoats
+                        && entity.isBoat()
+                        && count == 1
+                        && entity.getRiding() == null
+                        && entity.clientPhysicalPositionExact
+                        && entity.newPacketLocation != null
+                        && entity.newPacketLocation.interpolatesFromPhysicalAfterClientTick()
+                        && entity.getClientTickOrder() < player.compensatedEntities.getSelf().getClientTickOrder()
+                        && player.compensatedEntities.takesTick(entity)) {
+                    entity.stepForClientTick(player, position);
+                }
+                var bounds = entity.toBoundingBox(player, position);
                 Box.validateBounds(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);
                 if (!intersects(search, bounds)) continue;
                 var box = new Box(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);

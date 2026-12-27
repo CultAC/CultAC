@@ -7,6 +7,7 @@ import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -14,20 +15,26 @@ import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
+import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundForgetLevelChunk;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class JavaBubbleColumnHopTest {
@@ -48,6 +55,102 @@ class JavaBubbleColumnHopTest {
     private static final double HOP = 0.3F;
     private static final double RISE = 0.63;
     private static final double SURFACE = 0.1;
+
+    @ParameterizedTest(name = "boat first {0}, leaving {1}")
+    @CsvSource({"true, true", "true, false", "false, true", "false, false"})
+    void theBoatStepsInItsOwnTurn(boolean first, boolean leaving) throws Exception {
+        // The swimmer reaches x=.76. Only the probe reaches .76 + .36 * .9F = 1.084.
+        // The boat's west face steps from 1.05 to 1.11, or the reverse, on the first of three ticks.
+        Vec3 from = new Vec3((leaving ? 1.05 : 1.11) + 1.375 / 2, TOP + 1.86, 0.25);
+        var boat = new Crossing("minecraft:oak_boat", first, from, leaving ? 0.18 : -0.18, 3);
+        boat.verify(first == leaving);
+    }
+
+    @ParameterizedTest(name = "shulker first {0}, leaving {1}")
+    @CsvSource({"true, true", "true, false", "false, true", "false, false"})
+    void theShulkerMovesAtThePacket(boolean first, boolean leaving) throws Exception {
+        Vec3 from = new Vec3(leaving ? 1.5 : 2.5, TOP + 1, 0.5);
+        new Crossing("minecraft:shulker", first, from, leaving ? 1 : -1, 1).verify(leaving);
+    }
+
+    private record Crossing(String type, boolean first, Vec3 from, double delta, int steps) {
+        private static final int ID = 101;
+        private static final double DRAGGED = RISE * 0.8F + SURFACE;
+
+        void verify(boolean free) throws Exception {
+            double rise = free ? HOP + SURFACE : DRAGGED;
+            check(exit(rise, false));
+            assertRejected(exit(free ? DRAGGED : HOP + SURFACE, false), "VerticalOffset");
+            assertRejected(exit(rise + 0.01, false), "VerticalOffset");
+            if (!free) {
+                // At pitch zero Player#travel pulls the liquid jump toward a level look.
+                double jumped = DRAGGED + 0.04F;
+                check(exit(jumped - jumped * 0.06, true));
+            }
+        }
+
+        PredictionResult exit(double next, boolean jump) throws Exception {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
+                f.addEntity(ID, type, from);
+                f.pongThrough(f.player.lastTransactionSent.get());
+                if (first) {
+                    // A same-level respawn appends the new LocalPlayer after the retained entities.
+                    f.fixture.respawn((byte) 0);
+                    SetbackFixtures.setLoaded(f.player.getSetbackTeleportUtil(), true);
+                    f.player.packetStateData.playerLoadedIntoLevel = true;
+                }
+                var entities = f.player.compensatedEntities;
+                var entity = entities.getEntity(ID);
+                assertEquals(first, entities.clientTickOrder(entity) < entities.clientTickOrder(entities.getSelf()));
+
+                var world = f.player.compensatedWorld;
+                f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
+                world.updateBlock(
+                        new BlockPos(0, TOP, 0), BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false));
+                for (int y = TOP; y <= TOP + 2; y++)
+                    world.updateBlock(new BlockPos(0, y, 1), BlockIds.STONE.defaultState());
+                for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
+                double dx = 0.36;
+                Vec3 start = new Vec3(0.10, TOP + 0.2, 1 - (double) 0.3F);
+                f.player.pose = Pose.SWIMMING;
+                f.place(start, new Vec3(dx, RISE, 0));
+                f.player.swimState.onClientTick(true, false, false);
+                f.player.isSprinting = true;
+                f.player.sprintState.onClientTick(true);
+
+                var path = new PositionPath.Linear(JavaTickFixture.vec3d(from.add(delta, 0, 0)));
+                var sync = new ClientboundEntityPositionSync(ID, path, 0F, 0F, false);
+                var event = new PacketSendEvent<>(
+                        f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, sync, false);
+                f.player.packetEntityReplication.onEntityPositionSync(event, f.player, sync);
+                event.tasksAfter().forEach(Runnable::run);
+                assertTrue(f.player.lastTransactionSent.get() > f.player.lastTransactionReceived.get());
+                assertEquals(1, entity.possibleMovementCollisionBoxCandidateCount());
+                assertEquals(from.x, entity.clientPhysicalPosition.x, 1e-10);
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertEquals(1, entity.possibleMovementCollisionBoxCandidateCount());
+                assertEquals(steps == 1 ? from.x + delta : from.x, entity.clientPhysicalPosition.x, 1e-10);
+                assertTrue(entities.takesTick(entity));
+
+                f.input(new ServerboundPlayerInput(true, false, false, false, false, false, true));
+                Vec3 at = start.add(dx, RISE, 0);
+                check(move(f, at, true, -75));
+                assertEquals(1, entity.possibleMovementCollisionBoxCandidateCount());
+                assertEquals(from.x + delta / steps, entity.clientPhysicalPosition.x, 1e-10);
+
+                // Isolate the carry from any collision during the second move.
+                var remove = new ClientboundRemoveEntities(List.of(ID));
+                var removal = new PacketSendEvent<>(
+                        f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_ENTITIES, remove, false);
+                f.player.packetEntityReplication.onRemoveEntities(removal, f.player, remove);
+                removal.tasksAfter().forEach(Runnable::run);
+                f.pongThrough(f.player.lastTransactionSent.get());
+                assertNull(entities.getEntity(ID));
+                if (jump) f.input(new ServerboundPlayerInput(true, false, false, false, true, false, true));
+                return move(f, at.add(dx * 0.9F, next, 0), true, jump ? 0 : -74.85F);
+            }
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})

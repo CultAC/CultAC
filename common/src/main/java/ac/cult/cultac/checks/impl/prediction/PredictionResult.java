@@ -68,7 +68,7 @@ public class PredictionResult {
                 && last.simulationContext.getWorldData().getBubbleColumn().hasBubbleColumn();
     }
 
-    /** The wall slide following a column hop tested its own translated box and could not hop again. */
+    /** A wall slide blocked by an entity or a blocked follow-up to a column hop. */
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     boolean blockedColumnExit;

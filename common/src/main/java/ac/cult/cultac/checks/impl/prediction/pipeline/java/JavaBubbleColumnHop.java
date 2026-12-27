@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.ReportedKeyInput;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.blockplace.ClientEntityQueries;
 import ac.cult.cultac.utils.data.CollideAxisData.CollideResult;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
@@ -55,14 +56,16 @@ final class JavaBubbleColumnHop {
                 && axis.getSide() * (attempted - moved) >= 1.0E-5F;
     }
 
+    enum Probe { FREE, ENTITY, BLOCK_OR_LIQUID }
+
     /** Entity#isFree translates the end box in the travel pose, including the post-drag horizontal delta. */
-    static boolean isFree(CultPlayer player, PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity) {
+    static Probe probe(CultPlayer player, PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity) {
         var context = result.getSimulationContext();
         double dy = velocity.y + 0.6F - scan.end().y + context.getStart().y;
         var box = scan.to().copy().offset(velocity.x, dy, velocity.z);
         // BlockCollisions skips absent chunks and ClientChunkCache supplies empty cells for liquid reads.
-        if (!Collisions.isEmpty(player, box, scan.end().y) || JavaAutoJumpGeometry.hasEntityCollision(player, box))
-            return false;
+        if (!Collisions.isEmpty(player, box, scan.end().y)) return Probe.BLOCK_OR_LIQUID;
+        if (new ClientEntityQueries(player).hasPlayerTravelCollision(box)) return Probe.ENTITY;
 
         // LevelReader#containsAnyLiquid used exclusive ceil before findBlocksIn's inclusive floor.
         if (context.getVersion().isOlderThan(ClientVersion.V_26_3)) {
@@ -70,6 +73,8 @@ final class JavaBubbleColumnHop {
             box.maxY = Math.nextDown(box.maxY);
             box.maxZ = Math.nextDown(box.maxZ);
         }
-        return !Collisions.hasState(player, box, (state, x, y, z) -> !ClientFluidQueries.modelFluid(state).isEmpty());
+        return Collisions.hasState(player, box, (state, x, y, z) -> !ClientFluidQueries.modelFluid(state).isEmpty())
+                ? Probe.BLOCK_OR_LIQUID
+                : Probe.FREE;
     }
 }
