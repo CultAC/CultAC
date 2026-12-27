@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.function.IntSupplier;
 import lombok.*;
 
@@ -46,6 +47,14 @@ public class PredictionResult {
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     JavaFallDistance.Moved javaCommittedMove;
+
+    /**
+     * Velocities whose water hop ran before the column callbacks. Empty when every probe was blocked,
+     * null when the commit left the hop to MovementModifiers.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    Set<Vec3> javaBubbleHops;
 
     /**
      * AbstractBoat#lastYd as the travel's block pass left it for a 26.4 client's boat, set by the Java commit; null

@@ -64,6 +64,18 @@ public class AquaticUpdateSwim implements UncertaintyHandler {
                     : start;
         }
 
+        // Player#travel cannot pull a column exit toward an upward look through a dry sample without jump.
+        if (lastContext != null
+                && lastContext.getJavaBubbleHops() != null
+                && lastContext.getJavaBubbleHops().contains(start.carriedStart())) {
+            if (!context.getWorldData().isSwimming()) return start;
+            double pulledY = SneakEdgeBackoff.swimPull(player, context, start.y);
+            if (context.getWorldData().isSwimMayHaveEnded()
+                    && Math.abs(end.y - start.y) < Math.abs(end.y - pulledY))
+                return start;
+            return start.withXYZOrSelf(start.x, pulledY, start.z, "AquaticSwim");
+        }
+
         double lookYAmount =
                 ReachUtils.getLook(player, player.xRot, player.yRot).getY();
 

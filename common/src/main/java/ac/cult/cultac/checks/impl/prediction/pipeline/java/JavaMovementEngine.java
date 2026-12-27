@@ -323,6 +323,12 @@ public final class JavaMovementEngine implements MovementEngine {
                         JavaInsideBlockEffects.scans(player, result, moved.movement());
                 for (JavaInsideBlockEffects.Scan scan : scans) {
                     for (Vec3 velocity : velocities) {
+                        boolean hopped = false;
+                        if (JavaBubbleColumnHop.hitsWall(player, result, scan, velocity)) {
+                            if (result.getJavaBubbleHops() == null) result.setJavaBubbleHops(new LinkedHashSet<>());
+                            hopped = JavaBubbleColumnHop.isFree(player, result, scan, velocity);
+                        }
+                        if (hopped) velocity = new Vec3(velocity.x, MovementModifiers.FLUID_HOP_Y, velocity.z);
                         Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
                         var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
                         var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
@@ -336,6 +342,7 @@ public final class JavaMovementEngine implements MovementEngine {
                                     effects.fallDistance(),
                                     shove.velocityAfter(effects.velocity()),
                                     effects.stuckSpeed());
+                        if (hopped) result.getJavaBubbleHops().add(effects.velocity());
                         if (kept == null) {
                             var state = new JavaPredictionCarry.State(
                                     effects.velocity(), effects.fallDistance(), effects.stuckSpeed());

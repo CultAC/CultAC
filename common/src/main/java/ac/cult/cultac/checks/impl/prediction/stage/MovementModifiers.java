@@ -100,8 +100,10 @@ public class MovementModifiers {
             start.add(new PredVector(Vec3.ZERO));
         }
 
-        boolean canStartWithFluidHop =
-                fluidHopMode == FluidHopMode.INCLUDE && canStartWithFluidHop(player, state, lastResult, canTickSkip);
+        Set<Vec3> bubbleHops = lastResult == null ? null : lastResult.getJavaBubbleHops();
+        boolean canStartWithFluidHop = bubbleHops == null
+                && fluidHopMode == FluidHopMode.INCLUDE
+                && canStartWithFluidHop(player, state, lastResult, canTickSkip);
         boolean canStartWithRiddenFluidHopFloat = canStartWithRiddenFluidHopFloat(lastResult);
         Set<Vec3> unrebounded = state.getSpinRebound() == SpinRebound.ONLY ? Set.of() : initial;
         if (canStartWithFluidHop) {
@@ -159,6 +161,8 @@ public class MovementModifiers {
         KeptVelocityTurn turn = player.checkManager.getSimulationProcessor().getKeptVelocityTurn();
         for (Vec3 vector : unrebounded) {
             PredVector carried = PredVector.fromStartingVector(vector);
+            // Keep the hop lineage for the liquid jump and climb gates without replacing the column push.
+            if (bubbleHops != null && bubbleHops.contains(vector)) carried = carried.withY(vector.y, FLUID_HOP_REASON);
             start.add(carried);
             if (turn != null && state.getVehicle() == null) turn.addStarts(player, start, carried, state);
         }
