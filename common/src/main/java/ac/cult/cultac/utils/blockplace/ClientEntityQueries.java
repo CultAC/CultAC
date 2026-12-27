@@ -113,16 +113,22 @@ public final class ClientEntityQueries {
 
     /** Concrete compensated boxes selected by EntityGetter#getEntityCollisions for a player source. */
     public List<Box> playerCollisionBoxes(Box query) {
-        return playerCollisionBoxes(query, false);
+        return playerCollisionBoxes(query, false, false);
     }
 
     /** Entity#isFree during local travel. At an unsent tick's end the earlier roots have already stepped. */
     public boolean hasPlayerTravelCollision(SimpleCollisionBox box) {
         var query = new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
-        return !playerCollisionBoxes(query, !player.checkManager.isDispatchingTickEnd()).isEmpty();
+        return !playerCollisionBoxes(query, !player.checkManager.isDispatchingTickEnd(), false).isEmpty();
     }
 
-    private List<Box> playerCollisionBoxes(Box query, boolean stepEarlierBoats) {
+    /** {@link #hasPlayerTravelCollision} counting only entities that collide wherever the client may have them. */
+    public boolean mustHavePlayerTravelCollision(SimpleCollisionBox box) {
+        var query = new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+        return !playerCollisionBoxes(query, !player.checkManager.isDispatchingTickEnd(), true).isEmpty();
+    }
+
+    private List<Box> playerCollisionBoxes(Box query, boolean stepEarlierBoats, boolean certainOnly) {
         var result = new ArrayList<Box>();
         var search = query.inflate(1.0E-7);
         SimpleCollisionBox candidate = null;
@@ -132,6 +138,8 @@ public final class ClientEntityQueries {
             var entity = entities.get(e);
             if (!present(entity) || spectator(entity) || !collidable(entity)) continue;
             if (candidate == null) candidate = new SimpleCollisionBox();
+            int before = result.size();
+            boolean mayMiss = false;
             for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
                 var position = entity.possibleMovementCollisionBoxCandidate(i, candidate);
                 // A boat retained across a same-level respawn ticks before the replacement LocalPlayer.
@@ -148,10 +156,14 @@ public final class ClientEntityQueries {
                 }
                 var bounds = entity.toBoundingBox(player, position);
                 Box.validateBounds(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);
-                if (!intersects(search, bounds)) continue;
+                if (!intersects(search, bounds)) {
+                    mayMiss = true;
+                    continue;
+                }
                 var box = new Box(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);
                 if (!result.contains(box)) result.add(box);
             }
+            if (certainOnly && mayMiss) result.subList(before, result.size()).clear();
         }
         return List.copyOf(result);
     }

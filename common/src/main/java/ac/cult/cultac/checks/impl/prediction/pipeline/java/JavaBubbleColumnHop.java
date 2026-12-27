@@ -56,7 +56,7 @@ final class JavaBubbleColumnHop {
                 && axis.getSide() * (attempted - moved) >= 1.0E-5F;
     }
 
-    enum Probe { FREE, ENTITY, BLOCK_OR_LIQUID }
+    enum Probe { FREE, POSSIBLE_ENTITY, ENTITY, BLOCK_OR_LIQUID }
 
     /** Entity#isFree translates the end box in the travel pose, including the post-drag horizontal delta. */
     static Probe probe(CultPlayer player, PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity) {
@@ -65,7 +65,9 @@ final class JavaBubbleColumnHop {
         var box = scan.to().copy().offset(velocity.x, dy, velocity.z);
         // BlockCollisions skips absent chunks and ClientChunkCache supplies empty cells for liquid reads.
         if (!Collisions.isEmpty(player, box, scan.end().y)) return Probe.BLOCK_OR_LIQUID;
-        if (new ClientEntityQueries(player).hasPlayerTravelCollision(box)) return Probe.ENTITY;
+        var entities = new ClientEntityQueries(player);
+        if (entities.hasPlayerTravelCollision(box))
+            return entities.mustHavePlayerTravelCollision(box) ? Probe.ENTITY : Probe.POSSIBLE_ENTITY;
 
         // LevelReader#containsAnyLiquid used exclusive ceil before findBlocksIn's inclusive floor.
         if (context.getVersion().isOlderThan(ClientVersion.V_26_3)) {

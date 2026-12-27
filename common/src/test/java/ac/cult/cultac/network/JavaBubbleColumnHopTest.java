@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class JavaBubbleColumnHopTest {
     private enum Layout {
@@ -73,6 +74,17 @@ class JavaBubbleColumnHopTest {
         new Crossing("minecraft:shulker", first, from, leaving ? 1 : -1, 1).verify(leaving);
     }
 
+    @ParameterizedTest(name = "leaving {0}")
+    @ValueSource(booleans = {true, false})
+    void aShulkerThatMayStillBlockTheProbeAllowsBothRises(boolean leaving) throws Exception {
+        Vec3 from = new Vec3(leaving ? 1.5 : 2.5, TOP + 1, 0.5);
+        var shulker = new Crossing("minecraft:shulker", false, from, leaving ? 1 : -1, 1);
+        check(shulker.exit(HOP + SURFACE, false, false));
+        check(shulker.exit(Crossing.DRAGGED, false, false));
+        assertRejected(shulker.exit(HOP + SURFACE + 0.01, false, false), "VerticalOffset");
+        assertRejected(shulker.exit(Crossing.DRAGGED + 0.1, false, false), "VerticalOffset");
+    }
+
     private record Crossing(String type, boolean first, Vec3 from, double delta, int steps) {
         private static final int ID = 101;
         private static final double DRAGGED = RISE * 0.8F + SURFACE;
@@ -90,6 +102,10 @@ class JavaBubbleColumnHopTest {
         }
 
         PredictionResult exit(double next, boolean jump) throws Exception {
+            return exit(next, jump, true);
+        }
+
+        PredictionResult exit(double next, boolean jump, boolean known) throws Exception {
             try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
                 f.addEntity(ID, type, from);
                 f.pongThrough(f.player.lastTransactionSent.get());
@@ -127,16 +143,18 @@ class JavaBubbleColumnHopTest {
                 assertTrue(f.player.lastTransactionSent.get() > f.player.lastTransactionReceived.get());
                 assertEquals(1, entity.possibleMovementCollisionBoxCandidateCount());
                 assertEquals(from.x, entity.clientPhysicalPosition.x, 1e-10);
+                var before = entity.newPacketLocation.copy();
                 f.pongThrough(f.player.lastTransactionSent.get());
-                assertEquals(1, entity.possibleMovementCollisionBoxCandidateCount());
-                assertEquals(steps == 1 ? from.x + delta : from.x, entity.clientPhysicalPosition.x, 1e-10);
+                if (!known) entity.oldPacketLocation = before;
+                assertEquals(known, entity.possibleMovementCollisionBoxCandidateCount() == 1);
+                if (known) assertEquals(steps == 1 ? from.x + delta : from.x, entity.clientPhysicalPosition.x, 1e-10);
                 assertTrue(entities.takesTick(entity));
 
                 f.input(new ServerboundPlayerInput(true, false, false, false, false, false, true));
                 Vec3 at = start.add(dx, RISE, 0);
                 check(move(f, at, true, -75));
-                assertEquals(1, entity.possibleMovementCollisionBoxCandidateCount());
-                assertEquals(from.x + delta / steps, entity.clientPhysicalPosition.x, 1e-10);
+                assertEquals(known, entity.possibleMovementCollisionBoxCandidateCount() == 1);
+                if (known) assertEquals(from.x + delta / steps, entity.clientPhysicalPosition.x, 1e-10);
 
                 // Isolate the carry from any collision during the second move.
                 var remove = new ClientboundRemoveEntities(List.of(ID));

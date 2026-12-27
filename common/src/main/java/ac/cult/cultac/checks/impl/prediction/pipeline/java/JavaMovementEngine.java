@@ -36,6 +36,7 @@ import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
 import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
 import java.util.AbstractSet;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -338,12 +339,19 @@ public final class JavaMovementEngine implements MovementEngine {
                 List<JavaInsideBlockEffects.Scan> scans =
                         JavaInsideBlockEffects.scans(player, result, moved.movement(), exit);
                 for (JavaInsideBlockEffects.Scan scan : scans) {
-                    for (Vec3 velocity : velocities) {
+                    // An entity that may or may not block the hop leaves both outcomes, the hop first.
+                    var pending = new ArrayDeque<Vec3>(velocities);
+                    Vec3 unhopped = null;
+                    while (unhopped != null || !pending.isEmpty()) {
+                        boolean retried = unhopped != null;
+                        Vec3 velocity = retried ? unhopped : pending.poll();
+                        unhopped = null;
                         boolean hopped = false;
-                        if (JavaBubbleColumnHop.hitsWall(player, result, scan, velocity, exit)) {
+                        if (!retried && JavaBubbleColumnHop.hitsWall(player, result, scan, velocity, exit)) {
                             if (result.getJavaBubbleHops() == null) result.setJavaBubbleHops(new LinkedHashSet<>());
                             var probe = JavaBubbleColumnHop.probe(player, result, scan, velocity);
-                            hopped = probe == JavaBubbleColumnHop.Probe.FREE;
+                            if (probe == JavaBubbleColumnHop.Probe.POSSIBLE_ENTITY) unhopped = velocity;
+                            hopped = probe == JavaBubbleColumnHop.Probe.FREE || unhopped != null;
                             blockedByEntity |= probe == JavaBubbleColumnHop.Probe.ENTITY;
                         }
                         if (hopped) velocity = new Vec3(velocity.x, MovementModifiers.FLUID_HOP_Y, velocity.z);
