@@ -78,6 +78,11 @@ public final class ClientVisibilityProcessor extends CultProcessor
         if (!player.isBedrockMovement()) visibility.beginSelection();
     }
 
+    public boolean placeHidden(ServerboundUseItemOn packet) {
+        if (untrackedCamera()) return false;
+        return hidden(() -> visibility.placeHidden(packet, positionError()));
+    }
+
     public boolean blockFaceHidden(BlockPos position, Direction face) {
         if (untrackedCamera()) return false;
         return hidden(() -> visibility.blockFaceHidden(position, face, positionError()));
