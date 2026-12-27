@@ -56,6 +56,23 @@ public class PredictionResult {
     @ToString.Exclude
     Set<Vec3> javaBubbleHops;
 
+    /** A water wall slide that carries a hop from the preceding column pass. */
+    public boolean followsColumnHop(PredictionResult last) {
+        return last != null
+                && last.javaBubbleHops != null
+                && initialStartingVel != null
+                && last.javaBubbleHops.contains(initialStartingVel.carriedStart())
+                && simulationContext.getVehicle() == null
+                && simulationContext.getWorldData().getInWater() == DesyncStatus.TRUE
+                && collideAxisData.couldCollideHorizontally()
+                && last.simulationContext.getWorldData().getBubbleColumn().hasBubbleColumn();
+    }
+
+    /** The wall slide following a column hop tested its own translated box and could not hop again. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean blockedColumnExit;
+
     /**
      * AbstractBoat#lastYd as the travel's block pass left it for a 26.4 client's boat, set by the Java commit; null
      * where that pass wrote none.

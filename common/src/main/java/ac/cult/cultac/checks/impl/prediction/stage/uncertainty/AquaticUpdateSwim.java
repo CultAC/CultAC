@@ -67,7 +67,8 @@ public class AquaticUpdateSwim implements UncertaintyHandler {
         // Player#travel cannot pull a column exit toward an upward look through a dry sample without jump.
         if (lastContext != null
                 && lastContext.getJavaBubbleHops() != null
-                && lastContext.getJavaBubbleHops().contains(start.carriedStart())) {
+                && (lastContext.isBlockedColumnExit()
+                        || lastContext.getJavaBubbleHops().contains(start.carriedStart()))) {
             if (!context.getWorldData().isSwimming()) return start;
             double pulledY = SneakEdgeBackoff.swimPull(player, context, start.y);
             if (context.getWorldData().isSwimMayHaveEnded()

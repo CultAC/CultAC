@@ -36,7 +36,8 @@ public class SwimSpaceShift implements UncertaintyHandler {
         if (end.y - start.y > 0) {
             if (VelocityTransformer.jumpsInLiquid(player, context) || start.hasReason(LIQUID_JUMP_REASON)) return start;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
-            return start.withY(CultMath.clamp(end.y, baseY, baseY + maxJump(player, context, start)), "swim space");
+            double jump = maxJump(player, context, lastResult, start);
+            return start.withY(CultMath.clamp(end.y, baseY, baseY + jump), "swim space");
         } else if (context.isSneaking()) {
             double sinkY = sunk(player, context, start.y, carryCutBeforeSink(context, start), start);
             return start.withY(CultMath.clamp(end.y, start.y, sinkY), "swim sneak");
@@ -64,18 +65,20 @@ public class SwimSpaceShift implements UncertaintyHandler {
         if (endY - y > 0) {
             if (VelocityTransformer.jumpsInLiquid(player, context) || carrier.hasReason(LIQUID_JUMP_REASON)) return;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(y);
-            xyz[1] = CultMath.clamp(endY, baseY, baseY + maxJump(player, context, carrier));
+            xyz[1] = CultMath.clamp(endY, baseY, baseY + maxJump(player, context, lastResult, carrier));
         } else if (context.isSneaking()) {
             xyz[1] = CultMath.clamp(endY, y, sunk(player, context, y, carryCutBeforeSink(context, carrier), carrier));
         }
     }
 
     /**
-     * The most jumpInLiquid adds to {@code vector}: nothing to the y LivingEntity#jumpOutOfFluid set while the reported
-     * keys hold no jump.
+     * LivingEntity#aiStep adds no jumpInLiquid impulse without jump. Preserve the resolved hop or the
+     * dragged velocity left by a blocked exit probe.
      */
-    private static double maxJump(CultPlayer player, SimulationContext context, PredVector vector) {
-        return vector.hasReason(MovementModifiers.FLUID_HOP_REASON)
+    private static double maxJump(
+            CultPlayer player, SimulationContext context, PredictionResult lastResult, PredVector vector) {
+        return (vector.hasReason(MovementModifiers.FLUID_HOP_REASON)
+                        || lastResult != null && lastResult.isBlockedColumnExit())
                         && VelocityTransformer.reportsJumping(player, context)
                         && !player.packetStateData.knownInput.jump()
                 ? 0.0D

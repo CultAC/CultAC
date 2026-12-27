@@ -4,6 +4,8 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -122,13 +124,46 @@ class JavaBubbleColumnHopTest {
     void theNextProbeHitsTheLidOverPlainWater() throws Exception {
         double pushed = HOP + 0.06;
         check(coveredExit(pushed, pushed * 0.8F - 0.005));
+        assertRejected(coveredExit(pushed, pushed * 0.8F - 0.005 + 0.01), "VerticalOffset");
+        assertRejected(coveredExit(pushed, HOP), "VerticalOffset");
+        check(slide(pushed, HOP, Roof.COLUMN_ONLY, 15, false));
+        check(slide(pushed, pushed * 0.8F - 0.005 + 0.04F, Roof.TRAPDOORS, 15, true));
     }
 
-    // Slide east along the south wall. The Y segment overlaps the column by .005, then X leaves it.
-    // The top trapdoor forces the low pose without sprint. The probe tops are 1.735 and 2.003 above
-    // the water block's base, on opposite sides of the lid at 1 + 13/16.
+    @Test
+    void lookingUpWithoutSwimmingCannotReplaceTheBlockedHop() throws Exception {
+        assertRejected(slide(HOP + 0.06, HOP, Roof.TRAPDOORS, -60, false), "VerticalOffset");
+    }
+
+    @Test
+    void aSurfaceColumnPushesOnBothSidesOfTheHop() throws Exception {
+        double pushed = HOP + SURFACE;
+        double dragged = pushed * 0.8F - 0.005 + SURFACE;
+        check(surfaceExit(pushed, dragged));
+        assertRejected(surfaceExit(pushed + 0.01, null), "VerticalOffset");
+        assertRejected(surfaceExit(pushed, dragged + 0.01), "VerticalOffset");
+        assertRejected(surfaceExit(pushed, pushed), "VerticalOffset");
+    }
+
+    private enum Roof { TRAPDOORS, COLUMN_ONLY, STONE }
+
+    private static PredictionResult surfaceExit(double rise, Double next) throws Exception {
+        return slide(rise, next, Roof.STONE, 15, false);
+    }
+
     private static PredictionResult coveredExit(double rise, Double next) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+        return slide(rise, next, Roof.TRAPDOORS, 15, false);
+    }
+
+    // Slide east along the south wall. The low pose is forced without sprint. Under trapdoors the
+    // first Y segment overlaps the column by .005, then X leaves it. Probe tops 1.735 and 2.003
+    // straddle the lid at 1 + 13/16 above the water block base. Under stone the second Y segment
+    // still touches the column, then X leaves it. Probe tops 1.795 and 2.085 straddle the roof at 2.
+    private static PredictionResult slide(double rise, Double next, Roof roof, float pitch, boolean jump)
+            throws Exception {
+        boolean surface = roof == Roof.STONE;
+        ClientVersion version = surface ? ClientVersion.V_26_2 : ClientVersion.V_1_21_11;
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
             var world = f.player.compensatedWorld;
             int bubble = BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false);
@@ -136,24 +171,29 @@ class JavaBubbleColumnHopTest {
             var registry = DataTables.defaults().registry();
             int lid = registry.with(registry.block("minecraft:oak_trapdoor").defaultState(), "half", "top");
             for (int x = 0; x <= 2; x++) {
-                world.updateBlock(new BlockPos(x, TOP + 1, 0), lid);
+                if (surface) world.updateBlock(new BlockPos(x, TOP + 2, 0), BlockIds.STONE.defaultState());
+                else if (x == 0 || roof == Roof.TRAPDOORS) world.updateBlock(new BlockPos(x, TOP + 1, 0), lid);
                 for (int y = TOP; y <= TOP + 1; y++) {
                     world.updateBlock(new BlockPos(x, y, 1), BlockIds.STONE.defaultState());
                 }
             }
             for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
-            Vec3 start = new Vec3(1.295, TOP + 0.62, 1 - (double) 0.3F);
+            Vec3 start = new Vec3(surface ? 1.095 : 1.295, TOP + (surface ? 0.72 : 0.62), 1 - (double) 0.3F);
+            double dy = surface ? -0.15 : -0.1;
             double dx = 0.15;
             f.player.pose = Pose.SWIMMING;
-            f.place(start, new Vec3(dx, -0.1, 0));
+            f.place(start, new Vec3(dx, dy, 0));
             f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
-            Vec3 at = start.add(dx, -0.1, 0);
+            Vec3 at = start.add(dx, dy, 0);
             check(move(f, at, true, 15));
             Vec3 afterHop = at.add(dx * 0.8F, rise, 0);
             PredictionResult result = move(f, afterHop, true, 15);
             if (next == null) return result;
             check(result);
-            return move(f, afterHop.add(dx * 0.8F * 0.8F, next, 0), true, 15);
+            assertNotNull(result.getJavaBubbleHops());
+            assertEquals(roof != Roof.COLUMN_ONLY, result.getJavaBubbleHops().isEmpty());
+            if (jump) f.input(new ServerboundPlayerInput(true, false, false, false, true, false, false));
+            return move(f, afterHop.add(dx * 0.8F * 0.8F, next, 0), true, pitch);
         }
     }
 

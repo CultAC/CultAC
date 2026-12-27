@@ -15,15 +15,15 @@ import ac.cult.cultac.utils.nmsutil.Collisions;
 final class JavaBubbleColumnHop {
     private JavaBubbleColumnHop() {}
 
-    static boolean hitsWall(CultPlayer player, PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity) {
+    static boolean hitsWall(
+            CultPlayer player, PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity, boolean exit) {
         var context = result.getSimulationContext();
         var world = context.getWorldData();
         if (scan == null
-                || !scan.callbacks()
+                || !exit && (!scan.callbacks() || !world.getBubbleColumn().hasBubbleColumn())
                 || context.getVehicle() != null
                 || player.isFlying
                 || world.getInWater() != DesyncStatus.TRUE
-                || !world.getBubbleColumn().hasBubbleColumn()
                 || !result.getCollideAxisData().couldCollideHorizontally()) return false;
         if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
                 && !context.getKeys().jump()

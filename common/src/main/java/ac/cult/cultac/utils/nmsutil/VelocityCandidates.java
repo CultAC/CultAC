@@ -265,6 +265,17 @@ public final class VelocityCandidates {
         if (withoutCurrent != null) addVelocityCandidates(validPlayerStartingVels, withoutCurrent, isX, isY, isZ);
         if (forgeLava != null) addVelocityCandidates(validPlayerStartingVels, diff.add(forgeLava), isX, isY, isZ);
         addPostMoveDeltaMovementCandidates(validPlayerStartingVels, result, isX, isY, isZ, collisionMovementY, stepped);
+        // Entity#move applies vertical restitution only if collision changed the actual Y movement.
+        // A taller pose's ceiling probe cannot zero a full column rise and make jumpOutOfFluid test a lower box.
+        if (isY
+                && diff.y > 0
+                && result.followsColumnHop(lastPrediction)
+                && !result.getValidMovements().isCanStep()
+                && result.getSimulationContext().getOtherPose() == null) {
+            MovementTrace trace = result.getValidMovements().getClosestTrace();
+            if (tracesVerticalClip(result, trace) && roundsRise(result, trace) && !meetsCeiling(result, trace))
+                validPlayerStartingVels.removeIf(velocity -> velocity.y == 0.0D);
+        }
         if (player != null) addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
         if (player != null && mayMeetUnplacedEntity(result)) {
             addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);

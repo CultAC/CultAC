@@ -319,12 +319,13 @@ public final class JavaMovementEngine implements MovementEngine {
             boolean clientLevel = player.compensatedWorld.holdsClientOnly()
                     && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
             try {
+                boolean exit = result.followsColumnHop(lastPrediction);
                 List<JavaInsideBlockEffects.Scan> scans =
-                        JavaInsideBlockEffects.scans(player, result, moved.movement());
+                        JavaInsideBlockEffects.scans(player, result, moved.movement(), exit);
                 for (JavaInsideBlockEffects.Scan scan : scans) {
                     for (Vec3 velocity : velocities) {
                         boolean hopped = false;
-                        if (JavaBubbleColumnHop.hitsWall(player, result, scan, velocity)) {
+                        if (JavaBubbleColumnHop.hitsWall(player, result, scan, velocity, exit)) {
                             if (result.getJavaBubbleHops() == null) result.setJavaBubbleHops(new LinkedHashSet<>());
                             hopped = JavaBubbleColumnHop.isFree(player, result, scan, velocity);
                         }
@@ -356,6 +357,9 @@ public final class JavaMovementEngine implements MovementEngine {
                         }
                     }
                 }
+                result.setBlockedColumnExit(exit
+                        && result.getJavaBubbleHops() != null
+                        && result.getJavaBubbleHops().isEmpty());
             } finally {
                 if (clientLevel) player.compensatedWorld.setClientOnlyView(false);
             }
@@ -448,7 +452,7 @@ public final class JavaMovementEngine implements MovementEngine {
         JavaFallDistance.Moved moved = last.getJavaCommittedMove();
         if (moved == null) return carry;
         List<JavaPredictionCarry.State> states = new ArrayList<>(carry.states());
-        for (JavaInsideBlockEffects.Scan scan : JavaInsideBlockEffects.scans(player, last, moved.movement())) {
+        for (JavaInsideBlockEffects.Scan scan : JavaInsideBlockEffects.scans(player, last, moved.movement(), false)) {
             if (scan == null) continue;
             for (JavaPredictionCarry.State state : carry.states()) {
                 var effects = JavaInsideBlockEffects.resolve(player, last, scan, moved, state.velocity());
