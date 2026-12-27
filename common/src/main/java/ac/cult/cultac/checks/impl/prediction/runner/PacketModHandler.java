@@ -344,15 +344,6 @@ public class PacketModHandler extends Check implements EngineCheck, PostPredicti
     protected void confirmVelocity(TransactionVel velocity, Vec3 originalVelocity) {
         // The callback owns this entry. A later write may already occupy firstBread.
         if (velocity.isConsumed()) return;
-        if (velocity.isVelocity() && !player.isBedrockMovement()) {
-            // Entity#lerpMotion replaces the whole delta. Once proven, it leaves no earlier
-            // explosion for this travel to take, even when one ping proves both packets.
-            ExplosionHandler explosions = player.checkManager.getExplosionHandler();
-            if (explosions.secondBread != null
-                    && TransactionVel.compareClientOrder(explosions.secondBread, velocity) < 0) {
-                explosions.secondBread = null;
-            }
-        }
         if (secondBread != null
                 && velocity.isVelocity()
                 && shouldCarryPreviousPacketModifier(secondBread, true, velocity)) {
