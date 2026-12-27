@@ -5,9 +5,11 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UnknownCollisionProvider;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.CultPlayer;
@@ -20,6 +22,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalDouble;
 import java.util.Set;
@@ -32,6 +35,37 @@ public final class VelocityCandidates {
     private static final double MOVE_EQUAL = 1.0E-5F;
 
     private VelocityCandidates() {}
+
+    /**
+     * On 26.3 the travel precedes this tick's piston pass. The probe includes the entire sweep, but an unshoved
+     * level move cannot have lost horizontal velocity to a future face. Check the whole path in both axis orders
+     * against the current shapes, leaving a possible stop wherever another unknown collider reaches it.
+     */
+    private static boolean clearBeforePistonPass(CultPlayer player, PredictionResult result, Vec3 moved) {
+        SimulationContext context = result.getSimulationContext();
+        if (moved.y != 0.0D
+                || result.getCollideAxisData().getUnknown().isEmpty()
+                || context.getVehicle() != null
+                || !context.isOnGround()
+                || context.isTestingPointThree()
+                || !player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                || player.compensatedWorld.pistons.activePistons().isEmpty()
+                || ExternalMovementUncertainty.mayShove(player, context, null)
+                || result.getPositionOnlyDelta().lengthSqr() != 0.0D) return false;
+
+        SimpleCollisionBox path = context.getFromMaximumExtent()
+                .expandToCoordinate(moved.x, 0.0D, moved.z)
+                .expand(2 * CLIENT_ONLY_CONTACT, 0.0D, 2 * CLIENT_ONLY_CONTACT);
+        List<SimpleCollisionBox> boxes = new ArrayList<>();
+        player.compensatedWorld.pistons.addDynamicBlockCollisionUncertaintyBoxes(path, boxes);
+        int sweeps = boxes.size();
+        if (sweeps == 0) return false;
+        boxes.clear();
+        UnknownCollisionProvider.addMovementUnknownCollisions(
+                player, context, context.getStart(), path, boxes, new SimpleCollisionBox(), new SimpleCollisionBox());
+        return boxes.size() == sweeps && Collisions.isEmpty(player, path, path.minY);
+    }
+
 
     public static List<PredictionResult> nextTickVelocityRealities(CultPlayer player, PredictionResult result) {
         // Do not carry current-tick alternatives into the next tick's velocity set.
@@ -218,6 +252,10 @@ public final class VelocityCandidates {
                 || result.getValidMovements().isCanStep() && mayHaveClippedVertically(result);
         boolean isZ = result.getCollideAxisData().getZ().isLikelyCollide();
         if (player != null && !result.isClientOnlyWorld()) {
+            if ((isX || isZ) && clearBeforePistonPass(player, result, committed)) {
+                isX = false;
+                isZ = false;
+            }
             isX |= meetsClientOnlyBlock(player, result, committed, true);
             isZ |= meetsClientOnlyBlock(player, result, committed, false);
         }

@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -12,6 +13,8 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
@@ -343,5 +346,52 @@ class JavaPistonSneakCarryTest {
 
     private static void assertExact(PredictionResult result) {
         assertTrue(exact(result), describe(result));
+    }
+
+    @Test
+    void aTurnBeforeTheShoveKeepsTheApproachVelocity() throws Exception {
+        returnToHead(15, FORWARD_SHIFT, 0);
+    }
+
+    @Test
+    void theHeadCannotHideExtraInputAlongItsFace() throws Exception {
+        returnToHead(15, FORWARD_SHIFT, 0.008);
+    }
+
+    // The first sweep misses. Travel toward the halfway face ends before the second sweep pushes the player
+    // 0.01 clear. The next travel starts with ground drag but adds air input and clips to that clearance.
+    private static void returnToHead(float yaw, ServerboundPlayerInput next, double extra) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            fire(f, LEFT_SHIFT, 0.1);
+            f.player.xRot = yaw;
+            Vec3 walk = ClientMoveInput.of(f, LEFT_SHIFT, 0.3F, 0.1F, yaw);
+            Vec3 at = new Vec3(0.1, FLOOR_Y, 0.5).add(walk);
+            assertExact(f.tick(at, true));
+
+            f.player.xRot = 0;
+            f.input(next);
+            Vec3 travel = walk.scale(GROUND_FRICTION).add(ClientMoveInput.of(f, next, 0.3F, 0.1F, 0));
+            Vec3 end = at.add(travel);
+            Vec3 pushed = new Vec3(pushedPast(end.x, 0.0), FLOOR_Y, end.z);
+            PredictionResult shove = f.tick(pushed, false);
+            assertExact(shove);
+
+            f.input(LEFT_SHIFT);
+            Vec3 carry = travel.scale(GROUND_FRICTION);
+            Vec3 wanted = carry.add(ClientMoveInput.of(f, LEFT_SHIFT, 0.3F, 0.02F, 0));
+            assertTrue(wanted.x > 0.01);
+            Vec3 to = new Vec3(-HALF_WIDTH, FLOOR_Y, pushed.z + wanted.z + extra);
+            var packet = new ServerboundMovePlayer(to.x, to.y, to.z, 0, 0, true, true, true, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
+            f.tickEnd();
+            PredictionResult landed = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            if (extra != 0) {
+                assertRejected(landed, "NoSneakSlow");
+            } else {
+                assertExact(landed);
+                assertEquals(pushed.x - end.x, shove.getPositionOnlyDelta().x, 1.0E-9);
+                assertEquals(carry.x, landed.getInitialStartingVel().x, 1.0E-9);
+            }
+        }
     }
 }
