@@ -49,7 +49,7 @@ public class NumFormatter {
             // 0.00112945678 -> .001129
             humanFormattedOffset = String.format("%6f", offset);
             // I like the leading zero, but removing it lets us add another digit to the end
-            humanFormattedOffset = humanFormattedOffset.replace("0.", ".");
+            humanFormattedOffset = dropLeadingZero(humanFormattedOffset);
         }
         return humanFormattedOffset;
     }
@@ -68,8 +68,14 @@ public class NumFormatter {
             // 0.00112945678 -> .001129
             humanFormattedOffset = String.format("%6f", offset);
             // I like the leading zero, but removing it lets us add another digit to the end
-            humanFormattedOffset = humanFormattedOffset.replace("0.", ".");
+            humanFormattedOffset = dropLeadingZero(humanFormattedOffset);
         }
         return humanFormattedOffset;
+    }
+
+    private static String dropLeadingZero(String number) {
+        if (number.startsWith("0.")) return number.substring(1);
+        if (number.startsWith("-0.")) return "-" + number.substring(2);
+        return number;
     }
 }
