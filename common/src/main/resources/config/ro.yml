@@ -52,6 +52,9 @@ launch-safety:
 # Nu activa dacă nu ești sigur ce faci.
 disable-pong-cancelling: false
 
+# Track display entities. Off saves CPU, but can affect checks while players ride display entities.
+track-display-entities: false
+
 # Pe un proxy Velocity, oferă clienților interpolarea liniară a entităților în stilul 26.2, folosită de AntiStutter
 # și Interpolation Fix, prin canalul antistutter:linear_3.
 # Cult este singura componentă care o oferă: înregistrările acestui canal de către alte pluginuri nu sunt transmise.
@@ -469,4 +472,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 25
+config-version: 26

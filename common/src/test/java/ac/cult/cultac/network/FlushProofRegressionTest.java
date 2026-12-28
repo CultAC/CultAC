@@ -84,6 +84,37 @@ class FlushProofRegressionTest {
         }
     }
 
+    @Test
+    void shorteningAProvenReplacementViolatesOnlyTheReplacement() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 start = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
+            f.place(start, Vec3.ZERO);
+            f.explosion(new Vec3(0, .25, 0));
+            Vec3 motion = new Vec3(0, .5, 0);
+            f.pongThrough(f.velocity(motion));
+
+            // Entity#lerpMotion replaces all of the earlier push before travel.
+            f.tick(start.add(motion).add(0, -.03, 0), false);
+            assertTrue(f.player.checkManager.getKnockbackHandler().violations > 0);
+            assertEquals(0, f.player.checkManager.getExplosionHandler().violations);
+        }
+    }
+
+    @Test
+    void anUnreceivedReplacementCannotEraseTheExplosion() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 start = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
+            f.place(start, Vec3.ZERO);
+            Vec3 push = new Vec3(0, .25, 0);
+            f.explosion(push);
+            f.velocity(new Vec3(0, .5, 0));
+
+            f.tick(start.add(push).add(0, -.03, 0), false);
+            assertTrue(f.player.checkManager.getExplosionHandler().violations > 0);
+            assertEquals(0, f.player.checkManager.getKnockbackHandler().violations);
+        }
+    }
+
     /**
      * The speed the client reads for {@code sent}: ClientboundSetEntityMotionPacket and
      * ClientboundAddEntityMotionPacket carry it as an LpVec3.

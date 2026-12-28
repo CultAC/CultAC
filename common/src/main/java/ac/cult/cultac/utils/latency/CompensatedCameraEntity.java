@@ -27,9 +27,11 @@ public class CompensatedCameraEntity extends Check {
 
     public void onSetCamera(int camera) {
         serverCamera = camera;
+        Runnable followDisplay = player.compensatedEntities.displays.follow(camera);
         player.sendTransaction();
 
         player.latencyUtils.addRealTimeTaskNow(() -> {
+            if (followDisplay != null) followDisplay.run();
             PacketEntity entity = player.compensatedEntities.getEntity(camera);
             if (entity != null) {
                 entities.add(entity);

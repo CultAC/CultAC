@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.latency.ClientInterpolationOptIn;
 import ac.cult.cultac.utils.latency.ClientPlacedBlock;
+import ac.cult.cultac.utils.latency.UntrackedDisplays;
 import ac.cult.reload.api.HostContext;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.util.ArrayList;
@@ -83,6 +84,10 @@ public class BaseConfigManager {
 
     @Getter
     private boolean disablePongCancelling;
+
+    /** {@code track-display-entities}; see {@link UntrackedDisplays}. */
+    @Getter
+    private volatile boolean trackDisplayEntities;
 
     @Getter
     private boolean linearInterpolationOptIn;
@@ -203,6 +208,7 @@ public class BaseConfigManager {
                 "disconnect.error",
                 "<red>An error occurred whilst processing packets. Please contact the administrators.");
         disablePongCancelling = config.getBooleanElse("disable-pong-cancelling", false);
+        trackDisplayEntities = config.getBooleanElse("track-display-entities", false);
         linearInterpolationOptIn = config.getBooleanElse("linear-interpolation-opt-in", false);
         linearInterpolationChannels = ClientInterpolationOptIn.configuredChannels(
                 config.getStringListElse("linear-interpolation-channels", null), LogUtil::warn);

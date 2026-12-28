@@ -29,6 +29,7 @@ import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.LatencyUtils;
+import ac.cult.cultac.utils.latency.UntrackedDisplays;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
@@ -77,6 +78,9 @@ class VelocityClientboundHandlingTest {
             var entities = mock(CompensatedEntities.class);
             setField(CompensatedEntities.class, entities, "vehicles", mock(CompensatedVehicleState.class));
             setField(CompensatedEntities.class, entities, "clientItems", new ClientItemPositions());
+            var displays = mock(UntrackedDisplays.class);
+            when(displays.passengersSent(anyInt(), any())).thenReturn(() -> {});
+            setField(CompensatedEntities.class, entities, "displays", displays);
             fixture.player.compensatedEntities = entities;
             fixture.player.latencyUtils = mock(LatencyUtils.class);
             var replication = new PacketEntityReplication(fixture.player);

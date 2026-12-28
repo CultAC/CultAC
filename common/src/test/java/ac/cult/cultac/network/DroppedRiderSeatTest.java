@@ -211,6 +211,7 @@ class DroppedRiderSeatTest {
 
     private static JavaTickFixture start(ClientVersion version) throws Exception {
         JavaTickFixture f = new JavaTickFixture();
+        f.trackDisplays(true);
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.input(NONE);
         f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, -0.08 * 0.98F, 0));

@@ -85,6 +85,16 @@ class JavaBubbleColumnHopTest {
         assertRejected(shulker.exit(Crossing.DRAGGED + 0.1, false, false), "VerticalOffset");
     }
 
+    @ParameterizedTest(name = "leaving {0}")
+    @ValueSource(booleans = {true, false})
+    void aWetProbeBlocksTheHopWhereverTheShulkerIs(boolean leaving) throws Exception {
+        Vec3 from = new Vec3(leaving ? 1.5 : 2.5, TOP + 1, 0.5);
+        var shulker = new Crossing("minecraft:shulker", false, from, leaving ? 1 : -1, 1);
+        check(shulker.exit(Crossing.DRAGGED, false, false, true));
+        assertRejected(shulker.exit(HOP, false, false, true), "VerticalOffset");
+        assertRejected(shulker.exit(HOP + SURFACE, false, false, true), "VerticalOffset");
+    }
+
     private record Crossing(String type, boolean first, Vec3 from, double delta, int steps) {
         private static final int ID = 101;
         private static final double DRAGGED = RISE * 0.8F + SURFACE;
@@ -106,6 +116,10 @@ class JavaBubbleColumnHopTest {
         }
 
         PredictionResult exit(double next, boolean jump, boolean known) throws Exception {
+            return exit(next, jump, known, false);
+        }
+
+        PredictionResult exit(double next, boolean jump, boolean known, boolean wet) throws Exception {
             try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
                 f.addEntity(ID, type, from);
                 f.pongThrough(f.player.lastTransactionSent.get());
@@ -125,6 +139,7 @@ class JavaBubbleColumnHopTest {
                         new BlockPos(0, TOP, 0), BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false));
                 for (int y = TOP; y <= TOP + 2; y++)
                     world.updateBlock(new BlockPos(0, y, 1), BlockIds.STONE.defaultState());
+                if (wet) world.updateBlock(new BlockPos(1, TOP + 1, 0), BlockIds.WATER.defaultState());
                 for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
                 double dx = 0.36;
                 Vec3 start = new Vec3(0.10, TOP + 0.2, 1 - (double) 0.3F);

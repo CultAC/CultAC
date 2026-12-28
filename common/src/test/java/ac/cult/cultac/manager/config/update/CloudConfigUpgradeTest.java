@@ -87,7 +87,7 @@ class CloudConfigUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(25, data.get("config-version"));
+        assertEquals(26, data.get("config-version"));
         return data;
     }
 

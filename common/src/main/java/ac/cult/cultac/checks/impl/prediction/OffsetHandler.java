@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.prediction;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
@@ -16,6 +17,7 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.grim.grimac.api.event.events.CompletePredictionEvent;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
+@ReadsRide
 public class OffsetHandler extends Check implements PostPredictionListener {
     private static final Verbose V = Verbose.of("{offset}");
     private static final CompletePredictionEvent.Channel COMPLETE_PREDICTION_CHANNEL =

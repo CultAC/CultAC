@@ -94,6 +94,9 @@ public class PacketServerTeleport {
         int transaction = proof == null ? player.lastTransactionSent.get() : proof.transaction();
         // The next Rot carries the look only if no client tick runs between the packet and its proof.
         if (proof != null && !event.isInsideBundle()) event.bundle();
+        Runnable followDisplay =
+                packet.atEntity() ? player.compensatedEntities.displays.follow(packet.entityId()) : null;
+        if (followDisplay != null) player.latencyUtils.addRealTimeTask(transaction, followDisplay);
         player.latencyUtils.addRealTimeTask(transaction, () -> applyLookAt(player, packet));
     }
 

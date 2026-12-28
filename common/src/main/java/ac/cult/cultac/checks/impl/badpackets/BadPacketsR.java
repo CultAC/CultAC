@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.badpackets;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.type.RejectedTickListener;
@@ -22,6 +23,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         decay = 0.25,
         experimental = true)
 @RunsUnheld
+@ReadsRide
 public class BadPacketsR extends Check implements RejectedTickListener {
     private static final Verbose V = Verbose.of("time={ulong}ms, lst={ulong}ms, positions={uint}");
     private static final int WINDOW_TICKS = 40;

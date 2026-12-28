@@ -52,6 +52,9 @@ launch-safety:
 # Не вмикайте, якщо не впевнені, що робите.
 disable-pong-cancelling: false
 
+# Track display entities. Off saves CPU, but can affect checks while players ride display entities.
+track-display-entities: false
+
 # На проксі Velocity пропонує клієнтам лінійну інтерполяцію сутностей у стилі 26.2, яку використовують AntiStutter
 # та Interpolation Fix, через канал antistutter:linear_3.
 # Cult — єдиний компонент, що її пропонує: реєстрації цього каналу іншими плагінами не передаються.
@@ -470,4 +473,4 @@ check-name-version: 5
 #                   конфігурації автоматично мігрують вбудованим оновлювачем
 #                   під час наступного запуску.
 config-flavor: V2
-config-version: 25
+config-version: 26

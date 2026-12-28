@@ -1514,7 +1514,9 @@ class ReachInteractionRangeTest {
             assertEquals(ping, explosion.getLastSent().getTransaction());
             pongThrough(ping);
             assertNotNull(knockback.secondBread);
-            assertNotNull(explosion.secondBread);
+            // A later set-motion replaces the push even when one pong confirms both packets.
+            if (motionFirst) assertNotNull(explosion.secondBread);
+            else assertNull(explosion.secondBread);
         }
 
         // The fixture writes pings only to a bound player.

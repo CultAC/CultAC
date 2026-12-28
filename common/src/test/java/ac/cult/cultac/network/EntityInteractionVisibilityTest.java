@@ -31,6 +31,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundProjectilePower;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
@@ -441,12 +442,13 @@ class EntityInteractionVisibilityTest {
         var entities = setup.player.compensatedEntities;
         setup.player.pose = Pose.FALL_FLYING;
         setup.place(.6141510009766, 91.27040100097656, -.008255004883);
-        PacketEntity vehicle = entities.getSelf();
+        int vehicle = setup.player.entityID;
         for (int i = 0; i < passengers.length; i++) {
             int id = 43 + i * 10;
             setup.spawn(id, passengers[i], new Vec3d(.6141510009766, 91.27040100097656, -.008255004883), new Vec3d(0, 0, 0));
-            entities.getEntity(id).mount(vehicle);
-            vehicle = entities.getEntity(id);
+            setup.ride(vehicle, id);
+            assertNotNull(entities.getEntity(id).getRiding());
+            vehicle = id;
         }
         setup.spawn(
                 42,
@@ -1214,6 +1216,14 @@ class EntityInteractionVisibilityTest {
             var event = new PacketSendEvent<>(
                     fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, packet, false);
             player.packetEntityReplication.onAddEntity(event, player, packet);
+            acknowledge(event);
+        }
+
+        void ride(int vehicle, int rider) {
+            var packet = new ClientboundSetPassengers(vehicle, List.of(rider));
+            var event = new PacketSendEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
+            player.packetEntityReplication.onSetPassengers(event, player, packet);
             acknowledge(event);
         }
 
