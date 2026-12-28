@@ -66,8 +66,8 @@ final class JavaBubbleColumnHop {
         // BlockCollisions skips absent chunks and ClientChunkCache supplies empty cells for liquid reads.
         if (!Collisions.isEmpty(player, box, scan.end().y)) return Probe.BLOCK_OR_LIQUID;
         var entities = new ClientEntityQueries(player);
-        if (entities.hasPlayerTravelCollision(box))
-            return entities.mustHavePlayerTravelCollision(box) ? Probe.ENTITY : Probe.POSSIBLE_ENTITY;
+        boolean entity = entities.hasPlayerTravelCollision(box);
+        if (entity && entities.mustHavePlayerTravelCollision(box)) return Probe.ENTITY;
 
         // LevelReader#containsAnyLiquid used exclusive ceil before findBlocksIn's inclusive floor.
         if (context.getVersion().isOlderThan(ClientVersion.V_26_3)) {
@@ -75,8 +75,8 @@ final class JavaBubbleColumnHop {
             box.maxY = Math.nextDown(box.maxY);
             box.maxZ = Math.nextDown(box.maxZ);
         }
-        return Collisions.hasState(player, box, (state, x, y, z) -> !ClientFluidQueries.modelFluid(state).isEmpty())
-                ? Probe.BLOCK_OR_LIQUID
-                : Probe.FREE;
+        if (Collisions.hasState(player, box, (state, x, y, z) -> !ClientFluidQueries.modelFluid(state).isEmpty()))
+            return Probe.BLOCK_OR_LIQUID;
+        return entity ? Probe.POSSIBLE_ENTITY : Probe.FREE;
     }
 }
