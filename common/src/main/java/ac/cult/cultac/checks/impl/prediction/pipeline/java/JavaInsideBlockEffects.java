@@ -45,19 +45,20 @@ public final class JavaInsideBlockEffects {
             Vec3 originalMovement,
             boolean callbacks) {}
 
-    /** {@link #scan(CultPlayer, PredictionResult, Vec3, Pose)} for each pose the client may hold, the tracked one first. */
-    public static List<Scan> scans(CultPlayer player, PredictionResult result, Vec3 movement) {
-        Scan tracked = scan(player, result, movement, null);
+    /** Scan each possible pose, tracked first. A fluid hop needs the end box even without block callbacks. */
+    public static List<Scan> scans(CultPlayer player, PredictionResult result, Vec3 movement, boolean probeHop) {
+        Scan tracked = scan(player, result, movement, null, probeHop);
         Pose otherPose = result.getSimulationContext().getOtherPose();
-        Scan other = otherPose == null ? null : scan(player, result, movement, otherPose);
+        Scan other = otherPose == null ? null : scan(player, result, movement, otherPose, probeHop);
         return other == null ? Collections.singletonList(tracked) : Arrays.asList(tracked, other);
     }
 
     /**
-     * Returns {@code null} when no block of the pass can change a velocity or, from 26.4, the fall distance resolved
-     * for this move, made in {@code otherPose} or, where that is null, in the tracked pose.
+     * Outside a hop probe, returns {@code null} when no block can change the velocity or, from 26.4,
+     * the fall distance of this move in the given pose (null for the tracked pose).
      */
-    private static Scan scan(CultPlayer player, PredictionResult result, Vec3 movement, Pose otherPose) {
+    private static Scan scan(
+            CultPlayer player, PredictionResult result, Vec3 movement, Pose otherPose, boolean probeHop) {
         var context = result.getSimulationContext();
         PacketEntity actor =
                 context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle();
@@ -76,7 +77,8 @@ public final class JavaInsideBlockEffects {
                 .offset(movement.x * -1.0, movement.y * -1.0, movement.z * -1.0);
         boolean callbacks = InsideBlockEffectScan.mayHaveEffects(player, from, to, false);
         // The pass of a 26.4 client also reads the fluids and fall-resetting blocks it sweeps.
-        if (!callbacks
+        if (!probeHop
+                && !callbacks
                 && !(JavaFallDistance.fallsInBlockPass(context.getVersion())
                         && InsideBlockEffectScan.mayAffectFall(player, from, to))) return null;
         return new Scan(

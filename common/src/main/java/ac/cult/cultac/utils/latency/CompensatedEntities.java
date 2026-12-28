@@ -1615,8 +1615,8 @@ public class CompensatedEntities {
         }
         if (entityType == EntityTypeIds.ENDER_DRAGON) return new PacketEntityEnderDragon(player, entityID, position);
         if (entityType == EntityTypeIds.SHULKER_BULLET) return new PacketEntityShulkerBullet(player, entityID, position);
-        if (entityType == EntityTypeIds.FALLING_BLOCK) {
-            return new PacketEntityFallingBlock(player, entityID, position);
+        if (PacketEntityMovingBlock.isMovingBlock(player, entityType)) {
+            return new PacketEntityMovingBlock(player, entityID, entityType, position);
         }
         return new PacketEntity(player, entityID, entityType, position.x, position.y, position.z);
     }
@@ -1772,6 +1772,12 @@ public class CompensatedEntities {
                     instanceof Integer value) entity.onDisplayTeleportDuration(value);
         }
         if (entity.isLivingEntity()) {
+            if (entity == playerEntity
+                    && !player.isBedrockMovement()
+                    && WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.ENTITY_TICKS_FROZEN)
+                            instanceof Integer frozen) {
+                player.powderSnowFrozenTicks = frozen;
+            }
             if (WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.ENTITY_POSE)
                     instanceof EntityPose value) {
                 entity.onPose(value, provenAt);

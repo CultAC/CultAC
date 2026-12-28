@@ -65,6 +65,11 @@ public final class FluidCurrent {
                 impulse.x / length * MINIMUM_PUSH, impulse.y / length * MINIMUM_PUSH, impulse.z / length * MINIMUM_PUSH);
     }
 
+    /** EntityFluidInteraction checks each axis separately before raising a weak current through 26.3. */
+    static boolean belowMinimumPushThreshold(double velocityX, double velocityZ) {
+        return Math.abs(velocityX) < 0.003 && Math.abs(velocityZ) < 0.003;
+    }
+
     private boolean compute(
             CultPlayer player,
             SimpleCollisionBox entityBox,
@@ -155,10 +160,7 @@ public final class FluidCurrent {
         currentY *= scale;
         currentZ *= scale;
         double length = Math.sqrt(currentX * currentX + currentY * currentY + currentZ * currentZ);
-        if (minimumPush
-                && Math.abs(velocityX) < 0.003
-                && Math.abs(velocityZ) < 0.003
-                && length < 0.0045000000000000005) {
+        if (minimumPush && belowMinimumPushThreshold(velocityX, velocityZ) && length < MINIMUM_PUSH) {
             if (length < 1.0E-5F) {
                 currentX = 0.0D;
                 currentY = 0.0D;

@@ -71,6 +71,8 @@ public final class TravelVelocityTransformer {
                     grav = Math.min(grav, 0.01D);
                 }
                 if (!player.compensatedEntities.getEntityInControl().hasGravity) grav = 0;
+                // The climb replaces the returned Y, not the stored deltaMovement getEffectiveGravity read.
+                if (result.isJavaClimbBoost()) movedVelocity = new Vec3(movedVelocity.x, 0.2D, movedVelocity.z);
                 Friction.applyTravelDrag(
                         player,
                         onGround,

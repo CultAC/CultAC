@@ -164,6 +164,15 @@ public final class ReportedKeyInput {
                 : null;
     }
 
+    /** LocalPlayer#modifyInput never applies the crawl slowdown to a player swimming in water. */
+    public static List<Vec3> swimmingTravelInputs(CultPlayer player, PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        if (!keysDecideLiquidTravel(player, context)) return null;
+        float[] speeds = context.getWaterMoveRelativeSpeeds(
+                player, context.getSprintOutcome(player, result.getInitialStartingVel()));
+        return travelInputs(player, context, speeds, InputMode.SWIMMING, null);
+    }
+
     /**
      * Every moveRelative addition the client's latest PLAYER_INPUT keys can give {@code candidate}'s
      * LivingEntity#travelInWater or travelInLava. Null when the tick's state does not decide that input.
@@ -177,7 +186,8 @@ public final class ReportedKeyInput {
         boolean lava = world.getInLava() != DesyncStatus.FALSE;
         float[] speeds = Arrays.copyOf(water, water.length + (lava ? 1 : 0));
         if (lava) speeds[water.length] = context.getMoveRelativeSpeed(player, false, false, true);
-        return travelInputs(player, context, speeds, world.getInWater() == DesyncStatus.FALSE, null);
+        InputMode mode = world.getInWater() == DesyncStatus.FALSE ? InputMode.ON_FOOT : InputMode.DEFAULT;
+        return travelInputs(player, context, speeds, mode, null);
     }
 
     /**
@@ -291,16 +301,21 @@ public final class ReportedKeyInput {
 
     private static List<Vec3> travelInputs(
             CultPlayer player, SimulationContext context, float[] speeds, List<Float> slowdowns) {
-        return travelInputs(player, context, speeds, false, slowdowns);
+        return travelInputs(player, context, speeds, InputMode.DEFAULT, slowdowns);
     }
 
-    /** {@code onFoot} selects {@link ClientKeyInput#onFootTravelInput}, which decides the input of a crouched player. */
+    private enum InputMode {
+        DEFAULT,
+        ON_FOOT,
+        SWIMMING
+    }
+
     private static List<Vec3> travelInputs(
-            CultPlayer player, SimulationContext context, float[] speeds, boolean onFoot, List<Float> slowdowns) {
+            CultPlayer player, SimulationContext context, float[] speeds, InputMode mode, List<Float> slowdowns) {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = new float[2];
-        int slowCount = slows(player, context, slows);
+        int slowCount = mode == InputMode.SWIMMING ? slows(slows, 1.0F) : slows(player, context, slows);
         // LocalPlayer#modifyInput's item multiplier is the legal one, the required one of a use the client owes, or
         // that of a use it may have started: Minecraft#tick runs handleKeybinds, whose startUseItem precedes the
         // tick's LocalPlayer#aiStep, so a use slows the tick that sends its USE_ITEM.
@@ -315,9 +330,11 @@ public final class ReportedKeyInput {
                 for (int u = 0; u < itemUses.length; u++) {
                     float itemUse = itemUses[u];
                     if (repeats(itemUses, u)) continue;
-                    Vec3 input = onFoot
-                            ? ClientKeyInput.onFootTravelInput(player, context, keys, itemUse, slow, speed)
-                            : ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
+                    Vec3 input = switch (mode) {
+                        case SWIMMING -> ClientKeyInput.swimmingTravelInput(player, context, keys, itemUse, speed);
+                        case ON_FOOT -> ClientKeyInput.onFootTravelInput(player, context, keys, itemUse, slow, speed);
+                        case DEFAULT -> ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
+                    };
                     if (input == null) return null;
                     inputs.add(input);
                     if (slowdowns != null) slowdowns.add(slow * itemUse);

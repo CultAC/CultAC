@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -66,6 +67,12 @@ public final class ClientItemUseState {
 
     private record Use(Hand hand, SimItemStack stack, int remaining, SimItemStack boundStack) {}
 
+    private record LastCrop(Hand hand, SimItemStack stack, int tick, BooleanSupplier stillHeld) {
+        boolean matches(Use use) {
+            return hand == use.hand() && sameItem(stack, use.stack());
+        }
+    }
+
     /**
      * A use the client started on its own in client tick {@code tick} while a completion of its previous use was in
      * flight to it. {@code duration} is a consumable's use duration, which caps how long the restart may slow the
@@ -116,12 +123,22 @@ public final class ClientItemUseState {
     private int endedFrom;
     private boolean endedPending;
     private boolean openUntilSwing;
+    private @Nullable LastCrop lastCrop;
+    private boolean mealFromUncertainFood;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
      * server may equally have refused it, so it opens no use obligation.
      */
     public void start(Hand hand, SimItemStack stack, int remainingTicks, boolean certain) {
+        start(hand, stack, remainingTicks, certain, false);
+    }
+
+    public void startPossibleMeal(Hand hand, SimItemStack stack, int remainingTicks) {
+        start(hand, stack, remainingTicks, false, true);
+    }
+
+    private void start(Hand hand, SimItemStack stack, int remainingTicks, boolean certain, boolean possibleMeal) {
         if (stack.isEmpty()) return;
         // A predicted successful use is LocalPlayer.startUsingItem, not a server flag assignment.
         // After a slot change the server uses nothing, so it starts a use the client sends then.
@@ -130,6 +147,8 @@ public final class ClientItemUseState {
         candidates = List.of(use);
         inactive = !certain;
         openUntilSwing = false;
+        lastCrop = null;
+        mealFromUncertainFood = possibleMeal;
         if (!certain) return;
         obligation = use;
         stopped = null;
@@ -146,10 +165,40 @@ public final class ClientItemUseState {
         openUntilSwing = true;
     }
 
+    /** Only the planting prediction consumed this stack. The meal can still bind to it in the same slot. */
+    public void startLastCrop(Hand hand, SimItemStack crop, int remainingTicks, int tick, BooleanSupplier stillHeld) {
+        if (crop.isEmpty() || !inactive) return;
+        startUnlessSwung(hand, crop, remainingTicks);
+        lastCrop = new LastCrop(hand, crop, tick, stillHeld);
+    }
+
+    /** A later handleKeybinds pass can send another use only after the earlier meal ended. */
+    public void endLastCropBeforeUse(int tick) {
+        if (lastCrop == null || tick == lastCrop.tick()) return;
+        lastCrop = null;
+        discardUnconfirmedCrop();
+    }
+
     /** The client swung a hand on its own. */
     public void swung() {
+        discardUnconfirmedCrop();
+    }
+
+    private void discardUnconfirmedCrop() {
         if (!openUntilSwing) return;
         openUntilSwing = false;
+        lastCrop = null;
+        candidates = List.of();
+    }
+
+    /**
+     * SetHealth changes FoodData without stopping an existing meal. A use_item after its proof is a new
+     * Minecraft#handleKeybinds pass, which can call startUseItem only if the earlier meal is no longer held.
+     * Without that boundary several queued clicks can belong to the same pass.
+     */
+    public void beforeUseItem() {
+        if (!mealFromUncertainFood || possiblyFull) return;
+        mealFromUncertainFood = false;
         candidates = List.of();
     }
 
@@ -171,6 +220,7 @@ public final class ClientItemUseState {
         candidates = List.copyOf(next);
         inactive = couldNotStart || candidates.isEmpty();
         openUntilSwing = false;
+        mealFromUncertainFood = false;
         // Repeated metadata calls LocalPlayer's callback even when the byte is unchanged,
         // but does not restart an already active local hand or reset its timer.
         SimItemStack held = hand == Hand.MAIN_HAND ? main : off;
@@ -193,6 +243,8 @@ public final class ClientItemUseState {
         candidates = List.of();
         inactive = true;
         openUntilSwing = false;
+        lastCrop = null;
+        mealFromUncertainFood = false;
         obligation = null;
         stopped = null;
         // Do not rewrite prepared: a later release cannot excuse this tick's earlier movement.
@@ -293,6 +345,12 @@ public final class ClientItemUseState {
         } else {
             var next = new ArrayList<Use>();
             for (Use use : candidates) {
+                // LivingEntity.updatingUsingItem can rebind from another stack of this type back to
+                // the unanswered crop. Only completion requires the previous stack object's identity.
+                if (lastCrop != null && lastCrop.matches(use) && lastCrop.stillHeld().getAsBoolean()) {
+                    SimItemStack held = lastCrop.stack();
+                    merge(next, new Use(use.hand(), held.copy(), nextRemaining(use.remaining()), held));
+                }
                 // Minecraft.tick syncs the selected slot BEFORE handleKeybinds. Selection
                 // during keybinds can therefore be unreported for this tick (and scroll
                 // can restore it before the next sync). Only inventory-proven stacks apply.
@@ -311,6 +369,8 @@ public final class ClientItemUseState {
             candidates = List.copyOf(next);
         }
         if (candidates.isEmpty()) inactive = true;
+        // An unrelated use from metadata cannot keep the refused meal alive for a later start.
+        if (lastCrop != null && candidates.stream().noneMatch(lastCrop::matches)) lastCrop = null;
         if (obligation != null) {
             SimItemStack held = obligation.hand() == Hand.MAIN_HAND ? main : off;
             if (sameItem(obligation.stack(), held))

@@ -45,6 +45,7 @@ import ac.cult.cultac.checks.impl.prediction.profile.MovementProfile;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.AquaticUpdateSwim;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
@@ -466,6 +467,33 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState());
     }
 
+    /**
+     * LocalPlayer#tick waits for the level while ClientLevel ticks the other entities. Entity#rideTick runs the
+     * rider's push before positionRider, so read its previous seat before the vehicle steps.
+     */
+    public boolean beginLoadingLevelTick() {
+        var state = this.player.packetStateData;
+        if (state.playerLoadedIntoLevel
+                || this.player.isBedrockMovement()
+                || this.player.localPlayerTicks()
+                || state.localPlayerRemoved
+                || state.receivedMovementThisClientTick
+                || state.hasPassengerRotationThisClientTick()
+                || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
+                || this.ticksWhileLoadingLevel >= MAX_LOADING_LEVEL_TICKS) return false;
+        this.ticksWhileLoadingLevel++;
+        if (this.pushesWhileLoadingLevel == null) {
+            this.pushesWhileLoadingLevel = new SimpleCollisionBox(0, 0, 0, 0, 0, 0);
+        }
+        this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, true);
+        return true;
+    }
+
+    /** The other pushers have taken their interpolation step. No travel or friction separates the pushes. */
+    public void finishLoadingLevelTick() {
+        this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, false);
+    }
+
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         // LocalPlayer#tick skips LivingEntity#aiStep while removed, in its deathTime-20 tick, and before the level loads.
         boolean aiStepSkipped = !this.player.packetStateData.receivedMovementThisClientTick
@@ -523,14 +551,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             this.player.onGround = false;
                             this.lastOnGround = DesyncStatus.FALSE;
                         }
-                    } else if (this.ticksWhileLoadingLevel < MAX_LOADING_LEVEL_TICKS) {
-                        // Entity#push adds to the waiting player's deltaMovement with no travel or friction between.
-                        this.ticksWhileLoadingLevel++;
-                        if (this.pushesWhileLoadingLevel == null) {
-                            this.pushesWhileLoadingLevel = new SimpleCollisionBox(0, 0, 0, 0, 0, 0);
-                        }
-                        this.worldStageBuilder.addPushesOnStandingPlayer(
-                                this.player, this.player.x, this.player.y, this.player.z, this.pushesWhileLoadingLevel);
                     }
                 }
                 // Minecraft#tick runs piston block entities after LocalPlayer#tick
@@ -1764,6 +1784,21 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 heldPoseOutOfSwim = this.player.swimState.poseOutOfSwim();
                 this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
             }
+            this.updatePoseAfterTravel(result, heldPoseOutOfSwim);
+        } else {
+            this.applyProfileCommit(preparedCommit);
+        }
+        this.trustedCarrySqr = !result.isExempt() && result.getFlags().isEmpty()
+                ? maxLengthSqr(this.validPlayerStartingVels)
+                : 0.0;
+    }
+
+    private void updatePoseAfterTravel(PredictionResult result, Pose heldPoseOutOfSwim) {
+        // Player#updatePlayerPose tests the same ClientLevel the player just moved in. A correction can put the
+        // player below a placement whose acknowledgement has not yet removed it from that level.
+        boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
+        if (clientLevel) this.player.compensatedWorld.setClientOnlyView(true);
+        try {
             this.player.refreshPlayerPose();
             // Player#updatePlayerPose changes no pose while not even the swimming box fits.
             boolean keepsPose = heldPoseOutOfSwim != null
@@ -1777,12 +1812,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
                                 : null);
             }
-        } else {
-            this.applyProfileCommit(preparedCommit);
+        } finally {
+            if (clientLevel) this.player.compensatedWorld.setClientOnlyView(false);
         }
-        this.trustedCarrySqr = !result.isExempt() && result.getFlags().isEmpty()
-                ? maxLengthSqr(this.validPlayerStartingVels)
-                : 0.0;
     }
 
     /**
@@ -2185,6 +2217,25 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 : stopped;
     }
 
+    /**
+     * Entity#move scales the last rise of a jump before LocalPlayer#sendPosition compares it to yLast.
+     * The probe can fit zero, but the client still travelled the scaled distance before clearing its velocity.
+     */
+    private @Nullable Vec3 withheldStuckRise(PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        if (context == null || !context.consumesStuckSpeed() || context.getVehicle() != null) return null;
+        PredVector start = result.getInitialStartingVel();
+        if (start.isTickSkip()
+                || this.player.checkManager.getKnockbackHandler().hasPacketVelocity()
+                || this.player.checkManager.getExplosionHandler().hasPacketVelocity()
+                || start.x != 0.0D
+                || start.z != 0.0D
+                || context.getKeys().forwardImpulse() != 0
+                || context.getKeys().strafeImpulse() != 0) return null;
+        double rise = start.y * context.getLastStuckSpeed().y;
+        return rise > 0.0D && rise <= this.player.getMovementThreshold() ? new Vec3(0.0D, rise, 0.0D) : null;
+    }
+
     /** A probe between client ticks: the eye the last tick left stands. */
     public PredictionResult tryToAchievePointThree(Vec3 withPos, float xRot, float yRot) {
         boolean tickEyeInWater = this.lastWorldEyeInWater;
@@ -2234,7 +2285,23 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && (!result.isExempt() || !unreported && this.landedFromFlight(result))
                 && !result.isGroundHeld()) {
             PredictionResult committed = result;
-            if (end != position) {
+            if (!unreported && position.equals(sent) && !result.isExempt()) {
+                Vec3 rise = this.withheldStuckRise(result);
+                if (rise != null) {
+                    Vec3 apex = position.add(rise);
+                    PredictionResult travelled =
+                            this.callPrediction(rise, position, apex, false, xRot, yRot, null, movementProfile);
+                    if (travelled.getFlags().isEmpty()
+                            && !travelled.isExempt()
+                            && travelled.getOffset() < SILENT_TRAVEL_OFFSET) {
+                        this.handlePossibleRealities(travelled);
+                        committed = travelled;
+                        movement = rise;
+                        end = apex;
+                        this.commitPlayerPosition(end);
+                    }
+                }
+            } else if (end != position) {
                 // The withheld position lies anywhere within the threshold; the client is where it travelled.
                 PredictionResult travelled =
                         this.callPrediction(movement, position, end, false, xRot, yRot, null, movementProfile);
@@ -2242,7 +2309,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 Vec3 keyed = travels
                         ? keyedTravelWithinMovementThreshold(
                                 travelled,
-                                ReportedKeyInput.travelInputs(this.player, travelled, this.lastPrediction),
+                                AquaticUpdateSwim.pullsBeforeCollision(this.player, travelled.getSimulationContext())
+                                        ? ReportedKeyInput.swimmingTravelInputs(this.player, travelled)
+                                        : ReportedKeyInput.travelInputs(this.player, travelled, this.lastPrediction),
                                 position,
                                 sent,
                                 this.player.getMovementThreshold())
@@ -3239,6 +3308,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             boolean java = !player.isBedrockMovement();
             TransactionVel receivedVelocity =
                     java ? unread(player.checkManager.getKnockbackHandler().secondBread) : null;
+            if (curSimulationContext.getVehicle() == null) curSimulationContext.setConfirmedSelfMotion(receivedVelocity);
             TransactionVel receivedExplosion =
                     java ? unread(player.checkManager.getExplosionHandler().secondBread) : null;
             // Empty or single-candidate lists need no ordering and may be immutable.

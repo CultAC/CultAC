@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.ReportedKeyInput;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
@@ -269,7 +270,18 @@ public class PistonShulkerPush implements UncertaintyHandler {
         float bestSlowdown = 1.0F;
         for (int i = 0, size = inputs.size(); i < size; i++) {
             Vec3 input = inputs.get(i);
-            if (input.x == 0.0D && input.z == 0.0D) continue;
+            if (input.x == 0.0D && input.z == 0.0D) {
+                // With no moveRelative input, the incoming velocity alone can carry the player farther into
+                // the sweep. Use only the shove computed after that travel, including both moves' collisions.
+                if (!atTravelEnd || holdsShovedAxes(envelope, end) || start.horizontalDistanceSqr() == 0.0D) continue;
+                var shove = JavaMovementEngine.pistonShoveAfterTravel(player, context, start);
+                if (shove == null || shove.movement().y != 0.0D) continue;
+                Vec3 shifted = start.add(shove.movement());
+                if (Math.abs(shifted.x - end.x) <= EXACT && Math.abs(shifted.z - end.z) <= EXACT) {
+                    return new Shove(end, new SimpleCollisionBox(shifted, shifted));
+                }
+                continue;
+            }
             Vec3 aim = new Vec3(end.x - input.x, end.y, end.z - input.z);
             SimpleCollisionBox held = null;
             if (holdsShovedAxes(envelope, aim)) {

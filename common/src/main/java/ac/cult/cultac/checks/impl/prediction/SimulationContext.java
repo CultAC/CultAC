@@ -17,6 +17,7 @@ import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.data.packetentity.*;
 import ac.cult.cultac.utils.debug.DebugText;
 import ac.cult.cultac.utils.enums.Pose;
@@ -152,6 +153,11 @@ public class SimulationContext implements DebugText.Recordable {
 
     LastInstance lastTickSkip;
     boolean isTestingPointThree;
+
+    /** The self motion proven before travel. The knockback listener clears its receipt before the Java carry is built. */
+    @Setter
+    TransactionVel confirmedSelfMotion;
+
     Vec3 lastStuckSpeed = NO_STUCK_SPEED;
     Vec3 horseInputs;
 
@@ -897,6 +903,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", spinRebound=").append(spinRebound);
         sb.append(", lastTickSkip=").append(lastTickSkip);
         sb.append(", isTestingPointThree=").append(isTestingPointThree);
+        sb.append(", confirmedSelfMotion=").append(confirmedSelfMotion);
         sb.append(", lastStuckSpeed=").append(lastStuckSpeed);
         sb.append(", horseInputs=").append(horseInputs);
         sb.append(", boatInputs=").append(boatInputs);

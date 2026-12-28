@@ -182,6 +182,28 @@ class EntityInteractionVisibilityTest {
 
     @ParameterizedTest
     @MethodSource("clients")
+    void primedTntRisesOutOfThePredictedBlockBeforeTheNextPick(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var world = setup.player.compensatedWorld;
+            world.applyBlockChangeRawDANGER(0, 64, 0, state("tnt"));
+            world.applyBlockChangeRawDANGER(1, 64, 0, state("stone"));
+            setup.spawn(42, "minecraft:tnt", new Vec3d(.5, 64, .5), new Vec3d(.02, .2, 0));
+            var tnt = setup.player.compensatedEntities.getEntity(42);
+            double rise = tnt.deltaMovement.y - .04;
+            // Before PrimedTnt#tick the entire .98-wide entity lies inside the predicted block.
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            assertEquals(64 + rise, tnt.clientPhysicalPosition.y, 1e-9);
+            assertEquals(1 - .98F / 2, tnt.clientPhysicalPosition.x, 1e-9);
+            // A second block covers the exposed top too.
+            world.applyBlockChangeRawDANGER(0, 65, 0, state("stone"));
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
     void aWindChargeMovesAlongItsSpawnVelocityEachClientTick(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             // The charge is 9.19 from the eye at its server position, 2.43 after four client ticks.

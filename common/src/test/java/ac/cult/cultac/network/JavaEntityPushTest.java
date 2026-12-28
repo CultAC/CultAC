@@ -1168,6 +1168,95 @@ class JavaEntityPushTest {
         }
     }
 
+    // A remote player steps 3/8 block per tick. Only that first step is within both contact widths.
+    private static final double SEAT_STEP = 0.375;
+
+    /** Entity#rideTick pushes before positionRider. The player and its passenger hit on successive waiting ticks. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aLoadingRiderPushesOnceFromThePreviousSeat(ClientVersion version) throws Exception {
+        double impulse = -pushFrom(SEAT_STEP);
+        try (var f = loadingWithRider(version, START, 0, 3 * SEAT_STEP)) {
+            f.tickEnd();
+            assertLoadingPush(f, impulse);
+            f.tickEnd();
+            assertLoadingPush(f, 2 * impulse);
+            f.tickEnd();
+            assertLoadingPush(f, 2 * impulse);
+            f.player.packetStateData.playerLoadedIntoLevel = true;
+            assertExact(f.tick(START.add(2 * impulse, 0, 0), false));
+        }
+    }
+
+    @Test
+    void aThirdPushWhileLoadingExceedsTheTwoContacts() throws Exception {
+        try (var f = loadingWithRider(ClientVersion.V_26_2, START, 0, 3 * SEAT_STEP)) {
+            f.tickEnd();
+            f.tickEnd();
+            f.player.packetStateData.playerLoadedIntoLevel = true;
+            PredictionResult excess = f.tick(START.add(-3 * pushFrom(SEAT_STEP), 0, 0), false);
+            assertFalse(excess.isExempt());
+            assertTrue(excess.getOffset() > 1.0E-5, describe(excess));
+        }
+    }
+
+    @Test
+    void aLoadingRiderCannotPushFromASeatJustEnteringReach() throws Exception {
+        try (var f = loadingWithRider(ClientVersion.V_1_21_11, START, 3 * SEAT_STEP, 0)) {
+            f.tickEnd();
+            assertLoadingPush(f, 0);
+            f.tickEnd();
+            assertLoadingPush(f, -pushFrom(SEAT_STEP));
+        }
+    }
+
+    @Test
+    void aDismountedRiderStepsAwayInsteadOfPushingFromTheOldSeat() throws Exception {
+        try (var f = loadingWithRider(ClientVersion.V_26_2, START, 0, 3 * SEAT_STEP)) {
+            f.tickEnd();
+            f.setPassengers(100, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            positionSync(f, RIDER, START.add(3, 1, 0));
+            f.tickEnd();
+            assertLoadingPush(f, -pushFrom(SEAT_STEP));
+        }
+    }
+
+    @Test
+    void aLoadingSlimeSeatedOutsideTheTickingChunksCannotPush() throws Exception {
+        // Chunk 1 is loaded and chunk 2 is not. Only the player keeps ticking across the boundary.
+        Vec3 edge = new Vec3(31.875, START.y, START.z);
+        try (var f = loadingWithRider(ClientVersion.V_26_2, edge, 0, 3 * SEAT_STEP)) {
+            f.tickEnd();
+            f.tickEnd();
+            assertLoadingPush(f, -pushFrom(SEAT_STEP));
+        }
+    }
+
+    private static JavaTickFixture loadingWithRider(ClientVersion version, Vec3 at, double from, double to)
+            throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        f.place(at, Vec3.ZERO);
+        f.input(NONE);
+        f.player.packetStateData.playerLoadedIntoLevel = false;
+        f.addRemotePlayer(100, at.add(from, -0.5, 0), GameMode.SURVIVAL);
+        f.player.compensatedEntities.addEntity(RIDER, EntityTypeIds.SLIME, at, 0, 0, 0);
+        f.setPassengers(100, List.of(RIDER));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        positionSync(f, 100, at.add(to, -0.5, 0));
+        return f;
+    }
+
+    private static void assertLoadingPush(JavaTickFixture f, double expected) {
+        SimpleCollisionBox pushes = f.player.checkManager.getSimulationProcessor().getPushesWhileLoadingLevel();
+        assertEquals(expected, pushes.minX, 1.0E-12);
+        assertEquals(0, pushes.maxX, 1.0E-12);
+        assertEquals(0, pushes.minZ, 1.0E-12);
+        assertEquals(0, pushes.maxZ, 1.0E-12);
+    }
+
     /**
      * A client standing at {@link #LOADING} that waited {@link #TICKS_LOADING} ticks for its level beside a zombie,
      * which then left; its level has just loaded.

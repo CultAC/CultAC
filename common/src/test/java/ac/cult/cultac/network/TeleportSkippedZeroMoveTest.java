@@ -22,6 +22,8 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * A client that skips the first zero-vector Entity#move after its bounding box changes. After a teleport that sets no
@@ -35,6 +37,8 @@ class TeleportSkippedZeroMoveTest {
     private static final Vec3 FURTHER = new Vec3(3.5, FLOOR_Y + 3, 4.5);
     // WebBlock#entityInside: makeStuckInBlock(state, new Vec3(0.25, 0.05F, 0.25)).
     private static final double COBWEB_Y = 0.05F;
+    // LpVec3 round-trip at scale one for one web-slowed fall.
+    private static final double MOTION_Y = Math.round((1.0 + RESTING_Y * COBWEB_Y) * 16383.0) / 16383.0 - 1.0;
     private static final double FALL_2 = (RESTING_Y - 0.08) * (double) 0.98F;
     private static final double GROUND_WALK = (double) 0.98F * (0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
     private static final double GROUND_WALK_CARRY = GROUND_WALK * (double) (0.6F * 0.91F);
@@ -86,6 +90,48 @@ class TeleportSkippedZeroMoveTest {
             Vec3 at = ABOVE_FLOOR.add(0, RESTING_Y, 0);
             assertClean(move(f, at, false), "fall from rest");
             assertClean(move(f, at.add(0, FALL_2, 0), false), "second fall tick");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2"})
+    void confirmedMotionAfterLeavingAWebCarriesThroughAir(ProtocolVersion protocol, ClientVersion client)
+            throws Exception {
+        try (var f = inCobweb(protocol, client)) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            assertClean(move(f, ABOVE_FLOOR, false), "accept tick");
+            f.pongThrough(f.velocity(new Vec3(0, MOTION_Y, 0)));
+            Vec3 at = ABOVE_FLOOR.add(0, MOTION_Y, 0);
+            assertClean(move(f, at, false), "motion");
+            assertClean(move(f, at.add(0, (MOTION_Y - 0.08) * 0.98F, 0), false), "motion carry");
+            assertEquals(0, f.player.checkManager.getKnockbackHandler().violations);
+        }
+    }
+
+    @Test
+    void droppingTheConfirmedMotionOnTheFollowingFallFlags() throws Exception {
+        try (var f = inCobweb()) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            assertClean(move(f, ABOVE_FLOOR, false), "accept tick");
+            f.pongThrough(f.velocity(new Vec3(0, MOTION_Y, 0)));
+            Vec3 at = ABOVE_FLOOR.add(0, MOTION_Y, 0);
+            assertClean(move(f, at, false), "motion");
+            var dropped = move(f, at.add(0, RESTING_Y, 0), false);
+            assertTrue(dropped.hasEffectiveFlags(), describe(dropped));
+            assertEquals(-MOTION_Y * 0.98F, dropped.getOffset(), 1e-10);
+        }
+    }
+
+    @Test
+    void aKeptMultiplierScalesConfirmedMotionAndClearsItsCarry() throws Exception {
+        try (var f = inCobweb()) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            assertClean(move(f, ABOVE_FLOOR, true), "held ground");
+            double motion = -4096.0 / 16383.0;
+            f.pongThrough(f.velocity(new Vec3(0, motion, 0)));
+            Vec3 at = ABOVE_FLOOR.add(0, motion * COBWEB_Y, 0);
+            assertClean(move(f, at, false), "scaled motion");
+            assertClean(move(f, at.add(0, RESTING_Y, 0), false), "fall from rest");
         }
     }
 

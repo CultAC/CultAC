@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.function.IntSupplier;
 import lombok.*;
 
@@ -46,6 +47,51 @@ public class PredictionResult {
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     JavaFallDistance.Moved javaCommittedMove;
+
+    /** The climb was already applied in travel, before the block entity tick. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean javaClimbBoost;
+
+    /**
+     * Velocities whose water hop ran before the column callbacks. Empty when every probe was blocked,
+     * null when the commit left the hop to MovementModifiers.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    Set<Vec3> javaBubbleHops;
+
+    /**
+     * Before 26.3 a shulker lid can clip deltaMovement between sendPosition and the next travel.
+     * Match JavaMovementEngine's starting velocities without changing the carry shared by other poses.
+     */
+    public boolean carriesColumnHop(SimulationContext next, Vec3 velocity) {
+        if (javaBubbleHops == null || javaBubbleHops.isEmpty()) return false;
+        var pushes = next.getWorldData().getPistonPushes();
+        var shove = pushes == null ? null : pushes.getShulkerBoxShoveResult();
+        if (shove == null) return javaBubbleHops.contains(velocity);
+        for (Vec3 hop : javaBubbleHops) {
+            if (shove.velocityAfter(hop).equals(velocity)) return true;
+        }
+        return false;
+    }
+
+    /** A water wall slide that carries a hop from the preceding column pass. */
+    public boolean followsColumnHop(PredictionResult last) {
+        return last != null
+                && last.javaBubbleHops != null
+                && initialStartingVel != null
+                && last.carriesColumnHop(simulationContext, initialStartingVel.carriedStart())
+                && simulationContext.getVehicle() == null
+                && simulationContext.getWorldData().getInWater() == DesyncStatus.TRUE
+                && collideAxisData.couldCollideHorizontally()
+                && last.simulationContext.getWorldData().getBubbleColumn().hasBubbleColumn();
+    }
+
+    /** A wall slide blocked by an entity or a blocked follow-up to a column hop. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean blockedColumnExit;
 
     /**
      * AbstractBoat#lastYd as the travel's block pass left it for a 26.4 client's boat, set by the Java commit; null

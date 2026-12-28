@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityWorldCollisions;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.player.CultPlayer;
@@ -104,13 +105,37 @@ final class VanillaStepProof {
             if (shove != null) {
                 return stepsFrom(player, result, shove) || proveSourceStep(player, result, List.of(), true, withInput);
             }
-            return proveSourceStep(player, result, List.of(), !hasUnknownCollisionAtDestination(result), withInput);
+            return proveSourceStep(player, result, List.of(), !hasUnknownCollisionAtDestination(result), withInput)
+                    || steppedBeforePistonPush(player, result, lastResult);
         }
         // The client collides with each entity at the one position it holds it.
         for (List<SimpleCollisionBox> colliders : worlds.colliders()) {
             if (proveSourceStep(player, result, colliders, true, withInput)) return true;
         }
         return false;
+    }
+
+    /**
+     * From 26.3 Minecraft#tick runs block entities after travel. A sideways piston push can move the player back
+     * off the step before sendChanges. For a falling travel the only way Entity#collide can rise is by stepping.
+     * Require the collision and the following push to reproduce both the packet end and the selected displacement.
+     */
+    private static boolean steppedBeforePistonPush(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        Vec3 pushed = result.getPositionOnlyDelta();
+        if (pushed.y != 0.0D
+                || pushed.horizontalDistanceSqr() == 0.0D
+                || result.getTarget().y <= STEP_Y_MATCH_EPSILON
+                || result.getSimulationContext().isOnGround()
+                || !result.getSimulationContext().getLastStuckSpeed().equals(new Vec3(1.0D, 1.0D, 1.0D))) return false;
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (trace == null || trace.preCollisionMovement() == null || trace.preCollisionMovement().y >= 0.0D)
+            return false;
+        var shove = JavaMovementEngine.pistonShoveAfterTravel(player, result, lastResult);
+        return shove != null
+                && !shove.onGround()
+                && shove.movement().y == 0.0D
+                && shove.movement().distanceToSqr(pushed) < STEP_Y_MATCH_EPSILON * STEP_Y_MATCH_EPSILON;
     }
 
     /** The piston pass computed before this move, null when there is none or a stuck multiplier scales the move. */

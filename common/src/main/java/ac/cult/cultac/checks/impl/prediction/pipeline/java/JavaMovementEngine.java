@@ -36,6 +36,7 @@ import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
 import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
 import java.util.AbstractSet;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
@@ -150,27 +151,32 @@ public final class JavaMovementEngine implements MovementEngine {
         if (trace == null || trace.preCollisionMovement() == null) return null;
         List<Vec3> inputs = CollisionModifier.travelInputs(player, context, result, lastResult);
         if (inputs == null) return null;
-        Vec3 start = context.getStart();
         for (Vec3 input : inputs) {
-            Vec3 delta = trace.preCollisionMovement().add(input);
-            Vec3 travel = Collisions.collide(
-                    player,
-                    context.getFromActualPose(),
-                    delta.x,
-                    delta.y,
-                    delta.z,
-                    context.getLastOnGround().determineOptimistically());
-            Vec3 end = start.add(Collisions.appliedMove(delta, travel));
-            Pose pose = player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z);
-            SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                    end.x, end.y, end.z, pose.width * context.getScale(), pose.height * context.getScale());
-            CompensatedWorldPistons.Shove shove = player.compensatedWorld.pistons.shoveAfterTravel(
-                    box, delta.y < 0.0D && delta.y != travel.y);
-            if (shove != null && end.add(shove.movement()).distanceToSqr(context.getEnd()) < EXACT_END * EXACT_END) {
-                return shove;
-            }
+            var shove = pistonShoveAfterTravel(player, context, trace.preCollisionMovement().add(input));
+            if (shove != null) return shove;
         }
         return null;
+    }
+
+    /** The shove after Entity#move of this delta, only when both moves together reach the reported position. */
+    public static CompensatedWorldPistons.Shove pistonShoveAfterTravel(
+            CultPlayer player, SimulationContext context, Vec3 delta) {
+        Vec3 travel = Collisions.collide(
+                player,
+                context.getFromActualPose(),
+                delta.x,
+                delta.y,
+                delta.z,
+                context.getLastOnGround().determineOptimistically());
+        Vec3 end = context.getStart().add(Collisions.appliedMove(delta, travel));
+        Pose pose = player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z);
+        SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                end.x, end.y, end.z, pose.width * context.getScale(), pose.height * context.getScale());
+        CompensatedWorldPistons.Shove shove = player.compensatedWorld.pistons.shoveAfterTravel(
+                box, delta.y < 0.0D && delta.y != travel.y);
+        return shove != null && end.add(shove.movement()).distanceToSqr(context.getEnd()) < EXACT_END * EXACT_END
+                ? shove
+                : null;
     }
 
     @Override
@@ -182,7 +188,7 @@ public final class JavaMovementEngine implements MovementEngine {
     /**
      * A clean candidate from the carried velocity beats a clean tick-skip start. Of two equally flagged candidates from
      * the same start (tick skip and packet velocities), the one nearer the client's move is the movement it ran; across
-     * other starts the start-velocity sort order stands.
+     * other starts the start-velocity sort order stands, including confirmed motion across stuck-speed contexts.
      */
     @Override
     public boolean isBetterCandidate(PredictionResult candidate, PredictionResult currentBest) {
@@ -195,10 +201,17 @@ public final class JavaMovementEngine implements MovementEngine {
                 && !candidate.getInitialStartingVel().isTickSkip()) {
             return true;
         }
-        if (currentBest == null
-                || candidate.getFlagSeverity() != currentBest.getFlagSeverity()
-                || !candidate.getInitialStartingVel().hasSameStartAs(currentBest.getInitialStartingVel())) {
+        if (currentBest == null || candidate.getFlagSeverity() != currentBest.getFlagSeverity()) {
             return candidate.isBetterThan(currentBest);
+        }
+        if (!candidate.getInitialStartingVel().hasSameStartAs(currentBest.getInitialStartingVel())) {
+            // Starting velocities are sorted within each context. Keep confirmed motion first across
+            // contexts too, when the previous move may have left a stuck-speed multiplier.
+            return candidate.getFlagSeverity() == 0.0
+                    && !candidate.getInitialStartingVel().isTickSkip()
+                    && (candidate.getSimulationContext().consumesStuckSpeed()
+                            != currentBest.getSimulationContext().consumesStuckSpeed())
+                    && VelocityCandidates.tookConfirmedMotionInsteadOfCarry(candidate, currentBest);
         }
         if (candidate.getFlagSeverity() == 0.0) {
             // LocalPlayer#modifyInput slows the input of an item in use, so of two clean moves the client ran the one
@@ -302,20 +315,46 @@ public final class JavaMovementEngine implements MovementEngine {
         if (contextUsesExactEffects(result.getSimulationContext())) {
             var moved = JavaFallDistance.afterCollision(player, result, acceptedDiff);
             result.setJavaCommittedMove(moved);
-            Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(
-                    player, result, lastPrediction, moved.movement(), scratch);
             SimulationContext context = result.getSimulationContext();
             Vec3 end = context.getStart().add(moved.movement());
+            // LivingEntity#handleRelativeFrictionAndCalculateMovement replaces Y after moving. A plume's ticker
+            // needs that climb after gravity and drag, before the next tick can resolve Ladder.
+            result.setJavaClimbBoost(context.getWorldData().getClimbing() == DesyncStatus.TRUE
+                    && context.getKeys().jump()
+                    && VelocityTransformer.reportsJumping(player, context)
+                    && !player.isInBed
+                    && !context.getWorldData().maybeInLiquid()
+                    && !context.usesFallFlyingMovement()
+                    && GeyserVelocity.playerInPlume(player, context, end));
+            Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(
+                    player, result, lastPrediction, moved.movement(), scratch);
             var states = new ArrayList<JavaPredictionCarry.State>(velocities.size());
             List<Vec3> kept = context.isNoPhysics() ? keptStuckSpeeds(context, currentCarry) : null;
             // Entity#applyEffectsFromBlocks reads the ClientLevel, which holds the predictions the server never got.
             boolean clientLevel = player.compensatedWorld.holdsClientOnly()
                     && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
             try {
+                boolean exit = result.followsColumnHop(lastPrediction);
+                boolean blockedByEntity = false;
                 List<JavaInsideBlockEffects.Scan> scans =
-                        JavaInsideBlockEffects.scans(player, result, moved.movement());
+                        JavaInsideBlockEffects.scans(player, result, moved.movement(), exit);
                 for (JavaInsideBlockEffects.Scan scan : scans) {
-                    for (Vec3 velocity : velocities) {
+                    // An entity that may or may not block the hop leaves both outcomes, the hop first.
+                    var pending = new ArrayDeque<Vec3>(velocities);
+                    Vec3 unhopped = null;
+                    while (unhopped != null || !pending.isEmpty()) {
+                        boolean retried = unhopped != null;
+                        Vec3 velocity = retried ? unhopped : pending.poll();
+                        unhopped = null;
+                        boolean hopped = false;
+                        if (!retried && JavaBubbleColumnHop.hitsWall(player, result, scan, velocity, exit)) {
+                            if (result.getJavaBubbleHops() == null) result.setJavaBubbleHops(new LinkedHashSet<>());
+                            var probe = JavaBubbleColumnHop.probe(player, result, scan, velocity);
+                            if (probe == JavaBubbleColumnHop.Probe.POSSIBLE_ENTITY) unhopped = velocity;
+                            hopped = probe == JavaBubbleColumnHop.Probe.FREE || unhopped != null;
+                            blockedByEntity |= probe == JavaBubbleColumnHop.Probe.ENTITY;
+                        }
+                        if (hopped) velocity = new Vec3(velocity.x, MovementModifiers.FLUID_HOP_Y, velocity.z);
                         Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
                         var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
                         var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
@@ -329,6 +368,7 @@ public final class JavaMovementEngine implements MovementEngine {
                                     effects.fallDistance(),
                                     shove.velocityAfter(effects.velocity()),
                                     effects.stuckSpeed());
+                        if (hopped) result.getJavaBubbleHops().add(effects.velocity());
                         if (kept == null) {
                             var state = new JavaPredictionCarry.State(
                                     effects.velocity(), effects.fallDistance(), effects.stuckSpeed());
@@ -342,6 +382,11 @@ public final class JavaMovementEngine implements MovementEngine {
                         }
                     }
                 }
+                // An occupied probe leaves the dragged rise. The next swim still needs jump for a liquid jump
+                // or for an upward pull through a dry look sample, even on the first column tick.
+                result.setBlockedColumnExit((exit || blockedByEntity)
+                        && result.getJavaBubbleHops() != null
+                        && result.getJavaBubbleHops().isEmpty());
             } finally {
                 if (clientLevel) player.compensatedWorld.setClientOnlyView(false);
             }
@@ -434,7 +479,7 @@ public final class JavaMovementEngine implements MovementEngine {
         JavaFallDistance.Moved moved = last.getJavaCommittedMove();
         if (moved == null) return carry;
         List<JavaPredictionCarry.State> states = new ArrayList<>(carry.states());
-        for (JavaInsideBlockEffects.Scan scan : JavaInsideBlockEffects.scans(player, last, moved.movement())) {
+        for (JavaInsideBlockEffects.Scan scan : JavaInsideBlockEffects.scans(player, last, moved.movement(), false)) {
             if (scan == null) continue;
             for (JavaPredictionCarry.State state : carry.states()) {
                 var effects = JavaInsideBlockEffects.resolve(player, last, scan, moved, state.velocity());

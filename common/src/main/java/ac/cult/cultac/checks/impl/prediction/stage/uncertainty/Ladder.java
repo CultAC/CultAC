@@ -26,17 +26,17 @@ public class Ladder implements UncertaintyHandler {
 
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
-        boolean previousClimbBoost = lastResult != null
-                && lastResult
-                        .getSimulationContext()
-                        .getWorldData()
-                        .getClimbing()
-                        .determineOptimistically()
-                && !lastResult.getSimulationContext().usesFallFlyingMovement();
-        return !previousClimbBoost
+        return !mayCarryClimb(lastResult)
                 && (!context.getWorldData().getClimbingAtStart().determineOptimistically()
                         || context.usesFallFlyingMovement()
                         || context.getWorldData().mustBeInLiquid());
+    }
+
+    private static boolean mayCarryClimb(PredictionResult lastResult) {
+        return lastResult != null
+                && !lastResult.isJavaClimbBoost()
+                && lastResult.getSimulationContext().getWorldData().getClimbing().determineOptimistically()
+                && !lastResult.getSimulationContext().usesFallFlyingMovement();
     }
 
     /** The shove a trace holds beside its travel is an Entity#move of its own, which handleOnClimbable never sees. */
@@ -70,16 +70,8 @@ public class Ladder implements UncertaintyHandler {
             PredVector start,
             Vec3 end) {
         // TODO: Stop people in lava from climbing ladders
-        boolean previousClimbBoost = lastResult != null
-                && lastResult
-                        .getSimulationContext()
-                        .getWorldData()
-                        .getClimbing()
-                        .determineOptimistically()
-                && !lastResult.getSimulationContext().usesFallFlyingMovement();
-
         // LivingEntity#jumpOutOfFluid replaces the y a climb left before it.
-        if (previousClimbBoost && !start.hasReason(MovementModifiers.FLUID_HOP_REASON)) {
+        if (mayCarryClimb(lastResult) && !start.hasReason(MovementModifiers.FLUID_HOP_REASON)) {
             double maximumPossibleY = start.y;
             double minimumPossibleY = start.y;
 
@@ -113,6 +105,11 @@ public class Ladder implements UncertaintyHandler {
             }
 
             double bestY = CultMath.clamp(end.y, minimumPossibleY, maximumPossibleY);
+            // Entity#move sets onGround only when a downward move clips. Selecting zero
+            // from the climb range before collision loses that clip and the fall BedBlock#bounceUp reverses.
+            if (bestY == 0.0D && start.y < 0.0D && context.isOnGround() && context.getVehicle() == null) {
+                bestY = start.y;
+            }
             // MCP-Reborn LivingEntity#travelInWater does not call handleOnClimbable,
             // so water movement can retain flowing-current horizontal speed while
             // still using the climbable vertical boost.

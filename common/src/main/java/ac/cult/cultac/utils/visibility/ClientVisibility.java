@@ -5,6 +5,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -216,6 +217,21 @@ public final class ClientVisibility {
             }
         }
         return inRange ? BlockVisibility.OCCLUDED : BlockVisibility.OUT_OF_RANGE;
+    }
+
+    boolean placeHidden(ServerboundUseItemOn packet, double positionError) {
+        return hiddenForEverySelection(() -> blockFaceHiddenForSelection(
+                        packet.blockPosition(), packet.blockFace(), positionError)
+                && !picksBorder(packet));
+    }
+
+    private boolean picksBorder(ServerboundUseItemOn packet) {
+        if (!packet.worldBorderHit() || packet.insideBlock() || !player.cameraEntity.isSelf() || player.inVehicle())
+            return false;
+        var attack = selectionAttackRange();
+        if (attack == null) return false;
+        double reach = player.gamemode == GameMode.CREATIVE ? attack.maxCreativeReach() : attack.maxReach();
+        return new BorderPick(player, packet, reach, knownMovements()).matches();
     }
 
     public boolean blockFaceHidden(BlockPos position, Direction face, double positionError) {

@@ -1215,21 +1215,22 @@ public class WorldStageBuilder {
     }
 
     /**
-     * Adds to {@code pushes} the x/z range of the Entity#push impulses a player standing at the given position takes
-     * through one client tick. While LocalPlayer#tick waits for the level to load, ClientLevel#tickEntities still runs
-     * every other entity's pushEntities.
+     * Adds the Entity#push impulses on the waiting player. Count untracked riders before the vehicles step and
+     * all other pushers afterwards, as in {@link #recountTickingAfterPlayer}.
      */
-    public void addPushesOnStandingPlayer(CultPlayer player, double x, double y, double z, SimpleCollisionBox pushes) {
+    public void addPushesOnStandingPlayer(CultPlayer player, SimpleCollisionBox pushes, boolean riders) {
         if (player.compensatedEntities.getSelf().inVehicle()
                 || !player.isBedrockMovement() && player.compensatedEntities.selfCertainlyCarriesPassenger()) return;
-        SimpleCollisionBox playerBox = GetBoundingBox.getBoundingBoxFromPosAndSize(x, y, z, 0.6f, 1.8f);
-        SimpleCollisionBox entityBounds = new SimpleCollisionBox();
-        SimpleCollisionBox entityScratch = new SimpleCollisionBox();
+        SimpleCollisionBox playerBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                pusherContactBox, player.x, player.y, player.z, 0.6f, 1.8f);
         CompensatedEntities entities = player.compensatedEntities;
         PacketEntity rootOfSelf = entities.rootOfSelf();
         PacketEntity selfRidingRoot = entities.selfRidingRoot();
         PacketEntity serverVehicleRoot = entities.serverVehicleRoot();
-        for (PacketEntity entity : entities.pushOrCollideCandidates()) {
+        List<PacketEntity> candidates = entities.pushOrCollideCandidates();
+        for (int i = 0; i < candidates.size(); i++) {
+            PacketEntity entity = candidates.get(i);
+            if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot) != riders) continue;
             SimpleCollisionBox box = collidingPusherBox(
                     player,
                     entities,
@@ -1238,11 +1239,11 @@ public class WorldStageBuilder {
                     selfRidingRoot,
                     serverVehicleRoot,
                     playerBox,
-                    entityBounds,
-                    entityScratch,
+                    entityBoundsBox,
+                    entityScratchBox,
                     false);
             if (box == null) continue;
-            addPushRange(player, entity, box, x, z, pushes);
+            addPushRange(player, entity, box, player.x, player.z, pushes);
         }
     }
 

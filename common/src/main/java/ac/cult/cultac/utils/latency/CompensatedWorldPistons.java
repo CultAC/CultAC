@@ -22,6 +22,7 @@ import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.PistonData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -35,6 +36,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,7 +50,7 @@ public final class CompensatedWorldPistons {
 
     private final CultPlayer player;
     private final CompensatedWorld world;
-    private final Set<PistonData> activePistons = new HashSet<>();
+    private final Set<PistonData> activePistons;
     // In creation order, the order Level#tickBlockEntities runs them in.
     private final Long2ObjectLinkedOpenHashMap<MovingPistonState> movingPistonStates =
             new Long2ObjectLinkedOpenHashMap<>();
@@ -75,6 +77,9 @@ public final class CompensatedWorldPistons {
     CompensatedWorldPistons(CultPlayer player, CompensatedWorld world) {
         this.player = player;
         this.world = world;
+        // Java Level#tickBlockEntities visits new tickers in registration order. An earlier
+        // block event can shove the player into a later sweep during the same pass.
+        this.activePistons = player.isBedrockMovement() ? new HashSet<>() : new LinkedHashSet<>();
     }
 
     public Set<PistonData> activePistons() {
@@ -343,15 +348,15 @@ public final class CompensatedWorldPistons {
 
     /**
      * Whether a moving piston's collision shape that reaches {@code query} can stop {@code moving} along {@code axis},
-     * toward its positive end when {@code positive}, at any progress. VoxelShape#collideX stops a move only at a solid
-     * cell that starts past the moving box's leading face less 1.0E-7, a shape's cells split each of its boxes at every
-     * coordinate of the shape, and the shape moves only along its piston's axis as it progresses.
+     * within {@code reach} toward its positive end when {@code positive}, at any progress.
+     * VoxelShape#collideX stops a move only at a solid cell starting past the leading face less 1.0E-7.
+     * Each coordinate of the shape can split its boxes into cells.
      */
     public boolean mayStopMove(
-            SimpleCollisionBox query, SimpleCollisionBox moving, Collisions.Axis axis, boolean positive) {
+            SimpleCollisionBox query, SimpleCollisionBox moving, Collisions.Axis axis, boolean positive, double reach) {
         if (movingPistonStates.isEmpty()) return false;
         for (MovingPistonState movingPiston : movingPistonStates.values()) {
-            if (movingPiston.mayStopMove(world, query, moving, axis, positive)) return true;
+            if (movingPiston.mayStopMove(world, query, moving, axis, positive, reach)) return true;
         }
         return false;
     }
@@ -905,7 +910,7 @@ public final class CompensatedWorldPistons {
     }
 
     /**
-     * The resting entities around the moving pistons that can push the player: PistonMovingBlockEntity shoves every
+     * Resting entities and interpolating players around the moving pistons: PistonMovingBlockEntity shoves every
      * entity on the client too, and one the server never moves stays where the shove left it. Only for the clients whose
      * look packets {@link PacketEntity} interpolates to the entity's own position. The vehicle the local player rides is
      * left to {@link #tickPlayerInPistonPushingArea}: its next travel takes the shove from the place it reported.
@@ -925,8 +930,9 @@ public final class CompensatedWorldPistons {
                     || entity.type == EntityTypeIds.SHULKER
                     || entity == selfRoot
                     || entity == serverRoot
+                    || entity.getRiding() != null
                     || !nearMovingPiston(entity)) continue;
-            SimpleCollisionBox box = entity.restingBox();
+            SimpleCollisionBox box = entity.pistonBox(player);
             if (box == null) continue;
             if (passes == null) passes = new ArrayList<>();
             passes.add(new EntityPass(entity, box));
@@ -936,6 +942,10 @@ public final class CompensatedWorldPistons {
 
     private boolean nearMovingPiston(PacketEntity entity) {
         Vec3 position = entity.clientPhysicalPosition;
+        if (position != null && nearMovingPiston(position.x, position.y, position.z)) return true;
+        // A long interpolation step may enter the sweep from outside the search area.
+        if (!(entity instanceof PacketEntityPlayer) || !entity.hasActiveAiStepInterpolation()) return false;
+        position = entity.exactPositionAfterClientTick(player);
         return position != null && nearMovingPiston(position.x, position.y, position.z);
     }
 
@@ -1161,23 +1171,21 @@ public final class CompensatedWorldPistons {
         }
     }
 
-    /** A resting remote entity's pass; Entity#limitPistonMovement counts its own shoves. */
+    /** A remote entity's pass; Entity#limitPistonMovement counts its own shoves. */
     private final class EntityPass extends ShovePass {
         private final PacketEntity entity;
-        private final SimpleCollisionBox resting;
         private final double[] deltas = new double[3];
 
-        private EntityPass(PacketEntity entity, SimpleCollisionBox resting) {
+        private EntityPass(PacketEntity entity, SimpleCollisionBox before) {
             super(
                     new Vec3(
-                            (resting.minX + resting.maxX) / 2.0D,
-                            resting.minY,
-                            (resting.minZ + resting.maxZ) / 2.0D),
-                    entity.toBoundingBox(player, resting.copy()),
+                            (before.minX + before.maxX) / 2.0D,
+                            before.minY,
+                            (before.minZ + before.maxZ) / 2.0D),
+                    entity.toBoundingBox(player, before),
                     entity.onGround,
                     false);
             this.entity = entity;
-            this.resting = resting;
         }
 
         @Override
@@ -1189,8 +1197,9 @@ public final class CompensatedWorldPistons {
 
         private void settle() {
             if (!moved || entity.getRiding() != null) return;
-            entity.moveResting(
-                    resting.copy().offset(position.x - from.x, position.y - from.y, position.z - from.z));
+            // Apply only the displacement to the position box the entity tick left, not the pose-sized sweep box.
+            entity.moveByPiston(entity.getPossibleMovementCollisionBoxes()
+                    .offset(position.x - from.x, position.y - from.y, position.z - from.z));
         }
     }
 
@@ -1585,7 +1594,19 @@ public final class CompensatedWorldPistons {
                 SimpleCollisionBox query,
                 SimpleCollisionBox moving,
                 Collisions.Axis axis,
-                boolean positive) {
+                boolean positive,
+                double reach) {
+            boolean alongX = axis == Collisions.Axis.X;
+            boolean perpendicular = (alongX ? direction.getStepZ() : direction.getStepX()) != 0;
+            if (perpendicular && (!source || extending)) {
+                int state = source
+                        ? BlockProps.FACING.with(BlockIds.PISTON_HEAD.defaultState(), direction.get3DDataValue())
+                        : movedState;
+                VoxelShape shape = level.geometry().collision(state, pos);
+                if ((source || shape == Shapes.block()) && !hasReachableCell(shape, moving, axis, positive, reach)) {
+                    return false;
+                }
+            }
             List<SimpleCollisionBox> base = new ArrayList<>();
             if (!extending && source && BlockFamilies.PISTON_BASE.test(movedState)) {
                 for (SimpleCollisionBox box : NativeBlockCollisionHelper.toBoxes(
@@ -1595,6 +1616,22 @@ public final class CompensatedWorldPistons {
             }
             if (sweepMayStop(level, 0.0F, base, query, moving, axis, positive)) return true;
             return source && sweepMayStop(level, 0.5F, base, query, moving, axis, positive);
+        }
+
+        // VoxelShape#collideX begins beyond the cell holding the leading face. Across a horizontal
+        // extending head the plate and rod keep the same cuts even when the rod shortens. A full
+        // block keeps one cell. Vertical heads and retracting bases can add cuts during optimization.
+        private boolean hasReachableCell(
+                VoxelShape shape, SimpleCollisionBox moving, Collisions.Axis axis, boolean positive, double reach) {
+            int grid = axis == Collisions.Axis.X ? 0 : 2;
+            int origin = grid == 0 ? pos.getX() : pos.getZ();
+            double face = positive ? max(moving, axis) : min(moving, axis);
+            for (int i = 0; i < shape.coordinateCount(grid) - 1; i++) {
+                double edge = origin + shape.coordinateAt(grid, positive ? i : i + 1);
+                double distance = positive ? edge - face : face - edge;
+                if (distance >= -1.0E-7 && distance <= reach + 1.0E-7) return true;
+            }
+            return false;
         }
 
         /**
