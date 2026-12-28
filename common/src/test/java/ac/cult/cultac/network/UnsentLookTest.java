@@ -258,6 +258,29 @@ class UnsentLookTest {
         }
     }
 
+    /** A tick whose keys push into a wall at the stated look only sends no position and holds its flag back. */
+    @Test
+    void aRotationAtTheLastSentLookFlagsATickThatSentNoPosition() throws Exception {
+        for (float rotation : new float[] {SENT + 1.0F, TURNED + 5.0F}) {
+            try (var f = fixture()) {
+                for (int y = (int) FLOOR_Y; y < FLOOR_Y + 2; y++) {
+                    for (int z = -4; z <= 4; z++) {
+                        f.player.compensatedWorld.updateBlock(new BlockPos(5, y, z), BlockIds.STONE.defaultState());
+                    }
+                }
+                var run = new Run(f, STATED);
+                f.command(PlayerCommandAction.STOP_SPRINTING);
+                run.position = new Vec3(6.3, FLOOR_Y, 0.5);
+                f.place(run.position, new Vec3(0, GROUND_Y, 0));
+                run.teleport(SENT, TURNED);
+                run.tick(NONE, Float.NaN);
+                assertFalse(run.tickInPlace(FORWARD).hasFlag(InputKeys.class));
+                PredictionResult settled = run.tick(NONE, rotation);
+                assertEquals(rotation < 45.0F, settled.hasFlag(InputKeys.class), describe(settled));
+            }
+        }
+    }
+
     @Test
     void aLateRotationNearTheStatedLookLeavesItsMovesClean() throws Exception {
         try (var f = fixture()) {

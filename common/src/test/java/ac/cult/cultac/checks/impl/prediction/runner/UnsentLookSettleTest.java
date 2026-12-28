@@ -87,6 +87,13 @@ class UnsentLookSettleTest {
         assertFalse(look.taken());
         look.withhold(flagged, mock(PredictionResult.class));
         assertTrue(look.taken());
+        look.teleportAnswered(teleport);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertFalse(look.taken());
+        when(teleport.isPositionOnly()).thenReturn(true);
+        look.teleportAnswered(teleport);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertFalse(look.holdsStated());
     }
 
     @Test
