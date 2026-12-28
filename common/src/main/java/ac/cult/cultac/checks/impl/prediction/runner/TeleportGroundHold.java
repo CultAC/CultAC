@@ -217,10 +217,11 @@ public final class TeleportGroundHold {
         if (!this.heldInFlight) return lastOnGround;
         if (this.columnsUnderBoxProven()) {
             this.heldInFlight = false;
-        } else if (lastOnGround == DesyncStatus.FALSE && (this.columnUnderBoxUnsent() || this.standsOnSentColumn())) {
+        } else if (lastOnGround == DesyncStatus.FALSE && this.columnUnderBoxUnsent()) {
             return DesyncStatus.UNKNOWN;
         }
-        return this.standsInWorld() ? DesyncStatus.TRUE : lastOnGround;
+        if (this.standsInWorld()) return DesyncStatus.TRUE;
+        return lastOnGround == DesyncStatus.FALSE && this.standsOnSentColumn() ? DesyncStatus.UNKNOWN : lastOnGround;
     }
 
     private boolean standsInWorld() {

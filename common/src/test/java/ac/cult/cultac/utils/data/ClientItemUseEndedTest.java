@@ -135,6 +135,27 @@ class ClientItemUseEndedTest {
         assertEquals(1.0F, ended(state, 12, food));
     }
 
+    /** A use the client may have refused does not shorten the slowdown of the meal it ended before. */
+    @Test
+    void theEndOfAUseTheClientOnlyMayHoldKeepsTheEarlierMealsWindow() {
+        for (boolean completed : new boolean[] {false, true}) {
+            for (boolean prepared : new boolean[] {false, true}) {
+                var food = food();
+                var trident = ItemUtil.modelItems().stack("minecraft:trident", 1);
+                var state = using(food);
+                state.release();
+                if (prepared) assertEquals(0.2F, ended(state, 1, food));
+                state.start(Hand.MAIN_HAND, trident, ClientItemUseState.duration(trident), false);
+                if (completed) state.completed();
+                else state.release();
+                for (int tick = 2; tick <= MEAL_TICKS; tick++) {
+                    assertEquals(0.2F, ended(state, tick, food), completed + " " + prepared + " tick " + tick);
+                }
+                assertEquals(1.0F, ended(state, MEAL_TICKS + 3, food));
+            }
+        }
+    }
+
     @Test
     void aUseHeldAgainReplacesTheEndedUse() {
         var food = food();
