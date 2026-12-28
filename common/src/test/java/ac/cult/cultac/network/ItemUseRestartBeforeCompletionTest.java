@@ -134,6 +134,8 @@ class ItemUseRestartBeforeCompletionTest {
             // LivingEntity#updateUsingItem completes on the server only.
             for (int i = 0; i < USE_DURATION; i++) assertExact(f, walk.next(SLOWED));
             f.releaseUsingItem();
+            // Some clients keep the slowdown for a bounded run of ticks after the use.
+            for (int i = 0; i < 11; i++) assertExact(f, walk.next(SLOWED));
             assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
         }
     }

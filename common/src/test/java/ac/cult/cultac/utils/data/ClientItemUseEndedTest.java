@@ -7,6 +7,7 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.inventory.ItemUtil;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,19 @@ class ClientItemUseEndedTest {
             if (ended(state, tick, food) == 0.2F) last = tick;
         }
         assertEquals(MEAL_TICKS, last, 1);
+    }
+
+    /** The hotbar's other stacks leave open whether the client still holds the use. */
+    @Test
+    void aUseTheClientOnlyMayHoldKeepsItsMultiplierAfterItsEnd() {
+        var food = food();
+        var state = new ClientItemUseState();
+        state.start(Hand.MAIN_HAND, food, ClientItemUseState.duration(food), false);
+        var hotbar = new ArrayList<>(hotbar());
+        hotbar.set(0, food);
+        state.prepare(0, 1, MODERN, food, SimItemStack.EMPTY, hotbar);
+        state.release();
+        assertEquals(0.2F, ended(state, 1, SimItemStack.EMPTY));
     }
 
     @Test
@@ -72,9 +86,10 @@ class ClientItemUseEndedTest {
             assertEquals(0.2F, snapshot.slowestMultiplier());
         }
         state.release();
-        for (int tick = 20; tick <= 30; tick++)
+        // The meal the slot change stopped had its whole timer left.
+        for (int tick = 20; tick < 20 + MEAL_TICKS; tick++)
             assertEquals(0.2F, ended(state, tick, SimItemStack.EMPTY), "tick " + tick);
-        assertEquals(1.0F, ended(state, 31, SimItemStack.EMPTY));
+        assertEquals(1.0F, ended(state, 21 + MEAL_TICKS, SimItemStack.EMPTY));
     }
 
     @Test

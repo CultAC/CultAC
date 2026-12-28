@@ -239,16 +239,18 @@ public final class ClientItemUseState {
     }
 
     public void release() {
-        if (holdsUse() || stopped != null) {
-            var held = new ArrayList<SimItemStack>(candidates.size() + 1);
-            if (!inactive) for (Use use : candidates) held.add(use.stack());
-            if (obligation != null) held.add(obligation.stack());
-            if (stopped != null) held.add(stopped.stack());
-            ended = List.copyOf(held);
-            endedPending = true;
+        if (!candidates.isEmpty() || obligation != null || stopped != null) {
+            var held = new ArrayList<>(candidates);
+            if (obligation != null) held.add(obligation);
+            if (stopped != null) held.add(stopped);
+            var stacks = new ArrayList<SimItemStack>(held.size());
             endedTicks = ENDED_USE_TICKS;
-            if (!inactive) for (Use use : candidates) endedTicks = Math.max(endedTicks, mealTicksLeft(use));
-            if (obligation != null) endedTicks = Math.max(endedTicks, mealTicksLeft(obligation));
+            for (Use use : held) {
+                stacks.add(use.stack());
+                endedTicks = Math.max(endedTicks, mealTicksLeft(use));
+            }
+            ended = List.copyOf(stacks);
+            endedPending = true;
         }
         candidates = List.of();
         inactive = true;
@@ -440,7 +442,7 @@ public final class ClientItemUseState {
     }
 
     /**
-     * The slowest LocalPlayer#modifyInput multiplier of the use this state held before its last end, while the client
+     * The slowest LocalPlayer#modifyInput multiplier of the uses this state may have held before its last end, while the client
      * ticks after that end still number fewer than {@link #ENDED_USE_TICKS}, or than a consumable's own timer still
      * had to run; 1 otherwise. Some 1.21.11 and later clients keep applying it after LocalPlayer#stopUsingItem. A
      * use held again replaces it.
