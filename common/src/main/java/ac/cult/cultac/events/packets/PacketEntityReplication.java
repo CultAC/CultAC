@@ -1622,7 +1622,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     var off = player.getInventory().getHandItem(Hand.OFF_HAND);
                     ac.cult.cultac.utils.blockplace.ClientBlockActions.completeUse(player);
                     player.itemUseBurst.clientCompleted(main, off);
-                    player.clientItemUse.release();
+                    player.clientItemUse.completed();
                 }
                 var storage = player.getInventory().inventory.getInventoryStorage();
                 player.attackStrength.onServerUseCompletion(

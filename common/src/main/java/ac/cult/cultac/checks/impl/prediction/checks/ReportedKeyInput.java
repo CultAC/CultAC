@@ -378,7 +378,6 @@ public final class ReportedKeyInput {
         itemUses[0] = use.legalMultiplier();
         itemUses[1] = use.requiredMultiplier();
         itemUses[2] = use.slowestMultiplier();
-        // The multiplier of a use that has ended moves the keys at the walking speed only.
         itemUses[ENDED_USE] = use.endedMultiplier();
         // The loop below runs at least once, and ClientKeyInput's pose test is the same for every combination.
         if (!decides) return -1;
@@ -395,7 +394,7 @@ public final class ReportedKeyInput {
                 for (int u = 0; u < itemUses.length; u++) {
                     float itemUse = itemUses[u];
                     // An ended multiplier of 1 is no ended use, not an unslowed reality beside a held one.
-                    if (u == ENDED_USE && (s != 0 || itemUse >= 1) || repeats(itemUses, u)) continue;
+                    if (u == ENDED_USE && itemUse >= 1 || repeats(itemUses, u)) continue;
                     ClientKeyInput.travelInput(scratch.inputs, 2 * count, player, context, keys, itemUse, slow, speed);
                     scratch.endedInputs[count] = u == ENDED_USE;
                     count++;
@@ -441,7 +440,8 @@ public final class ReportedKeyInput {
                 || !(scanned
                         ? player.mayFitOnlyCrouchingGivenCrouchMayFit(from.x, from.y, from.z)
                         : player.mayFitOnlyCrouchingWhen(from.x, from.y, from.z))) {
-            return slows(out, 1.0F);
+            // Some clients slow by the shift key on the tick that first reports it.
+            return player.packetStateData.knownInput.shift() ? slows(out, sneaking, 1.0F) : slows(out, 1.0F);
         }
         return crouchFits && !player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.STANDING, from.x, from.y, from.z)
                 ? slows(out, sneaking)

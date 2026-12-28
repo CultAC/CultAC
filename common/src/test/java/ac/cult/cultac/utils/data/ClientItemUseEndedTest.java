@@ -13,23 +13,36 @@ import org.junit.jupiter.api.Test;
 
 /** The multiplier of a use this state held, kept for the client ticks after its end. */
 class ClientItemUseEndedTest {
+    private static final int MEAL_TICKS = 32;
     private static final ClientVersion MODERN = ClientVersion.V_1_21_11;
 
     @Test
     void anEndedUseKeepsItsMultiplierForItsWindow() {
         var food = food();
         var state = using(food);
-        state.release();
+        state.completed();
         for (int tick = 1; tick <= 11; tick++) assertEquals(0.2F, ended(state, tick, food), "tick " + tick);
         assertEquals(1.0F, ended(state, 12, food));
         assertEquals(1.0F, ended(state, 13, food));
     }
 
     @Test
-    void theTicksCountFromTheFirstTickAfterTheEnd() {
+    void aMealReleasedEarlyKeepsItsMultiplierForTheRestOfItsTimer() {
         var food = food();
         var state = using(food);
         state.release();
+        int last = 0;
+        for (int tick = 1; tick <= 2 * MEAL_TICKS; tick++) {
+            if (ended(state, tick, food) == 0.2F) last = tick;
+        }
+        assertEquals(MEAL_TICKS, last, 1);
+    }
+
+    @Test
+    void theTicksCountFromTheFirstTickAfterTheEnd() {
+        var food = food();
+        var state = using(food);
+        state.completed();
         assertEquals(1.0F, state.prepare(0, 1, MODERN, SimItemStack.EMPTY, food, hotbar()).endedMultiplier());
         assertEquals(0.2F, ended(state, 40, food));
         assertEquals(0.2F, ended(state, 50, food));
@@ -99,7 +112,7 @@ class ClientItemUseEndedTest {
     void aLaterReleaseWithoutAHeldUseKeepsTheEndedUse() {
         var food = food();
         var state = using(food);
-        state.release();
+        state.completed();
         assertEquals(0.2F, ended(state, 1, food));
         state.release();
         assertEquals(0.2F, ended(state, 2, food));
@@ -115,7 +128,7 @@ class ClientItemUseEndedTest {
         assertEquals(0.2F, ended(state, 1, food));
         state.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
         assertEquals(1.0F, ended(state, 2, food));
-        state.release();
+        state.completed();
         for (int tick = 3; tick <= 13; tick++) assertEquals(0.2F, ended(state, tick, food), "tick " + tick);
         assertEquals(1.0F, ended(state, 14, food));
     }
