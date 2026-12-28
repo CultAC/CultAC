@@ -55,6 +55,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** ClientLevel#tickEntities order: an entity ticking before the player pushes this travel, one after it the next. */
 class JavaEntityPushTest {
@@ -342,6 +343,56 @@ class JavaEntityPushTest {
         }
     }
 
+    /** Some clients take the push with a name tag on them, others do not. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aPlayerCarryingOnlyATextDisplayMayBePushed(boolean pushed) throws Exception {
+        try (var f = falling()) {
+            carry(f, EntityTypeIds.TEXT_DISPLAY, true);
+            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
+
+            assertExact(f.tick(START.add(0, FIRST_FALL, pushed ? PUSH : 0), false));
+        }
+    }
+
+    @Test
+    void aPlayerCarryingATextDisplayIsNotPushedFurtherThanAContactReaches() throws Exception {
+        try (var f = falling()) {
+            carry(f, EntityTypeIds.TEXT_DISPLAY, true);
+            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
+
+            PredictionResult contact = f.tick(START.add(0, FIRST_FALL, 3 * PUSH), false);
+
+            assertFalse(exact(contact), describe(contact));
+        }
+    }
+
+    @Test
+    void aPlayerCarryingATextDisplayAloneIsNotPushed() throws Exception {
+        try (var f = falling()) {
+            carry(f, EntityTypeIds.TEXT_DISPLAY, true);
+
+            PredictionResult alone = f.tick(START.add(0, FIRST_FALL, PUSH), false);
+
+            assertFalse(exact(alone), describe(alone));
+        }
+    }
+
+    @Test
+    void aPlayerCarryingATextDisplayAndAnotherPassengerIsNotPushed() throws Exception {
+        try (var f = falling()) {
+            f.player.compensatedEntities.addEntity(101, EntityTypeIds.TEXT_DISPLAY, AWAY, 0, 0, 0);
+            entity(f, 100, AWAY);
+            f.setPassengers(f.player.entityID, List.of(101, 100));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
+
+            PredictionResult contact = f.tick(START.add(0, FIRST_FALL, PUSH), false);
+
+            assertFalse(exact(contact), describe(contact));
+        }
+    }
+
     /** Before its ping is answered the client may not have read the set_passengers: it may still be pushed. */
     @Test
     void anUnansweredPassengerKeepsThePush() throws Exception {
@@ -405,7 +456,7 @@ class JavaEntityPushTest {
             f.fixture.connection.phase(PacketDirection.CLIENTBOUND, ConnectionPhase.CONFIGURATION);
             removeEntity(f, 100);
             f.fixture.connection.phase(PacketDirection.CLIENTBOUND, ConnectionPhase.PLAY);
-            assertFalse(f.player.compensatedEntities.selfCertainlyCarriesPassenger());
+            assertFalse(f.player.compensatedEntities.selfCertainlyUnpushable());
             entity(f, 102, TOUCHING).setClientTickOrder(-1L);
 
             assertExact(f.tick(START.add(0, FIRST_FALL, PUSH), false));
@@ -1485,7 +1536,11 @@ class JavaEntityPushTest {
 
     /** A set_passengers putting zombie 100 on the player, its ping answered or not. */
     private static void carry(JavaTickFixture f, boolean answered) {
-        entity(f, 100, AWAY);
+        carry(f, EntityTypeIds.ZOMBIE, answered);
+    }
+
+    private static void carry(JavaTickFixture f, int type, boolean answered) {
+        f.player.compensatedEntities.addEntity(100, type, AWAY, 0, 0, 0);
         f.setPassengers(f.player.entityID, List.of(100));
         if (answered) {
             f.pongThrough(f.player.lastTransactionSent.get());

@@ -242,7 +242,7 @@ public class WorldStageBuilder {
         CarriedPush carriedPush = player.checkManager.getSimulationProcessor().getCarriedPush();
         int numCarriedPushing = pushersFromLastTick(simulationContext, lastPrediction, !carriedPush.isZero());
         boolean pushable =
-                player.isBedrockMovement() || !simulationContext.getEntities().selfCertainlyCarriesPassenger();
+                player.isBedrockMovement() || !simulationContext.getEntities().selfCertainlyUnpushable();
         int numPushing = (pushable ? collidingTickingBeforePlayer : 0) + numCarriedPushing;
         SimpleCollisionBox entityPushes = pushable ? pushesBeforePlayer : null;
         if (numCarriedPushing > 0) {
@@ -1220,7 +1220,7 @@ public class WorldStageBuilder {
      */
     public void addPushesOnStandingPlayer(CultPlayer player, SimpleCollisionBox pushes, boolean riders) {
         if (player.compensatedEntities.getSelf().inVehicle()
-                || !player.isBedrockMovement() && player.compensatedEntities.selfCertainlyCarriesPassenger()) return;
+                || !player.isBedrockMovement() && player.compensatedEntities.selfCertainlyUnpushable()) return;
         SimpleCollisionBox playerBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
                 pusherContactBox, player.x, player.y, player.z, 0.6f, 1.8f);
         CompensatedEntities entities = player.compensatedEntities;

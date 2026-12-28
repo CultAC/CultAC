@@ -848,10 +848,16 @@ public class CompensatedEntities {
         selfPassengersMayEmptyUntil = Math.max(selfPassengersMayEmptyUntil, transaction);
     }
 
-    /** Entity#isVehicle for the local player, true only while no unanswered change may have left it without one. */
-    public boolean selfCertainlyCarriesPassenger() {
-        return !playerEntity.passengers.isEmpty()
-                && player.lastTransactionReceived.get() >= selfPassengersMayEmptyUntil;
+    /**
+     * Whether Entity#push certainly leaves the local player alone because it isVehicle: no unanswered change may have
+     * left it without passengers. Text displays don't count, some clients take the push with a name tag on them.
+     */
+    public boolean selfCertainlyUnpushable() {
+        if (player.lastTransactionReceived.get() < selfPassengersMayEmptyUntil) return false;
+        for (PacketEntity passenger : playerEntity.passengers) {
+            if (passenger.type != EntityTypeIds.TEXT_DISPLAY) return true;
+        }
+        return false;
     }
 
     public void removeEntity(int entityID) {
