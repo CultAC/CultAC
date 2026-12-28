@@ -23,6 +23,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
@@ -43,6 +44,7 @@ class ItemUseEndedInputKeysTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
     private static final double FRICTION = 0.6F * 0.91F;
     private static final double WALK = (double) 0.98F * (double) 0.1F;
+    private static final double SPRINT_FACTOR = 1.0 + (double) 0.3F;
     private static final double SLOWED = (double) (0.98F * 0.2F) * (double) 0.1F;
 
     // Recorded moves: x, z and yaw of each move; the floor is y 63.
@@ -198,6 +200,20 @@ class ItemUseEndedInputKeysTest {
                 if (tick < 11) assertTrue(exact(result), "tick " + tick + " " + flags(result));
             }
             assertTrue(result.hasFlag(InputKeys.class), flags(result));
+        }
+    }
+
+    /** Sprinting at the ended use's multiplier is slower than the sprint; anything between the two is neither. */
+    @Test
+    void sprintingAtTheUseSpeedAfterTheCompletionIsNotFlagged() throws Exception {
+        double sprint = SPRINT_FACTOR * (double) 0.1F * (double) 0.98F;
+        for (double multiplier : new double[] {(double) 0.2F, 0.6}) {
+            try (var f = completedStraightWalk()) {
+                f.command(PlayerCommandAction.START_SPRINTING);
+                double z = steadySlowedVelocity() + sprint * multiplier - 6.0;
+                PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+                assertEquals(multiplier == 0.6, result.hasFlag(InputKeys.class), multiplier + " " + flags(result));
+            }
         }
     }
 

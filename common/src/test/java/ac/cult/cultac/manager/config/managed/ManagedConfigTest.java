@@ -281,6 +281,31 @@ class ManagedConfigTest {
         assertEquals(0.0005, config.getDoubleElse("Reach.threshold", 1));
     }
 
+    private static boolean tracksDisplays(ConfigManagerFileImpl config) {
+        BaseConfigManager manager = new BaseConfigManager();
+        manager.load(config);
+        return manager.isTrackDisplayEntities();
+    }
+
+    @Test
+    void theWebsitesDisplayTrackingStandsOverTheFileAndEndsWithIt() throws Exception {
+        assertFalse(tracksDisplays(TestConfigFiles.read(folder, "en")));
+        for (boolean file : new boolean[] {true, false}) {
+            FilesReportTest.set(folder.resolve("config.yml"), "track-display-entities", file);
+            for (boolean files : new boolean[] {true, false}) {
+                assertEquals(file, tracksDisplays(run(revision(files, Map.of("prefix", "pushed")))));
+                for (boolean website : new boolean[] {true, false}) {
+                    ConfigManagerFileImpl config =
+                            run(revision(files, Map.of("track-display-entities", website)));
+                    assertEquals(website, tracksDisplays(config));
+                    assertEquals(List.of(), config.managed().skipped());
+                    config.reload();
+                    assertEquals(file, tracksDisplays(config));
+                }
+            }
+        }
+    }
+
     @Test
     void oneValueThatIsNotAllowedRefusesTheWholeRevision() {
         Refused refused = assertThrows(

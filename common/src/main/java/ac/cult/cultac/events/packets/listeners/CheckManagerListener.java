@@ -463,7 +463,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             event.replace(packet.withPosition(forwarded.x, forwarded.y, forwarded.z, false));
         }
         updatePassengerRotationPair(player, false, true);
-        player.checkManager.getSimulationProcessor().getUnsentLook().teleportAnswered();
+        player.checkManager.getSimulationProcessor().getUnsentLook().teleportAnswered(teleport.getTeleportData());
         player.checkManager.dispatchPrePredictionReceive(event);
         applyTeleportResponse(
                 player, teleport, packet.yawOr(player.xRot), packet.pitchOr(player.yRot), packet.hasRotation());

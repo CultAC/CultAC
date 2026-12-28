@@ -9,7 +9,13 @@ import ac.cult.cultac.utils.math.Vec3;
 public class PointThreeTesting implements UncertaintyHandler {
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
-        return !context.isTestingPointThree();
+        return !applies(player, context);
+    }
+
+    /** A probe of a move whose position the client sent has no threshold to end within. */
+    private static boolean applies(CultPlayer player, SimulationContext context) {
+        return context.isTestingPointThree()
+                && !player.checkManager.getSimulationProcessor().probesSentPosition();
     }
 
     @Override
@@ -22,7 +28,7 @@ public class PointThreeTesting implements UncertaintyHandler {
             PredVector start,
             Vec3 end) {
         // We are testing 0.03 stuff, expand by 0.03
-        if (context.isTestingPointThree()) {
+        if (applies(player, context)) {
             double threshold = player.getMovementThreshold();
             threshold *= Math.max(context.getTargetScalarHoriz(), context.getTargetScalarVert());
             start = UncertaintyHelper.handleSpherical(start, end, threshold);
@@ -44,7 +50,7 @@ public class PointThreeTesting implements UncertaintyHandler {
             double endY,
             double endZ,
             int axis) {
-        if (context.isTestingPointThree()) {
+        if (applies(player, context)) {
             double threshold = player.getMovementThreshold();
             threshold *= Math.max(context.getTargetScalarHoriz(), context.getTargetScalarVert());
             return UncertaintyHelper.sphericalCoordinate(x, y, z, endX, endY, endZ, threshold, axis);

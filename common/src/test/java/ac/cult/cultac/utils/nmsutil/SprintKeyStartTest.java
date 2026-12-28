@@ -46,6 +46,12 @@ class SprintKeyStartTest {
         }));
     }
 
+    /** Player#updatePlayerPose runs after aiStep, so the tick after a glide ends still holds its pose. */
+    @Test
+    void theFallFlyingPoseOfAnEndedGlideRefusesTheStart() {
+        assertFalse(startsAfter(player -> player.pose = Pose.FALL_FLYING));
+    }
+
     @Test
     void blindnessGlidingAndCrawlingRefuseTheStart() {
         assertFalse(startsAfter(

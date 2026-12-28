@@ -721,6 +721,20 @@ class InputKeysTest {
         }
     }
 
+    /** A tick that first reports shift may move at the sneaking speed, no slower and no faster than the walk. */
+    @Test
+    void pressingShiftMovesAtTheWalkingOrTheSneakingSpeed() throws Exception {
+        double[] moves = {WALK, SNEAK_STEP, (WALK + SNEAK_STEP) / 2, SNEAK_STEP / 2, WALK * 1.3};
+        for (int i = 0; i < moves.length; i++) {
+            try (var f = new JavaTickFixture()) {
+                f.place(new Vec3(0.5, FLOOR_Y, 0.5), GROUNDED);
+                f.input(SNEAK_FORWARD);
+                PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + moves[i]), true);
+                assertEquals(i > 1, !result.getFlags().isEmpty(), i + ": " + JavaTickFixture.describe(result));
+            }
+        }
+    }
+
     @Test
     void walkingOnAfterPressingShiftAsTheBoxEntersAMinecartIsFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -786,7 +800,7 @@ class InputKeysTest {
     @Test
     void releasingShiftUnderAShulkerThatBlocksStandingKeepsTheSneakingSpeed() throws Exception {
         try (var f = new JavaTickFixture()) {
-            releaseShiftUnderAShulkerThatBlocksStanding(f, SNEAKING_WITH_SPEED, 8);
+            releaseShiftUnderAShulkerThatBlocksStanding(f, SNEAKING_WITH_SPEED, 8, false);
             assertNoFlags(f);
         }
     }
@@ -794,17 +808,30 @@ class InputKeysTest {
     @Test
     void releasingShiftUnderAShulkerThatBlocksStandingAndWalkingOnIsFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
-            releaseShiftUnderAShulkerThatBlocksStanding(f, WALKING_WITH_SPEED, 3);
+            releaseShiftUnderAShulkerThatBlocksStanding(f, WALKING_WITH_SPEED, 3, false);
             assertTrue(keyFlags(f) > 0);
+        }
+    }
+
+    /** The crouch the shulker forces slows the tick that presses shift again. */
+    @Test
+    void walkingOnTheTickThatPressesShiftAgainUnderAShulkerThatBlocksStandingIsFlagged() throws Exception {
+        for (double accel : new double[] {SNEAKING_WITH_SPEED, WALKING_WITH_SPEED}) {
+            try (var f = new JavaTickFixture()) {
+                releaseShiftUnderAShulkerThatBlocksStanding(f, accel, 2, true);
+                assertEquals(accel == WALKING_WITH_SPEED, keyFlags(f) > 0);
+            }
         }
     }
 
     /**
      * Sneaks with Speed II along slabs under a shulker whose box overlaps the standing box there but not the crouching
-     * one, releases shift under it and then accelerates by {@code accel} for {@code ticks} ticks. LocalPlayer#aiStep
-     * reads the previous tick's shift, so the release tick still sneaks.
+     * one, releases shift under it and then accelerates by {@code accel} for {@code ticks} ticks; {@code pressAgain}
+     * accelerates by it only on the last of them, which presses shift again. LocalPlayer#aiStep reads the previous
+     * tick's shift, so the release tick still sneaks.
      */
-    private static void releaseShiftUnderAShulkerThatBlocksStanding(JavaTickFixture f, double accel, int ticks) {
+    private static void releaseShiftUnderAShulkerThatBlocksStanding(
+            JavaTickFixture f, double accel, int ticks, boolean pressAgain) {
         var registry = DataTables.defaults().registry();
         int slab = registry.with(registry.block("minecraft:stone_slab").defaultState(), "type", "bottom");
         for (int blockX = -5; blockX <= 3; blockX++) {
@@ -825,7 +852,10 @@ class InputKeysTest {
                 released = tick;
                 f.input(FORWARD);
             }
-            velocity += released < 0 || tick == released ? SNEAKING_WITH_SPEED : accel;
+            boolean last = released >= 0 && tick == released + ticks;
+            if (pressAgain && last) f.input(SNEAK_FORWARD);
+            boolean sneaks = released < 0 || tick == released || pressAgain && !last;
+            velocity += sneaks ? SNEAKING_WITH_SPEED : accel;
             x += velocity;
             PredictionResult result = f.tick(new Vec3(x, y, 0.5), true);
             if (accel == SNEAKING_WITH_SPEED) assertExact(result);

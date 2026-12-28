@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
 import ac.cult.cultac.checks.impl.prediction.runner.UnsentLook;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
@@ -19,6 +21,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -26,9 +29,9 @@ import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
 /**
- * A client a teleport turned that keeps sending position-only moves at the turned look and sends that look some ticks
- * later. The engine takes the look the later rotation proves for those moves; a later rotation that does not prove it,
- * or none at all, leaves them flagged.
+ * A client a teleport turned that keeps sending position-only moves at the turned look. A look the teleport states needs
+ * no other proof. After a relative rotation the engine takes the look a later rotation proves for those moves; a later
+ * rotation that does not prove it, or none at all, leaves them flagged.
  */
 class UnsentLookTest {
     private static final ServerboundPlayerInput NONE =
@@ -37,6 +40,10 @@ class UnsentLookTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput BACK =
             new ServerboundPlayerInput(false, true, false, false, false, false, false);
+    private static final ServerboundPlayerInput LEFT =
+            new ServerboundPlayerInput(false, false, true, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD_RIGHT =
+            new ServerboundPlayerInput(true, false, false, true, false, false, false);
     private static final Vec3 START = new Vec3(6.5, FLOOR_Y, 0.5);
     // The look the client's ticks last sent: facing +z.
     private static final float SENT = 0.0F;
@@ -44,6 +51,9 @@ class UnsentLookTest {
     private static final float TURNED = 90.0F;
     // A turn left unsent for one tick more is judged by the last sent look.
     private static final int LAST_UNSENT_TICK = 19;
+    private static final RelativeFlag STATED = new RelativeFlag(0);
+    private static final RelativeFlag RELATIVE =
+            new RelativeFlag(RelativeFlag.Y_ROT.getMask() | RelativeFlag.X_ROT.getMask());
     private static final double GROUND_Y = -0.0784000015258789;
     private static final float SPRINT_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
     private static final float GROUND_FRICTION = 0.6F * 0.91F;
@@ -198,10 +208,174 @@ class UnsentLookTest {
     @Test
     void aLookTheEngineHoldsWithoutATeleportIsJudgedWithTheLastSentLook() throws Exception {
         try (var f = fixture()) {
-            var run = new Run(f, false);
+            var run = new Run(f, null);
             PredictionResult result = run.tick(FORWARD, Float.NaN);
             assertTrue(result.hasFlag(OmniSprint.class), describe(result));
             assertSetBack(f);
+        }
+    }
+
+    @Test
+    void aLookTheTeleportStatedNeedsNoLaterRotation() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            sprintUnsent(run, 2 * UnsentLook.MAX_TICKS);
+            assertNotSetBack(f);
+        }
+    }
+
+    @Test
+    void aStatedLookCloseToTheLastSentOneIsTaken() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            run.tick(NONE, TURNED + 0.3F);
+            run.teleport(TURNED + 0.3F, TURNED);
+            for (int tick = 0; tick < 3; tick++) {
+                PredictionResult result = run.tick(FORWARD_RIGHT, Float.NaN);
+                assertTrue(exact(result) && result.getFlags().isEmpty(), tick + ": " + describe(result));
+            }
+            assertNotSetBack(f);
+        }
+    }
+
+    /** Keys pressed into a wall move nothing at the stated look, and the client sends no position. */
+    @Test
+    void keysIntoAWallAtTheStatedLookSendNoPosition() throws Exception {
+        try (var f = fixture()) {
+            for (int y = (int) FLOOR_Y; y < FLOOR_Y + 2; y++) {
+                for (int z = -4; z <= 4; z++) {
+                    f.player.compensatedWorld.updateBlock(new BlockPos(5, y, z), BlockIds.STONE.defaultState());
+                }
+            }
+            var run = new Run(f, STATED);
+            f.command(PlayerCommandAction.STOP_SPRINTING);
+            run.tick(FORWARD, Float.NaN);
+            run.tickAgainstWall(FORWARD, 6.3);
+            for (int tick = 0; tick < 2 * UnsentLook.MAX_TICKS; tick++) {
+                assertFalse(run.tickInPlace(FORWARD).hasFlag(InputKeys.class), "tick " + tick);
+            }
+            assertTrue(run.tickInPlace(LEFT).hasFlag(InputKeys.class));
+        }
+    }
+
+    /** A tick whose keys push into a wall at the stated look only sends no position and holds its flag back. */
+    @Test
+    void aRotationAtTheLastSentLookFlagsATickThatSentNoPosition() throws Exception {
+        for (float rotation : new float[] {SENT + 1.0F, TURNED + 5.0F}) {
+            try (var f = fixture()) {
+                for (int y = (int) FLOOR_Y; y < FLOOR_Y + 2; y++) {
+                    for (int z = -4; z <= 4; z++) {
+                        f.player.compensatedWorld.updateBlock(new BlockPos(5, y, z), BlockIds.STONE.defaultState());
+                    }
+                }
+                var run = new Run(f, STATED);
+                f.command(PlayerCommandAction.STOP_SPRINTING);
+                run.position = new Vec3(6.3, FLOOR_Y, 0.5);
+                f.place(run.position, new Vec3(0, GROUND_Y, 0));
+                run.teleport(SENT, TURNED);
+                run.tick(NONE, Float.NaN);
+                assertFalse(run.tickInPlace(FORWARD).hasFlag(InputKeys.class));
+                PredictionResult settled = run.tick(NONE, rotation);
+                assertEquals(rotation < 45.0F, settled.hasFlag(InputKeys.class), describe(settled));
+            }
+        }
+    }
+
+    @Test
+    void aLateRotationNearTheStatedLookLeavesItsMovesClean() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            sprintUnsent(run, 2 * UnsentLook.MAX_TICKS);
+            PredictionResult turned = run.tick(FORWARD, TURNED + 5.0F);
+            assertTrue(turned.getFlags().isEmpty(), describe(turned));
+            assertNotSetBack(f);
+        }
+    }
+
+    /** A mouse moved from a stated look a few degrees off passes the last sent one within a tick. */
+    @Test
+    void aRotationPastTheMiddleOfAFewDegreesLeavesTheStatedLooksMovesClean() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            run.tick(NONE, TURNED + 4.0F);
+            run.teleport(TURNED + 4.0F, TURNED);
+            for (int tick = 0; tick < 3; tick++) run.tick(FORWARD_RIGHT, Float.NaN);
+            PredictionResult turned = run.tick(FORWARD_RIGHT, TURNED + 3.0F);
+            assertTrue(turned.getFlags().isEmpty(), describe(turned));
+            assertNotSetBack(f);
+        }
+    }
+
+    @Test
+    void aLateRotationAtTheLastSentLookFlagsTheStatedLooksMoves() throws Exception {
+        for (int unsent : new int[] {3, 2 * UnsentLook.MAX_TICKS}) {
+            try (var f = fixture()) {
+                var run = new Run(f, STATED);
+                sprintUnsent(run, unsent);
+                assertNotSetBack(f);
+                PredictionResult settled = run.tick(FORWARD, SENT + 1.0F);
+                assertTrue(settled.hasFlag(OmniSprint.class), unsent + ": " + describe(settled));
+                assertSetBack(f);
+            }
+        }
+    }
+
+    @Test
+    void anotherTeleportBeforeAnyRotationLeavesTheStatedLooksMovesClean() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            sprintUnsent(run, 2);
+            run.teleport(TURNED, TURNED);
+            sprintUnsent(run, 2);
+            assertNotSetBack(f);
+        }
+    }
+
+    @Test
+    void aNewLocalPlayerMovesWithTheLookItsTeleportStated() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            f.player.checkManager.getSimulationProcessor().getUnsentLook().localPlayerCreated();
+            run.teleport(SENT, TURNED);
+            for (int tick = 0; tick < 3; tick++) {
+                PredictionResult result = run.tick(FORWARD, Float.NaN);
+                assertTrue(exact(result) && result.getFlags().isEmpty(), tick + ": " + describe(result));
+            }
+        }
+    }
+
+    @Test
+    void sprintingBackwardAtTheStatedLookIsFlaggedAtOnce() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            PredictionResult result = run.tick(BACK, Float.NaN);
+            assertTrue(result.hasFlag(OmniSprint.class), describe(result));
+            assertSetBack(f);
+        }
+    }
+
+    @Test
+    void aTurnTheClientDoesNotSendIsFlaggedAfterAStatedLook() throws Exception {
+        for (float yaw : new float[] {TURNED + 5.0F, TURNED - 45.0F, TURNED + 180.0F, SENT}) {
+            try (var f = fixture()) {
+                var run = new Run(f, STATED);
+                sprintUnsent(run, 3);
+                run.turn(yaw);
+                PredictionResult result = run.tick(FORWARD, Float.NaN);
+                assertFalse(result.getFlags().isEmpty(), yaw + ": " + describe(result));
+            }
+        }
+    }
+
+    @Test
+    void aTurnTheClientDoesNotSendIsFlaggedOnTheFirstMoveAfterAStatedLook() throws Exception {
+        for (float yaw : new float[] {TURNED + 5.0F, TURNED - 45.0F, TURNED + 180.0F}) {
+            try (var f = fixture()) {
+                var run = new Run(f, STATED);
+                run.turn(yaw);
+                PredictionResult result = run.tick(FORWARD, Float.NaN);
+                assertFalse(result.getFlags().isEmpty(), yaw + ": " + describe(result));
+            }
         }
     }
 
@@ -227,21 +401,42 @@ class UnsentLookTest {
         float yaw = TURNED;
 
         Run(JavaTickFixture f) {
-            this(f, true);
+            this(f, RELATIVE);
         }
 
-        /** Without {@code teleported}, the engine holds {@link #TURNED} with no teleport behind it. */
-        Run(JavaTickFixture f, boolean teleported) {
+        /** With a null {@code rotation}, the engine holds {@link #TURNED} with no teleport behind it. */
+        Run(JavaTickFixture f, RelativeFlag rotation) {
             this.f = f;
             f.place(START, new Vec3(0, GROUND_Y, 0));
             send(new ServerboundMovePlayer(0, 0, 0, SENT, 0, true, false, false, true));
             f.tickEnd();
-            if (teleported) {
-                f.teleport(f.player.sendTrailingTransaction(), START, new RelativeFlag(0), SENT, 0, TURNED, 0);
+            if (rotation != null) {
+                f.teleport(f.player.sendTrailingTransaction(), START, rotation, SENT, 0, TURNED, 0);
             } else {
                 f.player.xRot = TURNED;
             }
             f.command(PlayerCommandAction.START_SPRINTING);
+        }
+
+        /** One client tick without a rotation whose x ends at {@code wallX}. */
+        PredictionResult tickAgainstWall(ServerboundPlayerInput keys, double wallX) {
+            f.input(keys);
+            position = new Vec3(wallX, position.y, position.z);
+            send(new ServerboundMovePlayer(position.x, position.y, position.z, 0, 0, true, true, true, false));
+            f.tickEnd();
+            return f.player.checkManager.getSimulationProcessor().getLastPrediction();
+        }
+
+        /** One client tick that sends its keys and no movement. */
+        PredictionResult tickInPlace(ServerboundPlayerInput keys) {
+            f.input(keys);
+            f.tickEnd();
+            return f.player.checkManager.getSimulationProcessor().getLastPrediction();
+        }
+
+        /** The client turns to {@code yaw} without sending it. */
+        void turn(float yaw) {
+            this.yaw = yaw;
         }
 
         /** One client tick: Pos when {@code sentYaw} is NaN, else PosRot at {@code sentYaw}, which it moves with. */
@@ -295,7 +490,7 @@ class UnsentLookTest {
         void respawn() {
             DeadPlayerSetbackTest.respawn(f, 0, f.player.compensatedWorld.getLastClientboundDimension().dimension());
             f.pongThrough(f.player.lastTransactionSent.get());
-            f.teleport(f.player.sendTrailingTransaction(), position, new RelativeFlag(0), SENT, 0, SENT, 0);
+            f.teleport(f.player.sendTrailingTransaction(), position, STATED, SENT, 0, SENT, 0);
             f.player.packetStateData.playerLoadedIntoLevel = true;
             velocity = Vec3.ZERO;
             yaw = SENT;

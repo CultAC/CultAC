@@ -92,7 +92,7 @@ public final class ClientItemUseState {
         }
     }
 
-    /** Client ticks, from the first one after the end, that an ended use's multiplier stays a reality. */
+    /** Least client ticks, from the first one after the end, that an ended use's multiplier stays a reality. */
     private static final int ENDED_USE_TICKS = 11;
 
     /** Client ticks a use stopped at a slot change waits for the server's clear. */
@@ -121,6 +121,7 @@ public final class ClientItemUseState {
     private int completionsInFlight;
     private List<SimItemStack> ended = List.of();
     private int endedFrom;
+    private int endedTicks;
     private boolean endedPending;
     private boolean openUntilSwing;
     private @Nullable LastCrop lastCrop;
@@ -231,6 +232,12 @@ public final class ClientItemUseState {
         }
     }
 
+    /** The client handled a completion: the use's own timer has run out. */
+    public void completed() {
+        this.release();
+        endedTicks = ENDED_USE_TICKS;
+    }
+
     public void release() {
         if (holdsUse() || stopped != null) {
             var held = new ArrayList<SimItemStack>(candidates.size() + 1);
@@ -239,6 +246,9 @@ public final class ClientItemUseState {
             if (stopped != null) held.add(stopped.stack());
             ended = List.copyOf(held);
             endedPending = true;
+            endedTicks = ENDED_USE_TICKS;
+            if (!inactive) for (Use use : candidates) endedTicks = Math.max(endedTicks, mealTicksLeft(use));
+            if (obligation != null) endedTicks = Math.max(endedTicks, mealTicksLeft(obligation));
         }
         candidates = List.of();
         inactive = true;
@@ -338,6 +348,7 @@ public final class ClientItemUseState {
         if (stopped != null && tick - stoppedFrom >= STOPPED_USE_TICKS) {
             ended = List.of(stopped.stack());
             endedPending = true;
+            endedTicks = ENDED_USE_TICKS;
             stopped = null;
         }
         if (candidates.isEmpty()) {
@@ -420,10 +431,19 @@ public final class ClientItemUseState {
         return false;
     }
 
+    /** The client ticks a consumable's own timer still runs, 0 for a use held until its release. */
+    private static int mealTicksLeft(Use use) {
+        var consumable = ItemComponents.consumable(use.stack().components());
+        return consumable != null && consumable.ticks() == duration(use.stack())
+                ? Math.min(Math.max(use.remaining(), 0), consumable.ticks()) + 1
+                : 0;
+    }
+
     /**
      * The slowest LocalPlayer#modifyInput multiplier of the use this state held before its last end, while the client
-     * ticks after that end still number fewer than {@link #ENDED_USE_TICKS}; 1 otherwise. Some 1.21.11 and later
-     * clients keep applying it after LocalPlayer#stopUsingItem. A use held again replaces it.
+     * ticks after that end still number fewer than {@link #ENDED_USE_TICKS}, or than a consumable's own timer still
+     * had to run; 1 otherwise. Some 1.21.11 and later clients keep applying it after LocalPlayer#stopUsingItem. A
+     * use held again replaces it.
      */
     private float endedMultiplier(int tick, ClientVersion version) {
         if (ended.isEmpty()) return 1;
@@ -435,7 +455,7 @@ public final class ClientItemUseState {
             endedFrom = tick;
             endedPending = false;
         }
-        if (tick - endedFrom >= ENDED_USE_TICKS) {
+        if (tick - endedFrom >= endedTicks) {
             ended = List.of();
             return 1;
         }

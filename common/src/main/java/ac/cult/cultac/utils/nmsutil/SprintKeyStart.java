@@ -41,8 +41,9 @@ public final class SprintKeyStart {
         if (player.clientItemUse.possiblyUsing() || player.isGliding) return false;
         // isInShallowWater, which Entity#baseTick refreshed at the movement start.
         if (possiblyInWater(player)) return false;
-        // isMovingSlowly: isVisuallyCrawling is the swimming pose out of water, and crouching was decided this aiStep.
-        return player.pose != Pose.SWIMMING && !possiblyCrouching(player);
+        // isMovingSlowly: isVisuallyCrawling is the swimming pose out of water, or the fall flying pose a glide that
+        // ended since Player#updatePlayerPose leaves, and crouching was decided this aiStep.
+        return player.pose != Pose.SWIMMING && player.pose != Pose.FALL_FLYING && !possiblyCrouching(player);
     }
 
     /**

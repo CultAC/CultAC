@@ -25,7 +25,7 @@ import org.yaml.snakeyaml.Yaml;
 /** The rules file the plugin shares with the cloud service, and the key vocabulary. */
 class ConfigRulesTest {
     /** The cloud service's test pins the same bytes: a change here is a change there, in one step. */
-    private static final String SHA = "c9a5f8368e13aa7649716903a9ff944007404bd772b4aaa6c92ca992308a6065";
+    private static final String SHA = "a391bf3ca9c435723fa043acb3b91142ed7d5a006e1b8e25a3ed43ebca5b2ac8";
 
     /** The keys shipped files hold that the rules file does not name. */
     private static final Set<String> UNNAMED = Set.of(
@@ -35,8 +35,7 @@ class ConfigRulesTest {
             "cloud.remote-config-keep",
             "skip-unheld-checks",
             "TimerA.client-clock-tolerance-ppm",
-            "VehicleC.setbackvl",
-            "track-display-entities");
+            "VehicleC.setbackvl");
 
     private final ConfigRules rules = ConfigRules.get();
 
@@ -95,7 +94,7 @@ class ConfigRulesTest {
 
     @Test
     void noKeyIsOnTwoLists() {
-        assertEquals(382, rules.settings().size());
+        assertEquals(383, rules.settings().size());
         for (String key : rules.settings()) {
             assertFalse(rules.serverOnly(key), key);
             assertFalse(rules.notManaged().contains(key), key);
