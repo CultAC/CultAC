@@ -912,6 +912,12 @@ public final class GenerationManager implements AutoCloseable {
         return nativeUsers.get(identity);
     }
 
+    /** Whether {@code user} is bound to a connection. */
+    synchronized boolean bound(Object user) {
+        for (var binding : users.values()) if (binding.user() == user) return true;
+        return false;
+    }
+
     private void bindUser(Generation owner, Object connection, UUID uuid, Object nativePlayer, Object user) {
         synchronized (this) {
             var session = sessions.get(connection);

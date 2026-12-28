@@ -96,6 +96,15 @@ public final class FixtureEntrypoint implements RuntimeEntrypoint, RuntimeInstan
     public CompletionStage<Void> disconnect(Object connection) {
         events.add(variant + ":disconnect:" + connection);
         host.unbindUser(connection);
+        if (controls.containsKey("late:" + connection)) {
+            for (Object user : users.values()) {
+                controls.put("late-user:" + connection, new WeakReference<>(user));
+                controls.put("late-handle:" + connection, host.wrap(user, user));
+                controls.put(
+                        "late-name:" + connection, ((GrimUser) controls.get("late-handle:" + connection)).getName());
+            }
+            users.clear();
+        }
         Object pending = controls.get("disconnect:" + connection);
         @SuppressWarnings("unchecked")
         var result = (CompletionStage<Void>) pending;
