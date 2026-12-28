@@ -8,8 +8,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * The check judges a rider by where its vehicle seats it or by what that vehicle is. It takes no flag, setback or
- * packet from a player while {@link UntrackedDisplays#carrySelfUntracked()} holds.
+ * The check judges a rider's movement by where its vehicle seats it or by what that vehicle is. It takes no flag,
+ * setback or packet from a player while {@link UntrackedDisplays#carrySelfUntracked()} holds.
  */
 @Inherited
 @Retention(RetentionPolicy.RUNTIME)

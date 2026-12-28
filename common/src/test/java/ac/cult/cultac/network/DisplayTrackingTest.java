@@ -16,6 +16,7 @@ import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.aim.AimModulo360;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
+import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
@@ -381,7 +382,7 @@ class DisplayTrackingTest {
     }
 
     @Test
-    void onlyTheRideChecksOfAPlayerOnAnUntrackedDisplayAreHeldBack() throws Exception {
+    void onlyTheMovementChecksOfAPlayerOnAnUntrackedDisplayAreHeldBack() throws Exception {
         for (boolean on : new boolean[] {false, true}) {
             try (var f = start(on)) {
                 f.addEntity(DISPLAY, "minecraft:item_display", AT);
@@ -391,7 +392,8 @@ class DisplayTrackingTest {
                 assertTrue(flags(f, OffsetHandler.class), "the client has not answered the mount");
                 answer(f);
                 assertEquals(on, flags(f, OffsetHandler.class));
-                assertEquals(on, flags(f, PlayerHitboxes.class));
+                assertTrue(flags(f, PlayerHitboxes.class));
+                assertTrue(flags(f, ReachCheck.owner(f.player, EntityTypeIds.PLAYER)));
                 assertTrue(flags(f, AimModulo360.class));
                 f.setPassengers(DISPLAY, List.of());
                 assertEquals(on, flags(f, OffsetHandler.class), "the client may still ride");
