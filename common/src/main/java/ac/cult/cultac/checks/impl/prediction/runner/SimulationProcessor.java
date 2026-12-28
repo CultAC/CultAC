@@ -170,6 +170,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     private Set<Vec3> handOverVelocities = Set.of();
     private PredictionResult lastSentLookProbe;
+    private boolean probesSentPosition;
     // Whether the prediction under way is judged against a position the client sent.
     private boolean predictingReportedMove;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
@@ -1536,14 +1537,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             boolean turned = authoredMovementFrame == null
                     && !this.player.isBedrockMovement()
                     && this.unsentLook.holds()
-                    && this.movesWithUnsentLook(diff, from, to, xRot, yRot, movementProfile);
+                    && (this.unsentLook.taken()
+                            || this.movesWithUnsentLook(diff, from, to, false, xRot, yRot, movementProfile));
             if (turned) {
                 xRot = this.unsentLook.yaw();
                 yRot = this.unsentLook.pitch();
             }
             PredictionResult result =
                     this.callPrediction(diff, from, to, false, xRot, yRot, authoredMovementFrame, movementProfile);
-            if (turned) this.unsentLook.withhold(this.lastSentLookProbe, result);
+            if (this.lastSentLookProbe != null) this.unsentLook.withhold(this.lastSentLookProbe, result);
             this.lastSentLookProbe = null;
             this.groundHold.apply(result);
             if (result.getSimulationContext() != null
@@ -1616,11 +1618,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /**
      * Whether the client's unsent turned look ({@link UnsentLook}) explains this position-only move that the last sent
-     * look flags. Both are judged as probes; {@link #lastSentLookProbe} keeps the last sent look's verdict.
+     * look flags. A tick that {@code withheld} its position ends within LocalPlayer#sendPosition's threshold of the last
+     * sent one; a sent position is judged exactly. Both are judged as probes; {@link #lastSentLookProbe} keeps the last
+     * sent look's verdict.
      */
     private boolean movesWithUnsentLook(
-            Vec3 diff, Vec3 from, Vec3 to, float xRot, float yRot, MovementProfile movementProfile) {
+            Vec3 diff,
+            Vec3 from,
+            Vec3 to,
+            boolean withheld,
+            float xRot,
+            float yRot,
+            MovementProfile movementProfile) {
         this.judgesProbe = true;
+        this.probesSentPosition = !withheld;
         try {
             PredictionResult sent = this.callPrediction(diff, from, to, true, xRot, yRot, null, movementProfile);
             if (sent.isExempt() || sent.getFlags().isEmpty()) return false;
@@ -1631,12 +1642,18 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             return true;
         } finally {
             this.judgesProbe = false;
+            this.probesSentPosition = false;
         }
     }
 
     /** The unsent look this processor's player turned to. */
     public UnsentLook getUnsentLook() {
         return this.unsentLook;
+    }
+
+    /** Whether the probe running now predicts a move whose exact position the client sent. */
+    public boolean probesSentPosition() {
+        return this.probesSentPosition;
     }
 
     private void prepareFlaggedPrediction(PredictionResult result, boolean createProfileVerboseLog) {
@@ -2269,6 +2286,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 : sent;
         Vec3 movement = end == position ? Vec3.ZERO : end.subtract(position);
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
+        if (this.unsentLook.holdsStated()
+                && (this.unsentLook.taken()
+                        || !unreported
+                                && this.movesWithUnsentLook(
+                                        movement, position, end, true, xRot, yRot, movementProfile))) {
+            xRot = this.unsentLook.yaw();
+            yRot = this.unsentLook.pitch();
+        }
         PredictionResult result;
         this.judgesProbe = true;
         try {
@@ -2276,6 +2301,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         } finally {
             this.judgesProbe = false;
         }
+        if (this.lastSentLookProbe != null) this.unsentLook.withhold(this.lastSentLookProbe, result);
+        this.lastSentLookProbe = null;
         this.groundHold.apply(result);
         this.handlePossibleRealities(result);
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
