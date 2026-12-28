@@ -40,6 +40,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
@@ -204,6 +205,9 @@ class RiderPickSeatTest {
             f.player.packetEntityReplication.addEntity(UPPER_STAND, EntityTypeIds.ARMOR_STAND, DISPLAY_AT, 0, 0, 0, -1);
             Vec3 seat = seatOnMarker(f, List.of(UPPER_STAND));
             f.addRemotePlayer(TARGET, DISPLAY_AT, GameMode.SURVIVAL);
+            f.player.compensatedEntities.serverPositionsMap.put(
+                    TARGET,
+                    new TrackerData(DISPLAY_AT.x, DISPLAY_AT.y, DISPLAY_AT.z, 0, 0, EntityTypeIds.PLAYER, 0));
             f.setPassengers(UPPER_STAND, List.of(TARGET));
             f.pongThrough(f.player.lastTransactionSent.get());
             f.rideTick();
@@ -1032,7 +1036,7 @@ class RiderPickSeatTest {
      * other as a player unless it is already tracked; the seat the first ride tick left.
      */
     private static Vec3 seatOnMarker(JavaTickFixture f, List<Integer> others) throws Exception {
-        f.trackDisplays(true);
+        f.trackDisplays(false);
         f.player.observer = new PlayerObserver() {};
         f.input(NONE);
         f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, -0.08 * 0.98F, 0));

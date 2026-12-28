@@ -28,12 +28,14 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerLookAt;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
@@ -418,6 +420,28 @@ class DisplayTrackingTest {
             f.setPassengers(DISPLAY, List.of());
             answer(f);
             assertFalse(immune(f));
+        }
+    }
+
+    /** LocalPlayer#tick sends MoveVehicle for the root of the ride alone, which is the display. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aBoatOnAnUntrackedDisplayTakesNoMoveFromItsDriver(boolean answered) throws Exception {
+        try (var f = start(false)) {
+            f.addEntity(DISPLAY, "minecraft:item_display", AT);
+            f.addEntity(OTHER, "minecraft:oak_boat", AT);
+            f.setPassengers(DISPLAY, List.of(OTHER));
+            f.setPassengers(OTHER, List.of(f.player.entityID));
+            answer(f);
+            for (int tick = 0; tick < 10; tick++) f.rideTick();
+            assertTrue(immune(f));
+            if (!answered) f.setPassengers(DISPLAY, List.of());
+            Vec3 before = entity(f, OTHER).clientPhysicalPosition;
+            var rot = new ServerboundMovePlayer(
+                    0, 0, 0, f.player.xRot, f.player.yRot, f.player.onGround, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            assertTrue(f.moveVehicle(before.add(3.0, 0, 0), 0, 0, true).isCancelled());
+            assertEquals(before, entity(f, OTHER).clientPhysicalPosition);
         }
     }
 

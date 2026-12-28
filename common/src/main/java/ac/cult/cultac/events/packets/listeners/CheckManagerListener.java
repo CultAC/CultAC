@@ -746,7 +746,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         TeleportAcceptData teleport = setbacks.vehicleTeleports()
                 .checkVehicleTeleportQueue(
                         root == null ? null : root.getEntityId(), newPos.x, newPos.y, newPos.z, paired);
-        boolean ownMove = fromClientTick && root != null && canMove && !teleport.isTeleport();
+        // LocalPlayer#tick sends a vehicle's move only for the root of the ride, which a display under it is instead.
+        boolean ownMove = fromClientTick
+                && root != null
+                && canMove
+                && !teleport.isTeleport()
+                && !player.compensatedEntities.displays.carrySelfUntracked();
         boolean tickMove = ownMove && vehicles.steersWithItem(root);
         if (!teleport.isTeleport() && !tickMove) {
             if (ownMove) {
