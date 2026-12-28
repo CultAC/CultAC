@@ -31,7 +31,11 @@ dependencies {
     implementation("net.kyori:adventure-text-serializer-gson:4.23.0")
     implementation("net.kyori:adventure-text-serializer-legacy:4.23.0")
     implementation("net.kyori:adventure-text-serializer-plain:4.23.0")
+    testImplementation("io.netty:netty-transport:4.2.16.Final")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 }
+tasks.test { useJUnitPlatform() }
 evaluationDependsOn(":geyser-platform")
 val engine = project(":geyser-platform").tasks.named<ShadowJar>("shadowJar")
 tasks.processResources {

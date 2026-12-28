@@ -13,6 +13,8 @@ final class DownstreamTap extends ChannelDuplexHandler {
     static final String NAME = "cult-geyser-tap";
     /** LOGIN packet IDs that switch Geyser's transport at once: login_compression and key (encryption response). */
     private static final int SET_COMPRESSION = 0x03, KEY = 0x01, LOGIN_FINISHED = 0x02, LOGIN_ACKNOWLEDGED = 0x03;
+    /** The LOGIN packet of 26.4 that confirms new transport options. */
+    private static final int OPTIONS_APPLIED = 0x05;
 
     private ServerSideChannel view;
     private boolean clientboundLogin = true, serverboundLogin = true;
@@ -33,6 +35,15 @@ final class DownstreamTap extends ChannelDuplexHandler {
             if (id == LOGIN_ACKNOWLEDGED) serverboundLogin = false;
             // Geyser enables encryption as soon as it writes its key; the frame must reach the encrypter first.
             else if (id == KEY) {
+                ctx.write(message, promise);
+                return;
+            }
+            // Since 26.4 Geyser enables compression and encryption once either frame is written, and the server
+            // reads it without them. CultAC hands frames back later, so the frame leaves now and CultAC only
+            // observes a copy.
+            if (id == LOGIN_ACKNOWLEDGED || id == OPTIONS_APPLIED) {
+                current.observed(id);
+                current.fromClient(((ByteBuf) message).copy());
                 ctx.write(message, promise);
                 return;
             }
@@ -61,7 +72,7 @@ final class DownstreamTap extends ChannelDuplexHandler {
         current.fromServer(message);
     }
 
-    private static int packetId(ByteBuf frame) {
+    static int packetId(ByteBuf frame) {
         int value = 0, index = frame.readerIndex();
         for (int shift = 0; shift < 35 && index < frame.writerIndex(); shift += 7) {
             byte next = frame.getByte(index++);
