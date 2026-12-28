@@ -87,6 +87,14 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
         lastTickWithinRealTime = false;
     }
 
+    /** The client handled a packet sent at {@code clock}, as an answered ping proves, while this check counted nothing. */
+    public void clientReached(long clock) {
+        knownPlayerClockTime = Math.max(knownPlayerClockTime, clock);
+        lastMovementPlayerClock = Math.max(lastMovementPlayerClock, clock);
+        hasGottenMovementAfterTransaction = false;
+        timerBalanceRealTime = Math.max(timerBalanceRealTime, knownPlayerClockTime - clockDrift);
+    }
+
     protected void recordModernMovePlayerPacket(PacketReceiveEvent event, boolean countClientTickMovement) {
         if (!usesClientTickEndBoundary()) return;
         if (!countClientTickMovement) return;

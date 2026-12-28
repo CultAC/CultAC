@@ -240,6 +240,45 @@ class CloudCaptureUncapturedTest {
     }
 
     @Test
+    void aLobbyIsNotCapturedAndTheServerAfterItIs() throws Exception {
+        try (CaptureFixture fixture = fixture()) {
+            login(fixture, "game", 7);
+            binder.bind(0, "game");
+            fixture.channel.runPendingTasks();
+            FakeUplink game = fixture.uplinks.socket("game");
+            game.captureAll(fixture.player.getUniqueId());
+            ticks(fixture, 0, 1);
+
+            startConfiguration(fixture);
+            login(fixture, "lobby", 9);
+            inLobby(fixture, true);
+            CloudCapture.lobbyEntered(fixture.player);
+            assertEquals(0, reads(fixture), "no tap reads a packet of a lobby");
+            ticks(fixture, 1, 3);
+            binder.bind(1, "lobby");
+            fixture.channel.runPendingTasks();
+            assertEquals(1, fixture.uplinks.opened, "a late bind opens nothing");
+
+            inLobby(fixture, false);
+            startConfiguration(fixture);
+            login(fixture, "game", 11);
+            assertTrue(reads(fixture) > 0);
+            binder.bind(2, "game");
+            fixture.channel.runPendingTasks();
+            game.captureAll(fixture.player.getUniqueId());
+            ticks(fixture, 4, 1);
+            assertEquals(List.of(0, 4), held(fixture, game));
+        }
+    }
+
+    private static void inLobby(CaptureFixture fixture, boolean active) throws Exception {
+        Object lobby = fixture.player.user.getCultConnection().lobby();
+        Field field = lobby.getClass().getDeclaredField("active");
+        field.setAccessible(true);
+        field.setBoolean(lobby, active);
+    }
+
+    @Test
     void aSwitchThatFallsBackLogsInFromTheBackendNamedLast() {
         try (CaptureFixture fixture = fixture("hub")) {
             login(fixture, "game", 7);

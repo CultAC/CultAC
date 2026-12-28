@@ -33,6 +33,9 @@ it is installed on.
    without the companion is logged once as `No CultAC companion answered on <server>; server-side features stay off
    there until a later join reaches one`.
 
+`lobby: true` in the companion config marks the server as a [lobby](../docs/lobby-servers.md), where the proxy runs only
+its protection against crash and exploit packets. It is read at startup.
+
 `debug: true` in the companion config logs the bridge handshake and the bridge messages the backend receives.
 
 ## Security
@@ -67,6 +70,7 @@ it is installed on.
 | `/cult` from the backend console, RCON and plugins dispatching as the console | no | yes |
 | Backend plugins cancelling `FlagEvent` / `CommandExecuteEvent` | no | yes |
 | Staff commands find a player by the name the backend gives them | no | yes |
+| Skip checks on a [lobby server](../docs/lobby-servers.md) | no | with `lobby: true` |
 
 Block, inventory and item-use resyncs and NoSlow run on the proxy from the client's and backend's packets alone, with
 or without the companion. With it, a definite NoSlow flag also ends the item use on the backend.

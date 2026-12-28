@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.chat;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -14,6 +15,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
 // this can false from click events, but I doubt this would actually
 // happen unless they're trying to flag, or if the server is set up badly
 @CheckData(name = "ChatB", stableKey = "cult.exploit.spigot_antispam_bypass", description = "Invalid chat message")
+@RunsInLobby
 public class ChatB extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("[message|command]={str}");
 

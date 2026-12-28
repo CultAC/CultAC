@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.crash;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
@@ -15,6 +16,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.crash.invalid_bundle_slot",
         description = "Sent a bundle item selection with an invalid negative slot index")
 @RunsUnheld
+@RunsInLobby
 public class CrashI extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("selectedItemIndex={sint}");
 

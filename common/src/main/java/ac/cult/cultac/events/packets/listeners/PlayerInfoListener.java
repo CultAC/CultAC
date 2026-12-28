@@ -69,7 +69,7 @@ public class PlayerInfoListener {
             CultPlayer receiver,
             ClientboundPlayerInfoUpdate packet,
             List<Entry> visibleEntries) {
-        if (receiver.isBedrockMovement()) return;
+        if (receiver.isBedrockMovement() || receiver.inLobby()) return;
         if (packet.entries().isEmpty()
                 || !packet.actions().contains(Action.ADD_PLAYER)
                         && !packet.actions().contains(Action.UPDATE_GAME_MODE)) return;
@@ -109,7 +109,7 @@ public class PlayerInfoListener {
             CultPlayer receiver,
             ClientboundPlayerInfoRemove packet) {
         if (packet.profiles().contains(receiver.playerUUID)) receiver.listed(null);
-        if (receiver.isBedrockMovement()) return;
+        if (receiver.isBedrockMovement() || receiver.inLobby()) return;
         if (packet.profiles().isEmpty()) return;
         prove(event, receiver, () -> receiver.compensatedEntities.clientPlayerModes.remove(packet.profiles()));
     }

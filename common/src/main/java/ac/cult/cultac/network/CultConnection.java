@@ -73,6 +73,7 @@ public final class CultConnection
     private boolean midClientTick;
 
     private final ForwardHold forwardHold = new ForwardHold();
+    private final LobbyMode lobby = new LobbyMode(this);
 
     private final List<Runnable> afterClientTick = new ArrayList<>();
 
@@ -425,6 +426,34 @@ public final class CultConnection
         return dispatcher;
     }
 
+    /** Whether the player is on a lobby server, where only the lobby routes run. */
+    public LobbyMode lobby() {
+        return lobby;
+    }
+
+    /** The route of {@code type} for this connection, null when no handler wants it. */
+    public PacketDispatcher.Route route(PacketType<?> type) {
+        return takesLobbyRoutes(type.direction()) ? dispatcher.lobbyRoutes().get(type) : dispatcher.get(type);
+    }
+
+    /** {@link #route(PacketType)} for a canonical binding from the dispatcher's runtime. */
+    public PacketDispatcher.Route route(ProtocolRuntime.ResolvedPacket<?> binding) {
+        return takesLobbyRoutes(binding.type().direction())
+                ? dispatcher.lobbyRoutes().get(binding.slot())
+                : dispatcher.get(binding);
+    }
+
+    /** {@link #route(PacketType)} for the dispatcher runtime's packet {@code id}. */
+    public PacketDispatcher.Route route(PacketDirection direction, ConnectionPhase phase, int id) {
+        return takesLobbyRoutes(direction)
+                ? dispatcher.lobbyRoutes().get(direction, phase, id)
+                : dispatcher.get(direction, phase, id);
+    }
+
+    private boolean takesLobbyRoutes(PacketDirection direction) {
+        return lobby.active() && phase(direction) == ConnectionPhase.PLAY;
+    }
+
     public ProtocolRuntime runtime() {
         return packets.observed();
     }
@@ -766,6 +795,7 @@ public final class CultConnection
      */
     public boolean handoffAtReconfiguration() {
         if (!owner.inEventLoop()) throw new IllegalStateException("Hand-off requires the packet owner");
+        lobby.leave();
         var host = ac.cult.cultac.runtime.RuntimeEnvironment.host();
         if (host != null && !host.platform().equals("velocity")) return true;
         var player = this.player;

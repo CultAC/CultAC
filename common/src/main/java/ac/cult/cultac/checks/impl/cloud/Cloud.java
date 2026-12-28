@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.cloud;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.player.CultPlayer;
 import ac.grim.grimac.api.config.ConfigManager;
@@ -15,6 +16,7 @@ import org.jetbrains.annotations.NotNull;
  * after its evidence: this check never sets back or cancels. Its flags are never streamed back to the service.
  */
 @CheckData(name = "Cloud", stableKey = "cult.cloud.finding", description = "Flagged by Gladiator Cloud")
+@RunsInLobby
 public class Cloud extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("check={str}, confidence={f64}, detail={str}");
 

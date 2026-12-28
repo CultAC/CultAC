@@ -22,7 +22,9 @@ public enum ServerCapability {
     /** Answers MODS_REQUEST with the player's Lunar Client mods from Apollo. */
     APOLLO_MODS(13),
     /** Sends BACKEND_NAME with the player's profile name on the backend, after READY and whenever it changes. */
-    BACKEND_NAME(14);
+    BACKEND_NAME(14),
+    /** The backend's config marks it as a lobby, where the proxy does not simulate, check or record players. */
+    LOBBY(16);
     // Bit 15 and bridge message type 0x29 (41) are taken by builds 450-451; never reuse them.
 
     private final int bit;

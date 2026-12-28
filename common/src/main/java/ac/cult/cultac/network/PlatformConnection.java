@@ -86,6 +86,9 @@ public interface PlatformConnection {
         return null;
     }
 
+    /** The player's {@link LobbyMode} started: no server tick end is wanted until the next backend's play login. */
+    default void lobbyEntered() {}
+
     /** Counters of compressed frames forwarded from the backend, read on the connection owner; null when off. */
     @Nullable
     default String compressedForwardStats() {

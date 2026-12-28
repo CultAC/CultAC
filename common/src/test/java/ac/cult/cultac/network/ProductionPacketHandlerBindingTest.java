@@ -11,6 +11,7 @@ import ac.cult.cultac.events.packets.PacketModelRegistryNames;
 import ac.cult.cultac.events.packets.PacketServerPlayerRotation;
 import ac.cult.cultac.events.packets.PacketServerRegistries;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.events.packets.listeners.LobbyListener;
 import ac.cult.cultac.events.packets.listeners.PacketBlockAction;
 import ac.cult.cultac.events.packets.listeners.PacketConfigurationListener;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
@@ -65,7 +66,8 @@ class ProductionPacketHandlerBindingTest {
             PlayerInfoListener.class,
             PacketServerPlayerRotation.class,
             PacketServerRegistries.class,
-            PacketModelRegistryNames.class);
+            PacketModelRegistryNames.class,
+            LobbyListener.class);
 
     @Test
     void everyProductionHandlerIsSpunAndBoundInSchemaOrder() {

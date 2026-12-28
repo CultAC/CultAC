@@ -198,7 +198,7 @@ class ObserveOnlyCallSiteTest {
             checks/impl/crash/CrashF.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2
             checks/impl/crash/CrashG.java#onBlockBreak(BlockBreak) cancel
             checks/impl/crash/CrashG.java#onBlockPlace(BlockPlace) resync
-            checks/impl/crash/CrashG.java#onUseItem(PacketReceiveEvent,CultPlayer,ServerboundUseItem) setCancelled
+            checks/impl/crash/CrashG.java#rejectNegative(PacketReceiveEvent,int) setCancelled
             checks/impl/crash/CrashI.java#onSelectBundleItem(PacketReceiveEvent,CultPlayer,ServerboundSelectBundleItem) setCancelled
             checks/impl/movement/SetbackBlocker.java#blockDeadMovePlayer(PacketReceiveEvent) setCancelled
             checks/impl/movement/SetbackBlocker.java#blockInactiveMovePlayer(PacketReceiveEvent,ServerboundMovePlayer) setCancelled

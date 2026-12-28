@@ -152,8 +152,8 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                     PacketType<?> type = bound != null ? bound.type() : resolveUnbound(phase, packetId);
                     if (!PacketBundlePolicy.requiresStandalone(type)) {
                         var route = bound != null && packets.observed() == connection.dispatcher().runtime()
-                                ? connection.dispatcher().get(bound)
-                                : connection.dispatcher().get(PacketDirection.CLIENTBOUND, phase, packetId);
+                                ? connection.route(bound)
+                                : connection.route(PacketDirection.CLIENTBOUND, phase, packetId);
                         if (route == null
                                 || (route.type().checksForwardsUndecoded()
                                         && route.type().codec().forwardsUndecoded(frame, payloadIndex))) {
@@ -397,7 +397,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
             var packets = connection.packets();
             if (!packets.translated() || packets.closed() || resolved == UNRESOLVED) return false;
             var type = (PacketType<?>) resolved;
-            return type == null || connection.dispatcher().get(type) == null;
+            return type == null || connection.route(type) == null;
         } catch (Throwable failure) {
             return false;
         }
@@ -412,7 +412,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                             connection.phase(PacketDirection.CLIENTBOUND),
                             PacketDirection.CLIENTBOUND,
                             Wire.peekVarInt(frame));
-            var route = type == null ? null : connection.dispatcher().get(type);
+            var route = type == null ? null : connection.route(type);
             return route == null ? null : route.type();
         } catch (Throwable failure) {
             CultNetworkManager.reportFailure("outbound fallback identity", failure);
@@ -579,8 +579,8 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                     if (packets.closed()) throw new IllegalStateException("Packet values are closed");
                     var type = preBound.type();
                     route = packets.observed() == connection.dispatcher().runtime()
-                            ? connection.dispatcher().get(preBound)
-                            : connection.dispatcher().get(type);
+                            ? connection.route(preBound)
+                            : connection.route(type);
                     if (route != null) {
                         boolean consumed = phase != ConnectionPhase.PLAY
                                 || tracked()
@@ -724,7 +724,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         @Override
         public boolean test(PacketType<?> type) {
             var phase = this.phase;
-            var route = connection.dispatcher().get(type);
+            var route = connection.route(type);
             if (route == null) return false;
             boolean consumed = phase != ConnectionPhase.PLAY
                     || tracked()

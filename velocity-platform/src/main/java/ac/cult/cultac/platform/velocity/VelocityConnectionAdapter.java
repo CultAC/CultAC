@@ -79,7 +79,14 @@ final class VelocityConnectionAdapter implements PlatformConnection {
 
     private void serverTickEnd() {
         CultPlayer target = connection.player();
-        if (target != null && !target.isDisabled()) target.onServerTickEnd();
+        if (target != null && !target.isDisabled() && !connection.lobby().active()) target.onServerTickEnd();
+    }
+
+    /** The next backend's time synchronization attaches the observer again. */
+    @Override
+    public void lobbyEntered() {
+        removeBackendObserver();
+        backendTicks.pause();
     }
 
     private AutoCloseable schedule(Runnable task, long delayNanos) {

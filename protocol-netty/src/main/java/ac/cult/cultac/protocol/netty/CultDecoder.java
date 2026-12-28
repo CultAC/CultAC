@@ -41,7 +41,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
         this.connection = connection;
         routed = type -> {
             probedType = type;
-            return (probed = connection.dispatcher().get(type)) != null;
+            return (probed = connection.route(type)) != null;
         };
     }
 
@@ -273,7 +273,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     var bound = packets.observed().binding(phase, PacketDirection.SERVERBOUND, id);
                     if (bound != null) {
                         offered = bound.type();
-                        route = connection.dispatcher().get(bound);
+                        route = connection.route(bound);
                         if (route != null) {
                             valueType = bound.type();
                             value = packets.decodeBound(bound, frame, connection);
@@ -281,7 +281,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     } else {
                         PacketType<?> unbound = packets.type(phase, PacketDirection.SERVERBOUND, id);
                         offered = unbound;
-                        if (unbound != null && connection.dispatcher().get(unbound) != null) fallback = true;
+                        if (unbound != null && connection.route(unbound) != null) fallback = true;
                     }
                 } finally {
                     frame.readerIndex(readerIndex);

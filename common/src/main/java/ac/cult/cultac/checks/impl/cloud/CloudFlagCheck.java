@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.cloud;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CloudCause;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.manager.ManagedPunishments;
 import ac.cult.cultac.player.CultPlayer;
@@ -15,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
  * that select it act on its flags like on any check. A flag is one violation with empty verbose: these checks never
  * set back or cancel.
  */
+@RunsInLobby
 public abstract class CloudFlagCheck extends Check implements CheckListener {
     private static final int MAX_CLOUD_CHECK = 64;
     private static final Pattern CLOUD_CHECK =

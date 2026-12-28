@@ -317,6 +317,11 @@ public class SetbackTeleportUtil extends CultProcessor
         return corrections.isPending();
     }
 
+    /** Whether the client still has to answer a teleport. */
+    public boolean awaitsClient() {
+        return isPendingSetback() || javaTeleports.awaitsClient() || vehicles.queuedVehicleTeleportCount() != 0;
+    }
+
     /** Whether the server holds none of the positions the client sent since its movement was first withheld. */
     public boolean withholdsClientActions() {
         boolean enforced = !player.isDisabled() && player.shouldEnforceMovementSetbacks();
