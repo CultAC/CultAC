@@ -1,6 +1,5 @@
 package ac.cult.cultac.checks.impl.chat;
 
-import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.List;
@@ -16,6 +15,9 @@ final class ChatText {
 
     /** A backend is sent a punishment command and its verbose, both with this text, in one frame of 32767 bytes. */
     static final int MAX_BYTES = 15_000;
+
+    /** What a flag carries to the intake service at most. */
+    static final int MAX_UPLOAD_BYTES = 256;
 
     private static final int ELLIPSIS_BYTES = 3;
 
@@ -98,7 +100,7 @@ final class ChatText {
     static String uploaded(String text, boolean command) {
         String label = command ? "command=" : "message=";
         String line = command ? "/" + text : text;
-        int maxBytes = IntakeWire.MAX_VERBOSE_BYTES - label.length() - ELLIPSIS_BYTES;
+        int maxBytes = MAX_UPLOAD_BYTES - label.length() - ELLIPSIS_BYTES;
         return label + shown(withoutSecrets(line, command), MAX_LENGTH, maxBytes);
     }
 

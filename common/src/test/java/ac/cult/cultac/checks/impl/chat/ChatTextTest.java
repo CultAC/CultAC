@@ -157,6 +157,7 @@ class ChatTextTest {
 
     @Test
     void anUploadedTextFitsAFlag() {
+        assertEquals(IntakeWire.MAX_VERBOSE_BYTES, ChatText.MAX_UPLOAD_BYTES);
         assertEquals("message=" + "a".repeat(245), ChatText.uploaded("a".repeat(245), false));
         assertEquals("message=" + "a".repeat(245) + "…", ChatText.uploaded("a".repeat(256), false));
         for (String unit : new String[] {"a", "é", "你", "😀", "\n", "<b>"}) {
