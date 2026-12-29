@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.RecordedInput;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoSneakSlow;
@@ -101,6 +102,7 @@ public class HorizontalAnalyzer implements EngineCheck {
                 sprintMultiplier,
                 result.getSimulationContext().isInputLimitedToFluidSpeed(player));
 
+        result.inputMiss(speedExcess(absInputX, absInputZ, playerSpeed * sprintMultiplier));
         if (speedFlagAmount > 0.0D) {
             result.addFlag(
                     speedOrStrafe,
@@ -110,11 +112,12 @@ public class HorizontalAnalyzer implements EngineCheck {
         }
 
         double keysOffset = ReportedKeyInput.offset(player, result, lastResult, keyInputScratch);
+        result.inputMiss(keyInputScratch.nearest());
         if (keysOffset > HORIZONTAL_INPUT_UNCERTAINTY) {
             KnownInput keys = player.packetStateData.knownInput;
             result.addFlag(
                     player.checkManager.getListener(InputKeys.class),
-                    () -> NumFormatter.formatNumberStandard(keysOffset) + " " + keys,
+                    new RecordedInput(keysOffset, keys),
                     keysOffset);
         }
 
@@ -197,6 +200,7 @@ public class HorizontalAnalyzer implements EngineCheck {
             speedFlagAmount = requiredAxis - maxDirLength;
 
             if (speedFlagAmount > 0.001) {
+                result.inputMiss(speedFlagAmount);
                 result.addFlag(
                         player.checkManager.getListener(NoSneakSlow.class),
                         () -> NumFormatter.formatNumberStandard(minimumInputX) + " "
@@ -248,6 +252,7 @@ public class HorizontalAnalyzer implements EngineCheck {
                     result.getSimulationContext().getXRot(),
                     result.getSimulationContext().getVersion());
             if (sprintOffset > HORIZONTAL_INPUT_UNCERTAINTY) {
+                result.inputMiss(sprintOffset);
                 result.addFlag(
                         player.checkManager.getListener(OmniSprint.class),
                         () -> NumFormatter.formatNumberStandard(sprintOffset),
@@ -398,6 +403,11 @@ public class HorizontalAnalyzer implements EngineCheck {
         double maxSpeedInOneDirection = playerSpeed * sprinting * 0.98D;
         double axisExcess = Math.max(absX - maxSpeedInOneDirection, absZ - maxSpeedInOneDirection);
         return axisExcess > HORIZONTAL_INPUT_UNCERTAINTY ? axisExcess : 0.0D;
+    }
+
+    /** How far an input lies past {@code maxSpeed} in length, or past 0.98 of it along one key axis. */
+    static double speedExcess(double absX, double absZ, double maxSpeed) {
+        return Math.max(Math.hypot(absX, absZ) - maxSpeed, Math.max(absX, absZ) - maxSpeed * 0.98D);
     }
 
     // LocalPlayer#modifyInput scales the normalized input by 0.98F and sneaking_speed

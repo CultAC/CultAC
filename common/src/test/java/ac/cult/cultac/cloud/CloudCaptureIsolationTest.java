@@ -18,7 +18,9 @@ import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.FlagCaller;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.RecordedInput;
 import ac.cult.cultac.checks.impl.prediction.SuperDebug;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
@@ -50,6 +52,7 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
+import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -261,6 +264,26 @@ class CloudCaptureIsolationTest {
             assertEquals(
                     List.of("0.0313 0.0313,0,0", "0.0313 0.0313,0,0 manufactured_collision"),
                     flags.stream().map(Flag::getVerbose).toList());
+        }
+    }
+
+    @Test
+    void onlyTheObserverReceivesCompactInputKeys() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            InputKeys check = fixture.player.checkManager.getListener(InputKeys.class);
+            PredictionResult result = new PredictionResult(fixture.player, null, null, Vec3.ZERO, null, null, null);
+            result.setProfilePredictionVector(Vec3.ZERO);
+            KnownInput keys = new KnownInput(true, false, false, true, true, false, true);
+            RecordedInput detail = new RecordedInput(0.049145, keys);
+            result.addFlag(check, detail, 1);
+            new FlagCaller(fixture.player).onPredictionComplete(new PredictionComplete(result));
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(1, flags.size());
+            assertEquals("InputKeys", flags.get(0).getCheck());
+            assertEquals("0 0,0,0 .049145 keys=F--RJ-S", flags.get(0).getVerbose());
+            assertEquals(".049145 " + keys, detail.getString());
         }
     }
 
