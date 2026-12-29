@@ -499,7 +499,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, false);
         var caps = GeyserVelocity.loadingCaps(this.player);
         if (caps.isEmpty()) return;
-        this.validPlayerStartingVels = GeyserVelocity.applyLaunchCaps(this.validPlayerStartingVels, caps);
+        // Before the first prediction the set can still be empty. Entity starts with deltaMovement = Vec3.ZERO.
+        Set<Vec3> starts = this.validPlayerStartingVels.isEmpty() ? Set.of(Vec3.ZERO) : this.validPlayerStartingVels;
+        this.validPlayerStartingVels = GeyserVelocity.applyLaunchCaps(starts, caps);
         if (this.profileCarry instanceof JavaPredictionCarry carry
                 && carry.actor() == this.player.compensatedEntities.getSelf()) {
             this.profileCarry = carry.afterGeysers(caps);

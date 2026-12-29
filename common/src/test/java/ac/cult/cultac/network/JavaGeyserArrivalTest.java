@@ -24,6 +24,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -32,6 +33,17 @@ class JavaGeyserArrivalTest {
     @CsvSource({"1, 1, true", "2, 2, true", "3, 3, true", "7, 3, true", "2, 3, false", "7, 4, false", "0, 1, false"})
     void anActivePlumeTicksWhileThePlayerWaitsForTheLevel(int activeTicks, int impulses, boolean legal)
             throws Exception {
+        checkLoading(activeTicks, impulses, legal, false);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, 1, true", "3, 3, true", "7, 4, false", "0, 1, false"})
+    void aFreshLoginStartsWithTheNewPlayersVelocity(int activeTicks, int impulses, boolean legal)
+            throws Exception {
+        checkLoading(activeTicks, impulses, legal, true);
+    }
+
+    private static void checkLoading(int activeTicks, int impulses, boolean legal, boolean login) throws Exception {
         try (var f = new JavaTickFixture()) {
             var pos = new BlockPos(0, FLOOR_Y + 1, 0);
             var at = new Vec3(0.5, FLOOR_Y + 2, 0.5);
@@ -40,8 +52,10 @@ class JavaGeyserArrivalTest {
             int dormant = BlockProps.POTENT_SULFUR_STATE.with(BlockIds.POTENT_SULFUR.defaultState(), 1);
             world.updateBlock(pos, active);
             world.updateBlock(pos.above(), BlockIds.WATER.defaultState());
-            f.place(at, Vec3.ZERO);
             f.player.packetStateData.playerLoadedIntoLevel = false;
+            f.player.platformPlayer = MountDuringLinearInterpolationTest.inWorld();
+            if (login) f.playerPosition(at, Vec3.ZERO, Set.of());
+            else f.place(at, Vec3.ZERO);
             for (int i = 0; i < activeTicks; i++) f.tickEnd();
             world.updateBlock(pos, dormant);
             f.tickEnd();
