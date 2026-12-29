@@ -1552,7 +1552,30 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
             return false;
         }
-        // A tick whose LocalPlayer#sendPosition sent no movement ends with its look unchanged.
+        // ClientPacketListener#handleMovePlayer leaves both xLast and yRotLast / xRotLast alone.
+        // A silent step back to the last sent position also kept the last sent look. Treat the
+        // missing rotation like a Pos packet, including the look the teleport itself stated.
+        if (state.teleportedThisClientTick
+                && !state.receivedMovementThisClientTick
+                && !event.isSynthetic()
+                && state.lastSentTickPosition != null
+                && !state.lastSentTickPosition.equals(state.clientSidePosition)
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && player.localPlayerTicks()
+                && !player.localPlayerRemovedThisTick()
+                && !player.cameraEntity.mayLeaveTicksUnreported()
+                && !player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
+                && !state.hasPassengerRotationThisClientTick()) {
+            TeleportAcceptData movement = new TeleportAcceptData();
+            if (keepsLastSentRotation(player, movement)) {
+                UnsentLook look = player.checkManager.getSimulationProcessor().getUnsentLook();
+                look.turnedWithoutSending(player.xRot, player.yRot, state.lastSendPositionYaw);
+                look.tickMovementSent();
+                player.lastTickXRot = player.xRot;
+                player.lastTickYRot = player.yRot;
+                applyRotation(player, state.lastSendPositionYaw, state.lastSendPositionPitch, false, movement);
+            }
+        }
         player.checkManager.doChecksWithKnownLook();
         // LocalPlayer#aiStep finished before ServerboundClientTickEndPacket.
         onAiStepObserved(player);
