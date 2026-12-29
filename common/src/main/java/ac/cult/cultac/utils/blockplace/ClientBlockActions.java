@@ -449,6 +449,20 @@ public final class ClientBlockActions {
     /** {@code completion} selects the completing hand and slot for one client reality. */
     private static Prediction predict(
             CultPlayer player, SimAction action, float yaw, float pitch, ClientItemUseState.Completion completion) {
+        return predict(player, action, yaw, pitch, completion, player.getEyeHeight());
+    }
+
+    static Prediction useFromEye(CultPlayer player, Hand hand, double eyeHeight) {
+        return predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot, null, eyeHeight);
+    }
+
+    private static Prediction predict(
+            CultPlayer player,
+            SimAction action,
+            float yaw,
+            float pitch,
+            ClientItemUseState.Completion completion,
+            double eyeHeight) {
         var binding = binding(player);
         var items = binding.registries().items();
         boolean destroying = action instanceof SimAction.DestroyBlock;
@@ -488,7 +502,7 @@ public final class ClientBlockActions {
                 inventory,
                 active,
                 new SimPlayer.Sight(
-                        new Vec3(player.x, player.y + player.getEyeHeight(), player.z),
+                        new Vec3(player.x, player.y + eyeHeight, player.z),
                         player.compensatedEntities.getSelf().getBlockInteractionRange(),
                         player.clientFluidShapes::lookUp),
                 new EntityCollisionContext(
