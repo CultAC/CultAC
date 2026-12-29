@@ -34,6 +34,7 @@ import ac.cult.cultac.checks.impl.prediction.checks.PredCheckRunner;
 import ac.cult.cultac.checks.impl.prediction.checks.ReportedKeyInput;
 import ac.cult.cultac.checks.impl.prediction.checks.StepCollisionMemo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VerticalOffset;
 import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngine;
 import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngines;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
@@ -2780,6 +2781,37 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 || player.isBedrockMovement()
                 || selected.isExempt()
                 || this.isExempt(movementProfile, selected.getSimulationContext())) return selected;
+        // The client's cached ray shape is fixed. Only a reported move which distinguishes the two
+        // complete predictions can settle it. A tie keeps the prediction open through its acknowledgement.
+        if (!testing && predictingReportedMove && world.canCompareStackedPickup(start)
+                && (selected.getFlags().isEmpty() || selected.hasFlag(VerticalOffset.class))) {
+            boolean preferred = preferInFlight;
+            boolean keepLower = false;
+            boolean keepUpper = false;
+            stepCollisionMemo.open(memoise);
+            collisionProbe.openGatherMemo(memoise);
+            world.showLowerPickup(true);
+            try {
+                PredictionResult other = predictKeptFloor(
+                        player, startingVel, lastPrediction, target, start, end, lastTickSkip, testing,
+                        xRot, yRot, authoredMovementFrame, movementProfile, memoise);
+                if (!other.isExempt() && !isExempt(movementProfile, other.getSimulationContext())) {
+                    keepLower = selected.hasFlag(VerticalOffset.class)
+                            && other.getFlags().isEmpty() && other.getOffset() < 1.0E-5;
+                    keepUpper = other.hasFlag(VerticalOffset.class)
+                            && selected.getFlags().isEmpty() && selected.getOffset() < 1.0E-5;
+                    if (keepLower) return other;
+                }
+            } finally {
+                if (!keepLower) {
+                    world.showLowerPickup(false);
+                    preferInFlight = preferred;
+                }
+                if (keepLower || keepUpper) world.resolveStackedPickup(keepLower);
+                stepCollisionMemo.open(memoise);
+                collisionProbe.openGatherMemo(memoise);
+            }
+        }
         if (selected.getFlags().isEmpty()) {
             if (!world.holdsClientOnlyMeeting(start, end)) return selected;
             return continueInClientLevel(

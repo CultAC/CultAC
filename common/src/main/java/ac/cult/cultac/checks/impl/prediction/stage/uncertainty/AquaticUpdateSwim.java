@@ -51,7 +51,11 @@ public class AquaticUpdateSwim implements UncertaintyHandler {
             PredVector start,
             Vec3 end) {
         if (skipsContext(player, context, lastContext)) return start;
-        if (beforeCollision) {
+        // A stacked pickup is evaluated in each concrete world. Player#travel applies either the
+        // entire pull or none according to the sample in that world. It cannot interpolate the two.
+        if (beforeCollision || context.getWorldData().isSwimming()
+                && !context.getWorldData().isSwimMayHaveEnded()
+                && player.compensatedWorld.stackedSwimSample(context.getStart())) {
             double pulledY = SneakEdgeBackoff.swimPull(player, context, start.y);
             return start.withXYZOrSelf(start.x, pulledY, start.z, "AquaticSwim");
         }

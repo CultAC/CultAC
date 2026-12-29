@@ -6,6 +6,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
+import ac.cult.blocksim.engine.SimFluidState;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -901,6 +902,7 @@ public class CompensatedWorld {
         lastTeleportPredictionSequence = -1;
         isCurrentlyPredicting = false;
         currentlyChangedBlocks.clear();
+        stackedPickup = null;
         originalServerBlocks.clear();
         serverIsCurrentlyProcessingThesePredictions.clear();
         clientOnly.clear();
@@ -1563,6 +1565,7 @@ public class CompensatedWorld {
                 // We are the last to care about this prediction, remove it to stop memory leak
                 // Block changes are allowed to execute out of order, because it actually doesn't matter
                 if (predictionData != null && predictionData.getForBlockUpdate() == toApplyBlocks) {
+                    if (stackedPickup != null && stackedPickup.batch == toApplyBlocks) stackedPickup = null;
                     originalServerBlocks.remove(vector3i.asLong());
                     handleAck(
                             vector3i,
@@ -1856,6 +1859,82 @@ public class CompensatedWorld {
     public void markForBlockPrediction(BlockPos pos) {
         if (player.isBedrockMovement()) return;
         currentlyChangedBlocks.add(pos);
+    }
+
+    // FlowingFluid#getShape caches the first height even across connections. Both clips filled the same
+    // bucket. Keep the alternative only for this exact singleton prediction, until a write or its ack.
+    private record StackedPickup(BlockPos upper, BlockPos lower, SimFluidState water, List<BlockPos> batch) {}
+    private StackedPickup stackedPickup;
+
+    public void expectStackedPickup(BlockPos upper, BlockPos lower, SimFluidState water) {
+        if (!isCurrentlyPredicting || !currentlyChangedBlocks.isEmpty()
+                || waterChangedRecently(lower) || waterChangedRecently(upper)
+                || hasPendingBlockPrediction(upper) || hasPendingBlockPrediction(lower)
+                || getBlockStateIdAt(upper) != BlockIds.WATER.defaultState()
+                || getBlockStateIdAt(lower) != BlockIds.WATER.defaultState()) return;
+        stackedPickup = new StackedPickup(upper, lower, water, currentlyChangedBlocks);
+    }
+
+    /** The exact Player#travel sample of a reported swim with neither jump nor descent input. */
+    public boolean stackedSwimSample(Vec3 from) {
+        if (stackedPickup == null || player.clientFluidShapes.waterShapeKnown()
+                || !player.packetStateData.clientMovementInputKnown
+                || player.packetStateData.knownInput.jump() || player.packetStateData.knownInput.shift()
+                || player.packetStateData.riptideLevel > 0 || !player.swimState.swimming()
+                || !player.checkManager.getSimulationProcessor().isPredictingReportedMove()) return false;
+        var pickup = stackedPickup;
+        var upper = pickup.upper;
+        if (upper.x() != Math.floor(from.x) || upper.z() != Math.floor(from.z)
+                || upper.y() != Math.floor(from.y + 1.0 - 0.1)) return false;
+        var pending = originalServerBlocks.get(upper.asLong());
+        return pending != null && pending.getForBlockUpdate() == pickup.batch && pickup.batch.size() == 1
+                && pending.getOriginalBlockId() == BlockIds.WATER.defaultState()
+                && !hasPendingBlockPrediction(pickup.lower);
+    }
+
+    public boolean canCompareStackedPickup(Vec3 from) {
+        return stackedSwimSample(from)
+                && getBlockStateIdAt(stackedPickup.upper) == BlockIds.AIR.defaultState()
+                && getBlockStateIdAt(stackedPickup.lower) == BlockIds.WATER.defaultState();
+    }
+
+    /** Exchange only the two water states, like setServerStateView. No second inventory action or new sequence. */
+    public void showLowerPickup(boolean lower) {
+        var pickup = stackedPickup;
+        viewWrite = true;
+        try {
+            BlockPos wet = lower ? pickup.upper : pickup.lower;
+            BlockPos dry = lower ? pickup.lower : pickup.upper;
+            // Transfer the pickup's own change with it. Leave independent server timing evidence alone.
+            long from = wet.asLong();
+            long to = dry.asLong();
+            if (recentClientFluidChangeKinds.get(from) == RECENT_FLUID_WATER
+                    && !recentClientFluidChanges.containsKey(to)) {
+                recentClientFluidChanges.put(to, recentClientFluidChanges.remove(from));
+                recentClientFluidChangeKinds.put(to, recentClientFluidChangeKinds.remove(from));
+            }
+            applyBlockChangeRawDANGER(wet.x(), wet.y(), wet.z(), BlockIds.WATER.defaultState(), wet);
+            applyBlockChangeRawDANGER(dry.x(), dry.y(), dry.z(), BlockIds.AIR.defaultState(), dry);
+        } finally {
+            viewWrite = false;
+        }
+    }
+
+    public void resolveStackedPickup(boolean lower) {
+        var pickup = stackedPickup;
+        if (lower) {
+            // BlockStatePredictionHandler retains the same position and sequence for reconciliation.
+            var pending = originalServerBlocks.remove(pickup.upper.asLong());
+            if (refusedUnapplied.get(pickup.upper.asLong()) == pickup.batch) {
+                refusedUnapplied.remove(pickup.upper.asLong());
+                refusedUnapplied.put(pickup.lower.asLong(), pickup.batch);
+            }
+            pending.setBlockPosition(pickup.lower);
+            pickup.batch.set(0, pickup.lower);
+            originalServerBlocks.put(pickup.lower.asLong(), pending);
+        }
+        player.clientFluidShapes.observedWaterShape(pickup.water, lower);
+        stackedPickup = null;
     }
 
     public boolean hasPendingBlockPrediction(BlockPos pos) {
@@ -2245,6 +2324,10 @@ public class CompensatedWorld {
     public int updateBlock(int x, int y, int z, int newState) {
         newState = ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(newState));
         BlockPos asVector = new BlockPos(x, y, z);
+        if (stackedPickup != null && (stackedPickup.lower.equals(asVector)
+                || stackedPickup.upper.equals(asVector) && stackedPickup.batch != currentlyChangedBlocks)) {
+            stackedPickup = null;
+        }
         BlockPrediction prediction = originalServerBlocks.get(asVector.asLong());
         int original = getBlockStateIdAt(asVector);
         if (isCurrentlyPredicting && selectionSnapshotActive && !predictingEarlierTick) {
