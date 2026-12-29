@@ -10,13 +10,16 @@ import ac.grim.grimac.api.AbstractCheck;
 import ac.grim.grimac.api.GrimUser;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class HostApiRouterTest {
 
     @Test
-    void detachUserSeversOnlyThatUsersHandlesAndTryUnwrapFollowsLifecycle(@TempDir Path dir) {
+    void detachUserSeversOnlyThatUsersHandlesAndTryUnwrapFollowsLifecycle(@TempDir Path dir)
+            throws Exception {
         ClassLoader parent = AbstractCheck.class.getClassLoader();
         ClassLoader child = new ClassLoader(parent) {};
         try (var manager = new GenerationManager(
@@ -28,6 +31,8 @@ class HostApiRouterTest {
             Object userB = foreignProxy(child, GrimUser.class);
             Object checkB = foreignProxy(child, AbstractCheck.class);
 
+            bind(manager, userA);
+            bind(manager, userB);
             Object wrappedUserA = router.wrap("gen-1", userA, null);
             Object wrappedCheckA = router.wrap("gen-1", checkA, userA);
             // Wrapped first without user, then bound to userA on a later wrap call.
@@ -69,6 +74,18 @@ class HostApiRouterTest {
             assertNull(router.tryUnwrap(rewrappedCheckA));
             assertEquals(rewrappedCheckA, rewrappedCheckA);
         }
+    }
+
+    /** Puts {@code user} on a connection of its own, which has the router keep and index its handles. */
+    @SuppressWarnings("unchecked")
+    private static void bind(GenerationManager manager, Object user) throws Exception {
+        var users = GenerationManager.class.getDeclaredField("users");
+        users.setAccessible(true);
+        var connection = new Object();
+        ((Map<Object, GenerationManager.UserBinding>) users.get(manager))
+                .put(
+                        connection,
+                        new GenerationManager.UserBinding("gen-1", connection, UUID.randomUUID(), null, user, 1, 1));
     }
 
     private static Object foreignProxy(ClassLoader loader, Class<?> iface) {
