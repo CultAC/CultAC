@@ -361,7 +361,7 @@ public class PredictionResult {
     }
 
     /** The leading words of {@code text} that fit in {@code room} bytes; empty when not even the first fits. */
-    private static String words(String text, int room) {
+    static String words(String text, int room) {
         if (bytes(text) <= room) return text;
         int end = -1;
         for (int space = text.indexOf(' '); space >= 0; space = text.indexOf(' ', space + 1)) {
@@ -380,7 +380,7 @@ public class PredictionResult {
         if (text.length() + part.length() <= RECORDED_VERBOSE_BYTES) text.append(part);
     }
 
-    private static int bytes(String text) {
+    static int bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
