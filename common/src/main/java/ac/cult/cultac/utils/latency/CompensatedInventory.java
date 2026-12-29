@@ -1212,14 +1212,16 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     }
 
     /**
-     * Whether the 1.21.11 client's own QUICK_MOVE of this click drops part of a result stack, which swings the main
+     * Whether a 1.21.11 to 26.2 client's own QUICK_MOVE of this click drops part of a result stack, which swings the main
      * hand (LivingEntity#drop) before MultiPlayerGameMode#handleInventoryMouseClick sends the click. InventoryMenu
      * and CraftingMenu#quickMoveStack drop from slot 0 and StonecutterMenu#quickMoveStack from slot 1 what
      * moveItemStackTo leaves after placing part of the result; the client does not recompute the result, so the
      * click's doClick loop moves the result stack once.
      */
     public boolean clickMayDropFromResultSlot(InventoryClick click) {
-        if (player.isBedrockMovement() || player.getClientVersion() != ClientVersion.V_1_21_11) return false;
+        if (player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
+                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) return false;
         if (click.windowId() != openWindowID || click.clickType() != WindowClickType.QUICK_MOVE) return false;
         boolean resultSlot = switch (serverContainerType) {
             case CRAFTING -> click.slot() == 0;

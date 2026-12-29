@@ -62,6 +62,8 @@ import java.util.Map;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -229,9 +231,10 @@ class InventoryWindowChecksTest {
         }
     }
 
-    @Test
-    void aCraftingResultQuickMoveMayFollowTheSwingOfItsOverflowDrop() throws Exception {
-        try (var f = client1_21_11()) {
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aCraftingResultQuickMoveMayFollowTheSwingOfItsOverflowDrop(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
             openScreen(f, 21, "minecraft:crafting");
             fillMainInventory(f);
             setResult(f, 0);
@@ -241,6 +244,22 @@ class InventoryWindowChecksTest {
             check.onDecodedPacketReceive(swing(f));
             check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 64)));
             verify(check, never()).flag();
+        }
+    }
+
+    /** From 26.3 on Player#drop plays the predicted swing without sending it. */
+    @Test
+    void aSwingBeforeAResultOverflowStillFlagsOn26_3() throws Exception {
+        try (var f = client(ClientVersion.V_26_3)) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            setHotbarResult(f, 63);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 64)));
+            verify(check).flag();
         }
     }
 
@@ -304,9 +323,10 @@ class InventoryWindowChecksTest {
         }
     }
 
-    @Test
-    void anInventoryResultQuickMoveMayFollowTheSwingOfItsOverflowDrop() throws Exception {
-        try (var f = client1_21_11()) {
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void anInventoryResultQuickMoveMayFollowTheSwingOfItsOverflowDrop(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             fillMainInventory(f);
             setResult(f, 0);
@@ -524,10 +544,14 @@ class InventoryWindowChecksTest {
     }
 
     private static RecordReceiveFixture client1_21_11() throws Exception {
+        return client(ClientVersion.V_1_21_11);
+    }
+
+    private static RecordReceiveFixture client(ClientVersion clientVersion) throws Exception {
         var f = new RecordReceiveFixture(ProtocolVersion.V1_21_11);
         Field version = CultPlayer.class.getDeclaredField("resolvedClientVersion");
         version.setAccessible(true);
-        version.set(f.player, ClientVersion.V_1_21_11);
+        version.set(f.player, clientVersion);
         return f;
     }
 
