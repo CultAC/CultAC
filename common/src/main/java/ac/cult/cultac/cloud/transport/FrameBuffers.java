@@ -6,12 +6,12 @@ package ac.cult.cultac.cloud.transport;
  * gives} it back once nothing reads it, or lets it go. Only the first bytes its record names are ever read.
  */
 final class FrameBuffers {
-    /** Sizes kept for reuse: each power of two from 256 bytes to 64 KiB. */
+    /** Sizes kept for reuse: each power of two from 256 bytes to 512 KiB. */
     static final int MIN_SHIFT = 8;
 
-    static final int MAX_SHIFT = 16;
+    static final int MAX_SHIFT = 19;
     /** Bytes each size keeps for reuse at most. */
-    static final int KEPT_BYTES = 512 * 1024;
+    static final int KEPT_BYTES = 1024 * 1024;
 
     private final Shelf[] shelves = new Shelf[MAX_SHIFT - MIN_SHIFT + 1];
 
