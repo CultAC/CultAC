@@ -5,10 +5,13 @@ import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -17,12 +20,15 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -41,13 +47,28 @@ class DismountRemovedControlledVehicleSeatTest {
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     /** The boat's box overhangs the pillar by 0.0875; the rider's box is clear of it. */
     private static final Vec3 BOAT_AT = new Vec3(0.6, FLOOR_Y + 1, 0.5);
+    /** Past the 64 blocks up to which ClientPacketListener#setValuesFromPositionPacket interpolates. */
+    private static final Vec3 AWAY = new Vec3(100.6, FLOOR_Y + 1, 0.5);
     /** LivingEntity#travelInAir: one tick of gravity from the zero delta Entity#rideTick left, then 0.98 drag. */
     private static final double FALL = -0.08 * 0.98F;
 
     static Stream<Arguments> cases() {
+        return cases(ClientVersion.V_1_21_2, ClientVersion.V_1_21_9, ClientVersion.V_26_2, ClientVersion.V_26_3);
+    }
+
+    static Stream<Arguments> seatingHandlerCases() {
+        return cases(
+                ClientVersion.V_1_21_2,
+                ClientVersion.V_1_21_9,
+                ClientVersion.V_1_21_11,
+                ClientVersion.V_26_1,
+                ClientVersion.V_26_2,
+                ClientVersion.V_26_3);
+    }
+
+    private static Stream<Arguments> cases(ClientVersion... versions) {
         var cases = new ArrayList<Arguments>();
-        for (ClientVersion version :
-                List.of(ClientVersion.V_1_21_2, ClientVersion.V_1_21_9, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
+        for (ClientVersion version : versions) {
             cases.add(Arguments.of(version, false));
             cases.add(Arguments.of(version, true));
         }
@@ -63,37 +84,120 @@ class DismountRemovedControlledVehicleSeatTest {
     void theRiderOfARemovedBoatStartsFromItsSeat(ClientVersion version, boolean observing) throws Exception {
         try (var f = new JavaTickFixture();
                 var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            for (int z = -1; z <= 1; z++)
-                f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y, z), BlockIds.STONE.defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            f.place(BOAT_AT, Vec3.ZERO);
-            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, BOAT_AT, 0, 0, 0);
-            f.setPassengers(BOAT, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.input(NONE);
-            for (int tick = 0; tick < 3; tick++) assertVehicleExact(rideTick(f), tick);
+            ride(f, version);
 
-            var packet = new ClientboundRemoveEntities(List.of(BOAT));
-            var event = new PacketSendEvent<>(
-                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_ENTITIES, packet, false);
-            f.player.packetEntityReplication.onRemoveEntities(event, f.player, packet);
-            event.tasksAfter().forEach(Runnable::run);
+            remove(f);
             f.pongThrough(f.player.lastTransactionSent.get());
 
-            Vec3 seat = new Vec3(BOAT_AT.x, BOAT_AT.y + 0.1875 - 0.6, BOAT_AT.z);
+            Vec3 seat = seat(BOAT_AT);
             PredictionResult free = f.tick(observing ? seat.add(0, FALL, 0) : seat, false);
             assertTrue(exact(free), describe(free));
         }
     }
 
+    /** ClientPacketListener#handleTeleportEntity seats the rider on the boat it moved, before the removal. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("seatingHandlerCases")
+    void theRiderOfABoatTeleportedAndRemovedStartsFromTheNewSeat(ClientVersion version, boolean observing)
+            throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            teleport(f, AWAY);
+            remove(f);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            Vec3 seat = seat(AWAY);
+            assertEquals(seat, f.player.compensatedEntities.passengerReportPosition());
+            PredictionResult free = f.tick(observing ? seat.add(0, FALL, 0) : seat, false);
+            assertTrue(exact(free), describe(free));
+        }
+    }
+
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("seatingHandlerCases")
+    void aRiderStartingAtTheTeleportedBoatInsteadOfItsSeatFlags(ClientVersion version, boolean observing)
+            throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            teleport(f, AWAY);
+            remove(f);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            PredictionResult free = f.tick(observing ? AWAY.add(0, FALL, 0) : AWAY, false);
+            assertFalse(exact(free), describe(free));
+        }
+    }
+
+    /** The client moves the boat until it handles the removal, and has no boat to move from then on. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void onlyAMoveOfTheRemovedBoatAfterItsRemovalFlags(ClientVersion version, boolean observing) throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            var check = f.player.checkManager.getCheck(BadPacketsVehicle.class);
+            remove(f);
+            moveBoat(f, BOAT_AT);
+            assertEquals(0, check.violations);
+
+            f.pongThrough(f.player.lastTransactionSent.get());
+            moveBoat(f, BOAT_AT);
+            assertTrue(check.violations > 0);
+        }
+    }
+
+    private static void ride(JavaTickFixture f, ClientVersion version) throws Exception {
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        for (int z = -1; z <= 1; z++)
+            f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y, z), BlockIds.STONE.defaultState());
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        f.place(BOAT_AT, Vec3.ZERO);
+        f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, BOAT_AT, 0, 0, 0);
+        f.setPassengers(BOAT, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.input(NONE);
+        for (int tick = 0; tick < 3; tick++) assertVehicleExact(rideTick(f), tick);
+    }
+
+    private static Vec3 seat(Vec3 boat) {
+        return new Vec3(boat.x, boat.y + 0.1875 - 0.6, boat.z);
+    }
+
+    /** The boat's far teleport and the client's answer to it. */
+    private static void teleport(JavaTickFixture f, Vec3 to) {
+        f.player.compensatedWorld.ensureValidationChunkLoaded((int) to.x >> 4, 0);
+        int before = f.player.lastTransactionSent.get();
+        var packet = new ClientboundTeleportEntity(
+                BOAT, JavaTickFixture.vec3d(to), Vec3d.ZERO, 0, 0, Set.of(), true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
+        f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(before);
+        f.moveVehicle(to, 0, 0, true);
+    }
+
+    private static void remove(JavaTickFixture f) {
+        var packet = new ClientboundRemoveEntities(List.of(BOAT));
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_ENTITIES, packet, false);
+        f.player.packetEntityReplication.onRemoveEntities(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+    }
+
+    private static void moveBoat(JavaTickFixture f, Vec3 to) {
+        var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+        f.moveVehicle(to, 0, 0, true);
+        f.tickEnd();
+    }
+
     /** Player#tick clears the passenger's ground bit while the boat remains grounded. */
     private static PredictionResult rideTick(JavaTickFixture f) {
         PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-        var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
-        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-        f.moveVehicle(BOAT_AT, 0, 0, true);
-        f.tickEnd();
+        moveBoat(f, BOAT_AT);
         PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertTrue(result != null && result != before, "the vehicle move was not predicted");
         return result;

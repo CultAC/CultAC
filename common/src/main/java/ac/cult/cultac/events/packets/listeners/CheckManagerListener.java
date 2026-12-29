@@ -961,7 +961,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.compensatedEntities.vehicles.forceResyncVehicleSwitchBuffer(
                     root, "vehicle-switch-buffer-invalid-packet");
         }
-        if (!setbackBlocksVehicleMovement(player) || !fromClientTick) {
+        // The client moves its vehicle until it handles the removal the server sent.
+        boolean beforeRemoval = fromClientTick
+                && root != null
+                && player.compensatedEntities.vehicles.stillControls(root);
+        if (!beforeRemoval && (!setbackBlocksVehicleMovement(player) || !fromClientTick)) {
             player.checkManager.getCheck(BadPacketsVehicle.class).handleInvalidVehiclePacket(fromClientTick);
         }
         if (fromClientTick) {

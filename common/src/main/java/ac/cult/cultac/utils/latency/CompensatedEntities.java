@@ -102,6 +102,8 @@ public class CompensatedEntities {
     // ClientboundLogin packets sent; ClientPacketListener#handleLogin discards every entity the earlier ones made.
     public int loginsSent;
     private Vec3 rideTickSeat;
+    // Where a packet handler's Entity#positionRider seated the local player since that ride tick, else null.
+    private @Nullable Vec3 handlerSeat;
     private boolean seatReplacedByTeleport;
     private List<Vec3> pickSeats = List.of();
     private boolean awaitsFirstSeat;
@@ -1321,14 +1323,18 @@ public class CompensatedEntities {
         seatReplacedByTeleport = false;
         answeredTeleport = null;
         PacketEntity riding = playerEntity.getRiding();
-        rideTickSeat = riding == null
-                ? null
-                : BoundingBoxSize.getRidingOffsetFromVehicle(
-                        riding,
-                        playerEntity,
-                        player,
-                        riding.getPossibleMovementCollisionBoxes(seatVehicleBox, seatVehicleScratch));
+        rideTickSeat = riding == null ? null : seatOn(riding);
+        handlerSeat = null;
         recordPickSeats();
+    }
+
+    /** Where Entity#positionRider seats the local player on {@code riding}. */
+    private Vec3 seatOn(PacketEntity riding) {
+        return BoundingBoxSize.getRidingOffsetFromVehicle(
+                riding,
+                playerEntity,
+                player,
+                riding.getPossibleMovementCollisionBoxes(seatVehicleBox, seatVehicleScratch));
     }
 
     /**
@@ -1486,24 +1492,31 @@ public class CompensatedEntities {
      * Entity#positionRider, which ClientPacketListener#handleMoveEntity and #handleMinecartAlongTrack never do.
      */
     public void onRiderVehicleMoved(PacketEntity moved, boolean seatsRiders) {
+        boolean carriesPlayer = playerEntity.getRiding() == moved;
         if (!seatsRidersAtRideTick()) {
             updatePassengerPositions();
-        } else if (playerEntity.getRiding() == moved) {
+        } else if (carriesPlayer) {
             updatePassengerPositions();
             if (seatsRiders) recordPickSeats();
         }
+        if (carriesPlayer && seatsRiders) handlerSeat = seatOn(moved);
     }
 
     // ClientPacketListener#handleMovePlayer replaces the dismounted position before the next ride tick.
     public void onAcceptedPosition() {
         if (rideTickSeat == null) return;
         seatReplacedByTeleport = true;
-        rideTickSeat = null;
+        rideTickSeat = handlerSeat = null;
     }
 
     /** The last ride tick's seat while it still supplies the player's position. */
     public Vec3 lastRideTickSeat() {
         return rideTickSeat;
+    }
+
+    /** {@link #lastRideTickSeat()}, or the seat a packet handler's Entity#positionRider gave the player since. */
+    public Vec3 currentSeat() {
+        return rideTickSeat != null && handlerSeat != null ? handlerSeat : rideTickSeat;
     }
 
     /**
@@ -1512,7 +1525,8 @@ public class CompensatedEntities {
      * it mounted, as Entity#startRiding moves nothing.
      */
     public Vec3 passengerReportPosition() {
-        return rideTickSeat != null ? rideTickSeat : new Vec3(player.x, player.y, player.z);
+        Vec3 seat = currentSeat();
+        return seat != null ? seat : new Vec3(player.x, player.y, player.z);
     }
 
     /** Whether the local player was a passenger at the end of the last client tick. */
@@ -1523,12 +1537,12 @@ public class CompensatedEntities {
     /**
      * The seat the local player stays at when it leaves {@code vehicle} now, or null when the engine position must
      * not come from the seat. Client-side Entity#stopRiding moves nothing, so the player keeps the position the last
-     * Entity#rideTick gave it through Entity#positionRider. That holds for a vehicle it controls too: there the
-     * engine position its MoveVehicle packets carry is the vehicle's, not the rider's.
+     * Entity#rideTick, or a packet handler since, gave it through Entity#positionRider. That holds for a vehicle it
+     * controls too: there the engine position its MoveVehicle packets carry is the vehicle's, not the rider's.
      */
     public Vec3 dismountSeat(PacketEntity vehicle) {
         if (player.isBedrockMovement() || rideTickSeat == null || playerEntity.getRiding() != vehicle) return null;
-        return rootOf(vehicle) == null ? null : rideTickSeat;
+        return rootOf(vehicle) == null ? null : currentSeat();
     }
 
     /**
