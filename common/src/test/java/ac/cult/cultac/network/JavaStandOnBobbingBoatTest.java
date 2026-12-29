@@ -2,6 +2,8 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -16,9 +18,11 @@ import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A player standing on a boat that floats without a controlling passenger. AbstractBoat#tick leaves the client's boat
@@ -33,6 +37,7 @@ class JavaStandOnBobbingBoatTest {
     private static final double Z = 232.54583552834512;
     private static final double PLAYER_X = 281.02305419829855;
     private static final double PLAYER_Z = 232.53352726801702;
+    private static final double BOAT_Y = 62.52326431274058;
     private static final double BOAT_HEIGHT = 0.5625;
     private static final double GROUNDED_Y = -0.0784000015258789;
     private static final ServerboundPlayerInput NONE =
@@ -43,8 +48,10 @@ class JavaStandOnBobbingBoatTest {
      */
     static Stream<Arguments> bobbing() {
         return Stream.of(
-                Arguments.of(62.523264312743876, new double[] {62.52326431274301, 62.52326431274325, 62.523264312743876}),
-                Arguments.of(63.52326431274295, new double[] {63.52326431274335, 63.52326431274239, 63.52326431274321}));
+                Arguments.of(
+                        62.523264312743876, new double[] {62.52326431274301, 62.52326431274325, 62.523264312743876}),
+                Arguments.of(
+                        63.52326431274295, new double[] {63.52326431274335, 63.52326431274239, 63.52326431274321}));
     }
 
     @ParameterizedTest
@@ -76,6 +83,38 @@ class JavaStandOnBobbingBoatTest {
                 }
             }
         }
+    }
+
+    /** The client's boat floats by rounding steps, so its top may lie one above the box of the last position sync. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void walkingOnABoatThatRisesByRoundingIsExactOnlyFromTheGround(boolean stood) throws Exception {
+        try (var f = standing(stood)) {
+            assertEquals(stood, exact(walk(f, Math.ulp(BOAT_Y) * 2)));
+        }
+    }
+
+    @Test
+    void aRisePastTheCollisionToleranceFlags() throws Exception {
+        try (var f = standing(true)) {
+            assertFalse(exact(walk(f, 2.0E-7)));
+        }
+    }
+
+    private static JavaTickFixture standing(boolean stood) throws Exception {
+        var f = new JavaTickFixture();
+        f.player.compensatedWorld.ensureValidationChunkLoaded(17, 14);
+        f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, new Vec3(X, BOAT_Y, Z), 0, 0, 0);
+        f.place(new Vec3(PLAYER_X, BOAT_Y + BOAT_HEIGHT, PLAYER_Z), new Vec3(0.02, GROUNDED_Y, 0.0));
+        f.player.onGround = f.player.lastOnGround = stood;
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(stood));
+        f.player.xRot = f.player.lastTickXRot = 0.0F;
+        f.input(NONE);
+        return f;
+    }
+
+    private static PredictionResult walk(JavaTickFixture f, double rise) {
+        return f.tick(new Vec3(PLAYER_X + 0.02, BOAT_Y + BOAT_HEIGHT + rise, PLAYER_Z), true);
     }
 
     private static void positionSync(JavaTickFixture f, double y) {
