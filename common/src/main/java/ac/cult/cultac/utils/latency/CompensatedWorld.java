@@ -532,6 +532,8 @@ public class CompensatedWorld {
         private int poolReferences;
         private int cachedContentHash;
         private volatile boolean cachedContentHashValid;
+        private long cachedWireFingerprint;
+        private boolean cachedWireFingerprintValid;
 
         public CachedSection(PalettedSection states) {
             this(states, false);
@@ -636,6 +638,7 @@ public class CompensatedWorld {
             incrementCounts(replacement);
             this.lastMutatedNanos = System.nanoTime();
             this.cachedContentHashValid = false;
+            this.cachedWireFingerprintValid = false;
             return previous;
         }
 
@@ -705,6 +708,15 @@ public class CompensatedWorld {
         void cacheContentHash(int hash) {
             this.cachedContentHash = hash;
             this.cachedContentHashValid = true;
+        }
+
+        /** Canonical wire fingerprint of these contents, cached lazily; callers hold the lock of a pool holding it. */
+        long wireFingerprint() {
+            if (!cachedWireFingerprintValid) {
+                cachedWireFingerprint = states.wireFingerprint();
+                cachedWireFingerprintValid = true;
+            }
+            return cachedWireFingerprint;
         }
 
         static boolean isNotAir(int state) {
@@ -3623,14 +3635,21 @@ public class CompensatedWorld {
         internChunkSections(chunk.sections, dimension, chunkX, chunkZ);
     }
 
+    private SectionPool[] internPoolScratch;
+
     private void internChunkSections(CachedSection[] sections, String dimension, int chunkX, int chunkZ) {
         boolean emptyHoldOnlyAir = emptySectionsHoldOnlyAir();
-        SectionPool[] pools = SectionPool.forSections(dimension, chunkX, chunkZ, sections);
-        for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-            CachedSection section = sections[sectionIndex];
-            if (section != null) {
-                sections[sectionIndex] = pools[sectionIndex].internRetained(section, emptyHoldOnlyAir);
+        SectionPool[] pools = SectionPool.forSections(dimension, chunkX, chunkZ, sections, internPoolScratch);
+        internPoolScratch = pools;
+        try {
+            for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
+                CachedSection section = sections[sectionIndex];
+                if (section != null) {
+                    sections[sectionIndex] = pools[sectionIndex].internRetained(section, emptyHoldOnlyAir);
+                }
             }
+        } finally {
+            Arrays.fill(pools, 0, sections.length, null);
         }
     }
 

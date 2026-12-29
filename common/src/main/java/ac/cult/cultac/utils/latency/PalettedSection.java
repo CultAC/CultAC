@@ -29,7 +29,7 @@ import org.jetbrains.annotations.ApiStatus;
  * between threads: it is never written, {@link #getAndSet} on it throws and {@link #copyOnWrite} gives an own copy.
  */
 public final class PalettedSection {
-    private static final int BLOCK_STATES = DataTables.defaults().registry().stateCount();
+    static final int BLOCK_STATES = DataTables.defaults().registry().stateCount();
     private static final AtomicReferenceArray<PalettedSection> BLOCK_SINGLES = new AtomicReferenceArray<>(BLOCK_STATES);
     private static final int BIOME_IDS = 1024, BIOME_WAYS = 8;
     private static final AtomicReferenceArray<PalettedSection> BIOME_SINGLES =
@@ -245,17 +245,18 @@ public final class PalettedSection {
             SectionPool pool,
             boolean canonical) {
         boolean lengthPrefixed = !version.atLeast(ProtocolVersion.V1_21_5);
+        long fingerprint = SectionStore.fingerprint(input, lengthPrefixed, registrySize, mapper, targetRegistrySize);
         if (pool != null) {
             var shared = pool.sharedBlocks(
                     input,
                     lengthPrefixed,
+                    fingerprint,
                     registrySize,
                     mapper,
                     targetRegistrySize,
                     !version.atLeast(ProtocolVersion.V26_1));
             if (shared != null) return shared;
         }
-        long fingerprint = SectionStore.fingerprint(input, lengthPrefixed);
         var stored = SectionStore.shared(input, lengthPrefixed, fingerprint, registrySize, mapper, targetRegistrySize);
         if (stored != null) return new PooledRead(pool != null ? countedFullRead(stored) : stored, -1);
         var read = canonical
@@ -267,11 +268,12 @@ public final class PalettedSection {
 
     /** As {@link #readBlocks(ByteBuf)}, sharing the storage of a section in {@code pool} that the container holds. */
     public static PalettedSection readBlocks(ByteBuf input, SectionPool pool) {
+        long fingerprint = SectionStore.fingerprint(input, false);
         if (pool != null) {
-            var shared = pool.sharedBlocks(input, false, BLOCK_STATES, IntUnaryOperator.identity(), BLOCK_STATES);
+            var shared = pool.sharedBlocks(
+                    input, false, fingerprint, BLOCK_STATES, IntUnaryOperator.identity(), BLOCK_STATES);
             if (shared != null) return shared.states();
         }
-        long fingerprint = SectionStore.fingerprint(input, false);
         var read =
                 SectionStore.shared(input, false, fingerprint, BLOCK_STATES, IntUnaryOperator.identity(), BLOCK_STATES);
         if (read == null) {
@@ -286,12 +288,12 @@ public final class PalettedSection {
      * gives a canonical section.
      */
     public static PalettedSection readCanonicalBlocks(ByteBuf input, SectionPool pool, SectionPool.ReadCounts counts) {
+        long fingerprint = SectionStore.fingerprint(input, false);
         if (pool != null) {
-            var shared =
-                    pool.sharedBlocks(input, false, BLOCK_STATES, IntUnaryOperator.identity(), BLOCK_STATES, counts);
+            var shared = pool.sharedBlocks(
+                    input, false, fingerprint, BLOCK_STATES, IntUnaryOperator.identity(), BLOCK_STATES, counts);
             if (shared != null) return shared.states();
         }
-        long fingerprint = SectionStore.fingerprint(input, false);
         var read =
                 SectionStore.shared(input, false, fingerprint, BLOCK_STATES, IntUnaryOperator.identity(), BLOCK_STATES);
         if (read == null) {
@@ -393,21 +395,22 @@ public final class PalettedSection {
             return readCanonical(
                     input, size, 1, maximumLocalBits, registrySize, lengthPrefixed, remap, mapper, targetRegistrySize);
         }
-        long fingerprint = SectionStore.biomeFingerprint(input, size, maximumLocalBits, lengthPrefixed);
+        IntUnaryOperator effectiveMapper = remap ? mapper : IntUnaryOperator.identity();
+        long fingerprint = effectiveMapper == null
+                ? SectionStore.NOT_STORED
+                : SectionStore.biomeFingerprint(
+                        input, size, maximumLocalBits, lengthPrefixed, registrySize, effectiveMapper, targetRegistrySize);
         if (fingerprint != SectionStore.NOT_STORED) {
-            IntUnaryOperator effectiveMapper = remap ? mapper : IntUnaryOperator.identity();
-            if (effectiveMapper != null) {
-                var stored = SectionStore.sharedBiome(
-                        input,
-                        size,
-                        maximumLocalBits,
-                        lengthPrefixed,
-                        fingerprint,
-                        registrySize,
-                        effectiveMapper,
-                        targetRegistrySize);
-                if (stored != null) return stored;
-            }
+            var stored = SectionStore.sharedBiome(
+                    input,
+                    size,
+                    maximumLocalBits,
+                    lengthPrefixed,
+                    fingerprint,
+                    registrySize,
+                    effectiveMapper,
+                    targetRegistrySize);
+            if (stored != null) return stored;
         }
         var read = read(input, size, 1, maximumLocalBits, registrySize, lengthPrefixed);
         if (remap) read = read.remap(mapper, targetRegistrySize, true);
@@ -1302,6 +1305,22 @@ public final class PalettedSection {
         }
         input.skipBytes(bytes);
         return MATCHED;
+    }
+
+    /**
+     * The canonical wire fingerprint of this block section, matching {@link SectionStore#fingerprint} for any wire
+     * container encoding its exact palette and words; {@link SectionStore#NOT_STORED} otherwise.
+     */
+    long wireFingerprint() {
+        if (size != 4096
+                || minimumBits != 4
+                || maximumLocalBits != 8
+                || isGlobal()
+                || bits == 0
+                || paletteSize == 0
+                || paletteSize > 1 << bits
+                || words.length != (size + 64 / bits - 1) / (64 / bits)) return SectionStore.NOT_STORED;
+        return SectionStore.sectionFingerprint(size, bits, palette, paletteSize, words);
     }
 
     boolean sameContents(PalettedSection other) {
