@@ -1274,6 +1274,9 @@ public final class CloudConnection {
         while (!closed && !retiring && !frozen && (left = end - System.nanoTime()) > 0) LockSupport.parkNanos(left);
     }
 
+    /** Reusable batch buffer for {@link #flush(Queue)}; sender thread only. */
+    private final List<Queued> flushPart = new ArrayList<>();
+
     /**
      * Compresses everything on {@code from} for the current socket into the open message, in parts {@link #nextPart}
      * cuts, and sends each message once it is full or has been open {@link Timing#batchNanos}, compressing later parts
@@ -1287,7 +1290,8 @@ public final class CloudConnection {
         long current = generation;
         int resolvedLimit = messageLimit();
         int limit = Math.min(resolvedLimit, MAX_WRITE_BYTES);
-        List<Queued> part = new ArrayList<>();
+        List<Queued> part = flushPart;
+        part.clear();
         int bytes = 0;
         try {
             while (true) {
@@ -1320,6 +1324,8 @@ public final class CloudConnection {
                 lost(open, "a message was not sent: " + failure);
             }
             throw failure;
+        } finally {
+            part.clear();
         }
     }
 

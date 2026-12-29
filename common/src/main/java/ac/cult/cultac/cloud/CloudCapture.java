@@ -265,7 +265,11 @@ public final class CloudCapture implements PlayerObserver {
     private ReachCheck[] reachChecks;
     private int sinceAttack;
     /** Where the client stood at the end of its previous tick, which its pick this tick starts from. */
-    private Vec3 sightOrigin;
+    private boolean hasSightOrigin;
+
+    private double sightOriginX;
+    private double sightOriginY;
+    private double sightOriginZ;
     /** The attacks the client sent since its last tick end, early-cancelled ones included: the next one's ordinal. */
     private int frameAttacks;
     /**
@@ -1441,7 +1445,7 @@ public final class CloudCapture implements PlayerObserver {
         } else if (type == ServerboundPackets.CLIENT_TICK_END && closedTickEnd != player.clientTickEnds.get()) {
             closedTickEnd = player.clientTickEnds.get();
             int[] ended = endAttacks();
-            sightOrigin = null;
+            hasSightOrigin = false;
             moveCancelled = false;
             List<IntakeWire.Geometry> measured = List.of();
             if (ended != null && !idle && streaming()) {
@@ -1461,7 +1465,7 @@ public final class CloudCapture implements PlayerObserver {
         int[] ended = endAttacks();
         moveCancelled = false;
         if (idle) {
-            if (sightOrigin != null) sightOrigin = null;
+            hasSightOrigin = false;
             return;
         }
         long index = player.clientTickEnds.get();
@@ -1479,7 +1483,14 @@ public final class CloudCapture implements PlayerObserver {
                 failed("reach geometry", failure);
             }
         }
-        sightOrigin = streaming ? new Vec3(player.x, player.y, player.z) : null;
+        if (streaming) {
+            hasSightOrigin = true;
+            sightOriginX = player.x;
+            sightOriginY = player.y;
+            sightOriginZ = player.z;
+        } else {
+            hasSightOrigin = false;
+        }
         List<IntakeWire.Geometry> attacks = measured;
         IntakeWire.Target sight = seen;
         try {
@@ -1507,7 +1518,14 @@ public final class CloudCapture implements PlayerObserver {
     public void tickRejected() {
         closedTickEnd = player.clientTickEnds.get();
         endAttacks();
-        sightOrigin = moveCancelled || !streaming() ? null : new Vec3(player.x, player.y, player.z);
+        if (moveCancelled || !streaming()) {
+            hasSightOrigin = false;
+        } else {
+            hasSightOrigin = true;
+            sightOriginX = player.x;
+            sightOriginY = player.y;
+            sightOriginZ = player.z;
+        }
         moveCancelled = false;
         closed("rejected tick end", List.of());
     }
@@ -1709,26 +1727,33 @@ public final class CloudCapture implements PlayerObserver {
             sightCheck = null;
             return null;
         }
-        if (sightOrigin == null || player.compensatedEntities.isUntrackedRider(entity)) return null;
-        List<Vec3> origins = player.compensatedEntities.getSelf().getRiding() == null
-                ? List.of(sightOrigin)
-                : sightCheck.getAttackOrigins();
+        if (!hasSightOrigin || player.compensatedEntities.isUntrackedRider(entity)) return null;
         SimpleCollisionBox box = sightCheck.getReachBox(entity);
         Vector3dm look = ReachUtils.getLook(player, player.xRot, player.yRot);
         double reach = Double.MAX_VALUE;
         double height = player.getEyeHeight();
-        for (Vec3 from : origins) {
-            Vector3dm eye = new Vector3dm(from.x, from.y + height, from.z);
-            if (ReachUtils.isVecInside(box, eye)) {
-                reach = 0;
-                break;
+        if (player.compensatedEntities.getSelf().getRiding() == null) {
+            reach = sightReach(box, look, sightOriginX, sightOriginY + height, sightOriginZ);
+        } else {
+            for (Vec3 from : sightCheck.getAttackOrigins()) {
+                double candidate = sightReach(box, look, from.x, from.y + height, from.z);
+                if (candidate == 0) {
+                    reach = 0;
+                    break;
+                }
+                reach = Math.min(reach, candidate);
             }
-            Vector3dm end = eye.clone()
-                    .add(new Vector3dm(look.getX() * PICK_RANGE, look.getY() * PICK_RANGE, look.getZ() * PICK_RANGE));
-            Vector3dm intercept = ReachUtils.calculateIntercept(box, eye, end).getFirst();
-            if (intercept != null) reach = Math.min(reach, eye.distance(intercept));
         }
         return new IntakeWire.Target(sightTarget, reach == Double.MAX_VALUE ? null : reach);
+    }
+
+    private static double sightReach(SimpleCollisionBox box, Vector3dm look, double x, double y, double z) {
+        Vector3dm eye = new Vector3dm(x, y, z);
+        if (ReachUtils.isVecInside(box, eye)) return 0;
+        Vector3dm end = eye.clone()
+                .add(new Vector3dm(look.getX() * PICK_RANGE, look.getY() * PICK_RANGE, look.getZ() * PICK_RANGE));
+        Vector3dm intercept = ReachUtils.calculateIntercept(box, eye, end).getFirst();
+        return intercept != null ? eye.distance(intercept) : Double.MAX_VALUE;
     }
 
     private void verdict(

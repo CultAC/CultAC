@@ -76,6 +76,13 @@ final class CaptureRecords {
         size++;
     }
 
+    /** Smallest power of two at least {@code needed} (and at least 16), avoiding immediate 1-record growth. */
+    static int roundedCapacity(int needed) {
+        if (needed <= 16) return 16;
+        int high = Integer.highestOneBit(needed - 1);
+        return high >= (1 << 30) ? needed : high << 1;
+    }
+
     /** Makes an empty one hold {@code capacity} records before it grows; its columns are replaced, not copied. */
     void reserve(int capacity) {
         if (size != 0 || capacity <= kinds.length) return;

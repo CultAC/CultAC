@@ -654,6 +654,15 @@ public final class GeyserBedrockBridgeRuntimeTest {
     }
 
     @Test
+    public void aSessionThatIsStillConnectingMatchesNobody() {
+        var connecting = Mockito.mock(org.geysermc.mcprotocollib.network.Session.class);
+        Mockito.when(connecting.getChannel()).thenThrow(new NullPointerException("channel accessed before initialised"));
+        var server = Mockito.mock(io.netty.channel.Channel.class);
+        assertFalse(GeyserBedrockBridgeRuntime.sameJavaConnection(
+                GeyserBedrockBridgeRuntime.openedChannel(connecting), server));
+    }
+
+    @Test
     public void unboundChannelsCannotMatchAnotherSession() {
         var downstream = Mockito.mock(io.netty.channel.Channel.class);
         var server = Mockito.mock(io.netty.channel.Channel.class);

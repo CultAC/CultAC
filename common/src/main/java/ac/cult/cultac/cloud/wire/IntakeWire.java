@@ -1210,16 +1210,18 @@ public final class IntakeWire {
         /** The most record slots kept between frames, about 160 KiB of arrays. */
         static final int MAX_KEPT_RECORDS = 4096;
 
+        private static final int INITIAL_RECORDS = 64;
+
         private int count;
-        private int[] kinds = new int[32];
-        private long[] sinceLast = new long[32];
-        private byte[][] payloads = new byte[32][];
-        private int[] offsets = new int[32];
-        private int[] lengths = new int[32];
-        private int[] tickDeltas = new int[32];
-        private int[] pingKinds = new int[32];
-        private int[] skips = new int[32];
-        private int[] sizes = new int[32];
+        private int[] kinds = new int[INITIAL_RECORDS];
+        private long[] sinceLast = new long[INITIAL_RECORDS];
+        private byte[][] payloads = new byte[INITIAL_RECORDS][];
+        private int[] offsets = new int[INITIAL_RECORDS];
+        private int[] lengths = new int[INITIAL_RECORDS];
+        private int[] tickDeltas = new int[INITIAL_RECORDS];
+        private int[] pingKinds = new int[INITIAL_RECORDS];
+        private int[] skips = new int[INITIAL_RECORDS];
+        private int[] sizes = new int[INITIAL_RECORDS];
         private long serverTick = -1;
         private long bytes;
 

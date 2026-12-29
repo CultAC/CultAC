@@ -10,7 +10,6 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.netty.util.concurrent.FastThreadLocal;
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
 
@@ -21,7 +20,10 @@ import java.util.function.IntUnaryOperator;
  */
 final class SectionProjection {
     private static final int COLUMN_SCRATCH = 65536;
-    /** A heap copy of the column {@link #modelSections} decodes, which reads faster than a frame's direct memory. */
+    /**
+     * A heap copy of the column {@link #modelSections} and {@link #decodedSections} decode, which reads faster than a
+     * frame's direct memory.
+     */
     private static final FastThreadLocal<WeakReference<ByteBuf>> COLUMN_BYTES = new FastThreadLocal<>();
 
     private SectionProjection() {}
@@ -49,19 +51,31 @@ final class SectionProjection {
             String dimension,
             int chunkX,
             int chunkZ) {
-        var sections = new ArrayList<SectionSnapshot>(count);
-        for (int i = 0; i < count; i++)
-            sections.add(SectionSnapshot.read(
-                    input,
-                    version,
-                    registries.sourceStates(),
-                    registries.modelStates(),
-                    registries.sourceBiomes(),
-                    registries.modelBiomes(),
-                    registries.states(),
-                    registries.biomes(),
-                    SectionPool.existing(dimension, chunkX, i, chunkZ)));
-        return List.copyOf(sections);
+        int start = input.readerIndex();
+        ByteBuf column = input;
+        boolean copied = !input.hasArray() && input.readableBytes() <= COLUMN_SCRATCH;
+        if (copied) {
+            column = columnBytes().clear();
+            column.writeBytes(input, start, input.readableBytes());
+        }
+        try {
+            var sections = new SectionSnapshot[count];
+            for (int i = 0; i < count; i++) {
+                sections[i] = SectionSnapshot.read(
+                        column,
+                        version,
+                        registries.sourceStates(),
+                        registries.modelStates(),
+                        registries.sourceBiomes(),
+                        registries.modelBiomes(),
+                        registries.states(),
+                        registries.biomes(),
+                        SectionPool.existing(dimension, chunkX, i, chunkZ));
+            }
+            return List.of(sections);
+        } finally {
+            if (copied) input.readerIndex(start + column.readerIndex());
+        }
     }
 
     /**
@@ -104,11 +118,11 @@ final class SectionProjection {
 
     static List<SectionSnapshot> decodedBiomes(
             ByteBuf input, ProtocolVersion version, int count, Registries registries) {
-        var sections = new ArrayList<SectionSnapshot>(count);
+        var sections = new SectionSnapshot[count];
         for (int i = 0; i < count; i++)
-            sections.add(SectionSnapshot.readBiomes(
-                    input, version, registries.sourceBiomes(), registries.modelBiomes(), registries.biomes()));
-        return List.copyOf(sections);
+            sections[i] = SectionSnapshot.readBiomes(
+                    input, version, registries.sourceBiomes(), registries.modelBiomes(), registries.biomes());
+        return List.of(sections);
     }
 
     static byte[] sections(ByteBuf input, ProtocolVersion version, int count, Registries registries) {
