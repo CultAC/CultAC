@@ -495,7 +495,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         Supplier<String> rendered = verbose.rendered();
         byte[] verboseData = verbose.data();
 
-        if (cloudVerboseOnly) return observeFlag(rendered);
+        if (cloudVerboseOnly) return observeFlag(recorded != null ? recorded : rendered);
         if (!canRecordFlags()) return countUnheldFlag(); // Avoid calling event if disabled
 
         if (FLAG_CHANNEL.fire(

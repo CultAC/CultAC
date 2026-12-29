@@ -20,7 +20,9 @@ class ChatTextTest {
                 "",
                 "<red>&c%player% `@everyone` \\n 'x' \"y\"",
                 "Grüße 你好 😀",
-                "login hunter2",
+                "take the l",
+                "I will log off",
+                "where do I login",
             })
     void aMessageIsShownExactly(String message) {
         assertEquals(message, ChatText.message(message));
@@ -33,34 +35,12 @@ class ChatTextTest {
                 "",
                 "home  a ",
                 "log2 a",
-                "pass a",
-                "r hi you",
-                "r hi",
+                "r how are you",
                 "login",
                 "l ",
-                "execute login x"
             })
     void aCommandIsShownExactly(String command) {
         assertEquals("/" + command, ChatText.command(command));
-    }
-
-    @Test
-    void thePasswordOfALoginCommandIsHidden() {
-        assertEquals("/login ***", ChatText.command("login hunter2"));
-        assertEquals("/register ***", ChatText.command("register hunter2 hunter2"));
-        assertEquals("/ChangePassword ***", ChatText.command("ChangePassword old new"));
-        assertEquals("/r ***", ChatText.command("r hunter2  hunter2 "));
-        assertEquals("/l ***", ChatText.command("l hunter2"));
-        assertEquals("/autologin ***", ChatText.command("autologin hunter2"));
-        assertEquals("/changeemailaddress ***", ChatText.command("changeemailaddress hunter2 a@b.c"));
-        assertEquals("/activateSecondFactor ***", ChatText.command("activateSecondFactor hunter2 123456"));
-        assertEquals("\u00A0\\u0001/login ***", ChatText.message("\u00A0\u0001/login hunter2"));
-        assertEquals("/authme:login ***", ChatText.command("authme:login hunter2"));
-        assertEquals("/ login ***", ChatText.command(" login hunter2"));
-        assertEquals("//login ***", ChatText.command("/login hunter2"));
-        assertEquals("/login ***", ChatText.command("login\u00A0hunter2"));
-        assertEquals("/login ***", ChatText.message("/login hunter2"));
-        assertEquals(" /login ***", ChatText.message(" /login hunter2"));
     }
 
     @ParameterizedTest
@@ -76,24 +56,51 @@ class ChatTextTest {
                 "/login hunter2|//login ***",
                 "/ login hunter2|// login ***",
                 "LOGIN hunter2 hunter2|/LOGIN ***",
-                "authme:login hunter2|***",
+                "LOGİN hunter2|/LOGİN ***",
+                "lo\u200Bgin hunter2|/lo\\u200Bgin ***",
+                "login\u00A0hunter2|/login ***",
+                "login\u0001hunter2|***",
+                "authme:login hunter2|/authme:login ***",
+                "plugin:register hunter2|/plugin:register ***",
                 "login:hunter2|***",
                 "login=hunter2|***",
+                "reg:hunter2|***",
+                "l:hunter2|***",
+                "l/hunter2|***",
+                "pass:hunter2|***",
+                "log-in hunter2|***",
+                "loginhunter2|***",
+                "registerhunter2 hunter2|***",
+                "msg Steve login_hunter2|/msg Steve ***",
                 "l hunter2|/l ***",
                 "reg hunter2|/reg ***",
-                "r hunter2 hunter2|/r ***",
-                "r hunter2 hunter3|/r ***",
+                "r hunter2  hunter2 |/r ***",
                 "r hunter2|/r ***",
                 "r how are you|/r how are you",
+                "ChangePassword old new|/ChangePassword ***",
+                "changeemailaddress hunter2 a@b.c|***",
                 "setpass hunter2|/setpass ***",
                 "authenticate hunter2|/authenticate ***",
                 "pin 1234|/pin ***",
+                "verify 123456|/verify ***",
+                "otp 123456|/otp ***",
+                "mfa 123456|/mfa ***",
+                "registrarse hunter2 hunter2|***",
+                "mudarsenha hunter2|***",
+                "sifre hunter2|***",
+                "haslo hunter2|***",
+                "hasło hunter2|***",
+                "giriş hunter2|/giriş ***",
+                "kayıt hunter2|/kayıt ***",
                 "sudo Steve login hunter2|/sudo Steve login ***",
                 "sudo Steve /login hunter2|/sudo Steve /login ***",
+                "sudo Steve l hunter2|/sudo Steve l ***",
+                "execute as Steve run reg hunter2 hunter2|/execute as Steve run reg ***",
                 "msg Steve password:hunter2|/msg Steve ***",
-                "msg Steve my password is hunter2|/msg Steve my password ***",
+                "msg Steve my pass is hunter2|/msg Steve my pass ***",
             })
-    void anUploadedCommandHidesWhatMayBeAPassword(String command, String shown) {
+    void aCommandHidesWhatMayBeAPassword(String command, String shown) {
+        assertEquals(shown, ChatText.command(command));
         assertEquals("command=" + shown, ChatText.uploaded(command, true));
     }
 
@@ -103,16 +110,24 @@ class ChatTextTest {
             ignoreLeadingAndTrailingWhitespace = false,
             value = {
                 "gg well played|gg well played",
-                "where do I login today|where do I login today",
                 "login hunter2|login ***",
-                " login  hunter2| login ***",
-                ".login hunter2|***",
+                ".login hunter2|.login ***",
+                ".l hunter2|.l ***",
+                "l hunter2|l ***",
+                "reg hunter2 hunter2|reg ***",
+                "logar hunter2|logar ***",
+                "pass hunter2|pass ***",
+                "gg /login hunter2|gg /login ***",
+                "gg /l hunter2|gg /l ***",
+                "t /r hunter2 hunter2|t /r ***",
                 "/login hunter2|/login ***",
-                "/l hunter2|/l ***",
                 "password:hunter2|***",
                 "my password is hunter2|my password ***",
+                "my login is hunter2|my login ***",
+                "my code is 123456|my code ***",
             })
-    void anUploadedMessageHidesWhatMayBeAPassword(String message, String shown) {
+    void aMessageHidesWhatMayBeAPassword(String message, String shown) {
+        assertEquals(shown, ChatText.message(message));
         assertEquals("message=" + shown, ChatText.uploaded(message, false));
     }
 
@@ -125,9 +140,6 @@ class ChatTextTest {
             assertTrue(shown.getBytes(StandardCharsets.UTF_8).length <= IntakeWire.MAX_VERBOSE_BYTES, unit);
             assertTrue(shown.endsWith("…"), unit);
         }
-        assertEquals("command=/login ***", ChatText.uploaded("login\u0001hunter2", true));
-        assertEquals("command=/login ***", ChatText.uploaded("login\u00A0hunter2", true));
-        assertEquals("message=\\u0001/login ***", ChatText.uploaded("\u0001/login\nhunter2", false));
     }
 
     @Test

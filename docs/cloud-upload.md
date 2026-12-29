@@ -31,11 +31,11 @@ While the upload is on, each player's session is streamed from the moment they r
   of them.
 - **The text of a message or command that triggers a chat check, with passwords hidden.** A flag of ChatB, ChatC,
   ChatD or ChatE carries the chat message or command that caused it, so it shows with the flag in the portal. The
-  server hides passwords before it sends anything: `***` stands for everything after the name of a login, register or
-  password command, and for everything after a word in any command that may announce a password or code. When it
-  cannot tell whether such a command is safe, only the name is sent. A password typed as an ordinary message, without
-  such a word, cannot be recognized. The text is cut to fit 256 bytes. All other messages and commands stay on the
-  server.
+  server hides passwords before it sends anything: at the first word that names or may announce a password, login or
+  code (`login`, `register`, `reg`, `password`, `code` and the like, in several languages) everything after that word
+  is sent as `***`, and so is the word itself when it is not a known name. This goes by known words: a password typed
+  without one, or after a server's own command of another name, cannot be recognized. The text is cut to fit 256
+  bytes. All other messages and commands stay on the server.
 - **Outcomes.** What the server did with the player's inventory clicks, held-slot changes and hand swaps (the item
   keys and counts left in the slots, cursor and hands), and the player's totem pops. Items are named by their key.
 - **Other players, as the capture sees them.** The entities around the player, and the tab list's entries for other
