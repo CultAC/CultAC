@@ -139,6 +139,16 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (FlightToggle.flyingBeforeAiStep(player) && pose != Pose.SWIMMING && pose != Pose.FALL_FLYING) {
             isSlowed = false;
         }
+        // Entity#updateSwimming can start above the surface while the feet block still contains water.
+        // LocalPlayer#aiStep then skips crouching even if it stops sprinting before travel. A previous
+        // swimming or fall-flying pose can still slow the input through Entity#isVisuallyCrawling.
+        if (isSlowed
+                && pose != Pose.SWIMMING
+                && pose != Pose.FALL_FLYING
+                && result.getSimulationContext().getWorldData().isSwimming()
+                && !result.getSimulationContext().getWorldData().isSwimMayHaveEnded()) {
+            isSlowed = false;
+        }
         // LocalPlayer#aiStep crouches only where the crouching pose fits blocks and entities such as boats
         // (Player#canPlayerFitWithinBlocksAndEntitiesWhen); a player that does not crouch is slowed only crawling.
         if (isSlowed
