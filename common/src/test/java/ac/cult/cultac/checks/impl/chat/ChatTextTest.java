@@ -1,0 +1,71 @@
+package ac.cult.cultac.checks.impl.chat;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class ChatTextTest {
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "gg",
+                "  two  spaces ",
+                "",
+                "<red>&c%player% `@everyone` \\n 'x' \"y\"",
+                "Grüße 你好 😀",
+                "login hunter2",
+            })
+    void aMessageIsShownExactly(String message) {
+        assertEquals(message, ChatText.message(message));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"msg Steve hi", "", "home  a ", "logins hunter2", "loginx a", "login", "l ", "execute login x"})
+    void aCommandIsShownExactly(String command) {
+        assertEquals("/" + command, ChatText.command(command));
+    }
+
+    @Test
+    void thePasswordOfALoginCommandIsHidden() {
+        assertEquals("/login ***", ChatText.command("login hunter2"));
+        assertEquals("/register ***", ChatText.command("register hunter2 hunter2"));
+        assertEquals("/ChangePassword ***", ChatText.command("ChangePassword old new"));
+        assertEquals("/l ***", ChatText.command("l hunter2"));
+        assertEquals("/authme:login ***", ChatText.command("authme:login hunter2"));
+        assertEquals("/ login ***", ChatText.command(" login hunter2"));
+        assertEquals("//login ***", ChatText.command("/login hunter2"));
+        assertEquals("/login ***", ChatText.command("login\u00A0hunter2"));
+        assertEquals("/login ***", ChatText.message("/login hunter2"));
+        assertEquals(" /login ***", ChatText.message(" /login hunter2"));
+    }
+
+    @Test
+    void charactersThatBreakHideOrColourALineAreEscaped() {
+        assertEquals("a\\nb\\r\\tc", ChatText.message("a\nb\r\tc"));
+        assertEquals("\\u001B[31m\\u0000\\u007F", ChatText.message("\u001B[31m\0\u007F"));
+        assertEquals("\\u00A7cred", ChatText.message("\u00A7cred"));
+        assertEquals("\\u202Eabc\\u200B\\u2028", ChatText.message("\u202Eabc\u200B\u2028"));
+        assertEquals("\\uFDD0\\uD83D", ChatText.message("\uFDD0\uD83D"));
+        assertEquals("\\uDB40\\uDC41", ChatText.message("\uDB40\uDC41"));
+        assertEquals("/say a\\nstop", ChatText.command("say a\nstop"));
+    }
+
+    @Test
+    void onlyATextOverTheLimitIsCutAndEndsInAnEllipsis() {
+        String full = "x".repeat(ChatText.MAX_LENGTH);
+        assertEquals(full, ChatText.message(full));
+        String cut = ChatText.message(full + "x");
+        assertEquals("x".repeat(ChatText.MAX_LENGTH - 1) + "…", cut);
+        for (String unit : new String[] {"\n", "😀", "a\u202E"}) {
+            String shown = ChatText.message(unit.repeat(ChatText.MAX_LENGTH));
+            assertTrue(shown.length() <= ChatText.MAX_LENGTH, unit);
+            assertTrue(shown.endsWith("…"), unit);
+            assertFalse(Character.isHighSurrogate(shown.charAt(shown.length() - 2)), unit);
+        }
+    }
+}
