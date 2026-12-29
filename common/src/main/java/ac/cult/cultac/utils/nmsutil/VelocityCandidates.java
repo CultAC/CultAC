@@ -229,9 +229,7 @@ public final class VelocityCandidates {
             // The current applyPostMoveLivingFluidCurrent adds reaches only a player that was out of water.
             boolean dryCurrent = !moved.equals(diff);
             SneakEdgeBackoff.Carry edge =
-                    (!dryCurrent || result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN)
-                                    && !hasUnknownStuckSpeed(lastPrediction)
-                                    && !consumedRequiredStuckSpeedThisMove(result)
+                    !hasUnknownStuckSpeed(lastPrediction) && !consumedRequiredStuckSpeedThisMove(result)
                             ? SneakEdgeBackoff.addDeltaMovements(
                                     result, moved, validPlayerStartingVels, exactStart, dryCurrent)
                             : SneakEdgeBackoff.Carry.UNKNOWN;
@@ -487,7 +485,11 @@ public final class VelocityCandidates {
         // packet-visible move which just completed; it does affect deltaMovement
         // before block speed and travel drag derive the next tick.
         // The current's 0.003 minimum-push test reads deltaMovement before Entity#move zeroes collided axes.
-        Vec3 moving = preCollisionDeltaMovement(result, postMoveDelta);
+        return addFluidCurrent(player, context, postMoveDelta, preCollisionDeltaMovement(result, postMoveDelta));
+    }
+
+    static Vec3 addFluidCurrent(CultPlayer player, SimulationContext context, Vec3 postMoveDelta, Vec3 moving) {
+        PacketEntity vehicle = context.getVehicle();
         Vec3 delta = postMoveDelta;
         if (vehicle == null || vehicle.isLivingEntity()) {
             Vec3 water = WaterCurrent.calculateWaterCurrent(player, context, context.getEnd(), moving);

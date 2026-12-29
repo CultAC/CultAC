@@ -478,11 +478,13 @@ public final class SneakEdgeBackoff {
                 boolean owed = use.required() && itemUse == use.requiredMultiplier();
                 for (float speed : speeds) {
                     Vec3 carry = deltaMovementFrom(
-                            player, result, context, accepted, inWater, itemUse, movingSlowlyFactor, speed);
+                            player, result, context, accepted, inWater, itemUse, movingSlowlyFactor, speed, dryCurrent);
                     tried = true;
                     if (carry == ELSEWHERE) continue;
-                    // LivingEntity#checkFallDamage pushes a player that was out of water by the current after the move.
-                    if (!inWater && dryCurrent) return UNKNOWN;
+                    // After a recent water change the post-move current may belong to the wet world alone.
+                    if (!inWater && dryCurrent && context.getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
+                        return UNKNOWN;
+                    }
                     reproduced |= inWater ? IN_WATER : OUT_OF_WATER;
                     if (reproduced == (IN_WATER | OUT_OF_WATER)) return UNKNOWN;
                     elsewhere = false;
@@ -532,7 +534,8 @@ public final class SneakEdgeBackoff {
             boolean water,
             float itemUseMultiplier,
             float movingSlowlyFactor,
-            float speed) {
+            float speed,
+            boolean dryCurrent) {
         Vec3 delta = delta(
                 player, context, result.getInitialStartingVel(), water, itemUseMultiplier, movingSlowlyFactor, speed);
         if (delta == null) return null;
@@ -552,6 +555,11 @@ public final class SneakEdgeBackoff {
         if (position.distanceToSqr(accepted) > 1.0E-14) return ELSEWHERE;
         if (backedOff.x == delta.x && backedOff.z == delta.z) return NOT_SHORTENED;
 
+        // LivingEntity#checkFallDamage pushes the original deltaMovement after the move,
+        // before Entity#move zeroes collided axes and travel applies ground friction.
+        if (!water && dryCurrent && context.getWorldData().getInWater() == DesyncStatus.FALSE) {
+            delta = VelocityCandidates.addFluidCurrent(player, context, delta, delta);
+        }
         // Entity#restituteMovementAfterCollisions zeroes each collided axis of a player suppressing bounce.
         return new Vec3(
                 CultMath.equal(backedOff.x, movement.x) ? delta.x : 0.0D,
