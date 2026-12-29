@@ -17,11 +17,11 @@ final class JavaBubbleColumnHop {
     private JavaBubbleColumnHop() {}
 
     static boolean hitsWall(
-            CultPlayer player, PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity, boolean exit) {
+            CultPlayer player, PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity, boolean probeHop) {
         var context = result.getSimulationContext();
         var world = context.getWorldData();
         if (scan == null
-                || !exit && (!scan.callbacks() || !world.getBubbleColumn().hasBubbleColumn())
+                || !probeHop && (!scan.callbacks() || !world.getBubbleColumn().hasBubbleColumn())
                 || context.getVehicle() != null
                 || player.isFlying
                 || world.getInWater() != DesyncStatus.TRUE

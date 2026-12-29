@@ -41,6 +41,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class JavaBubbleColumnHopTest {
     private enum Layout {
         WATER,
+        GEYSER,
         UP,
         DOUBLE,
         DOWN,
@@ -204,6 +205,16 @@ class JavaBubbleColumnHopTest {
     @Test
     void ordinaryWaterLeavesTheHopAlone() throws Exception {
         check(exit(ClientVersion.V_26_3, Layout.WATER, RISE, HOP));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_26_2", "V_26_3"})
+    void geyserLaunchesAfterWaterHop(ClientVersion version) throws Exception {
+        // The ordinary dragged rise exceeds the one-water-block cap. The hop puts it below the cap.
+        double launched = HOP + (double) 0.2F;
+        check(exit(version, Layout.GEYSER, RISE, launched));
+        assertRejected(exit(version, Layout.GEYSER, RISE, launched + 0.01), "VerticalOffset");
+        assertRejected(exit(version, Layout.WATER, RISE, launched), "VerticalOffset");
     }
 
     @Test
@@ -399,7 +410,11 @@ class JavaBubbleColumnHopTest {
         try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
             int bubble = BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), layout == Layout.DOWN);
-            int columns = layout == Layout.WATER ? 0 : layout == Layout.DOUBLE ? 2 : 1;
+            int columns = layout == Layout.WATER || layout == Layout.GEYSER ? 0 : layout == Layout.DOUBLE ? 2 : 1;
+            if (layout == Layout.GEYSER) {
+                int erupting = BlockProps.POTENT_SULFUR_STATE.with(BlockIds.POTENT_SULFUR.defaultState(), 3);
+                f.player.compensatedWorld.updateBlock(new BlockPos(0, TOP - 1, 0), erupting);
+            }
             if (layout == Layout.SHIFTED_WALL)
                 f.player.compensatedWorld.updateBlock(new BlockPos(1, TOP + 1, 0), BlockIds.STONE.defaultState());
             if (layout == Layout.SHIFTED_WATER)
