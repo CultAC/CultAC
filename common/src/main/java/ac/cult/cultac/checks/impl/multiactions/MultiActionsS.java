@@ -8,6 +8,7 @@ import ac.cult.cultac.checks.type.LegacyPacketEventSemantics;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.*;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 
 @CheckData(
@@ -23,7 +24,7 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
 
     @Override
     protected void onResume() {
-        swing = false;
+        swing = null;
     }
 
     private boolean flagAction() {
@@ -32,16 +33,16 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
                 : flag();
     }
 
-    private boolean swing;
+    private Hand swing;
 
     @Override
     public void onDecodedPacketReceive(PacketReceiveEvent event) {
-        if (event.getPacket() instanceof ServerboundSwing) {
+        if (event.getPacket() instanceof ServerboundSwing packet) {
             // ClientPacketListener#handleAnimate swings whatever screen is open.
             if (player.serverSwingEcho.isEcho()) return;
-            if (swing) flagAction();
+            if (swing != null) flagAction();
             if (player.openWindow.mustBeOpen()) {
-                swing = true;
+                swing = packet.hand();
                 return;
             }
             if (player.openWindow.mustBeOpen() && flagAction() && shouldModifyPackets()) {
@@ -49,16 +50,18 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
                 player.onPacketCancel();
                 player.closeInventorySafely();
             }
-        } else if (swing && !LegacyPacketEventSemantics.isAsync(event)) {
-            swing = false;
-            if (!(event.getPacket() instanceof InventoryClick click) || !isDropClick(click)) flagAction();
+        } else if (swing != null && !LegacyPacketEventSemantics.isAsync(event)) {
+            Hand hand = swing;
+            swing = null;
+            if (!(event.getPacket() instanceof InventoryClick click) || !isDropClick(click, hand)) flagAction();
         }
     }
 
-    private boolean isDropClick(InventoryClick click) {
+    private boolean isDropClick(InventoryClick click, Hand hand) {
         return switch (click.clickType()) {
             case PICKUP -> click.slot() == -999;
             case QUICK_MOVE -> click.slot() == -999 || player.getInventory().clickMayDropFromResultSlot(click);
+            case SWAP -> hand == Hand.MAIN_HAND && player.getInventory().clickDropsDisplacedStack(click);
             case THROW -> true;
             default -> false;
         };

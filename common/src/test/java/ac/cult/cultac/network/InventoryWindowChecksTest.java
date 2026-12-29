@@ -41,9 +41,11 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.ChatVisibility;
 import ac.cult.cultac.protocol.value.ClientInformation;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.MainHand;
 import ac.cult.cultac.protocol.value.ParticleStatus;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.protocol.value.SwingKind;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -228,6 +230,92 @@ class InventoryWindowChecksTest {
                 flags.unsubscribe(record);
             }
             assertEquals(List.of(expected), flagged);
+        }
+    }
+
+    @Test
+    void aSplitSwapWithoutAClientDropPacketStillFlags() throws Exception {
+        try (var f = client(ClientVersion.V_26_3)) {
+            openScreen(f, 21, "minecraft:enchantment");
+            fillMainInventory(f);
+            setResult(f, 0);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, enchantmentSwap()));
+            verify(check).flag();
+        }
+    }
+
+    private static InventoryClick enchantmentSwap() {
+        return new InventoryClick(
+                21, 0, 0, 0, WindowClickType.SWAP,
+                Map.of(0, ItemUtil.of(ItemTypes.END_CRYSTAL, 1), 29, ItemUtil.of(ItemTypes.END_CRYSTAL, 63)),
+                SimItemStack.EMPTY);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"5,7,carved_pumpkin", "5,40,carved_pumpkin", "42,4,white_bed"})
+    void splitSwapNeedsTheExactPredictionAndMainHand(int target, int button, String item) throws Exception {
+        try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            fillMainInventory(f);
+            var menu = f.player.getInventory().menu;
+            int source = button == 40 ? 45 : 36 + button;
+            var stack = ItemUtil.modelItems().stack("minecraft:" + item, 4);
+            menu.getSlot(source).set(stack);
+            menu.getSlot(target).set(ItemUtil.modelItems().stack("minecraft:iron_helmet", 1));
+            var claims = Map.of(target, stack.copyWithCount(1), source, stack.copyWithCount(3));
+            var click = new InventoryClick(0, 0, target, button, WindowClickType.SWAP, claims, SimItemStack.EMPTY);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            verify(check, never()).flag();
+
+            check.onDecodedPacketReceive(new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY,
+                    ServerboundPackets.SWING, new ServerboundSwing(Hand.OFF_HAND, SwingKind.PUNCH)));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(0, 0, target, button, WindowClickType.SWAP,
+                    Map.of(target, stack.copyWithCount(1), source, stack.copyWithCount(2)), SimItemStack.EMPTY)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(0, 0, target, button, WindowClickType.SWAP,
+                    claims, SimItemStack.EMPTY, (slot, predicted) -> false)));
+            menu.getSlot(target).set(SimItemStack.EMPTY);
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            verify(check, times(4)).flag();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void splitSwapDropsTheDisplacedItemOnlyWhenStorageIsFull(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            openScreen(f, 21, "minecraft:enchantment");
+            fillMainInventory(f);
+            setResult(f, 0);
+            var storage = f.player.getInventory().inventory.getInventoryStorage();
+            var click = enchantmentSwap();
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            verify(check, never()).flag();
+
+            f.player.canInstabuild = true;
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            f.player.canInstabuild = false;
+            storage.setItem(Inventory.SLOT_OFFHAND, result());
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            storage.setItem(Inventory.SLOT_OFFHAND, SimItemStack.EMPTY);
+            storage.setItem(Inventory.ITEMS_START, SimItemStack.EMPTY);
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            verify(check, times(3)).flag();
         }
     }
 
