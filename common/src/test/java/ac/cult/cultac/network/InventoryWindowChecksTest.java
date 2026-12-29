@@ -687,6 +687,20 @@ class InventoryWindowChecksTest {
     }
 
     @Test
+    void creativeSugarThatFitsOnlyPartlySwingsOnce() throws Exception {
+        try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            f.player.canInstabuild = true;
+            var claims = honeyRecipe(f, false);
+            f.player.getInventory().menu.getSlots().get(25).set(ItemUtil.of(ItemTypes.SUGAR, 63));
+            claims.put(0, ItemUtil.of(ItemTypes.SUGAR, 2));
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, true);
+            checkHoney(f, claims, SimItemStack.EMPTY, 2, false);
+        }
+    }
+
+    @Test
     void honeyCraftNoLongerSendsSwingsOn26_3() throws Exception {
         try (var f = client(ClientVersion.V_26_3)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);

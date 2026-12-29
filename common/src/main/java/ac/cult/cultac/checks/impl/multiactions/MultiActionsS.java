@@ -70,7 +70,8 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
         if (click.slot() == 0 && (click.clickType() == WindowClickType.PICKUP
                 || click.clickType() == WindowClickType.QUICK_MOVE
                 || click.clickType() == WindowClickType.SWAP) && player.getInventory().hasHoneyResult()) {
-            return mainHand && count == player.getInventory().honeyResultDrops(click);
+            int drops = player.getInventory().honeyResultDrops(click);
+            if (drops > 0) return mainHand && count == drops;
         }
         if (count != 1) return false;
         return switch (click.clickType()) {
