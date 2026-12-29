@@ -92,6 +92,8 @@ public class PacketEntity {
     public @Nullable RiderInterpolation riderInterpolation;
     /** Where this rider stays until the next Entity#rideTick below its vehicle; null while its vehicle seats it. */
     public @Nullable HeldSeat heldSeat;
+    // A minecart-relative shape from set_passengers, never a simulated rider position.
+    public @Nullable SimpleCollisionBox cartBoatShape;
     // Mutated only through mount and eject, which keep the tracker's passenger count.
     public final List<PacketEntity> passengers = new ArrayList<>(0);
     // The tracker whose entityMap holds this entity; null while untracked.
@@ -1697,6 +1699,7 @@ public class PacketEntity {
             riding.tracker.onPassengerRemoved();
         }
         this.riding = null;
+        cartBoatShape = null;
         if (this.heldSeat != null) {
             this.heldSeat = null;
             if (owner != null) owner.onHeldSeatCleared();

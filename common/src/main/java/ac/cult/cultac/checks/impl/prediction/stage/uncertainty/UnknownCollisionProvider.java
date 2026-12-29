@@ -53,7 +53,12 @@ public final class UnknownCollisionProvider {
         int count = candidates == null ? 0 : candidates.size();
         for (int i = 0; every != null ? every.hasNext() : i < count; i++) {
             PacketEntity entity = every != null ? every.next() : candidates.get(i);
-            if (player.compensatedEntities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) continue;
+            if (player.compensatedEntities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) {
+                if (!inVehicle && player.compensatedEntities.cartBoatCollision(entity, entityBox, scratch)) {
+                    addIntersecting(boxes, entityBox, queryBox);
+                }
+                continue;
+            }
             // EntityGetter#getEntityCollisions never returns the moving vehicle itself, and
             // AbstractBoat#canVehicleCollide rejects anything Entity#isPassengerOfSameVehicle.
             if (inVehicle && player.compensatedEntities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
