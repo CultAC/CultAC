@@ -50,12 +50,10 @@ final class ChatText {
     /** Such aliases that are also words of a chat: in a message they count when it starts with one or as a command. */
     private static final Set<String> SECRET_ALIASES = Set.of("cp", "fcp", "l", "license", "log", "premium");
 
-    /** The names a password is easily typed onto without a space. */
-    private static final Pattern GLUED_NAME = Pattern.compile("(?:reg|pin[0-9]).*");
-
     /** Words that match a rule above and announce nothing. */
     private static final Set<String> ORDINARY = Set.of(
-            "compass", "pwarp", "pwarps", "regain", "regard", "regards", "regen", "region", "regions", "regular");
+            "compass", "pine", "ping", "pinging", "pings", "pink", "pwarp", "pwarps", "regain", "regard", "regards",
+            "regen", "region", "regions", "regular");
 
     /** Words with a {@link #SECRET_PARTS} part that are known to hold nothing else, so they are shown. */
     private static final Set<String> SHOWN_NAMES = Set.of(
@@ -92,7 +90,7 @@ final class ChatText {
     private static final Pattern NOT_NAME = Pattern.compile("[^\\p{L}\\p{N}]+");
     private static final Pattern COMMAND_START = Pattern.compile("[^\\p{L}\\p{N}]+.*");
     /** A command name with its slashes and namespace. */
-    private static final Pattern NAMED = Pattern.compile("[/.!]*(?:([a-z0-9_-]+):)?([a-z0-9]+)");
+    private static final Pattern NAMED = Pattern.compile("[/.!]*+(?:([a-z0-9_-]++):)?+([a-z0-9]++)");
 
     private ChatText() {}
 
@@ -128,13 +126,15 @@ final class ChatText {
             String word = folded(line.substring(at, end));
             boolean named = command || first || COMMAND_START.matcher(word).matches();
             boolean secret = false;
+            boolean reply = false;
             boolean empty = true;
             for (String part : NOT_NAME.split(word)) {
                 if (part.isEmpty()) continue;
                 empty = false;
                 secret |= isSecret(part) || named && SECRET_ALIASES.contains(part);
-                secret |= part.equals("r") && named && (!hasThreeWords(line, next) || !isKnownName(word));
+                reply |= part.equals("r") && named;
             }
+            secret |= reply && (!hasThreeWords(line, next) || !isKnownName(word));
             // A name written with separators inside it.
             secret |= isSecret(NOT_NAME.matcher(word).replaceAll(""));
             if (secret) {
@@ -149,8 +149,8 @@ final class ChatText {
 
     private static boolean isSecret(String part) {
         if (ORDINARY.contains(part)) return false;
-        return SECRET_NAMES.contains(part)
-                || GLUED_NAME.matcher(part).matches()
+        // A password typed onto the name without a space counts too.
+        return SECRET_NAMES.stream().anyMatch(part::startsWith)
                 || SECRET_PARTS.stream().anyMatch(part::contains);
     }
 

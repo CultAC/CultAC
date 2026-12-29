@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -101,7 +102,14 @@ class ChatTextTest {
                 "msg Steve password:hunter2|/msg Steve ***",
                 "msg Steve my pass is hunter2|/msg Steve my pass ***",
                 "reghunter2 hunter2|***",
+                "unreghunter2|***",
+                "signuphunter2|***",
+                "mdphunter2|***",
+                "entrarhunter2|***",
+                "zalogujhunter2|***",
+                "регhunter2|***",
                 "pin1234|***",
+                "pinhunter2|***",
                 "otp123456|***",
                 "pw1 hunter2|***",
                 "setpw hunter2|***",
@@ -159,11 +167,20 @@ class ChatTextTest {
     }
 
     @Test
-    void aLongRunOfAccentsIsReadInLinearTime() {
-        String text = "a" + "\u0301".repeat(16_000) + "\u0316".repeat(16_000);
-        assertTimeout(Duration.ofSeconds(2), () -> {
-            for (int i = 0; i < 20; i++) ChatText.uploaded(text, true);
-        });
+    void aLongTextIsReadInLinearTime() {
+        List<String> texts = List.of(
+                "a" + "\u0301".repeat(16_000) + "\u0316".repeat(16_000),
+                "/".repeat(16_000) + ".r".repeat(8_000) + " a b c",
+                ".r".repeat(16_000) + " a b c",
+                "r a b c ".repeat(4_000),
+                "a:".repeat(16_000) + " a b c",
+                "a-".repeat(16_000),
+                "a ".repeat(16_000));
+        for (String text : texts) {
+            assertTimeout(Duration.ofSeconds(2), () -> {
+                for (int i = 0; i < 20; i++) ChatText.uploaded(text, true);
+            }, text.substring(0, 8));
+        }
     }
 
     @Test
