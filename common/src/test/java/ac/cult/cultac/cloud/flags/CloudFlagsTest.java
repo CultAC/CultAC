@@ -18,10 +18,13 @@ import ac.cult.cultac.checks.impl.cloud.CloudFlagCheckTest;
 import ac.cult.cultac.cloud.CloudSettings;
 import ac.cult.cultac.cloud.Generation;
 import ac.cult.cultac.cloud.Pace;
+import ac.cult.cultac.cloud.bans.BanRunner;
+import ac.cult.cultac.cloud.bans.StaffBans;
 import ac.cult.cultac.manager.FlagServer;
 import ac.cult.cultac.manager.config.TestConfigFiles;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.player.CultPlayer;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -115,6 +118,77 @@ class CloudFlagsTest {
             flag.accept(refusing.contains(player) ? refused : accepted);
             return true;
         }
+
+        @Override
+        public CloudFlags.Subject subject(CloudFlags.Flag flag, Class<? extends CloudFlagCheck> type) {
+            return online.contains(flag.player()) ? new Banned(flag) : null;
+        }
+    };
+
+    /** What staff are told of each ban. */
+    private final List<String> told = Collections.synchronizedList(new ArrayList<>());
+
+    /** Where no flag carries a ban. */
+    private abstract static class FlagHost implements CloudFlags.Host {
+        @Override
+        public CloudFlags.Subject subject(CloudFlags.Flag flag, Class<? extends CloudFlagCheck> type) {
+            throw new AssertionError("a flag without a ban");
+        }
+    }
+
+    private class Banned implements CloudFlags.Subject {
+        private final String about;
+
+        Banned(CloudFlags.Flag flag) {
+            about = flag.why().group();
+        }
+
+        @Override
+        public String name() {
+            return "Steve";
+        }
+
+        @Override
+        public void withheld(String why) {
+            told.add("withheld " + about + ": " + why);
+        }
+
+        @Override
+        public void banned(String command) {
+            told.add("banned " + about + ": " + command);
+        }
+
+        @Override
+        public void failed(String why) {
+            told.add("failed " + about + ": " + why);
+        }
+    }
+
+    private volatile StaffBans.Commands commands = StaffBans.Commands.NONE;
+    /** What the server's own ban command says, and what ran. */
+    private volatile CommandOutcome says = new CommandOutcome(true, "command ran");
+
+    private final List<String> ran = Collections.synchronizedList(new ArrayList<>());
+    private final List<Runnable> stalled = Collections.synchronizedList(new ArrayList<>());
+    private volatile boolean stalls;
+
+    private final StaffBans.Host console = new StaffBans.Host() {
+        @Override
+        public boolean online(UUID player) {
+            return online.contains(player);
+        }
+
+        @Override
+        public void schedule(Runnable task) {
+            if (stalls) stalled.add(task);
+            else task.run();
+        }
+
+        @Override
+        public CompletableFuture<CommandOutcome> dispatch(String command, UUID player) {
+            ran.add(command);
+            return CompletableFuture.completedFuture(says);
+        }
     };
 
     @BeforeAll
@@ -125,6 +199,7 @@ class CloudFlagsTest {
     @BeforeEach
     void start() throws IOException {
         when(accepted.raise((List<String>) any())).thenReturn(true);
+        when(accepted.applies(any())).thenReturn(true);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", this::answer);
         server.start();
@@ -188,8 +263,13 @@ class CloudFlagsTest {
                 generation,
                 handled,
                 pace,
-                seconds -> CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS),
-                managed);
+                CloudFlagsTest::soon,
+                managed,
+                new BanRunner(commands, console, CloudFlagsTest::soon));
+    }
+
+    private static Executor soon(long seconds) {
+        return CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS);
     }
 
     private CloudFlags flags() {
@@ -223,7 +303,7 @@ class CloudFlagsTest {
     private long gets(String serverId) {
         synchronized (seen) {
             return seen.stream()
-                    .filter(s -> s.uri().equals("/api/v1/cloud-flags/pending?server=" + serverId + "&exact=1"))
+                    .filter(s -> s.uri().equals("/api/v1/cloud-flags/pending?server=" + serverId + "&exact=1&bans="))
                     .count();
         }
     }
@@ -247,13 +327,14 @@ class CloudFlagsTest {
         assertEquals(List.of(new Raised(PLAYER, CloudCombat.class)), raised);
         Seen get = seen.get(0);
         assertEquals("GET", get.method());
-        assertEquals("/api/v1/cloud-flags/pending?server=arena-1&exact=1", get.uri());
+        assertEquals("/api/v1/cloud-flags/pending?server=arena-1&exact=1&bans=", get.uri());
         assertEquals("Bearer " + KEY, get.authorization());
         assertEquals("1", get.alerts());
         List<Seen> posts = posts();
         assertEquals(2, posts.size());
         assertEquals(
-                "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1", posts.get(0).uri());
+                "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&bans=",
+                posts.get(0).uri());
         assertEquals("Bearer " + KEY, posts.get(0).authorization());
         assertEquals("1", posts.get(0).alerts());
         assertEquals(
@@ -267,8 +348,12 @@ class CloudFlagsTest {
         online.add(PLAYER);
         pending(flag(FLAG, PLAYER, "CloudCombat"));
         flags("arena-1", host, true).pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals("/api/v1/cloud-flags/pending?server=arena-1&exact=1&config=1", seen.get(0).uri());
-        assertEquals("/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&config=1", posts().get(0).uri());
+        assertEquals(
+                "/api/v1/cloud-flags/pending?server=arena-1&exact=1&config=1&bans=",
+                seen.get(0).uri());
+        assertEquals(
+                "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&config=1&bans=",
+                posts().get(0).uri());
         assertEquals(1, raised.size());
     }
 
@@ -321,7 +406,7 @@ class CloudFlagsTest {
         assertEquals(List.of(new Raised(PLAYER, CloudExploitExperimental.class)), raised);
         assertTrue(posts().stream().noneMatch(post -> post.uri().contains(FLAG)));
         assertEquals(
-                "/api/v1/cloud-flags/" + SECOND + "/claim?exact=1",
+                "/api/v1/cloud-flags/" + SECOND + "/claim?exact=1&bans=",
                 posts().get(0).uri());
     }
 
@@ -337,7 +422,8 @@ class CloudFlagsTest {
         CloudFlags flags = flags();
 
         flags.pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(Set.of(new Raised(PLAYER, CloudCombat.class), new Raised(OTHER, CloudCombat.class)),
+        assertEquals(
+                Set.of(new Raised(PLAYER, CloudCombat.class), new Raised(OTHER, CloudCombat.class)),
                 Set.copyOf(raised));
 
         clock.set(3_599_000);
@@ -388,8 +474,9 @@ class CloudFlagsTest {
                 generation,
                 handled,
                 pace,
-                seconds -> CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS),
-                false);
+                CloudFlagsTest::soon,
+                false,
+                new BanRunner(commands, console, CloudFlagsTest::soon));
 
         flags.pollOnce().handle((next, error) -> next).get(5, TimeUnit.SECONDS);
         assertTrue(raised.isEmpty());
@@ -411,7 +498,7 @@ class CloudFlagsTest {
         }
         pending = many;
         AtomicInteger picked = new AtomicInteger();
-        CloudFlags.Host counting = new CloudFlags.Host() {
+        CloudFlags.Host counting = new FlagHost() {
             @Override
             public boolean online(UUID player) {
                 picked.incrementAndGet();
@@ -541,8 +628,12 @@ class CloudFlagsTest {
 
     @Test
     void anUploadThatIsOffSendsNothing() throws Exception {
-        CloudFlags.configure(CloudSettings.OFF, "arena-1", false);
-        CloudFlags.configure(new CloudSettings(base(), KEY, "{server}", "arena-1", List.of(5), false), null, false);
+        CloudFlags.configure(CloudSettings.OFF, "arena-1", false, StaffBans.Commands.NONE);
+        CloudFlags.configure(
+                new CloudSettings(base(), KEY, "{server}", "arena-1", List.of(5), false),
+                null,
+                false,
+                StaffBans.Commands.NONE);
         Thread.sleep(200);
 
         assertTrue(seen.isEmpty());
@@ -593,7 +684,7 @@ class CloudFlagsTest {
         flag.addProperty("broad", false);
         pending(flag);
         try (FlagServer server = new FlagServer(TestConfigFiles.read(folder, "en"))) {
-            flags("arena-1", new CloudFlags.Host() {
+            flags("arena-1", new FlagHost() {
                         @Override
                         public boolean online(UUID player) {
                             return true;
@@ -613,6 +704,301 @@ class CloudFlagsTest {
         assertResult(results().get(0), FLAG, true, "flagged");
     }
 
+    /** A flag the service bans the player for, as a claim answers it. */
+    private static JsonObject ban() {
+        JsonObject ban = new JsonObject();
+        ban.addProperty("id", FLAG);
+        ban.addProperty("player", PLAYER.toString());
+        ban.addProperty("reason", "Cheating");
+        ban.addProperty("term", "timed");
+        ban.addProperty("durationSeconds", 2_592_000);
+        ban.addProperty("duration", "30d");
+        ban.addProperty("staff", "Gladiator");
+        ban.addProperty("createdAt", 1);
+        ban.addProperty("link", "https://portal.test/players/" + PLAYER);
+        ban.addProperty("group", "Aim and Triggerbot");
+        JsonObject flag = flag(FLAG, PLAYER, "CloudCombat");
+        flag.addProperty("check", "c:SevenDayRule");
+        flag.addProperty("name", "Aim and Triggerbot");
+        flag.addProperty("broad", true);
+        flag.add("ban", ban);
+        return flag;
+    }
+
+    /** A server with a group that alerts, posts to Discord and bans for one flag of the check behind {@link #ban}. */
+    private static void bansOnOneFlag(Path folder) throws IOException {
+        Files.writeString(folder.resolve("punishments.yml"), """
+            Punishments:
+              Cloud:
+                checks: ['CloudCombat']
+                commands: ['1:1 [alert]', '1:1 [webhook]', '1:1 [log]', '1:1 ban %player% %check_name%']
+            punishment-check-name-version: 5
+            cult-config-version: 7
+            """);
+    }
+
+    private final class RealCheck extends FlagHost {
+        private final FlagServer server;
+
+        RealCheck(FlagServer server) {
+            this.server = server;
+        }
+
+        @Override
+        public boolean online(UUID player) {
+            return true;
+        }
+
+        @Override
+        public boolean schedule(UUID player, Class<? extends CloudFlagCheck> type, Consumer<CloudFlagCheck> flag) {
+            flag.accept(server.player.checkManager.getCheck(type));
+            return true;
+        }
+
+        @Override
+        public CloudFlags.Subject subject(CloudFlags.Flag flag, Class<? extends CloudFlagCheck> type) {
+            return new Banned(flag);
+        }
+    }
+
+    @Test
+    void aFlagWithABanReachesNoPunishmentGroup(@TempDir Path folder) throws Exception {
+        commands = BAN;
+        bansOnOneFlag(folder);
+        pending(ban());
+        try (FlagServer server = new FlagServer(TestConfigFiles.read(folder, "en"))) {
+            flags("arena-1", new RealCheck(server)).pollOnce().get(10, TimeUnit.SECONDS);
+            assertEquals(List.of(), server.take());
+            assertEquals(0, server.player.checkManager.getCheck(CloudCombat.class).violations);
+        }
+        assertEquals(List.of("tempban Steve 30d Cheating"), ran);
+        assertResult(results().get(0), FLAG, true, "command ran");
+    }
+
+    @Test
+    void theSameFlagWithoutABanGoesByThePunishmentGroups(@TempDir Path folder) throws Exception {
+        commands = BAN;
+        bansOnOneFlag(folder);
+        JsonObject flag = ban();
+        flag.remove("ban");
+        pending(flag);
+        try (FlagServer server = new FlagServer(TestConfigFiles.read(folder, "en"))) {
+            flags("arena-1", new RealCheck(server)).pollOnce().get(10, TimeUnit.SECONDS);
+            List<String> events = server.take();
+            assertEquals(5, events.size(), events.toString());
+            assertTrue(events.contains("due [webhook]"), events.toString());
+            assertTrue(events.contains("ran ban Flagged CloudCombat"), events.toString());
+        }
+        assertEquals(List.of(), ran);
+        assertEquals(List.of(), told);
+        assertResult(results().get(0), FLAG, true, "flagged");
+    }
+
+    private static final StaffBans.Commands BAN =
+            new StaffBans.Commands("ban %player% %reason%", "tempban %player% %duration% %reason%");
+
+    @Test
+    void aFlagWithABanRunsTheServersOwnCommandOnce() throws Exception {
+        commands = BAN;
+        online.add(PLAYER);
+        pending(ban());
+        CloudFlags flags = flags();
+        flags.pollOnce().get(5, TimeUnit.SECONDS);
+        flags.pollOnce().get(5, TimeUnit.SECONDS);
+
+        assertEquals(
+                "/api/v1/cloud-flags/pending?server=arena-1&exact=1&bans=permanent,timed,server",
+                seen.get(0).uri());
+        assertEquals(
+                "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&bans=permanent,timed,server",
+                posts().get(0).uri());
+        assertEquals(List.of("tempban Steve 30d Cheating"), ran);
+        assertEquals(
+                List.of("banned Aim and Triggerbot: tempban Steve 30d Cheating"),
+                told);
+        assertEquals(1, results().size());
+        assertResult(results().get(0), FLAG, true, "command ran");
+    }
+
+    @Test
+    void aBanIsNotRunWhereTheServerWithholdsPunishmentsOrTakesNoFlag() throws Exception {
+        commands = BAN;
+        online.add(PLAYER);
+        pending(ban());
+        when(accepted.withheld()).thenReturn("observe-only");
+        flags().pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(results().get(0), FLAG, true, "not banned: observe-only");
+        assertEquals(List.of("withheld Aim and Triggerbot: observe-only"), told);
+
+        refusing.add(PLAYER);
+        handled.remove(FLAG);
+        flags().pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(
+                results().get(1), FLAG, true, "not banned: the check is off here, or the player is exempt from it");
+        assertEquals(List.of(), ran);
+        assertEquals(1, told.size(), "nothing is said of an exempt player");
+    }
+
+    @Test
+    void aBanThatCannotRunSaysWhy() throws Exception {
+        online.add(PLAYER);
+        pending(ban());
+        flags().pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(
+                results().get(0),
+                FLAG,
+                false,
+                "not run: no command here runs timed bans: put %duration% in temp-command or command");
+
+        commands = BAN;
+        handled.remove(FLAG);
+        says = new CommandOutcome(false, "unknown command");
+        flags().pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(results().get(1), FLAG, false, "unknown command");
+        assertEquals(2, told.size());
+        assertTrue(told.get(0)
+                .endsWith(
+                        ": not run: no command here runs timed bans: put %duration% in temp-command or" + " command"));
+        assertEquals("failed Aim and Triggerbot: unknown command", told.get(1));
+
+        for (String field : List.of("player", "term")) {
+            JsonObject flag = ban();
+            flag.getAsJsonObject("ban").addProperty(field, field.equals("player") ? OTHER.toString() : "soon");
+            pending(flag);
+            handled.remove(FLAG);
+            int before = raised.size();
+            flags().pollOnce().get(5, TimeUnit.SECONDS);
+            assertResult(results().get(results().size() - 1), FLAG, false, "the ban could not be read");
+            assertEquals(before, raised.size(), "never raised as a flag this server would punish for");
+        }
+        assertEquals(1, ran.size());
+        assertEquals(2, told.size());
+    }
+
+    @Test
+    void aBanWithoutTheGroupItIsForGoesByTheFlagsName() {
+        JsonObject flag = ban();
+        flag.getAsJsonObject("ban").remove("group");
+        CloudFlags.Flag read = CloudFlags.flag(flag);
+        assertEquals("Aim and Triggerbot", read.why().group());
+        flag.remove("check");
+        flag.remove("name");
+        assertEquals("CloudCombat", CloudFlags.flag(flag).why().group());
+    }
+
+    /** This server, with staff messages of an expansion that does not fit it. */
+    private CloudFlags.Host silent(boolean beforeTheBan) {
+        return new CloudFlags.Host() {
+            @Override
+            public boolean online(UUID player) {
+                return host.online(player);
+            }
+
+            @Override
+            public boolean schedule(UUID player, Class<? extends CloudFlagCheck> type, Consumer<CloudFlagCheck> flag) {
+                try {
+                    return host.schedule(player, type, flag);
+                } catch (NoClassDefFoundError failure) {
+                    return true;
+                }
+            }
+
+            @Override
+            public CloudFlags.Subject subject(CloudFlags.Flag flag, Class<? extends CloudFlagCheck> type) {
+                if (beforeTheBan) throw new NoClassDefFoundError("gone");
+                return new Banned(flag) {
+                    @Override
+                    public void banned(String command) {
+                        throw new NoClassDefFoundError("gone");
+                    }
+
+                    @Override
+                    public void failed(String why) {
+                        throw new NoClassDefFoundError("gone");
+                    }
+
+                    @Override
+                    public void withheld(String why) {
+                        throw new IllegalStateException("no staff here");
+                    }
+                };
+            }
+        };
+    }
+
+    @Test
+    void aBanWhoseStaffMessageFailsIsStillReported() throws Exception {
+        commands = BAN;
+        online.add(PLAYER);
+        pending(ban());
+        flags("arena-1", silent(false)).pollOnce().get(5, TimeUnit.SECONDS);
+        assertEquals(1, ran.size());
+        assertResult(results().get(0), FLAG, true, "command ran");
+
+        handled.remove(FLAG);
+        says = new CommandOutcome(false, "unknown command");
+        flags("arena-1", silent(false)).pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(results().get(1), FLAG, false, "unknown command");
+
+        handled.remove(FLAG);
+        when(accepted.withheld()).thenReturn("observe-only");
+        flags("arena-1", silent(false)).pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(results().get(2), FLAG, true, "not banned: observe-only");
+        assertEquals(2, ran.size());
+    }
+
+    @Test
+    void aBanWhosePlayerCannotBeReadIsReportedAndThePollerGoesOn() throws Exception {
+        commands = BAN;
+        online.add(PLAYER);
+        pending(ban());
+        flags("arena-1", silent(true)).pollOnce().get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(), ran);
+        assertResult(results().get(0), FLAG, false, "the flag failed");
+    }
+
+    @Test
+    void aBanForACheckThisServerTurnedOffIsNotRun() throws Exception {
+        commands = BAN;
+        online.add(PLAYER);
+        pending(ban());
+        when(accepted.applies(new CloudCause("Aim and Triggerbot", "c:SevenDayRule", true)))
+                .thenReturn(false);
+        flags().pollOnce().get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(), ran);
+        assertEquals(List.of(), told);
+        assertResult(
+                results().get(0), FLAG, true, "not banned: the check is off here, or the player is exempt from it");
+    }
+
+    @Test
+    void aBanTheServersThreadNeverTakesIsGivenUpUnrun() throws Exception {
+        commands = BAN;
+        stalls = true;
+        online.add(PLAYER);
+        pending(ban());
+        flags().pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(results().get(0), FLAG, false, "not run: the server was busy");
+        stalled.forEach(Runnable::run);
+        assertEquals(List.of(), ran);
+    }
+
+    @Test
+    void aBanStillWaitingAtAReloadIsLetGo() throws Exception {
+        commands = BAN;
+        stalls = true;
+        online.add(PLAYER);
+        pending(ban());
+        CompletableFuture<Long> round = flags().pollOnce();
+        waitFor(() -> !stalled.isEmpty());
+        generation.next();
+        stalled.forEach(Runnable::run);
+        round.get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(), ran);
+        assertEquals(List.of(), results());
+        assertFalse(handled.contains(FLAG));
+    }
+
     @Test
     void theFlagRaisesOneViolationOfItsCheckOnThePacketThread() throws Exception {
         OfflineCultTestBootstrap.installConfig();
@@ -624,7 +1010,7 @@ class CloudFlagsTest {
             AtomicReference<Thread> packetThread = new AtomicReference<>();
             loop.submit(() -> packetThread.set(Thread.currentThread())).sync();
             AtomicReference<Thread> flaggedOn = new AtomicReference<>();
-            CloudFlags.Host packetHost = new CloudFlags.Host() {
+            CloudFlags.Host packetHost = new FlagHost() {
                 @Override
                 public boolean online(UUID uuid) {
                     return uuid.equals(PLAYER);

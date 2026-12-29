@@ -97,10 +97,11 @@ public final class CloudService {
         LabelClient.refreshCatalogWhile(settings.enabled());
         String ownId = CloudServerIds.own(settings.serverIdTemplate(), settings.proxyId(), proxy);
         StaffBans.maxPerMinute(config.getIntElse("cloud.staff-ban.max-per-minute", StaffBans.DEFAULT_MAX_PER_MINUTE));
-        StaffBans.configure(settings, StaffBans.Commands.read(config), ownId, proxy);
+        StaffBans.Commands commands = StaffBans.Commands.read(config);
+        StaffBans.configure(settings, commands, ownId, proxy);
         BanReporter.configure(settings, ownId);
         boolean managed = CloudModule.manages(config);
-        CloudFlags.configure(settings, ownId, managed);
+        CloudFlags.configure(settings, ownId, managed, commands);
         CloudConfig.configure(settings, ownId, proxy, managed);
         CloudCapture.uplinks(UPLINKS);
         CloudCapture.uncaptured(UncapturedServers.of(config.getStringListElse("cloud.uncaptured-servers", List.of())));

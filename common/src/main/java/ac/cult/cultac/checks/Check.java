@@ -431,7 +431,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         return !cloudVerboseOnly && records() && flagsApply();
     }
 
-    private boolean flagsApply() {
+    protected final boolean flagsApply() {
         return !switchedOff
                 && !stoppedInLobby()
                 && !player.isDisabled()
