@@ -53,6 +53,14 @@ public interface HostContext {
 
     Object wrap(Object value, Object user);
 
+    /**
+     * Unwraps a handle created by {@link #wrap}, returning the underlying object when the handle is live, {@code null}
+     * when the handle has been detached, or {@code value} when it is not a handle.
+     */
+    default Object unwrap(Object value) {
+        return value;
+    }
+
     CompletionStage<String> update(String filename);
 
     List<String> status();

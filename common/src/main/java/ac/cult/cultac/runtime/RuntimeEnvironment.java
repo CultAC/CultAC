@@ -62,6 +62,22 @@ public final class RuntimeEnvironment {
                 : (AbstractCheck) context.wrap(check, check instanceof Check impl ? impl.getPlayer() : null);
     }
 
+    /**
+     * Unwraps a reload-host API handle to its underlying object, returning {@code null} for a detached handle or
+     * {@code value} when no host is bound, the loader predates {@link HostContext#unwrap}, or {@code value} is not a
+     * handle.
+     */
+    public static Object unwrap(Object value) {
+        HostContext host = context;
+        if (host == null || value == null) return value;
+        try {
+            return host.unwrap(value);
+        } catch (LinkageError | UnsupportedOperationException unsupported) {
+            // TODO(cultLoaderVersion>7): remove once every supported loader implements HostContext#unwrap.
+            return value;
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public static Supplier<String> outwardVerbose(Supplier<String> supplier) {
         return context == null ? supplier : (Supplier<String>) context.wrap(supplier);

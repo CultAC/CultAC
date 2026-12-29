@@ -7,6 +7,7 @@ import java.util.*;
 final class HostApiRouter {
     private final GenerationManager manager;
     private final IdentityHashMap<Object, Handle> handles = new IdentityHashMap<>();
+    private final IdentityHashMap<Object, List<Handle>> handlesByUser = new IdentityHashMap<>();
     /** The handles callers alone hold, still to be severed when their generation retires. */
     private final Set<Handle> unkept = Collections.newSetFromMap(new WeakHashMap<>());
 
@@ -116,7 +117,10 @@ final class HostApiRouter {
         if (value.getClass().getClassLoader() == manager.parentLoader()) return value;
         var handle = handles.get(value);
         if (handle != null) {
-            if (handle.user == null && user != null) handle.user = user;
+            if (handle.user == null && user != null) {
+                handle.user = user;
+                indexByUser(user, handle);
+            }
             return handle.proxy;
         }
         var contracts = new LinkedHashSet<Class<?>>();
@@ -129,9 +133,17 @@ final class HostApiRouter {
         }
         handle = new Handle(owner, value, user, contracts.toArray(Class<?>[]::new));
         // Only unbinding a user removes its handles, so a user that is not bound must never get one kept here.
-        if (user == null || manager.bound(user)) handles.put(value, handle);
-        else unkept.add(handle);
+        if (user == null || manager.bound(user)) {
+            handles.put(value, handle);
+            if (user != null) indexByUser(user, handle);
+        } else {
+            unkept.add(handle);
+        }
         return handle.proxy;
+    }
+
+    private void indexByUser(Object user, Handle handle) {
+        handlesByUser.computeIfAbsent(user, ignored -> new ArrayList<>(4)).add(handle);
     }
 
     private static void collect(Class<?> type, Set<Class<?>> interfaces) {
@@ -155,9 +167,22 @@ final class HostApiRouter {
         return value;
     }
 
+    Object tryUnwrap(Object value) {
+        if (value != null
+                && Proxy.isProxyClass(value.getClass())
+                && Proxy.getInvocationHandler(value) instanceof Handle handle) {
+            return handle.target;
+        }
+        return value;
+    }
+
     synchronized void detach(String owner) {
         handles.values().removeIf(handle -> sever(handle, owner));
         unkept.removeIf(handle -> sever(handle, owner));
+        handlesByUser.values().removeIf(owned -> {
+            owned.removeIf(handle -> handle.owner == null);
+            return owned.isEmpty();
+        });
     }
 
     private static boolean sever(Handle handle, String owner) {
@@ -169,13 +194,16 @@ final class HostApiRouter {
     }
 
     synchronized void detachUser(Object user) {
-        handles.entrySet().removeIf(entry -> {
-            if (entry.getValue().user != user) return false;
-            entry.getValue().owner = null;
-            entry.getValue().target = null;
-            entry.getValue().user = null;
-            return true;
-        });
+        if (user == null) return;
+        List<Handle> owned = handlesByUser.remove(user);
+        if (owned == null) return;
+        for (Handle handle : owned) {
+            Object target = handle.target;
+            if (target != null) handles.remove(target, handle);
+            handle.owner = null;
+            handle.target = null;
+            handle.user = null;
+        }
     }
 
     void initialize(String owner) throws Exception {
