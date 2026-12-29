@@ -52,17 +52,17 @@ import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.cult.cultac.utils.anticheat.NettyScheduler;
 import ac.cult.cultac.utils.blockplace.ClientFluidShapes;
-import ac.cult.cultac.utils.blockplace.UseSwing;
 import ac.cult.cultac.utils.blockplace.LookPlaceRecheck;
+import ac.cult.cultac.utils.blockplace.UseSwing;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.BoatData;
 import ac.cult.cultac.utils.data.ClientAttackStrength;
 import ac.cult.cultac.utils.data.ClientBundleDrops;
 import ac.cult.cultac.utils.data.ClientCombatAttributes;
 import ac.cult.cultac.utils.data.ClientCrystalOptimizer;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ClientSideCrystals;
 import ac.cult.cultac.utils.data.ClientSideProjectiles;
-import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.ClientSwimState;
 import ac.cult.cultac.utils.data.LocalPortalProcess;
@@ -954,13 +954,26 @@ public class CultPlayer implements GrimUser {
      * needs the tick's own ping.
      */
     private void endServerTick(int kind, int serverTick) {
-        user.executeAfterWrites(
-                kind == PING_LEADING && serverTick == 0
-                        ? endEstimatedServerTick
-                        : () -> endServerTickAfterWrites(kind, serverTick));
+        if (kind == PING_LEADING && serverTick == 0) {
+            CultConnection connection = user.getCultConnection();
+            if (connection.isCoalescingBackendFlush()) {
+                if (!connection.isPreparingWrites() && connection.currentProvingPing() > 0) {
+                    // Ensure endBackendBurstComplete still flushes the open bundle if the host skips readCompleted.
+                    connection.markBackendFlushDeferred();
+                    return;
+                }
+                connection.executeAfterWritesDeferredFlush(endEstimatedServerTickDeferred);
+                return;
+            }
+            user.executeAfterWrites(endEstimatedServerTick);
+            return;
+        }
+        user.executeAfterWrites(() -> endServerTickAfterWrites(kind, serverTick));
     }
 
     private final Runnable endEstimatedServerTick = () -> endServerTickAfterWrites(PING_LEADING, 0);
+    private final CultConnection.WriteTask endEstimatedServerTickDeferred =
+            new CultConnection.WriteTask(endEstimatedServerTick, false);
 
     private void endServerTickAfterWrites(int kind, int serverTick) {
         PlayerObserver observer = this.observer;

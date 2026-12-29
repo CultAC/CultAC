@@ -15,7 +15,6 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
@@ -151,15 +150,19 @@ public final class PacketEntityMovingBlock extends PacketEntity {
 
     /** {@code Entity#collide} without a step height: {@code collideBoundingBox} against blocks. */
     private Vec3 collide(CultPlayer player, Vec3 from, Vec3 delta) {
-        SimpleCollisionBox box = box(player, from);
         CollisionBoxPool pool = CollisionBoxPool.current();
         int mark = pool.mark();
+        int boxMark = pool.markBoxes();
+        int listMark = pool.markLists();
         try {
-            List<SimpleCollisionBox> colliders = new ArrayList<>();
+            SimpleCollisionBox box = toBoundingBox(
+                    player,
+                    GetBoundingBox.getPacketEntityBoundingBox(pool.box(), player, from.x, from.y, from.z, this));
+            List<SimpleCollisionBox> colliders = pool.list();
             // CollisionContext.of(this entity) at its own feet.
             Collisions.getCollisionBoxes(
                     player,
-                    box.copy().expandToCoordinate(delta.x, delta.y, delta.z),
+                    pool.copyOf(box).expandToCoordinate(delta.x, delta.y, delta.z),
                     colliders,
                     false,
                     from.y,
@@ -170,6 +173,8 @@ public final class PacketEntityMovingBlock extends PacketEntity {
             return Collisions.collideBoundingBoxLegacy(
                     delta, box, colliders, Collisions.getAxisStepOrder(delta));
         } finally {
+            pool.releaseLists(listMark);
+            pool.releaseBoxes(boxMark);
             pool.release(mark);
         }
     }

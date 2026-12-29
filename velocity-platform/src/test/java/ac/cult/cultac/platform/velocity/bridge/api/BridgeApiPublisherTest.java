@@ -204,10 +204,13 @@ class BridgeApiPublisherTest {
 
     @Test
     void flagFiredWithReloadHostHandlesIsSentWithItsCatalogIndex() throws ReflectiveOperationException {
-        bindHost(new HandleHost().context());
+        HandleHost host = new HandleHost(true);
+        bindHost(host.context());
         try {
             FakeBridgeSession session = fake(playerId, true, ListenerKind.FLAG.flag());
             publisher.onReady(session);
+            // Sending the catalog must not wrap checks eagerly on join or switch.
+            assertEquals(0, host.wrappedCount());
             session.sent.clear();
             GrimUser outwardUser = RuntimeEnvironment.outwardUser(user);
             AbstractCheck outwardCheck = RuntimeEnvironment.outwardCheck(second);
@@ -222,11 +225,43 @@ class BridgeApiPublisherTest {
             assertEquals(3.0, flag.violations());
             assertEquals("wrapped", flag.verbose());
             assertEquals(1, publisher.checkIndex(session, second));
+            assertEquals(1, publisher.checkIndex(session, outwardCheck));
+            // Only the user and the flagging check were wrapped; the other check stays unwrapped.
+            assertEquals(2, host.wrappedCount());
 
             session.sent.clear();
             publisher.flagOwnedBy(u -> u == user);
             assertFalse(bus.get(FlagEvent.class).fire(outwardUser, outwardCheck, () -> "owned"));
             assertTrue(session.sent.isEmpty());
+        } finally {
+            bindHost(null);
+        }
+    }
+
+    @Test
+    void flagFiredWithLegacyReloadHostWithoutUnwrapStillResolvesWithoutWrappingOtherChecks()
+            throws ReflectiveOperationException {
+        HandleHost host = new HandleHost(false);
+        bindHost(host.context());
+        try {
+            FakeBridgeSession session = fake(playerId, true, ListenerKind.FLAG.flag());
+            publisher.onReady(session);
+            assertEquals(0, host.wrappedCount());
+            session.sent.clear();
+
+            GrimUser outwardUser = RuntimeEnvironment.outwardUser(user);
+            AbstractCheck outwardCheck = RuntimeEnvironment.outwardCheck(second);
+            when(second.getViolations()).thenReturn(1.0);
+
+            assertFalse(bus.get(FlagEvent.class).fire(outwardUser, outwardCheck, () -> "legacy"));
+            Flag flag = session.first(Flag.class);
+            assertEquals(1, flag.checkIdx());
+            assertEquals(2.0, flag.violations());
+            assertEquals("legacy", flag.verbose());
+            assertEquals(2, host.wrappedCount());
+
+            host.detach(second);
+            assertEquals(-1, publisher.checkIndex(session, outwardCheck));
         } finally {
             bindHost(null);
         }
@@ -240,7 +275,26 @@ class BridgeApiPublisherTest {
 
     /** Mirrors the reload host's API boundary: one cached delegating handle per object, verbose rendered eagerly. */
     private static final class HandleHost implements InvocationHandler {
+        private final boolean supportsUnwrap;
         private final Map<Object, Object> handles = new IdentityHashMap<>();
+        private final Map<Object, Object> targets = new IdentityHashMap<>();
+        private final Set<Object> detached = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+
+        HandleHost(boolean supportsUnwrap) {
+            this.supportsUnwrap = supportsUnwrap;
+        }
+
+        int wrappedCount() {
+            return handles.size();
+        }
+
+        void detach(Object target) {
+            Object handle = handles.remove(target);
+            if (handle != null) {
+                targets.remove(handle);
+                detached.add(handle);
+            }
+        }
 
         HostContext context() {
             return (HostContext) Proxy.newProxyInstance(
@@ -249,6 +303,12 @@ class BridgeApiPublisherTest {
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) {
+            if (method.getName().equals("unwrap")) {
+                if (!supportsUnwrap) throw new UnsupportedOperationException(method.getName());
+                Object value = args[0];
+                if (detached.contains(value)) return null;
+                return targets.getOrDefault(value, value);
+            }
             if (!method.getName().equals("wrap")) throw new UnsupportedOperationException(method.getName());
             Object value = args[0];
             if (value instanceof Supplier<?> supplier) {
@@ -262,16 +322,22 @@ class BridgeApiPublisherTest {
                         if (contract.getName().startsWith("ac.grim.grimac.api.")) contracts.add(contract);
                     }
                 }
-                return Proxy.newProxyInstance(
+                Object wrapped = Proxy.newProxyInstance(
                         BridgeApiPublisherTest.class.getClassLoader(),
                         contracts.toArray(Class<?>[]::new),
-                        (handle, call, callArgs) -> call.getDeclaringClass() == Object.class
-                                ? switch (call.getName()) {
+                        (handle, call, callArgs) -> {
+                            if (call.getDeclaringClass() == Object.class) {
+                                return switch (call.getName()) {
                                     case "equals" -> handle == callArgs[0];
                                     case "hashCode" -> System.identityHashCode(handle);
                                     default -> "handle";
-                                }
-                                : call.invoke(target, callArgs));
+                                };
+                            }
+                            if (detached.contains(handle)) throw new IllegalStateException("detached");
+                            return call.invoke(target, callArgs);
+                        });
+                targets.put(wrapped, target);
+                return wrapped;
             });
         }
     }

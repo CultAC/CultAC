@@ -118,11 +118,62 @@ final class VelocityConnectionAdapter implements PlatformConnection {
         removeBackendObserver();
         Channel backend = current == null ? null : VelocityBackendChannels.channel(current);
         if (backend == null) return;
-        var observer = new VelocityBackendTickObserver(partial -> {
-            if (nativePlayer.getCurrentServer().orElse(null) != current) return;
-            long now = System.nanoTime();
-            if (connection.owner().inEventLoop()) inlineBurstEnd.execute(partial, now);
-            else connection.execute(() -> backendTicks.onBurstEnd(partial, now));
+        var observer = new VelocityBackendTickObserver(new VelocityBackendTickObserver.BurstListener() {
+            private boolean onActiveClientLoop() {
+                return nativePlayer.getCurrentServer().orElse(null) == current
+                        && connection.owner() == connection.channel().eventLoop()
+                        && connection.channel().eventLoop().inEventLoop();
+            }
+
+            @Override
+            public boolean beforeRead() {
+                if (!onActiveClientLoop()) return false;
+                connection.beginBackendBurstRead();
+                return true;
+            }
+
+            @Override
+            public void afterRead(boolean active) {
+                if (active) connection.endBackendBurstRead();
+            }
+
+            @Override
+            public void onBurstEnd(boolean partial) {
+                if (nativePlayer.getCurrentServer().orElse(null) != current) return;
+                long now = System.nanoTime();
+                if (connection.owner().inEventLoop()) {
+                    boolean coalesce =
+                            connection.owner() == connection.channel().eventLoop();
+                    if (coalesce) connection.beginBackendBurstRead();
+                    try {
+                        inlineBurstEnd.execute(partial, now);
+                    } finally {
+                        if (coalesce) connection.endBackendBurstRead();
+                    }
+                } else {
+                    connection.execute(() -> backendTicks.onBurstEnd(partial, now));
+                }
+            }
+
+            @Override
+            public boolean beforeReadCompleteFlush() {
+                if (!onActiveClientLoop()) return false;
+                connection.beginBackendBurstComplete();
+                return true;
+            }
+
+            @Override
+            public void afterReadCompleteFlush(boolean active) {
+                if (active) connection.endBackendBurstComplete();
+            }
+
+            @Override
+            public void onInactive() {
+                if (connection.owner() == connection.channel().eventLoop()
+                        && connection.channel().eventLoop().inEventLoop()) {
+                    connection.flushDeferredBackendBurst();
+                }
+            }
         });
         backend.eventLoop().execute(() -> {
             if (backend.isActive() && backend.pipeline().get(VelocityBackendTickObserver.NAME) == null)

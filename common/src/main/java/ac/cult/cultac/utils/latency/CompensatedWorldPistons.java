@@ -453,6 +453,11 @@ public final class CompensatedWorldPistons {
         return context.getFromMaximumExtent().union(context.getToMaxPose());
     }
 
+    /** Whether {@link #pushOnLastClientTick} has any active tick-end pistons to test. */
+    public boolean hasTickEndPistons() {
+        return !activePistons.isEmpty() && usesClientTickEndPistonPhase();
+    }
+
     /** Every push the pass that ended this client tick may have given {@code playerBox}; empty when none. */
     public SimpleCollisionBox pushOnLastClientTick(SimpleCollisionBox playerBox) {
         // These boxes describe the block-entity phase captured at tick-end.

@@ -42,6 +42,16 @@ public final class CheckNames {
     /** {@code punishments.yml}: the version of the names its groups select checks by. */
     public static final String PUNISHMENTS_KEY = "punishment-check-name-version";
 
+    private static final int[] NO_VERSIONS = new int[0];
+    private static final String[] NO_NAMES = new String[0];
+    private static final ClassValue<@Nullable CheckNames> BY_CLASS = new ClassValue<>() {
+        @Override
+        protected @Nullable CheckNames computeValue(Class<?> type) {
+            CheckData data = type.getAnnotation(CheckData.class);
+            return data == null ? null : of(data);
+        }
+    };
+
     private final String latest;
     // Ascending by the last version each former name was held in.
     private final int[] lastVersions;
@@ -54,7 +64,12 @@ public final class CheckNames {
     }
 
     public static @NotNull CheckNames of(@NotNull String latest) {
-        return new CheckNames(latest, new int[0], new String[0]);
+        return new CheckNames(latest, NO_VERSIONS, NO_NAMES);
+    }
+
+    /** Cached {@link CheckNames} for the {@link CheckData} annotation declared on {@code type}, or null. */
+    public static @Nullable CheckNames forClass(@NotNull Class<?> type) {
+        return BY_CLASS.get(type);
     }
 
     public static @NotNull CheckNames of(@NotNull CheckData data) {

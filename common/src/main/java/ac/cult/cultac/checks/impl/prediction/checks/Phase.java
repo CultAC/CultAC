@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
+import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.UnsentSlotStart;
@@ -25,7 +26,6 @@ import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -57,8 +57,9 @@ public class Phase extends Check implements PostPredictionListener {
     }
 
     SimpleCollisionBox oldBox = null;
-    // Read only within one checkMovement call; never stored.
+    // Read only within one checkMovement call; never stored outside oldBox's resized view.
     private final SimpleCollisionBox newBoxScratch = new SimpleCollisionBox();
+    private final SimpleCollisionBox oldBoxResizedScratch = new SimpleCollisionBox();
     // The ride-tick seat oldBox last started from or a teleport replaced; each seat is a fresh Vec3.
     private Vec3 seatTaken;
     // LivingEntity#tick refreshes a scale attribute's dimensions after travel; the prediction travels with the box.
@@ -144,53 +145,64 @@ public class Phase extends Check implements PostPredictionListener {
         // Entity.refreshDimensions resizes the client box in place before travel.
         // Compare movement against that resized history, including after shrinking.
         if (!bedrock && oldBox != null) {
-            oldBox = boxAt(
-                    new Vec3((oldBox.minX + oldBox.maxX) / 2.0, oldBox.minY, (oldBox.minZ + oldBox.maxZ) / 2.0),
-                    1.8f,
-                    false);
+            double cx = (oldBox.minX + oldBox.maxX) / 2.0;
+            double cy = oldBox.minY;
+            double cz = (oldBox.minZ + oldBox.maxZ) / 2.0;
+            oldBox = boxAt(oldBoxResizedScratch, cx, cy, cz, 1.8f, false);
         }
         SimpleCollisionBox newBox = boxAt(newBoxScratch, location, 0.6f, bedrock);
 
-        List<SimpleCollisionBox> boxes = new ArrayList<>();
+        CollisionBoxPool pool = CollisionBoxPool.current();
+        int mark = pool.mark();
+        int listMark = pool.markLists();
         SimpleCollisionBox savedBox = player.boundingBox;
         try {
+            List<SimpleCollisionBox> boxes = pool.list();
             // Bedrock callbacks run before position commit; query dynamic shapes at the destination.
             if (bedrock) player.boundingBox = boxAt(location, 1.8f, false);
-            double bottom = bedrock ? location.y : player.y;
-            if (travelActor == null) Collisions.getCollisionBoxes(player, newBox, boxes, false, bottom);
-            else Collisions.getCollisionBoxes(player, newBox, boxes, false, bottom, travelActor);
-        } finally {
-            player.boundingBox = savedBox;
-        }
-
-        Map<BlockPos, GhostBlockMitigator.GhostData> ghostDataMap = player.getGhostBlockMitigator().unknownStuff;
-        boolean hasGhostBlocks = !ghostDataMap.isEmpty();
-
-        for (int i = 0, size = boxes.size(); i < size; i++) {
-            SimpleCollisionBox box = boxes.get(i);
-            if (intersects(newBox, box, bedrock) && !intersects(oldBox, box, bedrock)) {
-                BlockPos blockPos = BlockPos.containing(
-                        (box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2);
-                int state = player.compensatedWorld.getBlockStateIdAt(blockPos);
-                // We don't attempt to calculate the many ways a block can be updated
-                if (ClientBlockProperties.isConnectingBlock(state)) {
-                    continue;
+            try {
+                double bottom = bedrock ? location.y : player.y;
+                if (travelActor == null) {
+                    Collisions.getCollisionBoxes(player, newBox, boxes, false, bottom, pool);
+                } else {
+                    Collisions.getCollisionBoxes(player, newBox, boxes, false, bottom, travelActor, pool);
                 }
-
-                // Simply resync if the player has ghost blocks.
-                if (!bedrock && entersNothingInClientLevel(newBox, location)) {
-                    player.getSetbackTeleportUtil().executeForceResync("client blocks");
-                } else if (hasGhostBlocks) {
-                    final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
-                    setbackUtil.executeForceResync("phase");
-                } else if (flagWithSetback()) {
-                    final String playerName = player.getName();
-                    LogUtil.info(playerName + "'s box is " + newBox);
-                    LogUtil.info(playerName + "'s box was " + oldBox);
-                    LogUtil.info(playerName + " | Block box is " + box);
-                }
-                return;
+            } finally {
+                player.boundingBox = savedBox;
             }
+
+            Map<BlockPos, GhostBlockMitigator.GhostData> ghostDataMap = player.getGhostBlockMitigator().unknownStuff;
+            boolean hasGhostBlocks = !ghostDataMap.isEmpty();
+
+            for (int i = 0, size = boxes.size(); i < size; i++) {
+                SimpleCollisionBox box = boxes.get(i);
+                if (intersects(newBox, box, bedrock) && !intersects(oldBox, box, bedrock)) {
+                    BlockPos blockPos = BlockPos.containing(
+                            (box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2);
+                    int state = player.compensatedWorld.getBlockStateIdAt(blockPos);
+                    // We don't attempt to calculate the many ways a block can be updated
+                    if (ClientBlockProperties.isConnectingBlock(state)) {
+                        continue;
+                    }
+
+                    // Simply resync if the player has ghost blocks.
+                    if (!bedrock && entersNothingInClientLevel(newBox, location)) {
+                        player.getSetbackTeleportUtil().executeForceResync("client blocks");
+                    } else if (hasGhostBlocks) {
+                        final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
+                        setbackUtil.executeForceResync("phase");
+                    } else if (flagWithSetback()) {
+                        final String playerName = player.getName();
+                        LogUtil.info(playerName + "'s box is " + newBox);
+                        LogUtil.info(playerName + "'s box was " + oldBox);
+                        LogUtil.info(playerName + " | Block box is " + box);
+                    }
+                    return;
+                }
+            }
+        } finally {
+            pool.releaseLists(listMark);
+            pool.release(mark);
         }
 
         oldBox = historyBox;
@@ -207,32 +219,42 @@ public class Phase extends Check implements PostPredictionListener {
         Vec3 from = new Vec3((oldBox.minX + oldBox.maxX) / 2.0, oldBox.minY, (oldBox.minZ + oldBox.maxZ) / 2.0);
         boolean broken = world.unsentSlotStart().holdBroken(from, location);
         if (!broken && !world.holdsClientOnlyMeeting(from, location)) return false;
-        List<SimpleCollisionBox> boxes = new ArrayList<>();
+        CollisionBoxPool pool = CollisionBoxPool.current();
+        int mark = pool.mark();
+        int listMark = pool.markLists();
         world.setClientOnlyView(true);
         try {
-            Collisions.getCollisionBoxes(player, newBox, boxes, false, player.y);
+            List<SimpleCollisionBox> boxes = pool.list();
+            Collisions.getCollisionBoxes(player, newBox, boxes, false, player.y, pool);
+            for (int i = 0, size = boxes.size(); i < size; i++) {
+                SimpleCollisionBox box = boxes.get(i);
+                if (!intersects(newBox, box, false) || intersects(oldBox, box, false)) continue;
+                if (broken) world.unsentSlotStart().releaseBroken();
+                return false;
+            }
+            return true;
         } finally {
             world.setClientOnlyView(false);
+            pool.releaseLists(listMark);
+            pool.release(mark);
         }
-        for (int i = 0, size = boxes.size(); i < size; i++) {
-            SimpleCollisionBox box = boxes.get(i);
-            if (!intersects(newBox, box, false) || intersects(oldBox, box, false)) continue;
-            if (broken) world.unsentSlotStart().releaseBroken();
-            return false;
-        }
-        return true;
     }
 
     private SimpleCollisionBox boxAt(Vec3 location, float height, boolean bedrock) {
-        return boxAt(new SimpleCollisionBox(), location, height, bedrock);
+        return boxAt(new SimpleCollisionBox(), location.x, location.y, location.z, height, bedrock);
     }
 
     private SimpleCollisionBox boxAt(SimpleCollisionBox out, Vec3 location, float height, boolean bedrock) {
+        return boxAt(out, location.x, location.y, location.z, height, bedrock);
+    }
+
+    private SimpleCollisionBox boxAt(
+            SimpleCollisionBox out, double x, double y, double z, float height, boolean bedrock) {
         float scale = player.isBedrockMovement()
                 ? 1.0f
                 : Float.isNaN(travelScale) ? player.dimensionScale : travelScale;
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                out, location.x, location.y, location.z, 0.6f * scale, height * scale);
+                out, x, y, z, 0.6f * scale, height * scale);
         return bedrock ? box.expand(-BEDROCK_PENETRATION_INSET) : box;
     }
 

@@ -15,6 +15,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
+import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.KnownInput;
@@ -639,22 +640,31 @@ public class HorizontalAnalyzer implements EngineCheck {
 
     private static int flushFaces(CultPlayer player, SimpleCollisionBox box, double moved, Collisions.Axis axis) {
         double probe = SimpleCollisionBox.COLLISION_EPSILON;
-        List<SimpleCollisionBox> colliders = player.entityCollisionBoxes();
-        SimpleCollisionBox query = axis == Collisions.Axis.X
-                ? box.copy().expand(2 * probe, 0.0D, 0.0D)
-                : box.copy().expand(0.0D, 0.0D, 2 * probe);
-        Collisions.getCollisionBoxes(player, query, colliders, false, box.minY);
-        int faces = 0;
-        if (moved >= -probe
-                && Collisions.collideAxis(probe, box, colliders, axis, SimpleCollisionBox.AxisEpsilon.JAVA) != probe) {
-            faces |= POSITIVE_FACE;
+        CollisionBoxPool pool = CollisionBoxPool.current();
+        int mark = pool.mark();
+        int boxMark = pool.markBoxes();
+        try {
+            List<SimpleCollisionBox> colliders = player.entityCollisionBoxes();
+            SimpleCollisionBox query = axis == Collisions.Axis.X
+                    ? pool.copyOf(box).expand(2 * probe, 0.0D, 0.0D)
+                    : pool.copyOf(box).expand(0.0D, 0.0D, 2 * probe);
+            Collisions.getCollisionBoxes(player, query, colliders, false, box.minY, pool);
+            int faces = 0;
+            if (moved >= -probe
+                    && Collisions.collideAxis(probe, box, colliders, axis, SimpleCollisionBox.AxisEpsilon.JAVA)
+                            != probe) {
+                faces |= POSITIVE_FACE;
+            }
+            if (moved <= probe
+                    && Collisions.collideAxis(-probe, box, colliders, axis, SimpleCollisionBox.AxisEpsilon.JAVA)
+                            != -probe) {
+                faces |= NEGATIVE_FACE;
+            }
+            return faces;
+        } finally {
+            pool.release(mark);
+            pool.releaseBoxes(boxMark);
         }
-        if (moved <= probe
-                && Collisions.collideAxis(-probe, box, colliders, axis, SimpleCollisionBox.AxisEpsilon.JAVA)
-                        != -probe) {
-            faces |= NEGATIVE_FACE;
-        }
-        return faces;
     }
 
     /**

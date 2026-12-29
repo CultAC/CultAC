@@ -38,7 +38,8 @@ public class Check extends CultProcessor implements AbstractCheck {
     public double violations;
     private long lastViolationTime;
     private boolean lastFlagStoredBinaryVerbose;
-    private final VerboseBuf verbose = new VerboseBuf();
+    @Getter(AccessLevel.NONE)
+    private @Nullable VerboseBuf verbose;
 
     // Touched only on the player's packet thread, and only while a FlagArbiter defers flags.
     @Getter(AccessLevel.NONE)
@@ -110,7 +111,7 @@ public class Check extends CultProcessor implements AbstractCheck {
 
         final CheckData checkData = this.getClass().getAnnotation(CheckData.class);
         if (checkData != null) {
-            this.names = CheckNames.of(checkData);
+            this.names = CheckNames.forClass(this.getClass());
             this.declaredConfigName = checkData.configName();
             this.defaultDecay = checkData.decay();
             this.defaultSetbackVL = checkData.setback();
@@ -559,7 +560,12 @@ public class Check extends CultProcessor implements AbstractCheck {
     }
 
     protected final @NotNull VerboseBuf verbose() {
-        return verbose;
+        VerboseBuf buffer = verbose;
+        if (buffer == null) {
+            buffer = new VerboseBuf();
+            verbose = buffer;
+        }
+        return buffer;
     }
 
     public final boolean flagWithSetback() {

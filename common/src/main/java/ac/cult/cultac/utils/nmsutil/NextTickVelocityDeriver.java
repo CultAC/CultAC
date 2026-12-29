@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -20,6 +21,7 @@ public final class NextTickVelocityDeriver {
     public static final class Scratch {
         private ReusableVelocitySet candidates = new ReusableVelocitySet();
         private ReusableVelocitySet transformed = new ReusableVelocitySet();
+        private final ArrayList<Vec3> frictions = new ArrayList<>(4);
         private boolean taken;
 
         public Scratch take() {
@@ -31,6 +33,7 @@ public final class NextTickVelocityDeriver {
         public void release() {
             candidates = recycle(candidates);
             transformed = recycle(transformed);
+            frictions.clear();
             taken = false;
         }
 
@@ -80,26 +83,51 @@ public final class NextTickVelocityDeriver {
         Set<Vec3> candidates = VelocityCandidates.derive(
                 result, lastPrediction, diff, scratch == null ? new HashSet<>() : scratch.candidates, scratch != null);
         return transformCandidatesForNextTick(
-                player, result, candidates, scratch == null ? new HashSet<>() : scratch.transformed, geysers);
+                player,
+                result,
+                candidates,
+                scratch == null ? new HashSet<>() : scratch.transformed,
+                scratch == null ? null : scratch.frictions,
+                geysers);
     }
 
     private static Set<Vec3> transformCandidatesForNextTick(
-            CultPlayer player, PredictionResult result, Set<Vec3> candidates, Set<Vec3> transformed, boolean geysers) {
+            CultPlayer player,
+            PredictionResult result,
+            Set<Vec3> candidates,
+            Set<Vec3> transformed,
+            ArrayList<Vec3> scratchFrictions,
+            boolean geysers) {
         float additionalBlockFriction = BlockSpeedFactors.nextTickForResult(player, result);
 
         List<Boolean> onGroundStates =
                 result.getSimulationContext().getLastOnGround().getStates();
         for (Vec3 vel : candidates) {
             for (int i = 0; i < onGroundStates.size(); i++) {
-                List<Vec3> travelled = TravelVelocityTransformer.transform(
-                        player,
-                        onGroundStates.get(i),
-                        result.getSimulationContext().getStart(),
-                        vel,
-                        result,
-                        additionalBlockFriction);
-                for (int j = 0; j < travelled.size(); j++) {
-                    transformed.add(travelled.get(j));
+                if (scratchFrictions != null) {
+                    scratchFrictions.clear();
+                    TravelVelocityTransformer.transformInto(
+                            player,
+                            onGroundStates.get(i),
+                            result.getSimulationContext().getStart(),
+                            vel,
+                            result,
+                            additionalBlockFriction,
+                            scratchFrictions);
+                    for (int j = 0, size = scratchFrictions.size(); j < size; j++) {
+                        transformed.add(scratchFrictions.get(j));
+                    }
+                } else {
+                    List<Vec3> travelled = TravelVelocityTransformer.transform(
+                            player,
+                            onGroundStates.get(i),
+                            result.getSimulationContext().getStart(),
+                            vel,
+                            result,
+                            additionalBlockFriction);
+                    for (int j = 0; j < travelled.size(); j++) {
+                        transformed.add(travelled.get(j));
+                    }
                 }
             }
         }

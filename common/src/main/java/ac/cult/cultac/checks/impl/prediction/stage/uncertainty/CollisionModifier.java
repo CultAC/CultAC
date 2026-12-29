@@ -79,6 +79,15 @@ public class CollisionModifier implements UncertaintyHandler {
     private final ResolvedSteps resolvedSteps = new ResolvedSteps();
     private final CollideAxisData.Reusable reusableResult = new CollideAxisData.Reusable();
     private boolean reuseNextResult;
+    // Three-generation ring of probe results for Java ticks: each generation stays untouched while the previous tick's
+    // committed prediction or an in-tick sibling prediction (e.g. withheld-position travel vs keyed travel) still reads
+    // its CollideAxisData.
+    public static final int RESULT_POOL_GENERATIONS = 3;
+    private static final int RESULT_POOL_CAP = 64;
+    @SuppressWarnings("unchecked")
+    private final ArrayList<CollideAxisData.Reusable>[] resultPools = new ArrayList[RESULT_POOL_GENERATIONS];
+    private ArrayList<CollideAxisData.Reusable> activeResultPool;
+    private int activeResultPoolUsed;
     private static final int GATHER_MEMO_LIMIT = 256;
     /** Shapes#collide's distance below which any collider in the swept box stops the move. */
     private static final double SHAPES_COLLIDE_MIN_DISTANCE = 1.0E-7;
@@ -689,6 +698,37 @@ public class CollisionModifier implements UncertaintyHandler {
         reuseNextResult = reuse;
     }
 
+    /** True while a tick-scoped result pool is open on this probe. */
+    public boolean hasOpenResultPool() {
+        return activeResultPool != null;
+    }
+
+    /**
+     * Opens generation {@code generation} ({@code 0 <= generation < RESULT_POOL_GENERATIONS}) for probes in the current
+     * prediction, resetting its cursor. Callers must pass a generation not referenced by any live prediction and close
+     * it via {@link #closeResultPool()}.
+     */
+    public void openResultPool(int generation) {
+        ArrayList<CollideAxisData.Reusable> pool = resultPools[generation];
+        if (pool == null) resultPools[generation] = pool = new ArrayList<>();
+        activeResultPool = pool;
+        activeResultPoolUsed = 0;
+    }
+
+    public void closeResultPool() {
+        activeResultPool = null;
+        activeResultPoolUsed = 0;
+    }
+
+    CollideAxisData.Reusable nextPooledResult() {
+        if (activeResultPool == null || activeResultPoolUsed >= RESULT_POOL_CAP) return null;
+        int slot = activeResultPoolUsed++;
+        if (slot < activeResultPool.size()) return activeResultPool.get(slot);
+        CollideAxisData.Reusable created = new CollideAxisData.Reusable();
+        activeResultPool.add(created);
+        return created;
+    }
+
     /**
      * With {@code enabled}, serves a probe whose block gather has the same raw arguments as the last one from that
      * gather's colliders until {@link #closeGatherMemo}. A hit is exact only while the gather's other inputs (world,
@@ -880,7 +920,7 @@ public class CollisionModifier implements UncertaintyHandler {
                         dimensions,
                         followCandidateVerticalMovement,
                         collisions,
-                        null);
+                        nextPooledResult());
                 blocks.setUnknown(List.copyOf(found));
                 return blocks;
             }
@@ -963,7 +1003,7 @@ public class CollisionModifier implements UncertaintyHandler {
                             dimensions,
                             followCandidateVerticalMovement,
                             collisions,
-                            null));
+                            nextPooledResult()));
                     collisions.subList(blocks, collisions.size()).clear();
                 }
                 return EntityWorldCollisions.of(results, worlds);
@@ -980,7 +1020,7 @@ public class CollisionModifier implements UncertaintyHandler {
                 dimensions,
                 followCandidateVerticalMovement,
                 collisions,
-                reuse ? reusableResult : null);
+                reuse ? reusableResult : nextPooledResult());
         if (shapesCollideStopsFall(player, context, playerPos, candidate, stuckSpeed, dimensions, actor)) {
             blocks.combineYNeg(true, 0.0D);
         }

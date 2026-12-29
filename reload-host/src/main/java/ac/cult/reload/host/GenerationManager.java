@@ -1301,6 +1301,10 @@ public final class GenerationManager implements AutoCloseable {
             return api.wrap(generation.id, value, user);
         }
 
+        public Object unwrap(Object value) {
+            return api.tryUnwrap(value);
+        }
+
         public CompletionStage<String> update(String filename) {
             return GenerationManager.this.update(filename);
         }

@@ -2,6 +2,9 @@ package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import ac.cult.blocksim.engine.shapes.Shapes;
@@ -178,6 +181,76 @@ public class CollisionModifierTest {
 
     private static SimulationContext context() {
         return context(null);
+    }
+
+    @Test
+    public void threeGenerationResultPoolKeepsPriorGenerationsIsolatedAndReusesOnWrap() {
+        CollisionModifier modifier = new CollisionModifier();
+        assertNull(modifier.nextPooledResult());
+
+        modifier.openResultPool(0);
+        assertTrue(modifier.hasOpenResultPool());
+        CollideAxisData.Reusable g0 = modifier.nextPooledResult();
+        g0.reset().combineX(true, 0.25D, 1);
+        modifier.closeResultPool();
+        assertFalse(modifier.hasOpenResultPool());
+
+        // Second generation (e.g. travelled) leaves generation 0 (lastPrediction) untouched.
+        modifier.openResultPool(1);
+        CollideAxisData.Reusable g1 = modifier.nextPooledResult();
+        assertNotSame(g0, g1);
+        g1.reset().combineX(true, -0.5D, -1);
+        modifier.closeResultPool();
+
+        // Third generation (e.g. byKeys in the same tick) leaves both generation 0 and 1 untouched.
+        modifier.openResultPool(2);
+        CollideAxisData.Reusable g2 = modifier.nextPooledResult();
+        assertNotSame(g0, g2);
+        assertNotSame(g1, g2);
+        g2.reset().combineX(false, 0.1D, 0);
+        modifier.closeResultPool();
+
+        assertEquals(0.25D, g0.getX().getResult(), 0.0D);
+        assertEquals(-0.5D, g1.getX().getResult(), 0.0D);
+        assertEquals(0.1D, g2.getX().getResult(), 0.0D);
+
+        // Reopening generation 0 reuses its slot without allocating and leaves generations 1 and 2 intact.
+        modifier.openResultPool(0);
+        assertSame(g0, modifier.nextPooledResult());
+        for (int i = 1; i < 64; i++) assertNotSame(g0, modifier.nextPooledResult());
+        assertNull("pool past cap must fall back to unpooled allocation", modifier.nextPooledResult());
+        modifier.closeResultPool();
+        assertEquals(-0.5D, g1.getX().getResult(), 0.0D);
+        assertEquals(0.1D, g2.getX().getResult(), 0.0D);
+    }
+
+    @Test
+    public void circularInputVecMatchesHandleCircularInputBitForBitAndReturnsPlainVec3() {
+        Vec3[] starts = {
+            new Vec3(0.0D, -0.0D, 0.0D),
+            new Vec3(0.1D, -0.0784D, -0.2D),
+            new PredVector(new Vec3(0.1D, -0.0784D, -0.2D)).withY(0.42D, "jump"),
+            new PredVector(new Vec3(0.0D, -0.0D, 0.0D))
+        };
+        Vec3[] ends = {
+            new Vec3(0.0D, -0.0D, 0.0D),
+            new Vec3(0.1D, 0.5D, -0.2D),
+            new Vec3(0.35D, -0.0784D, 0.15D),
+            new Vec3(-1.0D, 0.0D, 2.0D)
+        };
+        double[] radii = {0.0D, 0.05D, 0.1D, 1.0D};
+        for (Vec3 start : starts) {
+            for (Vec3 end : ends) {
+                for (double radius : radii) {
+                    Vec3 expected = UncertaintyHelper.handleCircularInput(new PredVector(start), end, radius);
+                    Vec3 actual = UncertaintyHelper.circularInputVec(start, end, radius);
+                    assertSame(Vec3.class, actual.getClass());
+                    assertEquals(Double.doubleToRawLongBits(expected.x), Double.doubleToRawLongBits(actual.x));
+                    assertEquals(Double.doubleToRawLongBits(expected.y), Double.doubleToRawLongBits(actual.y));
+                    assertEquals(Double.doubleToRawLongBits(expected.z), Double.doubleToRawLongBits(actual.z));
+                }
+            }
+        }
     }
 
     private static SimulationContext context(PacketEntity vehicle) {

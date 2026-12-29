@@ -51,6 +51,42 @@ class CollisionBoxPoolBoxesTest {
         pool.releaseBoxes(mark);
     }
 
+    @Test
+    void pooledListsReuseWithinMarkDropOversizedAndOverflowSafely() {
+        CollisionBoxPool pool = CollisionBoxPool.current();
+        int outer = pool.markLists();
+        try {
+            ArrayList<SimpleCollisionBox> first = pool.list();
+            first.add(new SimpleCollisionBox(0, 0, 0, 1, 1, 1));
+            int inner = pool.markLists();
+            try {
+                ArrayList<SimpleCollisionBox> second = pool.list();
+                assertNotSame(first, second);
+                assertEquals(0, second.size());
+                // Grow past the retained-list cap so release drops the oversized backing array.
+                for (int i = 0; i < 80; i++) second.add(new SimpleCollisionBox(i, 0, 0, i + 1, 1, 1));
+                ArrayList<SimpleCollisionBox> overflow = null;
+                for (int i = 0; i < 10; i++) overflow = pool.list();
+                assertEquals(0, overflow.size());
+            } finally {
+                pool.releaseLists(inner);
+            }
+            assertEquals(1, first.size());
+            ArrayList<SimpleCollisionBox> freshSecond = pool.list();
+            assertEquals(0, freshSecond.size());
+        } finally {
+            pool.releaseLists(outer);
+        }
+        assertEquals(outer, pool.markLists());
+        int reuseMark = pool.markLists();
+        try {
+            ArrayList<SimpleCollisionBox> reused = pool.list();
+            assertEquals(0, reused.size());
+        } finally {
+            pool.releaseLists(reuseMark);
+        }
+    }
+
     private static double bits(Random random) {
         return random.nextInt(8) == 0 ? -0.0 : random.nextGaussian() * 4;
     }

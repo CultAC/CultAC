@@ -3,6 +3,9 @@ package ac.cult.cultac.checks;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -37,6 +40,16 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class CheckNamesTest {
+    @Test
+    void forClassCachesNamesPerAnnotatedClass() {
+        CheckNames first = CheckNames.forClass(AttackEntityVisibility.class);
+        assertNotNull(first);
+        assertSame(first, CheckNames.forClass(AttackEntityVisibility.class));
+        assertEquals("AttackMobVisibility", first.in(1));
+        assertEquals("AttackEntityVisibility", first.in(2));
+        assertNull(CheckNames.forClass(Object.class));
+    }
+
     @Test
     void aCheckKeepsAFormerNameUpToTheVersionItWasRenamedAfter() {
         CheckNames names = CheckNames.of("AttackEntityVisibility").formerly(1, "AttackMobVisibility");

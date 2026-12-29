@@ -3,7 +3,6 @@ package ac.cult.cultac.platform.velocity;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
-import java.util.function.Consumer;
 
 /**
  * Reports where the backend's bursts end, at the head of the backend channel.
@@ -17,28 +16,72 @@ final class VelocityBackendTickObserver extends ChannelInboundHandlerAdapter {
     static final String NAME = "cult-backend-ticks";
     private static final int MAX_LENGTH_SHIFT = 21;
 
-    private final Consumer<Boolean> burstEnd;
+    @FunctionalInterface
+    interface BurstListener {
+        default boolean beforeRead() {
+            return false;
+        }
+
+        default void afterRead(boolean active) {}
+
+        void onBurstEnd(boolean partial);
+
+        default boolean beforeReadCompleteFlush() {
+            return false;
+        }
+
+        default void afterReadCompleteFlush(boolean active) {}
+
+        default void onInactive() {}
+    }
+
+    private final BurstListener listener;
     private int remaining;
     private int length;
     private int shift;
 
-    VelocityBackendTickObserver(Consumer<Boolean> burstEnd) {
-        this.burstEnd = burstEnd;
+    VelocityBackendTickObserver(BurstListener listener) {
+        this.listener = listener;
     }
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
         if (msg instanceof ByteBuf buf) scan(buf);
-        ctx.fireChannelRead(msg);
+        boolean coalescing = listener.beforeRead();
+        try {
+            ctx.fireChannelRead(msg);
+        } finally {
+            listener.afterRead(coalescing);
+        }
     }
 
     @Override
     public void channelReadComplete(ChannelHandlerContext ctx) {
+        boolean ending = false;
         try {
-            burstEnd.accept(insideFrame());
+            listener.onBurstEnd(insideFrame());
+            ending = listener.beforeReadCompleteFlush();
         } finally {
-            ctx.fireChannelReadComplete();
+            try {
+                ctx.fireChannelReadComplete();
+            } finally {
+                listener.afterReadCompleteFlush(ending);
+            }
         }
+    }
+
+    @Override
+    public void channelInactive(ChannelHandlerContext ctx) {
+        try {
+            listener.onInactive();
+        } finally {
+            ctx.fireChannelInactive();
+        }
+    }
+
+    @Override
+    public void handlerRemoved(ChannelHandlerContext ctx) {
+        listener.onInactive();
     }
 
     boolean insideFrame() {

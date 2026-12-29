@@ -82,6 +82,13 @@ public final class CultConnection
     // Owned by the outbound connection executor. The encoder opens a flush bundle with a
     // leading ping and closes it at the next actual Netty flush.
     private boolean flushBundleOpen;
+    // Bound for the lifetime of CultEncoder on this channel; readable on the channel loop outside prepare().
+    private java.util.function.IntSupplier encoderProvingPing;
+    // Channel-loop-only state while Velocity's backend read/readComplete runs ahead of readCompleted()'s flush.
+    private boolean coalescingBackendFlush;
+    private boolean endingBackendBurst;
+    private boolean backendFlushDeferred;
+    private boolean backendFlushSeen;
 
     /** The encoder has written the opening delimiter of a flush bundle and not yet closed it. */
     public boolean flushBundleOpen() {
@@ -102,8 +109,75 @@ public final class CultConnection
         return source != null && isPreparingWrites() ? source.getAsInt() : 0;
     }
 
+    /**
+     * The latest proving ping on the outbound encoder when read on the channel loop (with the channel loop owning
+     * packets), including outside {@link #isPreparingWrites()}; 0 otherwise.
+     */
+    public int currentProvingPing() {
+        if (owner() != channel.eventLoop() || !sendsOnChannelLoopNow()) return 0;
+        var source = isPreparingWrites() ? flushPingSource : encoderProvingPing;
+        return source != null ? source.getAsInt() : 0;
+    }
+
     public void flushPingSource(@org.jetbrains.annotations.Nullable java.util.function.IntSupplier source) {
         flushPingSource = source;
+    }
+
+    public void encoderProvingPing(@org.jetbrains.annotations.Nullable java.util.function.IntSupplier source) {
+        encoderProvingPing = source;
+    }
+
+    /** True while a backend burst on this channel loop is about to end in the host's own flush. */
+    public boolean isCoalescingBackendFlush() {
+        return coalescingBackendFlush && sendsOnChannelLoopNow();
+    }
+
+    /** True while the host's backend readComplete flush is running on this channel loop. */
+    public boolean isEndingBackendBurst() {
+        return endingBackendBurst && sendsOnChannelLoopNow();
+    }
+
+    public void beginBackendBurstRead() {
+        if (sendsOnChannelLoopNow()) coalescingBackendFlush = true;
+    }
+
+    public void endBackendBurstRead() {
+        coalescingBackendFlush = false;
+    }
+
+    public void beginBackendBurstComplete() {
+        if (sendsOnChannelLoopNow()) {
+            endingBackendBurst = true;
+            backendFlushSeen = false;
+        }
+    }
+
+    public void endBackendBurstComplete() {
+        endingBackendBurst = false;
+        if (backendFlushSeen) {
+            backendFlushDeferred = false;
+            backendFlushSeen = false;
+        } else if (backendFlushDeferred) {
+            backendFlushDeferred = false;
+            if (removed == null && channel.isActive()) channel.flush();
+        }
+    }
+
+    public void flushDeferredBackendBurst() {
+        coalescingBackendFlush = false;
+        endingBackendBurst = false;
+        if (backendFlushDeferred) {
+            backendFlushDeferred = false;
+            if (removed == null && channel.isActive()) channel.flush();
+        }
+    }
+
+    public void markBackendFlushDeferred() {
+        backendFlushDeferred = true;
+    }
+
+    public void markBackendFlushSeen() {
+        if (endingBackendBurst) backendFlushSeen = true;
     }
 
     /** Takes over the ids of CultAC pings written for a player removed from this connection. */
@@ -629,11 +703,30 @@ public final class CultConnection
         return writeMessage(new WriteTask(Objects.requireNonNull(task)));
     }
 
+    /** Like {@link #executeAfterWrites}, letting the host's upcoming end-of-burst flush send any written frames. */
+    public void executeAfterWritesDeferredFlush(WriteTask task) {
+        Objects.requireNonNull(task);
+        if (owner.inEventLoop() && reentrantWriter != null) {
+            reentrantWriter.accept(task, channel.newPromise());
+        } else if (sendsOnChannelLoopNow()) {
+            if (removed == null) {
+                channel.write(task, channel.newPromise());
+                backendFlushDeferred = true;
+            }
+        } else {
+            executeAfterWrites(task.action());
+        }
+    }
+
     public boolean isPreparingWrites() {
         return owner.inEventLoop() && reentrantWriter != null;
     }
 
-    public record WriteTask(Runnable action) {}
+    public record WriteTask(Runnable action, boolean flush) {
+        public WriteTask(Runnable action) {
+            this(action, true);
+        }
+    }
 
     public void reentrantWriter(BiConsumer<Object, ChannelPromise> writer) {
         reentrantWriter = writer;

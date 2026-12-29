@@ -140,7 +140,12 @@ public class EntityPush implements UncertaintyHandler {
             return;
         }
 
-        List<Vec3> pushCandidates = new ArrayList<>();
+        List<PacketEntity> boats = state.getEntities().boats();
+        if (boats.isEmpty()) {
+            return;
+        }
+
+        List<Vec3> pushCandidates = null;
         double startX = state.getStart().x, startY = state.getStart().y, startZ = state.getStart().z;
         SimpleCollisionBox playerBox = null;
         long localPlayerTickOrder = player.compensatedEntities.getSelf().getClientTickOrder();
@@ -152,7 +157,6 @@ public class EntityPush implements UncertaintyHandler {
         // ticks before LocalPlayer can push the player before LocalPlayer#sendPosition
         // in the same tick; a later-ticking remote boat pushes after sendPosition and
         // is carried into the following player-body tick.
-        List<PacketEntity> boats = state.getEntities().boats();
         for (int i = 0, size = boats.size(); i < size; i++) {
             PacketEntity entity = boats.get(i);
             if (!entity.isBoat()
@@ -173,11 +177,14 @@ public class EntityPush implements UncertaintyHandler {
             if (playerBox == null) {
                 playerBox = GetBoundingBox.getBoundingBoxFromPosAndSize(startX, startY, startZ, 0.6f, 1.8f);
             }
+            if (pushCandidates == null) {
+                pushCandidates = new ArrayList<>();
+            }
             addPossibleBoatPushes(
                     pushCandidates, getBoatPushCollisionCandidatesForNextTick(entity), playerBox, state.getStart());
         }
 
-        if (pushCandidates.isEmpty()) {
+        if (pushCandidates == null || pushCandidates.isEmpty()) {
             return;
         }
 
