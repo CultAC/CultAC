@@ -16,7 +16,6 @@ import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.FluidFallingAdjustedMovement;
 import ac.cult.cultac.utils.nmsutil.Friction;
 import java.util.List;
 
@@ -88,12 +87,21 @@ public class Ladder implements UncertaintyHandler {
                 // AbstractNautilus#travelInWater replaces LivingEntity#travelInWater and its climbing 0.2.
                 if (last.getInWater().determineOptimistically()
                         && !(lastResult.getSimulationContext().getVehicle() instanceof PacketEntityNautilus)) {
-                    Vec3 modified = start.withY(0.2D * 0.8F);
-                    modified = FluidFallingAdjustedMovement.getFluidFallingAdjustedMovement(
-                            player, grav, falling, modified);
-                    double carried = startingClimb(player, start, modified.y);
-                    maximumPossibleY = Math.max(maximumPossibleY, carried);
-                    minimumPossibleY = Math.min(minimumPossibleY, carried);
+                    // LivingEntity#travelInWater applies fluid gravity before the next tick's sprint command.
+                    SimulationContext previous = lastResult.getSimulationContext();
+                    DesyncStatus sprint = previous.getVehicle() == null
+                            ? previous.getIsSprinting()
+                            : DesyncStatus.fromBoolean(player.isSprinting);
+                    Vec3 climb = start.withY(0.2D * 0.8F);
+                    List<Boolean> states = sprint.getStates();
+                    for (int i = 0; i < states.size(); i++) {
+                        double y = states.get(i) || grav == 0
+                                ? climb.y
+                                : Friction.applyFluidGravity(grav, falling, climb).y;
+                        double carried = startingClimb(player, start, y);
+                        maximumPossibleY = Math.max(maximumPossibleY, carried);
+                        minimumPossibleY = Math.min(minimumPossibleY, carried);
+                    }
                 }
                 if (!last.mustBeInLiquid()) {
                     Integer levitation = lastResult.getSimulationContext().getLevitationAmplifier();

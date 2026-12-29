@@ -9,12 +9,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -28,6 +31,8 @@ class JavaWaterloggedClimbStartTest {
             new ServerboundPlayerInput(false, false, false, false, true, false, false);
     private static final ServerboundPlayerInput FORWARD_JUMP =
             new ServerboundPlayerInput(true, false, false, false, true, false, false);
+    private static final ServerboundPlayerInput FORWARD_SPRINT_JUMP =
+            new ServerboundPlayerInput(true, false, false, false, true, false, true);
     private static final double FALL = -0.5;
     private static final Vec3 ABOVE = new Vec3(0.5, FLOOR_Y + 2.1, 0.5);
     /** LivingEntity#travelInAir after the climb's 0.2. */
@@ -82,6 +87,47 @@ class JavaWaterloggedClimbStartTest {
         try (var f = climbBesideLava(version)) {
             assertRejected(climbTick(f, WET_CLIMB + 0.04F + 0.02), "VerticalOffset");
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void stoppingSprintCannotApplyGravityToThePreviousClimb(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            climbInWater(f, true);
+            command(f, PlayerCommandAction.STOP_SPRINTING);
+            f.input(JUMP);
+            assertExact(climbTick(f, 0.2 * 0.8F + 0.04F));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void startingSprintCannotSkipGravityOnThePreviousClimb(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            climbInWater(f, false);
+            command(f, PlayerCommandAction.START_SPRINTING);
+            f.input(FORWARD_SPRINT_JUMP);
+            assertRejected(climbTick(f, 0.2 * 0.8F + 0.04F), "VerticalOffset");
+        }
+    }
+
+    private static void climbInWater(JavaTickFixture f, boolean sprint) {
+        f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(2, FLOOR_Y + 6, 2));
+        for (int y = FLOOR_Y; y <= FLOOR_Y + 6; y++) place(f, y, true);
+        settle(f);
+        f.place(new Vec3(0.5, FLOOR_Y + 1.2, 0.8125 - 0.3), Vec3.ZERO);
+        if (sprint) command(f, PlayerCommandAction.START_SPRINTING);
+        f.input(sprint ? FORWARD_SPRINT_JUMP : FORWARD_JUMP);
+        assertExact(climbTick(f, 0.04F));
+    }
+
+    private static void command(JavaTickFixture f, PlayerCommandAction action) {
+        var command = new ServerboundPlayerCommand(f.player.entityID, action, 0);
+        new PacketEntityAction().onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, command), f.player, command);
     }
 
     private static JavaTickFixture fallOntoTheLadder(ClientVersion version) throws Exception {
