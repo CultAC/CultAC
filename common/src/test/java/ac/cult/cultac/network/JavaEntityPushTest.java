@@ -1177,6 +1177,45 @@ class JavaEntityPushTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3", "V_26_4"})
+    void loadingBoatPushesAcrossTheGapOncePerWaitingTick(ClientVersion version) throws Exception {
+        try (var f = loadingBesideBoat(version, 1.1, 0)) {
+            double impulse = -7 * pushFrom(1.1);
+            assertLoadingPush(f, impulse);
+            assertExact(f.tick(LOADING.add(impulse, 0, 0), true));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3", "V_26_4"})
+    void loadingBoatOutsideReachOrBelowTheFeetCannotPush(ClientVersion version) throws Exception {
+        for (var offset : List.of(new Vec3(1.19, 0, 0), new Vec3(1.1, -0.1, 0))) {
+            try (var f = loadingBesideBoat(version, offset.x, offset.y)) {
+                assertLoadingPush(f, 0);
+                PredictionResult excess = f.tick(LOADING.add(-7 * pushFrom(1.1), 0, 0), true);
+                assertFalse(excess.isExempt());
+                assertTrue(excess.getOffset() > 1.0E-5, describe(excess));
+            }
+        }
+    }
+
+    private static JavaTickFixture loadingBesideBoat(ClientVersion version, double dx, double dy) throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        f.place(LOADING, Vec3.ZERO);
+        f.input(NONE);
+        f.player.packetStateData.playerLoadedIntoLevel = false;
+        f.player.compensatedEntities.addEntity(100, EntityTypeIds.OAK_BOAT, LOADING.add(dx, dy, 0), 0, 0, 0);
+        for (int tick = 0; tick < 7; tick++) f.tickEnd();
+        f.player.compensatedEntities.removeEntity(100);
+        f.player.packetStateData.playerLoadedIntoLevel = true;
+        return f;
+    }
+
     /** EntitySelector#pushableBy's team collision rules can stop a pusher touching the player from pushing it. */
     @Test
     void pushesWhileTheLevelLoadsMayNotHappen() throws Exception {

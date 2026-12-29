@@ -6,6 +6,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
+import ac.cult.blocksim.engine.SimFluidState;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -41,6 +42,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -50,6 +52,7 @@ import it.unimi.dsi.fastutil.longs.LongSets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.IntPredicate;
+import java.util.function.LongPredicate;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -170,6 +173,10 @@ public class CompensatedWorld {
     private long clientBiomeZoomSeed;
     private boolean fastLava;
     private boolean hasSkyLight = true;
+    // Outbound packet order. A teleport does not move ClientChunkCache's center.
+    private int cacheCenterX;
+    private int cacheCenterZ;
+    private int cacheRadius = storageRadius(3);
     private ClientboundDimensionData lastClientboundDimension =
             new ClientboundDimensionData("minecraft:overworld", 0, 256);
 
@@ -901,6 +908,7 @@ public class CompensatedWorld {
         lastTeleportPredictionSequence = -1;
         isCurrentlyPredicting = false;
         currentlyChangedBlocks.clear();
+        stackedPickup = null;
         originalServerBlocks.clear();
         serverIsCurrentlyProcessingThesePredictions.clear();
         clientOnly.clear();
@@ -1502,6 +1510,7 @@ public class CompensatedWorld {
 
     /** A login or dimension change was sent; earlier server blocks no longer describe the client's world. */
     public void serverWorldChangeSent() {
+        setChunkCacheCenter(0, 0);
         serverBlockView.worldChangeSent();
         player.latencyUtils.addRealTimeTaskNext(serverBlockView::worldChangeApplied);
     }
@@ -1563,6 +1572,7 @@ public class CompensatedWorld {
                 // We are the last to care about this prediction, remove it to stop memory leak
                 // Block changes are allowed to execute out of order, because it actually doesn't matter
                 if (predictionData != null && predictionData.getForBlockUpdate() == toApplyBlocks) {
+                    if (stackedPickup != null && stackedPickup.batch == toApplyBlocks) stackedPickup = null;
                     originalServerBlocks.remove(vector3i.asLong());
                     handleAck(
                             vector3i,
@@ -1856,6 +1866,89 @@ public class CompensatedWorld {
     public void markForBlockPrediction(BlockPos pos) {
         if (player.isBedrockMovement()) return;
         currentlyChangedBlocks.add(pos);
+    }
+
+    // FlowingFluid#getShape caches the first height even across connections. Both clips filled the same
+    // bucket. Keep the alternative only for this exact singleton prediction, until a write or its ack.
+    private record StackedPickup(BlockPos upper, BlockPos lower, SimFluidState water, List<BlockPos> batch) {}
+    private StackedPickup stackedPickup;
+
+    public void expectStackedPickup(BlockPos upper, BlockPos lower, SimFluidState water) {
+        if (!isCurrentlyPredicting || !currentlyChangedBlocks.isEmpty()
+                || waterChangedRecently(lower) || waterChangedRecently(upper)
+                || hasPendingBlockPrediction(upper) || hasPendingBlockPrediction(lower)
+                || getBlockStateIdAt(upper) != BlockIds.WATER.defaultState()
+                || getBlockStateIdAt(lower) != BlockIds.WATER.defaultState()) return;
+        stackedPickup = new StackedPickup(upper, lower, water, currentlyChangedBlocks);
+    }
+
+    /** The exact Player#travel sample of a reported swim with neither jump nor descent input. */
+    public boolean stackedSwimSample(Vec3 from) {
+        if (stackedPickup == null || player.clientFluidShapes.waterShapeKnown()
+                || !player.packetStateData.clientMovementInputKnown
+                || player.packetStateData.knownInput.jump() || player.packetStateData.knownInput.shift()
+                || player.packetStateData.riptideLevel > 0 || !player.swimState.swimming()
+                || !player.checkManager.getSimulationProcessor().isPredictingReportedMove()) return false;
+        var pickup = stackedPickup;
+        var upper = pickup.upper;
+        if (upper.x() != Math.floor(from.x) || upper.z() != Math.floor(from.z)
+                || upper.y() != Math.floor(from.y + 1.0 - 0.1)) return false;
+        var pending = originalServerBlocks.get(upper.asLong());
+        return pending != null && pending.getForBlockUpdate() == pickup.batch && pickup.batch.size() == 1
+                && pending.getOriginalBlockId() == BlockIds.WATER.defaultState()
+                && !hasPendingBlockPrediction(pickup.lower);
+    }
+
+    public boolean canCompareStackedPickup(Vec3 from) {
+        return stackedSwimSample(from)
+                && getBlockStateIdAt(stackedPickup.upper) == BlockIds.AIR.defaultState()
+                && getBlockStateIdAt(stackedPickup.lower) == BlockIds.WATER.defaultState();
+    }
+
+    /** Exchange only the two water states, like setServerStateView. No second inventory action or new sequence. */
+    public void showLowerPickup(boolean lower) {
+        var pickup = stackedPickup;
+        viewWrite = true;
+        try {
+            BlockPos wet = lower ? pickup.upper : pickup.lower;
+            BlockPos dry = lower ? pickup.lower : pickup.upper;
+            // Transfer the pickup's own change with it. Leave independent server timing evidence alone.
+            long from = wet.asLong();
+            long to = dry.asLong();
+            if (recentClientFluidChangeKinds.get(from) == RECENT_FLUID_WATER
+                    && !recentClientFluidChanges.containsKey(to)) {
+                recentClientFluidChanges.put(to, recentClientFluidChanges.remove(from));
+                recentClientFluidChangeKinds.put(to, recentClientFluidChangeKinds.remove(from));
+            }
+            applyBlockChangeRawDANGER(wet.x(), wet.y(), wet.z(), BlockIds.WATER.defaultState(), wet);
+            applyBlockChangeRawDANGER(dry.x(), dry.y(), dry.z(), BlockIds.AIR.defaultState(), dry);
+        } finally {
+            viewWrite = false;
+        }
+    }
+
+    public void resolveStackedPickup(boolean lower) {
+        var pickup = stackedPickup;
+        if (lower) {
+            // BlockStatePredictionHandler retains the same position and sequence for reconciliation.
+            var pending = originalServerBlocks.remove(pickup.upper.asLong());
+            if (refusedUnapplied.get(pickup.upper.asLong()) == pickup.batch) {
+                refusedUnapplied.remove(pickup.upper.asLong());
+                refusedUnapplied.put(pickup.lower.asLong(), pickup.batch);
+            }
+            pending.setBlockPosition(pickup.lower);
+            pickup.batch.set(0, pickup.lower);
+            originalServerBlocks.put(pickup.lower.asLong(), pending);
+            // showLowerPickup exchanged the two states in the view only.
+            if (terrainListener != null) {
+                terrainListener.blockChanged(
+                        pickup.upper.x(), pickup.upper.y(), pickup.upper.z(), BlockIds.WATER.defaultState());
+                terrainListener.blockChanged(
+                        pickup.lower.x(), pickup.lower.y(), pickup.lower.z(), BlockIds.AIR.defaultState());
+            }
+        }
+        player.clientFluidShapes.observedWaterShape(pickup.water, lower);
+        stackedPickup = null;
     }
 
     public boolean hasPendingBlockPrediction(BlockPos pos) {
@@ -2245,6 +2338,10 @@ public class CompensatedWorld {
     public int updateBlock(int x, int y, int z, int newState) {
         newState = ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(newState));
         BlockPos asVector = new BlockPos(x, y, z);
+        if (stackedPickup != null && (stackedPickup.lower.equals(asVector)
+                || stackedPickup.upper.equals(asVector) && stackedPickup.batch != currentlyChangedBlocks)) {
+            stackedPickup = null;
+        }
         BlockPrediction prediction = originalServerBlocks.get(asVector.asLong());
         int original = getBlockStateIdAt(asVector);
         if (isCurrentlyPredicting && selectionSnapshotActive && !predictingEarlierTick) {
@@ -3927,14 +4024,52 @@ public class CompensatedWorld {
         return fastLava;
     }
 
+    public void setChunkCacheCenter(int x, int z) {
+        cacheCenterX = x;
+        cacheCenterZ = z;
+    }
+
+    private static int storageRadius(int viewDistance) {
+        return Math.max(2, viewDistance) + 3;
+    }
+
+    public boolean setChunkCacheRadius(int viewDistance) {
+        int radius = storageRadius(viewDistance);
+        if (radius == cacheRadius) return false;
+        cacheRadius = radius;
+        return true;
+    }
+
+    /**
+     * ClientChunkCache#updateViewRadius copies only columns inside the new square around the center at
+     * this packet. Earlier column writes land before this task, later writes (even on the same proof)
+     * must survive. A center packet alone changes no storage.
+     */
+    public void resizeChunkCacheLater(int transaction) {
+        int x = cacheCenterX;
+        int z = cacheCenterZ;
+        int radius = cacheRadius;
+        int queuedLevel = level;
+        String dimension = lastClientboundDimension.dimension();
+        player.latencyUtils.addRealTimeTask(transaction, () -> {
+            if (queuedLevel != level) return;
+            clearColumns(dimension, position -> Math.abs(chunkXFromPosition(position) - x) > radius
+                    || Math.abs(chunkZFromPosition(position) - z) > radius);
+        });
+    }
+
     public void clearChunksForDimension(String dimension) {
         if (inFlight.values().removeIf(sent -> sent.dimension().equals(dimension))) chunksChanged();
-        Iterator<Map.Entry<Long, CachedChunk>> iterator = chunks.entrySet().iterator();
+        clearColumns(dimension, position -> true);
+    }
+
+    private void clearColumns(String dimension, LongPredicate remove) {
+        var iterator = Long2ObjectMaps.fastIterator(chunks);
         while (iterator.hasNext()) {
-            Map.Entry<Long, CachedChunk> entry = iterator.next();
-            long chunkPosition = entry.getKey();
+            var entry = iterator.next();
+            long chunkPosition = entry.getLongKey();
             String chunkDimension = chunkDimensions.get(chunkPosition);
-            if (!dimension.equals(chunkDimension)) {
+            if (!dimension.equals(chunkDimension) || !remove.test(chunkPosition)) {
                 continue;
             }
 

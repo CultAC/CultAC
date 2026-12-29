@@ -51,6 +51,8 @@ import ac.cult.cultac.protocol.codec.world.RespawnCodec;
 import ac.cult.cultac.protocol.codec.world.SetBorderCenterCodec;
 import ac.cult.cultac.protocol.codec.world.SetBorderLerpSizeCodec;
 import ac.cult.cultac.protocol.codec.world.SetBorderSizeCodec;
+import ac.cult.cultac.protocol.codec.world.SetChunkCacheCenterCodec;
+import ac.cult.cultac.protocol.codec.world.SetChunkCacheRadiusCodec;
 import ac.cult.cultac.protocol.codec.world.TickingStateCodec;
 import ac.cult.cultac.protocol.codec.world.TickingStepCodec;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
@@ -93,6 +95,8 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderCenter;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderLerpSize;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderSize;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetCamera;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheCenter;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheRadius;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHeldSlot;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
@@ -220,6 +224,14 @@ public final class ClientboundPackets {
             PLAY.add("swing_animation", ClientboundSwingAnimation.class, new SwingAnimationCodec());
 
     // World.
+    public static final PacketType<ClientboundSetChunkCacheCenter> SET_CHUNK_CACHE_CENTER = PLAY.add(
+            "set_chunk_cache_center",
+            ClientboundSetChunkCacheCenter.class,
+            new SetChunkCacheCenterCodec());
+    public static final PacketType<ClientboundSetChunkCacheRadius> SET_CHUNK_CACHE_RADIUS = PLAY.add(
+            "set_chunk_cache_radius",
+            ClientboundSetChunkCacheRadius.class,
+            new SetChunkCacheRadiusCodec());
     public static final PacketType<ClientboundForgetLevelChunk> FORGET_LEVEL_CHUNK = PLAY.add(
             "forget_chunk", "forget_level_chunk", ClientboundForgetLevelChunk.class, new ForgetLevelChunkCodec());
     public static final PacketType<ClientboundBlockEvent> BLOCK_EVENT =

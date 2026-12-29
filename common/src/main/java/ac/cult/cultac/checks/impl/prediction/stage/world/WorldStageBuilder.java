@@ -1223,6 +1223,9 @@ public class WorldStageBuilder {
                 || !player.isBedrockMovement() && player.compensatedEntities.selfCertainlyUnpushable()) return;
         SimpleCollisionBox playerBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
                 pusherContactBox, player.x, player.y, player.z, 0.6f, 1.8f);
+        // The boat ticks while the player waits. AbstractBoat#tick searches its inflated box, and AbstractBoat#push
+        // requires the player's feet at or below the boat's base. The player does not run pushEntities.
+        SimpleCollisionBox boatContact = sweepFromBox.set(playerBox).expand(0.2F, 0, 0.2F);
         CompensatedEntities entities = player.compensatedEntities;
         PacketEntity rootOfSelf = entities.rootOfSelf();
         PacketEntity selfRidingRoot = entities.selfRidingRoot();
@@ -1238,11 +1241,14 @@ public class WorldStageBuilder {
                     rootOfSelf,
                     selfRidingRoot,
                     serverVehicleRoot,
-                    playerBox,
+                    entity.isBoat() ? boatContact : playerBox,
                     entityBoundsBox,
                     entityScratchBox,
                     false);
             if (box == null) continue;
+            if (entity.isBoat()
+                    && (!intersects(box, 0.2F, -0.01F, playerBox)
+                            || playerBox.minY + BoundingBoxSize.getHeight(player, entity) > box.maxY)) continue;
             addPushRange(player, entity, box, player.x, player.z, pushes);
         }
     }

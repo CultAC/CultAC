@@ -1612,6 +1612,9 @@ public final class CompensatedVehicleState implements Debuggable {
             if (passenger.getRiding() != null && !player.isBedrockMovement())
                 entities.holdRiderSeats(passenger.getRiding());
             passenger.mount(vehicle);
+            if (passenger.isBoat() && vehicle.isMinecart() && !player.isBedrockMovement()) {
+                entities.recordCartBoatShape(passenger, vehicle);
+            }
             passenger.onMounted(fromRidingNothing, player.packetStateData.acceptedClientTick);
             if (fromRidingNothing) entities.startUntrackedRiderInterpolation(passenger);
             // The seat is placed before the client's next ride tick confirms it.

@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.blockplace;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.engine.SimFluidState;
 import ac.cult.blocksim.interaction.SimInteraction;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -22,6 +23,7 @@ public final class ClientFluidShapes {
     private final CultPlayer player;
     private final Set<SimFluidState> wholeBlocks = new HashSet<>();
     private final Set<SimFluidState> lookedUp = new LinkedHashSet<>();
+    private boolean waterShapeKnown;
     private boolean looking;
     private SimFluidState assumed;
     private Pending pending;
@@ -61,6 +63,20 @@ public final class ClientFluidShapes {
             assumed = fluid;
             try {
                 var other = use.get();
+                if (!waterShapeKnown && !failed && fluid.isSourceOfType("minecraft:water")
+                        && swings(other) && prediction.writes().size() == 1 && other.writes().size() == 1
+                        && player.getInventory().getHandItem(hand).is("minecraft:bucket")
+                        && prediction.inventory().keySet().equals(other.inventory().keySet())
+                        && prediction.inventory().entrySet().stream()
+                                .allMatch(e -> e.getValue().matches(other.inventory().get(e.getKey())))) {
+                    var upper = prediction.writes().get(0);
+                    var lower = other.writes().get(0);
+                    if (upper.getValue() == BlockIds.AIR.defaultState()
+                            && lower.getValue() == BlockIds.AIR.defaultState()
+                            && lower.getKey().offset(0, 1, 0).equals(upper.getKey())) {
+                        player.compensatedWorld.expectStackedPickup(upper.getKey(), lower.getKey(), fluid);
+                    }
+                }
                 if (failed ? swings(other) : doesNothing(other)) {
                     pending = new Pending(hand, fluid, failed, null);
                     break;
@@ -93,7 +109,10 @@ public final class ClientFluidShapes {
     public void using(Hand hand, boolean onBlock) {
         if (hand == Hand.MAIN_HAND) ended();
         // The blocks a use that failed was predicted to change end at its acknowledgement.
-        else if (pending != null && pending.hand == Hand.MAIN_HAND && !pending.failed) otherShape();
+        else if (pending != null && pending.hand == Hand.MAIN_HAND) {
+            if (!pending.failed) otherShape();
+            else if (pending.fluid.isSourceOfType("minecraft:water")) waterShapeKnown = true;
+        }
         pending = null;
         clickedBlock = hand == Hand.MAIN_HAND && (onBlock || clickedBlock);
     }
@@ -115,6 +134,7 @@ public final class ClientFluidShapes {
         if (pending == null) return;
         if (sendsUseSwings()) {
             if (!pending.failed) otherShape();
+            else if (pending.fluid.isSourceOfType("minecraft:water")) waterShapeKnown = true;
         } else if (clickedBlock && pending.hand == Hand.MAIN_HAND) {
             succeeded();
         }
@@ -123,6 +143,7 @@ public final class ClientFluidShapes {
 
     private void succeeded() {
         Pending use = pending;
+        if (!use.failed && use.fluid.isSourceOfType("minecraft:water")) waterShapeKnown = true;
         if (use.failed && use.again != null) {
             otherShape();
             use.again.run();
@@ -131,7 +152,17 @@ public final class ClientFluidShapes {
     }
 
     private void otherShape() {
+        if (pending.fluid.isSourceOfType("minecraft:water")) waterShapeKnown = true;
         if (!wholeBlocks.remove(pending.fluid)) wholeBlocks.add(pending.fluid);
+    }
+
+    public boolean waterShapeKnown() {
+        return waterShapeKnown;
+    }
+
+    public void observedWaterShape(SimFluidState water, boolean whole) {
+        waterShapeKnown = true;
+        if (whole) wholeBlocks.add(water);
     }
 
     /** From 26.3 ServerboundPunchPacket reports attacks only, and a use's predicted swing stays on the client. */

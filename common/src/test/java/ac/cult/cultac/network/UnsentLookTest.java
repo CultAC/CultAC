@@ -344,6 +344,47 @@ class UnsentLookTest {
         }
     }
 
+    /** A setback keeps the client's look, which a new LocalPlayer has from the teleport that placed it. */
+    @Test
+    void aRelativeTeleportLeavesAStatedLookStated() throws Exception {
+        for (int before : new int[] {0, 2}) {
+            try (var f = fixture()) {
+                var run = new Run(f, STATED);
+                f.player.checkManager.getSimulationProcessor().getUnsentLook().localPlayerCreated();
+                run.teleport(SENT, TURNED);
+                sprintUnsent(run, before);
+                run.teleport(RELATIVE, TURNED, TURNED);
+                sprintUnsent(run, 2 * UnsentLook.MAX_TICKS);
+                assertNotSetBack(f);
+            }
+        }
+    }
+
+    @Test
+    void aRelativeTeleportThatTurnsAStatedLookStatesNone() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            f.player.checkManager.getSimulationProcessor().getUnsentLook().localPlayerCreated();
+            run.teleport(SENT, TURNED);
+            run.teleport(RELATIVE, TURNED, TURNED + 90.0F);
+            PredictionResult result = run.tick(FORWARD, Float.NaN);
+            assertFalse(result.getFlags().isEmpty(), describe(result));
+        }
+    }
+
+    @Test
+    void aRelativeTurnBackToAStatedLookTheClientLeftNeedsItsRotation() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f, STATED);
+            run.tick(NONE, SENT);
+            run.teleport(RELATIVE, SENT, TURNED);
+            sprintUnsent(run, LAST_UNSENT_TICK);
+            PredictionResult limit = run.tick(FORWARD, Float.NaN);
+            assertTrue(limit.hasFlag(OmniSprint.class), describe(limit));
+            assertSetBack(f);
+        }
+    }
+
     @Test
     void sprintingBackwardAtTheStatedLookIsFlaggedAtOnce() throws Exception {
         try (var f = fixture()) {
@@ -463,7 +504,11 @@ class UnsentLookTest {
 
         /** A server teleport in place turning the client from {@code from} to {@code to}, accepted by id. */
         void teleport(float from, float to) {
-            f.teleport(f.player.sendTrailingTransaction(), position, new RelativeFlag(0), from, 0, to, 0);
+            teleport(STATED, from, to);
+        }
+
+        void teleport(RelativeFlag rotation, float from, float to) {
+            f.teleport(f.player.sendTrailingTransaction(), position, rotation, from, 0, to, 0);
             velocity = Vec3.ZERO;
             yaw = to;
         }

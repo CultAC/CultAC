@@ -90,8 +90,26 @@ class UnsentLookSettleTest {
         look.teleportAnswered(teleport);
         look.turnedWithoutSending(TURNED, 0.0F, SENT);
         assertFalse(look.taken());
-        when(teleport.isPositionOnly()).thenReturn(true);
+    }
+
+    @Test
+    void aPositionOnlyTeleportStatesNoLookAndLeavesAStatedOneUntilARotation() {
+        UnsentLook look = new UnsentLook();
+        TeleportData teleport = mock(TeleportData.class);
+        when(teleport.getFlags()).thenReturn(new RelativeFlag(0));
+        when(teleport.getFinalYaw()).thenReturn(TURNED);
+        TeleportData positionOnly = mock(TeleportData.class);
+        when(positionOnly.isPositionOnly()).thenReturn(true);
+        look.teleportAnswered(positionOnly);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertFalse(look.holdsStated());
         look.teleportAnswered(teleport);
+        look.teleportAnswered(positionOnly);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertTrue(look.holdsStated());
+        look.rotationSent(SENT);
+        look.tickMovementSent();
+        look.teleportAnswered(positionOnly);
         look.turnedWithoutSending(TURNED, 0.0F, SENT);
         assertFalse(look.holdsStated());
     }

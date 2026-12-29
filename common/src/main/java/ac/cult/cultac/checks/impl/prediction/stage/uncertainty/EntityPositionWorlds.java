@@ -52,7 +52,14 @@ public final class EntityPositionWorlds {
         List<PacketEntity> candidates = entities.unknownCollisionCandidates();
         for (int e = 0, size = candidates.size(); e < size; e++) {
             PacketEntity entity = candidates.get(e);
-            if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) continue;
+            if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) {
+                if (vehicle == null
+                        && entities.cartBoatCollision(entity, envelope, scratch)
+                        && envelope.isIntersected(region)) {
+                    choices.add(List.of(envelope.copy()));
+                }
+                continue;
+            }
             if (vehicle != null && entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
             if (!UnknownCollisionProvider.collidesAtPossiblePositions(
                     player, vehicle, playerPos, entity, envelope, scratch)) {
@@ -169,6 +176,10 @@ public final class EntityPositionWorlds {
         SimpleCollisionBox envelope = new SimpleCollisionBox();
         SimpleCollisionBox scratch = new SimpleCollisionBox();
         for (PacketEntity entity : entities.unknownCollisionCandidates()) {
+            if (entities.isUntrackedRider(entity)) {
+                if (entities.cartBoatCollision(entity, envelope, scratch) && envelope.isIntersected(region)) return true;
+                continue;
+            }
             if (UnknownCollisionProvider.collidesAtPossiblePositions(
                             player, null, playerPos, entity, envelope, scratch)
                     && boundingBox(player, entity, entity.getPossibleMovementCollisionBoxes(envelope, scratch))
@@ -201,19 +212,27 @@ public final class EntityPositionWorlds {
         SimpleCollisionBox envelope = new SimpleCollisionBox();
         SimpleCollisionBox scratch = new SimpleCollisionBox();
         for (PacketEntity entity : entities.unknownCollisionCandidates()) {
+            if (entities.isUntrackedRider(entity)) {
+                if (entities.cartBoatCollision(entity, envelope, scratch) && supports(envelope, box)) return true;
+                continue;
+            }
             if (!UnknownCollisionProvider.collidesAtPossiblePositions(
                     player, null, playerPos, entity, envelope, scratch)) continue;
             for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
                 SimpleCollisionBox below =
                         boundingBox(player, entity, entity.possibleMovementCollisionBoxCandidate(i, scratch));
-                if (Math.abs(below.maxY - box.minY) <= VerticalAnalyzer.ALLOWED_OFFSET
-                        && below.minX < box.maxX
-                        && below.maxX > box.minX
-                        && below.minZ < box.maxZ
-                        && below.maxZ > box.minZ) return true;
+                if (supports(below, box)) return true;
             }
         }
         return false;
+    }
+
+    private static boolean supports(SimpleCollisionBox below, SimpleCollisionBox box) {
+        return Math.abs(below.maxY - box.minY) <= VerticalAnalyzer.ALLOWED_OFFSET
+                && below.minX < box.maxX
+                && below.maxX > box.minX
+                && below.minZ < box.maxZ
+                && below.maxZ > box.minZ;
     }
 
     /**

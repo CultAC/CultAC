@@ -17,6 +17,8 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundForgetLevelChunk;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheCenter;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheRadius;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -26,6 +28,23 @@ import ac.cult.cultac.utils.latency.PalettedSection;
 import java.util.List;
 
 public class BasePacketWorldReader {
+
+    @CultPacketHandler
+    public void onChunkCacheCenter(
+            PacketSendEvent<ClientboundSetChunkCacheCenter> event,
+            CultPlayer player,
+            ClientboundSetChunkCacheCenter packet) {
+        if (!player.isBedrockMovement()) player.compensatedWorld.setChunkCacheCenter(packet.x(), packet.z());
+    }
+
+    @CultPacketHandler
+    public void onChunkCacheRadius(
+            PacketSendEvent<ClientboundSetChunkCacheRadius> event,
+            CultPlayer player,
+            ClientboundSetChunkCacheRadius packet) {
+        if (player.isBedrockMovement() || !player.compensatedWorld.setChunkCacheRadius(packet.radius())) return;
+        player.compensatedWorld.resizeChunkCacheLater(appendFlushProofTransaction(event, player));
+    }
 
     @CultPacketHandler
     public void onForgetLevelChunk(
@@ -267,7 +286,7 @@ public class BasePacketWorldReader {
         int state = blockChange.state();
         // ClientPacketListener#handleBundlePacket handles the flush bundle in one task, so the
         // pong of a ping in it marks the point where the client has the new block state.
-        if (isNearPlayer(player, blockPosition, range)) {
+        if (isNearPlayer(player, blockPosition, range) || pendingJavaTeleport(player)) {
             int transaction = player.appendFlushProofTransaction(event);
             if (transaction > 0) {
                 if (blockChange != event.getOriginalPacket()) event.replace(blockChange);
@@ -343,7 +362,7 @@ public class BasePacketWorldReader {
             }
         }
 
-        if (nearPlayer) {
+        if (nearPlayer || pendingJavaTeleport(player)) {
             int transaction = player.appendFlushProofTransaction(event);
             if (transaction > 0) {
                 player.compensatedWorld.queueServerBlockUpdates(multiBlockChange, transaction);
@@ -359,6 +378,14 @@ public class BasePacketWorldReader {
         return blockId >= 0
                 && blockId < blocks.size()
                 && BlockFamilies.SHULKER_BOX.test(blocks.get(blockId).defaultState());
+    }
+
+    // Until ClientPacketListener#handleMovePlayer answers, the old position cannot rule out a nearby
+    // update at the destination. The teleport's trailing ping proves only the teleport. A later block
+    // or section update needs its own flush proof, even if the server sends it before the answer arrives.
+    private static boolean pendingJavaTeleport(CultPlayer player) {
+        return !player.isBedrockMovement()
+                && player.getSetbackTeleportUtil().javaTeleports().awaitsClient();
     }
 
     private boolean isNearPlayer(CultPlayer player, BlockPos pos, int range) {

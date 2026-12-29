@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.setField;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -22,6 +23,8 @@ import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -39,6 +42,54 @@ class JavaLiquidSneakInputTest {
             new ServerboundPlayerInput(true, false, false, false, false, true, true);
     private static final List<ClientVersion> CLIENTS = List.of(ClientVersion.V_1_21_2, ClientVersion.V_26_3);
     private static final float YAW = 30.0F;
+
+    @Test
+    void aSprintEchoStartsASwimAboveTheSurfaceForOneTick() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3)) {
+            rise(client, true, true, 0.95, 0.60, true);
+            rise(client, true, false, 0.95, 0.60, true);
+            rise(client, false, true, 0.95, 0.60, false);
+            rise(client, false, false, 0.95, 0.60, false);
+            rise(client, true, true, 0.95, 0.25, false);
+            rise(client, true, true, 1.01, 0.60, false);
+        }
+        // From 26.4 Entity#updateSwimming reads this tick's dry eye.
+        rise(ClientVersion.V_26_4, true, true, 0.95, 0.60, false);
+    }
+
+    // The previous tick starts in swimming pose, so its eye is 0.4 above the feet. Shift leaves
+    // a crouching pose at the surface. Only the earlier eye and the current feet block start a swim.
+    private static void rise(
+            ClientVersion client, boolean flag, boolean modifier, double height, double lift, boolean swim) throws Exception {
+        try (var f = fixture(client, BlockIds.WATER)) {
+            Vec3 surface = new Vec3(0.5, FLOOR_Y + 2 + height, 0.5);
+            f.player.pose = Pose.SWIMMING;
+            f.place(surface.add(0, -lift, 0), new Vec3(0, lift + 0.04F, 0));
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, true, false));
+            PredictionResult before = f.tick(surface, false);
+            assertTrue(exact(before), "rise " + describe(before));
+
+            assertEquals(Pose.CROUCHING, f.player.pose);
+            if (flag) f.player.sprintState.onServerFlag(true);
+            if (modifier) f.player.sprintState.onServerModifier(CompensatedEntities.SPRINTING_SPEED_MODIFIER);
+            f.input(FORWARD_SNEAK);
+            double up = lift * 0.8F - 0.005;
+            double forward = 0.98F * (double) 0.02F;
+            Vec3 end = surface.add(0, up, forward);
+            PredictionResult result = f.tick(end, false);
+            String where = client + " flag=" + flag + " modifier=" + modifier + " height=" + height + " lift=" + lift
+                    + " " + describe(result);
+            assertEquals(swim, result.getSimulationContext().getWorldData().isSwimming(), where);
+            assertEquals(modifier && !flag, f.player.sprintState.modifier(), where);
+            if (!swim) {
+                assertTrue(result.hasFlag(NoSneakSlow.class), where);
+                return;
+            }
+            assertTrue(exact(result), where);
+            PredictionResult after = f.tick(end.add(0, (up - 0.08) * 0.98F, forward * 0.91F + forward), false);
+            assertTrue(after.hasFlag(NoSneakSlow.class), describe(after));
+        }
+    }
 
     @Test
     void aCrouchingWaderMovesAtTheSneakingInput() throws Exception {

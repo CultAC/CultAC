@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 public final class PacketPlayerRespawnLifecycleTest {
@@ -712,7 +713,8 @@ public final class PacketPlayerRespawnLifecycleTest {
             acknowledge(player, receipt);
 
             ChatE chat = spy(new ChatE(player));
-            doReturn(true).when(chat).flag();
+            var flags = new AtomicInteger();
+            player.setFlagArbiter((flagged, verbose, violations, outcome) -> flags.incrementAndGet() > 0);
             doReturn(true).when(chat).shouldModifyPackets();
             var command = new ServerboundChatCommand("spawn");
             chat.onCommand(
@@ -720,7 +722,7 @@ public final class PacketPlayerRespawnLifecycleTest {
                             player.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command),
                     player,
                     command);
-            verify(chat, never()).flag();
+            assertEquals(0, flags.get());
             assertEquals(0, player.openWindow.getTicksOpen());
 
             openScreen(player, 1);
@@ -729,7 +731,7 @@ public final class PacketPlayerRespawnLifecycleTest {
                             player.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command),
                     player,
                     command);
-            verify(chat).flag();
+            assertEquals(1, flags.get());
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }

@@ -368,11 +368,15 @@ public final class HistoryComponentRenderer {
         return checksList;
     }
 
+    /** The characters of verbose one bucket's hover shows, which one packet carries. */
+    private static final int MAX_BUCKET_VERBOSE = 32_000;
+
     private static Component buildBucketHoverEntries(
             Sender sender, ConfigManager cfg, SessionDetail d, CheckBucket bucket, boolean verbose) {
         long bucketStart = bucket.bucketStartOffsetMs();
         long bucketEnd = bucketStart + d.bucketSizeMs();
         Component body = Component.empty();
+        int room = MAX_BUCKET_VERBOSE;
         for (ViolationEntry v : d.violations()) {
             if (v.offsetFromSessionStartMs() < bucketStart || v.offsetFromSessionStartMs() >= bucketEnd) continue;
             Component description = v.description().isBlank()
@@ -385,6 +389,8 @@ public final class HistoryComponentRenderer {
                                     Map.of("description", TemplateValue.text(v.description())))
                             .component();
             String verboseText = v.verbose() == null ? "" : v.verbose();
+            if (verboseText.length() > room) verboseText = "…";
+            else room -= verboseText.length();
             Component verboseComponent = verbose && !verboseText.isBlank()
                     ? parse(
                                     sender,
@@ -425,7 +431,7 @@ public final class HistoryComponentRenderer {
 
     private static Component renderViolationLine(
             Sender sender, ConfigManager cfg, ViolationEntry v, boolean verbose, Origin origin) {
-        String verboseText = v.verbose() == null ? "" : v.verbose();
+        String verboseText = v.verbose() == null ? "" : v.verbose().replace("§", "");
         // Verbose/check metadata can include user or plugin text; render substitutions as plain text.
         RenderedTemplate rendered = parse(
                 sender,
@@ -437,10 +443,7 @@ public final class HistoryComponentRenderer {
                         "description", recordText(origin, v.description(), HistoryComponentRenderer::mmSafe),
                         "offset", TemplateValue.raw(formatDuration(v.offsetFromSessionStartMs())),
                         "vl", TemplateValue.raw(Double.toString(v.vl())),
-                        "verbose",
-                                verbose
-                                        ? recordText(origin, verboseText, HistoryComponentRenderer::mmSafe)
-                                        : TemplateValue.raw("")));
+                        "verbose", TemplateValue.text(verbose ? verboseText : "")));
         // Hover carries the richer disambiguation — description on its own
         // line, then the raw verbose below. Shown regardless of the -v
         // flag, because operators scanning a dense list still want the

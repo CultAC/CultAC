@@ -334,10 +334,16 @@ public final class JavaMovementEngine implements MovementEngine {
             boolean clientLevel = player.compensatedWorld.holdsClientOnly()
                     && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
             try {
+                // LivingEntity.jumpOutOfFluid sets Y before the sulfur block entity tests its launch cap.
+                // Resolve the hop here so the next tick cannot overwrite a launch with the bare hop.
                 boolean exit = result.followsColumnHop(lastPrediction);
+                boolean probeHop = exit
+                        || context.getWorldData().getInWater() == DesyncStatus.TRUE
+                                && result.getCollideAxisData().couldCollideHorizontally()
+                                && GeyserVelocity.playerInPlume(player, context, end);
                 boolean blockedByEntity = false;
                 List<JavaInsideBlockEffects.Scan> scans =
-                        JavaInsideBlockEffects.scans(player, result, moved.movement(), exit);
+                        JavaInsideBlockEffects.scans(player, result, moved.movement(), probeHop);
                 for (JavaInsideBlockEffects.Scan scan : scans) {
                     // An entity that may or may not block the hop leaves both outcomes, the hop first.
                     var pending = new ArrayDeque<Vec3>(velocities);
@@ -347,7 +353,7 @@ public final class JavaMovementEngine implements MovementEngine {
                         Vec3 velocity = retried ? unhopped : pending.poll();
                         unhopped = null;
                         boolean hopped = false;
-                        if (!retried && JavaBubbleColumnHop.hitsWall(player, result, scan, velocity, exit)) {
+                        if (!retried && JavaBubbleColumnHop.hitsWall(player, result, scan, velocity, probeHop)) {
                             if (result.getJavaBubbleHops() == null) result.setJavaBubbleHops(new LinkedHashSet<>());
                             var probe = JavaBubbleColumnHop.probe(player, result, scan, velocity);
                             if (probe == JavaBubbleColumnHop.Probe.POSSIBLE_ENTITY) unhopped = velocity;

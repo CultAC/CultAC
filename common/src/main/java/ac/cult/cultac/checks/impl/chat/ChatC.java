@@ -16,7 +16,8 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         description = "Moving while chatting",
         experimental = true)
 public class ChatC extends ChatMessageCheck {
-    private static final Verbose V = Verbose.of("sprinting={bool}, sneaking={bool}, input={bool}");
+    private static final Verbose V =
+            Verbose.of("sprinting={bool}, sneaking={bool}, input={bool}, [message|command]={str}");
 
     public ChatC(CultPlayer player) {
         super(player);
@@ -49,7 +50,12 @@ public class ChatC extends ChatMessageCheck {
         boolean input = MultiActionsC.isVerboseInput(player);
         if ((sprinting || input)
                 && !(command ? matchesExemptCommand(text) : matchesExemptMessage(text))
-                && flag(V.write(verbose()).bool(sprinting).bool(false).bool(input))
+                && flag(V.write(verbose())
+                        .bool(sprinting)
+                        .bool(false)
+                        .bool(input)
+                        .bool(!command)
+                        .str(command ? ChatText.command(text) : ChatText.message(text)))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();

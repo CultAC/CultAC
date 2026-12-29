@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.chat.ChatC;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsC;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -14,12 +15,17 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChat;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommandSigned;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.grim.grimac.api.event.events.FlagEvent;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
@@ -94,6 +100,43 @@ class ScreenActionsBeforeClientLoadTest {
         }
     }
 
+    @Test
+    void theVerboseShowsTheMessageOrCommandSent() throws Exception {
+        List<String> verboses = new ArrayList<>();
+        FlagEvent.Channel flags = CultAPI.INSTANCE.getEventBus().get(FlagEvent.class);
+        FlagEvent.SupplierHandler record = (user, check, verbose, cancelled) -> {
+            if (check instanceof ChatC) verboses.add(verbose.get());
+            return cancelled;
+        };
+        flags.onFlagSupplier(CultAPI.INSTANCE.getGrimPlugin(), record, 0, false);
+        try (var f = respawnedWithForwardSprintKept(ClientVersion.V_26_3)) {
+            f.tick(STANDING, true);
+            sendChat(f, "gg <red>&c%player%\n");
+            sendCommand(f, "msg Steve hi");
+            sendCommand(f, "login hunter2");
+            var signed = new ServerboundChatCommandSigned("register hunter2 hunter2");
+            f.player
+                    .checkManager
+                    .getListener(ChatC.class)
+                    .onChatCommandUnsigned(f.event(ServerboundPackets.CHAT_COMMAND_SIGNED, signed), f.player, signed);
+            // A packet at the size limit still flags.
+            sendCommand(f, "\0".repeat(32767));
+            assertEquals(5, chatViolations(f));
+        } finally {
+            flags.unsubscribe(record);
+        }
+        String state = "sprinting=true, sneaking=false, input=true, ";
+        assertEquals(
+                List.of(
+                        state + "message=gg <red>&c%player%\\n",
+                        state + "command=/msg Steve hi",
+                        state + "command=/login ***",
+                        state + "command=/register ***"),
+                verboses.subList(0, 4));
+        // What a backend is sent of a verbose at most.
+        assertTrue(verboses.get(4).length() <= 8191 && verboses.get(4).endsWith("…"));
+    }
+
     private static JavaTickFixture respawnedWithForwardSprintKept(ClientVersion version) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         f.player.nettyScheduler.removeScheduler();
@@ -121,7 +164,11 @@ class ScreenActionsBeforeClientLoadTest {
     }
 
     private static void sendChat(JavaTickFixture f) {
-        var chat = new ServerboundChat("hello");
+        sendChat(f, "hello");
+    }
+
+    private static void sendChat(JavaTickFixture f, String message) {
+        var chat = new ServerboundChat(message);
         f.player
                 .checkManager
                 .getListener(ChatC.class)
@@ -129,7 +176,11 @@ class ScreenActionsBeforeClientLoadTest {
     }
 
     private static void sendCommand(JavaTickFixture f) {
-        var command = new ServerboundChatCommand("hello");
+        sendCommand(f, "hello");
+    }
+
+    private static void sendCommand(JavaTickFixture f, String text) {
+        var command = new ServerboundChatCommand(text);
         f.player
                 .checkManager
                 .getListener(ChatC.class)
@@ -141,10 +192,7 @@ class ScreenActionsBeforeClientLoadTest {
         var click = new InventoryClick(0, 0, 10, 0, WindowClickType.PICKUP, Map.of(), SimItemStack.EMPTY);
         var type = (PacketType<InventoryClick>)
                 f.fixture.registrar.scanner().runtime().typeForRecord(InventoryClick.class);
-        f.player
-                .checkManager
-                .getListener(MultiActionsC.class)
-                .onContainerClick(f.event(type, click), f.player, click);
+        f.player.checkManager.getListener(MultiActionsC.class).onContainerClick(f.event(type, click), f.player, click);
     }
 
     private static double chatViolations(JavaTickFixture f) {

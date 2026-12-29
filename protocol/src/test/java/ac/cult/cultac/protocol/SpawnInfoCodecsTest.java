@@ -38,6 +38,7 @@ class SpawnInfoCodecsTest {
                             0);
                     var login = new LoginCodec().read(bytes, context);
                     assertEquals(42, login.playerId());
+                    assertEquals(10, login.chunkRadius());
                     assertTrue(login.showDeathScreen());
                     assertEquals(
                             new PlayerSpawnInfo(2, "cult:level", GameMode.ADVENTURE, 130, seed(version), 300),

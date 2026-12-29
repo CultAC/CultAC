@@ -77,6 +77,11 @@ public class SwimSpaceShift implements UncertaintyHandler {
      */
     private static double maxJump(
             CultPlayer player, SimulationContext context, PredictionResult lastResult, PredVector vector) {
+        // The two bucket worlds already account for the entire difference in Player#travel.
+        // A reported no-jump cannot add a fraction of jumpInLiquid before that pull.
+        if (player.compensatedWorld.stackedSwimSample(context.getStart())
+                && VelocityTransformer.reportsJumping(player, context)
+                && !player.packetStateData.knownInput.jump()) return 0.0D;
         return (vector.hasReason(MovementModifiers.FLUID_HOP_REASON)
                         || lastResult != null && lastResult.isBlockedColumnExit())
                         && VelocityTransformer.reportsJumping(player, context)

@@ -18,7 +18,8 @@ import java.util.List;
  *
  * <p>A look the teleport itself states has reached the server in the client's answer. The first move that only that
  * look leaves without a flag takes it for every tick until the client sends a rotation or answers another teleport,
- * whichever look those ticks fit. That rotation, however late, settles the flags the first of them held back.
+ * whichever look those ticks fit. That rotation, however late, settles the flags the first of them held back. A teleport
+ * that leaves the client's look alone leaves a stated look stated.
  *
  * <p>A relative rotation leaves the client a look it chose itself. Such a turn starts only once the LocalPlayer's ticks
  * have sent a look: a new LocalPlayer's last sent look is its field default, not one the client sent. A client that
@@ -47,7 +48,7 @@ public final class UnsentLook {
     private float rotationSent = Float.NaN;
     private int ticksHeld;
     private boolean teleportAnswered;
-    /** The answered teleport, when it states both rotations itself. */
+    /** The last answered teleport that states both rotations itself, while the client has sent no look since. */
     private TeleportData stating;
     /** Whether the turned look is the one the teleport stated. */
     private boolean stated;
@@ -82,13 +83,13 @@ public final class UnsentLook {
     /** A tick movement carrying the client's look; the first one of a turn settles it. */
     public void rotationSent(float yaw) {
         this.lookSent = true;
+        this.stating = null;
         if (this.holds()) this.rotationSent = yaw;
     }
 
     /** A tick movement, after {@link #rotationSent} or {@link #turnedWithoutSending} saw it. */
     public void tickMovementSent() {
         this.teleportAnswered = false;
-        this.stating = null;
     }
 
     /**
@@ -111,12 +112,12 @@ public final class UnsentLook {
     public void localPlayerCreated() {
         this.interrupted();
         this.lookSent = false;
+        this.stating = null;
     }
 
     /** The turn the waiting flags wait on is over. */
     public void interrupted() {
         this.teleportAnswered = false;
-        this.stating = null;
         this.leave();
         this.yaw = Float.NaN;
         this.rotationSent = Float.NaN;

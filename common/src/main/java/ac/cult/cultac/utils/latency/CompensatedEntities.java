@@ -586,6 +586,34 @@ public class CompensatedEntities {
         return entity.getPossibleMovementCollisionBoxes();
     }
 
+    // AbstractBoat#canBeCollidedWith stays true while riding. Entity#positionRider uses a fixed
+    // attachment on a minecart. Capture it before holdWhereItStood restores the pre-ride box.
+    void recordCartBoatShape(PacketEntity boat, PacketEntity cart) {
+        if (cart.getRiding() != null || !isUntrackedRider(boat)) return;
+        SimpleCollisionBox root = cart.getPossibleMovementCollisionBoxes();
+        boat.cartBoatShape = currentMovementBox(boat)
+                .copy()
+                .offset(-(root.minX + root.maxX) / 2, -root.minY, -(root.minZ + root.maxZ) / 2);
+    }
+
+    /** Only the cached attachment and the root supply collision geometry. Never use an interpolation envelope. */
+    public boolean cartBoatCollision(PacketEntity boat, SimpleCollisionBox out, SimpleCollisionBox scratch) {
+        if (boat.cartBoatShape == null) return false;
+        PacketEntity cart = boat.getRiding();
+        if (cart == null || cart.getRiding() != null) return false;
+        if (boat.heldSeat != null) {
+            out.set(boat.heldSeat.box());
+            return holdsOnePosition(boat, out);
+        }
+        cart.getPossibleMovementCollisionBoxes(out, scratch);
+        if (!holdsOnePosition(cart, out)) return false;
+        double x = (out.minX + out.maxX) / 2;
+        double y = out.minY;
+        double z = (out.minZ + out.maxZ) / 2;
+        out.set(boat.cartBoatShape).offset(x, y, z);
+        return true;
+    }
+
     /** Entity#position of {@code entity}; an untracked rider's own stays where it mounted, so its seat counts. */
     public Vec3 currentPosition(PacketEntity entity) {
         return isUntrackedRider(entity) ? feet(currentMovementBox(entity)) : entity.clientPhysicalPosition;

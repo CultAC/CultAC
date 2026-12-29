@@ -207,7 +207,7 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
                 new HashMap<>(CultAPI.INSTANCE.getExternalAPI().getStaticReplacements());
         statics.put("%check%", checkName);
         statics.put("%violations%", Integer.toString(violations));
-        statics.put("%verbose%", verbose);
+        statics.put("%verbose%", truncate(verbose, EmbedField.MAX_VALUE_LENGTH));
         statics.put("%world%", AlertDetails.worldLocation(player));
 
         Map<String, Function<GrimUser, String>> dynamics =

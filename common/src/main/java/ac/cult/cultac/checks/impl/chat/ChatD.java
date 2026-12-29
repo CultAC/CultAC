@@ -12,11 +12,14 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommandSigned;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundClientInformation;
 import ac.cult.cultac.protocol.value.ChatVisibility;
 import ac.cult.cultac.protocol.value.ClientInformation;
+import ac.grim.grimac.api.storage.verbose.Verbose;
 
 @CheckData(name = "ChatD", stableKey = "cult.exploit.chat_while_hidden", description = "Chatting while chat is hidden")
 @RunsUnheld
 @RunsInLobby
 public class ChatD extends ChatMessageCheck {
+    private static final Verbose V = Verbose.of("[message|command]={str}");
+
     private ClientInformation information;
 
     public ChatD(CultPlayer player) {
@@ -46,7 +49,9 @@ public class ChatD extends ChatMessageCheck {
         if (information != null
                 && information.chatVisibility() == ChatVisibility.HIDDEN
                 && !(command ? matchesExemptCommand(text) : matchesExemptMessage(text))
-                && flag()
+                && flag(V.write(verbose())
+                        .bool(!command)
+                        .str(command ? ChatText.command(text) : ChatText.message(text)))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
