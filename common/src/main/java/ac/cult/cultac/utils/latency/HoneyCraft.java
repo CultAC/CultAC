@@ -13,8 +13,9 @@ final class HoneyCraft {
 
     static int drops(AbstractContainerMenu menu, InventoryClick click, int selected, SimItemStack offhand) {
         boolean shift = click.clickType() == WindowClickType.QUICK_MOVE;
-        if (!shift && click.clickType() != WindowClickType.PICKUP) return 0;
-        if (click.button() < 0 || click.button() > 1 || menu.isQuickCrafting()) return 0;
+        boolean swap = click.clickType() == WindowClickType.SWAP;
+        if (!shift && !swap && click.clickType() != WindowClickType.PICKUP) return 0;
+        if (click.button() < 0 || click.button() > (swap ? 8 : 1) || menu.isQuickCrafting()) return 0;
         boolean table = click.windowId() != 0;
         int start = table ? 10 : 9;
         int end = start + 36;
@@ -54,7 +55,7 @@ final class HoneyCraft {
         for (int i = end - 1; i >= start; i--) {
             SimItemStack stack = menu.getSlot(i).getItem();
             if (stack.isEmpty()) {
-                if (empty >= 0 || !shift) return 0;
+                if (empty >= 0 || (!shift && !swap)) return 0;
                 empty = i;
             } else if (shift && remaining > 0 && ItemUtil.isSameItemSameTags(result, stack)) {
                 int gain = Math.min(remaining, menu.getSlot(i).getMaxStackSize(stack) - stack.getCount());
@@ -64,7 +65,13 @@ final class HoneyCraft {
                 remaining -= gain;
             }
         }
-        if (!shift) {
+        if (swap) {
+            // AbstractContainerMenu fills the empty hotbar slot before ResultSlot returns bottles.
+            // An occupied button cannot swap into a result slot (mayPlace is false).
+            if (!cursor.isEmpty() || empty != start + 27 + click.button() || !matches(click, empty, result)) return 0;
+            changes++;
+            remaining = 0;
+        } else if (!shift) {
             if (!cursor.isEmpty() && !ItemUtil.isSameItemSameTags(cursor, result)) return 0;
             if (cursor.getCount() + remaining > result.getMaxStackSize()) return 0;
             cursor = result.copyWithCount(cursor.getCount() + remaining);

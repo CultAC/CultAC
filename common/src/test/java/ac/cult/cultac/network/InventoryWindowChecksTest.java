@@ -562,6 +562,49 @@ class InventoryWindowChecksTest {
 
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void hotbarCraftFillsLastSpaceBeforeBottleReturn(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, false);
+            var slots = f.player.getInventory().menu.getSlots();
+            var dirt = modelItem("minecraft:dirt");
+            for (int i = 9; i < 45; i++) slots.get(i).set(ItemUtil.of(dirt, 64));
+            slots.get(1).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 8));
+            slots.get(36).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 8));
+            slots.get(40).set(SimItemStack.EMPTY);
+            claims.put(1, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 7));
+            claims.put(40, ItemUtil.of(ItemTypes.SUGAR, 3));
+            checkCraftSwap(f, claims, 4, 1, true);
+            checkCraftSwap(f, claims, 4, 2, false);
+            checkCraftSwap(f, claims, 3, 1, false);
+            checkCraftSwap(f, claims, 40, 1, false);
+            claims.put(40, ItemUtil.of(ItemTypes.SUGAR, 2));
+            checkCraftSwap(f, claims, 4, 1, false);
+            claims.put(40, ItemUtil.of(ItemTypes.SUGAR, 3));
+            slots.get(40).set(ItemUtil.of(ItemTypes.SUGAR, 1));
+            checkCraftSwap(f, claims, 4, 1, false);
+            slots.get(40).set(SimItemStack.EMPTY);
+            slots.get(25).set(SimItemStack.EMPTY);
+            checkCraftSwap(f, claims, 4, 1, false);
+            slots.get(25).set(ItemUtil.of(ItemTypes.GLASS_BOTTLE, 63));
+            claims.put(25, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 64));
+            checkCraftSwap(f, claims, 4, 1, false);
+        }
+    }
+
+    private static void checkCraftSwap(RecordReceiveFixture f, Map<Integer, SimItemStack> claims,
+            int button, int swings, boolean valid) {
+        var check = spy(new MultiActionsS(f.player));
+        doReturn(true).when(check).flag();
+        for (int i = 0; i < swings; i++) check.onDecodedPacketReceive(swing(f));
+        check.onDecodedPacketReceive(clickEvent(f,
+                new InventoryClick(f.player.getInventory().openWindowID, 0, 0, button,
+                        WindowClickType.SWAP, claims, SimItemStack.EMPTY)));
+        verify(check, valid ? never() : atLeastOnce()).flag();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
     void honeyBlockDropsFourBottles(ClientVersion version) throws Exception {
         try (var f = client(version)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);
@@ -594,6 +637,12 @@ class InventoryWindowChecksTest {
             var cursor = ItemUtil.of(ItemTypes.HONEY_BLOCK, 1);
             checkHoney(f, claims, cursor, 2, true);
             checkHoney(f, claims, cursor, 3, false);
+            slots.get(45).set(SimItemStack.EMPTY);
+            claims.put(45, cursor);
+            checkCraftSwap(f, claims, 8, 2, true);
+            checkCraftSwap(f, claims, 8, 1, false);
+            claims.remove(45);
+            slots.get(45).set(ItemUtil.of(ItemTypes.END_CRYSTAL, 64));
             slots.get(1).set(slots.get(9).getItem());
             slots.get(9).set(SimItemStack.EMPTY);
             claims.put(1, claims.remove(9));

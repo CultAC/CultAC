@@ -68,7 +68,8 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
 
     private boolean isDropClick(InventoryClick click, int count) {
         if (click.slot() == 0 && (click.clickType() == WindowClickType.PICKUP
-                || click.clickType() == WindowClickType.QUICK_MOVE) && player.getInventory().hasHoneyResult()) {
+                || click.clickType() == WindowClickType.QUICK_MOVE
+                || click.clickType() == WindowClickType.SWAP) && player.getInventory().hasHoneyResult()) {
             return mainHand && count == player.getInventory().honeyResultDrops(click);
         }
         if (count != 1) return false;
