@@ -140,6 +140,41 @@ class JavaPistonComputedShoveTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "V_26_3, false, 1.01, true",
+        "V_26_3, false, 1.02, false",
+        "V_26_3, false, 1.011, false",
+        "V_26_2, false, 1.01, false",
+        "V_26_3, true, 1.01, true",
+        "V_26_3, true, 1.011, false",
+        "V_26_3, true, 1.52, false"
+    })
+    void stepsOntoTheRisingBlockBeforeItPushes(
+            ClientVersion client, boolean seam, double rise, boolean legal) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
+            BlockPos base = new BlockPos(0, FLOOR_Y - 2, 1);
+            int piston = piston(f, base, Direction.UP);
+            BlockPos neighbor = base.relative(Direction.EAST);
+            if (seam) piston(f, neighbor, Direction.UP);
+            settle(f);
+            Vec3 at = new Vec3(seam ? 0.9 : 0.5, FLOOR_Y, 0.65);
+            f.place(at, new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+            accept(f, at, true);
+            JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, Direction.UP.get3DDataValue(), piston);
+            if (seam) JavaPistonSlimeLaunchTest.blockEvent(f, neighbor, 0, Direction.UP.get3DDataValue(), piston);
+            accept(f, at, true);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            Vec3 to = at.add(0, rise, 0.1F * 0.98F);
+            if (legal) {
+                PredictionResult result = accept(f, to, false);
+                assertEquals(0.51, result.getPositionOnlyDelta().y, 1.0E-7);
+            } else {
+                assertRejected(f.tick(to, false), "VerticalOffset");
+            }
+        }
+    }
+
     /** The client standing at {@link #AT} at the end of the tick whose block-entity pass shoves it. */
     private static JavaTickFixture shoved(ClientVersion version) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);

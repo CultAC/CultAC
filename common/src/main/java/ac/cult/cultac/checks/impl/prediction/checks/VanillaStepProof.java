@@ -116,16 +116,17 @@ final class VanillaStepProof {
     }
 
     /**
-     * From 26.3 Minecraft#tick runs block entities after travel. A sideways piston push can move the player back
-     * off the step before sendChanges. For a falling travel the only way Entity#collide can rise is by stepping.
+     * From 26.3 Minecraft#tick runs block entities after travel. An upward push adds to the step height.
+     * A sideways push can take the player back off the step before sendChanges. A falling travel can rise
+     * only by stepping, so the reported rise must still be positive after subtracting the push.
      * Require the collision and the following push to reproduce both the packet end and the selected displacement.
      */
     private static boolean steppedBeforePistonPush(
             CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         Vec3 pushed = result.getPositionOnlyDelta();
-        if (pushed.y != 0.0D
-                || pushed.horizontalDistanceSqr() == 0.0D
-                || result.getTarget().y <= STEP_Y_MATCH_EPSILON
+        if (pushed.y < 0.0D
+                || pushed.lengthSqr() == 0.0D
+                || result.getTarget().y - pushed.y <= STEP_Y_MATCH_EPSILON
                 || result.getSimulationContext().isOnGround()
                 || !result.getSimulationContext().getLastStuckSpeed().equals(new Vec3(1.0D, 1.0D, 1.0D))) return false;
         MovementTrace trace = result.getValidMovements().getClosestTrace();
@@ -134,7 +135,6 @@ final class VanillaStepProof {
         var shove = JavaMovementEngine.pistonShoveAfterTravel(player, result, lastResult);
         return shove != null
                 && !shove.onGround()
-                && shove.movement().y == 0.0D
                 && shove.movement().distanceToSqr(pushed) < STEP_Y_MATCH_EPSILON * STEP_Y_MATCH_EPSILON;
     }
 

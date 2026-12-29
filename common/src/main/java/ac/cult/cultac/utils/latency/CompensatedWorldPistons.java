@@ -555,14 +555,14 @@ public final class CompensatedWorldPistons {
      * {@code onGround}: min(getMovement, the progress step) + 0.01 along the moving block's movement, an
      * Entity#move(MoverType.PISTON) that Entity#collide steps from {@code onGround} against the moving blocks' shapes
      * as PistonMovingBlockEntity#NOCLIP leaves them, and the Entity#onGround its verticalCollisionBelow sets. Null
-     * unless exactly one moving block reaches the box, none other reaches the shoved box (Level#tickBlockEntities
-     * order is not tracked), no honey block moves, and the source's fixEntityWithinPistonBase does not follow. Only
+     * unless one moving block reaches the box or every first contact gives the same full upward shove, no other
+     * block reaches the shoved box, no honey block moves, and fixEntityWithinPistonBase does not follow. Only
      * for clients that report after block entities.
      */
     public Shove shoveAfterTravel(SimpleCollisionBox box, boolean onGround) {
         if (!reportsAfterBlockEntities() || activePistons.isEmpty()) return null;
         MovingPistonState shover = null;
-        List<SimpleCollisionBox> shoverAreas = null;
+        double movement = 0.0D;
         for (PistonData data : activePistons) {
             for (BlockPos pos : data.getMovingPositions()) {
                 MovingPistonState state = movingPistonStates.get(pos.asLong());
@@ -570,18 +570,30 @@ public final class CompensatedWorldPistons {
                 if (BlockIds.is(state.movedState, BlockIds.HONEY_BLOCK)) return null;
                 List<SimpleCollisionBox> areas = state.getCurrentMovementCollisionBoxes(world, pos);
                 if (!intersectsAny(box, areas)) continue;
-                if (shover != null && shover != state) return null;
+                double needed = 0.0D;
+                for (SimpleCollisionBox area : areas) {
+                    if (box.isIntersected(area))
+                        needed = Math.max(needed, movementNeededToExit(area, state.movementDirection(), box));
+                }
+                // Across a seam either block can tick first. Both must spend the full Y push, and the
+                // second pass below must find the displaced box clear of the remaining sweeps.
+                if (shover != null && shover != state) {
+                    if (!shover.extending
+                            || !state.extending
+                            || shover.movementDirection() != Direction.UP
+                            || state.movementDirection() != Direction.UP
+                            || shover.movedState != state.movedState
+                            || movement != PISTON_PROGRESS_PER_CLIENT_TICK
+                            || needed != movement) return null;
+                    continue;
+                }
                 shover = state;
-                shoverAreas = areas;
+                movement = needed;
             }
         }
         if (shover == null) return null;
 
         Direction direction = shover.movementDirection();
-        double movement = 0.0D;
-        for (SimpleCollisionBox area : shoverAreas) {
-            if (box.isIntersected(area)) movement = Math.max(movement, movementNeededToExit(area, direction, box));
-        }
         if (movement <= 0.0D) return null;
         double amount = Math.min(movement, PISTON_PROGRESS_PER_CLIENT_TICK) + PISTON_ENTITY_PUSH_EPSILON;
         double dx = amount * direction.getStepX(), dy = amount * direction.getStepY(), dz = amount * direction.getStepZ();
