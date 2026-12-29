@@ -27,7 +27,15 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Verdicts.** Every tick's check flags, the simulation engine's state and combat geometry (reach targets and
   hitboxes). Flags of packet checks and of the movement prediction carry a short verbose; a movement flag's verbose is
   its offset, the per-axis difference between predicted and reported movement, and the matching prediction and Cult
-  Log id where known. A tick carries at most 4 verbose texts, each once, and movement flags take at most 2 of them.
+  Log id where known. A tick carries at most 4 verbose texts, each once per check, and movement flags take at most 2
+  of them.
+- **The text of a message or command that triggers a chat check, with passwords hidden.** A flag of ChatB, ChatC,
+  ChatD or ChatE carries the chat message or command that caused it, so it shows with the flag in the portal. The
+  server hides passwords before it sends anything: `***` stands for everything after the name of a login, register or
+  password command, and for everything after a word in any command that may announce a password or code. When it
+  cannot tell whether such a command is safe, only the name is sent. A password typed as an ordinary message, without
+  such a word, cannot be recognized. The text is cut to fit 256 bytes. All other messages and commands stay on the
+  server.
 - **Outcomes.** What the server did with the player's inventory clicks, held-slot changes and hand swaps (the item
   keys and counts left in the slots, cursor and hands), and the player's totem pops. Items are named by their key.
 - **Other players, as the capture sees them.** The entities around the player, and the tab list's entries for other
@@ -72,7 +80,8 @@ reason they are not streamed, and nothing more.
 
 ## What is never uploaded
 
-Whatever the service asks for, these packets are never sent:
+Whatever the service asks for, these packets are never sent. The one text taken from them is that of a message or
+command that triggers a chat check, as described above.
 
 - **What the client sends privately.** Chat messages and acknowledgements, commands and command suggestions, its chat
   session key, signs, books, item renames, command-block, structure-block, jigsaw and test-block edits, dialog

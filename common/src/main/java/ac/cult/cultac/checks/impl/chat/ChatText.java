@@ -1,9 +1,11 @@
 package ac.cult.cultac.checks.impl.chat;
 
+import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** What a player sent to chat, as one line of verbose text. */
 final class ChatText {
@@ -12,6 +14,8 @@ final class ChatText {
 
     /** A backend is sent a punishment command and its verbose, both with this text, in one frame of 32767 bytes. */
     static final int MAX_BYTES = 15_000;
+
+    private static final int ELLIPSIS_BYTES = 3;
 
     /** What the names of login plugins' commands that take a password or a code contain. */
     private static final List<String> PASSWORD_COMMAND_PARTS =
@@ -24,10 +28,13 @@ final class ChatText {
             "changepw",
             "cp",
             "cpw",
+            "entrar",
             "fcp",
             "forcechangepass",
             "forcechangepw",
             "forcereg",
+            "giris",
+            "kayit",
             "l",
             "license",
             "log",
@@ -43,14 +50,91 @@ final class ChatText {
             "signup",
             "totp",
             "unreg",
-            "verification");
+            "verification",
+            "zaloguj",
+            "zarejestruj");
+
+    /** {@link #uploaded} hides what follows a word with one of these in a command, or one in a message's first word. */
+    private static final List<String> UPLOAD_SECRET_WORDS = List.of(
+            "2fa", "auth", "code", "email", "factor", "login", "logon", "passw", "pwd", "register", "secret", "token");
+
+    /** A command name that says nothing but its name and namespace. */
+    private static final Pattern COMMAND_NAME = Pattern.compile("/*(?:[\\w-]+:)?[\\w-]+");
 
     private ChatText() {}
 
+    /**
+     * The verbose the intake service gets for a flagged message or {@code command}, as many bytes as a flag carries at
+     * most. It hides more than {@link #message} and {@link #command}: everything after a word that may announce a
+     * password, and a short {@code /r}, which replies on some servers and registers on others.
+     */
+    static String uploaded(String text, boolean command) {
+        String line = command ? "/" + text : text;
+        int start = nextWord(line, 0);
+        boolean asCommand = command || line.startsWith("/", start);
+        String label = command ? "command=" : "message=";
+        return label
+                + shown(
+                        withoutSecrets(line, start, asCommand),
+                        MAX_LENGTH,
+                        IntakeWire.MAX_VERBOSE_BYTES - label.length() - ELLIPSIS_BYTES);
+    }
+
+    private static String withoutSecrets(String line, int start, boolean command) {
+        boolean first = true;
+        for (int at = start; at < line.length(); ) {
+            int end = at;
+            while (end < line.length() && !breaksWord(line.charAt(end))) end++;
+            String word = line.substring(at, end).toLowerCase(Locale.ROOT);
+            // A lone slash before the name is not the name.
+            if (first && command && word.chars().allMatch(c -> c == '/')) {
+                at = nextWord(line, end);
+                continue;
+            }
+            boolean secret = first || command ? isSecret(word) : word.contains("passw");
+            if (first && command) {
+                String name = word.substring(Math.max(word.lastIndexOf(':'), word.lastIndexOf('/')) + 1);
+                secret |= takesPassword(name) || name.contains("pass") || name.equals("pin");
+                secret |= name.equals("r") && wordsFrom(line, end) <= 2;
+            }
+            if (secret) {
+                boolean namesOnly = COMMAND_NAME.matcher(word).matches()
+                        && (word.indexOf(':') < 0
+                                || first && command && !isSecret(word.substring(0, word.indexOf(':'))));
+                if (!namesOnly) return line.substring(0, at) + "***";
+                return nextWord(line, end) < line.length() ? line.substring(0, end) + " ***" : line;
+            }
+            first = false;
+            at = nextWord(line, end);
+        }
+        return line;
+    }
+
+    private static boolean isSecret(String word) {
+        return UPLOAD_SECRET_WORDS.stream().anyMatch(word::contains);
+    }
+
+    private static int wordsFrom(String line, int at) {
+        int words = 0;
+        for (at = nextWord(line, at); at < line.length(); at = nextWord(line, at)) {
+            words++;
+            while (at < line.length() && !breaksWord(line.charAt(at))) at++;
+        }
+        return words;
+    }
+
+    private static int nextWord(String line, int at) {
+        while (at < line.length() && breaksWord(line.charAt(at))) at++;
+        return at;
+    }
+
+    private static boolean breaksWord(char c) {
+        return isSpace(c) || !isPlain(c) && !Character.isSurrogate(c);
+    }
+
     /** The chat {@code message} as {@link #shown}, which some clients also send a command in. */
     static String message(String message) {
-        int start = 0;
-        while (start < message.length() && (isSpace(message.charAt(start)) || !isPlain(message.charAt(start)))) start++;
+        int start = nextWord(message, 0);
         return shown(
                 message.startsWith("/", start)
                         ? message.substring(0, start) + withoutPassword(message.substring(start))
@@ -96,15 +180,19 @@ final class ChatText {
      * are written as escapes, and that a text over {@link #MAX_LENGTH} or {@link #MAX_BYTES} ends in an ellipsis.
      */
     private static String shown(String text) {
-        StringBuilder shown = new StringBuilder(Math.min(text.length(), MAX_LENGTH));
+        return shown(text, MAX_LENGTH, MAX_BYTES);
+    }
+
+    private static String shown(String text, int maxLength, int maxBytes) {
+        StringBuilder shown = new StringBuilder(Math.min(text.length(), maxLength));
         int bytes = 0;
         for (int i = 0; i < text.length(); ) {
             int c = text.codePointAt(i);
             String written = isPlain(c) ? Character.toString(c) : escaped(c);
             i += Character.charCount(c);
             bytes += written.getBytes(StandardCharsets.UTF_8).length;
-            int room = MAX_LENGTH - shown.length() - (i < text.length() ? 1 : 0);
-            if (written.length() > room || bytes > MAX_BYTES)
+            int room = maxLength - shown.length() - (i < text.length() ? 1 : 0);
+            if (written.length() > room || bytes > maxBytes)
                 return shown.append('\u2026').toString();
             shown.append(written);
         }

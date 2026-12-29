@@ -54,6 +54,7 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChat;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommandSigned;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.ChatVisibility;
 import ac.cult.cultac.protocol.value.ClientInformation;
@@ -396,8 +397,7 @@ class CloudCaptureIsolationTest {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             List<Check> checks = List.of(
                     fixture.player.checkManager.getCheck(ExploitA.class),
-                    fixture.player.checkManager.getCheck(ExploitB.class),
-                    fixture.player.checkManager.getCheck(ChatB.class));
+                    fixture.player.checkManager.getCheck(ExploitB.class));
             AtomicInteger reads = new AtomicInteger();
             for (Check check : checks) {
                 assertFalse(fixture.capture.recordsVerbose(check), check.getCheckName());
@@ -407,13 +407,13 @@ class CloudCaptureIsolationTest {
             fixture.tickEnd();
             List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
             List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(List.of("ExploitA", "ExploitB", "ChatB"), flags.stream().map(Flag::getCheck).toList());
+            assertEquals(List.of("ExploitA", "ExploitB"), flags.stream().map(Flag::getCheck).toList());
             for (Flag flag : flags) assertEquals("", flag.getVerbose());
         }
     }
 
     @Test
-    void noTextOfAFlaggedChatMessageOrCommandIsUploaded() throws Exception {
+    void aFlaggedMessageOrCommandIsUploadedWithoutItsPasswordAndNoOtherOneIs() throws Exception {
         Field dataStore = CultAPI.class.getDeclaredField("dataStoreLifecycle");
         dataStore.setAccessible(true);
         Object original = dataStore.get(CultAPI.INSTANCE);
@@ -424,52 +424,107 @@ class CloudCaptureIsolationTest {
             CultPlayer player = fixture.player;
             player.setExperimentalChecks(true);
             player.openWindow.onClientOpenOrCloseWindow(true);
-            var message = new ServerboundChat("typedtext ");
-            var command = new ServerboundChatCommand("msg Steve typedtext ");
-            var chat = new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT, message);
-            var sent = new PacketReceiveEvent<>(
-                    fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
-            ChatB b = player.checkManager.getCheck(ChatB.class);
-            ChatC c = player.checkManager.getCheck(ChatC.class);
-            ChatD d = player.checkManager.getCheck(ChatD.class);
-            ChatE e = player.checkManager.getCheck(ChatE.class);
-            List<Check> checks = List.of(b, c, d, e);
+            player.isSprinting = true;
+            player.packetStateData.playerLoadedIntoLevel = true;
+            List<Check> checks = List.of(
+                    player.checkManager.getCheck(ChatB.class),
+                    player.checkManager.getCheck(ChatC.class),
+                    player.checkManager.getCheck(ChatD.class),
+                    player.checkManager.getCheck(ChatE.class));
             for (Check check : checks) {
-                assertFalse(fixture.capture.recordsVerbose(check), check.getCheckName());
+                assertTrue(fixture.capture.recordsVerbose(check), check.getCheckName());
                 check.setEnabled(true);
             }
-            b.onChatMessage(chat, player, message);
-            b.onChatCommandUnsigned(sent, player, command);
-            // ChatC's own path needs a moving client.
-            c.flag("message=typedtext");
-            c.flag("command=/msg Steve typedtext");
-            d.observe(new ClientInformation(
+            player.checkManager.getCheck(ChatD.class).observe(new ClientInformation(
                     "en_us", 2, ChatVisibility.HIDDEN, true, 0, MainHand.RIGHT, false, false, ParticleStatus.ALL));
-            d.onChatMessage(chat, player, message);
-            d.onChatCommand(sent, player, command);
-            e.onChat(chat, player, message);
-            e.onCommand(sent, player, command);
-            byte[] typed = "msg Steve typedtext ".getBytes(StandardCharsets.UTF_8);
-            byte[] body = new byte[typed.length + 1];
-            body[0] = (byte) typed.length;
-            System.arraycopy(typed, 0, body, 1, typed.length);
-            fixture.serverbound("chat_command", body);
-            fixture.tickEnd();
 
-            FakeUplink socket = fixture.uplinks.socket("a");
-            List<Verdict> verdicts = verdicts(socket);
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(
-                    List.of("ChatB", "ChatB", "ChatC", "ChatC", "ChatD", "ChatD", "ChatE", "ChatE"),
-                    flags.stream().map(Flag::getCheck).toList());
-            for (Flag flag : flags) assertEquals("", flag.getVerbose());
-            for (IntakeMessage upload : socket.sent)
-                assertFalse(
-                        new String(upload.toByteArray(), StandardCharsets.ISO_8859_1).contains("typedtext"),
-                        () -> upload.getKindCase().toString());
+            assertEquals(everyChatCheck("message=typed <b>text</b> "), uploaded(fixture, checks, "typed <b>text</b> "));
+            assertEquals(everyChatCheck("message=login ***"), uploaded(fixture, checks, "login hunter2 "));
+            assertEquals(everyChatCheck("message= /login ***"), uploaded(fixture, checks, " /login  hunter2 "));
+            assertEquals(everyChatCheck("message=password ***"), uploaded(fixture, checks, "password hunter2 "));
+            for (boolean signed : new boolean[] {false, true}) {
+                assertEquals(
+                        everyChatCheck("command=/msg Steve typedtext "),
+                        uploaded(fixture, checks, "msg Steve typedtext ", signed));
+                assertEquals(
+                        everyChatCheck("command=/  login ***"),
+                        uploaded(fixture, checks, "  login   hunter2  hunter2 ", signed));
+                assertEquals(
+                        everyChatCheck("command=/plugin:register ***"),
+                        uploaded(fixture, checks, "plugin:register hunter2 hunter2 ", signed));
+                assertEquals(everyChatCheck("command=***"), uploaded(fixture, checks, "login:hunter2 ", signed));
+            }
+
+            player.isSprinting = false;
+            player.openWindow.onClientOpenOrCloseWindow(false);
+            player.checkManager.getCheck(ChatD.class).observe(new ClientInformation(
+                    "en_us", 2, ChatVisibility.FULL, true, 0, MainHand.RIGHT, false, false, ParticleStatus.ALL));
+            assertEquals(List.of(), uploaded(fixture, checks, "unflaggedtext"));
+            assertEquals(List.of(), uploaded(fixture, checks, "msg Steve unflaggedtext", false));
+            assertEquals(List.of(), uploaded(fixture, checks, "msg Steve unflaggedtext", true));
+            byte[] typed = "msg Steve unflaggedtext".getBytes(StandardCharsets.UTF_8);
+            byte[] packet = new byte[typed.length + 1];
+            packet[0] = (byte) typed.length;
+            System.arraycopy(typed, 0, packet, 1, typed.length);
+            fixture.serverbound("chat_command", packet);
+            fixture.tickEnd();
+            for (IntakeMessage upload : fixture.uplinks.socket("a").sent) {
+                String bytes = new String(upload.toByteArray(), StandardCharsets.ISO_8859_1);
+                assertFalse(bytes.contains("hunter2"), () -> upload.getKindCase().toString());
+                assertFalse(bytes.contains("unflaggedtext"), () -> upload.getKindCase().toString());
+            }
         } finally {
             dataStore.set(CultAPI.INSTANCE, original);
         }
+    }
+
+    private static List<String> everyChatCheck(String verbose) {
+        return List.of("ChatB " + verbose, "ChatC " + verbose, "ChatD " + verbose, "ChatE " + verbose);
+    }
+
+    /** The flags of the tick in which every one of {@code checks} gets the chat {@code text}. */
+    private static List<String> uploaded(CaptureFixture fixture, List<Check> checks, String text) {
+        var message = new ServerboundChat(text);
+        var event = new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT, message);
+        ((ChatB) checks.get(0)).onChatMessage(event, fixture.player, message);
+        ((ChatC) checks.get(1)).onChatMessage(event, fixture.player, message);
+        ((ChatD) checks.get(2)).onChatMessage(event, fixture.player, message);
+        ((ChatE) checks.get(3)).onChat(event, fixture.player, message);
+        return tickFlags(fixture);
+    }
+
+    private static List<String> uploaded(CaptureFixture fixture, List<Check> checks, String text, boolean signed) {
+        ChatB b = (ChatB) checks.get(0);
+        ChatC c = (ChatC) checks.get(1);
+        ChatD d = (ChatD) checks.get(2);
+        ChatE e = (ChatE) checks.get(3);
+        CultPlayer player = fixture.player;
+        if (signed) {
+            var command = new ServerboundChatCommandSigned(text);
+            var event = new PacketReceiveEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND_SIGNED, command);
+            b.onChatCommand(event, player, command);
+            c.onChatCommandUnsigned(event, player, command);
+            d.onChatCommandUnsigned(event, player, command);
+            e.onSignedCommand(event, player, command);
+        } else {
+            var command = new ServerboundChatCommand(text);
+            var event = new PacketReceiveEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
+            b.onChatCommandUnsigned(event, player, command);
+            c.onChatCommand(event, player, command);
+            d.onChatCommand(event, player, command);
+            e.onCommand(event, player, command);
+        }
+        return tickFlags(fixture);
+    }
+
+    private static List<String> tickFlags(CaptureFixture fixture) {
+        fixture.tickEnd();
+        List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+        return verdicts.get(verdicts.size() - 1).getFlagsList().stream()
+                .map(flag -> flag.getCheck() + " " + flag.getVerbose())
+                .toList();
     }
 
     @Test
