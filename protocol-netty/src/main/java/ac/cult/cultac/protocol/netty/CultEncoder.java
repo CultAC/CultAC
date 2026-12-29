@@ -26,6 +26,7 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.concurrent.Future;
 import io.netty.util.concurrent.PromiseCombiner;
+import io.netty.util.concurrent.SingleThreadEventExecutor;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -78,6 +79,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     private Families idleFamilies = new Families();
     private Output idleOutput = new Output();
     private Batch idleBatch = new Batch(false);
+    private CloseFlushBundleTask idleCloseTask = new CloseFlushBundleTask();
     // Released own-route events; a nested expansion takes the second while its parent holds the first.
     private PacketSendEvent<?> idleSendEvent, spareSendEvent;
     // Emitted frames for reuse, linked through Frame#next; none holds bytes or a promise.
@@ -87,6 +89,11 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
 
     public CultEncoder(CultConnection connection) {
         this.connection = connection;
+    }
+
+    @Override
+    public void handlerAdded(ChannelHandlerContext ctx) {
+        connection.encoderProvingPing(provingPingSource);
     }
 
     public static void install(CultConnection connection) {
@@ -360,7 +367,8 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                 // The active writer captures callback-generated packets at this exact
                 // queue position, before packets that arrived after the callback.
                 task.action().run();
-                output.flush |= !output.isEmpty();
+                if (task.flush()) output.flush |= !output.isEmpty();
+                else if (!output.isEmpty()) connection.markBackendFlushDeferred();
                 promise.trySuccess();
             } else if (message instanceof CultConnection.WriteGroup group) {
                 prepareGroup(ctx, group, promise, activeFamilies, batch);
@@ -990,8 +998,20 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
      * still share one ping. The client handles nothing in the bundle before its closing delimiter.
      */
     private void flushBundle(ChannelHandlerContext ctx) {
+        connection.markBackendFlushSeen();
         if (!connection.flushBundleOpen()) {
             ctx.flush();
+            return;
+        }
+        // At the end of a Velocity backend burst (BackendPlaySessionHandler#readCompleted), all packets of the burst
+        // have already been written on this event loop. When no other tasks are queued behind this flush on the loop,
+        // closing and flushing synchronously emits the same wire bytes without a deferred task hop or extra latency.
+        if (delimitsFlushBundle() && connection.isEndingBackendBurst() && !hasQueuedOwnerTasks()) {
+            try {
+                closeFlushBundle(ctx);
+            } finally {
+                ctx.flush();
+            }
             return;
         }
         // The client handles none of a delimited bundle before its closing delimiter, so sending its members now
@@ -1001,20 +1021,43 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         if (closeQueuedFor == flushBundles) return;
         int bundle = flushBundles;
         closeQueuedFor = bundle;
+        CloseFlushBundleTask task = idleCloseTask;
+        if (task != null) idleCloseTask = null;
+        else task = new CloseFlushBundleTask();
+        task.ctx = ctx;
+        task.bundle = bundle;
         try {
-            connection.executeLater(() -> {
-                if (!ctx.channel().isActive()) return;
-                try {
-                    if (!removed && bundle == flushBundles) closeFlushBundle(ctx);
-                } finally {
-                    // Also sends a deferred flush whose bundle was closed by another path before this ran.
-                    ctx.flush();
-                }
-            });
+            connection.executeLater(task);
         } catch (RuntimeException | Error failure) {
+            task.ctx = null;
+            if (idleCloseTask == null) idleCloseTask = task;
             closeQueuedFor = -1;
             if (deferFlush) ctx.flush();
             throw failure;
+        }
+    }
+
+    private boolean hasQueuedOwnerTasks() {
+        return !(connection.owner() instanceof SingleThreadEventExecutor loop) || loop.pendingTasks() > 0;
+    }
+
+    private final class CloseFlushBundleTask implements Runnable {
+        ChannelHandlerContext ctx;
+        int bundle;
+
+        @Override
+        public void run() {
+            ChannelHandlerContext target = ctx;
+            int targetBundle = bundle;
+            ctx = null;
+            if (idleCloseTask == null) idleCloseTask = this;
+            if (target == null || !target.channel().isActive()) return;
+            try {
+                if (!removed && targetBundle == flushBundles) closeFlushBundle(target);
+            } finally {
+                // Also sends a deferred flush whose bundle was closed by another path before this ran.
+                target.flush();
+            }
         }
     }
 
@@ -1154,6 +1197,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) {
         removed = true;
+        connection.encoderProvingPing(null);
         // Uninstall and rebind happen on live connections. A flush bundle left open on the
         // wire would absorb every later packet, so close it first.
         if (ctx.channel().isActive() && connection.flushBundleOpen()) {
