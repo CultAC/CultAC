@@ -224,6 +224,35 @@ public class CollisionModifierTest {
         assertEquals(0.1D, g2.getX().getResult(), 0.0D);
     }
 
+    @Test
+    public void circularInputVecMatchesHandleCircularInputBitForBitAndReturnsPlainVec3() {
+        Vec3[] starts = {
+            new Vec3(0.0D, -0.0D, 0.0D),
+            new Vec3(0.1D, -0.0784D, -0.2D),
+            new PredVector(new Vec3(0.1D, -0.0784D, -0.2D)).withY(0.42D, "jump"),
+            new PredVector(new Vec3(0.0D, -0.0D, 0.0D))
+        };
+        Vec3[] ends = {
+            new Vec3(0.0D, -0.0D, 0.0D),
+            new Vec3(0.1D, 0.5D, -0.2D),
+            new Vec3(0.35D, -0.0784D, 0.15D),
+            new Vec3(-1.0D, 0.0D, 2.0D)
+        };
+        double[] radii = {0.0D, 0.05D, 0.1D, 1.0D};
+        for (Vec3 start : starts) {
+            for (Vec3 end : ends) {
+                for (double radius : radii) {
+                    Vec3 expected = UncertaintyHelper.handleCircularInput(new PredVector(start), end, radius);
+                    Vec3 actual = UncertaintyHelper.circularInputVec(start, end, radius);
+                    assertSame(Vec3.class, actual.getClass());
+                    assertEquals(Double.doubleToRawLongBits(expected.x), Double.doubleToRawLongBits(actual.x));
+                    assertEquals(Double.doubleToRawLongBits(expected.y), Double.doubleToRawLongBits(actual.y));
+                    assertEquals(Double.doubleToRawLongBits(expected.z), Double.doubleToRawLongBits(actual.z));
+                }
+            }
+        }
+    }
+
     private static SimulationContext context(PacketEntity vehicle) {
         return new SimulationContext(
                 Vec3.ZERO,

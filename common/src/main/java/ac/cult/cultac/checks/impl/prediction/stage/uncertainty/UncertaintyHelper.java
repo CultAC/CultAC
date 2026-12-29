@@ -41,6 +41,30 @@ public class UncertaintyHelper {
         return offset(start, dx / distance * scale, 0.0D, dz / distance * scale, CIRCULAR);
     }
 
+    /**
+     * {@link #handleCircularInput} returning a plain {@link Vec3} with identical bit arithmetic and no
+     * {@link PredVector} wrapper.
+     */
+    public static Vec3 circularInputVec(Vec3 start, Vec3 end, double radius) {
+        double dx = end.x - start.x;
+        double dz = end.z - start.z;
+        double distance = Math.sqrt(dx * dx + dz * dz);
+        if (distance == 0) {
+            return start.getClass() == Vec3.class ? start : new Vec3(start.x, start.y, start.z);
+        }
+        double scale = Math.min(radius, distance);
+        double rx = start.x + dx / distance * scale;
+        double ry = start.y + 0.0D;
+        double rz = start.z + dz / distance * scale;
+        if (start.getClass() == Vec3.class
+                && Double.doubleToRawLongBits(rx) == Double.doubleToRawLongBits(start.x)
+                && Double.doubleToRawLongBits(ry) == Double.doubleToRawLongBits(start.y)
+                && Double.doubleToRawLongBits(rz) == Double.doubleToRawLongBits(start.z)) {
+            return start;
+        }
+        return new Vec3(rx, ry, rz);
+    }
+
     private static PredVector offset(PredVector start, double x, double y, double z, String reason) {
         return start.withXYZOrSelf(start.x + x, start.y + y, start.z + z, reason);
     }

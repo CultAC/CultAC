@@ -22,20 +22,44 @@ public final class TravelVelocityTransformer {
             PredictionResult result,
             float additionalBlockFriction) {
         // Boat friction is special, not handled here
-        if (result.getSimulationContext().getVehicle() != null
-                && EntityTypeUtil.isBoat(result.getSimulationContext().getVehicle().type)) {
-            // Entity#move scales a boat's deltaMovement by getBlockSpeedFactor like any other entity's.
-            Vec3 movedVelocity = additionalBlockFriction == 1.0F
-                    ? playerVelocity
-                    : playerVelocity.multiply(additionalBlockFriction, 1, additionalBlockFriction);
-            // edge case with teleporting to top of water
-            if (player.boatData.nullifyNextY) {
-                return Collections.singletonList(new Vec3(movedVelocity.x, 0, movedVelocity.z));
-            }
-            return Collections.singletonList(movedVelocity);
+        if (isBoatVehicle(result)) {
+            return Collections.singletonList(boatVelocity(player, playerVelocity, additionalBlockFriction));
         }
 
         List<Vec3> frictions = new ArrayList<>(4);
+        transformInto(player, onGround, from, playerVelocity, result, additionalBlockFriction, frictions);
+        return frictions;
+    }
+
+    private static boolean isBoatVehicle(PredictionResult result) {
+        return result.getSimulationContext().getVehicle() != null
+                && EntityTypeUtil.isBoat(result.getSimulationContext().getVehicle().type);
+    }
+
+    private static Vec3 boatVelocity(CultPlayer player, Vec3 playerVelocity, float additionalBlockFriction) {
+        // Entity#move scales a boat's deltaMovement by getBlockSpeedFactor like any other entity's.
+        Vec3 movedVelocity = additionalBlockFriction == 1.0F
+                ? playerVelocity
+                : playerVelocity.multiply(additionalBlockFriction, 1, additionalBlockFriction);
+        // edge case with teleporting to top of water
+        return player.boatData.nullifyNextY ? new Vec3(movedVelocity.x, 0, movedVelocity.z) : movedVelocity;
+    }
+
+    /** Appends the same transformed velocities as {@link #transform} into {@code frictions} (expected empty). */
+    public static void transformInto(
+            CultPlayer player,
+            boolean onGround,
+            Vec3 from,
+            Vec3 playerVelocity,
+            PredictionResult result,
+            float additionalBlockFriction,
+            List<Vec3> frictions) {
+        // Boat friction is special, not handled here
+        if (isBoatVehicle(result)) {
+            frictions.add(boatVelocity(player, playerVelocity, additionalBlockFriction));
+            return;
+        }
+
         DesyncStatus carriedInWater = result.getSneakEdgeInWater();
         List<Boolean> inWaterStates = (carriedInWater != null
                         ? carriedInWater
@@ -120,7 +144,5 @@ public final class TravelVelocityTransformer {
                 frictions.add(friction.scale(0.5).add(new Vec3(0, 0.05, 0)));
             }
         }
-
-        return frictions;
     }
 }

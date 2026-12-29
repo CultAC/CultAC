@@ -91,7 +91,7 @@ public class MovementModifiers {
             boolean canTickSkip,
             FluidHopMode fluidHopMode,
             boolean includeSlimePistonLaunches) {
-        List<PredVector> start = new ArrayList<>(initial.size() + 10);
+        List<PredVector> start = new ArrayList<>(Math.max(4, initial.size() + 2));
         // A sneaking edge's carried deltaMovement starts a client whose CLIENT_TICK_END proves no skipped tick.
         if (lastResult != null && lastResult.isSneakEdgeCarried()) canTickSkip = false;
 

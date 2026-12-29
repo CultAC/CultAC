@@ -276,6 +276,8 @@ public class PredictionResult {
     Vec3 profilePredictionVector;
 
     // CollisionModifier result-pool generation owning this result's CollideAxisData, or -1 when unpooled.
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
     @Getter
     @Setter
     int collidePoolGen = -1;
@@ -525,7 +527,7 @@ public class PredictionResult {
                 && closest == legacyLikeClosest
                 && target == legacyLikeTarget
                 && radiusBits == legacyLikeRadius) return legacyLikeVector;
-        Vec3 vector = UncertaintyHelper.handleCircularInput(new PredVector(closest), target, radius);
+        Vec3 vector = UncertaintyHelper.circularInputVec(closest, target, radius);
         legacyLikeClosest = closest;
         legacyLikeTarget = target;
         legacyLikeRadius = radiusBits;

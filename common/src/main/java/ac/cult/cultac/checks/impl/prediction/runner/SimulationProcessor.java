@@ -72,6 +72,7 @@ import ac.cult.cultac.utils.anticheat.update.PositionUpdate;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.anticheat.update.RotationUpdate;
 import ac.cult.cultac.utils.anticheat.update.VehiclePositionUpdate;
+import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ClientSprintState;
@@ -506,6 +507,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // The shove meets the pose Player#updatePlayerPose left at the end of the tick.
                 SimpleCollisionBox pistonPush = this.currentPredictionVehicle() == null
                                 && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                                && this.player.compensatedWorld.pistons.hasTickEndPistons()
                         ? this.player.compensatedWorld.pistons.pushOnLastClientTick(
                                 this.player.compensatedEntities.getSelf().getRiding() != null
                                         ? GetBoundingBox.getCollisionBoxForPlayer(
@@ -3117,13 +3119,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * {@code start} to {@code end}.
      */
     private static long oldestInFlightReadUnder(CultPlayer player, Vec3 start, Vec3 end) {
-        SimpleCollisionBox from = GetBoundingBox.getCollisionBoxForPlayer(player, start.x, start.y, start.z);
-        SimpleCollisionBox to = GetBoundingBox.getCollisionBoxForPlayer(player, end.x, end.y, end.z);
-        return player.compensatedWorld.oldestInFlightRead(
-                (int) Math.floor(Math.min(from.minX, to.minX) - 1.0E-7) >> 4,
-                (int) Math.floor(Math.max(from.maxX, to.maxX) + 1.0E-7) >> 4,
-                (int) Math.floor(Math.min(from.minZ, to.minZ) - 1.0E-7) >> 4,
-                (int) Math.floor(Math.max(from.maxZ, to.maxZ) + 1.0E-7) >> 4);
+        CollisionBoxPool pool = CollisionBoxPool.current();
+        int boxMark = pool.markBoxes();
+        try {
+            SimpleCollisionBox from =
+                    GetBoundingBox.getCollisionBoxForPlayer(pool.box(), player, start.x, start.y, start.z);
+            SimpleCollisionBox to = GetBoundingBox.getCollisionBoxForPlayer(pool.box(), player, end.x, end.y, end.z);
+            return player.compensatedWorld.oldestInFlightRead(
+                    (int) Math.floor(Math.min(from.minX, to.minX) - 1.0E-7) >> 4,
+                    (int) Math.floor(Math.max(from.maxX, to.maxX) + 1.0E-7) >> 4,
+                    (int) Math.floor(Math.min(from.minZ, to.minZ) - 1.0E-7) >> 4,
+                    (int) Math.floor(Math.max(from.maxZ, to.maxZ) + 1.0E-7) >> 4);
+        } finally {
+            pool.releaseBoxes(boxMark);
+        }
     }
 
     /**
@@ -3266,8 +3275,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             float yRot,
             AuthoredMovementFrame authoredMovementFrame,
             MovementProfile movementProfile) {
-        List<PredictionResult> alternativeRealities = new ArrayList<>();
-        List<PredictionResult> invalidOrValidRealities = new ArrayList<>();
+        List<PredictionResult> alternativeRealities = new ArrayList<>(2);
+        List<PredictionResult> invalidOrValidRealities = new ArrayList<>(2);
         if (this.predicting) {
             return this.predict(
                     player,
@@ -3905,11 +3914,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     this.carryWithChangedStuckBlock = null;
                 }
             }
-            List<SimulationContext> contexts = new ArrayList<>();
+            List<JavaPredictionCarry.State> states = carried.states();
+            int stateCount = states.size();
+            List<SimulationContext> contexts = stateCount > 1 ? new ArrayList<>(stateCount) : null;
+            SimulationContext singleContext = null;
             // Every state's context is built from the same inputs before the state is applied to it.
             CarryWorld world = null;
-            List<JavaPredictionCarry.State> states = carried.states();
-            for (int stateIndex = 0, stateCount = states.size(); stateIndex < stateCount; stateIndex++) {
+            for (int stateIndex = 0; stateIndex < stateCount; stateIndex++) {
                 var state = states.get(stateIndex);
                 if (world != null && stateIndex == stateCount - 1) world.handOff = true;
                 // A boat an entity may keep from landing on the water: lands first, keeps its fall in a second context.
@@ -3939,18 +3950,30 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         context.setBoatEntryBlocked(DesyncStatus.FALSE);
                         open = true;
                     }
-                    if (world == null && carried.states().size() > 1) world = CarryWorld.of(context);
-                    context.setProfileCarry(new ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry(
-                            carry.actor(), state.fallDistance(), List.of(state)));
+                    if (world == null && stateCount > 1) world = CarryWorld.of(context);
+                    JavaPredictionCarry stateCarry = stateCount == 1
+                                    && Double.doubleToRawLongBits(carried.fallDistance())
+                                            == Double.doubleToRawLongBits(state.fallDistance())
+                            ? carried
+                            : new JavaPredictionCarry(carry.actor(), state.fallDistance(), List.of(state));
+                    context.setProfileCarry(stateCarry);
                     Vec3 stuck = player.boatData.adjustStuckSpeedMultiplierForCurrentTick(
                             player, context, state.stuckSpeed());
                     context.setRequiredCurrentMoveStuckSpeed(stuck);
                     context.handleLastRequiredStuckSpeed(stuck);
-                    contexts.add(context);
+                    if (contexts != null) {
+                        contexts.add(context);
+                    } else if (singleContext == null) {
+                        singleContext = context;
+                    } else {
+                        contexts = new ArrayList<>(4);
+                        contexts.add(singleContext);
+                        contexts.add(context);
+                    }
                     blocked = open && !blocked;
                 } while (blocked);
             }
-            return contexts;
+            return contexts != null ? contexts : List.of(singleContext);
         }
         boolean carryLastRequiredStuckSpeed = movementProfile.usesJavaEntityMoveStuckSpeed(player)
                 && this.shouldCarryLastRequiredStuckSpeed(lastPrediction);
