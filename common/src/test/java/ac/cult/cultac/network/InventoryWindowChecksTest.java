@@ -1077,8 +1077,8 @@ class InventoryWindowChecksTest {
             serverOpen(f, 1, "minecraft:lectern", MenuType.LECTERN);
             acknowledge(f, 2);
             assertTrue(f.player.openWindow.mustBeOpen());
+            f.player.setFlagArbiter((flagged, verbose, violations, outcome) -> true);
             var check = spy(new ChatE(f.player));
-            doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
             var command = new ServerboundChatCommand("list");
             var commandEvent =
@@ -1104,8 +1104,8 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 1);
             acknowledge(f, 2);
+            f.player.setFlagArbiter((flagged, verbose, violations, outcome) -> true);
             var check = spy(new ChatE(f.player));
-            doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
             assertTrue(sendCommand(f, check));
 
@@ -1145,8 +1145,8 @@ class InventoryWindowChecksTest {
             showDialog(f);
             acknowledge(f, 2);
             assertTrue(f.player.openWindow.mustBeOpen());
+            f.player.setFlagArbiter((flagged, verbose, violations, outcome) -> true);
             var check = spy(new ChatE(f.player));
-            doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
             assertFalse(sendCommand(f, check));
         }
@@ -1176,8 +1176,8 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 1);
             acknowledge(f, 2);
+            f.player.setFlagArbiter((flagged, verbose, violations, outcome) -> true);
             var check = spy(new ChatE(f.player));
-            doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
             check.reload(StampedConfig.of(Map.of("ChatE.exempt-regex", "/pl")));
             assertFalse(sendCommand(f, check, "pl"));
@@ -1185,7 +1185,6 @@ class InventoryWindowChecksTest {
             assertTrue(sendCommand(f, check));
 
             var hidden = spy(new ChatD(f.player));
-            doReturn(true).when(hidden).flag();
             doReturn(true).when(hidden).shouldModifyPackets();
             hidden.reload(StampedConfig.of(Map.of("ChatD.exempt-regex", "/pl")));
             hidden.observe(new ClientInformation(
