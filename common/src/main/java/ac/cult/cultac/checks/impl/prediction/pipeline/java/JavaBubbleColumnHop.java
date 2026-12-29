@@ -7,10 +7,14 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.blockplace.ClientEntityQueries;
 import ac.cult.cultac.utils.data.CollideAxisData.CollideResult;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 
 /** LivingEntity#jumpOutOfFluid runs after water drag, before the column callbacks of applyEffectsFromBlocks. */
 final class JavaBubbleColumnHop {
@@ -22,10 +26,19 @@ final class JavaBubbleColumnHop {
         var world = context.getWorldData();
         if (scan == null
                 || !probeHop && (!scan.callbacks() || !world.getBubbleColumn().hasBubbleColumn())
-                || context.getVehicle() != null
-                || player.isFlying
+                || context.getVehicle() == null && player.isFlying
                 || world.getInWater() != DesyncStatus.TRUE
                 || !result.getCollideAxisData().couldCollideHorizontally()) return false;
+        if (context.getVehicle() != null) {
+            // MovementModifiers tries both rises where the float is uncertain.
+            return hopsOutOfFluid(context.getVehicle())
+                    && world.isCanFloatWhileRidden() == world.isCouldFloatWhileRidden()
+                    && hitsWall(
+                            result,
+                            scan,
+                            velocity,
+                            result.getValidMovements().getClosestTrace().preCollisionMovement());
+        }
         if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
                 && !context.getKeys().jump()
                 && !world.isSwimming()) return false;
@@ -41,13 +54,24 @@ final class JavaBubbleColumnHop {
         if (inputs == null) return false;
         var trace = result.getValidMovements().getClosestTrace();
         Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(context);
-        var axes = result.getCollideAxisData();
         for (Vec3 input : inputs) {
-            Vec3 attempted = trace.preCollisionMovement().add(input.multiply(stuck));
-            if (velocity.x == 0 && clipped(axes.getX(), attempted.x, scan.movement().x)
-                    || velocity.z == 0 && clipped(axes.getZ(), attempted.z, scan.movement().z)) return true;
+            if (hitsWall(result, scan, velocity, trace.preCollisionMovement().add(input.multiply(stuck)))) return true;
         }
         return false;
+    }
+
+    /** AbstractNautilus#travelInWater, HappyGhast#travel and AbstractBoat never run LivingEntity#jumpOutOfFluid. */
+    private static boolean hopsOutOfFluid(PacketEntity vehicle) {
+        return !EntityTypeUtil.isBoat(vehicle.type)
+                && !(vehicle instanceof PacketEntityNautilus)
+                && !(vehicle instanceof PacketEntityHappyGhast);
+    }
+
+    private static boolean hitsWall(
+            PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity, Vec3 attempted) {
+        var axes = result.getCollideAxisData();
+        return velocity.x == 0 && clipped(axes.getX(), attempted.x, scan.movement().x)
+                || velocity.z == 0 && clipped(axes.getZ(), attempted.z, scan.movement().z);
     }
 
     private static boolean clipped(CollideResult axis, double attempted, double moved) {

@@ -48,10 +48,8 @@ class JavaStandOnBobbingBoatTest {
      */
     static Stream<Arguments> bobbing() {
         return Stream.of(
-                Arguments.of(
-                        62.523264312743876, new double[] {62.52326431274301, 62.52326431274325, 62.523264312743876}),
-                Arguments.of(
-                        63.52326431274295, new double[] {63.52326431274335, 63.52326431274239, 63.52326431274321}));
+                Arguments.of(62.523264312743876, new double[] {62.52326431274301, 62.52326431274325, 62.523264312743876}),
+                Arguments.of(63.52326431274295, new double[] {63.52326431274335, 63.52326431274239, 63.52326431274321}));
     }
 
     @ParameterizedTest

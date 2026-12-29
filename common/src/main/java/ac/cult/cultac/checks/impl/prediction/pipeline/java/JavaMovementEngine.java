@@ -347,6 +347,11 @@ public final class JavaMovementEngine implements MovementEngine {
                 for (JavaInsideBlockEffects.Scan scan : scans) {
                     // An entity that may or may not block the hop leaves both outcomes, the hop first.
                     var pending = new ArrayDeque<Vec3>(velocities);
+                    // LivingEntity#floatInWaterWhileRidden follows jumpOutOfFluid.
+                    double hopY = context.getVehicle() != null
+                                    && context.getWorldData().isCanFloatWhileRidden()
+                            ? MovementModifiers.RIDDEN_FLUID_HOP_Y
+                            : MovementModifiers.FLUID_HOP_Y;
                     Vec3 unhopped = null;
                     while (unhopped != null || !pending.isEmpty()) {
                         boolean retried = unhopped != null;
@@ -360,7 +365,7 @@ public final class JavaMovementEngine implements MovementEngine {
                             hopped = probe == JavaBubbleColumnHop.Probe.FREE || unhopped != null;
                             blockedByEntity |= probe == JavaBubbleColumnHop.Probe.ENTITY;
                         }
-                        if (hopped) velocity = new Vec3(velocity.x, MovementModifiers.FLUID_HOP_Y, velocity.z);
+                        if (hopped) velocity = new Vec3(velocity.x, hopY, velocity.z);
                         Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
                         var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
                         var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
