@@ -286,7 +286,7 @@ public class BasePacketWorldReader {
         int state = blockChange.state();
         // ClientPacketListener#handleBundlePacket handles the flush bundle in one task, so the
         // pong of a ping in it marks the point where the client has the new block state.
-        if (isNearPlayer(player, blockPosition, range)) {
+        if (isNearPlayer(player, blockPosition, range) || pendingJavaTeleport(player)) {
             int transaction = player.appendFlushProofTransaction(event);
             if (transaction > 0) {
                 if (blockChange != event.getOriginalPacket()) event.replace(blockChange);
@@ -362,7 +362,7 @@ public class BasePacketWorldReader {
             }
         }
 
-        if (nearPlayer) {
+        if (nearPlayer || pendingJavaTeleport(player)) {
             int transaction = player.appendFlushProofTransaction(event);
             if (transaction > 0) {
                 player.compensatedWorld.queueServerBlockUpdates(multiBlockChange, transaction);
@@ -378,6 +378,14 @@ public class BasePacketWorldReader {
         return blockId >= 0
                 && blockId < blocks.size()
                 && BlockFamilies.SHULKER_BOX.test(blocks.get(blockId).defaultState());
+    }
+
+    // Until ClientPacketListener#handleMovePlayer answers, the old position cannot rule out a nearby
+    // update at the destination. The teleport's trailing ping proves only the teleport. A later block
+    // or section update needs its own flush proof, even if the server sends it before the answer arrives.
+    private static boolean pendingJavaTeleport(CultPlayer player) {
+        return !player.isBedrockMovement()
+                && player.getSetbackTeleportUtil().javaTeleports().awaitsClient();
     }
 
     private boolean isNearPlayer(CultPlayer player, BlockPos pos, int range) {
