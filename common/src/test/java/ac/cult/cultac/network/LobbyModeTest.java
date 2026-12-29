@@ -484,6 +484,22 @@ class LobbyModeTest {
         }
     }
 
+    /** The operator level is not tracked in a lobby: a suggestion only an operator may ask for is dropped, not flagged. */
+    @Test
+    void aCommandSuggestionLongerThanAPlayersIsDroppedWithoutAFlag() throws Exception {
+        try (var n = new Network("lobby")) {
+            n.switchTo("lobby");
+            n.player.checkManager.getCheck(CrashH.class).setEnabled(true);
+            for (int length : new int[] {256, 257, 32500}) {
+                var packet = new ServerboundCommandSuggestion("/w " + "a".repeat(length - 3));
+                var event = n.f.event(ServerboundPackets.COMMAND_SUGGESTION, packet);
+                new LobbyListener().onCommandSuggestion(event, n.player, packet);
+                assertEquals(length > 256, event.isCancelled(), "length " + length);
+            }
+            n.assertFlagged(CrashH.class, 0);
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static PacketType<InventoryClick> containerClick(Network n) {
         int id = n.f.fixture

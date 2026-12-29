@@ -23,8 +23,8 @@ there would be checked.
 | Hiding other players' health | `/cult` commands, alerts, menus and spectator hiding |
 
 CrashB and ExploitF need tracked state and stop with the rest. ExploitB keeps its limits on a book's text and leaves out
-whether the book is held. CrashH allows the longer command suggestions of an operator, as the operator level is not
-tracked. `incoming-packet-threshold` is not enforced. The tab list is not tracked either, so a `/cult` command run in a
+whether the book is held. CrashH drops the longer command suggestions only an operator may ask for without a flag, as
+the operator level is not tracked. `incoming-packet-threshold` is not enforced. The tab list is not tracked either, so a `/cult` command run in a
 lobby may not find a player by the nickname shown there; their account name always works.
 
 ## When it starts and ends

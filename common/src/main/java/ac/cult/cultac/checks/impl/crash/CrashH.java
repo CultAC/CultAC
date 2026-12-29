@@ -29,13 +29,20 @@ public class CrashH extends Check implements CheckListener {
             ServerboundCommandSuggestion packet) {
         String text = packet.command();
         final int length = text.length();
-        // general length limit; a lobby server's game mode and operator level are not tracked
-        if (length > (player.inLobby() || player.canUseGameMasterBlocks() ? 32500 : 256)) {
+        // general length limit; a lobby server's game mode and operator level are not tracked, so a request that only
+        // an operator may send is dropped there without a flag
+        final boolean lobby = player.inLobby();
+        if (length > (lobby || player.canUseGameMasterBlocks() ? 32500 : 256)) {
             if (shouldModifyPackets()) {
                 event.setCancelled(true);
                 player.onPacketCancel();
             }
             flag(V.write(verbose()).bool(true).sint(length));
+            return;
+        }
+        if (lobby && length > 256 && shouldModifyPackets()) {
+            event.setCancelled(true);
+            player.onPacketCancel();
             return;
         }
         // paper's patch
