@@ -38,6 +38,8 @@ class ItemUseSlotChangeSlowedTest {
     private static final int IN_FLIGHT = 6;
     // ClientItemUseState keeps an ended use's multiplier this long.
     private static final int ENDED = 11;
+    /** Item#getUseDuration of a golden apple. */
+    private static final int MEAL = 32;
     // And waits this long for the server's clear.
     private static final int STOPPED = 100;
 
@@ -145,7 +147,8 @@ class ItemUseSlotChangeSlowedTest {
             tick(f);
             assertAllowed(f, "after the clear, tick " + i);
         }
-        for (int i = 0; i < 3; i++) tick(f);
+        // A meal's slowdown ends with its own timer.
+        for (int i = ENDED; i < MEAL + 3; i++) tick(f);
         assertTrue(inputKeys(f) > 0);
     }
 

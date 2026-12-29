@@ -7,6 +7,9 @@ import java.util.*;
 final class HostApiRouter {
     private final GenerationManager manager;
     private final IdentityHashMap<Object, Handle> handles = new IdentityHashMap<>();
+    /** The handles callers alone hold, still to be severed when their generation retires. */
+    private final Set<Handle> unkept = Collections.newSetFromMap(new WeakHashMap<>());
+
     private final Map<String, Object> services = new HashMap<>();
     private final Map<String, Registration> registrations = new LinkedHashMap<>();
     private Object facade;
@@ -89,6 +92,10 @@ final class HostApiRouter {
         return user == null ? null : wrap(user.owner(), user.user(), user.user());
     }
 
+    /**
+     * {@code value} as API callers may hold it. The same value gives the same handle for as long as its user is bound; a
+     * handle made for a user that is not bound belongs to its caller alone.
+     */
     synchronized Object wrap(String owner, Object value, Object suppliedUser) {
         final Object user = suppliedUser == null && value instanceof ac.grim.grimac.api.GrimUser ? value : suppliedUser;
         if (value == null) return null;
@@ -121,7 +128,9 @@ final class HostApiRouter {
             return value;
         }
         handle = new Handle(owner, value, user, contracts.toArray(Class<?>[]::new));
-        handles.put(value, handle);
+        // Only unbinding a user removes its handles, so a user that is not bound must never get one kept here.
+        if (user == null || manager.bound(user)) handles.put(value, handle);
+        else unkept.add(handle);
         return handle.proxy;
     }
 
@@ -147,13 +156,16 @@ final class HostApiRouter {
     }
 
     synchronized void detach(String owner) {
-        handles.entrySet().removeIf(entry -> {
-            if (!Objects.equals(entry.getValue().owner, owner)) return false;
-            entry.getValue().owner = null;
-            entry.getValue().target = null;
-            entry.getValue().user = null;
-            return true;
-        });
+        handles.values().removeIf(handle -> sever(handle, owner));
+        unkept.removeIf(handle -> sever(handle, owner));
+    }
+
+    private static boolean sever(Handle handle, String owner) {
+        if (!Objects.equals(handle.owner, owner)) return false;
+        handle.owner = null;
+        handle.target = null;
+        handle.user = null;
+        return true;
     }
 
     synchronized void detachUser(Object user) {

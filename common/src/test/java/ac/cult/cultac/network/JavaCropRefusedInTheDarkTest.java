@@ -49,6 +49,7 @@ class JavaCropRefusedInTheDarkTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final double FRICTION = 0.6F * 0.91F;
     private static final float EATING = 0.2F;
+    private static final int ENDED_USE_TICKS = 11;
 
     @ParameterizedTest
     @CsvSource({
@@ -107,6 +108,7 @@ class JavaCropRefusedInTheDarkTest {
         }
     }
 
+    /** The meal's slowdown stays open for the ticks a client keeps it after the end, which the proof starts. */
     @Test
     void completionEndsTheReturningMealOnlyOnProof() throws Exception {
         try (var f = click("minecraft:potato", 10, 1)) {
@@ -127,7 +129,15 @@ class JavaCropRefusedInTheDarkTest {
             var result = f.tick(START.add(0, 0, step), true);
             assertTrue(exact(result), describe(result));
             assertTrue(player.addTransactionResponse(ping));
-            assertRejected(f.tick(START.add(0, 0, step + step * FRICTION + step), true), "InputKeys");
+            double velocity = step;
+            double z = step;
+            for (int tick = 1; tick <= ENDED_USE_TICKS; tick++) {
+                velocity = velocity * FRICTION + step;
+                z += velocity;
+                result = f.tick(START.add(0, 0, z), true);
+                assertTrue(exact(result), "tick " + tick + " " + describe(result));
+            }
+            assertRejected(f.tick(START.add(0, 0, z + velocity * FRICTION + step), true), "InputKeys");
         }
     }
 
@@ -169,7 +179,7 @@ class JavaCropRefusedInTheDarkTest {
     }
 
     @Test
-    void onlyTheHungryUnreleasedMealCanSlowByTheFoodMultiplier() throws Exception {
+    void onlyTheHungryMealCanSlowByTheFoodMultiplierUntilItsTimerRanOut() throws Exception {
         try (var f = click("minecraft:potato", 20, 1)) {
             f.input(FORWARD);
             assertRejected(f.tick(START.add(0, 0, input(f, EATING)), true), "InputKeys");
@@ -178,11 +188,16 @@ class JavaCropRefusedInTheDarkTest {
             f.input(FORWARD);
             assertRejected(f.tick(START.add(0, 0, input(f, 0.5F)), true), "InputKeys");
         }
-        try (var f = click("minecraft:potato", 10, 1)) {
-            f.tickEnd();
-            f.releaseUsingItem();
-            f.input(FORWARD);
-            assertRejected(f.tick(START.add(0, 0, input(f, EATING)), true), "InputKeys");
+        for (int still = 0; still <= 40; still += 40) {
+            try (var f = click("minecraft:potato", 10, 1)) {
+                f.tickEnd();
+                f.releaseUsingItem();
+                for (int tick = 0; tick < still; tick++) f.tickEnd();
+                f.input(FORWARD);
+                var result = f.tick(START.add(0, 0, input(f, EATING)), true);
+                if (still == 0) assertTrue(exact(result), describe(result));
+                else assertRejected(result, "InputKeys");
+            }
         }
         try (var f = click("minecraft:potato", 10, 1)) {
             f.tickEnd();

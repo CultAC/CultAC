@@ -743,6 +743,102 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /** The columns under a client that walks on kept terrain are sent and later proven, in and after the window. */
+    @Test
+    void walkingOnKeptTerrainWhileItsColumnIsSentAndProvenRaisesNoFlag() throws Exception {
+        for (Vec3 from : new Vec3[] {FAR, CORNER.add(0.5, 0, -0.5)}) {
+            for (int sent = 1; sent <= TeleportGroundHold.MAX_TICKS + 3; sent++) {
+                for (int inFlight = 0; inFlight <= 3; inFlight++) {
+                    for (boolean again : new boolean[] {false, true}) {
+                        String when = from + " sent at " + sent + " proven after " + inFlight + " again " + again;
+                        walkWhileTheColumnsArrive(from, sent, inFlight, again, when);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Walks along +z from standing on kept terrain; with {@code again}, a teleport to {@code from} is accepted first. */
+    private static void walkWhileTheColumnsArrive(Vec3 from, int sent, int inFlight, boolean again, String when)
+            throws Exception {
+        try (var f = teleportedTo(from)) {
+            standOnKeptTerrain(f, from);
+            if (again) {
+                f.teleport(from, new RelativeFlag(0));
+                standOnKeptTerrain(f, from);
+            }
+            f.input(FORWARD);
+            Vec3 at = from;
+            double speed = 0.0D;
+            int proof = 0;
+            for (int tick = 1; tick <= sent + inFlight + 4; tick++) {
+                if (tick == sent) proof = sendFloorsAround(f, from, true);
+                if (tick == sent + inFlight) prove(f, proof);
+                speed = speed * GROUND_DRAG + GROUND_WALK;
+                at = at.add(0, 0, speed);
+                PredictionResult walk = move(f, at, true).result();
+                assertTrue(walk.getFlags().isEmpty(), when + " tick " + tick + " " + describe(walk));
+            }
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations, when);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), when);
+        }
+    }
+
+    @Test
+    void walkingOnAfterTheArrivedColumnHoldsNoFloorFlags() throws Exception {
+        for (int sent : new int[] {1, 3, TeleportGroundHold.MAX_TICKS + 3}) {
+            try (var f = teleportedTo(FAR)) {
+                standOnKeptTerrain(f, FAR);
+                double speed = walkUntil(f, sent);
+                sendFloorsAround(f, FAR, false);
+                PredictionResult last = walkOn(f, speed * GROUND_DRAG + GROUND_WALK);
+                PredictionResult next = walkOn(f, (speed * GROUND_DRAG + GROUND_WALK) * GROUND_DRAG + GROUND_WALK);
+                assertFalse(last.getFlags().isEmpty() && next.getFlags().isEmpty(), sent + " " + describe(next));
+            }
+        }
+    }
+
+    @Test
+    void aWalkFasterThanTheGroundAllowsWhileItsColumnArrivesFlags() throws Exception {
+        for (int sent : new int[] {1, 3, TeleportGroundHold.MAX_TICKS + 3}) {
+            try (var f = teleportedTo(FAR)) {
+                standOnKeptTerrain(f, FAR);
+                double speed = walkUntil(f, sent);
+                sendFloorsAround(f, FAR, true);
+                PredictionResult fast = walkOn(f, speed * GROUND_DRAG + 1.6 * GROUND_WALK);
+                assertFalse(fast.getFlags().isEmpty(), sent + " " + describe(fast));
+            }
+        }
+    }
+
+    private static void standOnKeptTerrain(JavaTickFixture f, Vec3 at) {
+        assertTrue(move(f, at, false).result().getFlags().isEmpty(), "accept tick");
+        assertHeld(f, move(f, at, true), "standing");
+    }
+
+    /** Walks along +z on kept terrain for the ticks before {@code tick}; the speed of the last one. */
+    private static double walkUntil(JavaTickFixture f, int tick) {
+        f.input(FORWARD);
+        double speed = 0.0D;
+        for (int i = 1; i < tick; i++) {
+            speed = speed * GROUND_DRAG + GROUND_WALK;
+            PredictionResult walk = walkOn(f, speed);
+            assertTrue(walk.getFlags().isEmpty(), "tick " + i + " " + describe(walk));
+        }
+        return speed;
+    }
+
+    private static PredictionResult walkOn(JavaTickFixture f, double speed) {
+        return move(f, new Vec3(f.player.x, f.player.y, f.player.z + speed), true)
+                .result();
+    }
+
+    /** Sends the column under {@code at} and the next one along +z; the later one's proof transaction. */
+    private static int sendFloorsAround(JavaTickFixture f, Vec3 at, boolean floor) {
+        sendColumn(f, chunk(at.x), chunk(at.z), (x, z) -> floor);
+        return sendColumn(f, chunk(at.x), chunk(at.z) + 1, (x, z) -> floor);
+    }
+
     private static final double AIR_DRAG = 0.91F;
     private static final double GROUND_DRAG = 0.6F * 0.91F;
     private static final double AIR_SPRINT = 0.98F * 0.025999999F;

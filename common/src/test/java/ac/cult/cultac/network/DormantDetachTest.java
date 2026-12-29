@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -35,6 +36,7 @@ import ac.cult.cultac.protocol.netty.CultEncoder;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.reload.api.HostContext;
+import ac.cult.reload.api.ResourceScope;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
@@ -58,6 +60,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -437,6 +440,63 @@ class DormantDetachTest {
         assertTrue(c.acknowledge());
         assertTrue(platform.resumed.isEmpty(), "checked again only when they join again");
         assertNull(c.f.user.getCultPlayer());
+    }
+
+    private enum End {
+        TOGGLED_OFF,
+        SWITCHED_TO_A_DORMANT_BACKEND,
+        QUIT,
+        TOGGLED_OFF_THEN_QUIT,
+        TOGGLED_OFF_WITHOUT_A_SWAP
+    }
+
+    /**
+     * The host keeps an API handle for each player an engine names until it unbinds them, so a player named after their
+     * unbind stays in memory.
+     */
+    @ParameterizedTest
+    @EnumSource(End.class)
+    void noEndOfAPlayerNamesThemToTheHostAfterItsUnbind(End end) throws Exception {
+        List<String> calls = new ArrayList<>();
+        platform.swaps = end != End.TOGGLED_OFF_WITHOUT_A_SWAP;
+        Client c = new Client("lobby");
+        try (var ignored = hosted(recording(c, calls))) {
+            switch (end) {
+                case TOGGLED_OFF, TOGGLED_OFF_THEN_QUIT, TOGGLED_OFF_WITHOUT_A_SWAP -> {
+                    toggle("all", NetSettings.OFF);
+                    settle();
+                }
+                case SWITCHED_TO_A_DORMANT_BACKEND -> {
+                    toggle("BRG_1", NetSettings.OFF);
+                    platform.targets.put(c.id, "BRG_1");
+                    assertTrue(c.acknowledge());
+                }
+                case QUIT -> {}
+            }
+            if (end == End.QUIT || end == End.TOGGLED_OFF_THEN_QUIT)
+                CultAPI.INSTANCE.getPlayerDataManager().onDisconnect(c.f.user);
+        }
+
+        assertNull(c.f.user.getCultPlayer());
+        assertEquals("unbind", calls.getLast(), calls.toString());
+        assertTrue(calls.contains("name"), "the quit event names the player: " + calls);
+    }
+
+    /** A host that writes down each time the engine names {@code client}'s player to it or unbinds them. */
+    private static HostContext recording(Client client, List<String> calls) {
+        ResourceScope resources = mock(ResourceScope.class);
+        when(resources.once(any())).thenAnswer(call -> call.getArgument(0));
+        when(resources.guard(any(Runnable.class))).thenAnswer(call -> call.getArgument(0));
+        HostContext host = mock(HostContext.class);
+        when(host.platform()).thenReturn("velocity");
+        when(host.current()).thenReturn(true);
+        when(host.resources()).thenReturn(resources);
+        when(host.wrap(any(), any())).thenAnswer(call -> {
+            if (call.getArgument(1) == client.f.player) calls.add("name");
+            return call.getArgument(0);
+        });
+        doAnswer(call -> calls.add("unbind")).when(host).unbindUser(client.f.channel);
+        return host;
     }
 
     /**

@@ -122,6 +122,8 @@ public final class ClientItemUseState {
     private List<SimItemStack> ended = List.of();
     private int endedFrom;
     private int endedTicks;
+    // The tick the uses ended before the pending ones stay a reality until.
+    private int earlierEndedUntil = Integer.MIN_VALUE;
     private boolean endedPending;
     private boolean openUntilSwing;
     private @Nullable LastCrop lastCrop;
@@ -234,21 +236,37 @@ public final class ClientItemUseState {
 
     /** The client handled a completion: the use's own timer has run out. */
     public void completed() {
-        this.release();
-        endedTicks = ENDED_USE_TICKS;
+        this.end(true);
     }
 
     public void release() {
-        if (holdsUse() || stopped != null) {
-            var held = new ArrayList<SimItemStack>(candidates.size() + 1);
-            if (!inactive) for (Use use : candidates) held.add(use.stack());
-            if (obligation != null) held.add(obligation.stack());
-            if (stopped != null) held.add(stopped.stack());
-            ended = List.copyOf(held);
+        this.end(false);
+    }
+
+    private void end(boolean timerRan) {
+        if (!candidates.isEmpty() || obligation != null || stopped != null) {
+            var held = new ArrayList<>(candidates);
+            if (obligation != null) held.add(obligation);
+            if (stopped != null) held.add(stopped);
+            var stacks = new ArrayList<SimItemStack>(held.size() + ended.size());
+            int ticks = ENDED_USE_TICKS;
+            // A client that never held these uses still applies the one that ended before them.
+            if (!ended.isEmpty() && !holdsUse() && stopped == null) {
+                stacks.addAll(ended);
+                if (endedPending) ticks = Math.max(ticks, endedTicks);
+                else earlierEndedUntil = endedFrom + endedTicks;
+            } else {
+                earlierEndedUntil = Integer.MIN_VALUE;
+            }
+            for (Use use : held) {
+                addEnded(stacks, use.stack());
+                if (!timerRan) ticks = Math.max(ticks, mealTicksLeft(use));
+            }
+            endedTicks = ticks;
+            ended = List.copyOf(stacks);
             endedPending = true;
+        } else if (timerRan) {
             endedTicks = ENDED_USE_TICKS;
-            if (!inactive) for (Use use : candidates) endedTicks = Math.max(endedTicks, mealTicksLeft(use));
-            if (obligation != null) endedTicks = Math.max(endedTicks, mealTicksLeft(obligation));
         }
         candidates = List.of();
         inactive = true;
@@ -258,6 +276,15 @@ public final class ClientItemUseState {
         obligation = null;
         stopped = null;
         // Do not rewrite prepared: a later release cannot excuse this tick's earlier movement.
+    }
+
+    /** Adds {@code stack} unless one with its multiplier is in: only {@link #endedMultiplier} reads the ended stacks. */
+    private static void addEnded(List<SimItemStack> stacks, SimItemStack stack) {
+        float multiplier = ItemComponents.useEffects(stack.components()).speedMultiplier();
+        for (SimItemStack other : stacks) {
+            if (ItemComponents.useEffects(other.components()).speedMultiplier() == multiplier) return;
+        }
+        stacks.add(stack);
     }
 
     /**
@@ -349,6 +376,7 @@ public final class ClientItemUseState {
             ended = List.of(stopped.stack());
             endedPending = true;
             endedTicks = ENDED_USE_TICKS;
+            earlierEndedUntil = Integer.MIN_VALUE;
             stopped = null;
         }
         if (candidates.isEmpty()) {
@@ -440,7 +468,7 @@ public final class ClientItemUseState {
     }
 
     /**
-     * The slowest LocalPlayer#modifyInput multiplier of the use this state held before its last end, while the client
+     * The slowest LocalPlayer#modifyInput multiplier of the uses this state may have held before its last end, while the client
      * ticks after that end still number fewer than {@link #ENDED_USE_TICKS}, or than a consumable's own timer still
      * had to run; 1 otherwise. Some 1.21.11 and later clients keep applying it after LocalPlayer#stopUsingItem. A
      * use held again replaces it.
@@ -453,6 +481,7 @@ public final class ClientItemUseState {
         }
         if (endedPending) {
             endedFrom = tick;
+            endedTicks = Math.max(tick + endedTicks, earlierEndedUntil) - tick;
             endedPending = false;
         }
         if (tick - endedFrom >= endedTicks) {

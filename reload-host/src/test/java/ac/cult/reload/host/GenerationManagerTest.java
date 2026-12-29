@@ -940,6 +940,51 @@ class GenerationManagerTest {
     }
 
     @Test
+    void aUserNamedAfterTheirConnectionWasUnboundIsNotKeptByTheRunningGeneration() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("gone", UUID.randomUUID());
+            controls.put("late:gone", true);
+            await(manager.disconnect("gone"));
+
+            assertEquals("initial", controls.get("late-name:gone"), "a late event still names the user");
+            controls.remove("late-handle:gone");
+            var user = (WeakReference<?>) controls.get("late-user:gone");
+            eventually(() -> {
+                System.gc();
+                return user.get() == null;
+            });
+            assertEquals(1, manager.status().size(), "the generation that made the handle still runs");
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void aHandleMadeAfterTheUnbindLetsGoOfItsGenerationOnceThatRetires() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("old", UUID.randomUUID());
+            controls.put("late:old", true);
+            @SuppressWarnings("unchecked")
+            var loader = (WeakReference<ClassLoader>) controls.get("loader:initial");
+            artifact("new.jar", "2", "new", "paper");
+            await(manager.update("new.jar"));
+            await(manager.disconnect("old"));
+            eventually(() -> manager.status().size() == 1);
+
+            var held = (GrimUser) controls.get("late-handle:old");
+            assertThrows(RuntimeException.class, held::getName);
+            eventually(() -> {
+                System.gc();
+                return loader.get() == null;
+            });
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void admittedConnectionKeepsItsOwnerWhenPublicationRacesWithAttach() throws Exception {
         var manager = start();
         var release = new CompletableFuture<Void>();
