@@ -26,7 +26,18 @@ class ChatTextTest {
 
     @ParameterizedTest
     @ValueSource(
-            strings = {"msg Steve hi", "", "home  a ", "logins hunter2", "loginx a", "login", "l ", "execute login x"})
+            strings = {
+                "msg Steve hi",
+                "",
+                "home  a ",
+                "log2 a",
+                "pass a",
+                "r hi you",
+                "r hi",
+                "login",
+                "l ",
+                "execute login x"
+            })
     void aCommandIsShownExactly(String command) {
         assertEquals("/" + command, ChatText.command(command));
     }
@@ -36,8 +47,12 @@ class ChatTextTest {
         assertEquals("/login ***", ChatText.command("login hunter2"));
         assertEquals("/register ***", ChatText.command("register hunter2 hunter2"));
         assertEquals("/ChangePassword ***", ChatText.command("ChangePassword old new"));
+        assertEquals("/r ***", ChatText.command("r hunter2  hunter2 "));
         assertEquals("/l ***", ChatText.command("l hunter2"));
         assertEquals("/autologin ***", ChatText.command("autologin hunter2"));
+        assertEquals("/changeemailaddress ***", ChatText.command("changeemailaddress hunter2 a@b.c"));
+        assertEquals("/activateSecondFactor ***", ChatText.command("activateSecondFactor hunter2 123456"));
+        assertEquals("\u00A0\\u0001/login ***", ChatText.message("\u00A0\u0001/login hunter2"));
         assertEquals("/authme:login ***", ChatText.command("authme:login hunter2"));
         assertEquals("/ login ***", ChatText.command(" login hunter2"));
         assertEquals("//login ***", ChatText.command("/login hunter2"));

@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.chat;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -12,64 +13,48 @@ final class ChatText {
     /** A backend is sent a punishment command and its verbose, both with this text, in one frame of 32767 bytes. */
     static final int MAX_BYTES = 15_000;
 
-    /** The commands of common login plugins that take a password. */
+    /** What the names of login plugins' commands that take a password or a code contain. */
+    private static final List<String> PASSWORD_COMMAND_PARTS =
+            List.of("2fa", "email", "login", "passw", "register", "secondfactor");
+
+    /** The other names and aliases of such commands. */
     private static final Set<String> PASSWORD_COMMANDS = Set.of(
-            "2fa",
-            "2faconfirm",
-            "addemail",
             "authme",
-            "autologin",
-            "changeemail",
             "changepass",
-            "changepassword",
             "changepw",
-            "confirmpasswordrecovery",
-            "confirmpasswordreset",
             "cp",
             "cpw",
-            "createpassword",
-            "email",
             "fcp",
             "forcechangepass",
-            "forcechangepassword",
             "forcechangepw",
-            "forcecreatepassword",
-            "forcelogin",
             "forcereg",
-            "forceregister",
             "l",
-            "librelogin",
             "license",
             "log",
             "logar",
-            "login",
             "logon",
-            "nlogin",
-            "openlogin",
             "passch",
-            "passwd",
-            "password",
             "premium",
             "reg",
-            "register",
             "registrar",
             "resetpass",
-            "resetpassword",
-            "setemail",
             "setpass",
-            "setpassword",
             "signin",
             "signup",
             "totp",
             "unreg",
-            "unregister",
             "verification");
 
     private ChatText() {}
 
     /** The chat {@code message} as {@link #shown}, which some clients also send a command in. */
     static String message(String message) {
-        return shown(message.stripLeading().startsWith("/") ? withoutPassword(message) : message);
+        int start = 0;
+        while (start < message.length() && (isSpace(message.charAt(start)) || !isPlain(message.charAt(start)))) start++;
+        return shown(
+                message.startsWith("/", start)
+                        ? message.substring(0, start) + withoutPassword(message.substring(start))
+                        : message);
     }
 
     /** {@code command}, sent without its slash, as {@link #shown} with it. */
@@ -85,9 +70,21 @@ final class ChatText {
         while (end < command.length() && !isSpace(command.charAt(end))) end++;
         String name = command.substring(start, end).toLowerCase(Locale.ROOT);
         name = name.substring(name.lastIndexOf(':') + 1);
-        return PASSWORD_COMMANDS.contains(name) && !command.substring(end).isBlank()
+        String arguments = command.substring(end).strip();
+        return !arguments.isEmpty() && (takesPassword(name) || name.equals("r") && isRepeated(arguments))
                 ? command.substring(0, end) + " ***"
                 : command;
+    }
+
+    private static boolean takesPassword(String name) {
+        return PASSWORD_COMMANDS.contains(name)
+                || PASSWORD_COMMAND_PARTS.stream().anyMatch(name::contains);
+    }
+
+    /** Whether {@code arguments} are one word twice: /r is a reply, and with a repeated password a registration. */
+    private static boolean isRepeated(String arguments) {
+        String[] words = arguments.split("\\s+");
+        return words.length == 2 && words[0].equals(words[1]);
     }
 
     private static boolean isSpace(char c) {
