@@ -42,6 +42,7 @@ class JavaBubbleColumnHopTest {
     private enum Layout {
         WATER,
         GEYSER,
+        WADING_GEYSER,
         UP,
         DOUBLE,
         DOWN,
@@ -208,13 +209,23 @@ class JavaBubbleColumnHopTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_26_2", "V_26_3"})
+    @EnumSource(value = ClientVersion.class, names = {"V_26_2", "V_26_3", "V_26_4"})
     void geyserLaunchesAfterWaterHop(ClientVersion version) throws Exception {
         // The ordinary dragged rise exceeds the one-water-block cap. The hop puts it below the cap.
         double launched = HOP + (double) 0.2F;
         check(exit(version, Layout.GEYSER, RISE, launched));
         assertRejected(exit(version, Layout.GEYSER, RISE, launched + 0.01), "VerticalOffset");
         assertRejected(exit(version, Layout.WATER, RISE, launched), "VerticalOffset");
+    }
+
+    @Test
+    void aGeyserDoesNotLaunchAHopTheClientCannotMake() throws Exception {
+        // The dragged rise is above both the one-water-block cap and the launched hop.
+        double rise = 0.7;
+        double launched = HOP + (double) 0.2F;
+        check(exit(ClientVersion.V_26_3, Layout.WADING_GEYSER, rise, launched));
+        assertRejected(exit(ClientVersion.V_26_4, Layout.WADING_GEYSER, rise, launched), "VerticalOffset");
+        check(exit(ClientVersion.V_26_4, Layout.WADING_GEYSER, rise, rise * 0.8F - 0.005));
     }
 
     @Test
@@ -410,8 +421,10 @@ class JavaBubbleColumnHopTest {
         try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
             int bubble = BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), layout == Layout.DOWN);
-            int columns = layout == Layout.WATER || layout == Layout.GEYSER ? 0 : layout == Layout.DOUBLE ? 2 : 1;
-            if (layout == Layout.GEYSER) {
+            boolean geyser = layout == Layout.GEYSER || layout == Layout.WADING_GEYSER;
+            boolean wading = layout == Layout.WADING || layout == Layout.WADING_GEYSER;
+            int columns = layout == Layout.WATER || geyser ? 0 : layout == Layout.DOUBLE ? 2 : 1;
+            if (geyser) {
                 int erupting = BlockProps.POTENT_SULFUR_STATE.with(BlockIds.POTENT_SULFUR.defaultState(), 3);
                 f.player.compensatedWorld.updateBlock(new BlockPos(0, TOP - 1, 0), erupting);
             }
@@ -425,7 +438,7 @@ class JavaBubbleColumnHopTest {
                         f.player.compensatedWorld.updateBlock(new BlockPos(x, y, 1), BlockIds.STONE.defaultState());
                     if (x < columns && y <= TOP) f.player.compensatedWorld.updateBlock(new BlockPos(x, y, 0), bubble);
                 }
-                if (layout != Layout.WADING && layout != Layout.JUMP)
+                if (!wading && layout != Layout.JUMP)
                     f.player.compensatedWorld.updateBlock(new BlockPos(x, TOP + 3, 0), BlockIds.STONE.defaultState());
             }
             for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
@@ -435,7 +448,7 @@ class JavaBubbleColumnHopTest {
                 default -> 0;
             };
             Vec3 start = new Vec3(columns == 2 ? 0.9 : 0.5, TOP + 0.2, 1 - (double) 0.3F);
-            boolean swimming = layout != Layout.WADING && layout != Layout.JUMP;
+            boolean swimming = !wading && layout != Layout.JUMP;
             if (swimming) f.player.pose = Pose.SWIMMING;
             f.place(start, new Vec3(dx, rise, 0));
             f.player.swimState.onClientTick(swimming, false, false);

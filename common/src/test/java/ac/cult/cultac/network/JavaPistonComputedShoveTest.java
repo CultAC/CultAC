@@ -146,6 +146,8 @@ class JavaPistonComputedShoveTest {
         "V_26_3, false, 1.02, false",
         "V_26_3, false, 1.011, false",
         "V_26_2, false, 1.01, false",
+        "V_26_4, false, 1.01, true",
+        "V_26_4, false, 1.011, false",
         "V_26_3, true, 1.01, true",
         "V_26_3, true, 1.011, false",
         "V_26_3, true, 1.52, false"
@@ -172,6 +174,21 @@ class JavaPistonComputedShoveTest {
             } else {
                 assertRejected(f.tick(to, false), "VerticalOffset");
             }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_26_3", "V_26_4"})
+    void aRestingPistonGivesNoPushAfterTheStep(ClientVersion client) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
+            piston(f, new BlockPos(0, FLOOR_Y - 2, 1), Direction.UP);
+            settle(f);
+            Vec3 at = new Vec3(0.5, FLOOR_Y, 0.65);
+            f.place(at, new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+            accept(f, at, true);
+            accept(f, at, true);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            assertRejected(f.tick(at.add(0, 1.01, 0.1F * 0.98F), false), "VerticalOffset");
         }
     }
 
