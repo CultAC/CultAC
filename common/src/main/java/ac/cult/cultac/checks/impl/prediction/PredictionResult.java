@@ -145,6 +145,7 @@ public class PredictionResult {
 
     List<Flag> flags = List.of();
     double flagSeverity = 0; // Cache for performance and to allow exempting
+    private double inputMiss;
 
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
@@ -447,6 +448,17 @@ public class PredictionResult {
             }
         }
         return null;
+    }
+
+    /** Records that the input this candidate needs lies {@code miss} from the nearest one the client could have had. */
+    public void inputMiss(double miss) {
+        inputMiss = Math.max(inputMiss, miss);
+    }
+
+    /** At most the horizontal distance from the client's move to the nearest one this candidate could have made. */
+    public double horizontalMiss() {
+        Vec3 predicted = getLegacyLikePredictionVector();
+        return Math.max(inputMiss, Math.hypot(predicted.x - getTarget().x, predicted.z - getTarget().z));
     }
 
     public double getOffset() {

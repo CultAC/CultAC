@@ -45,6 +45,7 @@ public final class ReportedKeyInput {
         private final float[] itemUses = new float[4];
         private double[] inputs = new double[24];
         private boolean[] endedInputs = new boolean[12];
+        private double nearest;
         private final SimpleCollisionBox standing = new SimpleCollisionBox();
         private final SimpleCollisionBox pose = new SimpleCollisionBox();
         private final SimpleCollisionBox firstRest = new SimpleCollisionBox();
@@ -104,6 +105,11 @@ public final class ReportedKeyInput {
             fits++;
         }
 
+        /** The last {@link ReportedKeyInput#offset}, or the distance an ended use's multiplier leaves where it is less. */
+        double nearest() {
+            return nearest;
+        }
+
         private static boolean sameKey(double[] keys, int at, double[] key) {
             for (int i = 0; i < FIT_KEY; i++) {
                 if (Double.doubleToRawLongBits(keys[at + i]) != Double.doubleToRawLongBits(key[i])) return false;
@@ -117,6 +123,7 @@ public final class ReportedKeyInput {
      * this candidate's starting velocity and uncertainties, or 0 when the tick's state does not decide that input.
      */
     static double offset(CultPlayer player, PredictionResult result, PredictionResult lastResult, Scratch scratch) {
+        scratch.nearest = 0.0D;
         if (!appliesTo(player, result, lastResult)) return 0.0D;
         int speeds = groundSpeeds(player, result, scratch);
         int inputs = travelInputs(player, result, speeds, scratch);
@@ -135,6 +142,7 @@ public final class ReportedKeyInput {
                 if (best == 0.0D) return 0.0D;
             }
         }
+        scratch.nearest = Math.min(best, ended);
         // An ended use's multiplier is not vanilla, so it may only explain a move, never rank one candidate over another.
         return ended <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY ? Math.min(best, ended) : best;
     }
