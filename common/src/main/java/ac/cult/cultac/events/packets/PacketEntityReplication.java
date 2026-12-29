@@ -1732,13 +1732,17 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     @CultPacketHandler
     public void onSetPassengers(
             PacketSendEvent<ClientboundSetPassengers> event, CultPlayer player, ClientboundSetPassengers packet) {
-        boolean mountsLocalPlayer = packet.passengers().contains(player.entityID);
+        PacketEntity vehicle = player.compensatedEntities.getEntity(packet.vehicleId());
+        // ClientPacketListener#handleSetEntityPassengersPacket ignores a vehicle the client does not hold.
+        boolean mountsLocalPlayer = packet.passengers().contains(player.entityID)
+                && (player.isBedrockMovement()
+                        || vehicle != null
+                        || player.compensatedEntities.getTrackedEntity(packet.vehicleId()) != null);
         int[] passengers =
                 packet.passengers().stream().mapToInt(Integer::intValue).toArray();
         for (int passenger : passengers) player.compensatedEntities.clientItems.movingSent(passenger);
         Runnable followDisplays = player.compensatedEntities.displays.passengersSent(packet.vehicleId(), passengers);
         if (followDisplays == null) return;
-        PacketEntity vehicle = player.compensatedEntities.getEntity(packet.vehicleId());
         Integer immediateVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
         boolean delayedVehicleCanStillBeCurrent = immediateVehicle == null
                 ? removedPlayerVehicleId != packet.vehicleId()
