@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.chat;
 
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -14,6 +15,7 @@ import ac.cult.cultac.protocol.value.ClientInformation;
 
 @CheckData(name = "ChatD", stableKey = "cult.exploit.chat_while_hidden", description = "Chatting while chat is hidden")
 @RunsUnheld
+@RunsInLobby
 public class ChatD extends ChatMessageCheck {
     private ClientInformation information;
 

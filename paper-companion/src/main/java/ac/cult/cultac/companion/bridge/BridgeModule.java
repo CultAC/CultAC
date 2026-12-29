@@ -1,5 +1,6 @@
 package ac.cult.cultac.companion.bridge;
 
+import ac.cult.cultac.bridge.protocol.ServerCapability;
 import io.papermc.paper.configuration.GlobalConfiguration;
 import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
@@ -92,6 +93,11 @@ public final class BridgeModule {
         BridgeService bridge = new BridgeService(
                 key, new PaperPlatform(scheduler), plugin.getLogger(), config.getBoolean("debug", false));
         bridge.addHandler(new ServerActions(scheduler, bridge));
+        if (config.getBoolean("lobby", false)) {
+            bridge.addCapabilities(ServerCapability.LOBBY.flag());
+            plugin.getLogger()
+                    .info("This server is a lobby: the CultAC proxy does not simulate, check or record players here");
+        }
         TickMarkers tickMarkers = new TickMarkers();
         bridge.addHandler(tickMarkers);
         BridgeInjector netty = new BridgeInjector(bridge);

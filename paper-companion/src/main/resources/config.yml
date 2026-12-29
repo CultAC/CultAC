@@ -1,5 +1,7 @@
 # Empty uses Paper's proxies.velocity.secret.
 # Otherwise use a long random value (at least 32 characters), the same as bridge.secret on the proxy.
 secret: ""
+# Set to true on a lobby server: the proxy then runs only its crash and exploit protection for players here.
+lobby: false
 debug: false
 command-aliases: [cult, cultac, grim, grimac]

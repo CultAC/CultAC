@@ -98,6 +98,13 @@ public final class CloudModule {
         if (loaded) CloudCapture.release(player);
     }
 
+    /**
+     * {@code player} plays on a lobby server: nothing is captured until their next play login. On the packet owner.
+     */
+    public static void lobbyEntered(CultPlayer player) {
+        if (loaded) CloudCapture.lobbyEntered(player);
+    }
+
     /** Staff member {@code player} joined: their staff settings in the cloud apply once read. */
     public static void staffJoined(PlatformPlayer player) {
         if (loaded) CloudStaffSettings.join(player);

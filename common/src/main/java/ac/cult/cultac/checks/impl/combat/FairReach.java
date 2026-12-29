@@ -291,6 +291,13 @@ public class FairReach extends Check implements CheckListener {
         targetPlayers.clear();
     }
 
+    /** The client leaves the level the check follows: no deadline runs until the next client tick end the check reads. */
+    public void levelLeft() {
+        clearLevel();
+        onPlayerQuit();
+        playerTickingStatus = TickingStatus.ALLOWED_TO_TICK;
+    }
+
     public void onPlayerQuit() {
         if (this.tickStartTask != null) this.tickStartTask.cancel(true);
         if (this.tickEndTask != null) this.tickEndTask.cancel(true);

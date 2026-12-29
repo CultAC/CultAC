@@ -256,6 +256,18 @@ class BridgeServiceTest {
     }
 
     @Test
+    void onlyAConfiguredServerSaysThatItIsALobby() {
+        service.receive(endpoint, hello(nonce(1)));
+        service.receive(endpoint, new Auth(hmac(nonce(1), (Challenge) endpoint.sent.get(0))));
+        assertFalse(ServerCapability.has(((Ready) endpoint.sent.get(1)).capabilities(), ServerCapability.LOBBY));
+        service.addCapabilities(ServerCapability.LOBBY.flag());
+        FakeEndpoint lobby = new FakeEndpoint(PLAYER);
+        service.receive(lobby, hello(nonce(1)));
+        service.receive(lobby, new Auth(hmac(nonce(1), (Challenge) lobby.sent.get(0))));
+        assertTrue(ServerCapability.has(((Ready) lobby.sent.get(1)).capabilities(), ServerCapability.LOBBY));
+    }
+
+    @Test
     void versionMismatchIsRejected() {
         service.receive(endpoint, new Hello(BridgeProtocol.VERSION + 1, PLAYER, nonce(1)));
         assertInstanceOf(Reject.class, endpoint.sent.get(0));

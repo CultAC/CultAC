@@ -299,6 +299,7 @@ class BridgeCodecTest {
         assertEquals(1L << 12, ServerCapability.MARKER.flag());
         assertEquals(1L << 13, ServerCapability.APOLLO_MODS.flag());
         assertEquals(1L << 14, ServerCapability.BACKEND_NAME.flag());
+        assertEquals(1L << 16, ServerCapability.LOBBY.flag());
         long mask = ServerCapability.mask(EnumSet.of(ServerCapability.TELEPORT, ServerCapability.CLEAR_ACTIVE_ITEM));
         assertTrue(ServerCapability.has(mask, ServerCapability.TELEPORT));
         assertTrue(ServerCapability.has(mask, ServerCapability.CLEAR_ACTIVE_ITEM));

@@ -83,6 +83,9 @@ public class Check extends CultProcessor implements AbstractCheck {
     @Getter(AccessLevel.NONE)
     private final boolean readsRide;
 
+    @Getter(AccessLevel.NONE)
+    private final boolean runsInLobby;
+
     /** config.yml's {@value #SKIP_UNHELD_KEY}: a check no punishments.yml group holds stops running and recording. */
     @Getter(AccessLevel.NONE)
     private boolean skipUnheld;
@@ -128,6 +131,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         this.runsUnheld = runsUnheld(names, getClass());
         this.cloudVerboseOnly = getClass().isAnnotationPresent(CloudVerboseOnly.class);
         this.readsRide = getClass().isAnnotationPresent(ReadsRide.class);
+        this.runsInLobby = getClass().isAnnotationPresent(RunsInLobby.class);
 
         reload();
     }
@@ -148,6 +152,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         this.runsUnheld = runsUnheld(names, getClass());
         this.cloudVerboseOnly = getClass().isAnnotationPresent(CloudVerboseOnly.class);
         this.readsRide = getClass().isAnnotationPresent(ReadsRide.class);
+        this.runsInLobby = getClass().isAnnotationPresent(RunsInLobby.class);
 
         reload();
     }
@@ -224,6 +229,11 @@ public class Check extends CultProcessor implements AbstractCheck {
      */
     protected void onResume() {}
 
+    /** The player leaves a lobby server, where the check's handlers did not run. On the player's packet owner. */
+    public final void lobbyLeft() {
+        if (runs) onResume();
+    }
+
     /** Whether punishments.yml lets the check record flags: a group holds it, or {@value #SKIP_UNHELD_KEY} is off. */
     private boolean records() {
         return isEnabled || !skipUnheld;
@@ -290,6 +300,11 @@ public class Check extends CultProcessor implements AbstractCheck {
                 && !noModifyPacketPermission
                 && !exemptPermission
                 && !rideUntracked();
+    }
+
+    /** Whether the player is on a lobby server, where only a {@link RunsInLobby} check has all its evidence. */
+    private boolean stoppedInLobby() {
+        return !runsInLobby && player.inLobby();
     }
 
     /** Whether the check reads the player's ride, which goes over a display nothing tracks: see {@link ReadsRide}. */
@@ -402,8 +417,8 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     /**
      * Whether a flag of this check reaches its consumers: false while {@value #SKIP_UNHELD_KEY} is on and no
-     * punishments.yml group holds it, the player is disabled or exempt from it, the check is switched off, or it is on
-     * trial.
+     * punishments.yml group holds it, the player is disabled or exempt from it, the check is switched off or stopped on
+     * the player's lobby server, or it is on trial.
      */
     public final boolean canRecordFlags() {
         return !cloudVerboseOnly && records() && flagsApply();
@@ -411,6 +426,7 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     private boolean flagsApply() {
         return !switchedOff
+                && !stoppedInLobby()
                 && !player.isDisabled()
                 && (!experimental || player.isExperimentalChecks())
                 && !exemptPermission
@@ -425,6 +441,7 @@ public class Check extends CultProcessor implements AbstractCheck {
     private boolean observeFlag(@NotNull Supplier<String> verbose) {
         PlayerObserver observer = player.observer;
         if (observer == null || switchedOff || player.isDisabled() || exemptPermission || rideUntracked()) return false;
+        if (stoppedInLobby()) return false;
         observer.flagged(this, ++observedViolations, verbose);
         return false;
     }

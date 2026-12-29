@@ -486,6 +486,11 @@ public final class JavaTeleportTracker {
         }
     }
 
+    /** Whether the client was sent a teleport whose answer has not been matched yet. */
+    public boolean awaitsClient() {
+        return !pendingTeleports.isEmpty();
+    }
+
     /**
      * Whether the client handled a ping sent after a player_position teleport without answering it.
      * ClientPacketListener#handleMovePlayer sends its answer before the client handles the next ping, so a vanilla

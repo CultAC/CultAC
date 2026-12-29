@@ -241,7 +241,7 @@ public final class CloudCapture implements PlayerObserver {
     private DiagWatch watching;
     /** Whether the stream holds or sends frames, as last seen on the event loop. */
     private volatile boolean capturing;
-    /** Whether the open segment's backend is one of {@code cloud.uncaptured-servers}; written on the event loop. */
+    /** Whether the open segment is {@link Segment#uncaptured}; written on the event loop. */
     private volatile boolean idle;
     /** Runs of this tick-end handler; behind the received count when a tick end's handlers were skipped. */
     private final AtomicLong handledTickEnds = new AtomicLong();
@@ -698,6 +698,21 @@ public final class CloudCapture implements PlayerObserver {
     }
 
     /**
+     * {@code player} plays on a lobby server: the open segment ends, and the one after it captures nothing until their
+     * next play login. On the packet owner.
+     */
+    static void lobbyEntered(CultPlayer player) {
+        CloudCapture capture = of(player);
+        Channel tapped = capture == null ? null : capture.channel;
+        if (tapped == null || capture.unstreamed || !tapped.eventLoop().inEventLoop()) return;
+        try {
+            if (capture.segment != null) capture.startSegment(true);
+        } catch (Throwable failure) {
+            capture.streamFailed("lobby", failure);
+        }
+    }
+
+    /**
      * A capture belongs on {@code player}'s channel while the upload is on and this runtime still tracks them. A
      * hand-off stops tracking them on the channel's loop, so work queued before it finds them gone and stays out of
      * the pipeline the newer runtime's capture takes.
@@ -888,6 +903,13 @@ public final class CloudCapture implements PlayerObserver {
         if (tapped == null) return;
         if (segment != null) endSegment();
         actions.forget();
+        if (!unstreamed && player.inLobby()) {
+            binder.abandoned(player);
+            segment = uncapturedSegment(null, playing);
+            idled();
+            mirror();
+            return;
+        }
         UncapturedServers servers = uncaptured;
         if (!unstreamed && !servers.isEmpty()) {
             String upcoming = binder.upcoming(player, playing);
@@ -937,10 +959,10 @@ public final class CloudCapture implements PlayerObserver {
     }
 
     /**
-     * A segment of backend {@code server}, one of {@code cloud.uncaptured-servers}: it holds and sends nothing, and the
-     * taps pass every packet by until the next segment starts.
+     * A segment of backend {@code server}, one of {@code cloud.uncaptured-servers}, or of a lobby server, null: it
+     * holds and sends nothing, and the taps pass every packet by until the next segment starts.
      */
-    private static Segment uncapturedSegment(String server, boolean resumed) {
+    private static Segment uncapturedSegment(@Nullable String server, boolean resumed) {
         Segment uncaptured = new Segment();
         uncaptured.serverName = server;
         uncaptured.resumed = resumed;
@@ -2053,7 +2075,7 @@ public final class CloudCapture implements PlayerObserver {
         @Nullable
         String serverName;
 
-        /** Its backend is one of {@code cloud.uncaptured-servers}: it never joins and holds nothing. */
+        /** Its backend is one of {@code cloud.uncaptured-servers} or a lobby server: it never joins or holds a packet. */
         boolean uncaptured;
 
         @Nullable
