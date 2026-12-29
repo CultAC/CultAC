@@ -1346,7 +1346,7 @@ public final class GeyserBedrockBridgeRuntime {
         private boolean matchesJavaUser(User user) {
             var downstream = connection.getDownstream();
             return downstream != null
-                    && sameJavaConnection(downstream.getSession().getChannel(), user.getChannel());
+                    && sameJavaConnection(openedChannel(downstream.getSession()), user.getChannel());
         }
 
         private BedrockAuthInputFrame captureAuthInput(CultPlayer player, PlayerAuthInputPacket packet) {
@@ -1436,7 +1436,7 @@ public final class GeyserBedrockBridgeRuntime {
     public static ac.cult.cultac.network.PacketOwner packetOwner(io.netty.channel.Channel channel) {
         for (PacketTapHandler tap : PACKET_TAPS.values()) {
             var downstream = tap.connection.getDownstream();
-            if (downstream != null && sameJavaConnection(downstream.getSession().getChannel(), channel)) {
+            if (downstream != null && sameJavaConnection(openedChannel(downstream.getSession()), channel)) {
                 return new ac.cult.cultac.network.PacketOwner(tap.connection.getTickEventLoop(), tap.connection);
             }
         }
@@ -2526,6 +2526,15 @@ public final class GeyserBedrockBridgeRuntime {
             return null;
         }
         return Vector3f.from((float) vector.x, (float) vector.y, (float) vector.z);
+    }
+
+    /** The session's channel, or null while it is still connecting, when Geyser's getter throws. */
+    static io.netty.channel.Channel openedChannel(org.geysermc.mcprotocollib.network.Session session) {
+        try {
+            return session.getChannel();
+        } catch (NullPointerException connecting) {
+            return null;
+        }
     }
 
     static boolean sameJavaConnection(io.netty.channel.Channel geyserDownstreamChannel, Object userChannel) {
