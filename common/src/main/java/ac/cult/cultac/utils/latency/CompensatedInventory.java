@@ -1274,6 +1274,28 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         return sameStack(click.changedSlots().get(slot), expected) && click.matches().test(slot, expected);
     }
 
+    /** Only defer consecutive swings while there is a result that can drop multiple stacks. */
+    public boolean hasHoneyResult() {
+        if (serverContainerType != MenuType.CRAFTING || player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
+                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                || menu.getSlots().size() != 46) return false;
+        var item = menu.getSlot(0).getItem().getItem();
+        if (item == ItemTypes.HONEY_BLOCK) return true;
+        if (item != ItemTypes.SUGAR) return false;
+        for (int i = 1; i <= (openWindowID == 0 ? 4 : 9); i++) {
+            if (menu.getSlot(i).getItem().getItem() == ItemTypes.HONEY_BOTTLE) return true;
+        }
+        return false;
+    }
+
+    public int honeyResultDrops(InventoryClick click) {
+        if (click.windowId() != openWindowID || player.canInstabuild) return 0;
+        int selected = player.packetStateData.lastSlotSelected;
+        if (selected < 0 || selected > 8) selected = inventory.selected;
+        return HoneyCraft.drops(menu, click, selected, getOffHand());
+    }
+
     /**
      * Whether a 1.21.11 to 26.2 client's own QUICK_MOVE of this click drops part of a result stack, which swings the main
      * hand (LivingEntity#drop) before MultiPlayerGameMode#handleInventoryMouseClick sends the click. InventoryMenu

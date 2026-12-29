@@ -43,6 +43,7 @@ import ac.cult.cultac.protocol.value.ClientInformation;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.MainHand;
+import ac.cult.cultac.protocol.value.SwingKind;
 import ac.cult.cultac.protocol.value.ParticleStatus;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.SwingKind;
@@ -539,6 +540,138 @@ class InventoryWindowChecksTest {
                             ItemUtil.of(planks, 2))));
             verify(check, never()).flag();
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void honeyCraftDropsOneBottlePerRemainingStack(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, false);
+            checkHoney(f, claims, ItemUtil.of(ItemTypes.SUGAR, 3), 1, true);
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, true);
+
+            // One sugar fits, the other two and the glass bottle drop separately.
+            f.player.getInventory().menu.getSlot(25).set(ItemUtil.of(ItemTypes.SUGAR, 63));
+            claims.put(0, ItemUtil.of(ItemTypes.SUGAR, 2));
+            checkHoney(f, claims, SimItemStack.EMPTY, 2, true);
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void honeyBlockDropsFourBottles(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, true);
+            checkHoney(f, claims, ItemUtil.of(ItemTypes.HONEY_BLOCK, 1), 4, true);
+            claims.put(25, ItemUtil.of(ItemTypes.HONEY_BLOCK, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 4, true);
+            checkHoney(f, claims, SimItemStack.EMPTY, 3, false);
+            checkHoney(f, claims, SimItemStack.EMPTY, 5, false);
+        }
+    }
+
+    @Test
+    void craftingTableReturnsSingleBottleInGridAndMergesGlassBeforeDropping() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            var slots = f.player.getInventory().menu.getSlots();
+            slots.get(0).set(ItemUtil.of(ItemTypes.HONEY_BLOCK, 1));
+            slots.get(5).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 1));
+            slots.get(25).set(ItemUtil.of(ItemTypes.GLASS_BOTTLE, 63));
+            var claims = new HashMap<Integer, SimItemStack>();
+            claims.put(0, SimItemStack.EMPTY);
+            claims.put(5, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 1));
+            claims.put(25, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 64));
+            for (int i : new int[] {6, 8, 9}) {
+                slots.get(i).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 3));
+                claims.put(i, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 2));
+            }
+            var cursor = ItemUtil.of(ItemTypes.HONEY_BLOCK, 1);
+            checkHoney(f, claims, cursor, 2, true);
+            checkHoney(f, claims, cursor, 3, false);
+            slots.get(1).set(slots.get(9).getItem());
+            slots.get(9).set(SimItemStack.EMPTY);
+            claims.put(1, claims.remove(9));
+            checkHoney(f, claims, cursor, 2, false);
+        }
+    }
+
+    @Test
+    void honeyDropRequiresExactSwingsAndChanges() throws Exception {
+        try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, false);
+            var slots = f.player.getInventory().menu.getSlots();
+            checkHoney(f, claims, ItemUtil.of(ItemTypes.SUGAR, 2), 1, false);
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 64));
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.SWING,
+                    new ServerboundSwing(Hand.OFF_HAND, SwingKind.SWING)));
+            check.onDecodedPacketReceive(clickEvent(f,
+                    new InventoryClick(0, 0, 0, 0, WindowClickType.QUICK_MOVE, claims, SimItemStack.EMPTY)));
+            verify(check).flag();
+
+            slots.get(9).set(SimItemStack.EMPTY);
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            slots.get(9).set(ItemUtil.of(ItemTypes.END_CRYSTAL, 64));
+            slots.get(45).set(ItemUtil.of(ItemTypes.GLASS_BOTTLE, 63));
+            claims.put(45, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            slots.get(45).set(SimItemStack.EMPTY);
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            claims.remove(45);
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 63));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 64));
+            claims.put(1, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 1));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            claims.put(1, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 2));
+            slots.get(2).set(result());
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+        }
+    }
+
+    @Test
+    void honeyCraftNoLongerSendsSwingsOn26_3() throws Exception {
+        try (var f = client(ClientVersion.V_26_3)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, true);
+            claims.put(25, ItemUtil.of(ItemTypes.HONEY_BLOCK, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 4, false);
+        }
+    }
+
+    private static Map<Integer, SimItemStack> honeyRecipe(RecordReceiveFixture f, boolean block) {
+        fillMainInventory(f);
+        var slots = f.player.getInventory().menu.getSlots();
+        var output = block ? ItemTypes.HONEY_BLOCK : ItemTypes.SUGAR;
+        int amount = block ? 1 : 3;
+        slots.get(0).set(ItemUtil.of(output, amount));
+        slots.get(25).set(ItemUtil.of(output, 64 - amount));
+        Map<Integer, SimItemStack> claims = new HashMap<>();
+        claims.put(0, SimItemStack.EMPTY);
+        for (int i = 1; i <= (block ? 4 : 1); i++) {
+            slots.get(i).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 3));
+            claims.put(i, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 2));
+        }
+        return claims;
+    }
+
+    private static void checkHoney(RecordReceiveFixture f, Map<Integer, SimItemStack> claims,
+            SimItemStack cursor, int swings, boolean valid) {
+        var check = spy(new MultiActionsS(f.player));
+        doReturn(true).when(check).flag();
+        for (int i = 0; i < swings; i++) check.onDecodedPacketReceive(swing(f));
+        var type = cursor.isEmpty() ? WindowClickType.QUICK_MOVE : WindowClickType.PICKUP;
+        check.onDecodedPacketReceive(clickEvent(f,
+                new InventoryClick(f.player.getInventory().openWindowID, 0, 0, 0, type, claims, cursor)));
+        verify(check, valid ? never() : atLeastOnce()).flag();
     }
 
     private static ItemDefinition modelItem(String key) {

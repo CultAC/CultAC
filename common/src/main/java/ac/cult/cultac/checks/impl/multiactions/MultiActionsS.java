@@ -10,6 +10,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.*;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.inventory.InventoryClick;
+import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 
 @CheckData(
         name = "InventoryL",
@@ -24,7 +25,7 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
 
     @Override
     protected void onResume() {
-        swing = null;
+        swings = 0;
     }
 
     private boolean flagAction() {
@@ -33,35 +34,48 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
                 : flag();
     }
 
-    private Hand swing;
+    private int swings;
+    private boolean mainHand;
 
     @Override
     public void onDecodedPacketReceive(PacketReceiveEvent event) {
-        if (event.getPacket() instanceof ServerboundSwing packet) {
+        if (event.getPacket() instanceof ServerboundSwing swing) {
             // ClientPacketListener#handleAnimate swings whatever screen is open.
             if (player.serverSwingEcho.isEcho()) return;
-            if (swing != null) flagAction();
+            boolean main = swing.hand() == Hand.MAIN_HAND;
+            if (swings > 0) {
+                // ResultSlot#onTake can drop one glass bottle per input before the single click arrives.
+                if (main && mainHand && swings < 4 && player.getInventory().hasHoneyResult()) {
+                    swings++;
+                    return;
+                }
+                while (swings > 0) {
+                    swings--;
+                    flagAction();
+                }
+            }
             if (player.openWindow.mustBeOpen()) {
-                swing = packet.hand();
-                return;
+                swings = 1;
+                mainHand = main;
             }
-            if (player.openWindow.mustBeOpen() && flagAction() && shouldModifyPackets()) {
-                event.setCancelled(true);
-                player.onPacketCancel();
-                player.closeInventorySafely();
-            }
-        } else if (swing != null && !LegacyPacketEventSemantics.isAsync(event)) {
-            Hand hand = swing;
-            swing = null;
-            if (!(event.getPacket() instanceof InventoryClick click) || !isDropClick(click, hand)) flagAction();
+        } else if (swings > 0 && !LegacyPacketEventSemantics.isAsync(event)) {
+            int count = swings;
+            swings = 0;
+            if (event.getPacket() instanceof InventoryClick click && isDropClick(click, count)) return;
+            for (int i = 0; i < count; i++) flagAction();
         }
     }
 
-    private boolean isDropClick(InventoryClick click, Hand hand) {
+    private boolean isDropClick(InventoryClick click, int count) {
+        if (click.slot() == 0 && (click.clickType() == WindowClickType.PICKUP
+                || click.clickType() == WindowClickType.QUICK_MOVE) && player.getInventory().hasHoneyResult()) {
+            return mainHand && count == player.getInventory().honeyResultDrops(click);
+        }
+        if (count != 1) return false;
         return switch (click.clickType()) {
             case PICKUP -> click.slot() == -999;
             case QUICK_MOVE -> click.slot() == -999 || player.getInventory().clickMayDropFromResultSlot(click);
-            case SWAP -> hand == Hand.MAIN_HAND && player.getInventory().clickDropsDisplacedStack(click);
+            case SWAP -> mainHand && player.getInventory().clickDropsDisplacedStack(click);
             case THROW -> true;
             default -> false;
         };
