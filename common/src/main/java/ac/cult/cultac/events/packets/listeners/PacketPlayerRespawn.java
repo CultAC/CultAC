@@ -256,6 +256,7 @@ public class PacketPlayerRespawn {
         player.forwardedShift = false;
         player.serverSentSelfLivingFlags = null;
         player.compensatedWorld.onClientLogin();
+        player.compensatedWorld.setChunkCacheRadius(packet.chunkRadius());
         var dimensionType = dimensionType(player, spawnInfo.dimensionTypeId());
         if (dimensionType != null) {
             player.compensatedWorld.setLastClientboundDimension(player.world, dimensionType.dimension());

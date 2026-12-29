@@ -15,11 +15,17 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VerticalOffset;
 import ac.cult.cultac.checks.impl.prediction.runner.TeleportGroundHold;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
+import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheCenter;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheRadius;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -1531,6 +1537,75 @@ class TeleportDestinationColumnInFlightTest {
         f.player.yRot = -1.495251178741455F;
         assertHeld(f, move(f, destination, true), "accept tick");
         return destination;
+    }
+
+    @Test
+    void shrinkBeforeCenterDropsTheFloorSevenChunksAway() throws Exception {
+        PredictionResult fall = fallAfterResize(7, false);
+        assertTrue(JavaTickFixture.exact(fall), describe(fall));
+    }
+
+    @Test
+    void shrinkKeepsTheInclusiveBoundaryAndTheRecenteredFloor() throws Exception {
+        assertRejected(fallAfterResize(6, false), "VerticalOffset");
+        assertRejected(fallAfterResize(7, true), "VerticalOffset");
+    }
+
+    @Test
+    void onlyAChangedStorageRadiusEvictsAtProofAndAResendRestoresTheFloor() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            settle(f);
+            var world = f.player.compensatedWorld;
+            Vec3 target = new Vec3(-6 * 16 + 0.5, FLOOR_Y, 0.5);
+            center(f, -6, 0);
+            radius(f, 2);
+            applyColumn(f, target, true);
+            center(f, 0, 0);
+            radius(f, 1); // Same effective radius of five.
+            f.pongThrough(f.player.sendTrailingTransaction());
+            assertTrue(world.isChunkLoaded(-6, 0));
+            center(f, 1, 0);
+            radius(f, 3); // Rebuild even when growing. The column is seven away.
+            center(f, -6, 0);
+            assertTrue(world.isChunkLoaded(-6, 0));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(world.isChunkLoaded(-6, 0));
+            applyColumn(f, target, true);
+            assertTrue(world.isChunkLoaded(-6, 0));
+        }
+    }
+
+    private static PredictionResult fallAfterResize(int distance, boolean centerFirst) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            settle(f);
+            Vec3 target = new Vec3(0.5, FLOOR_Y, (6 + distance) * 16 + 0.5);
+            radius(f, 8);
+            center(f, 0, 6);
+            applyColumn(f, target, true);
+            f.teleport(target, new RelativeFlag(0));
+            if (centerFirst) center(f, 0, 6 + distance);
+            radius(f, 3);
+            if (!centerFirst) center(f, 0, 6 + distance);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            move(f, target, true);
+            return move(f, target.add(0, RESTING_Y, 0), false).result();
+        }
+    }
+
+    private static void center(JavaTickFixture f, int x, int z) {
+        var packet = new ClientboundSetChunkCacheCenter(x, z);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_CHUNK_CACHE_CENTER, packet, false);
+        new BasePacketWorldReader().onChunkCacheCenter(event, f.player, packet);
+        event.getTasksAfterSend().forEach(Runnable::run);
+    }
+
+    private static void radius(JavaTickFixture f, int radius) {
+        var packet = new ClientboundSetChunkCacheRadius(radius);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_CHUNK_CACHE_RADIUS, packet, false);
+        new BasePacketWorldReader().onChunkCacheRadius(event, f.player, packet);
+        event.getTasksAfterSend().forEach(Runnable::run);
     }
 
     /** A client standing on the floor at the origin, its ground sent. */

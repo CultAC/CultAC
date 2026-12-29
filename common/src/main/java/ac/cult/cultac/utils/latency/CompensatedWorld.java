@@ -42,6 +42,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -51,6 +52,7 @@ import it.unimi.dsi.fastutil.longs.LongSets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.IntPredicate;
+import java.util.function.LongPredicate;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -171,6 +173,10 @@ public class CompensatedWorld {
     private long clientBiomeZoomSeed;
     private boolean fastLava;
     private boolean hasSkyLight = true;
+    // Outbound packet order. A teleport does not move ClientChunkCache's center.
+    private int cacheCenterX;
+    private int cacheCenterZ;
+    private int cacheRadius = storageRadius(3);
     private ClientboundDimensionData lastClientboundDimension =
             new ClientboundDimensionData("minecraft:overworld", 0, 256);
 
@@ -1504,6 +1510,7 @@ public class CompensatedWorld {
 
     /** A login or dimension change was sent; earlier server blocks no longer describe the client's world. */
     public void serverWorldChangeSent() {
+        setChunkCacheCenter(0, 0);
         serverBlockView.worldChangeSent();
         player.latencyUtils.addRealTimeTaskNext(serverBlockView::worldChangeApplied);
     }
@@ -4010,14 +4017,52 @@ public class CompensatedWorld {
         return fastLava;
     }
 
+    public void setChunkCacheCenter(int x, int z) {
+        cacheCenterX = x;
+        cacheCenterZ = z;
+    }
+
+    private static int storageRadius(int viewDistance) {
+        return Math.max(2, viewDistance) + 3;
+    }
+
+    public boolean setChunkCacheRadius(int viewDistance) {
+        int radius = storageRadius(viewDistance);
+        if (radius == cacheRadius) return false;
+        cacheRadius = radius;
+        return true;
+    }
+
+    /**
+     * ClientChunkCache#updateViewRadius copies only columns inside the new square around the center at
+     * this packet. Earlier column writes land before this task, later writes (even on the same proof)
+     * must survive. A center packet alone changes no storage.
+     */
+    public void resizeChunkCacheLater(int transaction) {
+        int x = cacheCenterX;
+        int z = cacheCenterZ;
+        int radius = cacheRadius;
+        int queuedLevel = level;
+        String dimension = lastClientboundDimension.dimension();
+        player.latencyUtils.addRealTimeTask(transaction, () -> {
+            if (queuedLevel != level) return;
+            clearColumns(dimension, position -> Math.abs(chunkXFromPosition(position) - x) > radius
+                    || Math.abs(chunkZFromPosition(position) - z) > radius);
+        });
+    }
+
     public void clearChunksForDimension(String dimension) {
         if (inFlight.values().removeIf(sent -> sent.dimension().equals(dimension))) chunksChanged();
-        Iterator<Map.Entry<Long, CachedChunk>> iterator = chunks.entrySet().iterator();
+        clearColumns(dimension, position -> true);
+    }
+
+    private void clearColumns(String dimension, LongPredicate remove) {
+        var iterator = Long2ObjectMaps.fastIterator(chunks);
         while (iterator.hasNext()) {
-            Map.Entry<Long, CachedChunk> entry = iterator.next();
-            long chunkPosition = entry.getKey();
+            var entry = iterator.next();
+            long chunkPosition = entry.getLongKey();
             String chunkDimension = chunkDimensions.get(chunkPosition);
-            if (!dimension.equals(chunkDimension)) {
+            if (!dimension.equals(chunkDimension) || !remove.test(chunkPosition)) {
                 continue;
             }
 

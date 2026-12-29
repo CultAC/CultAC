@@ -17,6 +17,8 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundForgetLevelChunk;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheCenter;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheRadius;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -26,6 +28,23 @@ import ac.cult.cultac.utils.latency.PalettedSection;
 import java.util.List;
 
 public class BasePacketWorldReader {
+
+    @CultPacketHandler
+    public void onChunkCacheCenter(
+            PacketSendEvent<ClientboundSetChunkCacheCenter> event,
+            CultPlayer player,
+            ClientboundSetChunkCacheCenter packet) {
+        if (!player.isBedrockMovement()) player.compensatedWorld.setChunkCacheCenter(packet.x(), packet.z());
+    }
+
+    @CultPacketHandler
+    public void onChunkCacheRadius(
+            PacketSendEvent<ClientboundSetChunkCacheRadius> event,
+            CultPlayer player,
+            ClientboundSetChunkCacheRadius packet) {
+        if (player.isBedrockMovement() || !player.compensatedWorld.setChunkCacheRadius(packet.radius())) return;
+        player.compensatedWorld.resizeChunkCacheLater(appendFlushProofTransaction(event, player));
+    }
 
     @CultPacketHandler
     public void onForgetLevelChunk(
