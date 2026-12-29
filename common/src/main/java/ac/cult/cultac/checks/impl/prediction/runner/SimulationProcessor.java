@@ -105,6 +105,7 @@ import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.GeyserVelocity;
 import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.PassengerRideTick;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
@@ -496,6 +497,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** The other pushers have taken their interpolation step. No travel or friction separates the pushes. */
     public void finishLoadingLevelTick() {
         this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, false);
+        var caps = GeyserVelocity.loadingCaps(this.player);
+        if (caps.isEmpty()) return;
+        this.validPlayerStartingVels = GeyserVelocity.applyLaunchCaps(this.validPlayerStartingVels, caps);
+        if (this.profileCarry instanceof JavaPredictionCarry carry
+                && carry.actor() == this.player.compensatedEntities.getSelf()) {
+            this.profileCarry = carry.afterGeysers(caps);
+        }
     }
 
     public void onPlayerTickEnd(PacketReceiveEvent event) {

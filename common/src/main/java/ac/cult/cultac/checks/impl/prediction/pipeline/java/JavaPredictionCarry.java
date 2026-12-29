@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.GeyserVelocity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -32,6 +33,18 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                             new Vec3(velocity.x * factor, velocity.y, velocity.z * factor),
                             state.fallDistance(),
                             state.stuckSpeed()));
+        }
+        return new JavaPredictionCarry(actor, fallDistance, next);
+    }
+
+    /** The loading player's block entity tick runs without an intervening travel. */
+    public JavaPredictionCarry afterGeysers(List<Double> caps) {
+        var next = new ArrayList<State>(states.size());
+        for (var state : states) {
+            addOnce(next, new State(
+                    GeyserVelocity.launch(state.velocity(), caps),
+                    GeyserVelocity.capFallDistance(state.fallDistance(), state.velocity().y),
+                    state.stuckSpeed()));
         }
         return new JavaPredictionCarry(actor, fallDistance, next);
     }
