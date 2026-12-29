@@ -28,6 +28,8 @@ import java.util.OptionalDouble;
 import java.util.Set;
 
 public final class VelocityCandidates {
+    /** The vertical drag of an entity that is not living: AbstractBoat#floatBoat only adds gravity to its y. */
+    private static final double BOAT_AIR_DRAG = 1.0D;
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
     /** How far past the end of a move the box is tested for a block it was stopped against. */
     private static final double CLIENT_ONLY_CONTACT = 1.0E-7D;
@@ -854,6 +856,11 @@ public final class VelocityCandidates {
         return version.isNewerThanOrEquals(ClientVersion.V_26_3) ? -deltaY <= gravity : -deltaY < gravity;
     }
 
+    /** Entity#getGravity of the boat the player drives, whose AbstractBoat#getDefaultGravity is 0.04. */
+    private static double boatGravity(CultPlayer player) {
+        return player.compensatedEntities.getEntityInControl().hasGravity ? 0.04D : 0.0D;
+    }
+
     private static double effectiveGravity(CultPlayer player) {
         // MCP-Reborn LivingEntity#getEffectiveGravity: slow falling while falling
         // caps gravity at 0.01; the base value is the gravity attribute (0.08).
@@ -1089,7 +1096,7 @@ public final class VelocityCandidates {
                 return 0.0D;
             }
 
-            double gravity = effectiveGravity(player);
+            double gravity = living ? effectiveGravity(player) : boatGravity(player);
             double bounciness = player.compensatedEntities.getEntityInControl().bounciness;
             double restitution = bounciness;
             if (below) {
@@ -1105,7 +1112,9 @@ public final class VelocityCandidates {
             if (restitution <= 0.0D) {
                 return 0.0D;
             }
-            return restitutedBounceY(player, deltaY, clippedY, gravity, restitution);
+            return living
+                    ? restitutedBounceY(player, deltaY, clippedY, gravity, restitution)
+                    : restitutedBounceY(deltaY, clippedY, gravity, BOAT_AIR_DRAG, restitution);
         }
 
         if (suppressingBounce) {
