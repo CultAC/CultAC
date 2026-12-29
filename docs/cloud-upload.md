@@ -34,7 +34,7 @@ While the upload is on, each player's session is streamed from the moment they r
   server hides passwords before it sends anything: at the first word that names or may announce a password, login or
   code (`login`, `register`, `reg`, `password`, `code` and the like, in several languages) everything after that word
   is sent as `***`, and so is the word itself when it is not a known name. This goes by known words: a password typed
-  without one, or after a server's own command of another name, cannot be recognized. The text is cut to fit 256
+  without one or before it, or after a server's own command of another name, cannot be recognized. The text is cut to fit 256
   bytes. All other messages and commands stay on the server.
 - **Outcomes.** What the server did with the player's inventory clicks, held-slot changes and hand swaps (the item
   keys and counts left in the slots, cursor and hands), and the player's totem pops. Items are named by their key.

@@ -21,8 +21,9 @@ final class ChatText {
 
     /** What a word that announces a password or a code contains, as {@link #folded} writes it. */
     private static final List<String> SECRET_PARTS = List.of(
-            "2fa", "auth", "code", "contrasen", "email", "haslo", "login", "logon", "mfa", "parol", "pass", "pwd",
-            "regist", "secondfactor", "secret", "senha", "sifre", "token", "totp", "verif", "логин", "пароль", "регист");
+            "2fa", "auth", "clave", "code", "connexion", "contrasen", "email", "haslo", "kennwort", "login", "logon", "mfa",
+            "otp", "parol", "pass", "pw", "regist", "secondfactor", "secret", "senha", "sifre", "token", "verif", "логин",
+            "парол", "регист", "密码");
 
     /** The other names and aliases of commands that take one. */
     private static final Set<String> SECRET_NAMES = Set.of(
@@ -48,6 +49,13 @@ final class ChatText {
 
     /** Such aliases that are also words of a chat: in a message they count when it starts with one or as a command. */
     private static final Set<String> SECRET_ALIASES = Set.of("cp", "fcp", "l", "license", "log", "premium");
+
+    /** The names a password is easily typed onto without a space. */
+    private static final Pattern GLUED_NAME = Pattern.compile("(?:reg|pin[0-9]).*");
+
+    /** Words that match a rule above and announce nothing. */
+    private static final Set<String> ORDINARY = Set.of(
+            "compass", "pwarp", "pwarps", "regain", "regard", "regards", "regen", "region", "regions", "regular");
 
     /** Words with a {@link #SECRET_PARTS} part that are known to hold nothing else, so they are shown. */
     private static final Set<String> SHOWN_NAMES = Set.of(
@@ -125,7 +133,7 @@ final class ChatText {
                 if (part.isEmpty()) continue;
                 empty = false;
                 secret |= isSecret(part) || named && SECRET_ALIASES.contains(part);
-                secret |= part.equals("r") && (command || word.startsWith("/")) && !hasThreeWords(line, next);
+                secret |= part.equals("r") && named && (!hasThreeWords(line, next) || !isKnownName(word));
             }
             // A name written with separators inside it.
             secret |= isSecret(NOT_NAME.matcher(word).replaceAll(""));
@@ -140,7 +148,10 @@ final class ChatText {
     }
 
     private static boolean isSecret(String part) {
-        return SECRET_NAMES.contains(part) || SECRET_PARTS.stream().anyMatch(part::contains);
+        if (ORDINARY.contains(part)) return false;
+        return SECRET_NAMES.contains(part)
+                || GLUED_NAME.matcher(part).matches()
+                || SECRET_PARTS.stream().anyMatch(part::contains);
     }
 
     private static boolean isKnownName(String word) {
@@ -148,7 +159,9 @@ final class ChatText {
         if (!named.matches()) return false;
         String namespace = named.group(1);
         String name = named.group(2);
-        return (namespace == null || namespace.equals("authme") || !isSecret(namespace))
+        return (namespace == null
+                        || namespace.equals("authme")
+                        || !isSecret(namespace) && !SECRET_ALIASES.contains(namespace) && !namespace.equals("r"))
                 && (name.equals("r")
                         || SHOWN_NAMES.contains(name)
                         || SECRET_NAMES.contains(name)
@@ -157,8 +170,10 @@ final class ChatText {
 
     /** {@code word} in lower case and without accents and invisible characters, to compare it with. */
     private static String folded(String word) {
-        String plain = Normalizer.normalize(word, Normalizer.Form.NFKD).toLowerCase(Locale.ROOT);
-        return MARKS.matcher(Normalizer.normalize(plain, Normalizer.Form.NFKD))
+        // Without its marks first: Normalizer sorts a run of them in quadratic time.
+        String bare = MARKS.matcher(word).replaceAll("");
+        String plain = Normalizer.normalize(bare, Normalizer.Form.NFKD).toLowerCase(Locale.ROOT);
+        return MARKS.matcher(plain)
                 .replaceAll("")
                 .replace('ı', 'i')
                 .replace('ł', 'l');

@@ -2,10 +2,12 @@ package ac.cult.cultac.checks.impl.chat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -98,6 +100,16 @@ class ChatTextTest {
                 "execute as Steve run reg hunter2 hunter2|/execute as Steve run reg ***",
                 "msg Steve password:hunter2|/msg Steve ***",
                 "msg Steve my pass is hunter2|/msg Steve my pass ***",
+                "reghunter2 hunter2|***",
+                "pin1234|***",
+                "otp123456|***",
+                "pw1 hunter2|***",
+                "setpw hunter2|***",
+                "l:pin|***",
+                "r:hunter2 how are you|***",
+                "msg Steve pin1234|/msg Steve ***",
+                "region claim spawn now|/region claim spawn now",
+                "ping|/ping",
             })
     void aCommandHidesWhatMayBeAPassword(String command, String shown) {
         assertEquals(shown, ChatText.command(command));
@@ -125,6 +137,10 @@ class ChatTextTest {
                 "my password is hunter2|my password ***",
                 "my login is hunter2|my login ***",
                 "my code is 123456|my code ***",
+                "r hunter2 hunter2|r ***",
+                ".r hunter2 hunter2|.r ***",
+                "r you coming or not|r you coming or not",
+                "mypw: hunter2|***",
             })
     void aMessageHidesWhatMayBeAPassword(String message, String shown) {
         assertEquals(shown, ChatText.message(message));
@@ -140,6 +156,14 @@ class ChatTextTest {
             assertTrue(shown.getBytes(StandardCharsets.UTF_8).length <= IntakeWire.MAX_VERBOSE_BYTES, unit);
             assertTrue(shown.endsWith("…"), unit);
         }
+    }
+
+    @Test
+    void aLongRunOfAccentsIsReadInLinearTime() {
+        String text = "a" + "\u0301".repeat(16_000) + "\u0316".repeat(16_000);
+        assertTimeout(Duration.ofSeconds(2), () -> {
+            for (int i = 0; i < 20; i++) ChatText.uploaded(text, true);
+        });
     }
 
     @Test
