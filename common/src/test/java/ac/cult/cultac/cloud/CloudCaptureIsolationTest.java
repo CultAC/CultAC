@@ -3,11 +3,15 @@ package ac.cult.cultac.cloud;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.impl.chat.ChatB;
+import ac.cult.cultac.checks.impl.chat.ChatC;
+import ac.cult.cultac.checks.impl.chat.ChatD;
+import ac.cult.cultac.checks.impl.chat.ChatE;
 import ac.cult.cultac.checks.impl.crash.CrashE;
 import ac.cult.cultac.checks.impl.exploit.ExploitA;
 import ac.cult.cultac.checks.impl.exploit.ExploitB;
@@ -39,6 +43,7 @@ import ac.cult.cultac.cloud.intake.v3.Setback;
 import ac.cult.cultac.cloud.intake.v3.SetbackKind;
 import ac.cult.cultac.cloud.intake.v3.Verdict;
 import ac.cult.cultac.cloud.wire.IntakeWire;
+import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.manager.player.setback.SetbackReason;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -47,10 +52,16 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChat;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
+import ac.cult.cultac.protocol.value.ChatVisibility;
+import ac.cult.cultac.protocol.value.ClientInformation;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
+import ac.cult.cultac.protocol.value.MainHand;
+import ac.cult.cultac.protocol.value.ParticleStatus;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
@@ -61,6 +72,7 @@ import io.netty.channel.DefaultEventLoop;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -397,6 +409,66 @@ class CloudCaptureIsolationTest {
             List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
             assertEquals(List.of("ExploitA", "ExploitB", "ChatB"), flags.stream().map(Flag::getCheck).toList());
             for (Flag flag : flags) assertEquals("", flag.getVerbose());
+        }
+    }
+
+    @Test
+    void noTextOfAFlaggedChatMessageOrCommandIsUploaded() throws Exception {
+        Field dataStore = CultAPI.class.getDeclaredField("dataStoreLifecycle");
+        dataStore.setAccessible(true);
+        Object original = dataStore.get(CultAPI.INSTANCE);
+        dataStore.set(
+                CultAPI.INSTANCE,
+                new DataStoreLifecycle(CultAPI.INSTANCE.getGrimPlugin(), CultAPI.INSTANCE.getBackendRegistry()));
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            CultPlayer player = fixture.player;
+            player.setExperimentalChecks(true);
+            player.openWindow.onClientOpenOrCloseWindow(true);
+            var message = new ServerboundChat("typedtext ");
+            var command = new ServerboundChatCommand("msg Steve typedtext ");
+            var chat = new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT, message);
+            var sent = new PacketReceiveEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
+            ChatB b = player.checkManager.getCheck(ChatB.class);
+            ChatC c = player.checkManager.getCheck(ChatC.class);
+            ChatD d = player.checkManager.getCheck(ChatD.class);
+            ChatE e = player.checkManager.getCheck(ChatE.class);
+            List<Check> checks = List.of(b, c, d, e);
+            for (Check check : checks) {
+                assertFalse(fixture.capture.recordsVerbose(check), check.getCheckName());
+                check.setEnabled(true);
+            }
+            b.onChatMessage(chat, player, message);
+            b.onChatCommandUnsigned(sent, player, command);
+            // ChatC's own path needs a moving client.
+            c.flag("message=typedtext");
+            c.flag("command=/msg Steve typedtext");
+            d.observe(new ClientInformation(
+                    "en_us", 2, ChatVisibility.HIDDEN, true, 0, MainHand.RIGHT, false, false, ParticleStatus.ALL));
+            d.onChatMessage(chat, player, message);
+            d.onChatCommand(sent, player, command);
+            e.onChat(chat, player, message);
+            e.onCommand(sent, player, command);
+            byte[] typed = "msg Steve typedtext ".getBytes(StandardCharsets.UTF_8);
+            byte[] body = new byte[typed.length + 1];
+            body[0] = (byte) typed.length;
+            System.arraycopy(typed, 0, body, 1, typed.length);
+            fixture.serverbound("chat_command", body);
+            fixture.tickEnd();
+
+            FakeUplink socket = fixture.uplinks.socket("a");
+            List<Verdict> verdicts = verdicts(socket);
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(
+                    List.of("ChatB", "ChatB", "ChatC", "ChatC", "ChatD", "ChatD", "ChatE", "ChatE"),
+                    flags.stream().map(Flag::getCheck).toList());
+            for (Flag flag : flags) assertEquals("", flag.getVerbose());
+            for (IntakeMessage upload : socket.sent)
+                assertFalse(
+                        new String(upload.toByteArray(), StandardCharsets.ISO_8859_1).contains("typedtext"),
+                        () -> upload.getKindCase().toString());
+        } finally {
+            dataStore.set(CultAPI.INSTANCE, original);
         }
     }
 
