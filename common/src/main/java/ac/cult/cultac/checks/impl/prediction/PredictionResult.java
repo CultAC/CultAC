@@ -275,6 +275,11 @@ public class PredictionResult {
     @Setter
     Vec3 profilePredictionVector;
 
+    // CollisionModifier result-pool generation owning this result's CollideAxisData, or -1 when unpooled.
+    @Getter
+    @Setter
+    int collidePoolGen = -1;
+
     /** Lets the first text that shows the identifier, until {@link #closeLog}, build the Cult Log with {@code log}. */
     public void buildLogWhenShown(IntSupplier log) {
         logWhenShown = log;

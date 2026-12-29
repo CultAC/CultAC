@@ -190,6 +190,7 @@ public class Collisions {
         CollisionBoxPool pool = CollisionBoxPool.current();
         int mark = pool.mark();
         int boxMark = pool.markBoxes();
+        int listMark = pool.markLists();
         try {
             return collide(
                     player,
@@ -205,6 +206,7 @@ public class Collisions {
                     withoutStep,
                     pool);
         } finally {
+            pool.releaseLists(listMark);
             pool.release(mark);
             pool.releaseBoxes(boxMark);
         }
@@ -248,7 +250,7 @@ public class Collisions {
             }
         }
 
-        List<SimpleCollisionBox> desiredMovementCollisionBoxes = new ArrayList<>();
+        List<SimpleCollisionBox> desiredMovementCollisionBoxes = pool.list();
         getCollisionBoxes(player, grabBoxesBB, desiredMovementCollisionBoxes, false, entityBottom, CURRENT_ACTOR, pool);
         addAdditionalCollisionBoxes(grabBoxesBB, desiredMovementCollisionBoxes, additionalCollisionBoxes);
 
@@ -290,7 +292,7 @@ public class Collisions {
                 stepSearchBox.expandToCoordinate(0.0D, separateStepQuery ? -(double) 1.0E-5F : -1.0E-5D, 0.0D);
             }
 
-            List<SimpleCollisionBox> stepCollisionBoxes = new ArrayList<>();
+            List<SimpleCollisionBox> stepCollisionBoxes = pool.list();
             getCollisionBoxes(player, stepSearchBox, stepCollisionBoxes, false, entityBottom, CURRENT_ACTOR, pool);
             addAdditionalCollisionBoxes(stepSearchBox, stepCollisionBoxes, additionalCollisionBoxes);
             for (double candidateHeight :
@@ -635,6 +637,20 @@ public class Collisions {
 
     // Resolved to JavaCollisionState.current at the first block whose shape reads it (JavaCollisionState#readsActor).
     private static final JavaCollisionState CURRENT_ACTOR = new JavaCollisionState(0.0, false, false, false, false);
+
+    /**
+     * With a {@code pool}, native colliders come from it: the caller holds a mark on it and reads no collider added to
+     * {@code listOfBlocks} after releasing that mark.
+     */
+    public static boolean getCollisionBoxes(
+            CultPlayer player,
+            SimpleCollisionBox wantedBB,
+            List<SimpleCollisionBox> listOfBlocks,
+            boolean onlyCheckCollide,
+            double entityBottom,
+            CollisionBoxPool pool) {
+        return getCollisionBoxes(player, wantedBB, listOfBlocks, onlyCheckCollide, entityBottom, CURRENT_ACTOR, pool);
+    }
 
     public static boolean getCollisionBoxes(
             CultPlayer player,

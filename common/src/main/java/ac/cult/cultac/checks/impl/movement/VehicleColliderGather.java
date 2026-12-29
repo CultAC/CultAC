@@ -8,6 +8,7 @@ import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
@@ -133,13 +134,21 @@ final class VehicleColliderGather {
 
     /** Whether a block shape the engine knows strictly intersects {@code query}, as BlockCollisions gathers it. */
     private static boolean hasBlockCollider(CultPlayer player, SimpleCollisionBox query, double entityBottom) {
-        List<SimpleCollisionBox> colliders = new ArrayList<>();
-        Collisions.getCollisionBoxes(player, query, colliders, false, entityBottom);
-        for (int i = 0, size = colliders.size(); i < size; i++) {
-            // The border planes span every height; block shapes never do.
-            if (colliders.get(i).minY != Double.NEGATIVE_INFINITY) return true;
+        CollisionBoxPool pool = CollisionBoxPool.current();
+        int mark = pool.mark();
+        int listMark = pool.markLists();
+        try {
+            List<SimpleCollisionBox> colliders = pool.list();
+            Collisions.getCollisionBoxes(player, query, colliders, false, entityBottom, pool);
+            for (int i = 0, size = colliders.size(); i < size; i++) {
+                // The border planes span every height; block shapes never do.
+                if (colliders.get(i).minY != Double.NEGATIVE_INFINITY) return true;
+            }
+            return false;
+        } finally {
+            pool.releaseLists(listMark);
+            pool.release(mark);
         }
-        return false;
     }
 
     /** Whether a block in {@code query} has a change the client has not confirmed, or lies in an unloaded chunk. */

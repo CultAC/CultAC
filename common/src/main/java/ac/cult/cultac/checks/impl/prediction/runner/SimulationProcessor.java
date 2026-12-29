@@ -229,6 +229,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private PredictionSetbackState activeBedrockSetbackState;
     private final WorldStageBuilder worldStageBuilder = new WorldStageBuilder();
     private final CollisionModifier collisionProbe = new CollisionModifier();
+    private int nextResultPoolGen;
     private final SimpleCollisionBox highestRiseBox = new SimpleCollisionBox();
     private final NextTickVelocityDeriver.Scratch velocityScratch = new NextTickVelocityDeriver.Scratch();
     private final StepCollisionMemo stepCollisionMemo = new StepCollisionMemo();
@@ -2674,11 +2675,27 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         // A time-based border lerp makes every collision read the clock, so a memoised one could go stale.
         boolean memoise = !player.isBedrockMovement()
                 && player.checkManager.getWorldBorder().hasClockIndependentDiameter();
+        boolean openedResultPool = false;
+        int openedGen = -1;
+        if (!testing && !player.isBedrockMovement() && !collisionProbe.hasOpenResultPool()) {
+            int keptGen = lastPrediction == null ? -1 : lastPrediction.getCollidePoolGen();
+            int ownGen = this.lastPrediction == null ? -1 : this.lastPrediction.getCollidePoolGen();
+            for (int i = 0; i < CollisionModifier.RESULT_POOL_GENERATIONS; i++) {
+                int candidate = (this.nextResultPoolGen + i) % CollisionModifier.RESULT_POOL_GENERATIONS;
+                if (candidate != keptGen && candidate != ownGen) {
+                    openedGen = candidate;
+                    this.nextResultPoolGen = (candidate + 1) % CollisionModifier.RESULT_POOL_GENERATIONS;
+                    collisionProbe.openResultPool(openedGen);
+                    openedResultPool = true;
+                    break;
+                }
+            }
+        }
         stepCollisionMemo.open(memoise);
         collisionProbe.openGatherMemo(memoise);
         scratch.openKeptHandlers();
         try {
-            return predictClientOnlyBlocks(
+            PredictionResult result = predictClientOnlyBlocks(
                     player,
                     startingVel,
                     lastPrediction,
@@ -2692,10 +2709,21 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     authoredMovementFrame,
                     movementProfile,
                     memoise);
+            if (openedResultPool && result != null) {
+                result.setCollidePoolGen(openedGen);
+                List<PredictionResult> realities = result.getRealities();
+                if (realities != null) {
+                    for (int i = 0, size = realities.size(); i < size; i++) {
+                        realities.get(i).setCollidePoolGen(openedGen);
+                    }
+                }
+            }
+            return result;
         } finally {
             stepCollisionMemo.close();
             collisionProbe.closeGatherMemo();
             scratch.closeKeptHandlers();
+            if (openedResultPool) collisionProbe.closeResultPool();
         }
     }
 
