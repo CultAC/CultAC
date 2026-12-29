@@ -155,6 +155,8 @@ public class PacketEntity {
     // Reused: valid only until the client tick that computed it applies it.
     private SimpleCollisionBox exactAfterClientTickBox;
     // The lerped position exactAfterClientTickBox is built from, when the interpolation steps from the physical one.
+    private boolean hasExactAfterClientTickPosition;
+    private double exactAfterClientTickX, exactAfterClientTickY, exactAfterClientTickZ;
     private Vec3 exactAfterClientTickPosition;
     // Holds the current interpolation location only while carrying the target reads its position.
     private SimpleCollisionBox carryLocationBox;
@@ -1223,6 +1225,10 @@ public class PacketEntity {
                     BoundingBoxSize.getWidth(player, this),
                     BoundingBoxSize.getHeight(player, this));
             exactAfterClientTickPosition = clientPhysicalPosition;
+            hasExactAfterClientTickPosition = true;
+            exactAfterClientTickX = clientPhysicalPosition.x;
+            exactAfterClientTickY = clientPhysicalPosition.y;
+            exactAfterClientTickZ = clientPhysicalPosition.z;
         }
         int bedrockStepsBefore = player.isBedrockMovement()
                         && exactAfterClientTick != null
@@ -1253,8 +1259,14 @@ public class PacketEntity {
         }
         if (bedrockFinished) {
             return;
-        } else if (exactAfterClientTickPosition != null) {
-            clientPhysicalPosition = exactAfterClientTickPosition;
+        } else if (hasExactAfterClientTickPosition) {
+            clientPhysicalPosition = exactAfterClientTickPosition != null
+                    ? exactAfterClientTickPosition
+                    : position(
+                            exactAfterClientTickX,
+                            exactAfterClientTickY,
+                            exactAfterClientTickZ,
+                            clientPhysicalPosition);
             clientPhysicalPositionExact = true;
             // With no position change the start position, and the base held for it, stay as they were.
             if (player.isBedrockMovement() && !keptShown) storeBedrockBase(player, bedrockStepsBefore > 1);
@@ -1458,7 +1470,15 @@ public class PacketEntity {
     public @Nullable Vec3 exactPositionAfterClientTick(CultPlayer player) {
         if (newPacketLocation == null) return clientPhysicalPositionExact ? clientPhysicalPosition : null;
         SimpleCollisionBox box = exactInterpolatedLocationAfterClientTick(player);
-        if (exactAfterClientTickPosition != null) return exactAfterClientTickPosition;
+        if (hasExactAfterClientTickPosition) {
+            return exactAfterClientTickPosition != null
+                    ? exactAfterClientTickPosition
+                    : position(
+                            exactAfterClientTickX,
+                            exactAfterClientTickY,
+                            exactAfterClientTickZ,
+                            clientPhysicalPosition);
+        }
         return box == null ? null : positionFromCollisionBox(box, clientPhysicalPosition);
     }
 
@@ -1474,21 +1494,35 @@ public class PacketEntity {
     }
 
     private SimpleCollisionBox exactInterpolatedLocationAfterClientTick(CultPlayer player) {
+        hasExactAfterClientTickPosition = false;
         exactAfterClientTickPosition = null;
         if (newPacketLocation == null) return null;
         if (oldPacketLocation == null
                 && newPacketLocation.interpolatesFromPhysicalAfterClientTick()
                 && hasUsableMountedPhysicalPosition(player)) {
             if (exactAfterClientTickBox == null) exactAfterClientTickBox = new SimpleCollisionBox();
-            Vec3 position = player.isBedrockMovement()
-                    ? bedrockLerpStep(player)
-                    : newPacketLocation.exactPositionAfterClientTickFromPhysical(clientPhysicalPosition);
-            exactAfterClientTickPosition = position;
+            double x, y, z;
+            if (player.isBedrockMovement()) {
+                Vec3 position = bedrockLerpStep(player);
+                exactAfterClientTickPosition = position;
+                x = position.x;
+                y = position.y;
+                z = position.z;
+            } else {
+                double lerpAmount = newPacketLocation.exactLerpAmountAfterClientTick();
+                x = newPacketLocation.exactXAfterClientTickFromPhysical(clientPhysicalPosition.x, lerpAmount);
+                y = newPacketLocation.exactYAfterClientTickFromPhysical(clientPhysicalPosition.y, lerpAmount);
+                z = newPacketLocation.exactZAfterClientTickFromPhysical(clientPhysicalPosition.z, lerpAmount);
+            }
+            exactAfterClientTickX = x;
+            exactAfterClientTickY = y;
+            exactAfterClientTickZ = z;
+            hasExactAfterClientTickPosition = true;
             return GetBoundingBox.getBoundingBoxFromPosAndSize(
                     exactAfterClientTickBox,
-                    position.x,
-                    position.y,
-                    position.z,
+                    x,
+                    y,
+                    z,
                     BoundingBoxSize.getWidth(player, this),
                     BoundingBoxSize.getHeight(player, this));
         }

@@ -14,7 +14,6 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
-import java.util.ArrayDeque;
 import org.junit.jupiter.api.Test;
 
 /** A client that never ends a tick cannot grow a stepped interpolation, nor the copy each entity move makes of it. */
@@ -29,11 +28,11 @@ class ReachInterpolationStepCapTest {
             data = data.copy();
         }
 
-        assertEquals(ReachInterpolationData.MAX_QUEUED_STEPS, queue(data).size());
+        assertEquals(ReachInterpolationData.MAX_QUEUED_STEPS, data.queuedStepCount());
         assertEquals(
                 (float) STALLED_MOVES
                         * EntityTypeUtil.modelType(EntityTypeIds.ZOMBIE).updateInterval(),
-                remainingTicks(data));
+                data.steppedRemainingTicks());
     }
 
     @Test
@@ -50,9 +49,38 @@ class ReachInterpolationStepCapTest {
         data.tickMovement(true, true);
 
         assertFalse(data.hasActiveInterpolationTarget());
-        assertEquals(0.0F, remainingTicks(data));
+        assertEquals(0.0F, data.steppedRemainingTicks());
         SimpleCollisionBox box = data.getPossibleMovementLocationCombined();
         assertEquals(STALLED_MOVES * 0.25, (box.minX + box.maxX) / 2.0D, 1e-9);
+    }
+
+    @Test
+    void ringWrapAroundPreservesLeadsAsAndCopyParity() {
+        ReachInterpolationData a = stepped();
+        ReachInterpolationData b = stepped();
+        for (int move = 1; move <= 20; move++) {
+            EntityPositionPath path = EntityPositionPath.linear(new Vec3(move * 0.5, 1, move * -0.25));
+            a.appendPath(path, move * 3.0F, move * 0.5F);
+            b.appendPath(path, move * 3.0F, move * 0.5F);
+            a.tickMovement(true, true);
+            b.tickMovement(true, true);
+            a.setExactRotation(a.getCurrentYaw(), a.getCurrentPitch());
+            b.setExactRotation(b.getCurrentYaw(), b.getCurrentPitch());
+            assertTrue(a.leadsAs(b));
+            ReachInterpolationData copy = a.copy();
+            assertTrue(a.leadsAs(copy));
+            assertEquals(a.steppedCurrent(), copy.steppedCurrent());
+            assertEquals(a.steppedTarget(), copy.steppedTarget());
+            assertEquals(a.nextSteppedTransform(), copy.nextSteppedTransform());
+            SimpleCollisionBox nextA = a.exactMovementLocationAfterClientTick(new SimpleCollisionBox());
+            SimpleCollisionBox nextB = copy.exactMovementLocationAfterClientTick(new SimpleCollisionBox());
+            assertEquals(nextA.minX, nextB.minX);
+            assertEquals(nextA.minY, nextB.minY);
+            assertEquals(nextA.minZ, nextB.minZ);
+            assertEquals(nextA.maxX, nextB.maxX);
+            assertEquals(nextA.maxY, nextB.maxY);
+            assertEquals(nextA.maxZ, nextB.maxZ);
+        }
     }
 
     private static ReachInterpolationData stepped() {
@@ -64,17 +92,5 @@ class ReachInterpolationStepCapTest {
         ReachInterpolationData data = new ReachInterpolationData(player, start, 0, 1, 0, 0, 0, 0, 0, entity);
         assertTrue(data.usesSteppedInterpolation());
         return data;
-    }
-
-    private static ArrayDeque<?> queue(ReachInterpolationData data) throws Exception {
-        var field = ReachInterpolationData.class.getDeclaredField("interpolationQueue");
-        field.setAccessible(true);
-        return (ArrayDeque<?>) field.get(data);
-    }
-
-    private static float remainingTicks(ReachInterpolationData data) throws Exception {
-        var field = ReachInterpolationData.class.getDeclaredField("remainingTicks");
-        field.setAccessible(true);
-        return field.getFloat(data);
     }
 }
