@@ -1939,6 +1939,13 @@ public class CompensatedWorld {
             pending.setBlockPosition(pickup.lower);
             pickup.batch.set(0, pickup.lower);
             originalServerBlocks.put(pickup.lower.asLong(), pending);
+            // showLowerPickup exchanged the two states in the view only.
+            if (terrainListener != null) {
+                terrainListener.blockChanged(
+                        pickup.upper.x(), pickup.upper.y(), pickup.upper.z(), BlockIds.WATER.defaultState());
+                terrainListener.blockChanged(
+                        pickup.lower.x(), pickup.lower.y(), pickup.lower.z(), BlockIds.AIR.defaultState());
+            }
         }
         player.clientFluidShapes.observedWaterShape(pickup.water, lower);
         stackedPickup = null;

@@ -16,7 +16,10 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -43,8 +46,21 @@ class TwoSourcePickupTest {
             var start = new Vec3(0.5, FLOOR_Y + 0.57, 0.5);
             double carry = lookingUp ? 0.084 : 0.18;
             f.place(start, new Vec3(0, carry, 0));
-            pickUp(f, version);
             var world = f.player.compensatedWorld;
+            var heard = new HashMap<BlockPos, Integer>(Map.of(LOWER, WATER, UPPER, WATER));
+            world.terrainListener(new CompensatedWorld.TerrainListener() {
+                @Override
+                public void columnLoaded(int chunkX, int chunkZ) {}
+
+                @Override
+                public void columnUnloaded(int chunkX, int chunkZ) {}
+
+                @Override
+                public void blockChanged(int x, int y, int z, int state) {
+                    heard.put(new BlockPos(x, y, z), state);
+                }
+            });
+            pickUp(f, version);
             int ping = f.player.lastTransactionReceived.get() + 1;
             world.handlePredictionConfirmation(1, ping);
             assertEquals(AIR, world.getBlockStateIdAt(UPPER));
@@ -77,8 +93,11 @@ class TwoSourcePickupTest {
             else assertTrue(!result.isExempt() && result.hasFlag(VerticalOffset.class), describe(result));
             assertEquals(fraction == 1 ? AIR : WATER, world.getBlockStateIdAt(LOWER));
             assertEquals(fraction == 1 ? WATER : AIR, world.getBlockStateIdAt(UPPER));
+            assertEquals(world.getBlockStateIdAt(LOWER), heard.get(LOWER));
+            assertEquals(world.getBlockStateIdAt(UPPER), heard.get(UPPER));
             assertEquals(legal, f.player.clientFluidShapes.waterShapeKnown());
             f.pongThrough(ping);
+            assertEquals(Map.of(LOWER, WATER, UPPER, WATER), heard);
             assertEquals(WATER, world.getBlockStateIdAt(LOWER));
             assertEquals(WATER, world.getBlockStateIdAt(UPPER));
             assertTrue(!world.hasPendingBlockPrediction(LOWER) && !world.hasPendingBlockPrediction(UPPER));
