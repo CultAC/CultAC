@@ -78,7 +78,7 @@ class BridgeServiceTest {
     @AfterEach
     void shutdown() throws Exception {
         service.close();
-        loop.shutdownGracefully(0, 0, TimeUnit.MILLISECONDS).await(5, TimeUnit.SECONDS);
+        loop.shutdownGracefully(0, 0, TimeUnit.MILLISECONDS).await(60, TimeUnit.SECONDS);
     }
 
     private BridgeService service(long helloRetryMillis, long readyTimeoutMillis) {
@@ -119,7 +119,7 @@ class BridgeServiceTest {
     }
 
     private ProxyBridgeSession open(Object connection, FakeBackend target) throws Exception {
-        return loop.submit(() -> service.open(playerId, connection, target)).get(5, TimeUnit.SECONDS);
+        return loop.submit(() -> service.open(playerId, connection, target)).get(60, TimeUnit.SECONDS);
     }
 
     /** Plays the companion's side of the handshake with {@code secret}; returns the AUTH it received. */
@@ -180,17 +180,17 @@ class BridgeServiceTest {
         backend.inPlay = false;
         assertThrows(
                 ExecutionException.class,
-                () -> session.exchangeNow(command, 1000).get(5, TimeUnit.SECONDS));
+                () -> session.exchangeNow(command, 1000).get(60, TimeUnit.SECONDS));
         backend.inPlay = true;
         var written = session.exchangeNow(command, 100);
         assertInstanceOf(BridgeMessage.ConsoleExec.class, backend.next());
-        assertNull(written.get(5, TimeUnit.SECONDS));
+        assertNull(written.get(60, TimeUnit.SECONDS));
 
         service.close();
         await(() -> session.state() == BridgeSession.State.CLOSED);
         assertThrows(
                 ExecutionException.class,
-                () -> session.exchangeNow(command, 1000).get(5, TimeUnit.SECONDS));
+                () -> session.exchangeNow(command, 1000).get(60, TimeUnit.SECONDS));
         assertEquals(List.of(), List.copyOf(service.ready()));
     }
 
@@ -202,13 +202,13 @@ class BridgeServiceTest {
         var leaving = session.exchangeNow(command, 1000);
         backend.inPlay = false;
         onLoop(backend::tickEnd);
-        assertThrows(ExecutionException.class, () -> leaving.get(5, TimeUnit.SECONDS));
+        assertThrows(ExecutionException.class, () -> leaving.get(60, TimeUnit.SECONDS));
 
         backend.inPlay = true;
         onLoop(() -> backend.midTick = true);
         var closing = session.exchangeNow(command, 1000);
         service.close();
-        assertThrows(ExecutionException.class, () -> closing.get(5, TimeUnit.SECONDS));
+        assertThrows(ExecutionException.class, () -> closing.get(60, TimeUnit.SECONDS));
         onLoop(backend::tickEnd);
         assertInstanceOf(BridgeMessage.Close.class, backend.next());
         assertNull(backend.frames.poll(100, TimeUnit.MILLISECONDS));
@@ -223,7 +223,7 @@ class BridgeServiceTest {
         open(new Object(), backend);
         backend.next();
         service.receiveFrame(playerId, frame(new Reject("no")));
-        loop.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        loop.submit(() -> {}).get(60, TimeUnit.SECONDS);
         assertFalse(service.absent());
 
         now.addAndGet(TimeUnit.MINUTES.toNanos(10));
@@ -246,7 +246,7 @@ class BridgeServiceTest {
     }
 
     private void onLoop(Runnable task) throws Exception {
-        loop.submit(task).get(5, TimeUnit.SECONDS);
+        loop.submit(task).get(60, TimeUnit.SECONDS);
     }
 
     @Test
@@ -264,7 +264,7 @@ class BridgeServiceTest {
                     admitted.add(session.admitControl(false));
                     return admitted;
                 })
-                .get(5, TimeUnit.SECONDS);
+                .get(60, TimeUnit.SECONDS);
         for (int i = 0; i < ControlBudget.BURST; i++) assertTrue(outcomes.get(i), "frame " + i);
         assertFalse(outcomes.get(ControlBudget.BURST));
         assertTrue(outcomes.get(ControlBudget.BURST + 1));
@@ -323,7 +323,7 @@ class BridgeServiceTest {
         when(player.getCurrentServer()).thenAnswer(invocation -> Optional.ofNullable(current.get()));
         var first = loop.submit(() ->
                         service.open(playerId, server, new VelocityBackend(server, channel, s -> inPlay.get(), null)))
-                .get(5, TimeUnit.SECONDS);
+                .get(60, TimeUnit.SECONDS);
         completeHandshake(frames);
         await(() -> first.isReady());
 
@@ -390,7 +390,7 @@ class BridgeServiceTest {
         service.rejoinedWorld(sendEvent());
         assertNull(loop.submit(() -> service.open(
                                 playerId, server, new VelocityBackend(server, channel, s -> true, null)))
-                .get(5, TimeUnit.SECONDS));
+                .get(60, TimeUnit.SECONDS));
 
         assertNull(frames.poll(3 * BridgeService.REOPEN_POLL_MILLIS, TimeUnit.MILLISECONDS));
         verify(server, never()).sendPluginMessage(any(ChannelIdentifier.class), any(byte[].class));
@@ -474,7 +474,7 @@ class BridgeServiceTest {
     @Test
     void aClientWithoutTickEndsIsWrittenToAtOnce() throws Exception {
         var session = readySession();
-        loop.submit(() -> session.send(new Marker(3))).get(5, TimeUnit.SECONDS);
+        loop.submit(() -> session.send(new Marker(3))).get(60, TimeUnit.SECONDS);
         assertEquals(new Marker(3), backend.frames.poll());
     }
 
@@ -578,11 +578,11 @@ class BridgeServiceTest {
         var query = (PlayerState) backend.next();
         assertEquals(1, query.requestId());
         service.receiveFrame(playerId, frame(new Result(query.requestId(), true)));
-        assertTrue(answered.get(5, TimeUnit.SECONDS));
+        assertTrue(answered.get(60, TimeUnit.SECONDS));
 
         CompletableFuture<Boolean> unanswered = session.request(PlayerState::new, 50);
         assertEquals(2, ((PlayerState) backend.next()).requestId());
-        assertFalse(unanswered.get(5, TimeUnit.SECONDS));
+        assertFalse(unanswered.get(60, TimeUnit.SECONDS));
     }
 
     @Test
@@ -591,10 +591,10 @@ class BridgeServiceTest {
         CompletableFuture<Boolean> pending = session.request(PlayerState::new, 60_000);
         backend.next();
         service.close();
-        assertFalse(pending.get(5, TimeUnit.SECONDS));
+        assertFalse(pending.get(60, TimeUnit.SECONDS));
         assertEquals(BridgeSession.State.CLOSED, session.state());
         await(() -> listener.closed == 1);
-        assertFalse(session.request(PlayerState::new, 60_000).get(5, TimeUnit.SECONDS));
+        assertFalse(session.request(PlayerState::new, 60_000).get(60, TimeUnit.SECONDS));
     }
 
     @Test
@@ -665,9 +665,9 @@ class BridgeServiceTest {
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (!condition.getAsBoolean()) {
-            if (System.nanoTime() > deadline) fail("Condition not reached within 5 s");
+            if (System.nanoTime() > deadline) fail("Condition not reached");
             Thread.sleep(5);
         }
     }

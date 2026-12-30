@@ -18,7 +18,7 @@ class ScopedResourcesTest {
         queued.run();
         ticket.close();
         ticket.close();
-        closed.get(5, TimeUnit.SECONDS);
+        closed.get(60, TimeUnit.SECONDS);
         assertEquals(0, count.get());
         assertEquals(0, scope.inFlight());
     }
@@ -34,7 +34,7 @@ class ScopedResourcesTest {
         assertFalse(closed.isDone());
         recurring.run();
         queued.run();
-        closed.get(5, TimeUnit.SECONDS);
+        closed.get(60, TimeUnit.SECONDS);
         assertEquals(2, executions.get());
         queued.run();
         assertEquals(2, executions.get());

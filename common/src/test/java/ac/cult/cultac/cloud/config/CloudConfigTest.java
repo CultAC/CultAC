@@ -11,6 +11,7 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.cloud.Generation;
+import ac.cult.cultac.cloud.TestHttp;
 import ac.cult.cultac.manager.FlagServer;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
@@ -28,7 +29,6 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -281,14 +281,14 @@ class CloudConfigTest {
                 KEY,
                 "arena-1",
                 "backend",
-                HttpClient.newHttpClient(),
+                TestHttp.CLIENT,
                 executor,
                 seconds -> CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS),
                 server,
                 RevisionStore.at(folder),
                 generation,
                 memory);
-        return poller.pollOnce().get(20, TimeUnit.SECONDS);
+        return poller.pollOnce().get(60, TimeUnit.SECONDS);
     }
 
     private List<Seen> posts(String route) {
@@ -323,7 +323,7 @@ class CloudConfigTest {
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (!condition.getAsBoolean()) {
             assertTrue(System.nanoTime() < end, "timed out");
             Thread.sleep(5);

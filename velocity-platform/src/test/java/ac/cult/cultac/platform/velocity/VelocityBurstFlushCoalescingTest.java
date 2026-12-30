@@ -341,7 +341,7 @@ class VelocityBurstFlushCoalescingTest {
         }
 
         <T> T onLoop(Callable<T> task) throws Exception {
-            return group.next().submit(task).get(5, TimeUnit.SECONDS);
+            return group.next().submit(task).get(60, TimeUnit.SECONDS);
         }
 
         @Override

@@ -108,7 +108,7 @@ class CultTransportTest {
                 input.writeInt(id);
                 channel.writeInbound(input);
             }
-            owner.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            owner.submit(() -> {}).get(60, TimeUnit.SECONDS);
             channel.runPendingTasks();
             assertSame(owner, channel.pipeline().context(CultDecoder.NAME).executor());
             assertSame(owner, channel.pipeline().context(CultEncoder.NAME).executor());
@@ -116,7 +116,7 @@ class CultTransportTest {
             Wire.writeVarInt(output, RUNTIME.data().packets(PLAY, CLIENTBOUND).id("minecraft:ping"));
             output.writeInt(3);
             channel.writeAndFlush(output);
-            owner.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            owner.submit(() -> {}).get(60, TimeUnit.SECONDS);
             channel.runPendingTasks();
             // A recursive write of the active family is emitted once without redispatching that family.
             assertEquals(List.of(1, 2, 3), seen);

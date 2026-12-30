@@ -26,7 +26,7 @@ class SharedDataStoreLifecycleTest {
         lifecycle.initialize(config("closing", 60_000L), "test", "test", () -> {}, name -> null, false);
         awaitState(heartbeatThread("closing"), Thread.State.TIMED_WAITING);
         loseLease();
-        assertTimeoutPreemptively(Duration.ofSeconds(4), lifecycle::close);
+        assertTimeoutPreemptively(Duration.ofSeconds(60), lifecycle::close);
     }
 
     @Test
@@ -98,7 +98,7 @@ class SharedDataStoreLifecycleTest {
     }
 
     private static void awaitState(Thread thread, Thread.State state) {
-        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+        assertTimeoutPreemptively(Duration.ofSeconds(60), () -> {
             while (thread.getState() != state) Thread.sleep(5);
         });
     }

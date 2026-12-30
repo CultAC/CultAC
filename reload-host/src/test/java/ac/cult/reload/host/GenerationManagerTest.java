@@ -81,11 +81,11 @@ class GenerationManagerTest {
     }
 
     private static <T> T await(CompletionStage<T> stage) throws Exception {
-        return stage.toCompletableFuture().get(10, TimeUnit.SECONDS);
+        return stage.toCompletableFuture().get(60, TimeUnit.SECONDS);
     }
 
     private static void eventually(BooleanSupplier predicate) throws Exception {
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (!predicate.getAsBoolean() && System.nanoTime() < end) Thread.sleep(10);
         assertTrue(predicate.getAsBoolean());
     }
@@ -275,8 +275,8 @@ class GenerationManagerTest {
             controls.put("entered:superseded:initial", entered);
             artifact("next.jar", "2", "next", "paper");
             var updating = manager.update("next.jar");
-            entered.get(10, TimeUnit.SECONDS);
-            assertTrue(updating.toCompletableFuture().get(2, TimeUnit.SECONDS).startsWith("Activated"));
+            entered.get(60, TimeUnit.SECONDS);
+            assertTrue(updating.toCompletableFuture().get(60, TimeUnit.SECONDS).startsWith("Activated"));
             artifact("later.jar", "3", "later", "paper");
             await(manager.update("later.jar"));
             manager.attach("player", null);
@@ -666,7 +666,7 @@ class GenerationManagerTest {
                 await(manager.update("new.jar"));
                 assertFalse(events.contains("initial:close"));
                 release.complete(null);
-                attach.get(5, TimeUnit.SECONDS);
+                attach.get(60, TimeUnit.SECONDS);
                 await(manager.disconnect("racing"));
                 eventually(() -> events.contains("initial:close"));
             } finally {

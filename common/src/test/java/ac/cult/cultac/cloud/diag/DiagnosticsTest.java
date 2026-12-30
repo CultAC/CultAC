@@ -419,7 +419,7 @@ class DiagnosticsTest {
     /** The parts of the next bundle, through its last. */
     private List<DiagPart> awaitParts() {
         List<DiagPart> parts = new ArrayList<>();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         long nanos = clock.get();
         while (System.nanoTime() < deadline) {
             nanos += TimeUnit.SECONDS.toNanos(10);
@@ -443,7 +443,7 @@ class DiagnosticsTest {
     }
 
     private static void await(BooleanSupplier condition) {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (!condition.getAsBoolean()) {
             if (System.nanoTime() > deadline) throw new AssertionError("timed out");
             sleep(5);

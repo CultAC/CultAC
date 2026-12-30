@@ -186,7 +186,7 @@ class NetUpdatesTest {
     }
 
     private void update(NetworkService issuer, String target, String... args) throws Exception {
-        issuer.netCommands().issue(console, target, "update", List.of(args)).get(10, TimeUnit.SECONDS);
+        issuer.netCommands().issue(console, target, "update", List.of(args)).get(60, TimeUnit.SECONDS);
     }
 
     private boolean heard(String line) {

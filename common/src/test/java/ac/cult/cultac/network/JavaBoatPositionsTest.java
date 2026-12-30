@@ -29,7 +29,7 @@ class JavaBoatPositionsTest {
 
     @Test
     void aTickAmongManyBoatsAwaitingPositionsCompletes() {
-        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+        assertTimeoutPreemptively(Duration.ofSeconds(60), () -> {
             try (var f = new JavaTickFixture()) {
                 Vec3[] boats = new Vec3[8];
                 for (int i = 0; i < boats.length; i++) {

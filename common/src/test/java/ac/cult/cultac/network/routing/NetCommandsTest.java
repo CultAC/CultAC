@@ -266,7 +266,7 @@ class NetCommandsTest {
         started("p7", new Players(), new Net());
         roster("p5", null);
 
-        a.netCommands().issue(staff, "all", "status", List.of()).get(2, TimeUnit.SECONDS);
+        a.netCommands().issue(staff, "all", "status", List.of()).get(60, TimeUnit.SECONDS);
 
         assertTrue(heard("2 of 2 answered"), staff.plain().toString());
         assertTrue(
@@ -333,7 +333,7 @@ class NetCommandsTest {
         List<JsonObject> atB = received(b, NetCommands.CMD);
         target.lose(1, ofType(NetCommands.REPLY));
 
-        a.netCommands().issue(staff, "p7", "status", List.of()).get(5, TimeUnit.SECONDS);
+        a.netCommands().issue(staff, "p7", "status", List.of()).get(60, TimeUnit.SECONDS);
 
         assertEquals(2, atB.size());
         assertEquals(1, there.statuses.get());

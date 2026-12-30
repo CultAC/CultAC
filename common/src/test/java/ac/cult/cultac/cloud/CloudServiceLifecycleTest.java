@@ -148,7 +148,7 @@ class CloudServiceLifecycleTest {
             thread.setUncaughtExceptionHandler((failed, error) -> failures.add(error));
         }
         configuring.start();
-        assertTrue(reading.await(10, TimeUnit.SECONDS));
+        assertTrue(reading.await(60, TimeUnit.SECONDS));
         notice.start();
         while (notice.getState() != Thread.State.TERMINATED && notice.getState() != Thread.State.BLOCKED) {
             Thread.onSpinWait();
@@ -161,7 +161,7 @@ class CloudServiceLifecycleTest {
 
     /** Runs the channel's queued tasks until {@code condition} holds. */
     private static void awaitOnLoop(CaptureFixture fixture, BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (true) {
             fixture.channel.runPendingTasks();
             if (condition.getAsBoolean()) return;

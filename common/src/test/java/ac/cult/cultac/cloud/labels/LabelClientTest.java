@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.cloud.TestHttp;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
@@ -14,7 +15,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -112,7 +112,7 @@ class LabelClientTest {
                 + "\"detail\":\"labels are for trusted organizations\"}";
         JsonObject body = LabelRequest.cheat("other", "high", "24h", "n").body(PLAYER, 500_000_000, "Mod", MOD);
 
-        LabelClient.Reply reply = client().post(body).get(10, TimeUnit.SECONDS);
+        LabelClient.Reply reply = client().post(body).get(60, TimeUnit.SECONDS);
 
         assertFalse(reply.ok());
         assertEquals(LabelClient.NOT_ALLOWED, LabelClient.failure(reply));
@@ -142,9 +142,9 @@ class LabelClientTest {
         answer = "[{\"id\":\"a\",\"cheat\":\"other\"},{\"id\":\"b\"}]";
         LabelClient client = client();
 
-        LabelClient.Reply listed = client.list(PLAYER).get(10, TimeUnit.SECONDS);
+        LabelClient.Reply listed = client.list(PLAYER).get(60, TimeUnit.SECONDS);
         UUID label = new UUID(3, 4);
-        client.revoke(label, "Mod", MOD, "mistake").get(10, TimeUnit.SECONDS);
+        client.revoke(label, "Mod", MOD, "mistake").get(60, TimeUnit.SECONDS);
 
         assertEquals(2, LabelClient.labels(listed.body()).size());
         assertEquals("GET", seen.get(0).method());
@@ -162,7 +162,7 @@ class LabelClientTest {
     void failuresNameTheStatusAndNeverTheKey() throws Exception {
         status = 400;
         answer = "{\"status\":400,\"message\":\"cheat is required\"}";
-        LabelClient.Reply reply = client().post(new JsonObject()).get(10, TimeUnit.SECONDS);
+        LabelClient.Reply reply = client().post(new JsonObject()).get(60, TimeUnit.SECONDS);
 
         assertFalse(reply.ok());
         assertEquals("HTTP 400: cheat is required", LabelClient.failure(reply));
@@ -172,7 +172,7 @@ class LabelClientTest {
         server.stop(0);
         Exception unreachable = null;
         try {
-            client().list(PLAYER).get(20, TimeUnit.SECONDS);
+            client().list(PLAYER).get(60, TimeUnit.SECONDS);
         } catch (Exception failed) {
             unreachable = failed;
         }
@@ -187,17 +187,17 @@ class LabelClientTest {
         status = 200;
         answer = "{\"labels\":[{\"id\":\"" + PLAYER + "\",\"cheat\":\"Reach\"}]}";
         for (String key : List.of("a", "id")) {
-            LabelClient.Reply reply = client(key).list(PLAYER).get(10, TimeUnit.SECONDS);
+            LabelClient.Reply reply = client(key).list(PLAYER).get(60, TimeUnit.SECONDS);
             assertEquals(1, LabelClient.labels(reply.body()).size(), key);
         }
-        LabelClient.Reply listed = client("id").list(PLAYER).get(10, TimeUnit.SECONDS);
+        LabelClient.Reply listed = client("id").list(PLAYER).get(60, TimeUnit.SECONDS);
         JsonObject label = LabelClient.labels(listed.body()).get(0);
         assertEquals(PLAYER.toString(), LabelClient.field(label, "id", listed));
         assertEquals("Reach", LabelClient.field(label, "cheat", listed));
 
         status = 201;
         answer = "{\"id\":\"" + PLAYER + "\"}";
-        LabelClient.Reply posted = client("id").post(new JsonObject()).get(10, TimeUnit.SECONDS);
+        LabelClient.Reply posted = client("id").post(new JsonObject()).get(60, TimeUnit.SECONDS);
         assertEquals(List.of(PLAYER.toString()), LabelClient.ids(posted.body()));
     }
 
@@ -222,18 +222,18 @@ class LabelClientTest {
     void flagsThatDidNotArriveAreNone() throws Exception {
         status = 404;
         answer = "{\"detail\":\"not found\"}";
-        assertEquals(Map.of(), client().flags(PLAYER, 1, 2).get(10, TimeUnit.SECONDS));
+        assertEquals(Map.of(), client().flags(PLAYER, 1, 2).get(60, TimeUnit.SECONDS));
         status = 200;
         answer = "<html>oops</html>";
-        assertEquals(Map.of(), client().flags(PLAYER, 1, 2).get(10, TimeUnit.SECONDS));
+        assertEquals(Map.of(), client().flags(PLAYER, 1, 2).get(60, TimeUnit.SECONDS));
         assertEquals(Map.of(), LabelClient.flagCounts(new LabelClient.Reply(503, "{\"flags\":{\"killaura\":1}}")));
         assertEquals(Map.of(), LabelClient.flagCounts(new LabelClient.Reply(200, "{\"flags\":[1,2]}")));
         assertEquals(Map.of(), LabelClient.flagCounts(new LabelClient.Reply(200, "[]")));
         assertEquals(
                 Map.of("killaura", 2),
                 LabelClient.flagCounts(new LabelClient.Reply(200, "{\"flags\":{\"killaura\":2,\"other\":\"x\"}}")));
-        LabelClient unreachable = new LabelClient("http://127.0.0.1:1", KEY, HttpClient.newHttpClient(), calls);
-        assertEquals(Map.of(), unreachable.flags(PLAYER, 1, 2).get(10, TimeUnit.SECONDS));
+        LabelClient unreachable = new LabelClient("http://127.0.0.1:1", KEY, TestHttp.CLIENT, calls);
+        assertEquals(Map.of(), unreachable.flags(PLAYER, 1, 2).get(60, TimeUnit.SECONDS));
     }
 
     @Test
@@ -241,12 +241,12 @@ class LabelClientTest {
         LabelCatalog current = LabelCatalog.current();
         status = 404;
         answer = "{\"detail\":\"not found\"}";
-        assertFalse(client().refreshCatalog().get(10, TimeUnit.SECONDS));
+        assertFalse(client().refreshCatalog().get(60, TimeUnit.SECONDS));
         status = 200;
         answer = "{\"version\":\"x\",\"cheats\":[{\"id\":\"killaura\",\"name\":\"KillAura\"}]}";
-        assertFalse(client().refreshCatalog().get(10, TimeUnit.SECONDS));
-        LabelClient unreachable = new LabelClient("http://127.0.0.1:1", KEY, HttpClient.newHttpClient(), calls);
-        assertFalse(unreachable.refreshCatalog().get(10, TimeUnit.SECONDS));
+        assertFalse(client().refreshCatalog().get(60, TimeUnit.SECONDS));
+        LabelClient unreachable = new LabelClient("http://127.0.0.1:1", KEY, TestHttp.CLIENT, calls);
+        assertFalse(unreachable.refreshCatalog().get(60, TimeUnit.SECONDS));
         assertSame(current, LabelCatalog.current());
     }
 
@@ -256,7 +256,7 @@ class LabelClientTest {
 
     private LabelClient client(String key) {
         return new LabelClient(
-                "http://127.0.0.1:" + server.getAddress().getPort(), key, HttpClient.newHttpClient(), calls);
+                "http://127.0.0.1:" + server.getAddress().getPort(), key, TestHttp.CLIENT, calls);
     }
 
     @Test

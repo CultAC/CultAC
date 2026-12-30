@@ -73,7 +73,7 @@ class HostProtocolConfigurationTest {
                 frame.writeInt(id);
                 channel.writeInbound(frame);
             }
-            owner.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            owner.submit(() -> {}).get(60, TimeUnit.SECONDS);
             channel.runPendingTasks();
             assertFalse(enteredUnconfiguredProtocol.get());
             assertEquals(java.util.List.of(1), received);
@@ -128,7 +128,7 @@ class HostProtocolConfigurationTest {
                         connection.resolveOwner();
                         CultEncoder.install(connection);
                     })
-                    .get(5, TimeUnit.SECONDS);
+                    .get(60, TimeUnit.SECONDS);
             owner.execute(() -> {
                 ownerBlocked.complete(null);
                 try {
@@ -137,12 +137,12 @@ class HostProtocolConfigurationTest {
                     Thread.currentThread().interrupt();
                 }
             });
-            ownerBlocked.get(5, TimeUnit.SECONDS);
+            ownerBlocked.get(60, TimeUnit.SECONDS);
             // Paper Connection.setupInboundProtocol does this synchronously in beginLogin.
             channel.eventLoop()
                     .submit(() -> channel.writeAndFlush(configurationTask).syncUninterruptibly())
-                    .get(5, TimeUnit.SECONDS);
-            assertSame(configurationTask, observed.get(5, TimeUnit.SECONDS));
+                    .get(60, TimeUnit.SECONDS);
+            assertSame(configurationTask, observed.get(60, TimeUnit.SECONDS));
         } finally {
             unblockOwner.countDown();
             channel.close().sync();

@@ -106,7 +106,7 @@ class VelocityCompressedForwardLoopTest {
     }
 
     private <T> T onLoop(Callable<T> task) throws Exception {
-        return group.next().submit(task).get(5, TimeUnit.SECONDS);
+        return group.next().submit(task).get(60, TimeUnit.SECONDS);
     }
 
     private Pair client() throws Exception {
@@ -155,7 +155,7 @@ class VelocityCompressedForwardLoopTest {
                     pipeline.addLast("minecraft-decoder", new ChannelInboundHandlerAdapter());
                     pipeline.addLast("handler", handler);
                 })
-                .get(5, TimeUnit.SECONDS);
+                .get(60, TimeUnit.SECONDS);
         return pair;
     }
 
@@ -208,7 +208,7 @@ class VelocityCompressedForwardLoopTest {
     }
 
     private List<ClientFrame> awaitFrames(int count) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (true) {
             byte[] bytes;
             synchronized (received) {

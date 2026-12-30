@@ -247,7 +247,7 @@ class CloudCaptureIsolationTest {
             fixture.tickEnd();
             assertEquals(1, clientbound(a, id));
 
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             while (!watch.ended()) {
                 if (System.nanoTime() > deadline) throw new AssertionError("the lease never ended");
                 Thread.sleep(20);

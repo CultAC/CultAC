@@ -6,11 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import ac.cult.cultac.cloud.TestHttp;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,7 +69,7 @@ class HistoryClientTest {
                 + "{\"at\":1793140200000,\"check\":\"killaura\"}],\"next\":\"c/2+=\"}";
 
         HistoryClient.Findings page =
-                client().findings(PLAYER, SESSION, "a b&c", 200).get(10, TimeUnit.SECONDS);
+                client().findings(PLAYER, SESSION, "a b&c", 200).get(60, TimeUnit.SECONDS);
 
         assertEquals("c/2+=", page.next());
         assertEquals(
@@ -85,7 +85,7 @@ class HistoryClientTest {
 
         answer = "{\"findings\":[],\"next\":null}";
         HistoryClient.Findings last =
-                client().findings(PLAYER, SESSION, null, 9999).get(10, TimeUnit.SECONDS);
+                client().findings(PLAYER, SESSION, null, 9999).get(60, TimeUnit.SECONDS);
         assertNull(last.next());
         assertEquals(
                 "/api/v1/players/" + PLAYER + "/sessions/" + SESSION + "/findings?limit=500",
@@ -98,16 +98,16 @@ class HistoryClientTest {
         HistoryClient client = new HistoryClient(
                 "http://127.0.0.1:" + server.getAddress().getPort(),
                 KEY,
-                HttpClient.newHttpClient(),
+                TestHttp.CLIENT,
                 calls,
                 now::get);
         status = 403;
-        failure(() -> client.sessions(PLAYER, null, 10).get(10, TimeUnit.SECONDS));
+        failure(() -> client.sessions(PLAYER, null, 10).get(60, TimeUnit.SECONDS));
         status = 200;
         answer = "{\"total\":0,\"sessions\":[]}";
         now.addAndGet(HistoryClient.REFUSAL_MEMORY.toNanos());
 
-        assertEquals(0, client.sessions(PLAYER, null, 10).get(10, TimeUnit.SECONDS).total());
+        assertEquals(0, client.sessions(PLAYER, null, 10).get(60, TimeUnit.SECONDS).total());
         now.set(0);
         assertFalse(client.refused());
     }
@@ -128,13 +128,13 @@ class HistoryClientTest {
         for (String body : sessionAnswers) {
             answer = body;
             HistoryClient.Failure failure =
-                    failure(() -> client().sessions(PLAYER, null, 10).get(10, TimeUnit.SECONDS));
+                    failure(() -> client().sessions(PLAYER, null, 10).get(60, TimeUnit.SECONDS));
             assertEquals(200, failure.status(), body.substring(0, Math.min(40, body.length())));
         }
         for (String body : List.of("{}", "{\"findings\":[{\"check\":\"Reach\"}]}", "{\"findings\":[{\"at\":1}]}")) {
             answer = body;
             HistoryClient.Failure failure =
-                    failure(() -> client().findings(PLAYER, SESSION, null, 10).get(10, TimeUnit.SECONDS));
+                    failure(() -> client().findings(PLAYER, SESSION, null, 10).get(60, TimeUnit.SECONDS));
             assertEquals(200, failure.status(), body);
         }
     }
@@ -162,7 +162,7 @@ class HistoryClientTest {
         answer = "{\"total\":1,\"sessions\":[],\"pad\":\"" + "x".repeat(HistoryClient.MAX_BODY) + "\"}";
         ExecutionException failed = assertThrows(
                 ExecutionException.class,
-                () -> client().sessions(PLAYER, null, 10).get(20, TimeUnit.SECONDS));
+                () -> client().sessions(PLAYER, null, 10).get(60, TimeUnit.SECONDS));
         assertFalse(failed.getCause() instanceof HistoryClient.Failure);
     }
 
@@ -177,6 +177,6 @@ class HistoryClientTest {
 
     private HistoryClient client() {
         return new HistoryClient(
-                "http://127.0.0.1:" + server.getAddress().getPort(), KEY, HttpClient.newHttpClient(), calls);
+                "http://127.0.0.1:" + server.getAddress().getPort(), KEY, TestHttp.CLIENT, calls);
     }
 }

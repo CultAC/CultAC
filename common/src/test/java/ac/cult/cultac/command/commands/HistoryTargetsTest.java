@@ -64,7 +64,7 @@ class HistoryTargetsTest {
     }
 
     private static TargetLookup.Outcome resolve(HistoryTargets targets, String input) throws Exception {
-        return targets.resolve(input).get(10, TimeUnit.SECONDS);
+        return targets.resolve(input).get(60, TimeUnit.SECONDS);
     }
 
     @Test

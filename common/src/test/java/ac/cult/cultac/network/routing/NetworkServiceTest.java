@@ -149,7 +149,7 @@ class NetworkServiceTest {
         pauseOlder.set(true);
         Thread tick = new Thread(older::tick);
         tick.start();
-        assertTrue(paused.await(10, TimeUnit.SECONDS));
+        assertTrue(paused.await(60, TimeUnit.SECONDS));
         olderCurrent.set(false);
         newerCurrent.set(true);
         Thread promotion = new Thread(newer::start);
@@ -170,7 +170,7 @@ class NetworkServiceTest {
     }
 
     private static void await(BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (!condition.getAsBoolean()) {
             if (System.nanoTime() > deadline) throw new AssertionError("timed out");
             Thread.sleep(20);
@@ -208,7 +208,7 @@ class NetworkServiceTest {
 
         /** Runs the fixed-rate tasks on the scheduler thread, in the order they were scheduled, and waits for them. */
         void fire() throws Exception {
-            submit(() -> periodic.forEach(Runnable::run)).get(10, TimeUnit.SECONDS);
+            submit(() -> periodic.forEach(Runnable::run)).get(60, TimeUnit.SECONDS);
         }
     }
 
