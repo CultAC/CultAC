@@ -72,11 +72,12 @@ public class SwimSpaceShift implements UncertaintyHandler {
     }
 
     /**
-     * LivingEntity#aiStep adds no jumpInLiquid impulse without jump. Preserve the resolved hop or the
-     * dragged velocity left by a blocked exit probe.
+     * LivingEntity#aiStep adds no jumpInLiquid impulse without jump, nor in a tick that runs jumpFromGround. Preserve the
+     * resolved hop or the dragged velocity left by a blocked exit probe.
      */
     private static double maxJump(
             CultPlayer player, SimulationContext context, PredictionResult lastResult, PredVector vector) {
+        if (vector.isJump() && !vector.isTickSkip()) return 0.0D;
         // The two bucket worlds already account for the entire difference in Player#travel.
         // A reported no-jump cannot add a fraction of jumpInLiquid before that pull.
         if (player.compensatedWorld.stackedSwimSample(context.getStart())
