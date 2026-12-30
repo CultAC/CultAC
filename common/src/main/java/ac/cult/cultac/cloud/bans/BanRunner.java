@@ -17,9 +17,13 @@ import org.jetbrains.annotations.Nullable;
 public final class BanRunner {
     /**
      * How a ban ended: whether its command ran, what the platform says of it, and the command; null for a ban no command
-     * here can carry out, whose {@code message} says why.
+     * here can carry out, whose {@code message} says why; {@code again} when nothing took it, so a later try is safe.
      */
-    public record Ran(boolean ok, String message, @Nullable String command) {
+    public record Ran(boolean ok, String message, @Nullable String command, boolean again) {
+        Ran(boolean ok, String message, @Nullable String command) {
+            this(ok, message, command, false);
+        }
+
         public static Ran not(String why) {
             return new Ran(false, why, null);
         }
@@ -40,9 +44,15 @@ public final class BanRunner {
                 seconds -> CompletableFuture.delayedExecutor(seconds, TimeUnit.SECONDS, CloudHttp.CALLS));
     }
 
+    /** Whether a console takes {@code command}, a ban of {@code player}, now. */
+    public boolean reaches(String command, UUID player) {
+        return host.reaches(command, player);
+    }
+
     /**
      * Dispatches {@code command}, the ban of {@code player}, as console within {@code wait}, or gives it up unrun. Null
-     * when {@code whileLatest}, which runs what it is given while the caller's configure is the latest, no longer does.
+     * when {@code whileLatest}, which runs what it is given while the caller's configure is the latest, no longer does,
+     * or when no console can take the command any more.
      */
     public CompletableFuture<@Nullable Ran> run(
             String command, UUID player, Duration wait, Predicate<BooleanSupplier> whileLatest) {
@@ -53,7 +63,9 @@ public final class BanRunner {
         } else {
             try {
                 host.schedule(() -> {
-                    if (whileLatest.test(dispatch::start)) {
+                    if (!host.reaches(command, player)) {
+                        dispatch.abandon(null);
+                    } else if (whileLatest.test(dispatch::start)) {
                         dispatch.finish(command, player, host);
                     } else {
                         dispatch.abandon(null);
@@ -72,6 +84,6 @@ public final class BanRunner {
     }
 
     private static Ran ran(CommandOutcome outcome, String command) {
-        return new Ran(outcome.ok(), outcome.message(), command);
+        return new Ran(outcome.ok(), outcome.message(), command, outcome.again());
     }
 }

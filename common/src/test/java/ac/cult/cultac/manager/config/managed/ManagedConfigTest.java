@@ -629,6 +629,38 @@ class ManagedConfigTest {
         }
     }
 
+    /** A command only the server knew comes back from the portal as it is in the file, or as somebody changed it. */
+    @Test
+    void aCommandOfTheFileIsRunAsItIsAndAsThePortalChangesIt() throws Exception {
+        messages();
+        write("punishments.yml", """
+            Punishments:
+              Speed:
+                checks: ["Timer"]
+                commands: ["1:0 lp user %player% parent add slow", "2:0 staffwarn %player%"]
+            punishment-check-name-version: 5
+            cult-config-version: 7
+            """);
+        Map<String, Object> lp = Map.of("at", 1, "do", "run", "cmd", "lp user %player% parent add slow");
+        List<Map<String, Object>> same = List.of(lp, Map.of("at", 2, "do", "run", "cmd", "staffwarn %player%"));
+        assertNull(run(revision(true, Map.of("g:speed:steps", same))).managed().punishments());
+        Map<String, Object> changed = Map.of(
+                "g:speed:steps", List.of(lp, Map.of("at", 2, "do", "run", "cmd", "staffwarn %player% Timer")));
+        try (FlagServer server = new FlagServer(run(revision(true, changed)))) {
+            assertEquals(
+                    List.of(
+                            "1 due lp user Flagged parent add slow",
+                            "1 ran lp user Flagged parent add slow",
+                            "2 due staffwarn Flagged Timer",
+                            "2 ran staffwarn Flagged Timer"),
+                    flags(server, key("Timer"), 2));
+        }
+        Map<String, Object> more = Map.of(
+                "g:speed:steps",
+                List.of(Map.of("at", 1, "do", "run", "cmd", "lp user %player% permission set *")));
+        assertThrows(Refused.class, () -> run(revision(true, more)));
+    }
+
     /** The checks of a group stand in its file, and a check that may not punish any more is left out of the values. */
     @Test
     void aGroupOfTheFilesMayAskForMoreChecksThanTheValuesName() throws Exception {

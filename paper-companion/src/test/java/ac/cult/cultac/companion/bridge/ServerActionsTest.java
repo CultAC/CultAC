@@ -112,6 +112,17 @@ class ServerActionsTest {
     }
 
     @Test
+    void aConsoleCommandThatThrewIsNotRefused() {
+        RecordingScheduler scheduler = new RecordingScheduler();
+        QueueEndpoint endpoint = new QueueEndpoint(false);
+
+        actions(scheduler).onMessage(session(endpoint, new ArrayList<>()), new ConsoleExec(9, "say hi"));
+        scheduler.global.getFirst().run();
+
+        assertEquals(List.of(), endpoint.sent, "without a server the dispatch throws");
+    }
+
+    @Test
     void aRequestFailsWhenItsPlayerIsGoneOrRemovedBeforeItRuns() {
         RecordingScheduler scheduler = new RecordingScheduler();
         QueueEndpoint endpoint = new QueueEndpoint(false);

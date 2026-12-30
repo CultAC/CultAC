@@ -32,6 +32,7 @@ final class FilePunishments {
     private static final int MAX_ID = 20;
     /** Leaves room for a number within {@link ConfigChecker#MAX_NAME}. */
     private static final int MAX_TITLE = 58;
+    private static final int MAX_TOLD = 2_000;
     /** What a kick and a ban step run where neither the website nor a group says. */
     private static final Map<String, String> COMMANDS =
             Map.of("ban", "ban %player% Cheating", "kick", "kick %player% Unfair advantage");
@@ -40,9 +41,14 @@ final class FilePunishments {
      * A console command and the step it shows as.
      *
      * @param command the command as the file has it, after its flags
-     * @param step the step; one the website cannot show has no command text of its own
+     * @param step the step; one that builds before {@code told} cannot show has no command text of its own
+     * @param told the step with its command, whatever that is
      */
-    record FileStep(PunishmentRules.Command command, Step step) {}
+    record FileStep(PunishmentRules.Command command, Step step, Step told) {
+        boolean is(Step given) {
+            return given.equals(step) || given.equals(told);
+        }
+    }
 
     /**
      * One group of the file.
@@ -60,6 +66,15 @@ final class FilePunishments {
                     .filter(step -> step.step().hidden())
                     .map(step -> step.command().command())
                     .toList();
+        }
+
+        /** The {@link #hidden} steps as they are, for the people who edit the config; none when one cannot be sent. */
+        List<Step> told() {
+            List<Step> told = steps.stream()
+                    .filter(step -> step.step().hidden())
+                    .map(FileStep::told)
+                    .toList();
+            return told.stream().allMatch(step -> ConfigTexts.line(step.cmd(), MAX_TOLD) == null) ? told : List.of();
         }
     }
 
@@ -241,7 +256,8 @@ final class FilePunishments {
             Every when = FirstAlerts.when(command);
             steps.add(new FileStep(
                     command,
-                    new Step(when.at(), shown ? kind : "run", when.every(), shown ? text : ConfigTexts.ON_SERVER)));
+                    new Step(when.at(), shown ? kind : "run", when.every(), shown ? text : ConfigTexts.ON_SERVER),
+                    new Step(when.at(), kind, when.every(), text)));
         }
         steps.sort(Comparator.comparingInt(step -> step.step().at()));
         return List.copyOf(steps);

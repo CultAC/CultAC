@@ -64,7 +64,7 @@ its protection against crash and exploit packets. It is read at startup.
 |---|---|---|
 | `/cult spectate` and `/cult stopspectating` (also across servers) | no | yes |
 | `/cult debug validationblock` (a real server block) | no | yes |
-| Punishment commands that only exist on the backend | no | yes (run on the backend console) |
+| Punishment commands that only exist on the backend | no | yes (run on the backend console; a ban of a player who left runs on another backend that has the command) |
 | `%tps%` in alerts | NaN | the backend's TPS |
 | Grim API for plugins on the backend | no | yes (see below) |
 | `/cult` from the backend console, RCON and plugins dispatching as the console | no | yes |

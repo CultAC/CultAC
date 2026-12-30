@@ -12,7 +12,11 @@ import ac.cult.cultac.cloud.bans.BanRunner;
 import ac.cult.cultac.cloud.bans.StaffBans;
 import ac.cult.cultac.manager.BanReason;
 import ac.cult.cultac.manager.CloudBanNotice;
+import ac.cult.cultac.manager.PunishmentManager;
+import ac.cult.cultac.manager.alerts.AlertSubject;
 import ac.cult.cultac.manager.config.managed.ConfigKey;
+import ac.cult.cultac.network.routing.NetSettings;
+import ac.cult.cultac.network.routing.NetworkModule;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogThrottle;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -39,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongFunction;
+import java.util.function.UnaryOperator;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -49,7 +54,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>A flag that carries the ban the service made of it raises no violation and reaches no punishment group: this server
  * bans the player with its own {@code cloud.staff-ban} commands, once, and tells staff, unless it is observe-only,
- * punishments are paused or the player is exempt.
+ * punishments are paused or the player is exempt. A player who left is banned by what they were when they did.
  */
 public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     /** How long a claimed flag may wait for the player's packet thread before it is let go unraised. */
@@ -79,6 +84,8 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     static final int MAX_PER_PLAYER_HOUR = 32;
     /** Flags claimed per player this hour, across reloads. */
     private static final Pace<UUID> PACE = new Pace<>(3_600_000, MAX_PER_PLAYER_HOUR);
+    /** The players who left this instance, across reloads. */
+    private static final LeftPlayers LEFT = new LeftPlayers();
 
     private static final Kind KIND = new Kind("Cloud flags", "cloud-flags", "flags", "flag");
     /** Asks the service to tell the exact check behind each flag. */
@@ -92,6 +99,9 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
      * service that knows no other command than that of staff bans.
      */
     private static final String EVERY = "timed,permanent,server,config";
+
+    /** Tells the service that this server asks for the bans of players who left, too. */
+    private static final String AWAY = "&away=1";
 
     /** No ban: the ban command is missing. */
     private static final String NONE = "none";
@@ -107,7 +117,8 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
      * One pending flag: its id, the player, the category it flags them under, what the service told of the check behind
      * it, null when it told nothing, and the display names of the categories the player is suspected of, the flag's own
      * first; none when the service names none. {@code banned}: whether the service bans the player for it, and
-     * {@code ban} that ban with {@code why}, both null when it can't be read.
+     * {@code ban} that ban with {@code why}, both null when it can't be read and in a list of pending flags.
+     * {@code away}: the ban is of a player who left the network, from this server.
      */
     public record Flag(
             String id,
@@ -117,7 +128,8 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
             List<String> categories,
             boolean banned,
             StaffBans.@Nullable Ban ban,
-            @Nullable BanReason why) {}
+            @Nullable BanReason why,
+            boolean away) {}
 
     /** A player the service bans, as read while they are here: the ban disconnects them. */
     interface Subject {
@@ -151,7 +163,25 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         /** Who the ban of {@code flag} is of, on their packet thread; null when they left. */
         @Nullable
         Subject subject(Flag flag, Class<? extends CloudFlagCheck> type);
+
+        /** Whether {@code player}, who is not here, was, and this instance bans on the server they were on. */
+        default boolean left(UUID player) {
+            return false;
+        }
+
+        /** The ban of {@code flag}, whose player {@link #left} this instance; null once that no longer holds. */
+        default @Nullable Away away(Flag flag, Class<? extends CloudFlagCheck> type) {
+            return null;
+        }
     }
+
+    /**
+     * A ban of a player who left.
+     *
+     * @param applies whether the flag concerned them at all
+     * @param withheld why this server bans them for nothing, by what they were when they left; null when it does
+     */
+    record Away(Subject subject, boolean applies, @Nullable String withheld) {}
 
     private final Host host;
     private final Pace<UUID> pace;
@@ -176,7 +206,10 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         super(KIND, base, apiKey, serverId, http, executor, generation, handled, after);
         this.host = host;
         this.pace = pace;
-        this.takes = (managed ? EXACT + MANAGED : EXACT) + BANS + (command == null ? NONE : EVERY);
+        this.takes = (managed ? EXACT + MANAGED : EXACT)
+                + BANS
+                + (command == null ? NONE : EVERY)
+                + (command != null && PunishmentManager.runsAway(command) ? AWAY : "");
         this.command = command;
         this.bans = bans;
     }
@@ -217,6 +250,12 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         GENERATION.next();
     }
 
+    /** {@code player} left this instance: a ban that comes later goes by what they were. */
+    public static void left(CultPlayer player) {
+        if (player.platformPlayer == null || player.getName() == null || !player.permissionsRead) return;
+        LEFT.add(player.getUniqueId(), LeftPlayers.Left.of(player));
+    }
+
     @Override
     protected HttpRequest.Builder request(String path) {
         return super.request(path).header("X-CultAC-Experimental-Alerts", "1");
@@ -242,10 +281,20 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         return flag.id();
     }
 
-    /** The flags whose player is online here, at most {@link #MAX_PER_PLAYER_HOUR} per player an hour. */
+    /**
+     * The flags whose player is online here, and the bans of those who left, at most {@link #MAX_PER_PLAYER_HOUR} per
+     * player an hour; a ban also waits for a console that takes its command.
+     */
     @Override
     protected Function<Flag, Runnable> due(JsonObject pending) {
-        return flag -> host.online(flag.player()) ? pace.take(flag.player()) : null;
+        return flag -> (host.online(flag.player()) || isAway(flag))
+                        && (!flag.banned() || command == null || bans.reaches(command, flag.player()))
+                ? pace.take(flag.player())
+                : null;
+    }
+
+    private boolean isAway(Flag flag) {
+        return flag.away() && command != null && PunishmentManager.runsAway(command) && host.left(flag.player());
     }
 
     @Override
@@ -264,6 +313,10 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
             return report(flag, false, UNKNOWN);
         }
         if (flag.banned() && flag.ban() == null) return report(flag, false, UNREADABLE);
+        if (flag.banned() && !host.online(flag.player()) && isAway(flag)) {
+            Away away = latest() ? host.away(flag, type) : null;
+            if (away != null) return ban(flag, away);
+        }
         AtomicReference<Subject> banned = new AtomicReference<>();
         AtomicReference<String> withheld = new AtomicReference<>();
         AtomicReference<String> filled = new AtomicReference<>();
@@ -347,6 +400,15 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         }
     }
 
+    private CompletableFuture<Void> ban(Flag flag, Away away) {
+        if (!away.applies()) return report(flag, true, EXEMPT);
+        if (away.withheld() != null) {
+            tell(away.subject(), () -> away.subject().withheld(away.withheld()));
+            return report(flag, true, WITHHELD + away.withheld());
+        }
+        return ban(flag, away.subject(), away.subject().fill(command));
+    }
+
     private CompletableFuture<Void> ban(Flag flag, Subject subject, @Nullable String filled) {
         return (filled == null
                         ? CompletableFuture.completedFuture(BanRunner.Ran.not(NO_COMMAND))
@@ -354,12 +416,21 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                 .thenCompose(ran -> {
                     if (ran == null) {
                         release(flag);
-                        LogUtil.info("The cloud ban of " + subject.name() + " was not run: CultAC stopped or reloaded;"
-                                + " it can be claimed again once its lease runs out");
+                        LogUtil.info(
+                                "The cloud ban of " + subject.name() + " was not run: no server can take its command"
+                                        + " now, or CultAC stopped or reloaded; it can be"
+                                        + " claimed again once its lease runs out");
                         return CompletableFuture.completedFuture(null);
                     }
                     String message = LogThrottle.oneLine(
                             ran.command() == null ? "not run: " + ran.message() : ran.message(), MAX_MESSAGE);
+                    if (ran.again()) {
+                        LogUtil.warn(
+                                "The cloud ban of " + subject.name() + " did not run and is tried again: " + message);
+                        CompletableFuture<Void> reported = reportUnrun(flag, message);
+                        release(flag);
+                        return reported;
+                    }
                     tell(subject, () -> {
                         if (ran.ok()) subject.banned(ran.command());
                         else subject.failed(message);
@@ -380,7 +451,7 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                 || name == null) return null;
         UUID whom = UUID.fromString(player);
         JsonElement sent = flag.get("ban");
-        boolean banned = sent != null && !sent.isJsonNull();
+        boolean banned = sent != null && !sent.isJsonNull() || yes(flag, "bans");
         StaffBans.Ban ban = sent instanceof JsonObject told ? StaffBans.ban(told) : null;
         if (ban != null && !ban.player().equals(whom)) ban = null;
         CloudCause cause = cause(flag);
@@ -389,7 +460,11 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         if (ban != null) {
             why = BanReason.read(sent.getAsJsonObject(), categories.isEmpty() ? name : categories.get(0));
         }
-        return new Flag(id, whom, name, cause, categories, banned, ban, why);
+        return new Flag(id, whom, name, cause, categories, banned, ban, why, yes(flag, "away"));
+    }
+
+    private static boolean yes(JsonObject flag, String key) {
+        return flag.get(key) instanceof JsonPrimitive said && said.isBoolean() && said.getAsBoolean();
     }
 
     private static List<String> categories(JsonObject flag) {
@@ -440,33 +515,69 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
             CultPlayer cult = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(flag.player());
             CloudFlagCheck check = cult == null ? null : cult.checkManager.getCheck(type);
             if (check == null) return null;
-            CloudBanNotice notice = CloudBanNotice.of(cult, flag.why());
-            return new Subject() {
-                @Override
-                public String name() {
-                    return cult.getName();
-                }
+            return new Told(
+                    cult.getName(),
+                    template ->
+                            cult.punishmentManager.cloudBan(template, flag.why().group(), check),
+                    CloudBanNotice.of(cult, flag.why()));
+        }
 
-                @Override
-                public String fill(String template) {
-                    return cult.punishmentManager.cloudBan(template, flag.why().group(), check);
-                }
+        @Override
+        public boolean left(UUID player) {
+            LeftPlayers.Left left = LEFT.get(player);
+            return left != null && bans(left);
+        }
 
-                @Override
-                public void withheld(String why) {
-                    notice.withheld(why);
-                }
+        /** Another instance may ban where this one does not, so a ban this one withholds is not claimed. */
+        private static boolean bans(LeftPlayers.Left left) {
+            NetSettings.Value punish =
+                    NetworkModule.playerSetting(NetSettings.PUNISH, left.who().server());
+            return punish != null && punish.on();
+        }
 
-                @Override
-                public void banned(String command) {
-                    notice.banned(command);
-                }
+        @Override
+        public @Nullable Away away(Flag flag, Class<? extends CloudFlagCheck> type) {
+            LeftPlayers.Left left = LEFT.get(flag.player());
+            if (left == null || !bans(left)) return null;
+            LeftPlayers.Described check = left.checks().get(type);
+            AlertSubject who = left.who();
+            Subject subject = new Told(
+                    who.name(),
+                    template -> PunishmentManager.cloudBan(
+                            template,
+                            flag.why().group(),
+                            check.description(),
+                            check.stableKey(),
+                            who.name(),
+                            flag.player()),
+                    CloudBanNotice.left(who, flag.why()));
+            boolean applies = check != null
+                    && (flag.cause() == null
+                            || !CloudFlagCheck.isOff(flag.cause(), PunishmentManager::isCloudCheckOffNow));
+            return new Away(subject, applies, CloudFlagCheck.withheld(false, left.immune()));
+        }
 
-                @Override
-                public void failed(String why) {
-                    notice.failed(why);
-                }
-            };
+        /** A player whose staff lines {@code notice} has, and whose name and values {@code filled} puts into a command. */
+        private record Told(String name, UnaryOperator<String> filled, CloudBanNotice notice) implements Subject {
+            @Override
+            public String fill(String template) {
+                return filled.apply(template);
+            }
+
+            @Override
+            public void withheld(String why) {
+                notice.withheld(why);
+            }
+
+            @Override
+            public void banned(String command) {
+                notice.banned(command);
+            }
+
+            @Override
+            public void failed(String why) {
+                notice.failed(why);
+            }
         }
 
         /** Runs {@code flag} with {@code player}'s check of {@code type} on the player's packet thread. */

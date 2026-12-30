@@ -1,6 +1,7 @@
 package ac.cult.cultac.manager;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.manager.alerts.AlertSubject;
 import ac.cult.cultac.manager.config.EnglishDefaults;
 import ac.cult.cultac.manager.init.ReloadableInitable;
 import ac.cult.cultac.manager.init.start.StartableInitable;
@@ -44,6 +45,7 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -250,7 +252,7 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
         String content = compiledContent.render(player, statics, dynamics, backtickReplacement);
         String title = compiledTitle.render(player, statics, dynamics, backtickReplacement);
 
-        Embed embed = embed(player, title, embedColor, content);
+        Embed embed = embed(text -> MessageUtil.replacePlaceholders(player, text), title, embedColor, content);
         if (!verbose.isEmpty() && includeVerbose && !compiledContent.uses("%verbose%")) {
             embed.addFields(new EmbedField("Verbose", codeBlock(verbose)));
         }
@@ -265,10 +267,12 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
      * it did not go through, of one that failed.
      */
     @NotNull
-    Function<@Nullable String, Embed> banEmbed(@NotNull CultPlayer player, @NotNull BanReason why) {
+    Function<@Nullable String, Embed> banEmbed(
+            @Nullable CultPlayer player, @NotNull AlertSubject subject, @NotNull BanReason why) {
         Map<String, String> values =
                 new HashMap<>(CultAPI.INSTANCE.getExternalAPI().getStaticReplacements());
-        values.put("%world%", AlertDetails.worldLocation(player));
+        if (player == null) values.putAll(CloudBanNotice.known(subject));
+        else values.put("%world%", AlertDetails.worldLocation(player));
         values.put("%ban_group%", why.group());
         Map<String, Function<GrimUser, String>> dynamics =
                 CultAPI.INSTANCE.getExternalAPI().getVariableReplacements();
@@ -277,7 +281,9 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
         if (why.player() != null) links.add("[" + pageLink + "](" + why.player() + ")");
         String content = playerContent.render(player, values, dynamics, backtickReplacement);
         String about = links.length() == 0 ? content : content + "\n" + links;
-        String state = includeState && !playerContent.uses("%state%") ? codeBlock(AlertDetails.state(player)) : null;
+        String state = player != null && includeState && !playerContent.uses("%state%")
+                ? codeBlock(AlertDetails.state(player))
+                : null;
         BanTemplate failed = banFailed;
 
         Embed ran = banEmbed(player, banned, BANNED_COLOR, values, dynamics, about, state);
@@ -292,7 +298,7 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
     }
 
     private Embed banEmbed(
-            CultPlayer player,
+            @Nullable CultPlayer player,
             BanTemplate template,
             int color,
             Map<String, String> values,
@@ -301,21 +307,29 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
             @Nullable String state) {
         String content = template.content().render(player, values, dynamics, backtickReplacement);
         String title = template.title().render(player, values, dynamics, backtickReplacement);
-        Embed embed = embed(player, title, color, content + "\n" + about);
+        Embed embed = embed(
+                text -> MessageUtil.replacePlaceholders(player, player == null ? filled(text, values) : text),
+                title,
+                color,
+                content + "\n" + about);
         if (state != null) embed.addFields(new EmbedField("State", state));
         return embed;
     }
 
-    /** What every message about {@code player} has: the title, the images and the footer. */
-    private Embed embed(CultPlayer player, String title, int color, String content) {
+    private static @Nullable String filled(@Nullable String text, Map<String, String> values) {
+        if (text == null) return null;
+        for (Map.Entry<String, String> value : values.entrySet()) text = text.replace(value.getKey(), value.getValue());
+        return text;
+    }
+
+    /** What every message about a player has: the title, the images and the footer, as {@code placed} fills them. */
+    private Embed embed(UnaryOperator<@Nullable String> placed, String title, int color, String content) {
         Embed embed = new Embed(truncate(content, Embed.MAX_DESCRIPTION_LENGTH))
                 .color(color)
                 .title(truncate(title, Embed.MAX_TITLE_LENGTH))
-                .imageURL(MessageUtil.replacePlaceholders(player, embedImageUrl))
-                .thumbnailURL(MessageUtil.replacePlaceholders(player, embedThumbnailUrl))
-                .footer(new EmbedFooter(
-                        MessageUtil.replacePlaceholders(player, embedFooterText),
-                        MessageUtil.replacePlaceholders(player, embedFooterUrl)));
+                .imageURL(placed.apply(embedImageUrl))
+                .thumbnailURL(placed.apply(embedThumbnailUrl))
+                .footer(new EmbedFooter(placed.apply(embedFooterText), placed.apply(embedFooterUrl)));
 
         if (includeTimestamp) embed.timestamp(Instant.now());
         return embed;

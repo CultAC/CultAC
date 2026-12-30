@@ -12,6 +12,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import ac.cult.cultac.checks.impl.cloud.CloudCombat;
+import ac.cult.cultac.manager.alerts.AlertSubject;
 import ac.cult.cultac.manager.config.TestConfigFiles;
 import ac.cult.cultac.utils.data.webhook.discord.Embed;
 import ac.cult.cultac.utils.data.webhook.discord.WebhookMessage;
@@ -22,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -74,7 +76,8 @@ class CloudBanNoticeTest {
 
     private static BanReason group() {
         return why("""
-                {"group": "Aim and Triggerbot", "link": "%s", "evidence": "%s"}""".formatted(PAGE, REPLAY));
+            {"group": "Aim and Triggerbot", "link": "%s", "evidence": "%s"}\
+            """.formatted(PAGE, REPLAY));
     }
 
     private CloudBanNotice notice(BanReason why) {
@@ -141,6 +144,27 @@ class CloudBanNoticeTest {
     }
 
     @Test
+    void aBanOfAPlayerWhoLeftIsToldWithWhatIsStillKnownOfThem() {
+        UUID id = server.player.getUniqueId();
+        new CloudBanNotice(
+                        null,
+                        new AlertSubject(id, "Flagged", "arena-1"),
+                        group(),
+                        (about, line) -> lines.add(line),
+                        discord)
+                .banned("ban Flagged Cheating");
+
+        assertTrue(text(line()).endsWith("Flagged was banned for Aim and Triggerbot"), text(line()));
+        assertFalse(hover(line()).contains("%"), hover(line()));
+        assertTrue(hover(line()).contains("arena-1"), hover(line()));
+        Embed embed = embed();
+        assertEquals("Flagged was banned by Gladiator", embed.title());
+        assertTrue(embed.description().contains(id.toString()), embed.description());
+        assertFalse(embed.description().contains("%"), embed.description());
+        assertTrue(embed.description().endsWith("[Watch replay](" + REPLAY + ") · [Player page](" + PAGE + ")"));
+    }
+
+    @Test
     void aBanThatFailedSaysSoAndWhy() {
         notice(group()).failed("the server does not know the command `ban`");
         assertTrue(text(line()).endsWith("Flagged could not be banned for Aim and Triggerbot: the ban command failed"));
@@ -178,7 +202,8 @@ class CloudBanNoticeTest {
     @Test
     void whatTheServiceSendsStaysTextAndUnusableValuesAreLeftOut() {
         BanReason why = why("""
-                {"group": " <red>%uuid% &cGroup\\n", "link": "http://portal.test", "evidence": "https://a.test/x)y"}""");
+            {"group": " <red>%uuid% &cGroup\\n", "link": "http://portal.test", "evidence": "https://a.test/x)y"}\
+            """);
         assertNull(why.player());
         assertNull(why.replay());
         notice(why).banned("ban Flagged");
