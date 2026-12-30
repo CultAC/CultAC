@@ -9,28 +9,17 @@ import ac.cult.cultac.command.BuildableCommand;
 import ac.cult.cultac.command.CloudCommandService;
 import ac.cult.cultac.command.NetworkPlayerArguments;
 import ac.cult.cultac.manager.player.SmoketestControlBridge;
-import ac.cult.cultac.network.CultWrite;
-import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.command.PlayerSelector;
 import ac.cult.cultac.platform.api.manager.cloud.CloudPlatformCommandArguments;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.player.modprobe.ModProbeResult;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
-import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.incendo.cloud.Command;
@@ -52,21 +41,7 @@ public class CultDebug implements BuildableCommand {
                 .permission("cult.debug")
                 .optional("target", arguments.singlePlayerSelectorParser())
                 .meta(NetworkPlayerArguments.LOCAL, true)
-                .flag(commandManager
-                        .flagBuilder("verbose")
-                        .withAliases("v")
-                        .withDescription(Description.of("Also show the start (S) and end (E) of tick velocities")))
-                .handler(context -> handleDebug(context, context.flags().hasFlag("verbose")));
-
-        // Cloud parses flags after positional arguments. This literal also allows -v before or
-        // without the player.
-        commandManager.command(cultCommand
-                .literal("debug")
-                .literal("-v", Description.of("Toggle debug output with start and end of tick velocities"), "--verbose")
-                .permission("cult.debug")
-                .optional("target", arguments.singlePlayerSelectorParser())
-                .meta(NetworkPlayerArguments.LOCAL, true)
-                .handler(context -> handleDebug(context, true)));
+                .handler(this::handleDebug);
 
         commandManager.command(cultCommand
                 .literal("debug")
@@ -354,55 +329,7 @@ public class CultDebug implements BuildableCommand {
                 .thenCompose(listed -> listed);
     }
 
-    /** What the translation-key probe found on {@code target}'s client. */
-    private static void sendProbe(Sender sender, CultPlayer target) {
-        ModProbeResult probe = target.modProbe.result();
-        switch (probe.state()) {
-            case UNKNOWN ->
-                sender.sendMessage(
-                        switch (target.modProbe.waiting()) {
-                            case OFF ->
-                                line(
-                                        target,
-                                        "debug-mods-probe-off",
-                                        "%prefix% &bMod check is off on this server (client-mod-probe in config.yml)");
-                            case UNSUPPORTED ->
-                                line(
-                                        target,
-                                        "debug-mods-probe-unsupported",
-                                        "%prefix% &bMod check cannot ask &f%player%&b: Bedrock, a client older than 1.21.2, or observe-only");
-                            case PENDING ->
-                                line(
-                                        target,
-                                        "debug-mods-probe-pending",
-                                        "%prefix% &bMod check for &f%player%&b: pending. It runs once they turn the camera with no screen open, within a minute of joining");
-                            case MISSED ->
-                                line(
-                                        target,
-                                        "debug-mods-probe-unknown",
-                                        "%prefix% &bMod check for &f%player%&b: not run, or the client gave no answer");
-                        });
-            case UNRELIABLE ->
-                sender.sendMessage(line(
-                        target,
-                        "debug-mods-probe-unreliable",
-                        "%prefix% &bMod check for &f%player%&b: the client's answers cannot be trusted"));
-            case ANSWERED -> {
-                sender.sendMessage(line(
-                        target,
-                        "debug-mods-probe-header",
-                        "%prefix% &bMod check found &f%count% &bknown mods on &f%player%",
-                        "%count%",
-                        Integer.toString(probe.mods().size())));
-                for (String mod : probe.mods()) {
-                    sender.sendMessage(line(target, "debug-mods-probe-entry", "&8- &f%mod%", "%mod%", mod));
-                }
-            }
-        }
-    }
-
     private static void sendMods(Sender sender, CultPlayer target, @Nullable ClientMods mods, boolean internal) {
-        sendProbe(sender, target);
         if (mods == null || !mods.lunar()) {
             sender.sendMessage(
                     mods == null
@@ -419,7 +346,7 @@ public class CultDebug implements BuildableCommand {
             sendChannels(sender, target);
             return;
         }
-        var shown = new ArrayList<ClientMod>();
+        var shown = new java.util.ArrayList<ClientMod>();
         for (ClientMod mod : mods.mods()) {
             if (internal || !isInternal(mod)) shown.add(mod);
         }
@@ -446,15 +373,15 @@ public class CultDebug implements BuildableCommand {
                     "%count%",
                     Integer.toString(hidden)));
         }
-        var byType = new TreeMap<String, List<ClientMod>>();
+        var byType = new java.util.TreeMap<String, java.util.List<ClientMod>>();
         for (ClientMod mod : shown) {
-            byType.computeIfAbsent(mod.type(), ignored -> new ArrayList<>())
+            byType.computeIfAbsent(mod.type(), ignored -> new java.util.ArrayList<>())
                     .add(mod);
         }
         for (var group : byType.entrySet()) {
             sender.sendMessage(line(target, "debug-mods-type", "&b%type%:", "%type%", group.getKey()));
             group.getValue()
-                    .sort(Comparator.comparing(mod -> modName(mod).toLowerCase(Locale.ROOT)));
+                    .sort(java.util.Comparator.comparing(mod -> modName(mod).toLowerCase(Locale.ROOT)));
             for (ClientMod mod : group.getValue()) {
                 sender.sendMessage(line(
                         target,
@@ -479,13 +406,13 @@ public class CultDebug implements BuildableCommand {
         return mod.name().isEmpty() ? mod.id() : mod.name();
     }
 
-    private static final Pattern LINE_PLACEHOLDER = Pattern.compile("%[a-z_]+%");
+    private static final java.util.regex.Pattern LINE_PLACEHOLDER = java.util.regex.Pattern.compile("%[a-z_]+%");
 
     /** The configured line for {@code key} about {@code target}; client-supplied values show as written. */
     private static Component line(CultPlayer target, String key, String fallback, String... values) {
         String message = MessageUtil.replacePlaceholdersForMiniMessage(
                 target, CultAPI.INSTANCE.getConfigManager().getConfig().getStringElse(key, fallback));
-        var replacements = new HashMap<String, String>();
+        var replacements = new java.util.HashMap<String, String>();
         for (int i = 0; i + 1 < values.length; i += 2) replacements.put(values[i], values[i + 1]);
         // One pass, so a value holding a placeholder name is shown as it is.
         var matcher = LINE_PLACEHOLDER.matcher(message);
@@ -493,7 +420,9 @@ public class CultDebug implements BuildableCommand {
         while (matcher.find()) {
             String value = replacements.get(matcher.group());
             matcher.appendReplacement(
-                    replaced, Matcher.quoteReplacement(value == null ? matcher.group() : MessageUtil.plainText(value)));
+                    replaced,
+                    java.util.regex.Matcher.quoteReplacement(
+                            value == null ? matcher.group() : MessageUtil.plainText(value)));
         }
         return MessageUtil.miniMessage(matcher.appendTail(replaced).toString());
     }
@@ -564,7 +493,7 @@ public class CultDebug implements BuildableCommand {
     private void applyValidationBlock(@NotNull CommandContext<Sender> context, boolean ghostOnly) {
         Sender sender = context.sender();
         String rawArgs = ((String) context.get("args")).trim();
-        var args = new ArrayList<>(List.of(rawArgs.split("\\s+")));
+        var args = new java.util.ArrayList<>(java.util.List.of(rawArgs.split("\\s+")));
         boolean silent = ghostOnly && args.size() > 4 && args.getLast().equalsIgnoreCase("silent");
         if (silent) args.removeLast();
         String command = ghostOnly ? "validationpacketblock" : "validationblock";
@@ -628,7 +557,7 @@ public class CultDebug implements BuildableCommand {
 
         // Relatives use the target's position as Cult last accepted it, on its connection owner.
         target.runSafely(() -> {
-            var pos = new BlockPos(
+            var pos = new ac.cult.cultac.protocol.value.BlockPos(
                     x.resolve(target.x), y.resolve(target.y), z.resolve(target.z));
             if (ghostOnly) {
                 sendValidationPacketBlock(sender, target, pos, state, expectedId, silent);
@@ -655,7 +584,7 @@ public class CultDebug implements BuildableCommand {
     private static void sendValidationPacketBlock(
             Sender sender,
             CultPlayer target,
-            BlockPos pos,
+            ac.cult.cultac.protocol.value.BlockPos pos,
             int state,
             String expectedId,
             boolean silent) {
@@ -676,9 +605,9 @@ public class CultDebug implements BuildableCommand {
                         target, pos.getX(), pos.getY(), pos.getZ(), expectedId, silent ? "silent" : "packet"));
         // Silent writes skip Cult's send handlers; the ping proves the client applied the block.
         target.user.write(
-                List.of(
-                        new CultWrite(
-                                new WorldPackets.BlockUpdate(pos, state), silent),
+                java.util.List.of(
+                        new ac.cult.cultac.network.CultWrite(
+                                new ac.cult.cultac.network.packet.WorldPackets.BlockUpdate(pos, state), silent),
                         transaction.packet()),
                 true);
         sender.sendMessage(Component.text(
@@ -733,7 +662,7 @@ public class CultDebug implements BuildableCommand {
         return DataTables.defaults().registry().block(state).key();
     }
 
-    private void handleDebug(@NotNull CommandContext<Sender> context, boolean verbose) {
+    private void handleDebug(@NotNull CommandContext<Sender> context) {
         Sender sender = context.sender();
         PlayerSelector playerSelector = context.getOrDefault("target", null);
 
@@ -742,7 +671,7 @@ public class CultDebug implements BuildableCommand {
         if (targetCultPlayer == null) return;
 
         if (sender.isConsole()) {
-            targetCultPlayer.checkManager.getDebugHandler().toggleConsoleOutput(verbose);
+            targetCultPlayer.checkManager.getDebugHandler().toggleConsoleOutput();
         } else if (sender.isPlayer()) {
             CultPlayer senderCultPlayer =
                     CultAPI.INSTANCE.getPlayerDataManager().getPlayer(sender.getUniqueId());
@@ -751,7 +680,7 @@ public class CultDebug implements BuildableCommand {
                         sender, "sender-not-found", "%prefix% &cYou cannot be exempt to use this command!"));
                 return;
             }
-            targetCultPlayer.checkManager.getDebugHandler().toggleListener(senderCultPlayer.platformPlayer, verbose);
+            targetCultPlayer.checkManager.getDebugHandler().toggleListener(senderCultPlayer.platformPlayer);
         } else {
             sender.sendMessage(MessageUtil.getParsedComponent(
                     sender,

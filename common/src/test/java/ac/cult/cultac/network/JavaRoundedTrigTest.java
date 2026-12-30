@@ -7,9 +7,11 @@ import static org.mockito.Mockito.when;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.math.OptifineFastMath;
 import ac.cult.cultac.utils.math.TrigHandler;
@@ -58,20 +60,47 @@ class JavaRoundedTrigTest {
     void theVanillaProfileFollowsTheClientAndTheFastProfileDoesNot() {
         float angle = 29.13F * RADIANS;
         TrigHandler rounded = trig(ClientVersion.V_26_4), truncated = trig(ClientVersion.V_26_3);
-        assertBits(0x1.f27adp-2F, rounded.sin(angle));
-        assertBits(0x1.bf3d68p-1F, rounded.cos(angle));
+        assertTrue(rounded.roundsMth());
+        assertFalse(truncated.roundsMth());
         assertBits(0x1.f27adp-2F, rounded.clientSin(angle));
         assertBits(0x1.bf3d68p-1F, rounded.clientCos(angle));
-        assertBits(0x1.f264dcp-2F, truncated.sin(angle));
-        assertBits(0x1.bf4386p-1F, truncated.cos(angle));
         assertBits(0x1.f264dcp-2F, truncated.clientSin(angle));
         assertBits(0x1.bf4386p-1F, truncated.clientCos(angle));
-        rounded.setVanillaMath(false);
-        truncated.setVanillaMath(false);
-        assertBits(OptifineFastMath.sin(angle), rounded.sin(angle));
-        assertBits(OptifineFastMath.cos(angle), rounded.cos(angle));
-        assertBits(truncated.sin(angle), rounded.sin(angle));
+        rounded.toggleShitMath();
+        truncated.toggleShitMath();
+        assertBits(OptifineFastMath.sin(angle), rounded.clientSin(angle));
+        assertBits(OptifineFastMath.cos(angle), rounded.clientCos(angle));
+        assertBits(truncated.clientSin(angle), rounded.clientSin(angle));
         assertBits(truncated.clientCos(angle), rounded.clientCos(angle));
+    }
+
+    @Test
+    void aRotatedVectorTurnsThroughTheClientsOwnTable() {
+        // Vec3#xRot: (x, y cos + z sin, z cos - y sin). Vec3#yRot: (x cos + z sin, y, z cos - x sin).
+        Vec3 forward = new Vec3(0, 0, 1);
+        assertEquals(new Vec3(0, 0x1.f27adp-2F, 0x1.bf3d68p-1F), forward.xRot(29.13F * RADIANS, true));
+        assertEquals(new Vec3(0, 0x1.f264dcp-2F, 0x1.bf4386p-1F), forward.xRot(29.13F * RADIANS, false));
+        assertEquals(new Vec3(-0x1.1c2a8cp-1F, 0, 0x1.a9e73cp-1F), forward.yRot(-33.713F * RADIANS, true));
+        assertEquals(new Vec3(-0x1.1c2a8cp-1F, 0, 0x1.a9e042p-1F), forward.yRot(-33.713F * RADIANS, false));
+    }
+
+    @Test
+    void aTeleportRotatesItsDeltaThroughTheClientsOwnTable() {
+        // PositionMoveRotation#calculateAbsolute: deltaMovement.xRot(pitch change).yRot(yaw change).
+        Vec3 velocity = new Vec3(0.1, 0.2, 0.3);
+        float pitch = (float) Math.toRadians(29.13F), yaw = (float) Math.toRadians(-33.713F);
+        var flags = new RelativeFlag(RelativeFlag.ROTATE_DELTA.getMask()
+                | RelativeFlag.DELTA_X.getMask()
+                | RelativeFlag.DELTA_Y.getMask()
+                | RelativeFlag.DELTA_Z.getMask());
+        var teleport = new TeleportData(Vec3.ZERO, flags, Vec3.ZERO, 0, 0, -33.713F, 29.13F, 0.0F, 0.0F);
+        assertEquals(velocity.xRot(pitch, false).yRot(yaw, false), teleport.applyToVelocity(velocity));
+        teleport.setRoundedMth(true);
+        assertEquals(velocity.xRot(pitch, true).yRot(yaw, true), teleport.applyToVelocity(velocity));
+        assertEquals(
+                velocity.xRot(pitch, true).yRot(yaw, true),
+                teleport.copyWithLocation(Vec3.ZERO).applyToVelocity(velocity));
+        assertNotEquals(velocity.xRot(pitch, true).yRot(yaw, true), velocity.xRot(pitch, false).yRot(yaw, false));
     }
 
     @Test

@@ -3,7 +3,6 @@ package ac.cult.cultac.fixture;
 import ac.cult.reload.api.*;
 import ac.grim.grimac.api.GrimAbstractAPI;
 import ac.grim.grimac.api.GrimUser;
-import ac.grim.grimac.api.storage.verbose.Verbose;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -35,7 +34,7 @@ public final class FixtureEntrypoint implements RuntimeEntrypoint, RuntimeInstan
         }
         variant = properties.getProperty("variant");
         if (controls.containsKey("unlinked:" + variant)) throw new NoClassDefFoundError("Unlinked fixture");
-        Verbose.of("fixture={str}");
+        ac.grim.grimac.api.storage.verbose.Verbose.of("fixture={str}");
         controls.put("loader:" + variant, new WeakReference<>(getClass().getClassLoader()));
         controls.put("host:" + variant, new WeakReference<>(host));
         events.add(variant + ":load");
@@ -97,6 +96,15 @@ public final class FixtureEntrypoint implements RuntimeEntrypoint, RuntimeInstan
     public CompletionStage<Void> disconnect(Object connection) {
         events.add(variant + ":disconnect:" + connection);
         host.unbindUser(connection);
+        if (controls.containsKey("late:" + connection)) {
+            for (Object user : users.values()) {
+                controls.put("late-user:" + connection, new WeakReference<>(user));
+                controls.put("late-handle:" + connection, host.wrap(user, user));
+                controls.put(
+                        "late-name:" + connection, ((GrimUser) controls.get("late-handle:" + connection)).getName());
+            }
+            users.clear();
+        }
         Object pending = controls.get("disconnect:" + connection);
         @SuppressWarnings("unchecked")
         var result = (CompletionStage<Void>) pending;

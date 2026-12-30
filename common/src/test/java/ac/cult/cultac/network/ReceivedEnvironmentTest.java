@@ -3,21 +3,20 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.engine.ClientClocks;
-import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.utils.latency.ClientEnvironment;
-import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class ReceivedEnvironmentTest {
     @Test
     void receivedClocksRemainCurrentWhenATimelineStartsAndCrossesItsTickBoundary() {
-        OfflineCultTestBootstrap.installConfig();
-        var context = new ClientWorldRegistries(ClientWorldRegistries.modelDefaults());
+        ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.installConfig();
+        var context = new ac.cult.cultac.utils.latency.ClientWorldRegistries(
+                ac.cult.cultac.utils.latency.ClientWorldRegistries.modelDefaults());
         var clocks = new ClientClocks();
         var environment = new ClientEnvironment();
-        int plains = ModelRegistryNamesState.defaults().id("minecraft:worldgen/biome", "minecraft:plains");
+        int plains = ac.cult.cultac.network.codec.ModelRegistryNamesState.defaults()
+                .id("minecraft:worldgen/biome", "minecraft:plains");
         environment.configure(
                 context.dimension("minecraft:the_nether").environment().get(), clocks);
         clocks.handleUpdates(100, Map.of("minecraft:overworld", new ClientClocks.State(23400, 0, 1)));

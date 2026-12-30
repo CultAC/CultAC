@@ -169,6 +169,8 @@ class VerboseTemplateAuditTest {
         }
     }
 
+    // ---------------------------------------------------------------- helpers
+
     private static final Map<String, List<VerboseSchema.TypeTag>> STAND_IN_TAGS = standInTags();
 
     private static Map<String, List<VerboseSchema.TypeTag>> standInTags() {

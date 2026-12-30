@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.cultac.network.packet.EntityPositionPath;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -29,7 +28,6 @@ class QueuedPathStartTest {
             for (int i = -PLACES; i <= PLACES; i++) {
                 Vec3 at = place(i);
                 entity.setPositionRaw(
-                        at,
                         GetBoundingBox.getPacketEntityBoundingBox(f.player, at.x, at.y, at.z, entity), 0, 0);
                 assertOneStep(f, entity, at);
             }
@@ -57,8 +55,12 @@ class QueuedPathStartTest {
     }
 
     private static void assertOneStep(JavaTickFixture f, PacketEntity entity, Vec3 at) {
-        assertFalse(entity.newPacketLocation.hasActiveInterpolationTarget(), "standing at " + at);
-        entity.onPositionPath(EntityPositionPath.linear(at.add(0.25, 0, 0.25)), true, true, 0, 0, f.player);
-        assertEquals(3, entity.newPacketLocation.remainingSteppedTicks(), "moved from " + at);
+        assertEquals(0, entity.newPacketLocation.remainingPathTicks(), "standing at " + at);
+        Vec3 to = at.add(0.25, 0, 0.25);
+        entity.onPositionPath(EntityPositionPath.linear(to), true, true, 0, 0, f.player);
+        assertEquals(3, entity.newPacketLocation.remainingPathTicks(), "moved from " + at);
+        // A new target gives a 26.4 path three ticks whatever it still held, so a step too many shows in its place.
+        Vec3 next = entity.newPacketLocation.nextSteppedTransform().position();
+        assertEquals(0, next.distanceTo(at.lerp(to, 1.0F / 3.0F)), 1.0E-9, "first step from " + at);
     }
 }

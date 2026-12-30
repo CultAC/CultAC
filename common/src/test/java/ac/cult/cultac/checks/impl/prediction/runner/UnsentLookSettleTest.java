@@ -11,7 +11,9 @@ import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.utils.anticheat.StringReturner;
+import ac.cult.cultac.utils.data.TeleportData;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -40,7 +42,7 @@ class UnsentLookSettleTest {
     @Test
     void aNewTurnRaisesOnTheNextJudgedTick() {
         UnsentLook look = this.holding();
-        look.teleportAnswered();
+        look.teleportAnswered(null);
         look.turnedWithoutSending(TURNED + 90.0F, 0.0F, SENT);
         this.assertRaisedAfterExemptTicks(look);
     }
@@ -54,6 +56,62 @@ class UnsentLookSettleTest {
             verify(held, never()).addFlag(any(), any(), anyDouble());
         }
         this.assertRaisedAfterExemptTicks(look);
+    }
+
+    @Test
+    void theFirstRotationOfATurnSettlesIt() {
+        UnsentLook look = this.holding();
+        look.rotationSent(TURNED - 5.0F);
+        look.rotationSent(SENT + 1.0F);
+        PredictionResult next = mock(PredictionResult.class);
+        look.settle(next);
+        verify(next, never()).addFlag(any(), any(), anyDouble());
+        look = this.holding();
+        look.rotationSent(SENT + 1.0F);
+        look.rotationSent(TURNED - 5.0F);
+        this.assertRaisedAfterExemptTicks(look);
+    }
+
+    @Test
+    void aStatedLookIsTakenOnlyOnceItLeavesNoFlag() {
+        UnsentLook look = new UnsentLook();
+        TeleportData teleport = mock(TeleportData.class);
+        when(teleport.getFlags()).thenReturn(new RelativeFlag(0));
+        when(teleport.getFinalYaw()).thenReturn(TURNED);
+        look.teleportAnswered(teleport);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertTrue(look.holdsStated());
+        PredictionResult flagged = mock(PredictionResult.class);
+        when(flagged.getFlags()).thenReturn(List.of(new PredictionResult.Flag(this.check, this.verbose, 1.0D)));
+        look.withhold(flagged, flagged);
+        assertFalse(look.taken());
+        look.withhold(flagged, mock(PredictionResult.class));
+        assertTrue(look.taken());
+        look.teleportAnswered(teleport);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertFalse(look.taken());
+    }
+
+    @Test
+    void aPositionOnlyTeleportStatesNoLookAndLeavesAStatedOneUntilARotation() {
+        UnsentLook look = new UnsentLook();
+        TeleportData teleport = mock(TeleportData.class);
+        when(teleport.getFlags()).thenReturn(new RelativeFlag(0));
+        when(teleport.getFinalYaw()).thenReturn(TURNED);
+        TeleportData positionOnly = mock(TeleportData.class);
+        when(positionOnly.isPositionOnly()).thenReturn(true);
+        look.teleportAnswered(positionOnly);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertFalse(look.holdsStated());
+        look.teleportAnswered(teleport);
+        look.teleportAnswered(positionOnly);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertTrue(look.holdsStated());
+        look.rotationSent(SENT);
+        look.tickMovementSent();
+        look.teleportAnswered(positionOnly);
+        look.turnedWithoutSending(TURNED, 0.0F, SENT);
+        assertFalse(look.holdsStated());
     }
 
     @Test
@@ -73,11 +131,11 @@ class UnsentLookSettleTest {
         look.tickMovementSent();
         look.turnedWithoutSending(TURNED, 0.0F, SENT);
         assertFalse(look.holds());
-        look.teleportAnswered();
+        look.teleportAnswered(null);
         look.tickMovementSent();
         look.turnedWithoutSending(TURNED, 0.0F, SENT);
         assertFalse(look.holds());
-        look.teleportAnswered();
+        look.teleportAnswered(null);
         look.turnedWithoutSending(TURNED, 0.0F, SENT);
         assertTrue(look.holds());
     }
@@ -85,13 +143,13 @@ class UnsentLookSettleTest {
     @Test
     void aLocalPlayerThatHasSentNoLookStartsNoTurn() {
         UnsentLook look = new UnsentLook();
-        look.teleportAnswered();
+        look.teleportAnswered(null);
         look.turnedWithoutSending(TURNED, 0.0F, SENT);
         assertFalse(look.holds());
         look.rotationSent(SENT);
         look.tickMovementSent();
         look.localPlayerCreated();
-        look.teleportAnswered();
+        look.teleportAnswered(null);
         look.turnedWithoutSending(TURNED, 0.0F, SENT);
         assertFalse(look.holds());
     }
@@ -101,7 +159,7 @@ class UnsentLookSettleTest {
         UnsentLook look = new UnsentLook();
         look.rotationSent(SENT);
         look.tickMovementSent();
-        look.teleportAnswered();
+        look.teleportAnswered(null);
         look.turnedWithoutSending(TURNED, 0.0F, SENT);
         PredictionResult sent = mock(PredictionResult.class);
         when(sent.getFlags()).thenReturn(List.of(new PredictionResult.Flag(this.check, this.verbose, 1.0D)));

@@ -14,7 +14,6 @@ import ac.cult.reload.api.ResourceScope;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -528,7 +527,7 @@ final class NetUpdates {
         /** Guarded by {@code this}. */
         final Set<String> heard = new TreeSet<>();
         /** Each instance's last non-final answer, shown once; guarded by {@code this}. */
-        final Map<String, Reply> shown = new HashMap<>();
+        final Map<String, Reply> shown = new java.util.HashMap<>();
         /** Guarded by {@code this}. */
         final Map<String, Reply> finals = new TreeMap<>();
         /** Guarded by {@code this}. */

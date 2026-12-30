@@ -121,7 +121,7 @@ class RedstoneOreAttackPredictionTest {
             try (var f = fallingOnto(client, "redstone_ore")) {
                 Vec3 edge = new Vec3(1.2, FLOOR_Y, 0.5);
                 f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y - 1, 0), AIR);
-                for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+                for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
                 f.place(edge, new Vec3(0.0, RESTING_Y, 0.0));
                 PredictionResult standing = f.tick(edge, true);
                 assertTrue(exact(standing), client + " standing: " + describe(standing));
@@ -168,7 +168,7 @@ class RedstoneOreAttackPredictionTest {
                 ? JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, client)
                 : new JavaTickFixture();
         f.player.compensatedWorld.updateBlock(UNDER, state(block));
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(ABOVE, new Vec3(0.0, FIRST, 0.0));
         PredictionResult fall = f.tick(ABOVE.add(0.0, FIRST, 0.0), false);
         assertTrue(exact(fall), client + " fall: " + describe(fall));

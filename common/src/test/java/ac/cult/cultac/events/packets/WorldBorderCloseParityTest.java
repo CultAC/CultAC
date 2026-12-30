@@ -95,8 +95,8 @@ class WorldBorderCloseParityTest {
             minDiameter = Math.min(updated, before);
             maxDiameter = Math.max(updated, before);
         } else {
-            minDiameter = b.newDiameter;
-            maxDiameter = b.newDiameter;
+            minDiameter = Math.min(b.oldDiameter, b.newDiameter);
+            maxDiameter = Math.max(b.oldDiameter, b.newDiameter);
         }
         if (distanceToBorder(b, x, z, maxDiameter) < bbMaxLow * 2.0D
                 && isWithinBounds(b, x, z, minDiameter, bbMaxLow)) {

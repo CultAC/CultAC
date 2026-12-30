@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
@@ -165,7 +166,7 @@ class OlderClientPooledWaterTest {
     }
 
     private static void settle(JavaTickFixture f) {
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /** Three ticks at air speed: gravity then 0.98F drag. */
@@ -182,7 +183,7 @@ class OlderClientPooledWaterTest {
             y += move;
             PredictionResult result = f.tick(new Vec3(x, y, z), false);
             assertTrue(exact(result), "air move " + tick + ": " + describe(result));
-            assertFalse(result.getSimulationContext().getWorldData().mayBeInWater());
+            assertEquals(DesyncStatus.FALSE, result.getSimulationContext().getWorldData().getInWater());
             move = (move - 0.08) * 0.98F;
         }
     }
@@ -221,8 +222,8 @@ class OlderClientPooledWaterTest {
             return second;
         }
         assertTrue(exact(second), "water move: " + describe(second));
-        assertTrue(first.getSimulationContext().getWorldData().mayBeInWater(), "first move");
-        assertTrue(second.getSimulationContext().getWorldData().mayBeInWater(), "second move");
+        assertEquals(DesyncStatus.TRUE, first.getSimulationContext().getWorldData().getInWater(), "first move");
+        assertEquals(DesyncStatus.TRUE, second.getSimulationContext().getWorldData().getInWater(), "second move");
         double third = secondMove * 0.8F - 0.08 / 16;
         PredictionResult under = f.tick(new Vec3(x, y + third, z), false);
         assertTrue(exact(under), "move under water: " + describe(under));
@@ -297,7 +298,7 @@ class OlderClientPooledWaterTest {
         event.tasksAfter().forEach(Runnable::run);
         f.pongThrough(player.lastTransactionSent.get());
         assertNotNull(player.compensatedWorld.getChunk(chunk.x(), chunk.z()));
-        for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /** A block container as a vanilla server writes it: first-seen palette at the minimal width, or one entry. */

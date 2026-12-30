@@ -18,12 +18,12 @@ import ac.cult.cultac.bedrock.prediction.model.MovementModifierState;
 import ac.cult.cultac.bedrock.prediction.model.PlayerDimensionsState;
 import ac.cult.cultac.bedrock.prediction.simulation.collision.BedrockBlockCollisionResolver;
 import ac.cult.cultac.bedrock.prediction.simulation.collision.BedrockCollisionProbe;
+import ac.cult.cultac.bedrock.prediction.simulation.collision.BedrockCollisionProjectionResolver;
 import ac.cult.cultac.bedrock.prediction.simulation.collision.BedrockCollisionSweep;
 import ac.cult.cultac.bedrock.prediction.simulation.collision.BedrockEntityMove;
 import ac.cult.cultac.bedrock.prediction.simulation.frame.BedrockTravelInput;
 import ac.cult.cultac.bedrock.prediction.state.BedrockMovementState;
 import ac.cult.cultac.bedrock.prediction.world.BedrockMovementContext;
-import ac.cult.cultac.bedrock.prediction.world.BedrockWorldSnapshot;
 import ac.cult.cultac.bedrock.prediction.world.BlockCollision;
 import ac.cult.cultac.bedrock.prediction.world.BlockCollisionWorld;
 import ac.cult.cultac.bedrock.prediction.world.EntityContactState;
@@ -167,8 +167,7 @@ public final class BedrockBlockCollisionResolverTest {
                 PlayerDimensionsState.DEFAULT,
                 attemptedMove,
                 true,
-                BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
-                false);
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
 
         assertFalse(probe.toString(), probe.zCollision());
         assertEquals(attemptedMove.z(), probe.zResult(), 1.0E-6D);
@@ -187,8 +186,7 @@ public final class BedrockBlockCollisionResolverTest {
                 world,
                 PlayerDimensionsState.DEFAULT,
                 true,
-                BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
-                false);
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
 
         assertEquals(82.0D, move.baseMove().position().y(), 1.0E-6D);
         assertTrue(move.toString(), move.stepRetryAllowed());
@@ -214,8 +212,7 @@ public final class BedrockBlockCollisionResolverTest {
                 world,
                 PlayerDimensionsState.DEFAULT,
                 true,
-                BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
-                false);
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
 
         assertFalse(move.stepRetryAllowed());
         assertEquals(requestedMove.x(), move.selectedMove().appliedDelta().x(), 1.0E-6D);
@@ -258,8 +255,7 @@ public final class BedrockBlockCollisionResolverTest {
                 world,
                 PlayerDimensionsState.DEFAULT,
                 true,
-                BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
-                false);
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
         BedrockEntityMove.Result result = BedrockEntityMove.move(
                 airState(currentFeet),
                 BedrockInputFrame.idle(0L),
@@ -331,7 +327,7 @@ public final class BedrockBlockCollisionResolverTest {
                 previous,
                 frame,
                 frame.intent(),
-                BedrockWorldSnapshot.fromContext(airContext(world)),
+                ac.cult.cultac.bedrock.prediction.world.BedrockWorldSnapshot.fromContext(airContext(world)),
                 true,
                 BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
                 null,
@@ -343,7 +339,7 @@ public final class BedrockBlockCollisionResolverTest {
         assertEquals(0.44934615199, result.predictedVelocity().y(), 1.0E-6);
         assertEquals(0.091, result.predictedVelocity().x(), 1.0E-6);
         assertTrue(result.standingBounceBounced());
-        var carried = BedrockForwardTick.finish(result, result.predictedState());
+        var carried = BedrockForwardTick.finish(result, result.predictedState()).getFirst();
         assertEquals(result.predictedVelocity(), carried.velocity());
         var nextFrame = BedrockInputFrame.idle(2);
         var next = BedrockForwardTick.simulate(new BedrockSimulation.Input(
@@ -376,7 +372,7 @@ public final class BedrockBlockCollisionResolverTest {
                         previous,
                         frame,
                         frame.intent(),
-                        BedrockWorldSnapshot.fromContext(airContext(world)),
+                        ac.cult.cultac.bedrock.prediction.world.BedrockWorldSnapshot.fromContext(airContext(world)),
                         true,
                         BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
                         null,
@@ -423,7 +419,9 @@ public final class BedrockBlockCollisionResolverTest {
         assertTrue(result.standingBounceBounced());
         assertEquals(
                 result.predictedVelocity(),
-                BedrockForwardTick.finish(result, result.predictedState()).velocity());
+                BedrockForwardTick.finish(result, result.predictedState())
+                        .getFirst()
+                        .velocity());
     }
 
     @Test
@@ -473,7 +471,7 @@ public final class BedrockBlockCollisionResolverTest {
                         previous,
                         frame,
                         frame.intent(),
-                        BedrockWorldSnapshot.fromContext(airContext(world)),
+                        ac.cult.cultac.bedrock.prediction.world.BedrockWorldSnapshot.fromContext(airContext(world)),
                         true,
                         BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
                         null,
@@ -516,8 +514,7 @@ public final class BedrockBlockCollisionResolverTest {
                 PlayerDimensionsState.DEFAULT,
                 requestedMove,
                 false,
-                BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
-                false);
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
 
         BedrockEntityMove.Result result = BedrockEntityMove.move(
                 current,
@@ -528,8 +525,21 @@ public final class BedrockBlockCollisionResolverTest {
                 requestedMove,
                 requestedMove.y(),
                 true);
+        BedrockMovementResult movementResult = BedrockSimulation.move(
+                current,
+                BedrockInputFrame.idle(0L),
+                airContext(world),
+                BedrockTravelInput.ScaffoldingVerticalBranch.SOURCE,
+                true,
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
 
         assertTrue(probe.yNegCollision());
+        assertEquals(
+                82.5625D,
+                BedrockCollisionProjectionResolver.resolvedPosition(movementResult, requestedMove)
+                        .orElseThrow()
+                        .y(),
+                1.0E-6D);
         assertEquals(82.5625D, result.position().y(), 1.0E-6D);
         assertTrue(result.verticalCollision());
         assertTrue(result.onGround());
@@ -547,8 +557,7 @@ public final class BedrockBlockCollisionResolverTest {
                 PlayerDimensionsState.DEFAULT,
                 tick84Delta,
                 true,
-                BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
-                false);
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
         assertEquals(tick84Delta.x(), tick84Step.x(), 1.0E-6D);
         assertEquals(0.0D, tick84Step.y(), 1.0E-6D);
         assertEquals(tick84Delta.z(), tick84Step.z(), 1.0E-6D);
@@ -561,8 +570,7 @@ public final class BedrockBlockCollisionResolverTest {
                 PlayerDimensionsState.DEFAULT,
                 tick161Delta,
                 true,
-                BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
-                false);
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
         assertEquals(tick161Delta.x(), tick161Step.x(), 1.0E-6D);
         assertEquals(0.0D, tick161Step.y(), 1.0E-6D);
         assertEquals(tick161Delta.z(), tick161Step.z(), 1.0E-6D);
@@ -575,7 +583,7 @@ public final class BedrockBlockCollisionResolverTest {
         Vec3d requestedMove = new Vec3d(0.6D, 0.0D, 0.0D);
 
         BedrockEntityMove.CollisionMove result = BedrockEntityMove.collide(
-                groundedState(currentFeet), requestedMove, world, PlayerDimensionsState.DEFAULT, true, 0.5625D, false);
+                groundedState(currentFeet), requestedMove, world, PlayerDimensionsState.DEFAULT, true, 0.5625D);
 
         assertTrue(result.steppedUp());
         assertEquals(1.1D, result.selectedMove().position().x(), 1.0E-5D);
@@ -591,7 +599,7 @@ public final class BedrockBlockCollisionResolverTest {
         Vec3d requestedMove = new Vec3d(0.6D, 0.0D, 0.0D);
 
         BedrockEntityMove.CollisionMove result = BedrockEntityMove.collide(
-                groundedState(currentFeet), requestedMove, world, PlayerDimensionsState.DEFAULT, true, 0.5625D, false);
+                groundedState(currentFeet), requestedMove, world, PlayerDimensionsState.DEFAULT, true, 0.5625D);
 
         assertFalse(result.steppedUp());
         assertEquals(result.baseMove().position(), result.selectedMove().position());

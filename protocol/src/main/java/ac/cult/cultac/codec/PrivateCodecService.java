@@ -7,14 +7,7 @@ import ac.cult.cultac.protocol.wire.RegistryValueCodec;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.shaded.vialib.ViaManagerImpl;
 import ac.cult.shaded.vialib.api.data.MappingData;
-import ac.cult.shaded.vialib.api.minecraft.BlockPosition;
 import ac.cult.shaded.vialib.api.minecraft.RegistryType;
-import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_11;
-import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_2;
-import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_5;
-import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_9;
-import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_1;
-import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_3;
 import ac.cult.shaded.vialib.api.minecraft.item.Item;
 import ac.cult.shaded.vialib.api.protocol.ProtocolPathEntry;
 import ac.cult.shaded.vialib.api.type.Type;
@@ -675,6 +668,17 @@ public final class PrivateCodecService implements WireValueDecoder {
     private <T> DecodedItem<T> item(
             Item item, Registries registries, ProtocolVersion version, byte[] wirePatch, NbtFactory<T> factory) {
         if (item == null || item.isEmpty()) return new DecodedItem<>(0, 0, null, null, Map.of(), null);
+        if (item.dataContainer().data().isEmpty()) {
+            return new DecodedItem<>(
+                    item.identifier(),
+                    item.amount(),
+                    factory.compound(Map.of()),
+                    null,
+                    Map.of(),
+                    wirePatch == null
+                            ? null
+                            : ComponentEncoding.adopting(version.protocol(), wirePatch, Map.of(), Map.of()));
+        }
         var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.MODEL));
         var values = ComponentValues.components(item, context);
         var encodings = values.encodings(scratchCapacity(wirePatch));
@@ -696,12 +700,11 @@ public final class PrivateCodecService implements WireValueDecoder {
     }
 
     @Override
-    public HashedItemValue hashedItem(ProtocolVersion version, ByteBuf input) {
+    public ItemValue hashedItem(ProtocolVersion version, ByteBuf input) {
         checkOpen();
         var item = Types.HASHED_ITEM.read(input);
-        if (item.isEmpty()) return new HashedItemValue(0, 0, Set.of(), Set.of());
-        return new HashedItemValue(
-                item.identifier(), item.amount(), item.dataHashesById().keySet(), item.removedDataIds());
+        // Hashes are not values. This matches the native consumer's item/count view.
+        return item.isEmpty() ? new ItemValue(0, 0, null) : new ItemValue(item.identifier(), item.amount(), null);
     }
 
     @Override
@@ -726,14 +729,7 @@ public final class PrivateCodecService implements WireValueDecoder {
                 factory);
     }
 
-    record MetadataTypes(
-            int floatingPoint,
-            int pose,
-            int optionalInt,
-            int painting,
-            int particle,
-            int particles,
-            int optionalUuid) {}
+    record MetadataTypes(int floatingPoint, int pose, int optionalInt, int painting, int particle, int particles) {}
 
     private static final AtomicReferenceArray<MetadataTypes> METADATA_TYPES =
             new AtomicReferenceArray<>(ProtocolVersion.values().length);
@@ -748,60 +744,54 @@ public final class PrivateCodecService implements WireValueDecoder {
 
     static MetadataTypes metadataTypes(VersionedTypesHolder types) {
         return switch (types.entityDataTypes()) {
-            case EntityDataTypes1_21_2 values ->
+            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_2 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId(),
-                        values.optionalUUIDType.typeId());
-            case EntityDataTypes1_21_5 values ->
+                        values.particlesType.typeId());
+            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_5 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId(),
-                        values.optionalUUIDType.typeId());
-            case EntityDataTypes1_21_9 values ->
+                        values.particlesType.typeId());
+            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_9 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId(),
-                        values.optionalUUIDType.typeId());
-            case EntityDataTypes1_21_11 values ->
+                        values.particlesType.typeId());
+            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_11 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId(),
-                        values.optionalUUIDType.typeId());
-            case EntityDataTypes26_1 values ->
+                        values.particlesType.typeId());
+            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_1 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId(),
-                        values.optionalUUIDType.typeId());
-            case EntityDataTypes26_3 values ->
+                        values.particlesType.typeId());
+            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_3 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId(),
-                        values.optionalUUIDType.typeId());
+                        values.particlesType.typeId());
             default -> throw new IllegalStateException("Unsupported entity metadata schema");
         };
     }
@@ -859,7 +849,6 @@ public final class PrivateCodecService implements WireValueDecoder {
         int pose = serializers.pose(), optional = serializers.optionalInt();
         int painting = serializers.painting();
         int particle = serializers.particle(), particles = serializers.particles();
-        int optionalUuid = serializers.optionalUuid();
         var values = types.entityDataTypes().values();
         for (int index; (index = input.readUnsignedByte()) != 255; ) {
             int start = input.readerIndex() - 1;
@@ -873,7 +862,6 @@ public final class PrivateCodecService implements WireValueDecoder {
             else if (id == 12) kind = "direction";
             else if (id == painting) kind = "painting_variant";
             else if (id == 11) kind = "optional_position";
-            else if (id == optionalUuid) kind = "optional_uuid";
             else if (id == particle) kind = "particle";
             else if (id == particles) kind = "particles";
             Object value = null;
@@ -910,7 +898,7 @@ public final class PrivateCodecService implements WireValueDecoder {
             } else {
                 value = values[id].type().read(input);
                 if (kind.equals("optional_position") && value != null) {
-                    var position = (BlockPosition) value;
+                    var position = (ac.cult.shaded.vialib.api.minecraft.BlockPosition) value;
                     value = new int[] {position.x(), position.y(), position.z()};
                 }
             }
@@ -931,7 +919,7 @@ public final class PrivateCodecService implements WireValueDecoder {
         if (Wire.readVarInt(input) == 0 && Wire.readVarInt(input) == 0)
             return id == 0
                     ? new DecodedItem<>(0, 0, null, null, Map.of(), null)
-                    : new DecodedItem<>(id, count, PortableNbt.read(new CompoundTag(), factory), null, Map.of(), null);
+                    : new DecodedItem<>(id, count, factory.compound(Map.of()), null, Map.of(), null);
         input.readerIndex(start);
         return null;
     }

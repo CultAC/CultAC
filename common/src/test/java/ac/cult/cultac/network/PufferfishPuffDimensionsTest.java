@@ -13,6 +13,7 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.blockplace.ClientEntityQueries;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -86,7 +87,8 @@ class PufferfishPuffDimensionsTest {
                 FISH_ID,
                 List.of(
                         new EntityMetadata.Entry(9, 3.0F, ByteBuffer.allocate(0)),
-                        new EntityMetadata.Entry(17, state, ByteBuffer.allocate(0))));
+                        new EntityMetadata.Entry(
+                                WatchableIndexUtil.PUFFERFISH_PUFF_STATE, state, ByteBuffer.allocate(0))));
     }
 
     private static void assertBox(SimpleCollisionBox box, float size) {

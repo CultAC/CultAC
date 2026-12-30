@@ -1,4 +1,4 @@
-// This file was designed and is an original check for GrimAC
+// This file was designed and is an original check for CultAC
 // Copyright (C) 2021 DefineOutside
 //
 // This program is free software: you can redistribute it and/or modify
@@ -56,7 +56,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
             int index,
             int entityId,
             List<Vec3> fromCandidates,
-            List<Double> eyeHeights,
+            float eyeScale,
             SimpleCollisionBox targetBox,
             Vec3 targetSize,
             int type,
@@ -68,20 +68,16 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
 
     /**
      * An attack measured at the client's last tick end: its index among the tick's attack packets, the target's id,
-     * type and lag-compensated reach box, the positions and eye heights it may have come from, and the least-flagging
-     * reach to the box, infinite when the look misses it.
+     * type and lag-compensated reach box, the eye origins it may have come from, and the least-flagging reach to the
+     * box, infinite when the look misses it.
      */
     public record MeasuredAttack(
-            int index,
-            int entityId,
-            int type,
-            SimpleCollisionBox box,
-            List<Vec3> origins,
-            List<Double> eyeHeights,
-            double reach) {}
+            int index, int entityId, int type, SimpleCollisionBox box, List<Vec3> origins, double reach) {}
 
     private static final String MISSED_HITBOX = "Missed hitbox";
     private static final String DEFAULT_SCALE_TEXT = String.format("%.4f", 1.0F);
+    // CultPlayer#getPossibleEyeHeights at scale 1.
+    private static final double[] EYE_HEIGHTS = {0.4, 1.27, 1.62};
     // A Bedrock attack is measured on the target's box grown by 0.1 on every side, players and end crystals included.
     private static final double BEDROCK_PICK_MARGIN = 0.1D;
     private static final double BEDROCK_RAVAGER_PICK_WIDTH = 1.95F;
@@ -133,6 +129,11 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
 
     /** Whether this check judges a Bedrock client's attacks; the others judge a Java client's. */
     protected abstract boolean judgesBedrock();
+
+    /** Whether the ordinary pick uses the preceding head yaw with this tick's pitch. */
+    protected boolean picksAlongHead() {
+        return false;
+    }
 
     /** The reach check that owns {@code player}'s attacks on targets of {@code type}. */
     public static Class<? extends ReachCheck> owner(CultPlayer player, int type) {
@@ -223,15 +224,6 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
             return !isSwitchedOff();
         }
 
-        // Player#attack on the server reads the sprint the client announced; Minecraft#tick attacks before announcing.
-        if (player.sprintState.announcementImpossible()
-                || player.knowsActingPose() && player.sprintState.startedSinceTickEnd()) {
-            debug(() -> {
-                return "cancelled = sprint";
-            });
-            return !isSwitchedOff();
-        }
-
         // ServerGamePacketListenerImpl#handleAttack drops attacks until the client has loaded, and the LocalPlayer
         // they would be judged from has not ticked yet.
         if (!player.packetStateData.localPlayerTickedSinceSpawn) {
@@ -271,7 +263,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                     index,
                     entityId,
                     getAttackOrigins(),
-                    player.getPossibleEyeHeights(),
+                    player.pickEyeScale(),
                     getReachBox(entity),
                     getReachSize(entity),
                     entity.type,
@@ -385,7 +377,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                         attack.targetBox(),
                         attack.targetSize(),
                         attack.fromCandidates(),
-                        attack.eyeHeights(),
+                        attack.eyeScale(),
                         attack.reach(),
                         false);
             }
@@ -395,7 +387,6 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                     attack.type(),
                     attack.targetBox(),
                     attack.fromCandidates(),
-                    attack.eyeHeights(),
                     bestDistance));
         }
         return measured;
@@ -414,8 +405,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
 
         // Filter out what we assume to be cheats
         if (cancelBuffer != 0) {
-            return checkReach(reachEntity, getAttackOrigins(), player.getPossibleEyeHeights(), reach, true)
-                    != null; // If they flagged
+            return checkReach(reachEntity, getAttackOrigins(), reach, true) != null; // If they flagged
         } else {
             SimpleCollisionBox targetBox = getReachBox(reachEntity);
             return ReachUtils.getMinReachToBox(player, targetBox) > reach.maxClosestDistance();
@@ -555,7 +545,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                     attack.type(),
                     attack.enforced(),
                     attack.fromCandidates(),
-                    attack.eyeHeights(),
+                    attack.eyeScale(),
                     attack.reach(),
                     false);
             if (MISSED_HITBOX.equals(result)) {
@@ -585,7 +575,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                     .append(EntityTypeUtil.getKey(target.getRiding().type).getPath());
         }
         appendScale(context, " scale=", self.scale);
-        appendScale(context, " target-scale=", target.scale);
+        appendScale(context, " target-scale=", target.dimensionScale);
         return context.toString();
     }
 
@@ -597,22 +587,19 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
         }
     }
 
-    /** The positions the client may have attacked from: where it stands, or each seat it may be held in. */
+    /** The positions the client may have attacked from: where it stands, or each seat its vehicle may hold it in. */
     public List<Vec3> getAttackOrigins() {
-        return attackOrigins(player);
-    }
-
-    /** The positions {@code player}'s client may have attacked from. */
-    public static List<Vec3> attackOrigins(CultPlayer player) {
         PacketEntity self = player.compensatedEntities.getSelf();
         PacketEntity riding = self.getRiding();
         if (riding == null) {
-            return List.of(new Vec3(player.x, player.y, player.z));
+            return List.of(player.pickPosition());
         }
-        // Minecraft#tick picks and attacks before ClientLevel#tickEntities seats the player.
-        if (player.compensatedEntities.picksFromHeldSeat()) return player.compensatedEntities.pickPositions();
+        if (player.compensatedEntities.seatsRidersAtRideTick()) {
+            List<Vec3> pickSeats = player.compensatedEntities.pickSeats();
+            if (!pickSeats.isEmpty()) return pickSeats;
+        }
 
-        List<Vec3> packetDerivedOrigins = getMountedPacketDerivedOrigins(player, self, riding);
+        List<Vec3> packetDerivedOrigins = player.compensatedEntities.seatCandidates(riding);
 
         // Each mounted candidate comes from packet/transaction-proven vehicle
         // interpolation state. Do not keep a separate vehicle-id latch for the
@@ -621,40 +608,20 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
         return packetDerivedOrigins;
     }
 
-    private static List<Vec3> getMountedPacketDerivedOrigins(
-            CultPlayer player, PacketEntity self, PacketEntity riding) {
-        List<Vec3> candidates = new ArrayList<>();
-        // Entity#positionRider seats from the vehicle's position, not a shell a shulker's peek opened.
-        for (SimpleCollisionBox vehicleBox : riding.getPositionCollisionBoxCandidates()) {
-            candidates.add(BoundingBoxSize.getRidingOffsetFromVehicle(riding, self, player, vehicleBox));
-        }
-        if (candidates.isEmpty()) {
-            candidates.add(BoundingBoxSize.getRidingOffsetFromVehicle(riding, self, player));
-        }
-        return candidates;
-    }
-
     private String checkReach(
-            PacketEntity reachEntity,
-            List<Vec3> fromCandidates,
-            List<Double> eyeHeights,
-            AttackReach reach,
-            boolean isPrediction) {
+            PacketEntity reachEntity, List<Vec3> fromCandidates, AttackReach reach, boolean isPrediction) {
         return checkReach(
                 getReachBox(reachEntity),
                 getReachSize(reachEntity),
                 reachEntity.type,
                 isEnforced(reachEntity),
                 fromCandidates,
-                eyeHeights,
+                player.pickEyeScale(),
                 reach,
                 isPrediction);
     }
 
-    /**
-     * {@code reachEntity}'s lag-compensated box as the client's pick sees it. An end crystal's is its 2 by 2 type box,
-     * which a crystal riding another entity holds at the seat Entity#positionRider gives it, not at its last packet.
-     */
+    /** {@code reachEntity}'s lag-compensated box as the client's pick sees it. */
     public SimpleCollisionBox getReachBox(PacketEntity reachEntity) {
         SimpleCollisionBox box = getTargetBox(reachEntity);
         if (player.isBedrockMovement()) box.expand(BEDROCK_PICK_MARGIN);
@@ -676,7 +643,13 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
     }
 
     private SimpleCollisionBox getTargetBox(PacketEntity reachEntity) {
-        // For a Bedrock client Cult models the one float position the client shows, so no packet-position margin.
+        if (reachEntity.type == EntityTypeIds.END_CRYSTAL && !player.isBedrockMovement()) { // Hardcode end crystal box
+            return new SimpleCollisionBox(
+                    reachEntity.desyncClientPos.subtract(1, 0, 1), reachEntity.desyncClientPos.add(1, 2, 1));
+        }
+
+        // For a Bedrock client Cult models float positions and the range of positions a pending move spans; the
+        // packet-position margin covers neither.
         SimpleCollisionBox movementBox = reachEntity.toBoundingBox(
                 player,
                 player.isBedrockMovement()
@@ -703,9 +676,9 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
             double width = reachEntity.leastPoseWidth();
             return new Vec3(width, reachEntity.leastPoseHeight(), width);
         }
-        // BoundingBoxSize scales linearly and sizes a sitting camel by its pose; the goat's long jump and the warden's
-        // digging and emerging poses still take the standing size.
-        double least = reachEntity.leastScale() / reachEntity.scale;
+        // BoundingBoxSize scales linearly; the camel's sitting, the goat's long jump and the warden's digging and
+        // emerging poses still take the standing size.
+        double least = reachEntity.leastScale() / reachEntity.dimensionScale;
         double width = least
                 * Math.max(
                         BoundingBoxSize.getWidth(player, reachEntity),
@@ -723,12 +696,12 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
             int type,
             boolean enforced,
             List<Vec3> fromCandidates,
-            List<Double> eyeHeights,
+            double eyeScale,
             AttackReach reach,
             boolean isPrediction) {
         targetBox = measuredBox(targetBox);
 
-        measureBest(targetBox, targetSize, fromCandidates, eyeHeights, reach, isPrediction);
+        measureBest(targetBox, targetSize, fromCandidates, eyeScale, reach, isPrediction);
 
         if (enforced) {
             if (bestDistance == Double.POSITIVE_INFINITY) {
@@ -748,14 +721,14 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
     }
 
     /**
-     * Measures the least-flagging selection of the look at {@code targetBox} from each of {@code eyeHeights} above
-     * each of {@code fromCandidates}.
+     * Measures the least-flagging selection of the look at {@code targetBox} from the eyes at {@code fromCandidates},
+     * their heights at this dimension scale.
      */
     private void measureBest(
             SimpleCollisionBox targetBox,
             Vec3 targetSize,
             List<Vec3> fromCandidates,
-            List<Double> eyeHeights,
+            double scale,
             AttackReach reach,
             boolean isPrediction) {
         this.targetSize = targetSize;
@@ -767,7 +740,9 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
         int lookCount = addLook(0, player.xRot, player.yRot);
         // If we are a tick behind, we don't know their next look so don't bother doing this
         if (!isPrediction) {
-            lookCount = addLook(lookCount, player.lastTickXRot, player.lastTickYRot);
+            lookCount = picksAlongHead()
+                    ? addLook(lookCount, player.headYaw, player.yRot)
+                    : addLook(lookCount, player.lastTickXRot, player.lastTickYRot);
         }
 
         // The item ray looks along Entity#getHeadLookAngle: the pitch, with the yaw of LocalPlayer#yHeadRot.
@@ -787,8 +762,8 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
             double lookZ = looks[look * 3 + 2];
             for (int candidate = 0; candidate < fromCandidates.size(); candidate++) {
                 Vec3 from = fromCandidates.get(candidate);
-                for (int height = 0; height < eyeHeights.size(); height++) {
-                    double eyeY = from.y + eyeHeights.get(height);
+                for (double height : EYE_HEIGHTS) {
+                    double eyeY = from.y + height * scale;
                     if (look < viewLooks) {
                         measureView(targetBox, from.x, eyeY, from.z, lookX, lookY, lookZ, reach);
                     } else {
@@ -798,16 +773,12 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                 }
             }
         }
-        if (headArc) measureHeadArc(targetBox, fromCandidates, eyeHeights, reach, lookCount);
+        if (headArc) measureHeadArc(targetBox, fromCandidates, reach, scale, lookCount);
     }
 
     // Of the head yaws the arc allows, the one nearest the yaw from each eye to the target's center.
     private void measureHeadArc(
-            SimpleCollisionBox targetBox,
-            List<Vec3> fromCandidates,
-            List<Double> eyeHeights,
-            AttackReach reach,
-            int slot) {
+            SimpleCollisionBox targetBox, List<Vec3> fromCandidates, AttackReach reach, double scale, int slot) {
         double centerX = (targetBox.minX + targetBox.maxX) / 2.0;
         double centerZ = (targetBox.minZ + targetBox.maxZ) / 2.0;
         float from = player.headArcFrom;
@@ -822,8 +793,8 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
             double lookX = looks[slot * 3];
             double lookY = looks[slot * 3 + 1];
             double lookZ = looks[slot * 3 + 2];
-            for (int height = 0; height < eyeHeights.size(); height++) {
-                measureItem(targetBox, eye.x, eye.y + eyeHeights.get(height), eye.z, lookX, lookY, lookZ, reach);
+            for (double height : EYE_HEIGHTS) {
+                measureItem(targetBox, eye.x, eye.y + height * scale, eye.z, lookX, lookY, lookZ, reach);
                 if (bestDistance == 0 && excess() <= 0) return;
             }
         }
@@ -1250,10 +1221,10 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
     public boolean measuresBeyondReach(PacketEntity target) {
         SimpleCollisionBox box = measuredBox(target);
         double max = AttackReach.capture(player, visibility).maxClosestDistance();
-        List<Double> eyeHeights = player.getPossibleEyeHeights();
+        double scale = player.pickEyeScale();
         for (Vec3 from : getAttackOrigins()) {
-            for (double height : eyeHeights) {
-                if (nearest(box, from.x, from.y + height, from.z) <= max) return false;
+            for (double height : EYE_HEIGHTS) {
+                if (nearest(box, from.x, from.y + height * scale, from.z) <= max) return false;
             }
         }
         return true;
@@ -1277,7 +1248,8 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
 
         if (entity.type == EntityTypeIds.ARMOR_STAND) return false;
 
-        if (player.isBedrockMovement() && player.compensatedEntities.isUntrackedRider(entity)) return false;
+        // Riders outside the local player's own riding tree have no simulated position.
+        if (player.compensatedEntities.isUntrackedRider(entity)) return false;
 
         return player.gamemode != GameMode.SPECTATOR;
     }

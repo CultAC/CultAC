@@ -295,10 +295,20 @@ public abstract class LeasedJobs<J> {
 
     /** Owes the service {@code job}'s result until it takes it; completes after the first attempt. */
     protected final CompletableFuture<Void> report(J job, boolean ok, String message) {
+        return report(job, ok, message, false);
+    }
+
+    /** Reports a job nothing ran, which the service may hand out again; one that knows no {@code retry} ends it. */
+    protected final CompletableFuture<Void> reportUnrun(J job, String message) {
+        return report(job, false, message, true);
+    }
+
+    private CompletableFuture<Void> report(J job, boolean ok, String message, boolean retry) {
         JsonObject body = new JsonObject();
         body.addProperty("server", serverId);
         body.addProperty("ok", ok);
         body.addProperty("message", message);
+        if (retry) body.addProperty("retry", true);
         handled.owe(id(job));
         return deliver(id(job), body.toString());
     }

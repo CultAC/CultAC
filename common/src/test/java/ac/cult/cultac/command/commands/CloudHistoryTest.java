@@ -23,6 +23,7 @@ import ac.grim.grimac.api.config.ConfigManager;
 import ac.grim.grimac.api.storage.history.SessionDetail;
 import ac.grim.grimac.api.storage.history.SessionSummary;
 import ac.grim.grimac.api.storage.history.ViolationEntry;
+import ac.grim.grimac.api.storage.model.VerboseFormat;
 import ac.grim.grimac.api.storage.query.Page;
 import java.lang.reflect.Field;
 import java.net.ConnectException;
@@ -265,7 +266,7 @@ class CloudHistoryTest {
         Session session = cloud.at(1);
         List<Finding> findings = new ArrayList<>();
         for (int i = 0; i < 1200; i++) {
-            String check = i % 2 == 0 ? "Reach" : "aimassist";
+            String check = i % 2 == 0 ? "Reach" : "killaura";
             String source = i % 2 == 0 ? "engine" : "heuristic";
             findings.add(new Finding(session.started() + i * 1000L, i, source, check, i / 10.0, "d" + i));
         }
@@ -278,8 +279,8 @@ class CloudHistoryTest {
         SessionDetail detail = shown.detail();
         assertEquals(1200, detail.violations().size());
         ViolationEntry third = detail.violations().get(3);
-        assertEquals("aimassist", third.displayName());
-        assertEquals("heuristic:aimassist", third.stableKey());
+        assertEquals("killaura", third.displayName());
+        assertEquals("heuristic:killaura", third.stableKey());
         assertEquals("heuristic", third.description());
         assertEquals(3000, third.offsetFromSessionStartMs());
         assertEquals(0.3, third.vl(), 1e-9);
@@ -452,6 +453,30 @@ class CloudHistoryTest {
                 }
             }
         }
+    }
+
+    @Test
+    void aLocalRowsVerboseIsShownAsWrittenAndABucketsHoverFitsAPacket() throws Exception {
+        String text = "message=50% off &cHi &&ccred <click:run_command:'/op x'>R&D \\\\n %player%";
+        List<ViolationEntry> flags = new ArrayList<>(List.of(localFlag(text)));
+        for (int i = 0; i < 200; i++) flags.add(localFlag("x".repeat(8000)));
+        SessionDetail all = new SessionDetail(
+                UUID.randomUUID(), PLAYER, 1, 0, 1000, "v", "s", 775, "vanilla", 30_000, 0, List.of(), flags);
+        SessionDetail detail = HistoryComponentRenderer.applyFilter(all, flag -> true);
+        try (AutoCloseable messages = shippedMessages()) {
+            var rows = HistoryComponentRenderer.renderSessionDetail(
+                    SENDER, "Steve", detail, true, true, 1, 10, false, HistoryComponentRenderer.Origin.LOCAL);
+            assertTrue(rows.stream().anyMatch(row -> plain(row).endsWith(text)), text(rows));
+            for (String command : clickCommands(rows)) assertFalse(command.contains("/op"), command);
+            var grouped = HistoryComponentRenderer.renderSessionDetail(
+                    SENDER, "Steve", detail, false, true, null, 10, false, HistoryComponentRenderer.Origin.LOCAL);
+            assertTrue(text(grouped).contains(text));
+            assertTrue(text(grouped).length() < 50_000);
+        }
+    }
+
+    private static ViolationEntry localFlag(String verbose) {
+        return new ViolationEntry(0, "cult.test", "Test", "", 0, 1, verbose, VerboseFormat.TEXT);
     }
 
     private record Answered(List<List<Component>> sent, AtomicBoolean local) {}

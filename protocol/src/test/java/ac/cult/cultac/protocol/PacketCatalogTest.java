@@ -9,6 +9,7 @@ import ac.cult.cultac.protocol.packet.Packets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.testing.CodecFixture;
+import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import java.lang.reflect.Field;
@@ -22,6 +23,32 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 class PacketCatalogTest {
+    @Test
+    void chunkCachePacketsDecodeSignedCenterAndRadiusOnEveryWire() {
+        for (var version : ProtocolVersion.values()) {
+            var data = ProtocolData.load(version);
+            var connection = new CodecFixture(ProtocolRuntime.create(data));
+            connection.phase(ConnectionPhase.PLAY);
+            var packets = data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND);
+            ByteBuf bytes = Unpooled.buffer();
+            try {
+                Wire.writeVarInt(bytes, -129);
+                Wire.writeVarInt(bytes, 256);
+                var center = connection.read(
+                        ClientboundPackets.SET_CHUNK_CACHE_CENTER, packets.id("minecraft:set_chunk_cache_center"), bytes);
+                assertEquals(-129, center.x());
+                assertEquals(256, center.z());
+                bytes.clear();
+                Wire.writeVarInt(bytes, 3);
+                var radius = connection.read(
+                        ClientboundPackets.SET_CHUNK_CACHE_RADIUS, packets.id("minecraft:set_chunk_cache_radius"), bytes);
+                assertEquals(3, radius.radius());
+            } finally {
+                bytes.release();
+            }
+        }
+    }
+
     @Test
     void everyDeclaredWireNameExistsOnSomeVerifiedVersion() {
         List<ProtocolData> versions =

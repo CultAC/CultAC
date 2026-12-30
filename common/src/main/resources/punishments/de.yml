@@ -24,7 +24,6 @@ Punishments:
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     # Schwellenwert:Intervall Befehl
     #
     # Beispiel, um den Spieler mit der Meldung "Falsche Bewegung!" nach 100 Verstößen zu kicken, ohne Intervall
@@ -162,4 +161,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 5
 
-cult-config-version: 7
+cult-config-version: 6

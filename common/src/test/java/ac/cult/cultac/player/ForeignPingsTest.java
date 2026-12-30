@@ -7,6 +7,17 @@ import org.junit.jupiter.api.Test;
 class ForeignPingsTest {
 
     @Test
+    void emptyOperationsDoNotRequireAllocation() {
+        var pings = new ForeignPings();
+        assertEquals(false, pings.contains(-1));
+        pings.remove(-1);
+        pings.add(-1);
+        assertEquals(true, pings.contains(-1));
+        pings.remove(-1);
+        assertEquals(false, pings.contains(-1));
+    }
+
+    @Test
     void evictionForgetsOnlyTheOldestCopy() {
         var pings = new ForeignPings();
         pings.add(-40_000);

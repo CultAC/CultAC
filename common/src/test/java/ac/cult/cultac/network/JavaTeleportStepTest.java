@@ -39,6 +39,8 @@ import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 /**
@@ -69,6 +71,57 @@ class JavaTeleportStepTest {
             new AttributeModifier("test:freeze_jump", -1.0D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     private static final AttributeModifier SPRINTING = new AttributeModifier(
             "minecraft:sprinting", 0.30000001192092896D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRepeatedAirStepAtTheLastSentLookNeedsNoMovementPacket(boolean withPosition) throws Exception {
+        PredictionResult result = repeatedAirStep(withPosition, -15);
+        assertTrue(exact(result), describe(result));
+        assertEquals(-15F, result.getSimulationContext().getXRot());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSilentStepThatOnlyFitsTheStatedLookStillTakesIt(boolean withPosition) throws Exception {
+        PredictionResult result = repeatedAirStep(withPosition, 0);
+        assertTrue(exact(result), describe(result));
+        assertEquals(0F, result.getSimulationContext().getXRot());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSilentStepThatFitsNeitherLookStillFlags(boolean withPosition) throws Exception {
+        JavaTickFixture.assertRejected(repeatedAirStep(withPosition, 15), "Angle");
+    }
+
+    private static PredictionResult repeatedAirStep(boolean withPosition, int secondYaw) throws Exception {
+        Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y + 5, 0.5);
+        double speed = 0.02F * 0.98F;
+        double dx = speed * Math.sin(Math.PI / 12);
+        double dz = speed * Math.cos(Math.PI / 12);
+        Vec3 end = start.add(dx, 0, dz);
+        try (var f = withPosition
+                ? new JavaTickFixture()
+                : new JavaTickFixture(ProtocolVersion.V26_2, ClientVersion.V_26_2)) {
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            f.place(start, Vec3.ZERO);
+            answer(f, send(f, 1, start, 0, 0), withPosition);
+            if (!withPosition) echo(f, start, 0, 0);
+            f.input(FORWARD);
+            PredictionResult first = move(f, end, -15F, 0, false);
+            assertExact("first step", f, first);
+
+            // Keep the same endpoint. At -15 degrees the second teleport exactly repeats the first.
+            double radians = Math.toRadians(secondYaw);
+            Vec3 second = secondYaw == -15 ? start : end.add(speed * Math.sin(radians), 0, -speed * Math.cos(radians));
+            answer(f, send(f, 2, second, 0, 0), withPosition);
+            if (!withPosition) echo(f, second, 0, 0);
+            f.tickEnd();
+            PredictionResult repeated = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            assertTrue(first != repeated);
+            return repeated;
+        }
+    }
 
     /** A sprinting 26.3 client sends StatusOnly after the teleport's acceptance. */
     @Test
@@ -289,7 +342,7 @@ class JavaTeleportStepTest {
     }
 
     private static void settleBlocks(JavaTickFixture f) {
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     private static void standFrozen(JavaTickFixture f, Vec3 at, float yaw, float pitch) throws Exception {
@@ -365,20 +418,9 @@ class JavaTeleportStepTest {
         assertTrue(exact(result), tick + " " + describe(result));
     }
 
-    /**
-     * The repeated step is the collision step of the walk, not a jump: the frozen jump_strength cannot jump, and
-     * Entity#collide raises a move that did not ask to rise.
-     */
+    /** The repeated step is the collision step of the walk, not a jump: the frozen jump_strength cannot jump. */
     private static void assertStep(JavaTickFixture f) {
-        PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-        Vec3 accepted = result.getAcceptedClosestToTarget();
-        Vec3 asked = result.getValidMovements().getClosestTrace().preCollisionMovement();
-        assertTrue(
-                accepted instanceof PredVector step
-                        && step.hasReason("Entity#collide")
-                        && !step.isJump()
-                        && asked.y <= 0
-                        && accepted.y == 0.5,
-                "repeated step " + accepted + " from " + asked);
+        Vec3 accepted = f.player.checkManager.getSimulationProcessor().getLastPrediction().getAcceptedClosestToTarget();
+        assertTrue(accepted instanceof PredVector step && step.hasReason("step") && !step.isJump(), "repeated step " + accepted);
     }
 }

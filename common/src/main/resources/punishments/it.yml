@@ -20,7 +20,6 @@ Punishments:
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     commands:
       - "100:40 [alert]"
       - "1:1 [log]"
@@ -148,4 +147,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 5
 
-cult-config-version: 7
+cult-config-version: 6

@@ -124,7 +124,7 @@ class RefusedPlacementPositionTest {
             for (int y = FLOOR_Y; y < FLOOR_Y + 8; y++) {
                 s.f.player.compensatedWorld.updateBlock(new BlockPos(1, y, 0), STONE);
             }
-            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             s.placement = AIR;
             var client = client(s, START);
             for (int level = 0; level < 6; level++) {
@@ -150,7 +150,7 @@ class RefusedPlacementPositionTest {
             for (int y = FLOOR_Y; y < FLOOR_Y + 8; y++) {
                 s.f.player.compensatedWorld.updateBlock(new BlockPos(1, y, 0), STONE);
             }
-            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             s.placement = AIR;
             s.answerLate = 3;
             var client = client(s, START);
@@ -345,6 +345,12 @@ class RefusedPlacementPositionTest {
         s.endTick();
         s.settle();
         return client;
+    }
+
+    private static void assertAt(Vec3 expected, Vec3 actual) {
+        assertEquals(expected.x, actual.x, 1.0E-6, actual.toString());
+        assertEquals(expected.y, actual.y, 1.0E-6, actual.toString());
+        assertEquals(expected.z, actual.z, 1.0E-6, actual.toString());
     }
 
     private static double jumpHeight() {

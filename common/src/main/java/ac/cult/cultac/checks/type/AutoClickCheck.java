@@ -4,6 +4,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -22,7 +23,6 @@ import ac.cult.cultac.utils.anticheat.StringReturner;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.math.CultMath;
-import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.Ray;
@@ -38,23 +38,26 @@ import org.jetbrains.annotations.Nullable;
  * @author Inspired and originally written Sim0n
  * Correct digging logic by DefineOutside
  */
-public abstract class AutoClickCheck extends Check implements CheckListener, ClientTickEndListener {
+public abstract class AutoClickCheck extends Check implements ClientTickEndListener, RejectedTickListener {
     /**
      * KeyboardHandler#keyPress clicks a key mapping on every key-repeat event and Minecraft#handleKeybinds runs one
-     * startUseItem per click, so a use key bound to a held keyboard key uses at the system's key-repeat rate, one
-     * repeat every fixed period. A repeat faster than one per client tick fills every tick with one or two uses.
+     * startAttack or startUseItem per click, so an attack or use key bound to a held keyboard key clicks at the
+     * system's key-repeat rate, one repeat every fixed period. A repeat faster than one per client tick fills every
+     * tick with one or two clicks.
      */
-    private static final int MAX_REPEAT_USES_PER_TICK = 2;
+    private static final int MAX_REPEAT_CLICKS_PER_TICK = 2;
     /** Repeats per client tick, from one per tick up to the fastest system key repeat. */
     private static final double MIN_REPEAT_RATE = 1;
     private static final double MAX_REPEAT_RATE = 50.0 / 30.0;
     /**
-     * Fixed-period repeats counted into ticks keep each running use count within one of rate times ticks, and the frame
-     * that polls a repeat can hand it to the next tick: every count lies on a band two uses wide.
+     * Fixed-period repeats counted into ticks keep each running click count near rate times ticks, and the frame that
+     * polls a repeat can hand it to the next tick.
      */
     private static final double REPEAT_BAND = 2;
     /** Client ticks of one repeat rate that tell a held key from a run of single presses. */
     private static final int REPEAT_PROOF_TICKS = 40;
+    /** Client ticks over which the rate of an attack run is judged. */
+    private static final int STEADY_ATTACK_TICKS = 400;
     private static final long TICK_MILLIS = 50;
 
     /** A click at its arrival, in the client tick that made it, with the client's clock at the end of the tick before. */
@@ -80,8 +83,11 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     // True after dig actions went by unseen: a swing may be a dig's until the next dig action shows otherwise.
     private boolean diggingUnknown;
 
-    // The next swing in this client tick is a stab's click, whatever dig is open.
-    private boolean stabSwing;
+    /** The key a click is made with. */
+    private enum ClickKey {
+        ATTACK,
+        USE
+    }
 
     /** The packets Minecraft#startUseItem sends of one use, in its order, while each hand passes. */
     private enum UseStep {
@@ -97,23 +103,33 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private @Nullable Hand useSwingHand;
     // The hand the use packet being handled is predicted to swing.
     private @Nullable Hand predictedUseSwing;
-    // The uses the client started this client tick, whether they swung or passed.
-    private int tickUses;
-    // This client tick holds a click a held use key does not send: an attack, a bare swing or too many uses.
+    // An attack's swing is still to come.
+    private boolean attackSwing;
+    // The key of this client tick's first click, and the clicks: attacks, and the uses it started, swung or passed.
+    private @Nullable ClickKey tickKey;
+    private int tickClicks;
+    // This client tick holds clicks one held key does not send: a bare swing, both keys' clicks or too many of one's.
     private boolean tickBroken;
-    // Running use counts of the held-key run, by run tick, for the last REPEAT_PROOF_TICKS ticks.
-    private final int[] runUses = new int[REPEAT_PROOF_TICKS + 1];
+    // The key of the held-key run.
+    private @Nullable ClickKey runKey;
+    // Running click counts of the held-key run, by run tick, for the last STEADY_ATTACK_TICKS ticks.
+    private final int[] runClicks = new int[STEADY_ATTACK_TICKS + 1];
     private int runTicks;
+    /** The client ticks that prove an attack run. */
+    private int attackProofTicks = REPEAT_PROOF_TICKS;
     private double runRateMin = MIN_REPEAT_RATE;
     private double runRateMax = MAX_REPEAT_RATE;
-    private final List<Click> pendingUseClicks = new ArrayList<>();
+    private final List<Click> pendingClicks = new ArrayList<>();
+    /** Client ticks a held attack key's clicks took, and their count at the first of the samples. */
+    private int heldAttackTicks;
+    private int firstSampleHeldAttackTicks;
 
     /** The value a break sets MultiPlayerGameMode#destroyDelay to. */
     private static final int BREAK_DELAY = 5;
     /** The client ticks around a click whose single swings count with it. */
     private static final int CLICK_RUN_TICKS = 20;
     /** The swings a client's uses and its dig make in those ticks. */
-    private static final int MAX_HELD_CLICKS = CLICK_RUN_TICKS * (MAX_REPEAT_USES_PER_TICK + 1);
+    private static final int MAX_HELD_CLICKS = CLICK_RUN_TICKS * (MAX_REPEAT_CLICKS_PER_TICK + 1);
 
     /** A click, or a swing Minecraft#continueAttack makes where no click is near. */
     private record HeldClick(Click click, boolean continued) {}
@@ -159,7 +175,6 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         diggingLocation = null;
         lastDiggingAction = PlayerAction.STOP_DESTROY_BLOCK;
         diggingUnknown = true;
-        stabSwing = false;
         destroyTarget = null;
         breakDelay = 0;
         tickStarts = 0;
@@ -171,10 +186,13 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         useSwingHand = null;
         predictedUseSwing = null;
         useStep = null;
-        tickUses = 0;
+        attackSwing = false;
+        tickKey = null;
+        tickClicks = 0;
         tickBroken = false;
+        attackProofTicks = REPEAT_PROOF_TICKS;
         resetRun();
-        pendingUseClicks.clear();
+        pendingClicks.clear();
     }
 
     /** ClientPacketListener#handleLogin makes a new MultiPlayerGameMode, which has dug nothing. */
@@ -234,11 +252,12 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
                 if (diggingLocation != null) lastDigging.setRaw(-6);
                 diggingLocation = null;
                 break;
-            case STAB: // Minecraft#startAttack swings right after it on 1.21.11; an open dig stays open.
+            case STAB: // Minecraft#startAttack's click with a piercing weapon.
                 countClickRun();
-                stabSwing = true;
+                lastDiggingAction = action.action();
                 break;
             default:
+                lastDiggingAction = action.action();
                 break;
         }
     }
@@ -246,13 +265,14 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private void handleSwing(Hand hand) {
         boolean useClick = useSwingHand == hand;
         boolean bareSwing = !useClick && !tickInteracted;
+        boolean attackClick = attackSwing && hand == Hand.MAIN_HAND;
         useSwingHand = null;
-        boolean counted = !diggingUnknown && (stabSwing || !lastDigging.hasOccurredSince(2));
-        stabSwing = false;
+        attackSwing = false;
         useStep = null;
+        boolean counted = !diggingUnknown && !lastDigging.hasOccurredSince(2);
 
-        if (useClick && !tickBroken) {
-            if (counted) pendingUseClicks.add(click());
+        if ((useClick || attackClick) && !tickBroken) {
+            if (counted) pendingClicks.add(click());
             return;
         }
 
@@ -340,32 +360,50 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         return false;
     }
 
-    private boolean repeatsUseKey() {
+    private boolean repeatsHeldKey() {
         if (player.isBedrockMovement()) return false;
         // An older client sends no tick ends to count its repeats by.
         return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
     }
 
+    /** A click of {@code key}, by its first packet. */
+    private void startClick(ClickKey key) {
+        if (tickKey == null) tickKey = key;
+        if (++tickClicks > MAX_REPEAT_CLICKS_PER_TICK || tickKey != key) {
+            breakRepeatRun();
+            countClickRun();
+        }
+    }
+
     private void breakRepeatRun() {
         tickBroken = true;
+        endRun();
+    }
+
+    private void endRun() {
+        // The held key's own clicks of the tick that ends its run.
+        if (runKey == ClickKey.ATTACK && tickKey == ClickKey.ATTACK && runTicks >= attackProofTicks) {
+            pendingClicks.clear();
+        }
         resetRun();
-        flushPendingUseClicks();
+        flushPendingClicks();
     }
 
     private void resetRun() {
+        runKey = null;
         runTicks = 0;
-        runUses[0] = 0;
+        runClicks[0] = 0;
         runRateMin = MIN_REPEAT_RATE;
         runRateMax = MAX_REPEAT_RATE;
     }
 
-    /** Whether the run, with {@code uses} more in its next tick, still lies on one repeat rate's band. */
-    private boolean extendRun(int uses) {
+    /** Whether the run, with {@code clicks} more in its next tick, still lies on one repeat rate's band. */
+    private boolean extendRun(int clicks, int bandTicks) {
         int tick = runTicks + 1;
-        int total = runUses[runTicks % runUses.length] + uses;
+        int total = runClicks[runTicks % runClicks.length] + clicks;
         double min = runRateMin, max = runRateMax;
-        for (int ticks = 1; ticks <= Math.min(tick, REPEAT_PROOF_TICKS); ticks++) {
-            int between = total - runUses[(tick - ticks) % runUses.length];
+        for (int ticks = 1; ticks <= Math.min(tick, bandTicks); ticks++) {
+            int between = total - runClicks[(tick - ticks) % runClicks.length];
             min = Math.max(min, (between - REPEAT_BAND) / ticks);
             max = Math.min(max, (between + REPEAT_BAND) / ticks);
         }
@@ -373,13 +411,13 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         runRateMin = min;
         runRateMax = max;
         runTicks = tick;
-        runUses[tick % runUses.length] = total;
+        runClicks[tick % runClicks.length] = total;
         return true;
     }
 
-    private void flushPendingUseClicks() {
-        for (Click click : pendingUseClicks) countClick(click);
-        pendingUseClicks.clear();
+    private void flushPendingClicks() {
+        for (Click click : pendingClicks) countClick(click);
+        pendingClicks.clear();
     }
 
     private Click click() {
@@ -389,11 +427,13 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     /**
      * Minecraft#tick handles clicks and keeps running while the connection stalls, and the ticks it queued arrive
      * together: clicks made over more client ticks than the time between their arrivals took those ticks, as far as the
-     * client's clock advanced over them past the time earlier clicks took.
+     * client's clock advanced over them past the time earlier clicks took. A held attack key's ticks between them are
+     * the held key's time.
      */
     private void addSample(Click click) {
         if (samples.isEmpty()) {
             firstSample = new Click(click.arrival(), click.tick(), Math.max(click.clock(), clickedUntil));
+            firstSampleHeldAttackTicks = heldAttackTicks;
         }
         samples.add(click.arrival());
 
@@ -403,8 +443,14 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
                     (click.tick() - firstSample.tick()) * TICK_MILLIS,
                     TimeUnit.NANOSECONDS.toMillis(click.clock() - firstSample.clock()));
             double clicksPerSecond = ticked <= 0 ? arrived : Math.min(arrived, samples.size() * 1000 / ticked);
+            long held = (heldAttackTicks - firstSampleHeldAttackTicks) * TICK_MILLIS;
+            if (held > 0) {
+                clicksPerSecond = samples.size() * 1000 / Math.max(1, samples.size() * 1000 / clicksPerSecond - held);
+            }
             if (clicksPerSecond <= maxClicksPerSecond()) {
-                clickedUntil = firstSample.clock() + (long) (samples.size() / maxClicksPerSecond() * 1E9);
+                clickedUntil = firstSample.clock()
+                        + TimeUnit.MILLISECONDS.toNanos(held)
+                        + (long) (samples.size() / maxClicksPerSecond() * 1E9);
             }
             handle(clicksPerSecond);
             samples.clear();
@@ -413,17 +459,34 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
 
     private void endRepeatTick() {
         endContinuedSwing();
-        if (!tickBroken && tickUses > 0 && extendRun(tickUses)) {
-            if (runTicks >= REPEAT_PROOF_TICKS) pendingUseClicks.clear();
-        } else {
-            resetRun();
-            flushPendingUseClicks();
-        }
+        if (!tickBroken) extendOrEndRun();
         useSwingHand = null;
         predictedUseSwing = null;
         useStep = null;
-        tickUses = 0;
+        attackSwing = false;
+        tickKey = null;
+        tickClicks = 0;
         tickBroken = false;
+    }
+
+    private void extendOrEndRun() {
+        if (tickKey == null || runKey != null && runKey != tickKey) {
+            endRun();
+            return;
+        }
+        boolean attacks = tickKey == ClickKey.ATTACK;
+        if (!extendRun(tickClicks, attacks ? STEADY_ATTACK_TICKS : REPEAT_PROOF_TICKS)) {
+            endRun();
+            if (attacks) attackProofTicks = STEADY_ATTACK_TICKS;
+            return;
+        }
+        runKey = tickKey;
+        int proofTicks = attacks ? attackProofTicks : REPEAT_PROOF_TICKS;
+        if (runTicks < proofTicks) return;
+        pendingClicks.clear();
+        if (!attacks) return;
+        heldAttackTicks += runTicks == proofTicks ? proofTicks : 1;
+        if (runTicks >= STEADY_ATTACK_TICKS) attackProofTicks = REPEAT_PROOF_TICKS;
     }
 
     @CultPacketHandler
@@ -450,7 +513,7 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
      * packet is predicted, before its receive handlers.
      */
     public void onPredictedUseSwing(Hand hand) {
-        if (repeatsUseKey()) predictedUseSwing = hand;
+        if (repeatsHeldKey()) predictedUseSwing = hand;
     }
 
     /** A packet that does not follow the last one in Minecraft#startUseItem's order starts the next use. */
@@ -458,10 +521,7 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         endClickedDig();
         boolean starts = useStep == null || step.compareTo(useStep) <= 0;
         useStep = step;
-        if (starts && ++tickUses > MAX_REPEAT_USES_PER_TICK) {
-            breakRepeatRun();
-            countClickRun();
-        }
+        if (starts) startClick(ClickKey.USE);
     }
 
     private void takePredictedUseSwing() {
@@ -473,12 +533,16 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     public void onInteract(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
         useSwingHand = null;
+        attackSwing = false;
         endClickedDig();
         tickInteracted |= packet.action() != InteractAction.ATTACK;
-        // Minecraft#handleKeybinds handles every attack click before the tick's use clicks.
         if (packet.action() == InteractAction.ATTACK) {
-            breakRepeatRun();
+            // Minecraft#startAttack swings after each attack.
+            attackSwing = repeatsHeldKey();
+            startClick(ClickKey.ATTACK);
             countClickRun();
+        } else if (tickKey == ClickKey.ATTACK) {
+            breakRepeatRun();
         }
     }
 
@@ -489,50 +553,64 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         handleSwing(packet.hand());
     }
 
-    @Override
-    public void onPlayerTickEnd(PacketReceiveEvent event) {
+    private void endClientTick() {
         endRepeatTick();
         clientTick++;
         clientClock = Math.min(
                 System.nanoTime(),
                 Math.max(clientClock + TimeUnit.MILLISECONDS.toNanos(TICK_MILLIS), player.playerClockAtLeast()));
-        stabSwing = false;
-        if (diggingLocation == null) return;
-        // While it steers a vehicle, a rider's lastX, lastY and lastZ are the vehicle's.
-        List<Vec3> seats = player.compensatedEntities.lastRideTickSeats();
-        if (seats.isEmpty()) {
-            if (isDiggingFrom(player.lastX, player.lastY, player.lastZ)) lastDigging.reset();
-            return;
-        }
-        for (Vec3 seat : seats) {
-            if (isDiggingFrom(seat.x, seat.y, seat.z)) {
-                lastDigging.reset();
-                return;
-            }
-        }
     }
 
-    private boolean isDiggingFrom(double x, double y, double z) {
-        double distanceSquared = CultMath.square(x - diggingLocation.getX())
-                + CultMath.square(y - diggingLocation.getY())
-                + CultMath.square(z - diggingLocation.getZ());
+    @Override
+    public void onRejectedTickMovement() {}
+
+    /**
+     * A client that stalled sends its queued ticks at once and DumbTimer rejects one past its backlog limit. The client
+     * ran it if real time has room for it by the Timer's clock, which bounds the ticks a client can claim.
+     */
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        if (player.checkManager.getCheck(TimerCheck.class).lastTickWithinRealTime()) endClientTick();
+    }
+
+    @Override
+    public void onPlayerTickEnd(PacketReceiveEvent event) {
+        endClientTick();
+        if (diggingLocation == null) return;
+        double x = player.lastX, y = player.lastY, z = player.lastZ;
+
         // If the player isn't within 10 blocks of the block they are digging, don't bother.
-        if (!(distanceSquared < 100)) return false;
-        // START_BREAK without FINISH_BREAK or CANCEL_BREAK
-        if (lastDiggingAction == PlayerAction.START_DESTROY_BLOCK) return true;
-        if (lastDiggingAction != PlayerAction.ABORT_DESTROY_BLOCK) return false;
-        // Buggy cancel digging: brute force eye height because desync
-        SimpleCollisionBox hitbox = new SimpleCollisionBox(diggingLocation).expand(0.1);
-        for (double eyeHeight : player.getPoseEyeHeights()) {
-            Ray trace = new Ray(player, x, y + eyeHeight, z, player.xRot, player.yRot);
-            Vector3dm eye = trace.getOrigin();
-            Vector3dm endVec = trace.getPointAtDistance(5);
-            if (ReachUtils.isVecInside(hitbox, eye)
-                    || ReachUtils.calculateIntercept(hitbox, eye, endVec).getFirst() != null) {
-                return true;
+        if (CultMath.square(x - diggingLocation.getX())
+                        + CultMath.square(y - diggingLocation.getY())
+                        + CultMath.square(z - diggingLocation.getZ())
+                < 100) {
+            if (lastDiggingAction
+                    == PlayerAction.START_DESTROY_BLOCK) { // START_BREAK without FINISH_BREAK or CANCEL_BREAK
+                lastDigging.reset();
+            } else if (lastDiggingAction == PlayerAction.ABORT_DESTROY_BLOCK) { // Buggy cancel digging
+                // Brute force eye height because desync
+                Vector3dm playerPos = new Vector3dm(x, y, z);
+                for (double eyeHeight : player.getPossibleEyeHeights()) {
+                    Ray trace = new Ray(
+                            player,
+                            playerPos.getX(),
+                            playerPos.getY() + eyeHeight,
+                            playerPos.getZ(),
+                            player.xRot,
+                            player.yRot);
+                    Vector3dm endVec = trace.getPointAtDistance(5);
+
+                    SimpleCollisionBox hitbox = new SimpleCollisionBox(diggingLocation).expand(0.1);
+                    Vector3dm intercept = ReachUtils.calculateIntercept(hitbox, playerPos, endVec)
+                            .getFirst();
+
+                    if (ReachUtils.isVecInside(hitbox, playerPos) || intercept != null) {
+                        lastDigging.reset();
+                        return;
+                    }
+                }
             }
         }
-        return false;
     }
 
     protected abstract double maxClicksPerSecond();

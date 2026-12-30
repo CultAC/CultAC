@@ -40,9 +40,7 @@ class EntityTypeViewRebuildDifferentialTest {
                 List.copyOf(entities.camels()),
                 List.copyOf(entities.poseCollisionCandidates()),
                 List.copyOf(entities.unknownCollisionCandidates()),
-                List.copyOf(entities.collisionOrPlayerCandidates()),
-                List.copyOf(entities.fishingHooks()),
-                List.copyOf(entities.ravagers()));
+                List.copyOf(entities.collisionOrPlayerCandidates()));
     }
 
     /** The views as the rebuild on every mutation left them: the same refresh, forced to run on this map. */
@@ -65,11 +63,6 @@ class EntityTypeViewRebuildDifferentialTest {
     @Test
     void everyViewMatchesAFullRebuildAfterEveryStep() throws Exception {
         runStreams(true);
-    }
-
-    @Test
-    void viewsReadAfterBatchesMatchAFullRebuild() throws Exception {
-        runStreams(false);
     }
 
     private static void runStreams(boolean readEveryStep) throws Exception {

@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -13,7 +14,6 @@ import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.player.User;
-import ac.cult.cultac.player.ClientVersionFixtures;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -48,7 +48,9 @@ class PhaseDismountTest {
         OfflineCultTestBootstrap.installConfig();
         channel = new EmbeddedChannel();
         player = new CultPlayer(TestUsers.create(new User.Profile(UUID.randomUUID(), "Dismount_Phase"), channel));
-        ClientVersionFixtures.setClientVersion(player, ClientVersion.V_1_21_11);
+        Field version = CultPlayer.class.getDeclaredField("resolvedClientVersion");
+        version.setAccessible(true);
+        version.set(player, ClientVersion.V_1_21_11);
         player.gamemode = GameMode.SURVIVAL;
         SetbackFixtures.setLoaded(player.getSetbackTeleportUtil(), true);
         player.checkManager.getSimulationProcessor().handleRespawn();
@@ -140,6 +142,16 @@ class PhaseDismountTest {
         assertEquals(0, phase.flags);
     }
 
+    @Test
+    void enteringANewBlockAfterAnAcknowledgedDismountStillFlags() throws Exception {
+        planks(6, 109, 5);
+        RecordingPhase phase = mountedBeforeAt(BEFORE_MOUNT);
+        rideTickSeat(SEAT);
+        acknowledgeTeleport(phase, new Vec3(5.5, SEAT.y, 5.5));
+        move(phase, new Vec3(5.75, SEAT.y, 5.5));
+        assertEquals(1, phase.flags);
+    }
+
     // From 26.3 the answer is ServerboundAcceptTeleportationPacket, which reaches Phase only as a teleport prediction.
     private void acknowledgeTeleport(RecordingPhase phase, Vec3 position) {
         PredictionResult result = mock(PredictionResult.class);
@@ -147,6 +159,8 @@ class PhaseDismountTest {
         when(teleport.getLocation()).thenReturn(position);
         when(result.getSetBackData()).thenReturn(teleport);
         when(result.isTeleport()).thenReturn(true);
+        player.compensatedEntities.onAcceptedPosition();
+        assertTrue(player.compensatedEntities.rodeLastClientTick());
         phase.onPredictionComplete(new PredictionComplete(result));
         at(position);
     }

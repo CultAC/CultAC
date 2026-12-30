@@ -37,13 +37,11 @@ class UseLegalityTransitionTest {
             var player = survival(fixture, item("minecraft:bread", 2));
             var sent = gameMode(player, 1);
             ackPrecedingPing(player, sent);
-            // MultiPlayerGameMode#setLocalMode sets the mode and its abilities in one call, at the bundled proof.
-            assertEquals(GameMode.SURVIVAL, player.gamemode);
+            assertEquals(GameMode.CREATIVE, player.gamemode);
             assertFalse(player.isInvulnerable);
             assertOffhandRefused(player, 1);
 
             ackTrailingProof(player, sent);
-            assertEquals(GameMode.CREATIVE, player.gamemode);
             assertTrue(player.isInvulnerable);
             assertTrue(player.canInstabuild);
             useOffhand(player, 2);

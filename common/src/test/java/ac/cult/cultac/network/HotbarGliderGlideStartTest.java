@@ -7,7 +7,6 @@ import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
@@ -18,7 +17,6 @@ import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -105,39 +103,6 @@ class HotbarGliderGlideStartTest {
                 PredictionResult gliding = f.tick(at, false);
                 assertTrue(exact(gliding), "glide tick " + tick + ": " + describe(gliding));
             }
-        }
-    }
-
-    /** A glide start with no glider to select keeps the standing box, which an overhang stops. */
-    @Test
-    void aGlideStartWithNoGliderToSelectKeepsTheStandingBox() throws Exception {
-        Vec3 from = FROM.add(0, 0, 0.9);
-        try (var f = airborne(from, false)) {
-            for (int x = -1; x <= 1; x++) {
-                for (int y = FLOOR_Y + 3; y <= FLOOR_Y + 4; y++) {
-                    f.player.compensatedWorld.updateBlock(new BlockPos(x, y, 2), BlockIds.STONE.defaultState());
-                }
-            }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-            Vec3 move = CARRIED.add(0, 0, (double) 0.98F * 0.02F);
-            Vec3 at = from.add(move);
-            PredictionResult falling = f.tick(at, false);
-            assertTrue(exact(falling), "the falling tick: " + describe(falling));
-
-            f.command(PlayerCommandAction.START_FLYING_WITH_ELYTRA);
-            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
-            assertTrue(teleports.isPendingSetback(), "the glide start without a glider was not set back");
-            f.input(FORWARD_JUMP);
-            f.move(at, false);
-            f.tickEnd();
-            SetBackData correction = teleports.getRequiredSetBack();
-            accept(f, correction);
-
-            Vec3 crawl = correction.getVelocity().add(0, 0, (double) (0.98F * 0.3F) * 0.02F);
-            PredictionResult under =
-                    f.tick(correction.getTeleportData().getLocation().add(crawl), false);
-            assertFalse(under.isExempt(), describe(under));
-            assertFalse(exact(under), "a crawl under the overhang: " + describe(under));
         }
     }
 

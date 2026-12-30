@@ -21,10 +21,10 @@ public final class OcclusionGeometry {
     }
 
     /** One point in each remaining convex component; null face considers every entry face. */
-    static List<Vec3> visiblePoints(
+    public static List<Vec3> visiblePoints(
             Vec3 eye, SimpleCollisionBox target, Direction face, List<SimpleCollisionBox> occluders) {
         List<Vec3> points = new ArrayList<>();
-        findVisible(eye, target, face, occluders, null, null, Double.POSITIVE_INFINITY, points, false);
+        findVisible(eye, target, face, occluders, null, Double.POSITIVE_INFINITY, points, false);
         return points;
     }
 
@@ -37,7 +37,7 @@ public final class OcclusionGeometry {
             List<SimpleCollisionBox> masks,
             double range) {
         Boolean proof = OcclusionProofs.visible(eye, target, face, occluders, masks, range);
-        return proof != null ? proof : findVisible(eye, target, face, occluders, masks, null, range, null, false);
+        return proof != null ? proof : findVisible(eye, target, face, occluders, masks, range, null, false);
     }
 
     /**
@@ -48,20 +48,7 @@ public final class OcclusionGeometry {
     public static boolean hasEntityVisiblePoint(
             Vec3 eye, SimpleCollisionBox target, List<SimpleCollisionBox> occluders, double range) {
         Boolean proof = OcclusionProofs.visible(eye, target, null, occluders, null, range);
-        return proof != null ? proof : findVisible(eye, target, null, occluders, null, null, range, null, true);
-    }
-
-    /**
-     * A visible point {@code p} whose ray {@code r = p - eye} satisfies {@code n·r <= 0} for every normal in
-     * {@code rays}. The cheap proofs ignore that restriction, so this always clips exactly.
-     */
-    static boolean hasVisiblePointInCone(
-            Vec3 eye,
-            SimpleCollisionBox target,
-            List<SimpleCollisionBox> occluders,
-            List<ExactFraction[]> rays,
-            double range) {
-        return findVisible(eye, target, null, occluders, null, rays, range, null, false);
+        return proof != null ? proof : findVisible(eye, target, null, occluders, null, range, null, true);
     }
 
     /** A null output requests only existence, avoiding later faces and witness construction. */
@@ -71,7 +58,6 @@ public final class OcclusionGeometry {
             Direction face,
             List<SimpleCollisionBox> occluders,
             List<SimpleCollisionBox> masks,
-            List<ExactFraction[]> rays,
             double range,
             List<Vec3> visible,
             boolean touchingVisible) {
@@ -125,19 +111,6 @@ public final class OcclusionGeometry {
                     if (region != null) selected.add(region);
                 }
                 regions = selected;
-            }
-            if (rays != null) {
-                // On this face r[axis] = coordinate, so each n·r <= 0 is a half-plane in the face's coordinates.
-                List<ConvexRegion> bounded = new ArrayList<>();
-                for (ConvexRegion region : regions) {
-                    for (ExactFraction[] normal : rays) {
-                        region = region.clip(new ConvexRegion.HalfPlane(
-                                normal[first], normal[second], normal[axis].multiply(coordinate), false));
-                        if (region == null) break;
-                    }
-                    if (region != null) bounded.add(region);
-                }
-                regions = bounded;
             }
             for (int i = 0; i < shadows.size(); i++) {
                 if (touchingVisible

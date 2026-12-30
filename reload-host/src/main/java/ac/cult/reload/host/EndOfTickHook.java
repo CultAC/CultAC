@@ -3,9 +3,6 @@ package ac.cult.reload.host;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.logging.Level;
-import java.util.logging.Logger;
-import sun.misc.Unsafe;
 
 /** One native list wrapper, independent of the lifetime of any engine generation. */
 public final class EndOfTickHook extends AbstractList<Object> implements AutoCloseable {
@@ -14,16 +11,16 @@ public final class EndOfTickHook extends AbstractList<Object> implements AutoClo
     private final List<Object> delegate;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private final List<Object> installed;
-    private final Unsafe unsafe;
+    private final sun.misc.Unsafe unsafe;
 
     @SuppressWarnings("unchecked")
     public EndOfTickHook(Object connection, Field field) throws ReflectiveOperationException {
         this.connection = connection;
         this.field = field;
         delegate = (List<Object>) field.get(connection);
-        var access = Unsafe.class.getDeclaredField("theUnsafe");
+        var access = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
         access.setAccessible(true);
-        unsafe = (Unsafe) access.get(null);
+        unsafe = (sun.misc.Unsafe) access.get(null);
         installed = Collections.synchronizedList(this);
         unsafe.putObject(connection, unsafe.objectFieldOffset(field), installed);
     }
@@ -64,7 +61,8 @@ public final class EndOfTickHook extends AbstractList<Object> implements AutoClo
             try {
                 listener.run();
             } catch (Throwable failure) {
-                Logger.getLogger("CultAC").log(Level.SEVERE, "CultAC tick callback failed", failure);
+                java.util.logging.Logger.getLogger("CultAC")
+                        .log(java.util.logging.Level.SEVERE, "CultAC tick callback failed", failure);
             }
         }
         return delegate.iterator();

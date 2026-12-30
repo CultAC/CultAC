@@ -43,6 +43,8 @@ class JavaSprintCornerCollisionTest {
             new ServerboundPlayerInput(true, false, false, false, true, false, true);
     private static final ServerboundPlayerInput SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
+    private static final ServerboundPlayerInput STILL =
+            new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD_RIGHT_SPRINT =
@@ -273,22 +275,28 @@ class JavaSprintCornerCollisionTest {
     }
 
     /**
-     * A 1.21.11 client sprints forward at yaw -154.49982 and lands with the move (-0.000526, -0.0469, -0.0458). Two
-     * starting velocities reproduce it: from x = -0.0208 a wall at x - 0.000725 clips the move at 25 degrees from the
-     * forward key, a hard collision, while from x = -0.0115, the last move's x times air friction, the forward key
-     * reaches the move without touching the wall. Entity#move then leaves horizontalCollision false, so
-     * LocalPlayer#shouldStopRunSprinting keeps the sprint. The engine state is a real client's move.
+     * A 1.21.11 client sprints forward at yaw -154.49982 and lands with the move (-0.000725, -0.0469, -0.0458), on a
+     * wall at x - 0.000725. Two starting velocities reproduce it: from x = -0.0208 the wall clips the move at 25
+     * degrees from the forward key, a hard collision, while from x = -0.0115, the last move's x times air friction, the
+     * forward key reaches the move with its attempted X on the wall face, so Entity#move sees no change on X and leaves
+     * horizontalCollision false, and LocalPlayer#shouldStopRunSprinting keeps the sprint. A move ending at
+     * x = -0.000526, off the face, collided on X from neither start.
      */
     @Test
     void aCollisionOnlyOneAcceptedStartingVelocityMeetsIsNotHard() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.input(SPRINT);
-            Vec3 target = new Vec3(-5.261263668216998E-4, -0.046906671964435986, -0.04582122501415142);
+            Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
             Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
             Vec3 free = new Vec3(-0.011497459838345516, -0.46085035948982567, -0.0228242643455535);
-            CollideResult wall = new CollideResult(true, -7.248394140333403E-4, -1);
+            CollideResult wall = new CollideResult(true, target.x, -1);
             CollideResult alongZ = new CollideResult(false, target.z);
+            Vec3 offFace = new Vec3(-5.261263668216998E-4, target.y, target.z);
 
+            assertEquals(
+                    DesyncStatus.FALSE,
+                    ClientHorizontalCollision.hard(
+                            collision(f, -154.49982F, 0.026F, clipped, point(clipped), offFace, wall, alongZ)));
             assertEquals(
                     DesyncStatus.TRUE,
                     ClientHorizontalCollision.hard(
@@ -338,6 +346,110 @@ class JavaSprintCornerCollisionTest {
         }
     }
 
+    /**
+     * Keep-sprint into a wall after an accepted tick skip: a zero-flag tick-skip start, or one without a trace, that
+     * reaches the move without the wall leaves the hard collision of the selected start standing.
+     */
+    @Test
+    void aTickSkipOrUntracedStartDoesNotSoftenAHardCollision() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+            f.input(SPRINT);
+            Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
+            Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
+            CollideResult wall = new CollideResult(true, target.x, -1);
+            CollideResult alongZ = new CollideResult(false, target.z);
+            CollideResult free = new CollideResult(false, target.x);
+            List<PredictionResult> realities = new ArrayList<>();
+            PredictionResult selected =
+                    collision(f, -154.49982F, 0.026F, clipped, point(clipped), target, wall, alongZ, realities);
+            PredictionResult tickSkip =
+                    collision(f, -154.49982F, 0.026F, Vec3.ZERO, point(Vec3.ZERO), target, free, alongZ, realities);
+            tickSkip.getInitialStartingVel().setTickSkip(true);
+            PredictionResult untraced =
+                    collision(f, -154.49982F, 0.026F, Vec3.ZERO, point(Vec3.ZERO), target, free, alongZ, realities);
+            doReturn(null).when(untraced.getValidMovements()).getClosestTrace();
+            realities.add(tickSkip);
+            realities.add(untraced);
+            realities.add(selected);
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(selected));
+
+            tickSkip.getInitialStartingVel().setTickSkip(false);
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(selected));
+        }
+    }
+
+    /**
+     * A 1.21.11 client in a sweet berry bush sprint-jumps into the wall at z = -84 at its recorded coordinates. The
+     * bush scales each move by (0.8, 0.75, 0.8) and zeroes deltaMovement after it. The collided movement (0.0090,
+     * 0.0540) lies 7.46 degrees from the forward input at yaw 1438.0403, a minor collision, so the client keeps
+     * sprinting on the next tick and stops after the fall along the wall.
+     */
+    @Test
+    void jumpingInABerryBushIntoAWallUnder8DegreesKeepsTheSprint() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            f.player.compensatedWorld.ensureValidationChunkLoaded(6, -6);
+            for (int x = 96; x <= 104; x++) {
+                for (int z = -88; z <= -81; z++) stone(f, x, 98, z);
+                for (int y = 99; y <= 101; y++) stone(f, x, y, -84);
+                f.player.compensatedWorld.updateBlock(
+                        new BlockPos(x, 99, -85), BlockIds.SWEET_BERRY_BUSH.defaultState());
+            }
+            Client c = client(f);
+            c.groundStart(100.22096415012189, -84.54817712338514, 100.22096415012189, 99.0, -84.54817712338514);
+            f.player.xRot = 1404.1603F;
+            f.player.yRot = 25.800774F;
+            f.input(STILL);
+            c.move(100.22096415012189, 99.0, -84.54817712338514, true);
+
+            f.input(SPRINT);
+            c.command(PlayerCommandAction.START_SPRINTING);
+            c.move(1417.1742F, 24.678938F, 100.26050825916775, 99.0, -84.45424122734875, true);
+            c.move(1429.5148F, 23.407524F, 100.2790580061384, 99.0, -84.35402348355905, true);
+            f.input(JUMP_SPRINT);
+            PredictionResult jump =
+                    c.move(1438.0403F, 22.659634F, 100.28802097799145, 99.31499999016523, -84.30000001192093, false);
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(jump), describe(jump));
+            c.move(1439.8357F, 22.584845F, 100.28807960665566, 99.25619998902083, -84.30000001192093, false);
+            c.command(PlayerCommandAction.STOP_SPRINTING);
+            c.move(1439.7609F, 22.659634F, 100.28814575170861, 99.19739998787642, -84.30000001192093, false);
+        }
+    }
+
+    @Test
+    void sprintingOnAfterAHardWallCollisionInABerryBushIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            for (int x = -8; x <= 8; x++) {
+                stone(f, x, FLOOR_Y, 1);
+                stone(f, x, FLOOR_Y + 1, 1);
+                f.player.compensatedWorld.updateBlock(
+                        new BlockPos(x, FLOOR_Y, 0), BlockIds.SWEET_BERRY_BUSH.defaultState());
+            }
+            Client c = client(f);
+            float yaw = 22.5F;
+            f.player.xRot = yaw;
+            f.player.yRot = 0.0F;
+            Vec3 position = new Vec3(0.5, FLOOR_Y, 1.0 - 0.3F);
+            f.place(position, Vec3.ZERO);
+            f.input(STILL);
+            assertTrue(exact(f.tick(position, true)));
+            Vec3 input = ClientMoveInput.of(f, SPRINT, 1.0F, CANONICAL, yaw);
+            double stuck = 0.8F;
+
+            f.input(SPRINT);
+            c.command(PlayerCommandAction.START_SPRINTING);
+            position = position.add(input.x * stuck, 0.0, 0.0);
+            PredictionResult blocked = f.tick(position, true);
+            assertTrue(exact(blocked), describe(blocked));
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(blocked), describe(blocked));
+            assertEquals(0.0, c.sprintE.violations);
+
+            position = position.add(input.x * stuck, 0.0, 0.0);
+            PredictionResult kept = f.tick(position, true);
+            assertTrue(exact(kept), describe(kept));
+            assertEquals(1.0, c.sprintE.violations);
+        }
+    }
+
     private static SimpleCollisionBox point(Vec3 start) {
         return new SimpleCollisionBox(start.x, start.y, start.z, start.x, start.y, start.z, false);
     }
@@ -378,7 +490,7 @@ class JavaSprintCornerCollisionTest {
                 new PredictionResult(f.player, new PredVector(closest), context, target, null, realities, realities);
         result.setValidMovements(valid);
         result.setCollideAxisData(new CollideAxisData(
-                x, new CollideResult(false, 0.0), new CollideResult(true, 0.0), z));
+                x, new CollideResult(false, 0.0), new CollideResult(true, 0.0), z, List.of()));
         return result;
     }
 
@@ -425,7 +537,7 @@ class JavaSprintCornerCollisionTest {
 
     /** Settles the placed blocks and enables SprintE. */
     private static Client client(JavaTickFixture f) {
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.player.setExperimentalChecks(true);
         SprintE sprintE = f.player.checkManager.getCheck(SprintE.class);
         sprintE.violations = 0;
@@ -435,9 +547,7 @@ class JavaSprintCornerCollisionTest {
     private record Client(JavaTickFixture f, SprintE sprintE) {
         /** Stands on the floor at y with the deltaMovement its ground move from (fromX, fromZ) left. */
         void groundStart(double fromX, double fromZ, double x, double y, double z) {
-            f.place(
-                    new Vec3(x, y, z),
-                    new Vec3((x - fromX) * GROUND_FRICTION, JavaTickFixture.RESTING_Y, (z - fromZ) * GROUND_FRICTION));
+            f.place(new Vec3(x, y, z), new Vec3((x - fromX) * GROUND_FRICTION, 0.0, (z - fromZ) * GROUND_FRICTION));
             f.player.onGround = true;
             f.player.lastOnGround = true;
             f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);

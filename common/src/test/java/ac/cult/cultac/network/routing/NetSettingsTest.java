@@ -22,7 +22,6 @@ import static org.mockito.Mockito.when;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
-import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.routing.NetSettings.Baseline;
 import ac.cult.cultac.network.routing.NetSettings.Record;
@@ -68,15 +67,6 @@ class NetSettingsTest {
     private static final String SPEED = "grim.legacy.speed";
     /** The stable key of AttackEntityVisibility, formerly AttackMobVisibility. */
     private static final String ATTACK_ENTITY_VISIBILITY = "cult.attack.mob.visibility";
-    /** The stable keys, sorted, of MultiActionsI, J, K, L and S, which name version 3 names InventoryD alike. */
-    private static final List<String> INVENTORY_D = List.of(
-            "cult.multiactions.inventory_attack",
-            "cult.multiactions.inventory_break",
-            "cult.multiactions.inventory_place",
-            "cult.multiactions.inventory_swing",
-            "cult.multiactions.inventory_use");
-    /** The stable key of MultiActionsJ. */
-    private static final String INVENTORY_USE = "cult.multiactions.inventory_use";
 
     private final AtomicLong clock = new AtomicLong(1_793_140_000_000L);
     private final FakeBroker broker = new FakeBroker();
@@ -113,16 +103,9 @@ class NetSettingsTest {
         final AtomicInteger reloads = new AtomicInteger();
         /** Runs at the end of each reload, as a reload tells the shared settings config.yml was loaded. */
         volatile Runnable reloaded = () -> {};
-        /** The loaded config's {@code check-name-version}. */
-        volatile int nameVersion = CheckNames.LATEST;
 
         Net(@Nullable Path directory) {
             this.directory = directory;
-        }
-
-        @Override
-        public int checkNameVersion() {
-            return nameVersion;
         }
 
         @Override
@@ -179,6 +162,13 @@ class NetSettingsTest {
         return NetSettings.merged(table, incoming, new HashSet<>());
     }
 
+    /** {@code records} without what sets the punishments apart from observe-only. */
+    private static List<Record> commanded(List<Record> records) {
+        return records.stream()
+                .filter(record -> !record.by().equals(NetSettings.UPDATE))
+                .toList();
+    }
+
     private Path directory(String instance) throws IOException {
         return Files.createDirectories(folder.resolve(instance));
     }
@@ -186,36 +176,6 @@ class NetSettingsTest {
     private JsonObject lastRoster() {
         List<JsonObject> rosters = networks.broadcasts(RosterCache.TYPE);
         return rosters.getLast();
-    }
-
-    /** A staff member holding every node, whose messages land in {@code heard} as plain text. */
-    private static Sender staff(List<String> heard) {
-        Sender staff = mock(Sender.class);
-        when(staff.getName()).thenReturn("Mod");
-        when(staff.getUniqueId()).thenReturn(UUID.fromString(D));
-        when(staff.hasPermission(anyString())).thenReturn(true);
-        doAnswer(invocation -> heard.add(
-                        PlainTextComponentSerializer.plainText().serialize(invocation.<Component>getArgument(0))))
-                .when(staff)
-                .sendMessage(any(Component.class));
-        return staff;
-    }
-
-    /** {@code /cult net all check <check> <state>} on {@code service}, once its answer was shown. */
-    private static void check(NetworkService service, Sender staff, String check, String state) {
-        CompletableFuture<Void> done = service.netCommands().issue(staff, "all", "check", List.of(check, state));
-        service.netCommands().expireAll().join();
-        done.join();
-    }
-
-    /** A started instance {@code p3} keeping its shared settings beside {@code config}, which it loaded. */
-    private NetworkService loaded(Path config, int nameVersion) {
-        Net net = new Net(config.getParent());
-        net.nameVersion = nameVersion;
-        NetworkService service = networks.service("p3").net(net).start();
-        service.netSettings().configLoaded();
-        networks.advance(NetSettings.CATCH_UP_MILLIS);
-        return service;
     }
 
     @Test
@@ -232,6 +192,34 @@ class NetSettingsTest {
         assertEquals(List.of(observe, highId, later), forward);
         assertEquals(forward, backward);
         assertSame(forward, merged(forward, List.of(lowId, observe)));
+    }
+
+    @Test
+    void punishmentsAreOnOffOrDependOnTheBackendAsTheyAreInForce() {
+        NetSettings atProxy = networks.service("p3")
+                .platform(new Players().proxy(null).backends("BRG_1", "lobby"))
+                .net(new Net(null))
+                .start()
+                .netSettings();
+        NetSettings atServer =
+                networks.service("p7").net(new Net(null)).start().netSettings();
+        long at = clock.get();
+        assertEquals(true, atProxy.punishes());
+
+        List<Record> one = List.of(record(PUNISH, OFF, "BRG_1", at + 1, A));
+        atProxy.merge(one);
+        atServer.merge(one);
+        assertEquals(null, atProxy.punishes());
+        assertEquals(true, atServer.punishes(), "no player of it is on a backend server");
+        atProxy.merge(List.of(record(PUNISH, ON, "BRG_1", at + 2, B)));
+        assertEquals(true, atProxy.punishes(), "back on by name");
+
+        atProxy.merge(List.of(record(PUNISH, OFF, "BRG_1", at + 3, A), record(PUNISH, OFF, "lobby", at + 3, B)));
+        assertEquals(false, atProxy.punishes(), "off one by one");
+        atProxy.merge(List.of(record(PUNISH, ON, "all", at + 4, C)));
+        assertEquals(true, atProxy.punishes());
+        atServer.merge(List.of(record(PUNISH, OFF, "all", at + 4, C)));
+        assertEquals(false, atServer.punishes());
     }
 
     @Test
@@ -252,7 +240,7 @@ class NetSettingsTest {
         assertTrue(atProxy.value(TOGGLE, "brg_1").on());
         atProxy.merge(List.of(record(TOGGLE, ON, "all", 30, C)));
         assertTrue(atProxy.value(TOGGLE, "lobby").on());
-        assertEquals(1, atProxy.records().size());
+        assertEquals(1, commanded(atProxy.records()).size());
 
         List<Record> scoped = List.of(
                 record(OBSERVE, ON, "proxies", 40, A),
@@ -270,7 +258,7 @@ class NetSettingsTest {
         proxyNet.options = new NetCommands.Options(true, Set.of("status"), NetCommands.Webhook.NONE);
         atProxy.configLoaded();
         assertEquals(new Value(false, Source.CONFIG, null), atProxy.value(OBSERVE));
-        assertTrue(atProxy.records().containsAll(scoped));
+        assertTrue(commanded(atProxy.records()).containsAll(scoped));
     }
 
     @Test
@@ -331,8 +319,8 @@ class NetSettingsTest {
         Record first = record(OBSERVE, ON, "all", clock.get(), A);
         p3.netSettings().merge(List.of(first));
         networks.tick(p3);
-        assertEquals(List.of(first), NetSettings.records(lastRoster()));
-        assertEquals(List.of(first), p7.netSettings().records());
+        assertEquals(List.of(first), commanded(NetSettings.records(lastRoster())));
+        assertEquals(List.of(first), commanded(p7.netSettings().records()));
 
         networks.stop(p7);
         Record second = record(TOGGLE, OFF, "all", clock.get() + 1, B);
@@ -343,19 +331,19 @@ class NetSettingsTest {
         Files.copy(p7Folder.resolve(NetSettings.FILE), restarted.resolve(NetSettings.FILE));
         NetworkService offline =
                 networks.service("p7").net(new Net(restarted)).transport(null).start();
-        assertEquals(List.of(first), offline.netSettings().records());
+        assertEquals(List.of(first), commanded(offline.netSettings().records()));
         networks.stop(offline);
 
         networks.advance(NetSettings.SYNC_INTERVAL_MILLIS);
         NetworkService back = networks.service("p7").net(new Net(restarted)).start();
-        assertEquals(List.of(first, second), back.netSettings().records());
+        assertEquals(List.of(first, second), commanded(back.netSettings().records()));
         assertFalse(back.netSettings().value(TOGGLE).on());
 
         Record third = record(CHECK + "speed", OFF, "BRG_*", clock.get() + 2, C);
         p3.netSettings().merge(List.of(third));
         TestNetworks.sendDelta(p3);
-        assertEquals(List.of(third), NetSettings.records(lastRoster()));
-        assertEquals(p3.netSettings().records(), back.netSettings().records());
+        assertEquals(List.of(third), commanded(NetSettings.records(lastRoster())));
+        assertEquals(commanded(p3.netSettings().records()), commanded(back.netSettings().records()));
     }
 
     @Test
@@ -395,7 +383,7 @@ class NetSettingsTest {
         NetSettings settings =
                 networks.service("p3").net(new Net(directory)).start().netSettings();
         settings.configLoaded();
-        assertEquals(List.of(), settings.records());
+        assertEquals(List.of(), commanded(settings.records()));
 
         Files.writeString(
                 config,
@@ -406,7 +394,7 @@ class NetSettingsTest {
         Files.setLastModifiedTime(config, FileTime.fromMillis(edited));
         settings.configLoaded();
 
-        List<Record> edits = settings.records();
+        List<Record> edits = commanded(settings.records());
         assertEquals(2, edits.size());
         for (Record edit : edits) {
             assertEquals("id:p3", edit.t());
@@ -416,7 +404,7 @@ class NetSettingsTest {
         assertTrue(settings.value(OBSERVE).on());
         assertFalse(settings.value(CHECK + ATTACK_ENTITY_VISIBILITY).on());
         settings.configLoaded();
-        assertEquals(edits, settings.records());
+        assertEquals(edits, commanded(settings.records()));
 
         settings.merge(List.of(record(OBSERVE, OFF, "all", clock.get(), A)));
         assertFalse(settings.value(OBSERVE).on());
@@ -431,7 +419,7 @@ class NetSettingsTest {
                         .get("observe-only"));
 
         settings.configLoaded();
-        assertEquals(2, settings.records().size());
+        assertEquals(2, commanded(settings.records()).size());
         assertFalse(settings.value(OBSERVE).on());
 
         settings.merge(List.of(record(CHECK + ATTACK_ENTITY_VISIBILITY, ON, "all", clock.get() + 1, B)));
@@ -440,75 +428,7 @@ class NetSettingsTest {
         settings.merge(List.of(record(CHECK + SPEED, OFF, "all", clock.get() + 2, C)));
         assertTrue(Files.readString(config).contains("checks-off: [Speed]"), Files.readString(config));
         settings.configLoaded();
-        assertEquals(3, settings.records().size());
-    }
-
-    @Test
-    void aNameOfSeveralChecksSwitchesEachOfThemAndConfigYmlReadsBackTheChecksSwitched() throws IOException {
-        Path config = directory("p3").resolve("config.yml");
-        Files.writeString(config, "check-name-version: 3\nchecks-off: []\n");
-        NetworkService p3 = loaded(config, 3);
-        NetSettings settings = p3.netSettings();
-        List<String> heard = new CopyOnWriteArrayList<>();
-        Sender staff = staff(heard);
-
-        check(p3, staff, "InventoryD", OFF);
-        assertTrue(heard.contains("p3 » InventoryD off (all players)"), heard.toString());
-        for (String key : INVENTORY_D) assertFalse(settings.value(CHECK + key).on(), key);
-        assertTrue(Files.readString(config).contains("checks-off: [InventoryD]"), Files.readString(config));
-        assertEquals(INVENTORY_D, NetStateFile.readConfig(config).get("checks-off"));
-        List<Record> switched = settings.records();
-        settings.configLoaded();
-        assertEquals(switched, settings.records());
-
-        check(p3, staff, "inventoryd", ON);
-        assertTrue(heard.contains("p3 » InventoryD on (all players)"), heard.toString());
-        for (String key : INVENTORY_D) assertTrue(settings.value(CHECK + key).on(), key);
-        assertTrue(Files.readString(config).contains("checks-off: []"), Files.readString(config));
-
-        check(p3, staff, "MultiActionsJ", OFF);
-        assertTrue(heard.contains("p3 » " + INVENTORY_USE + " off (all players)"), heard.toString());
-        assertEquals(List.of(INVENTORY_USE), NetStateFile.readConfig(config).get("checks-off"));
-        switched = settings.records();
-        settings.configLoaded();
-        assertEquals(switched, settings.records());
-        for (String key : INVENTORY_D) assertEquals(!key.equals(INVENTORY_USE), settings.value(CHECK + key).on(), key);
-    }
-
-    @Test
-    void aServerWhoseListOfChecksOffIsNullSwitchesOneOffAndOnAgain() throws IOException {
-        Path config = directory("p3").resolve("config.yml");
-        Files.writeString(config, "check-name-version: 4\nchecks-off: null # none\ndormant: false\n");
-        NetworkService p3 = loaded(config, 4);
-        List<String> heard = new CopyOnWriteArrayList<>();
-
-        check(p3, staff(heard), "Speed", OFF);
-        assertEquals(List.of(SPEED), NetStateFile.readConfig(config).get("checks-off"), Files.readString(config));
-        assertFalse(p3.netSettings().value(CHECK + SPEED).on());
-        check(p3, staff(heard), "FreecamA", OFF);
-        assertEquals(2, ((List<?>) NetStateFile.readConfig(config).get("checks-off")).size());
-        check(p3, staff(heard), "FreecamA", ON);
-        check(p3, staff(heard), "Speed", ON);
-        assertEquals(List.of(), NetStateFile.readConfig(config).get("checks-off"));
-        assertTrue(p3.netSettings().value(CHECK + SPEED).on());
-        assertTrue(Files.readString(config).contains("dormant: false"), Files.readString(config));
-    }
-
-    @Test
-    void aVersion2ServerSwitchesTheCheckVersion2NamesMultiActionsC() throws IOException {
-        Path config = directory("p3").resolve("config.yml");
-        Files.writeString(config, "check-name-version: 2\nchecks-off: []\n");
-        NetworkService p3 = loaded(config, 2);
-        List<String> heard = new CopyOnWriteArrayList<>();
-
-        check(p3, staff(heard), "MultiActionsC", OFF);
-        assertTrue(heard.contains("p3 » MultiActionsC off (all players)"), heard.toString());
-        assertFalse(p3.netSettings().value(CHECK + "cult.multiactions.inventory_click_while_moving").on());
-        assertTrue(p3.netSettings().value(CHECK + "cult.multiactions.swing_while_using").on());
-        assertTrue(Files.readString(config).contains("checks-off: [MultiActionsC]"), Files.readString(config));
-        assertEquals(
-                List.of("cult.multiactions.inventory_click_while_moving"),
-                NetStateFile.readConfig(config).get("checks-off"));
+        assertEquals(3, commanded(settings.records()).size());
     }
 
     @Test
@@ -524,7 +444,7 @@ class NetSettingsTest {
                 1_000,
                 true,
                 args -> args.size() == 1,
-                (args, nameVersion) -> List.of(new Setting(TOGGLE, args.getFirst().equals(ON))));
+                args -> new Setting(TOGGLE, args.getFirst().equals(ON)));
         List<String> heard = new CopyOnWriteArrayList<>();
         Sender staff = mock(Sender.class);
         when(staff.getName()).thenReturn("Mod");
@@ -540,12 +460,12 @@ class NetSettingsTest {
                 heard.stream()
                         .anyMatch(line -> line.endsWith("No proxy lists BRG_9; the setting applies when it appears.")),
                 heard.toString());
-        Record unlisted = server.netSettings().records().getFirst();
+        Record unlisted = commanded(server.netSettings().records()).getFirst();
         assertEquals("BRG_9", unlisted.t());
         assertEquals("Mod", unlisted.by());
 
         TestNetworks.sendDelta(server);
-        assertEquals(server.netSettings().records(), proxy.netSettings().records());
+        assertEquals(commanded(server.netSettings().records()), commanded(proxy.netSettings().records()));
         assertFalse(proxy.netSettings().value(TOGGLE, "BRG_9").on());
         assertTrue(proxy.netSettings().value(TOGGLE, "BRG_1").on());
 

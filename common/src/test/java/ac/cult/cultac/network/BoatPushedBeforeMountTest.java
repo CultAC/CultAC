@@ -16,7 +16,6 @@ import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
-import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -28,7 +27,6 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
@@ -124,34 +122,6 @@ class BoatPushedBeforeMountTest {
             mount(f, BOAT_AT.add(dx, dy, 0));
             PredictionResult first = f.rideTick(BOAT_AT.add(0, -0.04, 0), false);
             assertTrue(exact(first), describe(first));
-        }
-    }
-
-    /** The delta movement AbstractBoat#tick leaves holds nothing of what the boat's last reports carried. */
-    @ParameterizedTest
-    @CsvSource({"-1.075832965861, -0.6135812728339", "-1.3, -0.6"})
-    void theBoatsOwnTickLeavesNothingOfItsReportedMotion(double dx, double dy) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            place(f, BOAT_AT.add(dx, dy, 0));
-            var boat = f.player.compensatedEntities.getEntity(BOAT);
-            boat.deltaMovement = new Vec3(0.25, 0.0, 0.0);
-            boat.reportedDeltaMovement = new Vec3(0.2, 0.0, 0.0);
-            f.player.compensatedEntities.vehicles.tickUncontrolledBoat(boat);
-            assertEquals(Vec3.ZERO, boat.reportedDeltaMovement);
-        }
-    }
-
-    /** The boat tick was read from 1.21.1. */
-    @Test
-    void theBoatOfAnOlderClientKeepsItsMotion() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_1_20_5);
-            place(f, BESIDE);
-            var boat = f.player.compensatedEntities.getEntity(BOAT);
-            Vec3 motion = new Vec3(0.25, 0.0, 0.0);
-            boat.deltaMovement = motion;
-            f.player.compensatedEntities.vehicles.tickUncontrolledBoat(boat);
-            assertEquals(motion, boat.deltaMovement);
         }
     }
 

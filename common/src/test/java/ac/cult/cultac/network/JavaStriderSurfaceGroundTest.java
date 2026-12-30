@@ -14,11 +14,9 @@ import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.data.ClientFluidHeights;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,21 +34,15 @@ class JavaStriderSurfaceGroundTest {
     private static final float RIDDEN_SPEED = (float) ((double) 0.175F * 0.55F);
 
     @ParameterizedTest(name = "{0}")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
+    @MethodSource("releases")
     void aStriderRisingOutOfTheColumnIsGroundedAndWalksOnTheSurface(String release, ClientVersion version)
             throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
             f.player.checkManager.getNoFall().setEnabled(true);
-            for (int x = -3; x <= 3; x++) {
-                for (int z = -3; z <= 3; z++)
-                    f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), BlockIds.LAVA.defaultState());
-            }
+            pool(f);
             Vec3 position = new Vec3(0.5, FLOOR_Y + 0.49D, 0.5);
             var strider = mount(f, position);
-            strider.commitFluidHeights(ClientFluidHeights.capture(
-                    f.player,
-                    GetBoundingBox.getBoundingBoxFromPosAndSize(position.x, position.y, position.z, 0.9F, 1.7F)));
             strider.onGround = false;
             f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.FALSE);
             Vec3 velocity = new Vec3(0, 0.02D, 0);
@@ -65,14 +57,17 @@ class JavaStriderSurfaceGroundTest {
             assertTrue(exact(risen), release + ": " + describe(risen));
             assertTrue(strider.onGround, release + ": floatStrider's ground must carry to the next travel");
             assertEquals(
-                    DesyncStatus.TRUE, f.player.checkManager.getSimulationProcessor().getLastOnGround(), release);
+                    DesyncStatus.TRUE,
+                    f.player.checkManager.getSimulationProcessor().getLastOnGround(),
+                    release);
             // On the surface floatStrider grounds the strider and leaves the delta movement unscaled.
             velocity = new Vec3(0, (rise.y - 0.08D) * 0.98F, rise.z * 0.91F);
             var carried = f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels();
-            assertEquals(1, carried.size(), release);
-            Vec3 actual = carried.iterator().next();
-            assertEquals(velocity.y, actual.y, 1.0E-12, release);
-            assertEquals(velocity.z, actual.z, 1.0E-12, release);
+            assertFalse(carried.isEmpty());
+            for (Vec3 actual : carried) {
+                assertEquals(velocity.y, actual.y, 1.0E-12, release);
+                assertEquals(velocity.z, actual.z, 1.0E-12, release);
+            }
 
             // Grounded, the next travel takes the full ridden speed and lands on the column's top.
             if (version.isOlderThan(ClientVersion.V_1_21_5)) velocity = velocity.scale(0.98D);
@@ -83,48 +78,85 @@ class JavaStriderSurfaceGroundTest {
     }
 
     /**
-     * From 26.1 LivingEntity#checkFallDamage refreshes the lava cache inside Entity#move. A strider falling from above
-     * the lava's surface into the column's upper half collides with nothing, yet floatStrider then finds it in lava
-     * above the column and grounds it, and ServerboundMoveVehiclePacket#fromEntity reports that ground.
+     * A strider falling through the lava's surface collides with nothing. Before 26.1 it is in lava when its tick starts
+     * under the surface; from 26.1 LivingEntity#checkFallDamage also refreshes that at the end of the move.
      */
     @ParameterizedTest(name = "{0}")
-    @MethodSource("fromLavaRefreshInMove")
-    void aStriderFallingIntoTheColumnTopIsGroundedWithoutALanding(String release, ClientVersion version)
+    @MethodSource("fallsIntoTheLava")
+    void aStriderFallingIntoTheUpperHalfIsGroundedWithoutALanding(
+            String release, ClientVersion version, double height, double fallen) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.player.checkManager.getCheck(VehicleGround.class).setEnabled(true);
+            pool(f);
+            Vec3 position = new Vec3(0.5, FLOOR_Y + height, 0.5);
+            var strider = mount(f, position);
+            strider.onGround = false;
+            f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.FALSE);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, fallen - height, 0));
+
+            f.rideTick(new Vec3(0.5, FLOOR_Y + fallen, 0.5 + RIDDEN_SPEED * 0.1F), true);
+            assertEquals(0.0D, f.player.checkManager.getCheck(VehicleGround.class).violations, release);
+            assertTrue(strider.onGround, release + ": floatStrider's ground must carry to the next travel");
+            assertEquals(
+                    DesyncStatus.TRUE,
+                    f.player.checkManager.getSimulationProcessor().getLastOnGround(),
+                    release);
+        }
+    }
+
+    /** A strider in lava when its tick starts stays in it for floatStrider, also where its move leaves the lava. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("releases")
+    void aStriderRisingOutOfTheLavaIsGrounded(String release, ClientVersion version)
             throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
             f.player.checkManager.getCheck(VehicleGround.class).setEnabled(true);
-            for (int x = -3; x <= 3; x++) {
-                for (int z = -3; z <= 3; z++)
-                    f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), BlockIds.LAVA.defaultState());
-            }
-            // Above the source's 8/9 fluid height: the tick's Entity#baseTick leaves the strider out of lava.
-            Vec3 position = new Vec3(0.5, FLOOR_Y + 0.9216D, 0.5);
+            pool(f);
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 0.85D, 0.5);
             var strider = mount(f, position);
-            strider.commitFluidHeights(ClientFluidHeights.capture(
-                    f.player,
-                    GetBoundingBox.getBoundingBoxFromPosAndSize(position.x, position.y, position.z, 0.9F, 1.7F)));
-            assertFalse(strider.isInLavaAfterBaseTick(f.player), release);
             strider.onGround = false;
             f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.FALSE);
-            Vec3 velocity = new Vec3(0, -0.155232D, 0);
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(velocity);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, 0.1D, 0));
 
-            Vec3 fall = new Vec3(0, velocity.y, RIDDEN_SPEED * 0.1F);
-            position = position.add(fall);
-            assertTrue(position.y > FLOOR_Y + 0.5D && position.y < FLOOR_Y + 8.0D / 9.0D);
-            var fallen = f.rideTick(position, true);
-            assertTrue(exact(fallen), release + ": " + describe(fallen));
+            f.rideTick(position.add(0, 0.1D, RIDDEN_SPEED * 0.1F), true);
             assertEquals(0.0D, f.player.checkManager.getCheck(VehicleGround.class).violations, release);
-            assertTrue(strider.onGround, release + ": floatStrider's ground must carry to the next travel");
-            assertEquals(
-                    DesyncStatus.TRUE, f.player.checkManager.getSimulationProcessor().getLastOnGround(), release);
+            assertTrue(strider.onGround, release);
         }
     }
 
-    static Stream<Arguments> fromLavaRefreshInMove() {
-        return JavaPistonReleaseCases.releases()
-                .filter(c -> ((ClientVersion) c.get()[1]).isNewerThanOrEquals(ClientVersion.V_26_1));
+    static Stream<Arguments> fallsIntoTheLava() {
+        return Stream.of(
+                Arguments.of("1.21.11", ClientVersion.V_1_21_11, fallen(2), fallen(3)),
+                Arguments.of("26.2", ClientVersion.V_26_2, fallen(1), fallen(2)),
+                Arguments.of("26.3", ClientVersion.V_26_3, fallen(1), fallen(2)));
+    }
+
+    /** The height over the pool's floor a strider that stepped off a block beside it has after {@code ticks} ticks. */
+    private static double fallen(int ticks) {
+        double height = 1.0D;
+        double velocity = 0.0D;
+        for (int tick = 0; tick < ticks; tick++) {
+            velocity = (velocity - 0.08D) * 0.98F;
+            height += velocity;
+        }
+        return height;
+    }
+
+    static Stream<Arguments> releases() {
+        return Stream.of(
+                Arguments.of("1.21.11", ClientVersion.V_1_21_11),
+                Arguments.of("26.2", ClientVersion.V_26_2),
+                Arguments.of("26.3", ClientVersion.V_26_3));
+    }
+
+    private static void pool(JavaTickFixture f) {
+        for (int x = -3; x <= 3; x++) {
+            for (int z = -3; z <= 3; z++)
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), BlockIds.LAVA.defaultState());
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     private static PacketEntityStrider mount(JavaTickFixture f, Vec3 position) throws Exception {

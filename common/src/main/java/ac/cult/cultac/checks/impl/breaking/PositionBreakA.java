@@ -44,13 +44,13 @@ public class PositionBreakA extends Check implements BlockBreakListener {
     }
 
     public void onBlockBreak(BlockBreak blockBreak) {
-        if (blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK
+        if (player.inVehicle()
+                || blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK
                 || BlockIds.is(blockBreak.block, BlockIds.REDSTONE_WIRE)) return;
 
         SimpleCollisionBox combined = blockBreak.getCombinedBox();
 
-        SimpleCollisionBox eyePositions =
-                EyePositions.box(player.compensatedEntities.pickPositions(), blockBreak.eyeHeights);
+        SimpleCollisionBox eyePositions = EyePositions.box(player.pickPosition(), player.getPossibleEyeHeights());
         if (!didLastMovementIncludePosition) {
             eyePositions.expand(player.getMovementThreshold());
         }

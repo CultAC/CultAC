@@ -34,6 +34,7 @@ public class NettyScheduler {
     }
 
     private void watchdog() {
+        if (player.inLobby()) return;
         long now = System.nanoTime();
         // Watchdogs can author a correction and its surrounding proofs.
         // Keep that entire operation behind earlier outbound packets.
@@ -115,6 +116,7 @@ public class NettyScheduler {
         } else if (player.inVehicle() || player.getSetbackTeleportUtil().isPendingSetback()) return false;
         if (player.checkManager.getSimulationProcessor().getLastMovementTime().isEmpty()) return false;
 
+        // TODO: Configurable max ping
         int allowedLatencyMs = CultAPI.INSTANCE.getConfigManager().getMaxPingKnockback() + 50;
         return knockbackLatencyMs(now) > allowedLatencyMs;
     }

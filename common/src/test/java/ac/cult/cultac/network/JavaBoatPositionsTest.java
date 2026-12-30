@@ -15,23 +15,23 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
 /**
- * A player beside boats updated by receipt-proven bundles. The client holds each boat at the exact position of
- * its current interpolation step, and Entity#collide uses that one bounding box
+ * A player beside boats whose position updates the client has not answered. The client holds each boat at one of
+ * its possible positions, and Entity#collide collides with each boat's bounding box there
  * (EntityGetter#getEntityCollisions).
  */
 class JavaBoatPositionsTest {
     private static final int BOAT = 100;
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final float SPEED = 0.1F;
     private static final double GROUNDED_Y = -0.0784000015258789;
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     // AbstractBoat is 1.375 wide and 0.5625 tall.
     private static final double BOAT_HALF_WIDTH = 1.375 / 2.0;
     private static final double BOAT_TOP = 0.5625;
-    // The player's box is 1.8 tall.
 
     @Test
-    void aTickAmongManyBundledBoatsCompletes() {
+    void aTickAmongManyBoatsAwaitingPositionsCompletes() {
         assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
             try (var f = new JavaTickFixture()) {
                 Vec3[] boats = new Vec3[8];
@@ -43,7 +43,7 @@ class JavaBoatPositionsTest {
                     for (int i = 0; i < boats.length; i++) {
                         PacketEntity boat = f.player.compensatedEntities.getEntity(BOAT + i);
                         double dy = 0.01 * (tick + 1) * (i % 2 == 0 ? 1 : -1);
-                        boat.onBundleTransaction(
+                        boat.onBundleFirstTransaction(
                                 false, true, boats[i].x, boats[i].y - dy, boats[i].z + 0.003 * (tick + 1), f.player);
                     }
                     start(f, NONE, 0.0F);
@@ -71,7 +71,7 @@ class JavaBoatPositionsTest {
     }
 
     @Test
-    void oneBundledBoatCannotClipBothAxesUsingDifferentInterpolationSteps() throws Exception {
+    void stoppingOnBothAxesAgainstOneBoatAtEitherOfTwoPositionsIsRejected() throws Exception {
         try (var f = new JavaTickFixture()) {
             // East of the player's box, then south of it.
             Vec3 east = new Vec3(START.x + 0.3 + BOAT_HALF_WIDTH, FLOOR_Y, START.z);
@@ -80,7 +80,7 @@ class JavaBoatPositionsTest {
             f.player
                     .compensatedEntities
                     .getEntity(BOAT)
-                    .onBundleTransaction(false, true, south.x, south.y, south.z, f.player);
+                    .onBundleFirstTransaction(false, true, south.x, south.y, south.z, f.player);
             start(f, NONE, 0.0F);
             f.place(START, new Vec3(0.1, GROUNDED_Y, 0.1));
             assertRejected(f.tick(START, true), "Speed");

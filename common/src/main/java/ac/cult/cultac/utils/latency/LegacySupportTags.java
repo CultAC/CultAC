@@ -51,9 +51,8 @@ final class LegacySupportTags {
         rules.forEach((key, members) -> named.put(NAMESPACE + key, members));
         var projected = ProtocolCodecs.projectTags("minecraft:block", named, client, client, ProtocolVersion.MODEL);
         var result = new HashMap<String, Set<String>>();
-        rules.keySet()
-                .forEach(key -> result.put(
-                        "block:minecraft:" + key, Set.copyOf(projected.getOrDefault(NAMESPACE + key, List.of()))));
+        rules.keySet().forEach(key -> result.put(
+                "block:minecraft:" + key, Set.copyOf(projected.getOrDefault(NAMESPACE + key, List.of()))));
         return result;
     }
 

@@ -231,6 +231,15 @@ class AlertPlaceholderTextTest {
                 brand + " " + verbose, PlainTextComponentSerializer.plainText().serialize(alert));
     }
 
+    @Test
+    void chatTextInTheVerboseIsShownAsWritten() throws ReflectiveOperationException {
+        String verbose = "command=/msg <click:run_command:'/x'><hover:show_text:'x'>&c%player% %brand% @everyone \\n";
+        Component alert = alert(FORMAT, "Steve", "vanilla", verbose);
+        assertTrue(text(alert).contains(verbose), text(alert));
+        assertEquals(clicks(alert("Steve", "vanilla")), clicks(alert));
+        assertEquals(hoverTexts(alert("Steve", "vanilla")), hoverTexts(alert));
+    }
+
     /**
      * The alert lines {@code [proxy]} forwards for one flag; the commands the command event sees go to {@code fired},
      * and with a null {@code fired} the event has no listener.

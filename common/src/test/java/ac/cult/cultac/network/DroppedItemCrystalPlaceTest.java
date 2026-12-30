@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.events.packets.PacketEntityReplication;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -20,7 +19,6 @@ import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.latency.ClientItemPositions;
 import ac.cult.cultac.utils.math.Vec3;
-import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -92,27 +90,6 @@ class DroppedItemCrystalPlaceTest {
             f.setPassengers(BOAT, List.of());
             stillOnGround(f);
             proveAll(f);
-        }));
-    }
-
-    @Test
-    void anUnbundledMoveShowsTheItemAtRestOnlyAtTheSecondPong() throws Exception {
-        assertEquals(1, crystalsAfterPlace(f -> {
-            f.addEntity(ITEM, "minecraft:item", FAR);
-            proveAll(f);
-            withoutBundleDelimiter(f);
-            stillOnGround(f);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.player.sendTransaction();
-        }));
-        assertEquals(0, crystalsAfterPlace(f -> {
-            f.addEntity(ITEM, "minecraft:item", FAR);
-            proveAll(f);
-            withoutBundleDelimiter(f);
-            stillOnGround(f);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.player.sendTransaction();
-            f.pongThrough(f.player.lastTransactionSent.get());
         }));
     }
 
@@ -232,11 +209,5 @@ class DroppedItemCrystalPlaceTest {
     private static void proveAll(JavaTickFixture f) {
         f.player.sendTransaction();
         f.pongThrough(f.player.lastTransactionSent.get());
-    }
-
-    private static void withoutBundleDelimiter(JavaTickFixture f) throws ReflectiveOperationException {
-        Field delimiter = PacketEntityReplication.class.getDeclaredField("useReachBundleDelimiter");
-        delimiter.setAccessible(true);
-        delimiter.setBoolean(f.player.packetEntityReplication, false);
     }
 }

@@ -11,17 +11,8 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 final class PluginDescriptors {
     private PluginDescriptors() {}
 
-    /**
-     * The descriptor that carries a build's version and loader version. Paper and Velocity rewrite their native
-     * descriptor; hosts whose native descriptor nests these fields (Fabric, Sponge, a Geyser extension) carry a flat
-     * {@code cult-host.json} beside it.
-     */
     static String name(String platform) {
-        return switch (platform) {
-            case "paper" -> "plugin.yml";
-            case "velocity" -> "velocity-plugin.json";
-            default -> "cult-host.json";
-        };
+        return platform.equals("paper") ? "plugin.yml" : "velocity-plugin.json";
     }
 
     static String version(byte[] bytes, String platform) throws IOException {

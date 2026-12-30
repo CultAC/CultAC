@@ -7,7 +7,6 @@ import ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
-import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
@@ -52,21 +51,6 @@ public final class ViaClientBlockShapeMappings {
             return;
         }
 
-        // ViaSponge registers its protocols (and ViaBackwards') when the server starts, after CultAC has started;
-        // building now would find no protocol paths. Build when Via finishes init, before it accepts connections.
-        if (Via.isLoaded() && !Via.getManager().isInitialized()) {
-            snapshot = Snapshot.empty();
-            try {
-                Via.getManager().addEnableListener(RuntimeEnvironment.guard(ViaClientBlockShapeMappings::rebuild));
-                return;
-            } catch (RuntimeException initializedMeanwhile) {
-                // Via finished init between the check and the call; its listener list is gone.
-            }
-        }
-        rebuild();
-    }
-
-    private static void rebuild() {
         try {
             Snapshot built = build();
             snapshot = built;
@@ -110,25 +94,7 @@ public final class ViaClientBlockShapeMappings {
 
         CollisionBox latest =
                 NativeBlockCollisionHelper.getCollisionBox(player, replacement.stateId(), x, y, z, entityBottom);
-        return versionedOrLatest(version, replacement.stateId(), x, y, z, latest);
-    }
-
-    /** {@link #movement} under CollisionContext.empty(); see NativeBlockCollisionHelper#getContextFreeCollisionShape. */
-    static Optional<CollisionBox> contextFreeMovement(
-            Snapshot current, CultPlayer player, ClientVersion version, int state, int x, int y, int z) {
-        Replacement replacement = current.replacement(version, state);
-        if (replacement == null) {
-            return Optional.empty();
-        }
-
-        CollisionBox latest =
-                NativeBlockCollisionHelper.getContextFreeCollisionBox(player, replacement.stateId(), x, y, z);
-        return versionedOrLatest(version, replacement.stateId(), x, y, z, latest);
-    }
-
-    private static Optional<CollisionBox> versionedOrLatest(
-            ClientVersion version, int replacementState, int x, int y, int z, CollisionBox latest) {
-        Optional<CollisionBox> versioned = VersionedJavaBlockShapes.movement(version, replacementState, x, y, z);
+        Optional<CollisionBox> versioned = VersionedJavaBlockShapes.movement(version, replacement.stateId(), x, y, z);
         return versioned
                 .filter(shape -> !ClientBlockShapes.sameShape(latest, shape))
                 .or(() -> Optional.of(latest));

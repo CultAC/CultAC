@@ -13,6 +13,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
@@ -51,7 +52,7 @@ class JavaRiddenHorseBootsPowderSnowTest {
         try (var f = new JavaTickFixture()) {
             snowPit(f);
             mount(f);
-            f.equip(HORSE, EquipmentSlot.FEET, OfflineCultTestBootstrap.item("minecraft:leather_boots"));
+            equip(f, OfflineCultTestBootstrap.item("minecraft:leather_boots"));
 
             double velocity = 0.0;
             double z = START.z;
@@ -73,12 +74,12 @@ class JavaRiddenHorseBootsPowderSnowTest {
             try (var f = new JavaTickFixture()) {
                 snowPit(f);
                 mount(f);
-                f.equip(HORSE, EquipmentSlot.FEET, OfflineCultTestBootstrap.item("minecraft:leather_boots"));
+                equip(f, OfflineCultTestBootstrap.item("minecraft:leather_boots"));
                 double velocity = GROUND_INPUT;
                 double z = START.z + velocity;
                 assertVehicleExact(ride(f, new Vec3(START.x, FLOOR_Y, z), true), 0);
 
-                f.equip(HORSE, EquipmentSlot.FEET, SimItemStack.EMPTY);
+                equip(f, SimItemStack.EMPTY);
                 z += velocity * GROUND_FRICTION + GROUND_INPUT;
                 if (sinks) {
                     assertVehicleExact(ride(f, new Vec3(START.x, FLOOR_Y + GROUNDED_Y, z), false), 1);
@@ -88,6 +89,12 @@ class JavaRiddenHorseBootsPowderSnowTest {
                 }
             }
         }
+    }
+
+    /** ClientPacketListener#handleSetEquipment putting {@code item} in the horse's FEET slot. */
+    private static void equip(JavaTickFixture f, SimItemStack item) {
+        f.player.compensatedEntities.updateEntityEquipment(
+                HORSE, List.of(new InventoryPackets.EquipmentEntry(EquipmentSlot.FEET, item)));
     }
 
     /** Powder snow on the y 63 layer over x -3..3, z -3..8, with stone under it. */

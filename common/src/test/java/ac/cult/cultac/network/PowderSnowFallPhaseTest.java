@@ -72,7 +72,7 @@ class PowderSnowFallPhaseTest {
     /** A fall of {@code ticks} travels from rest at {@code y}; the last one's prediction. */
     private static PredictionResult fall(JavaTickFixture f, double y, int ticks) throws Exception {
         f.player.compensatedWorld.updateBlock(new BlockPos(1, SNOW_Y, 0), BlockIds.POWDER_SNOW.defaultState());
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         Vec3 at = new Vec3(IN_SNOW_X, y, 0.5);
         f.place(at, Vec3.ZERO);
         PredictionResult last = f.tick(at, false);

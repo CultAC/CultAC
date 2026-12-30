@@ -1,7 +1,9 @@
 package ac.cult.cultac.network.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.network.NetworkPlayer;
 import ac.cult.cultac.network.routing.NetworkPlatform.OnlinePlayer;
@@ -53,6 +55,18 @@ class RosterCacheTest {
                 .findFirst()
                 .orElseThrow()
                 .shown();
+    }
+
+    @Test
+    void aPlayerIsListedWhileALiveInstanceHasThem() {
+        assertFalse(cache.lists(ALICE, 0));
+        cache.apply("p3", full(List.of(new OnlinePlayer(ALICE, "Alice", "lobby", null)), 1L), 0);
+        assertTrue(cache.lists(ALICE, RosterCache.EXPIRY_MILLIS));
+        assertFalse(cache.lists(BOB, 0));
+        assertFalse(cache.lists(ALICE, RosterCache.EXPIRY_MILLIS + 1));
+
+        cache.apply("p3", full(List.of(), 2L), 0);
+        assertFalse(cache.lists(ALICE, 0));
     }
 
     @Test

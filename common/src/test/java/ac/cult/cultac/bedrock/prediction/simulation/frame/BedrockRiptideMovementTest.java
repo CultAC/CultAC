@@ -13,7 +13,6 @@ import ac.cult.cultac.bedrock.prediction.model.EquipmentState;
 import ac.cult.cultac.bedrock.prediction.model.Medium;
 import ac.cult.cultac.bedrock.prediction.model.MovementModifierState;
 import ac.cult.cultac.bedrock.prediction.model.PlayerDimensionsState;
-import ac.cult.cultac.bedrock.prediction.state.BedrockCameraWaterState;
 import ac.cult.cultac.bedrock.prediction.state.BedrockMovementState;
 import ac.cult.cultac.bedrock.prediction.state.BedrockMovementUpdate;
 import ac.cult.cultac.bedrock.prediction.world.BedrockMovementContext;
@@ -33,7 +32,8 @@ public final class BedrockRiptideMovementTest {
                 2, 0.0F, -40.0F, false, false, false, Set.of("RELEASE_USING_ITEM", "START_SPIN_ATTACK"));
         var above = tick(current, release, context(false, false, 3));
         var submerged = tick(
-                current.withCameraWater(new BedrockCameraWaterState(0, 0, true, false)),
+                current.withCameraWater(
+                        new ac.cult.cultac.bedrock.prediction.state.BedrockCameraWaterState(0, 0, true, false)),
                 release,
                 context(false, false, 3));
         assertEquals(
@@ -334,21 +334,6 @@ public final class BedrockRiptideMovementTest {
         assertEquals((float) impulse.x() * -0.2F, launch.velocity().x(), 0.0D);
         assertEquals((float) impulse.y() * -0.2F, launch.velocity().y(), 0.0D);
         assertEquals((float) impulse.z() * -0.2F, launch.velocity().z(), 0.0D);
-    }
-
-    @Test
-    public void aDimensionChangeStartsTheChargeOver() {
-        BedrockMovementState charged =
-                state(13L, false, 0L, BedrockCollisionFlags.AIR).withWasInWaterFlag(true);
-
-        BedrockMovementState placed = charged.afterDimensionChange(new Vec3d(0.0D, 32767.0D, 0.0D));
-
-        assertEquals(0L, placed.riptideChargeTicks());
-        // A release right after the change has no charge to launch from.
-        BedrockRiptideMovement.ActorNormalTick release =
-                tick(placed, frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"), context(true, false, 3));
-        assertFalse(release.step().spinActive());
-        assertEquals(0.0D, release.velocity().length(), 0.0D);
     }
 
     @Test

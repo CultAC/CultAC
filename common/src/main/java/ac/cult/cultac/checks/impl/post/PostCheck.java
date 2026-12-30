@@ -65,8 +65,10 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
     @Override
     public void onPredictionComplete(final PredictionComplete predictionComplete) {
         if (!flags.isEmpty()) {
-            for (String pendingFlag : flags) {
-                flag(pendingFlag);
+            if (player.isTickingReliablyFor(3)) {
+                for (String pendingFlag : flags) {
+                    flag(pendingFlag);
+                }
             }
 
             flags.clear();
@@ -74,6 +76,7 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
     }
 
     private void handleMovePlayer(boolean teleport) {
+        // TODO: Rewrite this check to be stronger, as in between tick and and the first transaction?
         if (teleport) {
             return;
         }
@@ -210,6 +213,7 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
         handlePlayerCommand(packet);
     }
 
+    // TODO: Move to a utility class?
     private static String packetName(ServerboundPacket packet) {
         String packetName = packet.getClass().getSimpleName().substring("Serverbound".length());
 

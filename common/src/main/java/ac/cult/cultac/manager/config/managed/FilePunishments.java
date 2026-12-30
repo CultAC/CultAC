@@ -32,6 +32,7 @@ final class FilePunishments {
     private static final int MAX_ID = 20;
     /** Leaves room for a number within {@link ConfigChecker#MAX_NAME}. */
     private static final int MAX_TITLE = 58;
+    private static final int MAX_TOLD = 2_000;
     /** What a kick and a ban step run where neither the website nor a group says. */
     private static final Map<String, String> COMMANDS =
             Map.of("ban", "ban %player% Cheating", "kick", "kick %player% Unfair advantage");
@@ -40,9 +41,14 @@ final class FilePunishments {
      * A console command and the step it shows as.
      *
      * @param command the command as the file has it, after its flags
-     * @param step the step; one the website cannot show has no command text of its own
+     * @param step the step; one that builds before {@code told} cannot show has no command text of its own
+     * @param told the step with its command, whatever that is
      */
-    record FileStep(PunishmentRules.Command command, Step step) {}
+    record FileStep(PunishmentRules.Command command, Step step, Step told) {
+        boolean is(Step given) {
+            return given.equals(step) || given.equals(told);
+        }
+    }
 
     /**
      * One group of the file.
@@ -61,6 +67,15 @@ final class FilePunishments {
                     .map(step -> step.command().command())
                     .toList();
         }
+
+        /** The {@link #hidden} steps as they are, for the people who edit the config; none when one cannot be sent. */
+        List<Step> told() {
+            List<Step> told = steps.stream()
+                    .filter(step -> step.step().hidden())
+                    .map(FileStep::told)
+                    .toList();
+            return told.stream().allMatch(step -> ConfigTexts.line(step.cmd(), MAX_TOLD) == null) ? told : List.of();
+        }
     }
 
     private final PunishmentRules rules;
@@ -71,12 +86,15 @@ final class FilePunishments {
     private final Map<String, Integer> alertSharers = new HashMap<>();
     private final Map<String, Integer> discordSharers = new HashMap<>();
 
-    /** @param words the first words {@code cloud.remote-config-commands} allows a step to run */
-    FilePunishments(ServerFiles files, Set<String> words) {
+    /**
+     * @param any whether {@code cloud.remote-config-commands} allows every command
+     * @param words the first words it allows a step to run
+     */
+    FilePunishments(ServerFiles files, boolean any, Set<String> words) {
         List<WrittenGroup> written = files.groups();
         nameVersion = files.punishmentVersion();
         rules = PunishmentRules.parse(written.stream().map(WrittenGroup::group).toList(), nameVersion);
-        commands = commands(words);
+        commands = commands(any, words);
         Set<String> ids = new HashSet<>();
         Set<String> titles = new HashSet<>();
         for (int g = 0; g < rules.groups().size(); g++) {
@@ -92,22 +110,25 @@ final class FilePunishments {
         for (String check : ServerChecks.names()) levels.put(check, level(check));
     }
 
-    private OwnCommands commands(Set<String> words) {
+    private OwnCommands commands(boolean any, Set<String> words) {
         Set<String> kicks = new HashSet<>();
         Set<String> bans = new HashSet<>();
+        Set<String> whole = new HashSet<>();
         for (PunishmentRules.Group rule : rules.groups()) {
             for (PunishmentRules.Command command : rule.commands()) {
                 if (builtin(command.command())) continue;
                 BanCommand ban = BanCommand.parse(command.command());
                 String text = ConfigTexts.bare(ban.command());
-                switch (ConfigTexts.kind(text, ban.ban())) {
+                String kind = ConfigTexts.kind(text, ban.ban());
+                whole.add(kind + " " + text);
+                switch (kind) {
                     case "kick" -> kicks.add(OwnCommands.head(text));
                     case "ban" -> bans.add(OwnCommands.head(text));
                     default -> {}
                 }
             }
         }
-        return new OwnCommands(Set.copyOf(words), Set.copyOf(kicks), Set.copyOf(bans));
+        return new OwnCommands(any, Set.copyOf(words), Set.copyOf(kicks), Set.copyOf(bans), Set.copyOf(whole));
     }
 
     static boolean builtin(String command) {
@@ -231,11 +252,12 @@ final class FilePunishments {
             String text = ConfigTexts.bare(ban.command());
             String kind = ConfigTexts.kind(text, ban.ban());
             boolean shown =
-                    ConfigTexts.command(kind, text, ConfigRules.get().limits().command(), commands) == null;
+                    ConfigTexts.command(kind, text, ConfigRules.get().limits().command(), commands.listed()) == null;
             Every when = FirstAlerts.when(command);
             steps.add(new FileStep(
                     command,
-                    new Step(when.at(), shown ? kind : "run", when.every(), shown ? text : ConfigTexts.ON_SERVER)));
+                    new Step(when.at(), shown ? kind : "run", when.every(), shown ? text : ConfigTexts.ON_SERVER),
+                    new Step(when.at(), kind, when.every(), text)));
         }
         steps.sort(Comparator.comparingInt(step -> step.step().at()));
         return List.copyOf(steps);

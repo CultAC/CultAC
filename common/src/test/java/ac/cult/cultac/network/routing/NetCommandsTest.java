@@ -18,9 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Predicate;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.jetbrains.annotations.NotNull;
@@ -63,7 +61,7 @@ class NetCommandsTest {
         volatile NetCommands.Options options = NetCommands.Options.DEFAULT;
         volatile int dormant;
         /** How many status lines this instance made. */
-        final AtomicInteger statuses = new AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger statuses = new java.util.concurrent.atomic.AtomicInteger();
 
         @Override
         public String build() {
@@ -318,7 +316,7 @@ class NetCommandsTest {
         assertTrue(
                 staff.plain()
                         .contains("p3 » b1 · proxy · on BRG_1, BRG_2: 1 players, 1 inspected, 0 dormant · checking ·"
-                                + " enforcing · punishing · checks off: none"),
+                                + " enforcing · punishments on · checks off: none"),
                 staff.plain().toString());
         assertTrue(heard("1 of 1 answered"), staff.plain().toString());
 
@@ -344,12 +342,12 @@ class NetCommandsTest {
         run(server, mod, "brg_*", "status");
 
         List<String> heard = mod.plain();
-        assertTrue(heard.contains("p3 » players on BRG_1: now punishments paused"), heard.toString());
+        assertTrue(heard.contains("p3 » players on BRG_1: now punishments off"), heard.toString());
         assertTrue(heard.contains("p3 » Speed off (players on BRG_1)"), heard.toString());
         assertTrue(heard.contains("p7 » no check NoSuchCheck here"), heard.toString());
         assertTrue(
                 heard.contains("p3 » b1 · proxy · on BRG_1, BRG_2: 1 players, 1 inspected, 0 dormant · checking ·"
-                        + " enforcing · punishments paused on BRG_1; punishing on BRG_2 · checks off: Speed on BRG_1; none on"
+                        + " enforcing · punishments off on BRG_1; punishments on on BRG_2 · checks off: Speed on BRG_1; none on"
                         + " BRG_2"),
                 heard.toString());
     }
@@ -372,7 +370,7 @@ class NetCommandsTest {
     }
 
     /** Whether {@code text} carries a message of {@code type}. */
-    private static Predicate<String> ofType(String type) {
+    private static java.util.function.Predicate<String> ofType(String type) {
         return text -> text.contains("\"type\":\"" + type + "\"");
     }
 

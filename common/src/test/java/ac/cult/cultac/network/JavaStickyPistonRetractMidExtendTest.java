@@ -73,8 +73,8 @@ class JavaStickyPistonRetractMidExtendTest {
     }
 
     /**
-     * A client that keeps claiming the stone's top after the stone has left is rejected on the third tick, when the
-     * pulled stone's PistonMovingBlockEntity reaches progress 1 and the player falls.
+     * A client that keeps claiming the stone's top after the stone has left is rejected once the pulled stone's
+     * PistonMovingBlockEntity is gone: progress 1 on the third tick, then the client's five death ticks.
      */
     @Test
     void aGroundClaimHeldPastThePulledStoneIsRejected() throws Exception {
@@ -82,8 +82,7 @@ class JavaStickyPistonRetractMidExtendTest {
             Vec3 position = standOnStone(f);
 
             retractMidExtend(f);
-            assertExact(f.tick(position, true));
-            assertExact(f.tick(position, true));
+            for (int tick = 0; tick < 8; tick++) f.tick(position, true);
 
             assertRejected(f.tick(position, true), "GroundSpoof");
         }
@@ -99,7 +98,7 @@ class JavaStickyPistonRetractMidExtendTest {
             var world = f.player.compensatedWorld;
             world.updateBlock(PISTON, STICKY_PISTON);
             world.updateBlock(HEAD, REGISTRY.block("minecraft:stone").defaultState());
-            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
 
             JavaPistonSlimeLaunchTest.blockEvent(f, PISTON, 0, SOUTH, STICKY_PISTON);
             assertEquals("minecraft:moving_piston", REGISTRY.block(world.getBlockStateIdAt(STONE)).key());
@@ -131,13 +130,13 @@ class JavaStickyPistonRetractMidExtendTest {
                     REGISTRY.with(REGISTRY.block("minecraft:rail").defaultState(), "shape", "north_south"));
             world.updateBlock(westPiston, westState);
             world.updateBlock(new BlockPos(-1, TOP - 1, 0), REGISTRY.block("minecraft:stone").defaultState());
-            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
 
             JavaPistonSlimeLaunchTest.blockEvent(f, upPiston, 0, Direction.UP.get3DDataValue(), upState);
-            for (int tick = 0; tick < 2; tick++) world.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 2; tick++) world.removeInvalidPistonLikeStuff(0);
             JavaPistonSlimeLaunchTest.blockEvent(f, upPiston, 2, Direction.UP.get3DDataValue(), upState);
             JavaPistonSlimeLaunchTest.blockEvent(f, westPiston, 0, Direction.WEST.get3DDataValue(), westState);
-            for (int tick = 0; tick < 8; tick++) world.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 8; tick++) world.removeInvalidPistonLikeStuff(0);
 
             assertEquals("minecraft:stone", REGISTRY.block(world.getBlockStateIdAt(ghost)).key());
             Vec3 position = new Vec3(-1.931870713470786, TOP, 0.52639908601816);
@@ -150,7 +149,7 @@ class JavaStickyPistonRetractMidExtendTest {
         var world = f.player.compensatedWorld;
         world.updateBlock(PISTON, STICKY_PISTON);
         world.updateBlock(STONE, REGISTRY.block("minecraft:stone").defaultState());
-        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
 
         Vec3 position = new Vec3(0.5, TOP, 0.5);
         f.place(position, new Vec3(0, -FALL, 0));

@@ -175,16 +175,14 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
 
     /**
      * Minecraft#clearClientLevel, run by ClientPacketListener#handleConfigurationStart, replaces any screen with
-     * ServerReconfigScreen and sends no container_close; ClientPacketListener#handleLogin then shows a level loading
-     * screen in place of any screen, and a new LocalPlayer's only menu is its closed inventory.
+     * ServerReconfigScreen and sends no container_close; ClientPacketListener#handleLogin then starts a new
+     * LocalPlayer whose only menu is its closed inventory.
      */
     public void closeFromLogin() {
-        int transaction = player.lastTransactionReceived.get();
         possibleOpenWindows.clear();
         possibleOpenWindows.add(null);
-        closeTransaction = transaction;
+        closeTransaction = player.lastTransactionReceived.get();
         signEditorOpen = false;
-        closeDialogBefore(transaction);
         onClose();
     }
 
@@ -293,11 +291,6 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
             if (window != null) return true;
         }
         return false;
-    }
-
-    /** Whether no container, dialog or sign editor may be on the client's screen or on its way there. */
-    public boolean screenFree() {
-        return !containerMayShow() && !dialogMayCover && !signEditorOpen;
     }
 
     public Set<@Nullable Window> getPossibilities() {

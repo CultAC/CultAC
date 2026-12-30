@@ -11,8 +11,8 @@ import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import org.junit.jupiter.api.Test;
 
 /**
- * A received section whose count is 0 while it holds blocks keeps its contents through the pool when its client reads
- * an empty section as air and shows the contents again on the next block write (LevelChunk#getBlockState, from 1.21.11).
+ * A received section whose count is 0 while it holds blocks keeps its contents through the pool when its client reads an
+ * empty section as air and shows the contents again on the next block write (LevelChunk#getBlockState, from 1.21.11).
  */
 class SectionPoolEmptyContentsTest {
     private static final int STONE = BlockIds.STONE.defaultState();

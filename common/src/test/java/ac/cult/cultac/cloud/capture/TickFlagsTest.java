@@ -52,6 +52,16 @@ class TickFlagsTest {
     }
 
     @Test
+    void anotherPacketChecksEqualVerboseIsKept() {
+        TickFlags flags = new TickFlags();
+        flags.add("ChatB", 1, "message=hi ");
+        flags.add("ChatC", 1, "message=hi ");
+        List<IntakeWire.Flag> drained = flags.drain();
+        assertEquals("message=hi ", drained.get(0).verbose());
+        assertEquals("message=hi ", drained.get(1).verbose());
+    }
+
+    @Test
     void movementVerboseTakesAtMostItsShare() {
         TickFlags flags = new TickFlags();
         for (int i = 0; i < TickFlags.MAX_MOVEMENT_VERBOSE; i++) {

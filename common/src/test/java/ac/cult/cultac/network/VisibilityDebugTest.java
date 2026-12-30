@@ -7,7 +7,6 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
-import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -93,7 +92,7 @@ class VisibilityDebugTest {
         Setup() throws Exception {
             var player = fixture.player;
             player.platformPlayer = mock(PlatformPlayer.class);
-            var platformWorld = mock(PlatformWorld.class);
+            var platformWorld = mock(ac.cult.cultac.platform.api.world.PlatformWorld.class);
             when(player.platformPlayer.getWorld()).thenReturn(platformWorld);
             when(platformWorld.getName()).thenReturn("world");
             doAnswer(invocation -> {
@@ -121,7 +120,8 @@ class VisibilityDebugTest {
             block(support, "stone");
             var held = ItemUtil.modelItems().stack("minecraft:stone", 1);
             player.getInventory().inventory.setHeldItem(held);
-            var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, held, new Vec3(.5, 1, .5));
+            var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, held, null);
+            place.setCursor(new Vec3(.5, 1, .5));
             ClientBlockActions.useOn(player, place);
         }
 

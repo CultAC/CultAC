@@ -9,8 +9,10 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.blockplace.SmoketestPredictionSafety;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.TraverseBlocks;
 import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 
@@ -20,6 +22,11 @@ public class PlaceHandler {
             CultPlayer player, ServerboundUseItem place) {
         return handleQueuedPlace(
                 player, true, place.yaw(), place.pitch(), place.sequence(), () -> handleUseItem(player, place));
+    }
+
+    /** {@link #handleQueuedUseItem} within {@link CompensatedWorld#repeatPrediction}, which files its blocks. */
+    public static @Nullable ClientBlockActions.Prediction repeatUseItem(CultPlayer player, ServerboundUseItem place) {
+        return atClientPosition(player, true, place.yaw(), place.pitch(), () -> handleUseItem(player, place));
     }
 
     /**
@@ -60,7 +67,28 @@ public class PlaceHandler {
                         false,
                         0,
                         0,
-                        () -> ClientBlockActions.predictUseOn(
+                        () -> ClientBlockActions.useOnWithheld(
+                                player,
+                                createUseItemOnBlockPlace(
+                                        player, place, player.getInventory().getHandItem(place.hand())))));
+    }
+
+    /** {@link #handleQueuedUseItemOn} within {@link CompensatedWorld#repeatPrediction}, which files its blocks. */
+    public static ClientBlockActions.Prediction repeatUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
+        return inClientLevel(
+                player, () -> atClientPosition(player, false, 0, 0, () -> handleUseItemOn(player, place)));
+    }
+
+    /** A use-on whose answer the client has handled: its blocks are the server's again, its hand is not. */
+    public static void handleAnsweredUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
+        inClientLevel(
+                player,
+                () -> atClientPosition(
+                        player,
+                        false,
+                        0,
+                        0,
+                        () -> ClientBlockActions.useOnAnswered(
                                 player,
                                 createUseItemOnBlockPlace(
                                         player, place, player.getInventory().getHandItem(place.hand())))));
@@ -115,9 +143,11 @@ public class PlaceHandler {
         float lastYRot = player.yRot;
         var lastBoundingBox = player.boundingBox;
 
-        player.x = player.packetStateData.clientSidePosition.x;
-        player.y = player.packetStateData.clientSidePosition.y;
-        player.z = player.packetStateData.clientSidePosition.z;
+        Vec3 reported = player.packetStateData.clientSidePosition;
+        Vec3 pick = player.compensatedWorld.pistons.pickPosition(reported);
+        player.x = pick.x;
+        player.y = pick.y;
+        player.z = pick.z;
 
         boolean riding = player.compensatedEntities.getSelf().getRiding() != null;
         if (riding) {
@@ -134,7 +164,8 @@ public class PlaceHandler {
 
         // A Java rider's boundingBox is its vehicle's, which the movement engine moves. Entity#positionRider gave the
         // rider its own box at the seat: EntityGetter#isUnobstructed and the placement CollisionContext read that one.
-        boolean ownBox = player.isBedrockMovement() || riding;
+        // A piston shove Entity#move made after the last movement packet moved the box as well.
+        boolean ownBox = player.isBedrockMovement() || riding || !pick.equals(reported);
         if (ownBox) {
             player.boundingBox = GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z);
         }
@@ -170,8 +201,9 @@ public class PlaceHandler {
                 place.blockPosition(),
                 place.blockFace(),
                 placedWith,
-                SpigotConversionUtil.fromProtocolVec(place.cursor()),
+                player.compensatedWorld.withSelectionSnapshot(() -> TraverseBlocks.getNearestHitResult(player, true)),
                 place.sequence());
+        blockPlace.setCursor(SpigotConversionUtil.fromProtocolVec(place.cursor()));
         blockPlace.setInside(place.insideBlock());
         return blockPlace;
     }

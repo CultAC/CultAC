@@ -14,7 +14,6 @@ import ac.cult.cultac.checks.impl.prediction.checks.VehicleOffsetCheck;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
-import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -24,6 +23,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
@@ -185,7 +185,7 @@ class VehiclePassengerReceiptTest {
     @ValueSource(booleans = {false, true})
     void capturedLandingKeepsRiddenAccelerationBeforeTheUpdateReceipt(boolean rear) throws Exception {
         try (var f = mounted(rear, true)) {
-            Class.forName(VerboseCodecs.class.getName());
+            Class.forName(ac.cult.cultac.checks.impl.verbose.VerboseCodecs.class.getName());
             var p = f.player;
             p.compensatedEntities.vehicles.setServerVehicle(CAMEL, new int[] {p.entityID}, UPDATE);
             p.packetStateData.markVehicleMove(true);
@@ -194,22 +194,21 @@ class VehiclePassengerReceiptTest {
             var version = p.getClientVersion();
             when(ctx.getVersion()).thenReturn(version);
             when(ctx.getVehicle()).thenReturn(p.compensatedEntities.getEntity(CAMEL));
-            // The rider's xxa/zza with forward held.
-            when(ctx.getHorseInputs())
-                    .thenReturn(VelocityTransformer.getExactControllerModifiedInputStatic(new Vec3(0, 0, 1), 1.0F));
+            when(ctx.getHorseInputs()).thenReturn(new Vec3(0, 0, 1));
             when(ctx.getXRot()).thenReturn(324.39648F);
+            when(ctx.getRiderInputItemUse()).thenReturn(ClientItemUseState.Snapshot.NONE);
             when(ctx.getWorldData()).thenReturn(world);
             when(ctx.getCamelRiderSprinting(p)).thenReturn(DesyncStatus.FALSE);
-            when(world.isInWater()).thenReturn(false);
-            when(world.isInLava()).thenReturn(false);
+            when(world.getInWater()).thenReturn(DesyncStatus.FALSE);
+            when(world.getInLava()).thenReturn(DesyncStatus.FALSE);
             when(world.getLastOnGround()).thenReturn(DesyncStatus.FALSE);
             when(ctx.getMoveRelativeSpeed(p, false, false, false, false)).thenReturn(.019F);
 
             // Captured dry, airborne carry and horizontal displacement at tick 42989. This component test supplies
             // the captured speed and compares X/Z only; it does not reconstruct the missing terrain/collision state.
             Vec3 carry = new Vec3(.17088685196839976, -.3766304982386517, .0931331663597394);
-            var method =
-                    VelocityTransformer.class.getDeclaredMethod("applyRideableInput", CultPlayer.class, List.class);
+            var method = VelocityTransformer.class.getDeclaredMethod(
+                    "applyRideableInput", ac.cult.cultac.player.CultPlayer.class, List.class);
             method.setAccessible(true);
             @SuppressWarnings("unchecked")
             var candidates =

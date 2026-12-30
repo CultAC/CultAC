@@ -16,11 +16,16 @@ final class AabbVoxelIntersection {
     /** The same test against {@code Shapes.create(minX, ..., maxZ)}, built only when the Boolean join needs it. */
     static boolean intersects(VoxelShape shape, double minX, double minY, double minZ, double maxX, double maxY,
                               double maxZ, double x, double y, double z, boolean translated) {
+        if (shape.isEmpty()) return false;
         if (maxX - minX < Shapes.EPSILON || maxY - minY < Shapes.EPSILON || maxZ - minZ < Shapes.EPSILON) return false;
-        if (Shapes.findBits(minX, maxX) >= 0 && Shapes.findBits(minY, maxY) >= 0 && Shapes.findBits(minZ, maxZ) >= 0) {
+        if (minY >= -Shapes.EPSILON && maxY <= 1.0000001
+                && minX >= -Shapes.EPSILON && maxX <= 1.0000001
+                && minZ >= -Shapes.EPSILON && maxZ <= 1.0000001
+                && Shapes.findBits(minX, maxX) >= 0
+                && Shapes.findBits(minY, maxY) >= 0
+                && Shapes.findBits(minZ, maxZ) >= 0) {
             return intersects(shape, Shapes.create(minX, minY, minZ, maxX, maxY, maxZ), x, y, z, translated);
         }
-        if (shape.isEmpty()) return false;
         return intersects(shape, null, minX, minY, minZ, maxX, maxY, maxZ, x, y, z, translated);
     }
 
@@ -57,6 +62,12 @@ final class AabbVoxelIntersection {
             double sz1 = translated ? cz[cz.length - 1] + z : cz[cz.length - 1];
             if (sz1 < minZ - Shapes.EPSILON || maxZ < sz0 - Shapes.EPSILON) return false;
         }
+        return intersectsDetailed(shape, query, minX, minY, minZ, maxX, maxY, maxZ, x, y, z, translated);
+    }
+
+    private static boolean intersectsDetailed(VoxelShape shape, VoxelShape query, double minX, double minY, double minZ,
+                                              double maxX, double maxY, double maxZ, double x, double y, double z,
+                                              boolean translated) {
         if (!safeAxis(shape, 0, minX, maxX, x, translated)
                 || !safeAxis(shape, 1, minY, maxY, y, translated)
                 || !safeAxis(shape, 2, minZ, maxZ, z, translated)) {
@@ -103,12 +114,13 @@ final class AabbVoxelIntersection {
 
     private static boolean safeAxis(VoxelShape shape, int axis, double min, double max, double offset, boolean translated) {
         if (!Double.isFinite(min) || !Double.isFinite(max) || max - min <= 2 * Shapes.EPSILON) return false;
+        double boundUlp = Math.max(Math.ulp(min), Math.ulp(max));
         double previous = Double.NEGATIVE_INFINITY;
         for (double root : shape.coords[axis]) {
             double value = translated ? root + offset : root;
             // Paper assumes grid intervals exceed epsilon. A tighter grid must retain index merging.
             if (!Double.isFinite(value) || value - previous <= 2 * Shapes.EPSILON) return false;
-            double rounding = 8 * Math.max(Math.ulp(value), Math.max(Math.ulp(min), Math.ulp(max)));
+            double rounding = 8 * Math.max(Math.ulp(value), boundUlp);
             // Addition/subtraction and IndirectMerger's endpoint coalescing differ at epsilon ties.
             if (Math.abs(Math.abs(value - min) - Shapes.EPSILON) <= rounding
                     || Math.abs(Math.abs(value - max) - Shapes.EPSILON) <= rounding) return false;

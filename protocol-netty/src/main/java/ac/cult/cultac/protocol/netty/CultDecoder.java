@@ -5,11 +5,9 @@ import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultNetworkManager;
 import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.PacketDispatcher;
-import ac.cult.cultac.network.UpstreamInspection;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.DroppedPacketException;
-import ac.cult.cultac.protocol.MalformedPacketException;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -18,8 +16,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.wire.Wire;
-import ac.cult.cultac.utils.anticheat.LogThrottle;
-import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
@@ -45,7 +41,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
         this.connection = connection;
         routed = type -> {
             probedType = type;
-            return (probed = connection.dispatcher().get(type)) != null;
+            return (probed = connection.route(type)) != null;
         };
     }
 
@@ -140,13 +136,6 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             forwardUnprocessed(ctx, frame);
             return;
         }
-        if (connection.phase(PacketDirection.SERVERBOUND) == ConnectionPhase.HANDSHAKE) {
-            try {
-                frame = UpstreamInspection.handshake(connection, frame);
-            } catch (Throwable failure) {
-                CultNetworkManager.reportFailure("handshake inspection mark", failure);
-            }
-        }
         ModelRead read = idleRead;
         if (read == null) read = new ModelRead();
         else idleRead = null;
@@ -223,16 +212,6 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                 output.release();
                 return;
             }
-            if (type == ServerboundPackets.FINISH_CONFIGURATION) {
-                // The server this configuration phase belongs to reads the mark before it enters play.
-                ByteBuf mark = null;
-                try {
-                    mark = UpstreamInspection.configurationMark(connection, ctx.alloc());
-                } catch (Throwable failure) {
-                    CultNetworkManager.reportFailure("configuration inspection mark", failure);
-                }
-                if (mark != null) ctx.fireChannelRead(mark);
-            }
             ctx.fireChannelRead(output);
             if (!handshake && type != null) forwarded(type, packet);
         }
@@ -286,36 +265,23 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             Object value = null;
             PacketType<?> offered = null;
             if (!packets.translated() && packets.observed() == connection.dispatcher().runtime()) {
+                if (packets.closed()) throw new IllegalStateException("Packet values are closed");
                 int readerIndex = frame.readerIndex();
                 boolean fallback = false;
                 try {
-                    int id = 0;
-                    boolean readable = true;
-                    try {
-                        id = Wire.readVarInt(frame);
-                    } catch (MalformedPacketException unreadable) {
-                        reportUnknownPacket(phase, "unreadable ID");
-                        readable = false;
-                    }
-                    if (readable) {
-                        var bound = packets.observed().binding(phase, PacketDirection.SERVERBOUND, id);
-                        if (bound != null) {
-                            offered = bound.type();
-                            if (packets.closed()) throw new IllegalStateException("Packet values are closed");
-                            route = connection.dispatcher().get(bound);
-                            if (route != null) {
-                                valueType = bound.type();
-                                value = packets.decodeBound(bound, frame, connection);
-                            }
-                        } else if (id < 0
-                                || id >= packets.observed().data().packets(phase, PacketDirection.SERVERBOUND).size()) {
-                            reportUnknownPacket(phase, "unknown ID " + id);
-                        } else {
-                            if (packets.closed()) throw new IllegalStateException("Packet values are closed");
-                            PacketType<?> unbound = packets.type(phase, PacketDirection.SERVERBOUND, id);
-                            offered = unbound;
-                            if (unbound != null && connection.dispatcher().get(unbound) != null) fallback = true;
+                    int id = Wire.readVarInt(frame);
+                    var bound = packets.observed().binding(phase, PacketDirection.SERVERBOUND, id);
+                    if (bound != null) {
+                        offered = bound.type();
+                        route = connection.route(bound);
+                        if (route != null) {
+                            valueType = bound.type();
+                            value = packets.decodeBound(bound, frame, connection);
                         }
+                    } else {
+                        PacketType<?> unbound = packets.type(phase, PacketDirection.SERVERBOUND, id);
+                        offered = unbound;
+                        if (unbound != null && connection.route(unbound) != null) fallback = true;
                     }
                 } finally {
                     frame.readerIndex(readerIndex);
@@ -327,7 +293,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     valueType = probedType;
                     offered = probedType;
                 }
-            } else if (!unknownPacket(phase, frame)) {
+            } else {
                 probedType = null;
                 value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
                 route = probed;
@@ -374,8 +340,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     }
                 }
                 // Observe-only forwards what the client sent; a pong answering CultAC's own ping and a client
-                // payload on the companion's bridge channel keep their cancel. Authored teleport replies are
-                // consumed as transport housekeeping below.
+                // payload on the companion's bridge channel keep their cancel.
                 if (observeOnly
                         && !(valueType == ServerboundPackets.PONG && event.isAcceptedTransactionResponse())
                         && !(original instanceof ServerboundCustomPayload payload
@@ -383,11 +348,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     packet = original;
                     cancelled = false;
                 }
-                // A proxy-authored teleport has no backend request to answer. Its exact receipt still ran
-                // compensation and checks above, but forwarding it can occupy a real movement slot or
-                // poison an older backend converter's pending teleport. This is transport housekeeping,
-                // including when observe-only starts while an authored receipt is in flight.
-                if (event.isAuthoredTeleportResponse() || cancelled) {
+                if (cancelled) {
                     recycle(route, event);
                     return false;
                 }
@@ -419,7 +380,8 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                         && connection.user().getBedrockBridgeConnection() != null) {
                     player.getSetbackTeleportUtil()
                             .bedrockTeleports()
-                            .setBedrockPaperVisiblePosition(new Vec3(move.x(), move.y(), move.z()));
+                            .setBedrockPaperVisiblePosition(
+                                    new ac.cult.cultac.utils.math.Vec3(move.x(), move.y(), move.z()));
                 }
                 forwardedType = type;
                 forwardedPacket = packet;
@@ -438,35 +400,6 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
         } finally {
             if (frame != null && frame != originalFrame) frame.release();
             if (releaseOriginal) originalFrame.release();
-        }
-    }
-
-    /**
-     * Whether {@code frame} starts with none of the IDs the host's protocol gives serverbound packets in {@code phase}.
-     * The host disconnects a client that sends one, so the frame is the client's fault and is forwarded unread. Anyone
-     * can send one before a login completes, so only a later one is reported.
-     */
-    private boolean unknownPacket(ConnectionPhase phase, ByteBuf frame) {
-        String id;
-        try {
-            int read = Wire.peekVarInt(frame);
-            var packets = connection.packets().observed().data().packets(phase, PacketDirection.SERVERBOUND);
-            if (read >= 0 && read < packets.size()) return false;
-            id = "unknown ID " + read;
-        } catch (MalformedPacketException unreadable) {
-            id = "unreadable ID";
-        }
-        reportUnknownPacket(phase, id);
-        return true;
-    }
-
-    private void reportUnknownPacket(ConnectionPhase phase, String id) {
-        if (phase == ConnectionPhase.CONFIGURATION || phase == ConnectionPhase.PLAY) {
-            var user = connection.user();
-            String sender = user == null
-                    ? String.valueOf(connection.channel().remoteAddress())
-                    : LogThrottle.clip(user.getName());
-            CultNetworkManager.reportUnknownPacket("Not reading a " + phase + " packet from " + sender + ": " + id);
         }
     }
 

@@ -182,10 +182,9 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
-    testImplementation("org.mockito:mockito-core:5.22.0")
-    // Under the default inline mock maker a test JVM stops part-way and silently skips the rest of its classes.
-    testRuntimeOnly("org.mockito:mockito-subclass:5.22.0")
-    testImplementation("org.objenesis:objenesis:3.3")
+    testImplementation("org.powermock:powermock-core:2.0.9")
+    testImplementation("org.powermock:powermock-api-mockito2:2.0.9")
+    testImplementation("org.powermock:powermock-module-junit4:2.0.9")
     testImplementation("com.google.code.gson:gson:2.13.2")
     testImplementation("com.google.guava:guava:31.1-jre")
     testImplementation(libs.netty)
@@ -240,6 +239,9 @@ tasks.test {
     // Run with -PtestForks=<n> to share the classes among n JVMs, each with a heap of its own.
     maxParallelForks = providers.gradleProperty("testForks").map(String::toInt).getOrElse(1)
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
+    System.getProperty("exportBedrockFixtures")?.let {
+        systemProperty("exportBedrockFixtures", it)
+    }
     System.getProperty("cultac.updatePlayerTextGoldens")?.let {
         systemProperty("cultac.updatePlayerTextGoldens", it)
     }
@@ -259,6 +261,9 @@ tasks.register<Test>("offlineBedrockReplayTest") {
     useJUnitPlatform()
     maxHeapSize = "2g"
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
+    System.getProperty("exportBedrockFixtures")?.let {
+        systemProperty("exportBedrockFixtures", it)
+    }
     include("**/bedrock/replay/offline/**/*Test.class")
     exclude("**/*$*")
 }

@@ -9,6 +9,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -96,6 +97,7 @@ class BoatRiderUseItemRotationTest {
                 if (controls) boatYaw += turns[tick];
                 yaw = clampRotation(yaw + turns[tick], boatYaw);
                 if (tick > RELEASE_TICK) {
+                    closeScreen(f);
                     var use = new ServerboundUseItem(Hand.MAIN_HAND, ++sequence, atTurnedYaw ? yaw : useYaw, LOOK_PITCH);
                     f.listener.onUseItem(f.event(ServerboundPackets.USE_ITEM, use), f.player, use);
                     if (yaw != useYaw) turnedUses++;
@@ -143,6 +145,11 @@ class BoatRiderUseItemRotationTest {
     private static void steer(JavaTickFixture f, int tick) {
         if (tick == 0) f.input(LEFT);
         if (tick == RELEASE_TICK) f.input(RELEASED);
+    }
+
+    // The client closes a screen on a frame before the tick
+    private static void closeScreen(JavaTickFixture f) {
+        f.event(ServerboundPackets.CONTAINER_CLOSE, new ServerboundContainerClose(0));
     }
 
     private static void rot(JavaTickFixture f, float yaw, float pitch) {

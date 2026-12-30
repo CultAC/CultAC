@@ -70,6 +70,7 @@ class CorrectionWindowActionsTest {
     private static final BlockPos BEHIND_WALL = new BlockPos(0, 64, 4);
     private static final BlockPos IN_FRONT = new BlockPos(0, 64, 1);
     private static final int COW = 42;
+    private static final int HORSE = 43;
 
     @BeforeAll
     static void registerVerboseTags() {
@@ -102,6 +103,36 @@ class CorrectionWindowActionsTest {
             assertFalse(s.player.getSetbackTeleportUtil().isPendingSetback());
             assertFalse(s.dig(IN_FRONT, Direction.NORTH).isCancelled());
             assertTrue(s.dig(BEHIND_WALL, Direction.NORTH).isCancelled());
+        }
+    }
+
+    /**
+     * The client rides on until it takes a vehicle's correction and picks from there. The server holds the vehicle at
+     * the correction and gets none of the actions.
+     */
+    @Test
+    void aRidersActionsWithheldForTheCorrectionAreNotJudgedFromWhereItsVehicleIsHeld() throws Exception {
+        try (var s = new Setup()) {
+            var digs = s.player.checkManager.getCheck(BreakVisibility.class);
+            var interactions = s.player.checkManager.getCheck(InteractEntityVisibility.class);
+            digs.setEnabled(true);
+            interactions.setEnabled(true);
+            s.player.compensatedEntities.addEntity(COW, EntityTypeIds.COW, new Vec3(.5, 64, 4.5), 0, 0, 0);
+            s.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.HORSE, new Vec3(.5, 64, .5), 0, 0, 0);
+            var rider = s.player.compensatedEntities.playerEntity;
+            rider.mount(s.player.compensatedEntities.getEntity(HORSE));
+            assertTrue(s.dig(BEHIND_WALL, Direction.NORTH).isCancelled());
+            assertTrue(s.interact().isCancelled());
+            double dug = digs.violations;
+            double interacted = interactions.violations;
+            assertTrue(dug > 0 && interacted > 0, "judged while nothing is withheld");
+
+            SetbackFixtures.requireCorrection(s.player.getSetbackTeleportUtil(), correction(new Vec3(.5, 64, .5)));
+            assertTrue(s.player.getSetbackTeleportUtil().withholdsClientActions());
+            assertTrue(s.dig(BEHIND_WALL, Direction.NORTH).isCancelled());
+            assertTrue(s.interact().isCancelled());
+            assertEquals(dug, digs.violations);
+            assertEquals(interacted, interactions.violations);
         }
     }
 
@@ -463,6 +494,20 @@ class CorrectionWindowActionsTest {
             return event;
         }
 
+        // A movement the engine sets back leaves the correction unanswered.
+        void pendCorrection() {
+            assertTrue(move(.5, 64, 3.5).isCancelled());
+            assertTrue(player.getSetbackTeleportUtil().isPendingSetback());
+            endTick();
+        }
+
+        void holdStone() {
+            SimItemStack stone = ItemUtil.modelItems().stack("minecraft:stone", 64);
+            serverSlot(Inventory.HOTBAR_OFFSET, stone);
+            player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET, stone);
+            player.getInventory().selectHotbarSlot(0);
+        }
+
         PacketReceiveEvent<ServerboundUseItemOn> useItemOn(BlockPos pos) {
             return useItemOn(pos, Direction.SOUTH);
         }
@@ -479,20 +524,6 @@ class CorrectionWindowActionsTest {
             var event = route(ServerboundPackets.USE_ITEM_ON, packet);
             if (!event.isCancelled()) listener.onUseItemOn(event, player, packet);
             return event;
-        }
-
-        // A movement the engine sets back leaves the correction unanswered.
-        void pendCorrection() {
-            assertTrue(move(.5, 64, 3.5).isCancelled());
-            assertTrue(player.getSetbackTeleportUtil().isPendingSetback());
-            endTick();
-        }
-
-        void holdStone() {
-            SimItemStack stone = ItemUtil.modelItems().stack("minecraft:stone", 64);
-            serverSlot(Inventory.HOTBAR_OFFSET, stone);
-            player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET, stone);
-            player.getInventory().selectHotbarSlot(0);
         }
 
         PacketReceiveEvent<ServerboundInteract> interact() {

@@ -12,6 +12,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.SetBackData;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * MultiPlayerGameMode#useItemOn and #useItem write their prediction to the ClientLevel whether or not the server
@@ -102,7 +104,7 @@ class ClientOnlyBlockPositionTest {
             for (int x = 9; x < 20; x++) {
                 s.f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, 0), state("stone"));
             }
-            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             var client = new Client(s, EDGE);
             s.settle();
             for (int block = 0; block < 10; block++) client.walkEast(1.0);
@@ -162,7 +164,7 @@ class ClientOnlyBlockPositionTest {
         try (var s = new Session(6, START, WEST, 90F)) {
             s.plains();
             s.f.player.compensatedWorld.updateBlock(FEET, WATER);
-            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             var client = new Client(s, START);
             s.settle();
             s.move(START, true);
@@ -181,6 +183,94 @@ class ClientOnlyBlockPositionTest {
             assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
             assertTrue(s.flags.isEmpty(), s.flags.toString());
             assertEquals(START.x, s.furthestEast, "the server does not receive the step");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aJumpUnderAStillPredictedCeilingStopsAtTheCrawlingHeight(boolean sentMove) throws Exception {
+        jumpUnderCeiling(0.0, sentMove);
+    }
+
+    @Test
+    void aJumpPastThePredictedCeilingStillFlags() throws Exception {
+        jumpUnderCeiling(0.01, true);
+    }
+
+    private void jumpUnderCeiling(double extra, boolean sentMove) throws Exception {
+        try (var s = new Session(6)) {
+            s.settle();
+            if (!sentMove) {
+                // A silent grounded tick requires the last reported position to have been grounded.
+                s.move(START, true);
+                s.endTick();
+            }
+            // A correction put the player below its own placement before the block acknowledgement.
+            BlockPos ceiling = new BlockPos(0, FLOOR_Y + 1, 0);
+            var world = s.f.player.compensatedWorld;
+            world.holdClientOnly(ceiling, state("stone"), 1);
+            world.handlePredictionConfirmation(1);
+            int proof = s.f.player.lastTransactionSent.get();
+            s.f.pongThrough(proof - 1);
+            if (sentMove) s.move(START, true);
+            s.endTick();
+            assertEquals(Pose.SWIMMING, s.f.player.pose);
+            assertEquals(AIR, s.world(ceiling));
+            assertEquals(state("stone"), s.clientLevel(ceiling));
+
+            s.f.input(JUMP);
+            double rise = Math.min(0.42F, ceiling.getY() - START.y - 0.6F);
+            Vec3 top = START.add(0, rise + extra, 0);
+            s.move(top, false);
+            s.endTick();
+            assertEquals(AIR, s.world(ceiling));
+            if (extra > 0) {
+                assertTrue(s.flags.getOrDefault("Simulation", 0) > 0, s.flags.toString());
+                return;
+            }
+            var simulation = s.f.player.checkManager.getSimulationProcessor();
+            var jump = simulation.getLastPrediction();
+            assertFalse(jump.isExempt());
+            assertEquals(rise, jump.getLegacyLikePredictionVector().y, 1.0E-12);
+            if (sentMove) {
+                assertTrue(jump.isClientOnlyWorld());
+                assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback());
+            }
+
+            // The acknowledgement removes the ceiling, but the collision already zeroed the jump velocity.
+            s.f.pongThrough(proof);
+            assertEquals(AIR, s.clientLevel(ceiling));
+            s.f.input(NO_KEYS);
+            double fall = (0.0 - 0.08) * 0.98F;
+            s.move(top.add(0, fall, 0), false);
+            s.endTick();
+            // The resync can exempt this move, so also check the prediction itself.
+            assertEquals(fall, simulation.getLastPrediction().getLegacyLikePredictionVector().y, 1.0E-12);
+            assertEquals(0, s.flags.getOrDefault("Simulation", 0), s.flags.toString());
+            assertEquals(0, s.flags.getOrDefault("VerticalOffset", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void anIdleTickAfterTheAcknowledgementRestoresStanding() throws Exception {
+        try (var s = new Session(6)) {
+            s.settle();
+            BlockPos ceiling = new BlockPos(0, FLOOR_Y + 1, 0);
+            var world = s.f.player.compensatedWorld;
+            world.holdClientOnly(ceiling, state("stone"), 2);
+            world.handlePredictionConfirmation(1);
+            s.f.pongThrough(s.f.player.lastTransactionSent.get());
+            s.move(START, true);
+            s.endTick();
+            assertEquals(Pose.SWIMMING, s.f.player.pose);
+
+            world.handlePredictionConfirmation(2);
+            s.f.pongThrough(s.f.player.lastTransactionSent.get());
+            assertEquals(AIR, s.clientLevel(ceiling));
+            assertEquals(Pose.SWIMMING, s.f.player.pose);
+            s.endTick();
+            assertEquals(Pose.STANDING, s.f.player.pose);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
         }
     }
 

@@ -70,7 +70,7 @@ class ForgeLavaCurrentTest {
     /** The source is gone before the tick that moves by {@code velocity} and the input. */
     private PredictionResult end(JavaTickFixture f, double velocity) {
         f.player.compensatedWorld.updateBlock(SOURCE, BlockIds.AIR.defaultState());
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         x += velocity + INPUT;
         return f.tick(new Vec3(x, FLOOR_Y, 0.5), true);
     }
@@ -89,7 +89,7 @@ class ForgeLavaCurrentTest {
         f.player.compensatedWorld.updateBlock(
                 new BlockPos(1, FLOOR_Y, 0),
                 DataTables.defaults().registry().with(BlockIds.LAVA.defaultState(), "level", "2"));
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.player.xRot = -90;
         f.player.yRot = 0;
         f.place(new Vec3(FROM, FLOOR_Y, 0.5), new Vec3(0.01, 0, 0));

@@ -2,11 +2,13 @@ package ac.cult.cultac.checks.impl.cloud;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CloudCause;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.manager.ManagedPunishments;
 import ac.cult.cultac.player.CultPlayer;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
 
@@ -15,6 +17,7 @@ import org.jetbrains.annotations.Nullable;
  * that select it act on its flags like on any check. A flag is one violation with empty verbose: these checks never
  * set back or cancel.
  */
+@RunsInLobby
 public abstract class CloudFlagCheck extends Check implements CheckListener {
     private static final int MAX_CLOUD_CHECK = 64;
     private static final Pattern CLOUD_CHECK =
@@ -75,11 +78,41 @@ public abstract class CloudFlagCheck extends Check implements CheckListener {
      * the server has turned off.
      */
     public final boolean raise(CloudCause told, List<String> categories) {
+        if (isOff(told)) return false;
         String check = named(told.check());
-        if (check != null) ManagedPunishments.tellCloudKey(check, told.key());
-        if (check != null && player.punishmentManager.isCloudCheckOff(check)) return false;
         String exact = player.punishmentManager.goesByCloudChecks() ? check : null;
         return raiseFor(exact == null && told.broad() ? null : new CloudCause(exact, told.broad()), categories);
+    }
+
+    /**
+     * Whether a flag the service told {@code cause} of, null for nothing, concerns the player at all: the server has
+     * switched off neither this check nor the one behind the flag, and they are not exempt.
+     */
+    public boolean applies(@Nullable CloudCause cause) {
+        return flagsApply() && (cause == null || !isOff(cause));
+    }
+
+    /** Whether the server has turned off the exact check {@code told} names. */
+    private boolean isOff(CloudCause told) {
+        return isOff(told, player.punishmentManager::isCloudCheckOff);
+    }
+
+    /** Whether the server has turned off the exact check {@code told} names, going by {@code off}. */
+    public static boolean isOff(CloudCause told, Predicate<String> off) {
+        String check = named(told.check());
+        if (check == null) return false;
+        ManagedPunishments.tellCloudKey(check, told.key());
+        return off.test(check);
+    }
+
+    /** Why this server bans the player for no cloud check now; null when it does. */
+    public @Nullable String withheld() {
+        return withheld(player.isPunishmentsPaused(), player.isImmune());
+    }
+
+    public static @Nullable String withheld(boolean paused, boolean immune) {
+        if (paused) return "punishments are off";
+        return immune ? "the player has cult.immune" : null;
     }
 
     private static @Nullable String named(@Nullable String cloudCheck) {

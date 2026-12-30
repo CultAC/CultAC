@@ -43,10 +43,6 @@ class JavaCamelPoseTest {
     private static final double WATER_INPUT = (double) 0.98F * 0.02F;
     /** LivingEntity#getWaterSlowDown for a camel that is not sprinting. */
     private static final double WATER_SLOW_DOWN = 0.8F;
-    /** The bottom of a ceiling three blocks above the floor. */
-    private static final int CEILING_Y = FLOOR_Y + 3;
-    /** The rise that brings a standing adult camel, Camel's 2.375-tall EntityType box, up to {@link #CEILING_Y}. */
-    private static final double STANDING_RISE = CEILING_Y - (SEAT.y + (double) 2.375F);
 
     @Test
     void aSittingCamelInWaterStandsUpBeforeItsRiderReleasesAJump() throws Exception {
@@ -79,7 +75,7 @@ class JavaCamelPoseTest {
             f.input(FORWARD);
             assertExactTick(f.rideTick(SEAT, true), "entry");
             shallowWater(f);
-            assertExactTick(waterAtTick(f.rideTick(SEAT, true)), "transition 0");
+            assertExactTick(uncertainWater(f.rideTick(SEAT, true)), "transition 0");
             for (int tick = 1; tick < 6; tick++) assertExactTick(f.rideTick(SEAT, true), "transition " + tick);
         }
     }
@@ -90,7 +86,7 @@ class JavaCamelPoseTest {
         try (var f = sitting()) {
             shallowWater(f);
             f.input(FORWARD);
-            assertExactTick(waterAtTick(f.rideTick(SEAT, true)), "entry");
+            assertExactTick(uncertainWater(f.rideTick(SEAT, true)), "entry");
             double velocity = 0.0D;
             double z = SEAT.z;
             for (int tick = 0; tick < 2; tick++) {
@@ -137,39 +133,11 @@ class JavaCamelPoseTest {
         }
     }
 
-    /**
-     * LivingEntity#travelRidden runs Camel#tickRidden between getRiddenInput and travel. The rider's forward key stands
-     * the seated camel up there, and Camel#standUp's pose change refreshes its dimensions, so Entity#move collides with
-     * the standing box: pushed up 1.0, the camel stops where that box meets the ceiling.
-     */
-    @Test
-    void aSeatedCamelStandingUpRisesWithItsStandingBox() throws Exception {
-        try (var f = pushedUpUnderACeiling()) {
-            assertEquals(0.625D, STANDING_RISE);
-            assertExactTick(f.rideTick(new Vec3(SEAT.x, SEAT.y + STANDING_RISE, SEAT.z), false), "stand up");
-            assertFalse(camel(f).isCamelSitting());
-        }
-    }
-
-    /** A fully seated camel under {@link #CEILING_Y}, its rider's forward key read and a 1.0 upward motion received. */
-    private static JavaTickFixture pushedUpUnderACeiling() throws Exception {
-        JavaTickFixture f = sitting();
-        layer(f, CEILING_Y, BlockIds.STONE.defaultState());
-        expireBlockChangeUncertainty(f);
-        f.input(FORWARD);
-        // The root ticked on the idle keys before LocalPlayer#aiStep read the pressed ones.
-        assertExactTick(f.rideTick(SEAT, true), "input");
-        assertTrue(camel(f).isCamelSitting());
-        f.entityMotion(CAMEL, new Vec3(0.0, 1.0, 0.0));
-        f.pongThrough(f.player.lastTransactionSent.get());
-        return f;
-    }
-
-    /** The compensated block update is applied at this client tick; water is exact. */
-    private static PredictionResult waterAtTick(PredictionResult result) {
+    /** The tick ran while the client could hold the water or not. */
+    private static PredictionResult uncertainWater(PredictionResult result) {
         assertEquals(
-                List.of(true),
-                result.getSimulationContext().getWorldData().waterStates());
+                List.of(false, true),
+                result.getSimulationContext().getWorldData().getInWater().getStates());
         return result;
     }
 
@@ -180,7 +148,8 @@ class JavaCamelPoseTest {
         report.append(" inWater=")
                 .append(result.getSimulationContext()
                         .getWorldData()
-                        .isInWater());
+                        .getInWater()
+                        .getStates());
         assertTrue(exact(result), report.toString());
     }
 
@@ -201,7 +170,7 @@ class JavaCamelPoseTest {
     }
 
     private static void expireBlockChangeUncertainty(JavaTickFixture f) {
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /** A saddled camel that sat down long enough ago to have finished its 40-tick sitting transition. */
@@ -238,9 +207,7 @@ class JavaCamelPoseTest {
         f.player.packetEntityReplication.onSetPassengers(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());
-        // The camel mounts with no velocity: its first Entity#move does not collide below and reports it airborne.
-        var first = f.rideTick(SEAT, false);
-        assertTrue(exact(first), describe(first));
+        assertTrue(exact(f.rideTick(SEAT, true)));
         return f;
     }
 

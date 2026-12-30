@@ -87,7 +87,7 @@ class GlideStartClientStateTest {
                     }
                 }
             }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             f.tick(FROM.add(0, -0.02, 0), false);
             assertRejected(f);
         }

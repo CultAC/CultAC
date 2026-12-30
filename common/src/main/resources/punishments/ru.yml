@@ -24,7 +24,6 @@ Punishments:
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     # Порог:Интервальная команда
     #
     # Пример, чтобы выгнать игрока с сообщением "неправильное движение!" после 100 нарушений, без интервала
@@ -162,4 +161,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 5
 
-cult-config-version: 7
+cult-config-version: 6

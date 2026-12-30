@@ -3,11 +3,13 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.network.packet.EntityPositionPath;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -15,6 +17,38 @@ import org.junit.jupiter.api.Test;
  * null, such as a falling block; only an {@code InterpolationHandler} carries local movement into its target.
  */
 class PlacedEntityPositionTest {
+    @Test
+    void primedTntFallsBelowItsLastServerPositionAndBouncesAfterDrag() throws Exception {
+        for (var version : List.of(
+                ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
+            try (var f = new JavaTickFixture()) {
+                var player = f.player;
+                JavaTickFixture.setField(CultPlayer.class, player, "resolvedClientVersion", version);
+                double floor = JavaTickFixture.FLOOR_Y;
+                player.compensatedEntities.addEntity(10, EntityTypeIds.TNT, new Vec3(.5, floor + 2, .5), 0, 0, 0);
+                var tnt = player.compensatedEntities.getEntity(10);
+                tnt.deltaMovement = new Vec3(.1, -.25, 0);
+                if (version == ClientVersion.V_26_3) {
+                    var path = EntityPositionPath.linear(new Vec3(.5, floor + .25, .5));
+                    tnt.onPositionPath(path, true, null, null, player);
+                } else {
+                    tnt.onBundleTransaction(false, true, .5, floor + .25, .5, player);
+                }
+                assertEquals(floor + .25, minY(tnt), 1e-9);
+                tick(player, tnt, 1);
+                assertEquals(floor, minY(tnt), 1e-9);
+                assertEquals(floor + .98F, tnt.getPossibleMovementCollisionBoxes().maxY, 1e-9);
+                double drag = version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_1 ? .98 : (double) .98F;
+                // In 26.3 Entity#move already restitutes to zero against stone on the client.
+                double rebound = version == ClientVersion.V_26_3 ? 0 : (-.25 - .04) * drag * -.5;
+                assertEquals(rebound, tnt.deltaMovement.y, 1e-12);
+                assertEquals(.1 * drag * .7, tnt.deltaMovement.x, 1e-12);
+                tick(player, tnt, 1);
+                assertEquals(floor + Math.max(0, rebound - .04), minY(tnt), 1e-9);
+            }
+        }
+    }
+
     @Test
     void fallingBlockFollowsEveryServerPosition() throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -42,7 +76,7 @@ class PlacedEntityPositionTest {
     }
 
     private static void tick(CultPlayer player, PacketEntity entity, int ticks) {
-        for (int i = 0; i < ticks; i++) entity.onMovement(player);
+        for (int i = 0; i < ticks; i++) entity.onMovement(player, true);
     }
 
     private static double minY(PacketEntity entity) {

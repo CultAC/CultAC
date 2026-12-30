@@ -2,7 +2,10 @@ package ac.cult.cultac.checks.impl.prediction.runner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.manager.player.CheckManager;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.TransactionVel;
@@ -13,8 +16,12 @@ import org.junit.jupiter.api.Test;
 class OverriddenVelocityCapTest {
     @Test
     void stalledClientKeepsTheNewestOverriddenVelocitiesUpToTheCap() {
+        OfflineCultTestBootstrap.installConfig();
         CultPlayer player = mock(CultPlayer.class);
         player.packetStateData = new PacketStateData();
+        player.checkManager = mock(CheckManager.class);
+        ExplosionHandler explosions = new ExplosionHandler(player);
+        when(player.checkManager.getExplosionHandler()).thenReturn(explosions);
         KnockbackHandler knockback = new KnockbackHandler(player);
         int confirmed = 10_000;
         for (int transaction = 1; transaction <= confirmed; transaction++) {

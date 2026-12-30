@@ -32,9 +32,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -116,6 +118,70 @@ class ManagedPunishmentsTest {
         }
     }
 
+    /** The chosen type says that it bans, not the command. */
+    @Test
+    void aBanWithoutTheWordInItsCommandIsStillABan() throws Exception {
+        Map<String, Object> values = Map.of(
+                "cmd:ban",
+                "/guard force-ban %player% [Shield] Cheating Detected",
+                "g:mine:on",
+                true,
+                "g:mine:name",
+                "Mine",
+                "g:mine:steps",
+                BAN,
+                "g:mine+Timer",
+                true);
+        ConfigManagerFileImpl config = run(true, values);
+        assertTrue(CheckPolicy.of(config)
+                .status(CheckCatalog.find("Timer"))
+                .actions()
+                .contains(new CheckPolicy.Action("/guard", 4, true)));
+        try (FlagServer server = new FlagServer(config)) {
+            PunishGroup mine = groups(server).stream()
+                    .filter(group -> group.name.equals("Mine"))
+                    .findFirst()
+                    .orElseThrow();
+            assertTrue(mine.commands.getFirst().bans);
+            for (int flag = 0; flag < 4; flag++) server.flag(key("Timer"));
+            assertTrue(server.take().contains("ran guard force-ban Flagged [Shield] Cheating Detected"));
+        }
+    }
+
+    /** The website's ban command, else the first ban of punishments.yml, else a plain one, each filled the same way. */
+    @Test
+    void aBanOfTheCloudServiceRunsTheServersBanCommand() throws Exception {
+        Path file = folder.resolve("punishments.yml");
+        Map<String, String> filled = new LinkedHashMap<>();
+        for (String command : List.of(
+                "",
+                "[ban] guard force-ban %player% [Shield] Cheating Detected",
+                "ban %player% %group_flags% %check_name% %vl%x%experimental% %verbose%")) {
+            if (!command.isEmpty())
+                Files.writeString(
+                        file, Files.readString(file).replaceFirst("9:0 [^\"]*", Matcher.quoteReplacement("9:0 " + command)));
+            ConfigManagerFileImpl config = TestConfigFiles.read(folder, "en");
+            try (FlagServer server = new FlagServer(config)) {
+                filled.put(command, cloudBan(server, config));
+            }
+        }
+        ConfigManagerFileImpl website = run(true, Map.of("cmd:ban", "guard ban %player% [Site] %check_name%"));
+        try (FlagServer server = new FlagServer(website)) {
+            filled.put("website", cloudBan(server, website));
+        }
+        assertEquals(
+                List.of(
+                        "ban Flagged Cheating",
+                        "guard force-ban Flagged [Shield] Cheating Detected",
+                        "ban Flagged Aim and Triggerbot x1 Aim and Triggerbot 1x ",
+                        "guard ban Flagged [Site] Aim and Triggerbot"),
+                List.copyOf(filled.values()));
+    }
+
+    private static String cloudBan(FlagServer server, ConfigManagerFileImpl config) {
+        return server.punishments().cloudBan(config.banCommand(), "Aim and Triggerbot", server.checks().get("cult.cloud.combat"));
+    }
+
     /** The flags at which the kick ran: five, two more once those are 200 seconds old, and three a while after. */
     private static List<Integer> kicks(FlagServer server) {
         List<Integer> kicks = new ArrayList<>();
@@ -129,13 +195,13 @@ class ManagedPunishmentsTest {
     }
 
     @Test
-    void aRepeatedStepOfAManagedGroupRunsAgainAfterItsFlagsWhileOlderOnesLeaveTheWindow() throws Exception {
+    void aRepeatedStepOfAManagedGroupRunsAgainAtACountTheGroupFellBackTo() throws Exception {
         Map<String, Object> step = Map.of("at", 2, "do", "kick", "every", 3, "cmd", "kick %player% Cheating");
-        Map<String, Object> values =
-                Map.of("g:mine:on", true, "g:mine:win", 300, "g:mine:steps", List.of(step), "g:mine+Timer", true);
+        Map<String, Object> values = Map.of(
+                "g:mine:on", true, "g:mine:win", 300, "g:mine:steps", List.of(step), "g:mine+Timer", true);
         for (boolean files : new boolean[] {true, false}) {
             try (FlagServer server = new FlagServer(run(files, values))) {
-                assertEquals(List.of(2, 5, 8), kicks(server));
+                assertEquals(List.of(2, 5, 10), kicks(server));
             }
         }
     }
@@ -370,7 +436,7 @@ class ManagedPunishmentsTest {
         CheckPolicy.Status timer = policy.status(CheckCatalog.find("Timer"));
         assertEquals(7, timer.alertAt());
         assertFalse(timer.recorded());
-        assertEquals(List.of(new CheckPolicy.Action("/ban", 4)), timer.actions());
+        assertEquals(List.of(new CheckPolicy.Action("/ban", 4, true)), timer.actions());
         CheckPolicy.Status post = policy.status(CheckCatalog.find("Post"));
         assertEquals(2, post.alertAt());
         assertTrue(post.recorded());
@@ -378,7 +444,7 @@ class ManagedPunishmentsTest {
 
         policy = CheckPolicy.of(run(false, values));
         assertEquals(
-                List.of(new CheckPolicy.Action("/ban", 4)),
+                List.of(new CheckPolicy.Action("/ban", 4, true)),
                 policy.status(CheckCatalog.find("Timer")).actions());
         assertEquals(20, policy.status(CheckCatalog.find("Post")).alertAt());
         assertEquals(List.of(), policy.status(CheckCatalog.find("Post")).actions());

@@ -27,7 +27,15 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Verdicts.** Every tick's check flags, the simulation engine's state and combat geometry (reach targets and
   hitboxes). Flags of packet checks and of the movement prediction carry a short verbose; a movement flag's verbose is
   its offset, the per-axis difference between predicted and reported movement, and the matching prediction and Cult
-  Log id where known. A tick carries at most 4 verbose texts, each once, and movement flags take at most 2 of them.
+  Log id where known. A tick carries at most 4 verbose texts, each once per check, and movement flags take at most 2
+  of them.
+- **The text of a message or command that triggers a chat check, with passwords hidden.** A flag of ChatB, ChatC,
+  ChatD or ChatE carries the chat message or command that caused it, so it shows with the flag in the portal. The
+  server hides passwords before it sends anything: at the first word that names or may announce a password, login or
+  code (`login`, `register`, `reg`, `password`, `code` and the like, in several languages) everything after that word
+  is sent as `***`, and so is the word itself when it is not a known name. This goes by known words: a password typed
+  without one or before it, or after a server's own command of another name, cannot be recognized. The text is cut to fit 256
+  bytes. All other messages and commands stay on the server.
 - **Outcomes.** What the server did with the player's inventory clicks, held-slot changes and hand swaps (the item
   keys and counts left in the slots, cursor and hands), and the player's totem pops. Items are named by their key.
 - **Other players, as the capture sees them.** The entities around the player, and the tab list's entries for other
@@ -72,7 +80,8 @@ reason they are not streamed, and nothing more.
 
 ## What is never uploaded
 
-Whatever the service asks for, these packets are never sent:
+Whatever the service asks for, these packets are never sent. The one text taken from them is that of a message or
+command that triggers a chat check, as described above.
 
 - **What the client sends privately.** Chat messages and acknowledgements, commands and command suggestions, its chat
   session key, signs, books, item renames, command-block, structure-block, jigsaw and test-block edits, dialog
@@ -138,7 +147,7 @@ The `cloud:` block in `plugins/CultAC/config.yml` (`plugins/cultac/config.yml` o
 | `cloud.team-sync` | `false` | Reports staff portal roles to the intake service, below. |
 | `cloud.remote-config` | `true` | Allow the network to manage this server from the portal. The network switch starts off. |
 | `cloud.remote-config-keep` | `[]` | What this server keeps for itself, below. |
-| `cloud.remote-config-commands` | `[warn, mute, tempmute]` | What punishment groups of the cloud portal may run here besides kicks and bans. |
+| `cloud.remote-config-commands` | `["*"]` | What punishment groups of the cloud portal may run here besides plain kick and ban commands, below. |
 
 Empty means off: the upload stays off while `url` is empty, or while both `api-key` and `CULTAC_CLOUD_API_KEY` are. It
 also stays off, with one warning, while `proxy-id` is empty on Paper, or on Velocity while `server-id` uses `{proxy}`,
@@ -197,6 +206,7 @@ cloud:
 - CultAC's own checks, alerts, punishments and flag history run there as everywhere else, and cloud flags and staff
   bans the service sends still reach the player.
 - Bedrock players are announced as before.
+- A [lobby server](lobby-servers.md) is not captured either, and CultAC's checks stop there as well.
 - `/cult reload` applies a changed list to players already on a backend: a player on a backend just listed stops
   being captured, and one on a backend just removed starts again, marked as resumed.
 - On Paper the server's own name is `proxy-id`, so the list either matches it and stops the capture on the whole
@@ -270,12 +280,16 @@ cloud:
     - prefix              # one setting
     - on:Timer            # whether this check runs
     - punishments         # the whole punishments.yml
-  remote-config-commands: [warn, mute, tempmute]
+  remote-config-commands: ["*"]
 ```
 
 - `remote-config-keep` names what the portal never changes here.
-- `remote-config-commands` are the first words a punishment group of the portal may run besides kicks and bans of the
-  flagged player. Add the ban command of your own plugin here if the portal should run it.
+- `remote-config-commands` are the commands the portal may run besides `kick`, `ban`, `tempban` and `banraw` with the
+  flagged player right after them: in a punishment group, as its kick or ban command and for staff bans. `["*"]` allows
+  every command but the ones that control the server or its permissions, such as `stop`, `op` and `lp`. Name their first
+  words to allow only those, such as `[warn, jail]`, and `[]` allows none.
+- The commands of this server's own `punishments.yml` are shown in the portal to the people who may edit the config there,
+  also ones that hold a password or an address with a token. The portal may always run them as they are written here.
 - Checks on or off, punishments, observe-only mode and whether the server checks players can be switched by staff too:
   with a [network command](network.md), `/cult observe` or in `config.yml`. The newest change counts. What staff switched
   stays as they set it until somebody sets that switch to something else in the portal, which names what a server keeps.
@@ -310,8 +324,8 @@ runs it:
 | Permanent | `command`; else `temp-command` when it holds `%duration%`, which runs it only when the ban policy sets a permanent length such as `perm` (else the ban is not run); else this server never takes it |
 | Length set by your server: the policy asks staff for no length | `command`; else `temp-command` when it holds neither `%duration%` nor `%seconds%`; else this server never takes it |
 
-A command without a length therefore never turns a timed ban into a permanent one, and a permanent ban never runs as
-a `temp-command` missing its length. One `command` such as
+A command without a length therefore never turns a timed ban into a permanent one. When your ban plugin decides every
+length, let the ban policy ask staff for none. A permanent ban never runs as a `temp-command` missing its length. One `command` such as
 `ban %silent% %uuid% %duration% %reason%` covers every ban for a ban plugin that reads a ban without a length as
 permanent.
 
@@ -370,16 +384,25 @@ command reports `unknown command` there instead.
 
 While the upload is configured and either command is set, CultAC asks the service for the pending bans its commands
 can run (timed, permanent, or of a length your server decides) every 10 seconds, or as often as the service says (5 to
-60 seconds). A server where the player is online claims the ban at once; the others wait 15 seconds, or the service's
-grace, so the player's own server can take it. The claimed ban runs as console on the main thread (on Velocity from
-the proxy console, or on the player's backend through the CultAC Companion when the proxy has no such command), and
-the outcome goes back to the service:
+60 seconds). A server where the player is online claims the ban at once. The others wait 15 seconds, or the service's
+grace, and as long as the network messaging lists the player on another server or proxy, so the player's own server
+takes it. The claimed ban runs as console on the main thread (on Velocity from the proxy console; when the proxy has no
+such command, on a backend through the CultAC Companion), and the outcome goes back to the service. The player may be
+offline: the command must take a player who is not on the server, as ban plugins do. While the player is on the proxy,
+only the backend they are on is asked; without the companion or the command there, the ban waits until they move or
+leave. With the player gone, the proxy asks the backend they were last on, then the one that last ran the command, then
+the others, the one with the most players first, until one has the command. It reaches a backend only through a player
+on it, so a proxy without players on such a backend leaves the ban to the others. A ban nothing ran goes back to the
+service, which hands it out again for a while. The results:
 
 | Result | Meaning |
 |---|---|
 | `dispatched` | The server or proxy found the command and ran it. |
-| `ran on <backend>` / `did not run on <backend>` | The player's backend ran the command, or did not know it or failed. |
-| `sent to backend` | The command went to the player's backend, which did not answer within 2 seconds; it may still run there. |
+| `ran on <backend>` | That backend ran the command. |
+| `did not run on <backend>, …` | None of these backends knows the command. |
+| `could not reach <backend>` | The connection to it closed before the command was sent. |
+| `sent to <backend>, no answer` | The command went to that backend, which did not answer within 2 seconds or whose command threw; it may have run there, so no other server gets it. |
+| `the server they are on takes no commands now` | The player is on a backend without the companion, or is joining one; the ban waits. |
 | `unknown command` | The server or proxy has no such command. |
 | `not run: the server was busy` | The main thread did not take the command within 30 seconds; it never runs later. |
 | `not run: no command here runs timed bans: …` | Neither command can run this kind of ban (see the table above); the same for permanent bans. |
@@ -395,6 +418,36 @@ When the service cannot be reached to take a result, CultAC retries every 10 sec
 claim lapses. Staff bans are not punishments: `punishments.yml` and observe-only do not apply to them. A server never
 runs the same ban twice, and a server without the matching command never claims one, so leave both empty on servers
 that should not ban. `/cult reload` applies changes.
+
+### Cloud bans
+
+Gladiator can ban cheaters by itself. Under Cloud bans in the portal your network picks a level for each group of cloud
+checks; every group is off until then. Each ban reaches the server its player is online on and runs your ban command:
+the Ban command of the portal's punishment groups, else the first ban command in `punishments.yml`, else
+`ban %player% Cheating`. Reason and length are what that command says. It takes the placeholders of a punishment
+command; `%check_name%` and `%group_flags%` name the group of cloud checks and never a check in it. Nothing else has to
+be set: no group of `punishments.yml` and no switch of a cloud flag. A cloud ban is no flag: it counts no violation,
+runs no group of `punishments.yml` and is not in `/cult history`.
+
+Once the command ran, staff with alerts on get one line, `FrostyOtter was banned for Aim and Triggerbot`,
+the console gets one with the command that ran, and the webhook of `discord.yml` gets one message with
+links to the replay and the player page. If the command fails, all three say that instead, and the console
+and Discord say why. They name the group and never its checks, and the player is told
+neither. The texts are `cloud-ban`, `cloud-ban-failed`,
+`cloud-ban-withheld` and `cloud-ban-hover` in `messages.yml` and `ban-title`, `ban-content`, `ban-failed-title` and
+`ban-failed-content` in `discord.yml`; a file without them uses the shipped ones.
+
+- It never runs while punishments are off, for a player with `cult.immune`, or for one exempt from the check or marked
+  clean in the portal. Observe-only mode does not stop it. The service then gets `not banned: ` and why, and in the
+  first two cases staff get a line that the player would have been banned.
+- A player who left is banned too, a minute after they left, by the server they were last on. It goes by what they
+  were when they left: `cult.immune` and the checks they were exempt from. A server that knows nothing of them any more,
+  as after an update of CultAC, leaves the ban until they next join, within 24 hours. So does one whose Ban command has a
+  placeholder that needs the player, such as `%brand%`.
+- A server that can't run the portal's Ban command gets none of these bans. The portal then says why the group is not
+  active.
+- A network that had cloud flags on before cloud bans came keeps banning through `punishments.yml` until it switches in
+  the portal.
 
 ### Ban reports
 
@@ -433,7 +486,8 @@ on in the Gladiator panel. Every flag has a check of the same name:
 
 While the upload is configured, a flag reaches the server while the player is online on it, and raises one violation
 of that check. A flag for a player who is offline waits until they are online on one of your organization's servers.
-These checks only flag: they never set back or cancel anything. What a flag does is up to `punishments.yml`. The
+These checks only flag: they never set back or cancel anything. What a flag does is up to `punishments.yml`. A flag
+that comes with a ban of the service ([Cloud bans](#cloud-bans)) reaches no group here. The
 default `Cloud` group selects them along with `Cloud` and bans nothing; to ban on the stable flags, add a group such
 as:
 

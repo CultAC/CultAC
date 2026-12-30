@@ -231,7 +231,7 @@ public final class ClientAttackStrengthProofTest {
     }
 
     /**
-     * 01a29397 seq 1598-1630: the client attacks holding a trident in hotbar slot 2, charges and throws it, the server
+     * A recorded client, ticks 1598-1630, attacks holding a trident in hotbar slot 2, charges and throws it, the server
      * empties that slot, a hotbar key selects the trident in slot 4, and 15 ticks later the client sprint-attacks with
      * the 0.6 slow of a full-strength hit at attack speed 1.1.
      */

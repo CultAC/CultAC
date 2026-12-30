@@ -123,10 +123,9 @@ public final class ConfigFolderProbe implements AutoCloseable {
 
     /** The stable keys of the checks each of {@code names} would switch off in {@code checks-off}. */
     public Map<String, String> switchedOff(List<String> names) {
-        int version = CheckNames.version(config, CheckNames.CONFIG_KEY);
         Map<String, String> switchedOff = new TreeMap<>();
         for (String name : names) {
-            List<String> keys = BaseConfigManager.checkKeys(List.of(name), version, "The probe");
+            List<String> keys = BaseConfigManager.checkKeys(List.of(name), "The probe");
             switchedOff.put(name, String.join(" ", new TreeSet<>(keys)));
         }
         return switchedOff;

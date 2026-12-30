@@ -1,7 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction;
 
 import ac.cult.cultac.checks.impl.prediction.checks.HorizontalAnalyzer;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -9,6 +9,8 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.KnownInput;
+import ac.cult.cultac.utils.data.PistonPushes;
+import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 
@@ -27,12 +29,16 @@ import java.util.List;
  * accepted input allowance. LocalPlayer#sendChanges reports in PLAYER_INPUT the keys KeyboardInput#tick read for the
  * tick's travel before it sends the move, and their direction alone decides whether the collision is minor. The
  * input direction takes the yaw in float radians through Mth's sine table, as isHorizontalCollisionMinor and
- * LivingEntity#moveRelative do. On a climbable, LivingEntity#handleRelativeFrictionAndCalculateMovement adds the input
- * before LivingEntity#handleOnClimbable clamps X and Z to 0.15, so an axis the clamp holds stays there for every input
- * that pushes it further.
+ * LivingEntity#moveRelative do. The block entities tick after the travel, and an Entity#move(MoverType.SHULKER_BOX)
+ * there sets both again from its own movement: from 26.3 the client sends its position after them, so the move
+ * carries that shove after its travel; before, the next move carries it before its own travel. On a climbable,
+ * LivingEntity#handleRelativeFrictionAndCalculateMovement adds the input before LivingEntity#handleOnClimbable clamps X
+ * and Z to 0.15, so an axis the clamp holds stays there for every input that pushes it further.
  */
 public final class ClientHorizontalCollision {
     private static final double TOLERANCE = HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY;
+    private static final double COLLISION_EPSILON = 1.0E-7;
+    private static final double MTH_EQUAL = 1.0E-5F;
     private static final double MINOR_ANGLE = 0.13962634F;
     private static final double CLIMBABLE_LIMIT = 0.15F;
     private static final int SOFT = 1;
@@ -41,42 +47,9 @@ public final class ClientHorizontalCollision {
     private ClientHorizontalCollision() {}
 
     /**
-     * The verdict over every candidate that explains the report: the engine picks one of them as the move, but the
-     * client may have run any. TRUE only when all end in a hard collision, FALSE only when none does, else UNKNOWN.
-     */
-    public static DesyncStatus hardForEveryReality(PredictionResult result) {
-        DesyncStatus verdict = hardFrom(result);
-        if (verdict == DesyncStatus.UNKNOWN || result.getRealities() == null) return verdict;
-        for (PredictionResult other : result.getRealities()) {
-            if (other == result || other.getFlagSeverity() != 0.0) continue;
-            if (hardFrom(other) != verdict) return DesyncStatus.UNKNOWN;
-        }
-        return verdict;
-    }
-
-    /**
-     * The collision an Entity#move earlier in the client tick left for its LocalPlayer#aiStep, over every candidate that
-     * explains the report; null when none ran such a move, UNKNOWN when only some did or they disagree.
-     */
-    public static DesyncStatus beforeTravelForEveryReality(PredictionResult result) {
-        DesyncStatus verdict = beforeTravel(result);
-        if (result.getRealities() == null) return verdict;
-        for (PredictionResult other : result.getRealities()) {
-            if (other == result || other.getFlagSeverity() != 0.0) continue;
-            if (beforeTravel(other) != verdict) return DesyncStatus.UNKNOWN;
-        }
-        return verdict;
-    }
-
-    private static DesyncStatus beforeTravel(PredictionResult result) {
-        SimulationContext context = result.getSimulationContext();
-        return context == null ? null : context.getHardCollisionBeforeTravel();
-    }
-
-    /**
      * TRUE only when every key input consistent with the accepted move ends in a hard collision, from the starting
      * velocity of the selected reality and of every other judgeable zero-flag reality, any of which the client may
-     * have moved from.
+     * have moved from. A tick-skip start is not one: a tick end proves LocalPlayer#tick ran each unsent tick.
      */
     public static DesyncStatus hard(PredictionResult result) {
         DesyncStatus verdict = hardFrom(result);
@@ -97,6 +70,7 @@ public final class ClientHorizontalCollision {
                 && context.getVehicle() == null
                 && result.getValidMovements() != null
                 && result.getCollideAxisData() != null
+                && !result.getInitialStartingVel().isTickSkip()
                 && result.getValidMovements().getClosestTrace() != null;
     }
 
@@ -104,35 +78,23 @@ public final class ClientHorizontalCollision {
         if (!judgeable(result)) return DesyncStatus.UNKNOWN;
         SimulationContext context = result.getSimulationContext();
         MovementTrace trace = result.getValidMovements().getClosestTrace();
-        // From 26.3 the block-entity pass runs after the travel. Its last Entity#move sets both flags again from its
-        // own movement alone, so aiStep reads that move's collision whatever the travel's was.
-        var pass = trace.passAfterTravel();
-        if (pass != null && pass.result().lastMove() != null)
-            return afterMove(
-                    result,
-                    pass.result().lastMove().delta(),
-                    pass.result().lastMove().movement());
-        if (result.getCollideAxisData() instanceof JavaMoveCollision move) return forwardHard(result, move);
+
+        Input input = input(result);
+        if (trace.shulkerBoxShove() != null) return shoved(trace.shulkerBoxShove(), input);
+        KnownInput keys = input.keys();
+        double sin = input.sin();
+        double cos = input.cos();
 
         Vec3 target = result.getTarget();
         CollideAxisData collide = result.getCollideAxisData();
-        int wallX = wallSide(collide.getX(), target.x);
-        int wallZ = wallSide(collide.getZ(), target.z);
+        Vec3 collided = collidedMovement(trace, target);
+        int wallX = wallSide(collide.getX(), collided.x, trace, context, true);
+        int wallZ = wallSide(collide.getZ(), collided.z, trace, context, false);
         if (wallX == 0 && wallZ == 0) return DesyncStatus.FALSE;
 
-        float yaw = context.getXRot() * (float) (Math.PI / 180.0);
-        CultPlayer player = result.getPlayer();
         Move move = Move.attempted(
-                context,
-                trace,
-                target,
-                wallX,
-                wallZ,
-                result.getHorizontalInputRadius(),
-                player == null ? VanillaMath.sin(yaw) : VanillaMath.sin(player.getClientVersion(), yaw),
-                player == null ? VanillaMath.cos(yaw) : VanillaMath.cos(player.getClientVersion(), yaw));
+                context, trace, target, wallX, wallZ, result.getHorizontalInputRadius(), sin, cos);
 
-        KnownInput keys = reportedKeys(player);
         if (keys != null) {
             int strafe = (int) keys.strafeImpulse();
             int forward = (int) keys.forwardImpulse();
@@ -156,7 +118,8 @@ public final class ClientHorizontalCollision {
         return reality != result
                 && reality.getFlagSeverity() == 0.0
                 && reality.getSimulationContext() != null
-                && reality.getValidMovements() != null;
+                && reality.getValidMovements() != null
+                && !reality.getInitialStartingVel().isTickSkip();
     }
 
     /**
@@ -172,7 +135,7 @@ public final class ClientHorizontalCollision {
             PredictionResult reality = realities.get(i);
             if (!otherZeroFlagReality(result, reality)) continue;
             MovementTrace trace = reality.getValidMovements().getClosestTrace();
-            if (trace == null) continue;
+            if (trace == null || trace.shulkerBoxShove() != null) continue;
             Move from = move.from(reality.getSimulationContext(), trace, reality.getHorizontalInputRadius());
             if (from.reaches(
                     strafe, forward, reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents())) {
@@ -197,6 +160,74 @@ public final class ClientHorizontalCollision {
     }
 
     /**
+     * What LivingEntity#handleOnClimbable's clamp took off the deltaMovement in the travel of {@code trace} (the delta
+     * before the clamp minus the delta after it), or null when that travel does not clamp before the movement
+     * Entity#move collides. The steps the travel takes after the clamp stay in the trace's movement.
+     */
+    public static Vec3 climbableClampRemoved(SimulationContext context, MovementTrace trace) {
+        PredVector clamp = climbableClamp(context, trace);
+        return clamp == null ? null : clamp.lastVector.subtract(clamp);
+    }
+
+    /**
+     * The keys and yaw of an accepted move's client tick, by which LocalPlayer#isHorizontalCollisionMinor judges every
+     * Entity#move of that tick, the block entities' after the travel too.
+     */
+    public record Input(KnownInput keys, double sin, double cos) {}
+
+    /** The keys and yaw of {@code result}'s client tick, null without its context. */
+    public static Input input(PredictionResult result) {
+        if (result.getSimulationContext() == null) return null;
+        float yaw = result.getSimulationContext().getXRot() * (float) (Math.PI / 180.0);
+        CultPlayer player = result.getPlayer();
+        return new Input(
+                reportedKeys(player),
+                player == null ? VanillaMath.sin(yaw) : VanillaMath.sin(player.getClientVersion(), yaw),
+                player == null ? VanillaMath.cos(yaw) : VanillaMath.cos(player.getClientVersion(), yaw));
+    }
+
+    /**
+     * Before 26.3, the collision the shulker box block shoves of the last client tick leave, which {@code result}
+     * carries before its travel and the aiStep that starts it reads, judged by that tick's {@code input}; null when no
+     * shove before the travel reaches the player.
+     */
+    public static DesyncStatus hardBeforeTravel(PredictionResult result, Input input) {
+        SimulationContext context = result.getSimulationContext();
+        PistonPushes pushes = context == null || context.getWorldData() == null
+                ? null
+                : context.getWorldData().getPistonPushes();
+        if (pushes == null || !pushes.isShulkerBoxShoveBeforeTravel() || pushes.getShulkerBoxShoveResult() == null) {
+            return null;
+        }
+        return shoved(pushes.getShulkerBoxShoveResult(), input);
+    }
+
+    /**
+     * The collision the last Entity#move(MoverType.SHULKER_BOX) leaves in place of the travel's, minor when its
+     * collided movement is within the angle of the reported keys' direction, or of every key direction when the keys
+     * are unknown.
+     */
+    private static DesyncStatus shoved(ShulkerBoxShoveResult shove, Input input) {
+        if (!shove.horizontalCollision()) return DesyncStatus.FALSE;
+        Vec3 movement = shove.lastMovement();
+        KnownInput keys = input.keys();
+        if (keys != null) {
+            int strafe = (int) keys.strafeImpulse();
+            int forward = (int) keys.forwardImpulse();
+            return minor(strafe, forward, input.sin(), input.cos(), movement.x, movement.z)
+                    ? DesyncStatus.FALSE
+                    : DesyncStatus.TRUE;
+        }
+        int collisions = 0;
+        for (int strafe = -1; strafe <= 1; strafe++) {
+            for (int forward = -1; forward <= 1; forward++) {
+                collisions |= minor(strafe, forward, input.sin(), input.cos(), movement.x, movement.z) ? SOFT : HARD;
+            }
+        }
+        return verdict(collisions);
+    }
+
+    /**
      * The keys LocalPlayer#sendChanges reported in PLAYER_INPUT before the move, which KeyboardInput#tick read for its
      * travel, or null when the client does not report the keys LocalPlayer#applyInput moves by.
      */
@@ -208,49 +239,6 @@ public final class ClientHorizontalCollision {
         return player.packetStateData.knownInput;
     }
 
-    /**
-     * Entity#move's horizontalCollision and minorHorizontalCollision for a forward move: Player#isHorizontalCollisionMinor
-     * compares the collided movement with xxa/zza turned by the yaw. Gliding can leave those nonzero while adding
-     * no moveRelative acceleration.
-     */
-    private static DesyncStatus forwardHard(PredictionResult result, JavaMoveCollision move) {
-        if (!move.horizontalCollision()) return DesyncStatus.FALSE;
-        return afterMove(result, move.attempted(), move.collided());
-    }
-
-    /** The travel's steering keys, including when its movement mode added zero acceleration. */
-    public static DesyncStatus afterMove(PredictionResult result, Vec3 delta, Vec3 movement) {
-        if (Math.abs(delta.x - movement.x) < 1.0E-5F && Math.abs(delta.z - movement.z) < 1.0E-5F)
-            return DesyncStatus.FALSE;
-        PredVector start = result.getInitialStartingVel();
-        Vec3 input = start == null ? null : start.getTravelInput();
-        if (input == null || input.horizontalDistanceSqr() != 0 || start.getCollisionInputs() == null)
-            return afterMove(input, delta, movement);
-        DesyncStatus verdict = null;
-        for (Vec3 steering : start.getCollisionInputs()) {
-            DesyncStatus candidate =
-                    afterMove(steering.horizontalDistanceSqr() < 1.0E-5F ? Vec3.ZERO : steering, delta, movement);
-            if (verdict != null && candidate != verdict) return DesyncStatus.UNKNOWN;
-            verdict = candidate;
-        }
-        return verdict == null ? DesyncStatus.UNKNOWN : verdict;
-    }
-
-    /**
-     * The flags one Entity#move other than the travel left, from its {@code delta} and collided {@code movement}:
-     * horizontalCollision past Mth.equal's 1.0E-5F on X or Z, and minorHorizontalCollision from the travel's
-     * {@code input} direction.
-     */
-    public static DesyncStatus afterMove(Vec3 input, Vec3 delta, Vec3 movement) {
-        if (Math.abs(delta.x - movement.x) < 1.0E-5F && Math.abs(delta.z - movement.z) < 1.0E-5F)
-            return DesyncStatus.FALSE;
-        double length = input == null ? 0 : Math.sqrt(input.x * input.x + input.z * input.z);
-        if (length == 0) return DesyncStatus.TRUE;
-        return isMinor(input.x / length, input.z / length, movement.x, movement.z)
-                ? DesyncStatus.FALSE
-                : DesyncStatus.TRUE;
-    }
-
     private static DesyncStatus verdict(int collisions) {
         return switch (collisions) {
             case HARD -> DesyncStatus.TRUE;
@@ -259,10 +247,41 @@ public final class ClientHorizontalCollision {
         };
     }
 
-    /** +1/-1 when the move ends flush against a wall on that side of the axis, else 0. */
-    private static int wallSide(CollideAxisData.CollideResult result, double target) {
+    /**
+     * The movement Entity#collide returned for the move that reported {@code target}, without the stuck multiplier
+     * like the target and the probe: the clipped movement Entity#move's setPos guard kept from moving, which still sets
+     * horizontalCollision, or else the target.
+     */
+    private static Vec3 collidedMovement(MovementTrace trace, Vec3 target) {
+        PredVector position = trace.position();
+        PredVector guard = position.latestWithReason(CollisionModifier.SET_POS_GUARD);
+        if (guard != null && position.x == guard.x && position.z == guard.z) return guard.lastVector;
+        return target;
+    }
+
+    /**
+     * +1/-1 when the collided movement ends against a wall on that side of the axis, else 0. Entity#collide stops a
+     * collided axis at a wall's distance within Shapes.EPSILON, and Entity#move takes the axis as collided only when
+     * that stop is short of its attempted movement by more than Mth.equal. The probe keeps the nearest wall any of its
+     * axis orders meets, and the client's own Direction#axisStepOrder can stop on a farther one it met.
+     */
+    private static int wallSide(
+            CollideAxisData.CollideResult result,
+            double collided,
+            MovementTrace trace,
+            SimulationContext context,
+            boolean xAxis) {
         if (result == null || !result.isLikelyCollide() || result.getSide() == 0) return 0;
-        return Math.abs(result.getResult() - target) <= TOLERANCE ? result.getSide() : 0;
+        int side = result.getSide();
+        if (Math.abs(result.getResult() - collided) <= COLLISION_EPSILON) return side;
+        double farthest = result.farthestFace(side);
+        if (!(Math.abs(farthest - collided) <= COLLISION_EPSILON)) return 0;
+        Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(context);
+        Vec3 movement = trace.preCollisionMovement();
+        double attempted = xAxis
+                ? movement.x / (stuck == null ? 1 : stuck.x)
+                : movement.z / (stuck == null ? 1 : stuck.z);
+        return side * (attempted - collided) >= MTH_EQUAL ? side : 0;
     }
 
     /**
@@ -331,8 +350,8 @@ public final class ClientHorizontalCollision {
             double length = Math.sqrt(strafe * strafe + forward * forward);
             double dirX = length == 0 ? 0 : (strafe * cos - forward * sin) / length;
             double dirZ = length == 0 ? 0 : (forward * cos + strafe * sin) / length;
-            Axis x = new Axis(base.x, dirX * stuckX, target.x, wallX, limitX, afterX);
-            Axis z = new Axis(base.z, dirZ * stuckZ, target.z, wallZ, limitZ, afterZ);
+            Axis x = new Axis(base.x, dirX * stuckX, target.x * stuckX, TOLERANCE * stuckX, wallX, limitX, afterX);
+            Axis z = new Axis(base.z, dirZ * stuckZ, target.z * stuckZ, TOLERANCE * stuckZ, wallZ, limitZ, afterZ);
 
             double[] consistent = {0, length == 0 ? 0 : maxInput};
             if (!x.consistent(consistent) || !z.consistent(consistent)) return 0;
@@ -362,8 +381,8 @@ public final class ClientHorizontalCollision {
             double dirX = (strafe * cos - forward * sin) / length;
             double dirZ = (forward * cos + strafe * sin) / length;
             double[] consistent = {0, maxInput};
-            Axis x = new Axis(base.x, dirX * stuckX, target.x, wallX, limitX, afterX);
-            Axis z = new Axis(base.z, dirZ * stuckZ, target.z, wallZ, limitZ, afterZ);
+            Axis x = new Axis(base.x, dirX * stuckX, target.x * stuckX, TOLERANCE * stuckX, wallX, limitX, afterX);
+            Axis z = new Axis(base.z, dirZ * stuckZ, target.z * stuckZ, TOLERANCE * stuckZ, wallZ, limitZ, afterZ);
             if (starts == null) return x.consistent(consistent) && z.consistent(consistent);
             return x.consistentFrom(consistent, starts.minX * stuckX, starts.maxX * stuckX)
                     && z.consistentFrom(consistent, starts.minZ * stuckZ, starts.maxZ * stuckZ);
@@ -371,17 +390,19 @@ public final class ClientHorizontalCollision {
 
         /**
          * Whether a collision with the key direction (strafe, forward) is minor. The angle is measured on the collided
-         * movement, which the reported delta fixes.
+         * movement, the reported delta scaled by the stuck multiplier as Entity#move collides it.
          */
         boolean minor(int strafe, int forward) {
-            double length = Math.sqrt(strafe * strafe + forward * forward);
-            if (length == 0) return false;
-            return isMinor(
-                    (strafe * cos - forward * sin) / length,
-                    (forward * cos + strafe * sin) / length,
-                    target.x,
-                    target.z);
+            return ClientHorizontalCollision.minor(strafe, forward, sin, cos, target.x * stuckX, target.z * stuckZ);
         }
+    }
+
+    /** Whether a collided movement is minor for the key direction (strafe, forward) at the yaw's sine and cosine. */
+    private static boolean minor(int strafe, int forward, double sin, double cos, double movementX, double movementZ) {
+        double length = Math.sqrt(strafe * strafe + forward * forward);
+        if (length == 0) return false;
+        return isMinor(
+                (strafe * cos - forward * sin) / length, (forward * cos + strafe * sin) / length, movementX, movementZ);
     }
 
     /** The sine table's yaw direction is not of unit length, so the angle divides by both lengths. */
@@ -395,9 +416,10 @@ public final class ClientHorizontalCollision {
 
     /**
      * One horizontal axis of the attempted movement {@code base + input * t}, clamped to {@code [-limit, limit]}, plus
-     * {@code after}, against the reported delta.
+     * {@code after}, against the collided delta, all stuck-scaled as Entity#move collides them.
      */
-    private record Axis(double base, double input, double target, int wall, double limit, double after) {
+    private record Axis(
+            double base, double input, double target, double tolerance, int wall, double limit, double after) {
         double at(double t) {
             return Math.max(-limit, Math.min(limit, base + input * t)) + after;
         }
@@ -405,8 +427,8 @@ public final class ClientHorizontalCollision {
         /** Narrows {@code range} to the input lengths that reach the reported delta, false if none do. */
         boolean consistent(double[] range) {
             // A free axis must match the delta; a wall axis must reach it and may push further into the wall.
-            double min = wall == 0 ? target - TOLERANCE : wall > 0 ? target - TOLERANCE : Double.NEGATIVE_INFINITY;
-            double max = wall == 0 ? target + TOLERANCE : wall > 0 ? Double.POSITIVE_INFINITY : target + TOLERANCE;
+            double min = wall == 0 ? target - tolerance : wall > 0 ? target - tolerance : Double.NEGATIVE_INFINITY;
+            double max = wall == 0 ? target + tolerance : wall > 0 ? Double.POSITIVE_INFINITY : target + tolerance;
             return clamp(range, min, max);
         }
 
@@ -418,9 +440,9 @@ public final class ClientHorizontalCollision {
             double from = Math.min(base, Math.min(low, high));
             double to = Math.max(base, Math.max(low, high));
             double min = unclampedMin(
-                    wall == 0 ? target - TOLERANCE : wall > 0 ? target - TOLERANCE : Double.NEGATIVE_INFINITY);
+                    wall == 0 ? target - tolerance : wall > 0 ? target - tolerance : Double.NEGATIVE_INFINITY);
             double max = unclampedMax(
-                    wall == 0 ? target + TOLERANCE : wall > 0 ? Double.POSITIVE_INFINITY : target + TOLERANCE);
+                    wall == 0 ? target + tolerance : wall > 0 ? Double.POSITIVE_INFINITY : target + tolerance);
             if (min > max) return false;
             if (input == 0) return to >= min && from <= max && range[0] <= range[1];
             double first = (min - to) / input;
@@ -432,14 +454,14 @@ public final class ClientHorizontalCollision {
 
         /** Narrows {@code range} to the input lengths that stay within the tolerance of a wall, false if none do. */
         boolean reachesWithin(double[] range) {
-            return wall == 0 || clamp(range, target - TOLERANCE, target + TOLERANCE);
+            return wall == 0 || clamp(range, target - tolerance, target + tolerance);
         }
 
         /** Narrows {@code range} to the input lengths that push past the wall by more than the tolerance. */
         boolean overshoots(double[] range) {
             if (wall == 0) return false;
-            double min = wall > 0 ? Math.nextUp(target + TOLERANCE) : Double.NEGATIVE_INFINITY;
-            double max = wall > 0 ? Double.POSITIVE_INFINITY : Math.nextDown(target - TOLERANCE);
+            double min = wall > 0 ? Math.nextUp(target + tolerance) : Double.NEGATIVE_INFINITY;
+            double max = wall > 0 ? Double.POSITIVE_INFINITY : Math.nextDown(target - tolerance);
             return clamp(range, min, max);
         }
 

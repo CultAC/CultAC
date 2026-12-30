@@ -102,7 +102,7 @@ class CheckPolicyTest {
         assertEquals(5, status.alertAt());
         assertTrue(status.recorded());
         assertTrue(status.webhook());
-        assertEquals(List.of(new Action("/ban", 40), new Action("/kick", 30)), status.actions());
+        assertEquals(List.of(new Action("/ban", 40, true), new Action("/kick", 30, false)), status.actions());
     }
 
     @Test
@@ -169,7 +169,7 @@ class CheckPolicyTest {
     @Test
     void formattingInACommandNameIsDropped() {
         CheckPolicy policy = policy(group(List.of("Sprint"), "5:0 &cb<red>an %player%"));
-        assertEquals(List.of(new Action("/cbredan", 5)), policy.status(SPRINT_D).actions());
+        assertEquals(List.of(new Action("/cbredan", 5, false)), policy.status(SPRINT_D).actions());
     }
 
     @Test
@@ -188,7 +188,7 @@ class CheckPolicyTest {
     @Test
     void aBanMarkerIsNotShownAsTheCommand() {
         CheckPolicy policy = policy(group(List.of("Sprint"), "5:0 [ban] moderate remove %player%"));
-        assertEquals(List.of(new Action("/moderate", 5)), policy.status(SPRINT_D).actions());
+        assertEquals(List.of(new Action("/moderate", 5, true)), policy.status(SPRINT_D).actions());
     }
 
     private static CheckPolicy policy(Object... groups) {

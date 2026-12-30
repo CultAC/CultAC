@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -74,13 +73,15 @@ class JavaSnappedSyncReturnPushTest {
     }
 
     @Test
-    void aPushAfterTheNextFarSyncStillFlags() throws Exception {
+    void theReturnedPlayerCollidesOnlyUntilTheNextFarSyncMovesIt() throws Exception {
         try (var s = new Scenario()) {
-            assertExact(s.tick(52364, DRIFT[0]));
-            assertExact(s.tick(52365, DRIFT[1]));
-            // seq 52366 is friction alone: the remote player stands at the far sync by then.
-            PredictionResult result = s.tick(52366, DRIFT[2] - (DRIFT[0] - RESPAWNED.x));
-            assertFalse(exact(result), describe(result));
+            PredictionResult landed = s.tick(52364, DRIFT[0]);
+            assertExact(landed);
+            assertEquals(1, landed.getSimulationContext().getWorldData().getNumColliding());
+            PredictionResult moved = s.tick(52365, DRIFT[1]);
+            assertExact(moved);
+            // seq 52363's far sync is handled before this tick: the remote player stands at it.
+            assertEquals(0, moved.getSimulationContext().getWorldData().getNumColliding());
         }
     }
 
@@ -108,7 +109,7 @@ class JavaSnappedSyncReturnPushTest {
                     world.updateBlock(new BlockPos(x, (int) FAR.y - 1, z), BlockIds.STONE.defaultState());
                 }
             }
-            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
             Vec3 away = new Vec3(0.5, FLOOR_Y, 0.5);
             f.place(away, Vec3.ZERO);
             f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
@@ -175,19 +176,29 @@ class JavaSnappedSyncReturnPushTest {
     }
 
     private static void move(JavaTickFixture f, int dx, int dy, int dz) {
-        send(f, new ClientboundMoveEntity(
-                ID, new EntityDelta.Linear((short) dx, (short) dy, (short) dz), 0.0F, 0.0F, false, true, false));
+        send(
+                f,
+                new ClientboundMoveEntity(
+                        ID,
+                        new EntityDelta.Linear((short) dx, (short) dy, (short) dz),
+                        0.0F,
+                        0.0F,
+                        false,
+                        true,
+                        false));
     }
 
     /** A move_entity_rot, its angles in the wire's 1/256 turns. */
     private static void rotate(JavaTickFixture f, int yaw, int pitch, boolean onGround) {
-        send(f, new ClientboundMoveEntity(
-                ID, EntityDelta.ZERO, yaw * 360.0F / 256.0F, pitch * 360.0F / 256.0F, onGround, false, true));
+        send(
+                f,
+                new ClientboundMoveEntity(
+                        ID, EntityDelta.ZERO, yaw * 360.0F / 256.0F, pitch * 360.0F / 256.0F, onGround, false, true));
     }
 
     private static void send(JavaTickFixture f, ClientboundMoveEntity move) {
-        var event =
-                new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, move, false);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, move, false);
         f.player.packetEntityReplication.onMoveEntity(event, f.player, move);
         handled(f, event);
     }

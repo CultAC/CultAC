@@ -195,8 +195,13 @@ class FilesReportTest {
 
         FilesReport report = report();
         String json = report.json("arena-1", "backend", "631");
-        assertFalse(json.contains(MARKER));
-        assertFalse(report.toString().contains(MARKER));
+        assertEquals(
+                Map.of(
+                        "g:post:steps",
+                        List.of(Map.of("at", 9, "do", "run", "every", 0, "cmd", "tell-discord " + MARKER))),
+                report.commands());
+        assertFalse(report.values().toString().contains(MARKER));
+        assertEquals(json.indexOf(MARKER), json.lastIndexOf(MARKER), "only the command holds it");
         assertNull(report.values().get("embed-image-url"));
         for (String key : JsonParser.parseString(json)
                 .getAsJsonObject()
@@ -229,12 +234,14 @@ class FilesReportTest {
         set(config, "MultiActionsD.cancelvl", 33);
         set(config, "checks-off", List.of("MultiActionsC"));
         set(config, "MultiActionsC.displayname", "Clicks while moving");
+        assertEquals(0, report().values().get("AirLiquidPlace.cancelvl"));
         Map<String, Object> values = report().values();
         assertEquals(17, values.get("MultiActionsD.cancelvl"));
         assertEquals(0.5, values.get("InventoryD.decay"));
         assertEquals(5, values.get("MultiActionsE.cancelvl"));
-        assertEquals(false, values.get("on:InventoryA"));
-        assertEquals(true, values.get("on:MultiActionsC"));
+        // checks-off goes by the newest name first, whatever version the file has.
+        assertEquals(true, values.get("on:InventoryA"));
+        assertEquals(false, values.get("on:MultiActionsC"));
         assertEquals("Clicks while moving", values.get("nm:InventoryA"));
         assertFalse(values.containsKey("nm:MultiActionsC"));
     }
@@ -281,6 +288,37 @@ class FilesReportTest {
                 group.put(key.substring(3 + id.length() - 1), value);
         });
         return group;
+    }
+
+    /** Builds of the service that know no {@code commands} read the steps as before. */
+    @Test
+    void aCommandThatStandsInNoStepIsToldBesideThem() throws IOException {
+        punishments("""
+            Punishments:
+              Speed:
+                checks: ["Timer"]
+                commands: ["1:0 warn %%player%%", "2:3 jail %%player%% 30", "4:0 ban Notch"]
+              Long:
+                checks: ["Timer"]
+                commands: ["1:0 jail %s"]
+              Plain:
+                checks: ["Timer"]
+                commands: ["1:0 ban %%player%%"]
+            punishment-check-name-version: 5
+            """.formatted("x".repeat(2_000)));
+        FilesReport report = report();
+        assertEquals(
+                List.of(
+                        Map.of("at", 1, "do", "run", "every", 0, "cmd", "warn %player%"),
+                        Map.of("at", 2, "do", "run", "every", 3, "cmd", "(set on the server)"),
+                        Map.of("at", 4, "do", "ban", "every", 0, "cmd", "ban Notch")),
+                report.values().get("g:speed:steps"));
+        assertEquals(
+                Map.of(
+                        "g:speed:steps",
+                        List.of(Map.of("at", 2, "do", "run", "every", 3, "cmd", "jail %player% 30"))),
+                report.commands());
+        assertTrue(report.json("arena-1", "backend", "694").contains("jail %player% 30"));
     }
 
     @Test

@@ -24,7 +24,6 @@ Punishments:
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     # Drempel: Interval-commando
     #
     # Voorbeeld, om de speler te schoppen met het bericht "verkeerde beweging!" na 100 overtredingen, zonder interval
@@ -162,4 +161,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 5
 
-cult-config-version: 7
+cult-config-version: 6

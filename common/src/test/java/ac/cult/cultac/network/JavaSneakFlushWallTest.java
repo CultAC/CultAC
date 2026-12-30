@@ -65,7 +65,7 @@ class JavaSneakFlushWallTest {
         try (var f = new JavaTickFixture()) {
             wall(f);
             f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y, 1), BlockIds.COBWEB.defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             Vec3 entered = new Vec3(WEB_X, FLOOR_Y, WALL_Z - HALF_WIDTH - WEB_GAP);
             f.place(entered.subtract(WEB_ENTRY_VELOCITY.x, 0, WEB_ENTRY_VELOCITY.z), WEB_ENTRY_VELOCITY);
             f.player.xRot = f.player.lastTickXRot = WEB_YAW;
@@ -99,7 +99,7 @@ class JavaSneakFlushWallTest {
                 f.player.compensatedWorld.updateBlock(new BlockPos(bx, by, 2), BlockIds.STONE.defaultState());
             }
         }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /** LivingEntity#moveRelative of a sneaking diagonal: 0.98F * 0.3F on each input axis at the 0.1F speed. */

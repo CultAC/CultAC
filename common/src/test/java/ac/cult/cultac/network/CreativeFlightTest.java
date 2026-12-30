@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -19,7 +20,6 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.PacketPlayerAbilities;
 import ac.cult.cultac.events.packets.PacketServerRegistries;
-import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
@@ -28,7 +28,6 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
-import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -39,9 +38,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerAbilities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -52,15 +49,11 @@ import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
-import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * Flight the server grants through player_abilities. LocalPlayer#aiStep adds three times the abilities' flying speed
@@ -83,21 +76,14 @@ class CreativeFlightTest {
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
     private static final ServerboundPlayerInput FORWARD_JUMP_SHIFT =
             new ServerboundPlayerInput(true, false, false, false, true, true, false);
-    private static final ServerboundPlayerInput FORWARD_JUMP_SPRINT =
-            new ServerboundPlayerInput(true, false, false, false, true, false, true);
-    private static final ServerboundPlayerInput FORWARD_SPRINT =
-            new ServerboundPlayerInput(true, false, false, false, false, false, true);
     private static final float FLYING_SPEED = 0.05F;
     /** LivingEntity#getFrictionInfluencedSpeed on stone at 0.1 movement speed. */
     private static final float GROUND_SPEED = 0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F));
-    /** As {@link #GROUND_SPEED}, with LivingEntity's 0.3F minecraft:sprinting modifier on the movement speed. */
-    private static final float SPRINT_GROUND_SPEED =
-            (float) (0.1F * (1.0D + 0.3F)) * (0.21600002F / (0.6F * 0.6F * 0.6F));
     private static final double IMPULSE = FLYING_SPEED * 3.0F;
     private static final Vec3 HOVER = new Vec3(0.5, FLOOR_Y + 3, 0.5);
     private static final Vec3 GROUND = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final double JUMP_POWER = 0.42F;
-    private static final Vec3 KNOCKBACK = new Vec3(0.21113349203442588, -0.0783739241897089, -0.3397424159189404);
+    private static final Vec3 KNOCKBACK = new Vec3(0.25, -0.078, -0.3);
     /** Clear floor away from the blocks a test places around {@link #GROUND}. */
     private static final Vec3 TAKEOFF = new Vec3(-2.5, FLOOR_Y, 0.5);
     /** A water source at the feet, the eyes above it. */
@@ -107,7 +93,6 @@ class CreativeFlightTest {
     private static final double FALL = (-0.2 - 0.08) * 0.98F;
     /** The Y velocity a player standing on the floor starts each tick with. */
     private static final double STANDING_Y = (0 - 0.08) * 0.98F;
-
     /** LivingEntity#getFrictionInfluencedSpeed on stone at 0.1 movement speed, times the 0.98 forward input. */
     private static final double WALK_STEP = (double) 0.98F * (double) (0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
@@ -115,109 +100,22 @@ class CreativeFlightTest {
         keys(true, false), keys(false, true), keys(true, true)
     };
     private static final ClientVersion[] SPRINT_VERSIONS = {ClientVersion.V_26_3, ClientVersion.V_1_21_4};
+    private static final ClientVersion[] POOL_VERSIONS = {
+        ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3
+    };
+    private static final BlockDefinition[] LIQUIDS = {BlockIds.WATER, BlockIds.LAVA};
     private static final float SPRINT_YAW = 30.0F;
     /** Player#getFlyingSpeed of a sprinting flyer. */
     private static final float SPRINT_FLYING_SPEED = FLYING_SPEED * 2.0F;
     /** Player#getFlyingSpeed of a sprinting player out of flight. */
     private static final float SPRINT_AIR_SPEED = 0.025999999F;
     /** The movement speed with the minecraft:sprinting modifier, on stone. */
-    private static final float SPRINT_MOVEMENT_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
+    private static final float SPRINT_GROUND_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
     private static final Vec3 SKY = new Vec3(0.5, FLOOR_Y + 12, 0.5);
-    /** Moves bundle 01a17a7c's landing at Y 99 onto the floor. */
-    private static final Vec3 LANDING_SHIFT = new Vec3(0, -35, 26);
+    /** The sprint fall's start, its movement then, at yaw 0, forward being +Z. */
+    private static final Vec3 FALL_FROM = new Vec3(0.5, FLOOR_Y + 3.05, 0.5);
 
-    @ParameterizedTest(name = "{0}: spectator travel carries the unclipped velocity through blocks")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void spectatorTravelCarriesVelocityThroughBlocks(String release, ClientVersion version) throws Exception {
-        try (var f = flying()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            gameMode(f, 3);
-            JavaSpectatorStuckSpeedTest.playerInfoMode(f, GameMode.SPECTATOR);
-            Vec3 velocity = new Vec3(0.4, 0.2, -0.3);
-            f.place(HOVER, velocity);
-            f.player.compensatedWorld.updateBlock(
-                    BlockPos.containing(HOVER.x + 1, HOVER.y, HOVER.z), BlockIds.STONE.defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-            f.input(NONE);
-            PredictionResult result = f.tick(HOVER.add(velocity), false);
-            assertTrue(result.isExempt());
-            assertPredicted(result);
-            Vec3 expected = new Vec3(velocity.x * 0.91F, velocity.y * 0.6, velocity.z * 0.91F);
-            var carried = f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels();
-            assertTrue(carried.stream().anyMatch(v -> v.distanceTo(expected) < 1e-12), carried.toString());
-        }
-    }
-
-    @ParameterizedTest(name = "{0}: an exempt withheld tick advances the carried velocity")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void exemptWithheldTickCommitsItsVelocity(String release, ClientVersion version) throws Exception {
-        try (var f = flying()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            // LivingEntity#aiStep thresholds this Y to zero before the hovering travel.
-            f.place(HOVER, new Vec3(0, 0.002, 0));
-            f.input(NONE);
-            f.tickEnd();
-            var processor = f.player.checkManager.getSimulationProcessor();
-            assertTrue(processor.getLastPrediction().isExempt());
-            assertEquals(Set.of(Vec3.ZERO), processor.getValidPlayerStartingVels());
-        }
-    }
-
-    @ParameterizedTest(name = "{0}: sleeping travel keeps velocity but clears horizontal input and jumping")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void sleepingTravelCarriesVelocityWithoutInput(String release, ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            f.player.isInBed = true;
-            f.player.bedPosition = GROUND;
-            f.player.refreshPlayerPose();
-            f.place(GROUND, new Vec3(0.02, STANDING_Y, 0));
-            f.input(FORWARD_JUMP);
-            PredictionResult result = f.tick(GROUND.add(0.02, 0, 0), true);
-            assertFalse(result.isExempt());
-            assertPredicted(result);
-            Vec3 expected = new Vec3(0.02 * (0.6F * 0.91F), STANDING_Y, 0);
-            var carried = f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels();
-            assertTrue(carried.stream().anyMatch(v -> v.distanceTo(expected) < 1e-12), carried.toString());
-        }
-    }
-
-    @ParameterizedTest(name = "{0}: sleeping velocity may carry the player beyond the bed")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void sleepingVelocityBeyondBedBoundsStillReachesPrediction(String release, ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            f.player.isInBed = true;
-            f.player.bedPosition = GROUND;
-            f.player.refreshPlayerPose();
-            f.place(GROUND, new Vec3(0.75, STANDING_Y, 0));
-            f.input(FORWARD_JUMP);
-            Vec3 end = GROUND.add(0.75, 0, 0);
-            var packet = new ServerboundMovePlayer(end.x, end.y, end.z, 0, 0, true, false, true, true);
-            var event = f.event(ServerboundPackets.MOVE_PLAYER, packet);
-            f.player.checkManager.getSetbackBlocker().onMovePlayer(event, f.player, packet);
-            assertFalse(event.isCancelled(), "carried velocity is not bounded by the bed's position");
-            PredictionResult result = f.tick(end, true);
-            assertFalse(result.isExempt());
-            assertPredicted(result);
-        }
-    }
-
-    @ParameterizedTest(name = "{0}: sleep cannot manufacture movement from held input")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void sleepingInputCannotManufactureMovement(String release, ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            f.player.isInBed = true;
-            f.player.bedPosition = GROUND;
-            f.player.refreshPlayerPose();
-            f.place(GROUND, new Vec3(0, STANDING_Y, 0));
-            f.input(FORWARD_JUMP);
-            PredictionResult result = f.tick(GROUND.add(0.2, 0, 0), true);
-            assertFalse(result.isExempt());
-            assertTrue(result.hasEffectiveFlags(), "sleeping input supplies no travel acceleration");
-        }
-    }
+    private static final Vec3 FALL_VELOCITY = new Vec3(0, -0.65, -0.1);
 
     @Test
     void aVelocityTakenInFlightWithJumpHeldRisesByTheFlightImpulse() throws Exception {
@@ -241,10 +139,10 @@ class CreativeFlightTest {
         }
     }
 
-    /** -0.1523530489 + 0.15F is under LivingEntity#aiStep's 0.003 cutoff, so the client holds its Y. */
+    /** -0.149 + 0.15F is under LivingEntity#aiStep's 0.003 cutoff, so the client holds its Y. */
     @Test
     void theImpulseAppliesBeforeTheMovementThreshold() throws Exception {
-        Vec3 knockback = new Vec3(-0.2834035280473661, -0.1523530488921443, -0.3631813465177318);
+        Vec3 knockback = new Vec3(-0.25, -0.149, -0.4);
         try (var f = flying()) {
             f.input(JUMP);
             f.pongThrough(f.velocity(knockback));
@@ -263,6 +161,116 @@ class CreativeFlightTest {
             assertPredicted(f.tick(HOVER.add(0, 2 - IMPULSE, 0), false));
             assertEquals(0.0, antiKb(f), "the client took the velocity");
         }
+    }
+
+    /**
+     * The server sets a player sneaking in shallow water flying and sends it a velocity, and the client starts
+     * sprinting in the tick that takes it: Player#isAffectedByFluids is false in flight, so LivingEntity#travelInAir
+     * moves the player off the ground at getSpeed() with minecraft:sprinting.
+     */
+    @Test
+    void aVelocityTakenByAFlyerSprintingOffTheFloorOfAPoolIsNotFlagged() throws Exception {
+        for (ClientVersion version : POOL_VERSIONS) {
+            for (BlockDefinition liquid : LIQUIDS) {
+                String where = version + " " + liquid + " ";
+                try (var f = setFlyingInAPool(version, liquid, GROUND)) {
+                    f.command(PlayerCommandAction.START_SPRINTING);
+
+                    PredictionResult launch = launch(f, GROUND, SPRINT_GROUND_SPEED);
+                    assertTrue(launch.selectionOffset() < 1.0E-5, where + "offset " + launch.selectionOffset());
+                    assertEquals(0.0, antiKb(f), where + "the client took the velocity: " + describe(launch));
+                }
+            }
+        }
+    }
+
+    /** The same flyer takes the rise of a knockback and leaves out its sideways part. */
+    @Test
+    void ignoringASidewaysKnockbackWhileSprintingOffTheFloorOfAPoolInFlightFlags() throws Exception {
+        double rise = 0.4;
+        Vec3 sprint = GROUND.add(0, rise - IMPULSE, (double) 0.98F * (double) SPRINT_GROUND_SPEED);
+        Vec3[] sideways = {new Vec3(0.4, 0, 0), new Vec3(-0.4, 0, 0), new Vec3(0, 0, 0.4), new Vec3(0, 0, -0.4)};
+        for (ClientVersion version : POOL_VERSIONS) {
+            for (BlockDefinition liquid : LIQUIDS) {
+                for (Vec3 push : sideways) {
+                    String where = version + " " + liquid + " " + push + " ";
+                    for (boolean taken : new boolean[] {true, false}) {
+                        try (var f = setFlyingInAPool(version, liquid, GROUND)) {
+                            f.command(PlayerCommandAction.START_SPRINTING);
+                            f.pongThrough(f.velocity(push.add(0, rise, 0)));
+                            f.input(FORWARD_SHIFT);
+
+                            PredictionResult move = f.tick(taken ? sprint.add(push) : sprint, false);
+                            assertEquals(!taken, antiKb(f) > 0, where + "taken " + taken + " " + describe(move));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** LivingEntity#getSpeed has no sprint speed without minecraft:sprinting. */
+    @Test
+    void aVelocityTakenByAFlyerOffTheFloorOfAPoolAtSprintSpeedWithoutSprintingFlags() throws Exception {
+        try (var f = setFlyingInAPool(GROUND)) {
+            PredictionResult launch = launch(f, GROUND, SPRINT_GROUND_SPEED);
+            assertTrue(antiKb(f) > 0, describe(launch));
+        }
+    }
+
+    /** Off the ground a sprinting flyer moves at Player#getFlyingSpeed. */
+    @Test
+    void aVelocityTakenByASprintingFlyerInWaterAboveTheFlyingSpeedFlags() throws Exception {
+        try (var f = setFlyingInAPool(HOVER)) {
+            f.command(PlayerCommandAction.START_SPRINTING);
+
+            PredictionResult launch = launch(f, HOVER, SPRINT_GROUND_SPEED);
+            assertTrue(antiKb(f) > 0, describe(launch));
+        }
+    }
+
+    /** A flyer that sprints off the floor of a pool and leaves out the velocity. */
+    @Test
+    void ignoringAVelocityWhileSprintingOffTheFloorOfAPoolInFlightFlags() throws Exception {
+        try (var f = setFlyingInAPool(GROUND)) {
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.pongThrough(f.velocity(new Vec3(0, 2, 0)));
+            f.input(FORWARD_SHIFT);
+
+            f.tick(GROUND.add(0, 0, (double) 0.98F * (double) SPRINT_GROUND_SPEED), true);
+            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
+        }
+    }
+
+    private static JavaTickFixture setFlyingInAPool(Vec3 at) throws Exception {
+        return setFlyingInAPool(ClientVersion.V_1_21_11, BlockIds.WATER, at);
+    }
+
+    /** A player at rest at {@code at}, its feet in {@code liquid}, shift held, that the server sets flying. */
+    private static JavaTickFixture setFlyingInAPool(ClientVersion version, BlockDefinition liquid, Vec3 at)
+            throws Exception {
+        ProtocolVersion protocol =
+                switch (version) {
+                    case V_1_21_11 -> ProtocolVersion.V1_21_11;
+                    case V_26_2 -> ProtocolVersion.V26_2;
+                    default -> ProtocolVersion.MODEL;
+                };
+        var f = new JavaTickFixture(protocol, version);
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) block(f, x, (int) at.y, z, liquid.defaultState());
+        }
+        f.place(at, Vec3.ZERO);
+        f.input(SHIFT);
+        f.tick(at, at.y == FLOOR_Y);
+        grantFlight(f, true);
+        return f;
+    }
+
+    /** The tick that takes an upward velocity with forward and shift held, moving at {@code speed}. */
+    private static PredictionResult launch(JavaTickFixture f, Vec3 from, float speed) {
+        f.pongThrough(f.velocity(new Vec3(0, 2, 0)));
+        f.input(FORWARD_SHIFT);
+        return f.tick(from.add(0, 2 - IMPULSE, (double) 0.98F * (double) speed), false);
     }
 
     /** The impulse follows the reported keys, so a velocity raised by it while neither key is held flags. */
@@ -586,57 +594,16 @@ class CreativeFlightTest {
         }
     }
 
-    /**
-     * Entity#baseTick runs Player#updateSwimming before LocalPlayer#aiStep's double-tap stops flight, so a sprinter
-     * stopping flight under water is not swimming in that tick's travel and takes no Player#travel pull toward its
-     * look. Entity#updateSwimming swims it from the next tick.
-     */
-    @Test
-    void aSprintingFlightStopUnderWaterSwimsFromTheNextTick() throws Exception {
-        for (ClientVersion version : SPRINT_VERSIONS) {
-            Vec3 start = new Vec3(0.5, FLOOR_Y + 1, 0.5);
-            try (var f = flying(version, start, true)) {
-                f.water(new BlockPos(-3, FLOOR_Y, -3), new BlockPos(3, FLOOR_Y + 4, 3));
-                var run = new SprintRun(f, start);
-                float pitch = 60.0F;
-                f.player.yRot = pitch;
-                // Entity#calculateViewVector's y.
-                double lookY = -f.player.trigHandler.sin(pitch * ((float) Math.PI / 180F));
-                f.command(PlayerCommandAction.START_SPRINTING);
-                assertPredicted(run.fly(FORWARD_SPRINT), version + " sprint");
-                // The press arming Player#jumpTriggerTime, then its release.
-                assertPredicted(run.fly(FORWARD_JUMP_SPRINT), version + " arm");
-                assertPredicted(run.fly(FORWARD_SPRINT), version + " release");
-
-                f.abilities(false);
-                // LivingEntity#jumpInLiquid, with no swimming pitch.
-                PredictionResult stopped = run.swim(FORWARD_JUMP_SPRINT, run.velocity.y + 0.04F);
-                assertFalse(f.player.isFlying, "the toggle did not stop flight " + version);
-                assertPredicted(stopped, version + " stop");
-                assertEquals(Pose.STANDING, f.player.pose, version + " stop");
-
-                for (int tick = 0; tick < 3; tick++) {
-                    String where = version + " swim tick " + tick;
-                    double y = Math.abs(run.velocity.y) < 0.003 ? 0.0 : run.velocity.y;
-                    assertPredicted(run.swim(FORWARD_SPRINT, y + (lookY - y) * 0.085), where);
-                    assertEquals(Pose.SWIMMING, f.player.pose, where);
-                }
-            }
-        }
-    }
-
     /** Entity#updateSwimming needs the sprint flag, so a wader that never sprinted toggles on an armed press. */
     @Test
     void aTakeoffKeptByAWadingPressFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
             block(f, 4, FLOOR_Y, 0, BlockIds.WATER.defaultState());
             armInTheAir(f);
-            // LivingEntity#getFluidFallingAdjustedMovement leaves a player at rest on the pool's floor sinking by
-            // gravity / 16.
-            f.place(POOL, new Vec3(0, -0.005, 0));
+            f.place(POOL, Vec3.ZERO);
             f.input(JUMP);
             // LivingEntity#jumpInLiquid.
-            assertPredicted(f.tick(POOL.add(0, 0.04F - 0.005, 0), false));
+            assertPredicted(f.tick(POOL.add(0, 0.04F, 0), false));
             assertTrue((f.player.packetStateData.jumpTriggerTimes & ~1) == 0, "a blocked toggle was kept");
 
             landThenTakeOff(f);
@@ -724,18 +691,6 @@ class CreativeFlightTest {
             PredictionResult result = f.tick(GROUND.add(sneaking.x, JUMP_POWER, sneaking.z), false);
             assertFalse(result.hasFlag(NoSneakSlow.class), describe(result));
             assertPredicted(result);
-        }
-    }
-
-    /**
-     * LivingEntity#getFrictionInfluencedSpeed reads getSpeed() on the ground before Player#getFlyingSpeed, and the
-     * takeoff's jumpFromGround leaves onGround for its travel. A sprinting grounded takeoff therefore moves at the
-     * minecraft:sprinting modifier's ground speed on top of the sprint jump's push.
-     */
-    @Test
-    void aSprintingGroundedFlightToggleMovesAtTheSprintingGroundSpeed() throws Exception {
-        try (var f = armedOnTheGround(true)) {
-            assertPredicted(takeOffSprinting(f, SPRINT_GROUND_SPEED));
         }
     }
 
@@ -884,11 +839,11 @@ class CreativeFlightTest {
         for (ClientVersion version : SPRINT_VERSIONS) {
             for (ServerboundPlayerInput keys : AWAY_FROM_FORWARD) {
                 String where = version + " " + keys;
-                try (var f = standingInCreative(version)) {
+                try (var f = flying(version, TAKEOFF, false)) {
                     var run = new SprintRun(f, TAKEOFF);
                     f.command(PlayerCommandAction.START_SPRINTING);
-                    assertJudgedExact(run.walk(FORWARD, SPRINT_MOVEMENT_SPEED), where);
-                    assertSetBack(f, run.walk(keys, SPRINT_MOVEMENT_SPEED), where);
+                    assertJudgedExact(run.walk(FORWARD, SPRINT_GROUND_SPEED), where);
+                    assertSetBack(f, run.walk(keys, SPRINT_GROUND_SPEED), where);
                 }
             }
         }
@@ -897,18 +852,23 @@ class CreativeFlightTest {
     /**
      * A sprinting 1.21.11 client double-taps jump on the tick it lands: LocalPlayer#aiStep's toggle starts flight
      * ahead of travel, the tick travels at the sprinting flying speed, and the landing stops flight after it. The
-     * sprint jump that follows starts from that flight's carry. Ticks 17873-17879 of bundle 01a17a7c, shifted 35
-     * blocks down and 26 blocks south onto the floor.
+     * sprint jump that follows starts from that flight's carry.
      */
     @Test
     void aDoubleTapThatStartsFlightOnTheLandingTickFliesThroughItsTravel() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            PredictionResult landing = sprintLandingWithAFlightStartAndStop(f, true);
+            SprintFall fall = sprintLandingWithAFlightStartAndStop(f, true, true);
+            PredictionResult landing = fall.landing();
             assertTrue(landing.selectionOffset() < 1.0E-5, "selection offset " + landing.selectionOffset());
             assertTrue(landing.getFlags().isEmpty(), describe(landing));
             assertFalse(f.player.isFlying, "the landing did not stop flight");
 
-            Vec3 jumpTo = new Vec3(-4.35417030434841, 99.41999998688698, -25.270610687907563).add(LANDING_SHIFT);
+            // LivingEntity#jumpFromGround adds 0.2 along the yaw of a sprinter to the flight's carry.
+            double forward = fall.landed().z
+                    + fall.carried()
+                    + 0.2F
+                    + (double) 0.98F * (double) (SPRINT_GROUND_SPEED * (0.21600002F / (0.6F * 0.6F * 0.6F)));
+            Vec3 jumpTo = new Vec3(fall.landed().x, fall.landed().y + 0.42F, forward);
             PredictionResult jump = f.tick(jumpTo, false);
             assertPredicted(jump);
             assertFalse(jump.hasFlag(Strafe.class), describe(jump));
@@ -919,7 +879,7 @@ class CreativeFlightTest {
     @Test
     void aFlightStartAndStopOnTheLandingTickWithoutMayflyFlags() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            PredictionResult landing = sprintLandingWithAFlightStartAndStop(f, false);
+            PredictionResult landing = sprintLandingWithAFlightStartAndStop(f, false, true).landing();
             assertTrue(landing.hasFlag(Strafe.class), describe(landing));
         }
     }
@@ -928,45 +888,48 @@ class CreativeFlightTest {
     @Test
     void aMayflyFlightStartAndStopOnAMoveThatDoesNotLandFlags() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            PredictionResult move = sprintLandingWithAFlightStartAndStop(f, true, false);
+            PredictionResult move = sprintLandingWithAFlightStartAndStop(f, true, false).landing();
             assertTrue(move.hasFlag(Strafe.class), describe(move));
         }
     }
 
-    /** Bundle 01a17a7c's ticks 17873-17878, the landing sent after a player_abilities start and stop. */
-    private static PredictionResult sprintLandingWithAFlightStartAndStop(JavaTickFixture f, boolean mayfly) {
-        return sprintLandingWithAFlightStartAndStop(f, mayfly, true);
-    }
+    /** The landing's prediction, position and the forward movement its friction leaves for the next tick. */
+    private record SprintFall(PredictionResult landing, Vec3 landed, double carried) {}
 
-    private static PredictionResult sprintLandingWithAFlightStartAndStop(
+    /**
+     * A sprinting fall holding forward onto the floor: jump pressed, held and released in the air, then pressed again
+     * on the landing tick, whose move is sent after a player_abilities start and stop.
+     */
+    private static SprintFall sprintLandingWithAFlightStartAndStop(
             JavaTickFixture f, boolean mayfly, boolean onGround) {
-        f.place(
-                new Vec3(-4.495884633426166, 102.33837923111669, -25.401978598121758).add(LANDING_SHIFT),
-                new Vec3(
-                        0.001141549055788893 * 0.91F,
-                        (-0.655295547680879 - 0.08) * 0.98F,
-                        -0.17401020351924856 * 0.91F));
+        f.place(FALL_FROM, FALL_VELOCITY);
         if (mayfly) grantFlight(f, false);
         f.command(PlayerCommandAction.START_SPRINTING);
-        f.player.xRot = 8271.2880859375F;
-        f.player.yRot = 20.70020294189453F;
 
-        f.input(new ServerboundPlayerInput(true, false, false, false, true, false, true));
-        Vec3 pressedAt = new Vec3(-4.490983938934036, 101.61778958036477, -25.535142252779472).add(LANDING_SHIFT);
-        assertPredicted(f.tick(pressedAt, false));
-        assertPredicted(
-                f.tick(new Vec3(-4.482662421996249, 100.83321170735786, -25.63113554690195).add(LANDING_SHIFT), false));
-        f.input(new ServerboundPlayerInput(true, false, false, false, false, false, true));
-        assertPredicted(
-                f.tick(new Vec3(-4.471227956543199, 99.98592537532058, -25.693303811962533).add(LANDING_SHIFT), false));
-        f.input(FORWARD);
-        assertPredicted(
-                f.tick(new Vec3(-4.456960707859619, 99.07718475223746, -25.72469129968969).add(LANDING_SHIFT), false));
+        ServerboundPlayerInput[] air = {
+            new ServerboundPlayerInput(true, false, false, false, true, false, true),
+            null,
+            new ServerboundPlayerInput(true, false, false, false, false, false, true),
+            FORWARD
+        };
+        Vec3 at = FALL_FROM;
+        double fall = FALL_VELOCITY.y;
+        double carried = FALL_VELOCITY.z;
+        for (ServerboundPlayerInput keys : air) {
+            if (keys != null) f.input(keys);
+            double forward = carried + (double) 0.98F * (double) SPRINT_AIR_SPEED;
+            at = at.add(0, fall, forward);
+            assertPredicted(f.tick(at, false));
+            carried = forward * 0.91F;
+            fall = (fall - 0.08) * (double) 0.98F;
+        }
 
         f.abilities(true);
         f.abilities(false);
         f.input(FORWARD_JUMP);
-        return f.tick(new Vec3(-4.429124107045095, 99.0, -25.65638608062012).add(LANDING_SHIFT), onGround);
+        double forward = carried + (double) 0.98F * (double) SPRINT_FLYING_SPEED;
+        Vec3 landed = new Vec3(at.x, FLOOR_Y, at.z + forward);
+        return new SprintFall(f.tick(landed, onGround), landed, forward * 0.91F);
     }
 
     /** A player hovering at {@link #HOVER} that the server lets fly and sets flying. */
@@ -985,19 +948,6 @@ class CreativeFlightTest {
                 : new JavaTickFixture(ProtocolVersion.V1_21_4, version);
         f.place(position, Vec3.ZERO);
         grantFlight(f, flying);
-        return f;
-    }
-
-    /**
-     * A player the server lets fly, not flying, standing at {@link #TAKEOFF}: the last tick's
-     * LivingEntity#travel left its gravity in deltaMovement, so its next Entity#move collides with the floor.
-     */
-    private static JavaTickFixture standingInCreative(ClientVersion version) throws Exception {
-        JavaTickFixture f = version == ClientVersion.V_26_3
-                ? new JavaTickFixture()
-                : new JavaTickFixture(ProtocolVersion.V1_21_4, version);
-        f.place(TAKEOFF, new Vec3(0, STANDING_Y, 0));
-        grantFlight(f, false);
         return f;
     }
 
@@ -1073,7 +1023,7 @@ class CreativeFlightTest {
                 f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), BlockIds.STONE.defaultState());
             }
         }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /** A RESPAWN into {@code mode} in the same level, answered through its pings. */
@@ -1158,23 +1108,6 @@ class CreativeFlightTest {
         f.input(FORWARD_JUMP_SHIFT);
     }
 
-    /**
-     * A grounded double-tap with forward, jump and sprint held that moves at {@code speed}: player_abilities,
-     * player_input and LocalPlayer#sendIsSprintingIfNeeded's START_SPRINTING before the move.
-     * LivingEntity#jumpFromGround pushes the sprinting jumper 0.2 along its yaw, and the flight impulse adds to the jump.
-     */
-    private static PredictionResult takeOffSprinting(JavaTickFixture f, float speed) {
-        f.abilities(true);
-        f.input(FORWARD_JUMP_SPRINT);
-        var sprint = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_SPRINTING, 0);
-        new PacketEntityAction().onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, sprint), f.player, sprint);
-        float yaw = f.player.xRot * ((float) Math.PI / 180F);
-        double pushX = -f.player.trigHandler.sin(yaw) * 0.2;
-        double pushZ = f.player.trigHandler.cos(yaw) * 0.2;
-        Vec3 input = ClientMoveInput.of(f, FORWARD_JUMP_SPRINT, 1.0F, speed, f.player.xRot);
-        return f.tick(GROUND.add(pushX + input.x, JUMP_POWER + IMPULSE, pushZ + input.z), false);
-    }
-
     /** Water at the feet of a player hovering at {@link #HOVER}. */
     private static void floodTheHover(JavaTickFixture f) {
         for (int x = -2; x <= 2; x++) {
@@ -1184,7 +1117,7 @@ class CreativeFlightTest {
 
     private static void block(JavaTickFixture f, int x, int y, int z, int state) {
         f.player.compensatedWorld.updateBlock(new BlockPos(x, y, z), state);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /**
@@ -1285,9 +1218,7 @@ class CreativeFlightTest {
 
     /** A landing with no keys held, then a grounded double-tap under a knockback with the takeoff jump. */
     private static PredictionResult landThenTakeOff(JavaTickFixture f) {
-        // Rebase the complete post-ride carry as ClientPacketListener#setValuesFromPositionPacket does.
-        f.teleport(TAKEOFF.add(0, 0.3, 0), new RelativeFlag(0));
-        f.pongThrough(f.velocity(new Vec3(0, -0.2, 0)));
+        f.place(TAKEOFF.add(0, 0.3, 0), new Vec3(0, -0.2, 0));
         f.input(NONE);
         assertPredicted(f.tick(TAKEOFF.add(0, 0.1, 0), false));
         assertPredicted(f.tick(TAKEOFF, true));
@@ -1329,10 +1260,6 @@ class CreativeFlightTest {
 
     private static void assertPredicted(PredictionResult result) {
         assertTrue(result.getOffset() < 1.0E-5, describe(result));
-    }
-
-    private static void assertPredicted(PredictionResult result, String where) {
-        assertTrue(result.getOffset() < 1.0E-5, where + ": " + describe(result));
     }
 
     private static void assertJudgedExact(PredictionResult result, String where) {
@@ -1399,9 +1326,8 @@ class CreativeFlightTest {
 
         /** The landing's travel in flight; LocalPlayer#aiStep stops flight on the ground after it. */
         PredictionResult land(ServerboundPlayerInput keys) {
-            // LocalPlayer#aiStep sends the stop; LocalPlayer#tick sends player_input after it.
-            f.abilities(false);
             f.input(keys);
+            f.abilities(false);
             Vec3 move = travel(keys, SPRINT_FLYING_SPEED, 0.0);
             position = new Vec3(position.x + move.x, FLOOR_Y, position.z + move.z);
             velocity = new Vec3(move.x * 0.91F, 0.0, move.z * 0.91F);
@@ -1414,15 +1340,6 @@ class CreativeFlightTest {
             Vec3 move = travel(keys, SPRINT_AIR_SPEED, velocity.y);
             position = position.add(move);
             velocity = new Vec3(move.x * 0.91F, (move.y - 0.08) * 0.98F, move.z * 0.91F);
-            return f.tick(position, false);
-        }
-
-        /** A sprinter's LivingEntity#travelInWater from {@code y}: no fluid gravity, 0.9 of X and Z, 0.8 of Y. */
-        PredictionResult swim(ServerboundPlayerInput keys, double y) {
-            f.input(keys);
-            Vec3 move = travel(keys, 0.02F, y);
-            position = position.add(move);
-            velocity = new Vec3(move.x * 0.9F, y * 0.8F, move.z * 0.9F);
             return f.tick(position, false);
         }
 

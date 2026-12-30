@@ -14,11 +14,12 @@ public final class BedrockForwardTick {
         return BedrockSimulation.candidates(input);
     }
 
-    /** The one state the client ends the tick with, the next tick's start. */
-    public static BedrockMovementState finish(BedrockMovementResult result, BedrockMovementState selected) {
-        BedrockMovementState simulated = BedrockNextTickStateDeriver.fromSimulated(result, selected);
-        float standingSlowdown = BedrockEndTickBlockPush.standingSlowdown(result, simulated);
-        return BedrockEndTickBlockPush.apply(
-                result, BedrockGeyserMovement.apply(result, simulated), standingSlowdown);
+    public static List<BedrockMovementState> finish(BedrockMovementResult result, BedrockMovementState selected) {
+        return BedrockNextTickStateDeriver.fromSimulated(result, selected).stream()
+                .map(BedrockNextTickStateDeriver.DerivedState::state)
+                .map(state -> BedrockEndTickBlockPush.apply(
+                        result, state, BedrockEndTickBlockPush.standingSlowdown(result, state)))
+                .distinct()
+                .toList();
     }
 }

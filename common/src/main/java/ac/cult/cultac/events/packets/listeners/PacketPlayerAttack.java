@@ -1,6 +1,7 @@
 package ac.cult.cultac.events.packets.listeners;
 
 import ac.cult.blocksim.data.ItemComponents;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.packet.InventoryPackets.CreativeSlot;
@@ -18,6 +19,7 @@ import ac.cult.cultac.utils.data.ClientAttackStrength;
 import ac.cult.cultac.utils.data.ClientCombatAttributes;
 import ac.cult.cultac.utils.data.ClientSprintState.AttackReset;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
@@ -36,6 +38,9 @@ public class PacketPlayerAttack {
             } else if (player.compensatedEntities.getEntity(packet.entityId()) != null) {
                 player.maxPlayerAttackSlow += 1;
             }
+        } else if (!player.isBedrockMovement()
+                && player.compensatedEntities.getEntity(packet.entityId()) instanceof PacketEntityHorse horse) {
+            horse.onClientInteract();
         }
     }
 
@@ -131,31 +136,36 @@ public class PacketPlayerAttack {
         PacketEntity held = entities.getEntity(entityId);
         if (held != null) {
             if (EntityTypeUtil.isPickable(held.type)) {
-                onLocalAttack(player, clientHurt(held.type), true);
+                onLocalAttack(player, clientHurt(held.type));
                 if (held instanceof PacketEntityHurtingProjectile projectile) projectile.onLocalAttack(player);
             }
             return;
         }
         int unproven = entities.unprovenEntityType(entityId);
         if (unproven >= 0) {
-            if (EntityTypeUtil.isPickable(unproven)) onLocalAttack(player, possibleHurt(unproven), false);
+            if (EntityTypeUtil.isPickable(unproven)) onLocalAttack(player, possibleHurt(unproven));
             return;
         }
         // An EnderDragonPart is picked and hurts its dragon, which Entity#hurtClient leaves unhurt.
         OptionalInt dragon = entities.enderDragonOfPart(entityId);
         if (dragon.isPresent()) {
-            onLocalAttack(player, AttackReset.NONE, entities.getEntity(dragon.getAsInt()) != null);
+            onLocalAttack(player, AttackReset.NONE);
+            return;
+        }
+        if (player.clientSideCrystals.isShownCrystal(entityId, player.packetStateData.acceptedClientTick)) {
+            onLocalAttack(player, possibleHurt(EntityTypeIds.END_CRYSTAL));
         }
     }
 
     /**
-     * MultiPlayerGameMode#attack: Player#attack samples attack strength, then resetAttackStrengthTicker. An entity the
-     * client has not proven it holds may not be the one the client attacked, so its reset is only possible.
+     * MultiPlayerGameMode#attack: Player#attack samples attack strength, then resetAttackStrengthTicker, whichever
+     * entity the client holds under the id.
      */
-    private static void onLocalAttack(CultPlayer player, AttackReset hurt, boolean held) {
+    private static void onLocalAttack(CultPlayer player, AttackReset hurt) {
         player.attackStrength.onClaimedMainHand(player.getInventory().getHeldItem());
         player.attackStrength.onEntityAttack();
         AttackReset reset = attackReset(player, hurt);
+        if (reset == AttackReset.NONE && slowsUnreportedSprint(player, hurt)) player.unreportedSprintHit = true;
         player.sprintState.onAttack(reset);
         if (reset != AttackReset.NONE) player.maxPlayerAttackSlow += 1;
         if (reset == AttackReset.CERTAIN) {
@@ -164,11 +174,22 @@ public class PacketPlayerAttack {
                 player.attackSlowsAfterTravel += 1;
             }
         }
-        if (held) {
-            player.attackStrength.onReset();
-        } else {
-            player.attackStrength.onPossibleReset();
-        }
+        player.attackStrength.onReset();
+    }
+
+    /**
+     * Whether the attack would reach causeExtraKnockback if the client, which reports no sprint, sprinted nonetheless:
+     * a sprinting attack above 0.9 strength on a target its hurtClient can accept.
+     */
+    private static boolean slowsUnreportedSprint(CultPlayer player, AttackReset hurt) {
+        return hurt != AttackReset.NONE
+                && !player.isBedrockMovement()
+                && !player.isRiptidePose
+                && !player.compensatedEntities.getSelf().inVehicle()
+                && player.sprintState.flagKnown()
+                && !player.sprintState.flag()
+                && player.attackStrength.canBeFullStrength(
+                        ClientAttackStrength.delay(player.combatAttributes.attackSpeed()));
     }
 
     /**
@@ -188,7 +209,11 @@ public class PacketPlayerAttack {
         boolean sprinting = player.sprintState.flag() || !sprintKnown;
 
         boolean knockback = current.attackKnockback() > 0.0;
-        if (!knockback && !(sprinting && player.attackStrength.canBeFullStrength(delay))) {
+        // An earlier hit that may have ended the sprint already counts the one damping it can give.
+        if (!knockback
+                && !(player.sprintState.flagKnown()
+                        && sprinting
+                        && player.attackStrength.canBeFullStrength(delay))) {
             return AttackReset.NONE;
         }
 
@@ -197,7 +222,9 @@ public class PacketPlayerAttack {
         boolean damageCertain;
         // During isAutoSpinAttack the base damage is autoSpinAttackDmg, which the client's getEnchantedDamage
         // leaves as it is.
-        if (player.isRiptidePose && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+        if (player.isRiptidePose
+                && !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
             if (!player.riptideSpinDamage) return AttackReset.NONE;
             damageCertain = true;
         } else {

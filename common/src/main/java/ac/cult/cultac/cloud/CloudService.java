@@ -15,6 +15,7 @@ import ac.cult.cultac.cloud.labels.LabelClient;
 import ac.cult.cultac.cloud.transport.CloudConnection;
 import ac.cult.cultac.cloud.transport.CloudConnections;
 import ac.cult.cultac.cloud.wire.IntakeWire;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.platform.api.Platform;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -97,10 +98,12 @@ public final class CloudService {
         LabelClient.refreshCatalogWhile(settings.enabled());
         String ownId = CloudServerIds.own(settings.serverIdTemplate(), settings.proxyId(), proxy);
         StaffBans.maxPerMinute(config.getIntElse("cloud.staff-ban.max-per-minute", StaffBans.DEFAULT_MAX_PER_MINUTE));
-        StaffBans.configure(settings, StaffBans.Commands.read(config), ownId, proxy);
+        StaffBans.Commands commands = StaffBans.Commands.read(config);
+        StaffBans.configure(settings, commands, ownId, proxy);
         BanReporter.configure(settings, ownId);
         boolean managed = CloudModule.manages(config);
-        CloudFlags.configure(settings, ownId, managed);
+        CloudFlags.configure(
+                settings, ownId, managed, config instanceof ConfigManagerFileImpl files ? files.banCommand() : null);
         CloudConfig.configure(settings, ownId, proxy, managed);
         CloudCapture.uplinks(UPLINKS);
         CloudCapture.uncaptured(UncapturedServers.of(config.getStringListElse("cloud.uncaptured-servers", List.of())));

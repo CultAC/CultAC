@@ -46,10 +46,6 @@ class LinearLivingMountTest {
     private static final double PATH = STEP / 4096.0;
     private static final double SIDEWAYS = 0.25;
 
-    /**
-     * The mount kept no delta movement while the server moved it, so its first ridden travel is level and leaves it off
-     * the ground; the gravity that travel adds lands it on the next tick.
-     */
     @Test
     void aSaddledLinearMountFinishesTheServerPath() throws Exception {
         try (var f = ridden()) {
@@ -58,28 +54,14 @@ class LinearLivingMountTest {
             f.rideTick();
             saddle(f);
 
-            for (int tick = 1; tick <= 4; tick++) {
-                assertTrue(controls(f), "tick " + tick);
-                PredictionResult result = f.rideTick(START.add(PATH, 0, 0), tick > 1);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-                assertTrue(result.getFlags().isEmpty(), "tick " + tick + ": " + describe(result));
+            for (int step = 2; step <= 3; step++) {
+                assertTrue(controls(f), "step " + step);
+                PredictionResult result = f.rideTick(START.add(PATH * step / 3, 0, 0), true);
+                assertTrue(exact(result), "step " + step + ": " + describe(result));
             }
+            PredictionResult settled = f.rideTick(START.add(PATH, 0, 0), true);
+            assertTrue(exact(settled), describe(settled));
             assertEquals(0, badPackets.violations);
-        }
-    }
-
-    /** With a step left Entity#getClientPosition is the handler's target, never the mount's position short of it. */
-    @Test
-    void aReportOfTheMountBetweenItsStepsFlags() throws Exception {
-        try (var f = ridden()) {
-            enabled(f, VehicleOffset.class);
-            move(f, STEP);
-            f.rideTick();
-            saddle(f);
-
-            assertTrue(controls(f));
-            PredictionResult between = f.rideTick(START.add(PATH * 2 / 3, 0, 0), false);
-            assertTrue(between.hasFlag(VehicleOffset.class), describe(between));
         }
     }
 

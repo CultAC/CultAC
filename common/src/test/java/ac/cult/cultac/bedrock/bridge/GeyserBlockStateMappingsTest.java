@@ -3,22 +3,15 @@ package ac.cult.cultac.bedrock.bridge;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
-import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.data.StateFacts;
 import ac.cult.cultac.bedrock.replay.offline.OfflineBlockStateParser;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import java.util.BitSet;
 import org.geysermc.geyser.GeyserImpl;
-import org.geysermc.geyser.api.block.custom.CustomBlockData;
-import org.geysermc.geyser.level.block.Blocks;
 import org.geysermc.geyser.registry.BlockRegistries;
-import org.geysermc.geyser.registry.java.BuiltInJavaRegistries;
 import org.geysermc.geyser.registry.populator.BlockRegistryPopulator;
-import org.geysermc.geyser.registry.type.CustomSkull;
 import org.junit.Test;
 
 public class GeyserBlockStateMappingsTest {
@@ -43,15 +36,16 @@ public class GeyserBlockStateMappingsTest {
         try {
             // BuiltInJavaRegistries#bootstrap opens the block registry to the block populators before it is frozen;
             // the rest of it needs a running Geyser.
-            var blocks = BuiltInJavaRegistries.BLOCK;
+            var blocks = org.geysermc.geyser.registry.java.BuiltInJavaRegistries.BLOCK;
             var open = blocks.getClass().getDeclaredMethod("allowUnsafeAccess");
             open.setAccessible(true);
             open.invoke(blocks);
-            Blocks.AIR.javaId();
-            var skull = new CustomSkull("cultac_palette_test");
-            BlockRegistries.CUSTOM_SKULLS.set(new Object2ObjectOpenHashMap<>());
+            org.geysermc.geyser.level.block.Blocks.AIR.javaId();
+            var skull = new org.geysermc.geyser.registry.type.CustomSkull("cultac_palette_test");
+            BlockRegistries.CUSTOM_SKULLS.set(new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>());
             BlockRegistries.CUSTOM_SKULLS.register(skull.getSkinHash(), skull);
-            BlockRegistries.CUSTOM_BLOCKS.set(new CustomBlockData[] {skull.getCustomBlockData()});
+            BlockRegistries.CUSTOM_BLOCKS.set(
+                    new org.geysermc.geyser.api.block.custom.CustomBlockData[] {skull.getCustomBlockData()});
             BlockRegistryPopulator.populate(BlockRegistryPopulator.Stage.INIT_JAVA);
             BlockRegistryPopulator.populate(BlockRegistryPopulator.Stage.INIT_BEDROCK);
             assertFalse(BlockRegistries.BLOCKS.get().isEmpty());
@@ -92,14 +86,13 @@ public class GeyserBlockStateMappingsTest {
                 int clusterBlock = mappings.getBedrockBlock(javaIds[cluster]).getRuntimeId();
                 assertEquals(clusterBlock, tables.sentDefinitions()[crystal]);
                 assertEquals(cluster, (int) tables.palette().get(clusterBlock));
-                assertEquals(cluster, tables.sentStates()[crystal]);
-                assertEquals(cluster, tables.sentStates()[cluster]);
                 if (geyserVersion != ProtocolVersion.MODEL) {
                     // The session's own tables find the states this Geyser lacks and hand them on the same way.
                     var session = GeyserBlockStateMappings.tables(mappings);
                     assertTrue(session.foreignStates().get(crystal));
                     assertFalse(session.foreignStates().get(cluster));
-                    assertEquals(cluster, session.sentStates()[crystal]);
+                    assertEquals(session.sentDefinitions()[cluster], session.sentDefinitions()[crystal]);
+                    assertEquals(cluster, (int) session.palette().get(session.sentDefinitions()[cluster]));
                     for (int state : session.palette().values()) {
                         assertFalse(registry.serialize(state), session.foreignStates().get(state));
                     }
@@ -110,7 +103,9 @@ public class GeyserBlockStateMappingsTest {
                 assertEquals(
                         registry.block("minecraft:sand").defaultState(),
                         GeyserBlockStateMappings.resolve(
-                                palette, mappings.getBedrockBlock(Blocks.SAND.defaultBlockState())));
+                                palette,
+                                mappings.getBedrockBlock(
+                                        org.geysermc.geyser.level.block.Blocks.SAND.defaultBlockState())));
                 assertEquals(
                         registry.block("minecraft:water").defaultState(),
                         GeyserBlockStateMappings.resolve(palette, mappings.getBedrockWater()));
@@ -132,21 +127,27 @@ public class GeyserBlockStateMappingsTest {
                 for (var definition : mappings.getJavaToBedrockBlocks()) {
                     var state = GeyserBlockStateMappings.resolve(palette, definition);
                     assertTrue(state >= 0
-                            && state < DataTables.defaults().registry().stateCount());
-                    if (BlockProps.WATERLOGGED.has(state)) {
-                        assertFalse(BlockProps.WATERLOGGED.booleanValue(state));
+                            && state
+                                    < ac.cult.blocksim.data.DataTables.defaults()
+                                            .registry()
+                                            .stateCount());
+                    if (ac.cult.blocksim.data.BlockProps.WATERLOGGED.has(state)) {
+                        assertFalse(ac.cult.blocksim.data.BlockProps.WATERLOGGED.booleanValue(state));
                     }
                 }
                 for (var definition : mappings.getJavaToVanillaBedrockBlocks()) {
                     int state = GeyserBlockStateMappings.resolve(palette, definition);
                     assertTrue(state >= 0
-                            && state < DataTables.defaults().registry().stateCount());
+                            && state
+                                    < ac.cult.blocksim.data.DataTables.defaults()
+                                            .registry()
+                                            .stateCount());
                 }
                 for (var frame : mappings.getItemFrames().values()) {
-                    assertTrue(DataTables.defaults()
+                    assertTrue(ac.cult.blocksim.data.DataTables.defaults()
                             .registry()
                             .facts(GeyserBlockStateMappings.resolve(palette, frame))
-                            .has(StateFacts.AIR));
+                            .has(ac.cult.blocksim.data.StateFacts.AIR));
                 }
                 assertEquals(
                         registry.with(registry.block("minecraft:player_head").defaultState(), "rotation", "7"),

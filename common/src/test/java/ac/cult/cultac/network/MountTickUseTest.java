@@ -95,7 +95,7 @@ class MountTickUseTest {
         // The server has the rider on its seat and refuses the block there.
         s.placement = AIR;
         s.f.player.compensatedWorld.updateBlock(WALL, STONE);
-        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         s.move(START, true);
         s.endTick();
         s.f.addEntity(STAND, "minecraft:armor_stand", STAND_AT);
@@ -103,7 +103,7 @@ class MountTickUseTest {
         s.f.setPassengers(STAND, List.of(s.f.player.entityID));
         s.f.player.sendTransaction();
         for (int tick = 0; tick < 6 && !s.f.player.inVehicle(); tick++) s.endTick();
-        assertTrue(s.f.player.compensatedEntities.getSelf().inVehicle(), "the client handled the mount");
+        assertTrue(s.f.player.compensatedEntities.awaitsFirstSeat(), "the client handled the mount");
         s.flags.clear();
         return s;
     }

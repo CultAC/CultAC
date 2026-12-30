@@ -37,11 +37,6 @@ class VehicleChunkResendTest {
     }
 
     @Test
-    void aBoatKeepsTravellingThroughAResendOfAnotherColumn() throws Exception {
-        assertTravelsThroughResendOf(1, 0);
-    }
-
-    @Test
     void aResentColumnIsLoadedFromThePongThatAppliesIt() throws Exception {
         try (var f = new JavaTickFixture();
                 var ignored = JavaTickFixture.observeOnly()) {

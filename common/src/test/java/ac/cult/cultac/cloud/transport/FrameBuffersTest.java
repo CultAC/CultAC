@@ -35,4 +35,25 @@ class FrameBuffersTest {
         assertNotSame(array, new FrameBuffers().take(600));
         assertSame(array, frames.take(600));
     }
+
+    @Test
+    void largeCompressedBuffersUpToMaxShiftAreReusedAndOversizedAreNot() {
+        int large = 200_000;
+        byte[] array = frames.take(large);
+        assertEquals(1 << 18, array.length);
+        frames.give(array);
+        assertSame(array, frames.take(large));
+
+        int max = 1 << FrameBuffers.MAX_SHIFT;
+        byte[] atMax = frames.take(max);
+        assertEquals(max, atMax.length);
+        frames.give(atMax);
+        assertSame(atMax, frames.take(max));
+
+        int over = max + 1;
+        byte[] oversized = frames.take(over);
+        assertEquals(over, oversized.length);
+        frames.give(oversized);
+        assertNotSame(oversized, frames.take(over));
+    }
 }

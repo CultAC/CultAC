@@ -3,12 +3,9 @@ package ac.cult.cultac.platform.bukkit;
 import ac.cult.cultac.network.CultNetworkManager;
 import ac.cult.cultac.network.DormancyController;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
-import ac.cult.cultac.protocol.ProtocolCodecs;
 import ac.cult.cultac.protocol.ProtocolRuntime;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ProtocolData;
-import ac.cult.cultac.protocol.data.RegistryNames;
-import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import net.minecraft.SharedConstants;
 import net.minecraft.network.protocol.game.ServerboundChatCommandPacket;
 import org.bukkit.event.HandlerList;
@@ -22,12 +19,12 @@ final class BukkitProtocolTransport {
         var version = ProtocolVersion.of(SharedConstants.getProtocolVersion());
         // The dispatcher speaks the 26.3 model; an older host's wire is projected per connection.
         // Every connection's value codecs load here rather than on the first event loop.
-        ProtocolCodecs.decoder();
+        ac.cult.cultac.protocol.ProtocolCodecs.decoder();
         var runtime = ProtocolRuntime.create(
                 ProtocolData.load(ProtocolVersion.MODEL),
                 ClientPacketCodecs.catalog(
-                        context -> context.state().require(RegistryNames.class),
-                        context -> context.state().require(ClientWorldRegistries.class)),
+                        context -> context.state().require(ac.cult.cultac.protocol.data.RegistryNames.class),
+                        context -> context.state().require(ac.cult.cultac.utils.latency.ClientWorldRegistries.class)),
                 commandInputLimit(version));
         var dormancy = new PaperDormancy();
         DormancyController.platform(dormancy);
@@ -37,7 +34,7 @@ final class BukkitProtocolTransport {
                 runtime,
                 injector::enable,
                 () -> {
-                    BukkitRuntimeRegistrations.registerEvents(listener, plugin);
+                    ac.cult.cultac.platform.bukkit.BukkitRuntimeRegistrations.registerEvents(listener, plugin);
                 },
                 () -> {
                     HandlerList.unregisterAll(listener);

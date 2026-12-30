@@ -17,7 +17,6 @@ import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class OlderClientActionsTest {
@@ -45,7 +44,8 @@ class OlderClientActionsTest {
                 world.updateBlock(support.above(), 0);
                 var held = OfflineCultTestBootstrap.item("minecraft:stone", 2);
                 player.getInventory().inventory.setHeldItem(held);
-                var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, held, new Vec3(.5, 1, .5));
+                var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, held, null);
+                place.setCursor(new Vec3(.5, 1, .5));
                 ClientBlockActions.useOn(player, place);
                 assertEquals(stone, world.getBlockStateIdAt(support.above()), "Client protocol " + protocol);
                 assertEquals(1, player.getInventory().getHeldItem().getCount());
@@ -76,7 +76,8 @@ class OlderClientActionsTest {
                     ProtocolVersion.V1_21_11,
                     fixture.player.compensatedWorld.clientFeatures(),
                     data);
-            assertEquals(Set.of("minecraft:stone"), first.tags().tags().get("block:test:received"));
+            assertEquals(
+                    java.util.Set.of("minecraft:stone"), first.tags().tags().get("block:test:received"));
             assertSame(
                     first,
                     state.blockSimulatorActions(
@@ -91,7 +92,8 @@ class OlderClientActionsTest {
                     fixture.player.compensatedWorld.clientFeatures(),
                     data);
             assertFalse(next.tags().tags().containsKey("block:test:received"));
-            assertEquals(Set.of("minecraft:stone"), first.tags().tags().get("block:test:received"));
+            assertEquals(
+                    java.util.Set.of("minecraft:stone"), first.tags().tags().get("block:test:received"));
             assertNotSame(first, next);
         }
     }

@@ -41,8 +41,9 @@ public final class PacketEntityEnderDragon extends PacketEntity {
     private final double[] historyY = new double[HISTORY];
     private final float[] historyYaw = new float[HISTORY];
     private int historyHead = -1;
-    // The parts' positions after the latest client tick, NaN where unknown.
-    private final double[] parts = unknownParts();
+    // The parts' positions after and before the latest client tick, NaN where unknown.
+    private double[] parts = unknownParts();
+    private double[] partsBeforeTick = unknownParts();
     // DragonPhaseInstance#isSitting of the client's phase, which is HOVERING until DATA_PHASE names another.
     private boolean sitting = true;
     // The lerps a client may still owe since a tick its dragon did not interpolate in.
@@ -67,10 +68,11 @@ public final class PacketEntityEnderDragon extends PacketEntity {
             sitting = value >= 5 && value <= 7 || value == 10;
     }
 
-    /** The box of the {@code part}th part after its latest client tick; null while unknown. */
-    public @Nullable SimpleCollisionBox part(int part) {
+    /** The box of the {@code part}th part after its latest client tick, or before it; null while unknown. */
+    public @Nullable SimpleCollisionBox part(int part, boolean beforeTick) {
         if (getRiding() != null) return null;
-        double x = parts[part * 3], y = parts[part * 3 + 1], z = parts[part * 3 + 2];
+        double[] positions = beforeTick ? partsBeforeTick : parts;
+        double x = positions[part * 3], y = positions[part * 3 + 1], z = positions[part * 3 + 2];
         if (Double.isNaN(x) || Double.isNaN(y) || Double.isNaN(z)) return null;
         float half = WIDTHS[part] / 2.0F;
         return new SimpleCollisionBox(x - half, y, z - half, x + half, y + HEIGHTS[part], z + half);
@@ -83,16 +85,16 @@ public final class PacketEntityEnderDragon extends PacketEntity {
      * it from 26.3, where {@code Entity#commonTick} runs it.
      */
     @Override
-    public void onMovement(CultPlayer player) {
+    public void onMovement(CultPlayer player, boolean tickingReliably) {
         boolean interpolatesFirst = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
         boolean dead = isDead || !actionAlive;
-        boolean places = !dead && !noAI && !player.isBedrockMovement();
+        boolean ticks = ticksOnClient(player);
+        boolean places = !dead && !noAI && !player.isBedrockMovement() && ticks;
+        System.arraycopy(parts, 0, partsBeforeTick, 0, parts.length);
         if (places && !interpolatesFirst) recordFlight();
-        int stepsLeft = newPacketLocation.usesSteppedInterpolation()
-                ? newPacketLocation.remainingSteppedTicks()
-                : newPacketLocation.remainingLerpSteps();
-        super.onMovement(player);
-        if (dead || noAI && !interpolatesFirst) owedLerps = LERPS;
+        int stepsLeft = newPacketLocation.remainingPathTicks();
+        super.onMovement(player, tickingReliably);
+        if (dead || !ticks || noAI && !interpolatesFirst) owedLerps = LERPS;
         else if (stepsLeft == 0 && owedLerps > 0) owedLerps--;
         singlePosition = hasSinglePosition(player);
         if (places && interpolatesFirst) recordFlight();

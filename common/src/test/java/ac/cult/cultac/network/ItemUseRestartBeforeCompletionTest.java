@@ -15,6 +15,7 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.NoSlow;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
@@ -38,6 +39,7 @@ import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A client may send use_item for its next use before it has handled the server's completion (entity event 9) of the use
@@ -75,9 +77,121 @@ class ItemUseRestartBeforeCompletionTest {
     private int uses;
 
     @Test
+    void aMealCanStartAfterACompletionThatOnlyPossiblyFilledThePlayer() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = afterUncertainMeal(f);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertExact(f, walk.next(SLOWED));
+            assertFalse(f.player.clientItemUse.hasObligation());
+            assertEquals(20, f.player.food);
+            assertTrue(rejectsKeys(f.tick(walk.peek((WALK + SLOWED) / 2), true)));
+        }
+    }
+
+    @Test
+    void provenFullFoodRefusesTheNextMeal() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = afterUncertainMeal(f);
+            ItemUseTestSupport.ackTrailingProof(f.player, ItemUseTestSupport.health(f.player, 20));
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void foodCorrectionAndCompletionApplyInClientOrder(boolean healthFirst) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = afterUncertainMeal(f);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertExact(f, walk.next(SLOWED));
+            // ClientboundSetHealth replaces FoodData. Event 9 can add the bread's five points
+            // only if the client started it, and only a later health packet overwrites that result.
+            if (healthFirst) ItemUseTestSupport.ackTrailingProof(f.player, ItemUseTestSupport.health(f.player, 15));
+            handleCompletion(f, sendCompletion(f));
+            if (!healthFirst) ItemUseTestSupport.ackTrailingProof(f.player, ItemUseTestSupport.health(f.player, 15));
+            assertEquals(healthFirst ? 20 : 15, f.player.food);
+            assertEquals(healthFirst, f.player.clientItemUse.possiblyFull());
+            assertExact(f, walk.next(WALK));
+            // Test the next meal independently of the unconfirmed hotbar stacks.
+            f.selectHotbarSlot(2);
+            ItemUseTestSupport.setOffhand(f.player, ItemUtil.modelItems().stack("minecraft:bread", 1));
+            f.useItem(Hand.OFF_HAND, 0, 0);
+            assertExact(f, walk.next(healthFirst ? WALK : SLOWED));
+            assertEquals(!healthFirst, f.player.clientItemUse.hasObligation());
+        }
+    }
+
+    @Test
+    void fullFoodReceivedDuringEatingDoesNotEndTheUse() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = afterUncertainMeal(f);
+            var health = ItemUseTestSupport.health(f.player, 20);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertExact(f, walk.next(SLOWED));
+            ItemUseTestSupport.ackTrailingProof(f.player, health);
+            assertFalse(f.player.clientItemUse.possiblyFull());
+            // LivingEntity#updateUsingItem completes on the server only.
+            for (int i = 0; i < USE_DURATION; i++) assertExact(f, walk.next(SLOWED));
+            f.releaseUsingItem();
+            // Some clients keep the slowdown for a bounded run of ticks after the use.
+            for (int i = 0; i < 11; i++) assertExact(f, walk.next(SLOWED));
+            assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
+        }
+    }
+
+    @Test
+    void retryAfterFullFoodCannotStillSlowByTheEarlierMeal() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = afterUncertainMeal(f);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertExact(f, walk.next(WALK));
+            ItemUseTestSupport.ackTrailingProof(f.player, ItemUseTestSupport.health(f.player, 20));
+            // The full client never began eating. Holding use retries after the four-tick click delay.
+            for (int i = 1; i < 4; i++) assertExact(f, walk.next(WALK));
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertExact(f, walk.next(WALK));
+            var result = f.tick(walk.peek(SLOWED), true);
+            assertTrue(rejectsKeys(result), flags(result));
+            assertFalse(f.player.clientItemUse.possiblyUsing());
+        }
+    }
+
+    private static Walk afterUncertainMeal(JavaTickFixture f) {
+        var walk = new Walk();
+        f.player.xRot = 0;
+        f.place(walk.peek(0), new Vec3(0, RESTING_Y, 0));
+        f.player.food = 15;
+        var storage = f.player.getInventory().inventory.getInventoryStorage();
+        storage.setItem(Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:milk_bucket", 1));
+        storage.setItem(Inventory.HOTBAR_OFFSET + 1, ItemUtil.modelItems().stack("minecraft:bread", 3));
+        // A metadata start can bind to either stack. Only the bread would fill the player.
+        usingFlags(f, (byte) 1);
+        f.input(FORWARD);
+        assertExact(f, walk.next(SLOWED));
+        handleCompletion(f, sendCompletion(f));
+        assertTrue(f.player.clientItemUse.possiblyFull());
+        for (int i = 0; i < 15; i++) assertExact(f, walk.next(WALK));
+        f.selectHotbarSlot(1);
+        return walk;
+    }
+
+    @Test
     void theRestartedUseSlowsTheKeysUntilTheClientHandlesTheServersAnswer() throws Exception {
         try (var f = new JavaTickFixture()) {
             slowedThroughTheServersAnswer(f);
+        }
+    }
+
+    @Test
+    void aRestartAnsweredManyTicksLaterSlowsTheKeysUntilTheClientHandlesTheAnswer() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = new Walk();
+            int restart = restart(f, walk, 1);
+            for (int tick = 0; tick < 20; tick++) assertExact(f, walk.next(SLOWED));
+            answer(f, restart, (byte) 3);
+            assertExact(f, walk.next(SLOWED));
+            assertNoFlags(f);
         }
     }
 
@@ -119,23 +233,6 @@ class ItemUseRestartBeforeCompletionTest {
             int restart = restart(f, walk, 1);
             answer(f, restart, (byte) -1);
             for (int tick = 1; tick < USE_DURATION - 1; tick++) assertExact(f, walk.next(SLOWED));
-            assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
-        }
-    }
-
-    /**
-     * A use_item while the server has sent no completion, followed by the server stopping the held use: the use's speed
-     * lasts as after any ended use, not for the use_item's duration.
-     */
-    @Test
-    void walkingAtTheUseSpeedLongAfterAStopWithoutACompletionIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            slowedWalk(f, walk, Hand.OFF_HAND);
-            useItem(f, Hand.OFF_HAND);
-            assertFalse(f.player.clientItemUse.restartsBeforeCompletion());
-            usingFlags(f, (byte) 0);
-            for (int tick = 0; tick < 11; tick++) assertExact(f, walk.next(SLOWED));
             assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
         }
     }
@@ -518,9 +615,12 @@ class ItemUseRestartBeforeCompletionTest {
         return !result.getFlags().isEmpty();
     }
 
-    /** The travel adds exactly the input of the reported keys; what is left of a move flags Speed or Strafe. */
+    /**
+     * The travel adds exactly the input of the reported keys; a move short of it flags InputKeys, and what is left of a
+     * move flags Speed or Strafe.
+     */
     private static boolean rejectsKeys(PredictionResult result) {
-        return result.hasFlag(Speed.class) || result.hasFlag(Strafe.class);
+        return result.hasFlag(InputKeys.class) || result.hasFlag(Speed.class) || result.hasFlag(Strafe.class);
     }
 
     private static String flags(PredictionResult result) {

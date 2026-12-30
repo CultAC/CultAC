@@ -14,7 +14,6 @@ import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
@@ -118,33 +117,50 @@ class CompensatedEntitiesForEachTrackedParityTest {
 
     @ParameterizedTest
     @EnumSource(MovementPlatform.class)
-    void bedrockUntrackedShulkerTicksShellWhileOtherUntrackedRidersAreSkipped(MovementPlatform platform) {
+    void untrackedRidersAreSkippedWhileVehicleIsVisited(MovementPlatform platform) {
         CultPlayer player = createPlayer(platform);
         try {
             CompensatedEntities entities = player.compensatedEntities;
             entities.addEntity(100, EntityTypeIds.OAK_BOAT, new Vec3(0, 64, 0), 0, 0, 0);
-            entities.addEntity(101, EntityTypeIds.SHULKER, new Vec3(0, 64, 0), 0, 0, 0);
+            entities.addEntity(101, EntityTypeIds.CHICKEN, new Vec3(0, 64, 0), 0, 0, 0);
             entities.addEntity(102, EntityTypeIds.ZOMBIE, new Vec3(0, 64, 0), 0, 0, 0);
             PacketEntity boat = entities.getEntity(100);
-            PacketEntityShulker shulker = (PacketEntityShulker) entities.getEntity(101);
+            PacketEntity chicken = entities.getEntity(101);
             PacketEntity zombie = entities.getEntity(102);
-            shulker.mount(boat);
+            chicken.mount(boat);
             zombie.mount(boat);
-            shulker.onShapeData(null, (byte) 30);
 
             List<PacketEntity> visited = new ArrayList<>();
             entities.forEachTrackedEntity(visited::add);
 
             assertTrue(visited.contains(boat));
-            if (platform == MovementPlatform.BEDROCK) {
-                assertFalse(visited.contains(shulker));
-                assertFalse(visited.contains(zombie));
-                // Shulker peek animation advanced via shulker.onMovement(player).
-                assertTrue(shulkerPeek(shulker) > 0.0F);
-            } else {
-                assertTrue(visited.contains(shulker));
-                assertTrue(visited.contains(zombie));
-            }
+            assertFalse(visited.contains(chicken));
+            assertFalse(visited.contains(zombie));
+        } finally {
+            close(player);
+        }
+    }
+
+    /** Entity#collide stops a Java player on a shulker wherever it is seated, so its position stays simulated. */
+    @ParameterizedTest
+    @EnumSource(MovementPlatform.class)
+    void aShulkerSeatedOnARootIsVisitedForJava(MovementPlatform platform) {
+        CultPlayer player = createPlayer(platform);
+        try {
+            CompensatedEntities entities = player.compensatedEntities;
+            entities.addEntity(100, EntityTypeIds.OAK_BOAT, new Vec3(0, 64, 0), 0, 0, 0);
+            entities.addEntity(101, EntityTypeIds.SHULKER, new Vec3(0, 64, 0), 0, 0, 0);
+            entities.addEntity(102, EntityTypeIds.SHULKER, new Vec3(0, 64, 0), 0, 0, 0);
+            PacketEntity seated = entities.getEntity(101);
+            PacketEntity stacked = entities.getEntity(102);
+            seated.mount(entities.getEntity(100));
+            stacked.mount(seated);
+
+            List<PacketEntity> visited = new ArrayList<>();
+            entities.forEachTrackedEntity(visited::add);
+
+            assertEquals(platform == MovementPlatform.JAVA, visited.contains(seated));
+            assertFalse(visited.contains(stacked));
         } finally {
             close(player);
         }
@@ -152,30 +168,18 @@ class CompensatedEntitiesForEachTrackedParityTest {
 
     private static void assertMatchesReference(CultPlayer player) {
         CompensatedEntities entities = player.compensatedEntities;
-        boolean bedrock = player.isBedrockMovement();
         PacketEntity selfRoot = entities.selfRidingRoot();
         PacketEntity serverRoot = entities.serverVehicleRoot();
 
         List<PacketEntity> expected = new ArrayList<>();
         for (PacketEntity entity : entities.entityMap.values()) {
-            if (bedrock && entities.isUntrackedRider(entity, selfRoot, serverRoot)) continue;
-            expected.add(entity);
+            if (!entities.isUntrackedRider(entity, selfRoot, serverRoot)) expected.add(entity);
         }
 
         List<PacketEntity> actual = new ArrayList<>();
         entities.forEachTrackedEntity(actual::add);
 
         assertEquals(expected, actual);
-    }
-
-    private static float shulkerPeek(PacketEntityShulker shulker) {
-        try {
-            Field peek = PacketEntityShulker.class.getDeclaredField("peek");
-            peek.setAccessible(true);
-            return peek.getFloat(shulker);
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
     }
 
     private static CultPlayer createPlayer(MovementPlatform platform) {

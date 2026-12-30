@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.multiactions;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.FormerName;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.checks.type.RotationListener;
@@ -92,6 +93,7 @@ public class MultiActionsO extends Check
                 if (screenOpen && !to.equals(answered)) flagRotation();
                 return;
             }
+            if (!riding && !turnedByServer && from.equals(answered) && sameDirection(answered, to)) return;
             // A boat mount turns only the yaw, so the client still holds the answer's pitch.
             if (restored) pitchFrom = answered.pitch();
         } else if (!turnedByServer && !riding && from.equals(answeredLook) && to.equals(sentLook)) {
@@ -151,11 +153,11 @@ public class MultiActionsO extends Check
 
     @Override
     public void onRejectedTickEnd(boolean movementArrived) {
-        if (player.boatYawFollowsTurn()) {
+        if (player.boatYawFollowsTurn() || !player.packetStateData.clientTickVehicleMoveThisClientTick) {
             endTick();
             return;
         }
-        // The boat's move was rejected too, which leaves the turn it gave the rider unknown.
+        // The turn the boat gave its rider is read from its move.
         boatLookSeen = false;
         boatLookPending = false;
         rideTickKnown = false;
@@ -171,14 +173,22 @@ public class MultiActionsO extends Check
         return player.yawBeforeLook;
     }
 
-    // Some clients hold their yaw within half a turn of 0 and can count the whole turns into the looks they send. Their
-    // answer names the given yaw without its whole turns, a float rounding of the larger yaw apart.
+    // Yaws whole turns apart are one direction.
     private static boolean dropsWholeTurns(HeadRotation given, HeadRotation held, HeadRotation answer) {
         float rounding = Math.ulp(Math.max(Math.abs(given.yaw()), Math.abs(held.yaw())));
         return given.pitch() == answer.pitch()
                 && Math.abs(answer.yaw()) <= 180.0F
                 && Math.abs(CultMath.wrapDegrees((double) given.yaw() - answer.yaw()))
                         <= Math.min(rounding, MAX_YAW_ROUNDING);
+    }
+
+    // Yaws whole turns apart are one direction.
+    private static boolean sameDirection(HeadRotation answered, HeadRotation sent) {
+        boolean sentIsLarger = Math.abs(sent.yaw()) > Math.abs(answered.yaw());
+        return answered.pitch() == sent.pitch()
+                && (sentIsLarger
+                        ? BadPacketsJ.sameYaw(answered.yaw(), sent.yaw())
+                        : BadPacketsJ.sameYaw(sent.yaw(), answered.yaw()));
     }
 
     private boolean ridesBoat() {

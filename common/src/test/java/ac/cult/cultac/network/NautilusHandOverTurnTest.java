@@ -37,8 +37,8 @@ class NautilusHandOverTurnTest {
     @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
     void aNautilusMountedDuringItsStepsTurnsHalfOfTheWay(ProtocolVersion protocol, ClientVersion version)
             throws Exception {
-        try (var f = new JavaTickFixture(protocol, version);
-                var ignored = observeOnly()) {
+        try (var ignored = observeOnly();
+                var f = new JavaTickFixture(protocol, version)) {
             f.water(new BlockPos(-4, FLOOR_Y, -4), new BlockPos(4, FLOOR_Y + 5, 4));
             f.place(AT.add(3, 0, 0), Vec3.ZERO);
             f.addEntity(NAUTILUS, "minecraft:nautilus", AT);

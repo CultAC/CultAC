@@ -3,16 +3,14 @@ package ac.cult.cultac.events.packets;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.manager.datastore.PlayerToggleStore;
-import ac.cult.cultac.network.UserLifecycleHooks;
-import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import java.util.function.BiConsumer;
 import org.jetbrains.annotations.NotNull;
 
-public class PlayerLoginHooks implements UserLifecycleHooks {
+public class PlayerLoginHooks implements ac.cult.cultac.network.UserLifecycleHooks {
 
     @Override
-    public void onLogin(User user, PlatformPlayer platformPlayer) {
+    public void onLogin(ac.cult.cultac.network.protocol.player.User user, PlatformPlayer platformPlayer) {
         if (platformPlayer == null) {
             return;
         }

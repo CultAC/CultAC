@@ -10,7 +10,6 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.utils.anticheat.NettyScheduler;
 import ac.cult.cultac.utils.math.Vec3;
-import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import java.lang.reflect.Field;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,7 +41,7 @@ class ClientTickEndTimeoutTest {
             f.player.compensatedWorld.stopPredicting(0);
             Field originals = f.player.compensatedWorld.getClass().getDeclaredField("selectionOriginalStates");
             originals.setAccessible(true);
-            var snapshot = (Long2IntMap) originals.get(f.player.compensatedWorld);
+            var snapshot = (it.unimi.dsi.fastutil.longs.Long2IntMap) originals.get(f.player.compensatedWorld);
             assertFalse(snapshot.isEmpty());
             timeout.onTickEnd(0);
 

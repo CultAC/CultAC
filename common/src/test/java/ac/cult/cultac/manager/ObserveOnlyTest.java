@@ -42,7 +42,6 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
-import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TrackerData;
@@ -55,8 +54,10 @@ import ac.cult.cultac.utils.latency.CompensatedEntities.EntityMap;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.UntrackedDisplays;
 import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
 import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
+import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
@@ -178,7 +179,7 @@ class ObserveOnlyTest {
     }
 
     @Test
-    void punishmentCommandsDoNotRunButAlertsDo() throws ReflectiveOperationException {
+    void punishmentCommandsRunUnlessPunishmentsAreOffAndAlertsAlways() throws ReflectiveOperationException {
         Check check = probe();
         doReturn(List.of(check)).when(player).getChecks();
         when(config.getBooleanElse("test-mode", false)).thenReturn(true);
@@ -196,12 +197,11 @@ class ObserveOnlyTest {
                     return cancelled;
                 });
         try {
-            // Observing only, then enforcing with punishments paused.
-            for (boolean observeOnly : new boolean[] {true, false}) {
+            for (boolean paused : new boolean[] {false, true}) {
                 PunishmentManager punishments = new PunishmentManager(player);
                 punishments.reload(config);
-                when(player.isPunishmentsPaused()).thenReturn(!observeOnly);
-                try (var ignored = observing(player, observeOnly)) {
+                when(player.isPunishmentsPaused()).thenReturn(paused);
+                try (var ignored = observing(player, true)) {
                     punishments.handleViolation(check);
                     punishments.handleAlert(player, "verbose", check);
                 }
@@ -210,15 +210,15 @@ class ObserveOnlyTest {
             CultAPI.INSTANCE.getEventBus().unregisterAllListeners(plugin);
         }
 
-        assertEquals(List.of("alert", "alert"), fired);
+        assertEquals(List.of("alert", "kick probe", "alert"), fired);
         verify(player, times(2)).sendMessage(any(Component.class));
     }
 
     @Test
-    void aNamedFormatAlertSendsItsMessageAndIsNotWithheld() throws ReflectiveOperationException {
+    void aNamedFormatAlertSendsItsMessage() throws ReflectiveOperationException {
         when(config.getStringElse(eq("staff-suspected"), any())).thenReturn("%check_name% suspected (x%vl%)");
         assertEquals(
-                List.of("ObserveOnlyProbe suspected (x1)"),
+                List.of("ObserveOnlyProbe suspected (x1)", "kick probe"),
                 alertsFired(List.of("1:0 [alert:staff-suspected]", "1:0 kick probe")));
         verify(player).sendMessage(any(Component.class));
     }
@@ -471,7 +471,6 @@ class ObserveOnlyTest {
             player.noModifyPacketPermission = mode[1];
             player.gamemode = GameMode.SURVIVAL;
             player.packetStateData = new PacketStateData();
-            set(player, "sprintState", new ClientSprintState());
             when(player.getSetbackTeleportUtil()).thenReturn(mock(SetbackTeleportUtil.class));
             when(player.getClientVersion()).thenReturn(ClientVersion.V_1_21_2);
             CompensatedEntities entities = mock(CompensatedEntities.class);
@@ -480,6 +479,7 @@ class ObserveOnlyTest {
             EntityMap entityMap = new EntityMap();
             entityMap.put(99, target);
             set(entities, "entityMap", entityMap);
+            set(entities, "displays", mock(UntrackedDisplays.class));
             when(entities.getSelf()).thenReturn(mock(PacketEntitySelf.class));
             player.compensatedEntities = entities;
             player.compensatedWorld = mock(CompensatedWorld.class);
@@ -514,6 +514,7 @@ class ObserveOnlyTest {
         set(player, "lastTransactionReceived", received);
         when(player.getClientVersion()).thenReturn(ClientVersion.V_1_21_2);
         when(player.canSendPlayPackets()).thenReturn(true);
+        player.trigHandler = new TrigHandler(player);
         CompensatedEntities entities = mock(CompensatedEntities.class);
         CompensatedVehicleState vehicles = new ObjenesisStd().newInstance(CompensatedVehicleState.class);
         if (mounted) vehicles.serverPlayerVehicle = 3;

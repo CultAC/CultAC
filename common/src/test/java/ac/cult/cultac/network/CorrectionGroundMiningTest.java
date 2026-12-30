@@ -113,7 +113,7 @@ class CorrectionGroundMiningTest {
         JavaTickFixture f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
         f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
         f.player.compensatedWorld.updateBlock(UNDER, MUSHROOM_BLOCK);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(ORIGIN, Vec3.ZERO);
         f.tick(ORIGIN, true);
         f.player.getInventory().inventory.setHeldItem(OfflineCultTestBootstrap.item("minecraft:netherite_axe"));

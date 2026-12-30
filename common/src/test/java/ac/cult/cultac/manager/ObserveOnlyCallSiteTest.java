@@ -61,25 +61,12 @@ class ObserveOnlyCallSiteTest {
             "velocity-platform",
             "velocity-bootstrap",
             "paper-companion",
-            "paper-bridge",
             "bridge-protocol",
             "reload-api",
             "reload-host",
             "reload-services",
             "reload-integrations",
-            "protocol-netty",
-            "vanilla-host",
-            "fabric-bootstrap",
-            "fabric-platform",
-            "sponge-bootstrap",
-            "sponge-platform",
-            "geyser-bootstrap",
-            "geyser-platform",
-            "proxy-bridge",
-            "companion-core",
-            "vanilla-companion",
-            "fabric-companion",
-            "sponge-companion");
+            "protocol-netty");
 
     private static final Set<String> GAMEPLAY = Set.of(
             "kickPlayer",
@@ -184,7 +171,6 @@ class ObserveOnlyCallSiteTest {
             [reachesServer(] CheckManagerListener.reachesServer(PacketReceiveEvent) is true in observe-only
             events/packets/listeners/CheckManagerListener.java#handle(PacketReceiveEvent,CultPlayer,Object) rejectEarly
             events/packets/listeners/CheckManagerListener.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) resyncCancelledClick
-            events/packets/listeners/CheckManagerListener.java#onUseItem(PacketReceiveEvent,CultPlayer,ServerboundUseItem) rejectUse
             events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) rejectPlace
             events/packets/listeners/CheckManagerListener.java#onPlayerAction(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) rejectDig
             [] sends the correction its caller decided on; each caller is listed
@@ -212,14 +198,14 @@ class ObserveOnlyCallSiteTest {
             checks/impl/crash/CrashF.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2
             checks/impl/crash/CrashG.java#onBlockBreak(BlockBreak) cancel
             checks/impl/crash/CrashG.java#onBlockPlace(BlockPlace) resync
-            checks/impl/crash/CrashG.java#onUseItem(PacketReceiveEvent,CultPlayer,ServerboundUseItem) setCancelled
+            checks/impl/crash/CrashG.java#rejectNegative(PacketReceiveEvent,int) setCancelled
             checks/impl/crash/CrashI.java#onSelectBundleItem(PacketReceiveEvent,CultPlayer,ServerboundSelectBundleItem) setCancelled
-            checks/impl/movement/SetbackBlocker.java#blockDeadJavaMovePlayer(PacketReceiveEvent) setCancelled
-            checks/impl/movement/SetbackBlocker.java#blockInactiveMovePlayer(PacketReceiveEvent,ServerboundMovePlayer) setCancelled x2
+            checks/impl/movement/SetbackBlocker.java#blockDeadMovePlayer(PacketReceiveEvent) setCancelled
+            checks/impl/movement/SetbackBlocker.java#blockInactiveMovePlayer(PacketReceiveEvent,ServerboundMovePlayer) setCancelled
             checks/impl/movement/SetbackBlocker.java#blockMovePlayer(PacketReceiveEvent,ServerboundMovePlayer,boolean) setCancelled
             checks/impl/movement/SetbackBlocker.java#handleMovePlayer(PacketReceiveEvent,ServerboundMovePlayer,boolean) replace
             checks/impl/movement/SetbackBlocker.java#handleMovePlayer(PacketReceiveEvent,ServerboundMovePlayer,boolean) setCancelled x2
-            checks/impl/movement/SetbackBlocker.java#handleMoveVehicle(PacketReceiveEvent) setCancelled x5
+            checks/impl/movement/SetbackBlocker.java#handleMoveVehicle(PacketReceiveEvent) setCancelled x6
             checks/impl/movement/SetbackBlocker.java#onInteract(PacketReceiveEvent,CultPlayer,ServerboundInteract) setCancelled
             checks/impl/movement/SetbackBlocker.java#onJavaMovePlayerAfterChecks(PacketReceiveEvent) setCancelled
             checks/impl/movement/SetbackBlocker.java#onPlayerAction(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) setCancelled
@@ -231,8 +217,7 @@ class ObserveOnlyCallSiteTest {
             events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) replace
             events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) setCancelled x2
             events/packets/listeners/CheckManagerListener.java#receiveJavaTeleportPosition(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer,TeleportAcceptData,boolean) replace
-            events/packets/listeners/CheckManagerListener.java#receiveUntickedRootReport(PacketReceiveEvent,CultPlayer,PacketEntity,ServerboundMoveVehicle,Vec3) setCancelled x2
-            events/packets/listeners/CheckManagerListener.java#rejectVehicleMove(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,PacketEntity,PacketEntity,boolean) setCancelled
+            events/packets/listeners/CheckManagerListener.java#rejectVehicleMove(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,PacketEntity,boolean) setCancelled
             events/packets/listeners/CheckManagerListener.java#withholdDroppedAction(PacketReceiveEvent,CultPlayer) setCancelled
             events/packets/listeners/PacketEntityAction.java#chargedReleaseData(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) replace
             events/packets/listeners/PacketEntityAction.java#chargedReleaseData(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) setCancelled
@@ -242,6 +227,7 @@ class ObserveOnlyCallSiteTest {
             manager/player/PluginChannelManager.java#withholdLargeChannelList(byte[],PacketReceiveEvent) setCancelled
             utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2
             [] UnsentLook.withhold(PredictionResult,PredictionResult) keeps two predictions and touches no packet
+            checks/impl/prediction/runner/SimulationProcessor.java#advanceNoPositionClientTick(Vec3,float,float,boolean) withhold
             checks/impl/prediction/runner/SimulationProcessor.java#callPrediction(Vec3,Vec3,boolean,float,float,AuthoredMovementFrame) withhold
             [] CultAC stays the only source of the linear interpolation channel it offers
             events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) cancelFinally
@@ -280,9 +266,7 @@ class ObserveOnlyCallSiteTest {
             dialog/DialogClickListener.java#onClick(PacketReceiveEvent,CultPlayer,ServerboundCustomClickAction) setCancelled
             dialog/DialogClickListener.java#onUncheckedClick(PacketReceiveEvent,ServerboundCustomClickAction) setCancelled
             [] the model and CultAC's own pings
-            bedrock/bridge/GeyserBedrockBridgeRuntime.java#writeClientChunks(ChannelHandlerContext,Object,ChannelPromise,BedrockPacketWrapper,BedrockPacket,Emission) replace
             bedrock/bridge/GeyserEntityAttributes.java#capture(GeyserSession,CultPlayer,GeyserReplayUpdate) replace
-            bedrock/player/BedrockClientChunks.java#copy() replace
             bedrock/prediction/integration/BedrockReplayAttributeEvent.java#state(BedrockMovementState) replace x2
             bedrock/prediction/integration/BedrockReplayContextEvent.java#state(BedrockMovementState) replace
             bedrock/prediction/state/BedrockActorAttributes.java#replace(Map) replace
@@ -293,13 +277,9 @@ class ObserveOnlyCallSiteTest {
             events/packets/worldreader/BasePacketWorldReader.java#handleBlockEvent(CultPlayer,PacketSendEvent,ClientboundBlockEvent) replace
             network/PacketDispatcher.java#clear() replace
             utils/data/packetentity/PacketEntity.java#mount(PacketEntity) eject
-            utils/data/packetentity/PacketEntityShulker.java#eject() eject
-            utils/latency/CompensatedEntities.java#discard(PacketEntity,PacketEntity) eject x2
-            utils/latency/CompensatedVehicleState.java#applyClientTeleportDismount() eject
+            utils/latency/CompensatedEntities.java#removeEntity(int,int) eject x2
             utils/latency/CompensatedVehicleState.java#applyClientVisibleDismount() eject
             utils/latency/CompensatedVehicleState.java#applyVehiclePassengers(int,int[]) eject
-            utils/latency/SentRidingGraph.java#remove(int) eject
-            utils/latency/SentRidingGraph.java#setPassengers(int,int[]) eject
             [] session cleanup and shutdown
             bedrock/bridge/GeyserBedrockBridgeRuntime.java#disconnectSession(Object) disconnect
             bedrock/bridge/GeyserBedrockBridgeRuntime.java#releaseSession(Object) disconnect
@@ -323,13 +303,6 @@ class ObserveOnlyCallSiteTest {
             platform/bukkit/CultACBukkitLoaderPlugin.java#disconnect(Channel) disconnect
             platform/bukkit/PaperInjector.java#disconnect(Channel) disconnect
             platform/bukkit/PaperRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
-            platform/fabric/FabricRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
-            platform/geyser/GeyserPlatform.java#detachAll() disconnect
-            platform/geyser/GeyserPlatform.java#disconnect(Channel) disconnect
-            platform/geyser/GeyserRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
-            platform/sponge/SpongeRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
-            platform/vanilla/VanillaInjector.java#disconnect(Channel) disconnect
-            platform/vanilla/VanillaLoader.java#disconnect(Channel) disconnect
             platform/velocity/VelocityPlatform.java#disconnect(Channel) disconnect
             platform/velocity/VelocityRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
             reload/host/GenerationManager.java#attach(Object,Object,boolean) disconnect
@@ -337,12 +310,7 @@ class ObserveOnlyCallSiteTest {
             reload/host/GenerationManager.java#beginStop(Path) shutdown
             reload/host/GenerationManager.java#disconnect(Object) disconnect
             reload/host/GenerationManager.java#handoff(Object,Object) disconnect x2
-            reload/host/GenerationManager.java#pin(Object) disconnect
             reload/host/GenerationManager.java#stop() shutdown
-            reload/host/HostBootstrap.java#stop(Path) shutdown
-            reload/host/VanillaChannelHook.java#admit(GenerationManager,Channel,BooleanSupplier,Consumer) disconnect
-            loader/geyser/CultGeyserExtension.java#opened(Channel,GeyserSession) disconnect x2
-            loader/geyser/HookedEventLoopGroup.java#shutdown() shutdown
             velocity/CultVelocityPlugin.java#login(PostLoginEvent) disconnect x2
             velocity/CultVelocityPlugin.java#shutdown(ProxyShutdownEvent) shutdown
             [] a dormant connection that would keep part of CultAC's handlers
@@ -357,17 +325,16 @@ class ObserveOnlyCallSiteTest {
             platform/bukkit/scheduler/bukkit/BukkitTaskHandle.java#cancel() cancel
             platform/bukkit/scheduler/folia/FoliaTaskHandle.java#cancel() cancel
             platform/velocity/VelocityScheduler.java#entity(CultEntity,GrimPlugin,Runnable,Runnable,long,long) cancel x2
-            platform/geyser/GeyserScheduler.java#entity(CultEntity,GrimPlugin,Runnable,Runnable,long,long) cancel x2
-            bridge/proxy/api/BridgeApiService.java#stop() cancel
+            platform/velocity/bridge/api/BridgeApiService.java#stop() cancel
             [] platform implementations; each caller is listed
             network/protocol/player/User.java#closeConnection() close
             platform/api/PlatformServer.java#dispatchCommand(Sender,String,PlatformPlayer) dispatchCommand
             platform/api/PlatformServer.java#dispatchCommand(Sender,String,PlatformPlayer,AbstractCheck,double,String) dispatchCommand
-            platform/api/PlatformServer.java#runCommand(Sender,String,PlatformPlayer) dispatchCommand
+            platform/api/PlatformServer.java#runCommand(Sender,String,UUID) dispatchCommand
             platform/bukkit/BukkitConnectionAdapter.java#disconnect(Component) disconnect x2
             platform/bukkit/BukkitConnectionAdapter.java#disconnect(Component) kick
             platform/bukkit/BukkitPlatformServer.java#dispatchCommand(Sender,String) dispatchCommand
-            platform/bukkit/BukkitPlatformServer.java#runCommand(Sender,String,PlatformPlayer) dispatchCommand
+            platform/bukkit/BukkitPlatformServer.java#runCommand(Sender,String,UUID) dispatchCommand
             platform/bukkit/BukkitValidationBlocks.java#apply(PlatformPlayer,int,int,int,String,Runnable) setBlockData
             platform/bukkit/PaperInjector.java#injectNew(Channel) inject
             platform/bukkit/PaperRuntimeEntrypoint.java#attach(Object,Object) inject
@@ -382,12 +349,8 @@ class ObserveOnlyCallSiteTest {
             platform/velocity/VelocityConnectionAdapter.java#disconnect(Component) disconnect
             platform/velocity/VelocityPlayer.java#closeInventory() inject
             platform/velocity/VelocityPlayer.java#kickPlayer(String) disconnect
-            platform/geyser/GeyserConnectionAdapter.java#disconnect(Component) disconnect
-            platform/geyser/GeyserPlayer.java#kickPlayer(String) disconnect
-            platform/vanilla/VanillaConnectionAdapter.java#disconnect(Component) disconnect x3
-            platform/vanilla/VanillaLoader.java#attach(Channel) inject
-            platform/vanilla/VanillaPlayer.java#kickPlayer(String) disconnect
-            platform/vanilla/VanillaPlayer.java#setGameMode(GameMode) setGameMode
+            platform/velocity/VelocityServer.java#dispatchCommand(Sender,String,PlatformPlayer) dispatchCommand
+            platform/velocity/VelocityServer.java#dispatchRouted(Sender,String,PlatformPlayer) dispatchCommand
             player/CultPlayer.java#closeInventorySafely() closeInventory
             player/CultPlayer.java#disconnect(Component) closeConnection
             player/CultPlayer.java#disconnect(Component) disconnectPacket
@@ -395,15 +358,11 @@ class ObserveOnlyCallSiteTest {
             reload/host/BuildUpdates.java#onNext(List) cancel x2
             [] the companion runs a proxy request; each proxy caller is listed
             companion/api/ApiModule.java#dispatchConsole(JavaPlugin,String) dispatchCommand
-            companion/bridge/BridgeInjector.java#attach(Channel) inject x2
-            companion/bridge/BridgeInjector.java#install() inject
+            companion/bridge/BridgeInjector.java#install() inject x2
             companion/bridge/ServerActions.java#consoleExec(CompanionSession,ConsoleExec) dispatchCommand
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) clearActiveItem
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) closeInventory
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) setGameMode
-            companion/bridge/VanillaActions.java#onMessage(CompanionSession,BridgeMessage) setGameMode
-            platform/geyser/GeyserServer.java#applyValidationBlock(PlatformPlayer,int,int,int,String,Runnable) applyValidationBlock
-            platform/velocity/VelocityServer.java#applyValidationBlock(PlatformPlayer,int,int,int,String,Runnable) applyValidationBlock
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) teleportAsync
             companion/bridge/ServerActions.java#teleportToPlayer(CompanionSession,TeleportToPlayer) teleportAsync
             companion/bridge/ServerActions.java#validationBlock(Player,ValidationBlock) sendBlockChange
@@ -417,10 +376,8 @@ class ObserveOnlyCallSiteTest {
             network/routing/RedisTransport.java#ping() disconnect x2
             platform/velocity/RedisBungeeTransport.java#close() shutdown
             [] the private Velocity companion channel is consumed by the bridge
-            bridge/proxy/BridgeHub.java#interceptBackendPayload(PacketEvent,ClientboundCustomPayload) cancelFinally
-            bridge/proxy/BridgeHub.java#stripClientPayload(PacketEvent,ServerboundCustomPayload) cancelFinally
-            [] a Geyser extension's inspection mark is CultAC's own payload, consumed where it is read
-            network/UpstreamInspection.java#received(PacketReceiveEvent,ServerboundCustomPayload,byte @Nullable [],boolean,long) cancelFinally
+            platform/velocity/bridge/BridgeService.java#interceptBackendPayload(PacketEvent,ClientboundCustomPayload) cancelFinally
+            platform/velocity/bridge/BridgeService.java#stripClientPayload(PacketEvent,ServerboundCustomPayload) cancelFinally
             """;
 
     @Test

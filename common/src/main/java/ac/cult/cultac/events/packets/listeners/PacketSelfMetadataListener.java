@@ -1,6 +1,5 @@
 package ac.cult.cultac.events.packets.listeners;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -13,12 +12,10 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundSwingAnimation;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.Hand;
-import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityUtil;
-import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientSleepingPosition;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
@@ -127,12 +124,16 @@ public class PacketSelfMetadataListener {
                 }
             }
 
-            EntityMetadata.Entry frozen =
-                    WatchableIndexUtil.getIndex(entityMetadata, WatchableIndexUtil.ENTITY_TICKS_FROZEN);
-            if (frozen != null) {
-                // handleSetEntityData changes the count before the next aiStep, but a ping preceding
-                // this packet cannot prove that change. Keep metadata and its proof in one client task.
-                addTaskBeforeNextTick(event, player, () -> player.powderSnowFrozenTicks = (int) frozen.value());
+            // Java applies frozen ticks with the entity data. A synchronous ping here would reach the wire
+            // ahead of the earlier transaction reserved for that bundle and prove its attributes too soon.
+            if (player.isBedrockMovement()) {
+                EntityMetadata.Entry frozen =
+                        WatchableIndexUtil.getIndex(entityMetadata, WatchableIndexUtil.ENTITY_TICKS_FROZEN);
+                if (frozen != null) {
+                    if (!hasSendTransaction) player.sendTransaction();
+                    hasSendTransaction = true;
+                    player.latencyUtils.addRealTimeTaskNow(() -> player.powderSnowFrozenTicks = (int) frozen.value());
+                }
             }
 
             EntityMetadata.Entry bedObject =
@@ -148,24 +149,20 @@ public class PacketSelfMetadataListener {
                         player.bedPosition = new Vec3(
                                 bedPos.getX() + 0.5,
                                 bedPos.getY()
-                                        + (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
-                                                        && BlockIds.is(
+                                        + (player.getClientVersion()
+                                                                .isNewerThanOrEquals(
+                                                                        ac.cult.cultac.network.protocol.ClientVersion
+                                                                                .V_26_3)
+                                                        && ac.cult.blocksim.data.BlockIds.is(
                                                                 player.compensatedWorld.getBlockStateIdAt(bedPos),
-                                                                BlockIds.STRAW_BED)
+                                                                ac.cult.blocksim.data.BlockIds.STRAW_BED)
                                                 ? 0.375
                                                 : 0.6875),
                                 bedPos.getZ() + 0.5);
-                        ClientSleepingPosition.setPosToBed(player, bedPos);
                     } else {
                         player.isInBed = false;
                     }
-                    // The local pose metadata is stripped above, so a 1.14+ Java client keeps its pose until
-                    // Player#updatePlayerPose after its next aiStep; Entity#setPos boxed it with that pose.
-                    if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_14)) {
-                        player.refreshPlayerPose();
-                    } else {
-                        player.refreshPlayerPose(player.pose);
-                    }
+                    player.refreshPlayerPose();
                 };
                 // LivingEntity#onSyncedDataUpdated runs setPosToBed as the data is handled, before the next aiStep. The
                 // Bedrock bridge delivers its own sleep state later and keeps the ping after the packet's group.
@@ -194,7 +191,7 @@ public class PacketSelfMetadataListener {
                             // LivingEntity#onSyncedDataUpdated leaves the pose to Player#updatePlayerPose after aiStep.
                             player.isRiptidePose = isRiptiding;
                             boolean clientUsing = player.clientItemUse.definitelyUsing();
-                            ItemUseInventory.metadata(player, (byte) handValue);
+                            ac.cult.cultac.utils.data.ItemUseInventory.metadata(player, (byte) handValue);
                             RiptideUtil.serverUseFlags(player, (byte) handValue, clientUsing);
                         });
                     }
@@ -273,8 +270,6 @@ public class PacketSelfMetadataListener {
             if (player.isBedrockMovement()) {
                 return;
             }
-            // Player#stopSleepInBed runs LivingEntity#stopSleeping, which sets the STANDING pose whether or not
-            // it fits; Player#updatePlayerPose reconsiders it only after the next aiStep.
             addTaskBeforeNextTick(event, player, () -> {
                 if (player.isInBed && player.bedPosition != null) {
                     ClientSleepingPosition.stopSleeping(
@@ -282,7 +277,7 @@ public class PacketSelfMetadataListener {
                             BlockPos.containing(player.bedPosition.x, player.bedPosition.y, player.bedPosition.z));
                 }
                 player.isInBed = false;
-                player.refreshPlayerPose(Pose.STANDING);
+                player.refreshPlayerPose();
             });
         } else if (action == wakeUp && !player.isBedrockMovement()) {
             int sleeperId = animation.entityId();
@@ -300,7 +295,7 @@ public class PacketSelfMetadataListener {
                 int handled = player.lastTransactionReceived.get();
                 sleeper.onPose(EntityPose.STANDING, handled);
                 sleeper.onSizeHandled(handled);
-                if (bed != null) ClientSleepingPosition.stopRemoteSleeping(player, sleeper, bed);
+                if (bed != null) ClientSleepingPosition.stopSleeping(player, bed);
             });
         }
     }

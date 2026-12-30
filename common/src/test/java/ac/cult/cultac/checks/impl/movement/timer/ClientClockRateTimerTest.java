@@ -48,6 +48,12 @@ class ClientClockRateTimerTest {
     }
 
     @Test
+    void aToleranceOutsideItsRangeIsClamped() {
+        assertEquals(50_000_000L, AbstractTimerCheck.tickCharge(-1));
+        assertEquals(50L, AbstractTimerCheck.tickCharge(1_000_000));
+    }
+
+    @Test
     void theConfiguredToleranceReachesBothTimers() throws Exception {
         EmbeddedChannel channel = new EmbeddedChannel();
         CultPlayer player = player(channel);

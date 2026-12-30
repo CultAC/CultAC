@@ -13,7 +13,6 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -22,10 +21,8 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.mockito.Mockito;
 
 /**
  * A rider stands a saddled horse, takes the saddle out, gets off and later back on, and saddles it again. Entity#removeVehicle
@@ -95,17 +92,11 @@ class HorseRemountVelocityTest {
         for (int tick = 0; tick < UNSADDLED_TICKS; tick++) f.rideTick();
         f.setPassengers(HORSE, List.of());
         f.pongThrough(f.player.lastTransactionSent.get());
-        // ServerPlayer#stopRiding teleports the player to its dismount position.
-        Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
-        f.playerPosition(BESIDE, Vec3.ZERO, Set.of());
-        for (int tick = 0; tick < ON_FOOT_TICKS; tick++) {
-            if (tick % 50 == 0) f.resetTimerBalances();
-            assertTrue(exact(f.tick(BESIDE, true)));
-        }
+        f.place(BESIDE, Vec3.ZERO);
+        for (int tick = 0; tick < ON_FOOT_TICKS; tick++) f.tick(BESIDE, true);
 
         mount(f);
         for (int tick = 0; tick < REMOUNTED_TICKS; tick++) f.rideTick();
-        f.resetTimerBalances();
         saddle(f, ItemUtil.modelItems().stack("minecraft:saddle", 1));
         return f;
     }

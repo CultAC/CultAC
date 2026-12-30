@@ -85,11 +85,12 @@ class JavaKeptVelocityTurnTest {
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
     void anyLookTheClientMayHoldTurnsTheVelocityInTheAir(ClientVersion client) throws Exception {
-                for (float yaw : new float[] {-140.0F, 12.0F, 97.5F}) {
+        boolean rounded = client == ClientVersion.V_26_4;
+        for (float yaw : new float[] {-140.0F, 12.0F, 97.5F}) {
             for (float pitch : new float[] {-90.0F, -31.0F, 20.0F, 75.0F, 90.0F}) {
                 try (var f = arrival(client, NONE, AIR, KEPT)) {
-                    Vec3 turned = FALL.xRot(client, (float) Math.toRadians(pitch - PITCH))
-                            .yRot(client, (float) Math.toRadians(yaw - YAW));
+                    Vec3 turned = FALL.xRot((float) Math.toRadians(pitch - PITCH), rounded)
+                            .yRot((float) Math.toRadians(yaw - YAW), rounded);
                     PredictionResult first = f.tick(AIR.add(turned), false);
                     assertTrue(exact(first), yaw + "/" + pitch + " " + describe(first));
                     PredictionResult second = f.tick(AIR.add(turned).add(afterAirTick(turned)), false);
@@ -128,9 +129,11 @@ class JavaKeptVelocityTurnTest {
     @Test
     void aRespawnEndsTheTurn() throws Exception {
         try (var f = arrival(ClientVersion.V_1_21_11, NONE, LANDING, KEPT)) {
+            assertNotNull(f.player.checkManager.getSimulationProcessor().getKeptVelocityTurn());
             DeadPlayerSetbackTest.respawn(
                     f, KEEP_ALL, f.player.compensatedWorld.getLastClientboundDimension().dimension());
             f.pongThrough(f.player.lastTransactionSent.get());
+            assertNull(f.player.checkManager.getSimulationProcessor().getKeptVelocityTurn());
         }
     }
 
@@ -140,6 +143,7 @@ class JavaKeptVelocityTurnTest {
             f.player.compensatedEntities.addEntity(100, EntityTypeIds.PIG, LANDING, 0, 0, 0);
             f.setPassengers(100, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
+            assertNull(f.player.checkManager.getSimulationProcessor().getKeptVelocityTurn());
         }
     }
 
@@ -158,6 +162,7 @@ class JavaKeptVelocityTurnTest {
         Set<Relative> relative = EnumSet.copyOf(KEPT);
         relative.addAll(List.of(Relative.Y_ROT, Relative.X_ROT));
         try (var f = arrival(ClientVersion.V_1_21_11, NONE, LANDING, relative)) {
+            assertNull(f.player.checkManager.getSimulationProcessor().getKeptVelocityTurn());
             PredictionResult first = f.tick(LANDING.add(FIRST_MOVE), true);
             assertRejected(first, "Strafe");
         }

@@ -142,7 +142,7 @@ class LinearLivingHandlerTest {
     }
 
     private static void tick(JavaTickFixture f) {
-        f.player.compensatedEntities.tickClientEntities(entity -> entity.onMovement(f.player));
+        f.player.compensatedEntities.tickClientEntities(entity -> entity.onMovement(f.player, true));
     }
 
     private static double centerX(PacketEntity entity) {

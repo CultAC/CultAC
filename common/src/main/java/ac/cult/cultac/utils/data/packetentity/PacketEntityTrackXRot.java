@@ -14,16 +14,9 @@ public class PacketEntityTrackXRot extends PacketEntity {
         this.interpYaw = xRot;
     }
 
-    /** Entity#setYRot outside the interpolation: its running path lerps on from the yaw set here. */
     @Override
-    public void setClientPhysicalRotation(float yaw, float pitch) {
-        super.setClientPhysicalRotation(yaw, pitch);
-        interpYaw = yaw;
-    }
-
-    @Override
-    public void onMovement(CultPlayer player) {
-        super.onMovement(player);
+    public void onMovement(CultPlayer player, boolean highBound) {
+        super.onMovement(player, highBound);
         if (player.isBedrockMovement() && bedrockRuntimeId != -1) {
             packetYaw = interpYaw = clientPhysicalYaw;
             steps = 0;

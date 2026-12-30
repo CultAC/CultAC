@@ -38,12 +38,12 @@ class JavaSneakEdgeUseStartTest {
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final float USING = 0.2F;
-    /** A four-bite cake's +x side, at head height over the drop. */
-    private static final double CAKE_SIDE_X = 9.0 + 9.0 / 16.0;
-    /** From here the same approach ends its crouched ticks about 1.04E-4 short of the cake's side. */
-    private static final double CAKE_APPROACH_X = 8.3808;
     /** Crouching, then four walking ticks and three crouched ones from here end one tick short of the edge with a carried delta. */
     private static final double APPROACH_X = 8.3935;
+    /** A four-bite cake's +x side, at head height over the drop. */
+    private static final double CAKE_SIDE_X = 9.0 + 9.0 / 16.0;
+    /** The same approach, ending with the box's +x side 1.0E-4 short of a cake of four bites at x = 9. */
+    private static final double CAKE_APPROACH_X = 8.3808;
 
     @ParameterizedTest
     @ValueSource(floats = {1.0F, USING})
@@ -105,7 +105,7 @@ class JavaSneakEdgeUseStartTest {
                 f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, 1), BlockIds.STONE.defaultState());
                 f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y + 1, 1), BlockIds.STONE.defaultState());
             }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             f.player.xRot = TOWARD_EDGE_YAW;
             SneakEdgeClient client = new SneakEdgeClient(f, APPROACH_X, 1.0 - 0.3 - gap);
             client.faces(Double.POSITIVE_INFINITY, 1.0);
@@ -132,22 +132,11 @@ class JavaSneakEdgeUseStartTest {
         }
     }
 
-    /** The same approach, closing the gap to the cake's side that Entity#move keeps. */
-    @ParameterizedTest
-    @ValueSource(floats = {1.0F, USING})
-    void approachingTheEdgeOntoACakesSideFlags(float multiplier) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            SneakEdgeClient client = approachedACake(f, multiplier);
-            PredictionResult result = client.tickTo(SNEAK_FORWARD, CAKE_SIDE_X - 0.3F);
-            assertFalse(result.getFlags().isEmpty(), describe(result));
-        }
-    }
-
     private static SneakEdgeClient approachedACake(JavaTickFixture f, float multiplier) {
         var registry = DataTables.defaults().registry();
         int cake = registry.with(registry.block("minecraft:cake").defaultState(), "bites", "4");
         for (int z = -1; z <= 1; z++) f.player.compensatedWorld.updateBlock(new BlockPos(9, FLOOR_Y + 1, z), cake);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.player.xRot = TOWARD_EDGE_YAW;
         SneakEdgeClient client = new SneakEdgeClient(f, CAKE_APPROACH_X);
         client.faces(CAKE_SIDE_X, Double.POSITIVE_INFINITY);

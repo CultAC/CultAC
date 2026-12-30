@@ -1,6 +1,5 @@
 package ac.cult.reload.host;
 
-import com.sun.management.HotSpotDiagnosticMXBean;
 import java.io.IOException;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -256,7 +255,7 @@ final class MemoryGate {
 
         private static String option(String name) {
             try {
-                return ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class)
+                return ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class)
                         .getVMOption(name)
                         .getValue();
             } catch (RuntimeException | LinkageError unavailable) {

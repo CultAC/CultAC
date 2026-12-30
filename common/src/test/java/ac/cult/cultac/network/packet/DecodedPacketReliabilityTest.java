@@ -5,7 +5,6 @@ import static org.junit.Assert.assertTrue;
 
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
-import org.junit.Assert;
 import org.junit.Test;
 
 public final class DecodedPacketReliabilityTest {
@@ -14,10 +13,10 @@ public final class DecodedPacketReliabilityTest {
         for (ProtocolVersion original : ProtocolVersion.values()) {
             ClientVersion client = ClientVersion.fromProtocolVersion(original.protocol());
             for (ProtocolVersion observed : ProtocolVersion.values()) {
-                Assert.assertEquals(
+                org.junit.Assert.assertEquals(
                         original.protocol() < 771 == observed.protocol() < 771,
                         DecodedPacketReliability.nativeInputFamilyReliable(client, observed));
-                Assert.assertEquals(
+                org.junit.Assert.assertEquals(
                         original.protocol() < 775 == observed.protocol() < 775,
                         DecodedPacketReliability.interactionFamilyReliable(client, observed));
             }

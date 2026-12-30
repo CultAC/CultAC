@@ -48,10 +48,7 @@ class WaterCurrentFluidHeightTest {
         try {
             BlockRegistry registry = DataTables.defaults().registry();
             int water = registry.block("minecraft:water").defaultState();
-            // This corner-of-chunk body needs the adjacent negative-X/Z columns for either release's update.
-            for (int x = -1; x <= 0; x++) {
-                for (int z = -1; z <= 0; z++) player.compensatedWorld.ensureValidationChunkLoaded(x, z);
-            }
+            player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
             player.compensatedWorld.updateBlock(1, 64, 0, water);
             player.compensatedWorld.updateBlock(0, 64, 0, registry.with(water, "level", "7"));
 

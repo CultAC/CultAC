@@ -64,7 +64,7 @@ class JavaStartGroundStepTest {
         var registry = DataTables.defaults().registry();
         int slab = registry.with(registry.block("minecraft:stone_slab").defaultState(), "type", "bottom");
         f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y, 0), slab);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(at, Vec3.ZERO);
         // The tick's ground state lives in the simulation context.
         f.player.lastOnGround = false;

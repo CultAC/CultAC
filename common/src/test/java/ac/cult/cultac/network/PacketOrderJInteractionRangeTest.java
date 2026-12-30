@@ -123,12 +123,10 @@ class PacketOrderJInteractionRangeTest {
     /** The target's DATA_PEEK_ID and the ping after it; the ping's transaction. */
     private static int sendPeek(JavaTickFixture f, int peek) {
         int proof = f.player.lastTransactionSent.get() + 1;
-        f.player.latencyUtils.addEntityDataTask(
-                proof,
-                new EntityMetadata(
-                        TARGET,
-                        List.of(new EntityMetadata.Entry(
-                                WatchableIndexUtil.SHULKER_PEEK, (byte) peek, ByteBuffer.allocate(0)))));
+        f.player.compensatedEntities.updateEntityMetadata(
+                TARGET,
+                List.of(new EntityMetadata.Entry(WatchableIndexUtil.SHULKER_PEEK, (byte) peek, ByteBuffer.allocate(0))),
+                proof);
         assertEquals(proof, f.player.sendTrailingTransaction());
         return proof;
     }

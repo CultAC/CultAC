@@ -30,13 +30,10 @@ class FoliaSafetyTest {
     @Test
     void nothingUsesTheLegacyScheduler() throws IOException {
         List<Path> offenders = new ArrayList<>();
-        for (Path sources :
-                List.of(Path.of("src", "main", "java"), Path.of("..", "paper-bridge", "src", "main", "java"))) {
-            try (Stream<Path> files = Files.walk(sources)) {
-                for (Path file :
-                        files.filter(path -> path.toString().endsWith(".java")).toList()) {
-                    if (LEGACY.matcher(Files.readString(file)).find()) offenders.add(file);
-                }
+        try (Stream<Path> files = Files.walk(Path.of("src", "main", "java"))) {
+            for (Path file :
+                    files.filter(path -> path.toString().endsWith(".java")).toList()) {
+                if (LEGACY.matcher(Files.readString(file)).find()) offenders.add(file);
             }
         }
         assertEquals(List.of(), offenders);

@@ -7,7 +7,6 @@ import ac.cult.cultac.protocol.wire.NbtSkipper;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.latency.PalettedSection;
 import io.netty.buffer.ByteBuf;
-import java.nio.ByteBuffer;
 import java.util.function.IntSupplier;
 import java.util.zip.CRC32C;
 
@@ -30,6 +29,7 @@ public final class ChunkHeaders {
     private final int[] nonAir = new int[MAX_SECTIONS];
     private final int[] fluid = new int[MAX_SECTIONS];
     private final int[] hash = new int[MAX_SECTIONS];
+    private byte[] crcScratch;
 
     /**
      * The headers of client protocol {@code protocol}, its block states counted from the protocol's own registry.
@@ -107,7 +107,17 @@ public final class ChunkHeaders {
         if (data.hasArray()) {
             crc.update(data.array(), data.arrayOffset() + start, length);
         } else {
-            for (ByteBuffer part : data.nioBuffers(start, length)) crc.update(part);
+            byte[] scratch = crcScratch;
+            if (scratch == null) crcScratch = scratch = new byte[4096];
+            int remaining = length;
+            int pos = start;
+            while (remaining > 0) {
+                int chunk = Math.min(remaining, scratch.length);
+                data.getBytes(pos, scratch, 0, chunk);
+                crc.update(scratch, 0, chunk);
+                pos += chunk;
+                remaining -= chunk;
+            }
         }
         return (int) crc.getValue();
     }

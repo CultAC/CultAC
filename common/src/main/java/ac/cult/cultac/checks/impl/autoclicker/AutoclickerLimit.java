@@ -27,6 +27,7 @@ public class AutoclickerLimit extends AutoClickCheck {
 
     @Override
     public void handle(double cps) {
+        // Not going to make this cloud-based - too stupid to do that
         if (cps > maxCps) {
             increaseBuffer(() -> "cps " + (int) Math.round(cps));
         } else {

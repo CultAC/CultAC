@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertAll;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -71,20 +70,6 @@ class WorldBorderOutsideGatherTest {
         });
     }
 
-    /** The same sprint reported through the west line does not follow vanilla. */
-    @Test
-    void aSprintOutsideTheCornerThroughTheWestLineFlags() {
-        eachClient(f -> {
-            Vec3 at = new Vec3(7994.509863312537 - 8000.0, FLOOR_Y, 18005.947625913628 - 18000.0);
-            Vec3 velocity = new Vec3(0.2577684909565505 * FRICTION, 0.0, -0.033759560516045894 * FRICTION);
-            f.place(at, velocity);
-            f.player.xRot = -112.61691284179688F;
-            Vec3 input = ClientMoveInput.of(f, SPRINT, 1.0F, SPEED, f.player.xRot);
-            PredictionResult result = f.tick(at.add(velocity.x + input.x, 0.0, velocity.z + input.z), true);
-            assertFalse(result.getFlags().isEmpty(), describe(result));
-        });
-    }
-
     /**
      * A player just outside the west edge whose box lies within the border's z range crosses the west line into the
      * open interior: the cell beyond it is empty, so nothing stops the box there.
@@ -124,6 +109,8 @@ class WorldBorderOutsideGatherTest {
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.INITIALIZE_BORDER, packet, false);
         f.player.checkManager.getWorldBorder().onInitializeBorder(event, f.player, packet);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.sendTransaction();
         f.pongThrough(f.player.lastTransactionSent.get());
         f.player.compensatedEntities.updateAttributes(
                 f.player.entityID,

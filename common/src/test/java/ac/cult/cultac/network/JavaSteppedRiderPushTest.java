@@ -1,9 +1,9 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -86,7 +86,7 @@ class JavaSteppedRiderPushTest {
                 if (tick >= FIRST_PUSHED) position = position.add(MOVES.get(tick - FIRST_PUSHED));
                 if (tick == FIRST_PUSHED + MOVES.size() - 1) position = position.add(-0.035, 0.0, 0.0);
                 PredictionResult result = f.tick(position, true);
-                if (tick == FIRST_PUSHED + MOVES.size() - 1) assertFalse(result.isExempt() || result.getFlags().isEmpty(), describe(result));
+                if (tick == FIRST_PUSHED + MOVES.size() - 1) assertRejected(result, "InputKeys");
             }
         }
     }

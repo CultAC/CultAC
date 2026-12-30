@@ -14,7 +14,6 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -32,18 +31,6 @@ class MovementBoundsMemoTest {
         EntityTypes.defaults().byKey("minecraft:minecart").id(),
         EntityTypeIds.PIG
     };
-    private static final Method MEMO = memoMethod();
-
-    private static Method memoMethod() {
-        try {
-            Method method = PacketEntity.class.getDeclaredMethod(
-                    "interpolationMovementBounds", SimpleCollisionBox.class, SimpleCollisionBox.class);
-            method.setAccessible(true);
-            return method;
-        } catch (NoSuchMethodException e) {
-            throw new IllegalStateException(e);
-        }
-    }
 
     @Test
     void memoMatchesSnapshotsAfterEveryWrite() throws Exception {
@@ -138,7 +125,7 @@ class MovementBoundsMemoTest {
             case 3 -> data.shiftRootVehicleTargetIfCollisionFree(player, entity, movement);
             case 4 -> data.setExactRotation(yaw, pitch);
             case 5 -> data.updatePossibleStartingLocation(box(player, entity, random));
-            case 6 -> data.tickMovement(random.nextBoolean());
+            case 6 -> data.tickMovement(random.nextBoolean(), random.nextBoolean());
             case 7 -> data.offset(v -> v.add(movement));
             case 8 -> data.resize(0.25F + random.nextInt(8) / 8.0F, 0.25F + random.nextInt(16) / 8.0F);
             case 9 -> data.holdBedrockShownLocation(box(player, entity, random));
@@ -166,9 +153,8 @@ class MovementBoundsMemoTest {
         }
     }
 
-    private static String memo(PacketEntity entity) throws ReflectiveOperationException {
-        return bits((SimpleCollisionBox)
-                MEMO.invoke(entity, new SimpleCollisionBox(), new SimpleCollisionBox()));
+    private static String memo(PacketEntity entity) {
+        return bits(entity.getPossibleMovementCollisionBoxes(new SimpleCollisionBox(), new SimpleCollisionBox()));
     }
 
     private static String fresh(PacketEntity entity) {

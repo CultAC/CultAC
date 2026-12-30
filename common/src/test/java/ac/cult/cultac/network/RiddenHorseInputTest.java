@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -46,6 +47,7 @@ import org.mockito.Mockito;
  */
 class RiddenHorseInputTest {
     private static final int VEHICLE = 100363468;
+    private static final int FORWARD = 1;
     private static final int RIGHT = 8;
     private static final int SPRINT = 64;
 
@@ -67,12 +69,41 @@ class RiddenHorseInputTest {
     void setUp() throws ClassNotFoundException {
         OfflineCultTestBootstrap.installConfig();
         Class.forName(VerboseCodecs.class.getName());
+        Mockito.when(CultAPI.INSTANCE
+                        .getConfigManager()
+                        .getConfig()
+                        .getLongElse(Mockito.anyString(), Mockito.anyLong()))
+                .thenAnswer(invocation -> invocation.getArgument(1));
     }
 
     /** LivingEntity#aiStep zeroes the carried axis below 0.003 before travelRidden adds the input. */
     @Test
     void theMovementThresholdPrecedesTheRiddenInput() throws Exception {
         assertExact(run(CARRIED_X_UNDER_THE_CUTOFF));
+    }
+
+    /** Entity#getInputVector rotates the ridden input by the 1.21.11 client's Mth#sin and Mth#cos. */
+    @Test
+    void theRiddenInputFollowsTheClientsTable() throws Exception {
+        for (int keys : new int[] {FORWARD, FORWARD | SPRINT}) {
+            float radians = ModernSinTableRideTest.radians(ModernSinTableRideTest.YAW);
+            float sin = ModernSinTableRideTest.sin(radians);
+            float cos = ModernSinTableRideTest.cos(radians);
+            Vec3 start = new Vec3(0.5D, 68.0D, 0.5D);
+            Vec3 move = new Vec3(-sin * 0.2205D, 0.0D, cos * 0.2205D);
+            Outcome outcome = run(new Scenario(
+                    start,
+                    start.add(move),
+                    new Vec3(0.0D, -0.0784000015258789D, 0.0D),
+                    ModernSinTableRideTest.YAW,
+                    0.0F,
+                    0.225F,
+                    keys,
+                    keys));
+            assertExact(outcome);
+            double across = outcome.miss().x * cos + outcome.miss().z * sin;
+            assertTrue(Math.abs(across) < 1.0E-12, outcome.report());
+        }
     }
 
     private static void assertExact(Outcome outcome) {

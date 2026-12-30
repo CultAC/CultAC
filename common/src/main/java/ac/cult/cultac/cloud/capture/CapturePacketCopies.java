@@ -164,6 +164,22 @@ final class CapturePacketCopies {
                 && length > 0) terrainPosition = at;
     }
 
+    /** Whether this pool already holds at least one terrain chunk. */
+    boolean hasTerrainChunks() {
+        return terrainHeld > 0;
+    }
+
+    /** Whether {@link #reserve} for {@code length} bytes would need to charge new terrain capacity from the budget. */
+    boolean needsTerrainBudget(int length) {
+        if (length > TERRAIN_CHUNK_BYTES) return false;
+        if (terrainChunks == null) return true;
+        if (terrainChunk == terrainHeld || terrainPosition + length > TERRAIN_CHUNK_BYTES) {
+            int next = terrainChunk == terrainHeld ? terrainChunk : terrainChunk + 1;
+            return next < MAX_TERRAIN_CHUNKS && next == terrainHeld;
+        }
+        return false;
+    }
+
     /** Where the last {@link #copy}'s or {@link #reserve}'s bytes start in the array it returned. */
     int offset() {
         return offset;

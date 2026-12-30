@@ -166,7 +166,7 @@ class FreecamATest {
     @Test
     void aRiderDoesNotFlag() throws Exception {
         int boat = 22;
-        Vec3 rest = new Vec3(0.5, FLOOR_Y, 0.5);
+        Vec3 rest = new Vec3(0.5, FLOOR_Y + 2, 0.5);
         Vec3 seat = rest.add(0, -0.4125, 0);
         try (var f = new JavaTickFixture();
                 var ignored = JavaTickFixture.observeOnly()) {

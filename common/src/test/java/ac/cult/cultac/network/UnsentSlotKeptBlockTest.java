@@ -302,7 +302,7 @@ class UnsentSlotKeptBlockTest {
         JavaTickFixture f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
         f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
         f.player.compensatedWorld.updateBlock(UNDER, LEAVES);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         var storage = f.player.getInventory().inventory.getInventoryStorage();
         storage.setItem(Inventory.HOTBAR_OFFSET + BUCKET_SLOT, OfflineCultTestBootstrap.item("minecraft:lava_bucket"));
         storage.setItem(Inventory.HOTBAR_OFFSET + OTHER_SHEARS_SLOT, OfflineCultTestBootstrap.item("minecraft:shears"));

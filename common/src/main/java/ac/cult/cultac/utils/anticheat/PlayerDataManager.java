@@ -15,7 +15,6 @@ import ac.cult.cultac.platform.api.player.PlatformPlayerCache;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.floodgate.FloodgateUtil;
-import ac.cult.cultac.utils.floodgate.GeyserPresence;
 import ac.cult.cultac.utils.floodgate.GeyserUtil;
 import ac.grim.grimac.api.event.events.GrimJoinEvent;
 import ac.grim.grimac.api.event.events.GrimQuitEvent;
@@ -45,12 +44,6 @@ public class PlayerDataManager {
     // connections may legitimately present the same UUID; carrying an exemption
     // across them would let the replacement connection evade the anticheat.
     private final Set<User> exemptUsers = new CopyOnWriteArraySet<>();
-    private volatile boolean permissionChangesAnnounced;
-
-    /** Whether a permission change reaches {@link CultPlayer#updatePermissions}, as LuckPerms' events do. */
-    public void permissionChangesAnnounced(boolean announced) {
-        permissionChangesAnnounced = announced;
-    }
 
     public boolean isExemptUser(@Nullable User user) {
         return user != null && exemptUsers.contains(user);
@@ -96,7 +89,7 @@ public class PlayerDataManager {
         }
 
         // Match CultAC: permission state belongs to the exact Cult connection.
-        if (cultPlayer != null && cultPlayer.hasExemptPermission(permissionChangesAnnounced)) {
+        if (cultPlayer != null && cultPlayer.hasPermission("cult.exempt")) {
             exemptUser(user);
             return false;
         }
@@ -296,8 +289,9 @@ public class PlayerDataManager {
 
         tracked.onRemove();
         clearExemptions(user);
-        Channels.QUIT.fire(RuntimeEnvironment.outwardUser(tracked));
-        if (RuntimeEnvironment.host() != null) RuntimeEnvironment.host().unbindUser(user.getChannel());
+        Channels.QUIT.fire(ac.cult.cultac.runtime.RuntimeEnvironment.outwardUser(tracked));
+        if (ac.cult.cultac.runtime.RuntimeEnvironment.host() != null)
+            ac.cult.cultac.runtime.RuntimeEnvironment.host().unbindUser(user.getChannel());
         releaseConnection(user, tracked, transferred);
     }
 
@@ -387,7 +381,9 @@ public class PlayerDataManager {
     public boolean isKnownBedrockPlayer(UUID uuid) {
         return FloodgateUtil.isFloodgatePlayer(uuid)
                 || isGeyserFormattedUuid(uuid)
-                || (GeyserPresence.enabled() && GeyserUtil.isGeyserPlayer(uuid));
+                || ((CultAPI.INSTANCE.getPluginManager().isPluginEnabled("Geyser-Spigot")
+                                || CultAPI.INSTANCE.getPluginManager().isPluginEnabled("Geyser-Velocity"))
+                        && GeyserUtil.isGeyserPlayer(uuid));
     }
 
     private boolean isGeyserFormattedUuid(UUID uuid) {

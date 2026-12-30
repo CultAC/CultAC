@@ -184,6 +184,10 @@ public final class ServerItemUseView {
         // An end the server sends charges a flag-started use from here, the confirming flag's send.
         long flagStart = Long.MIN_VALUE;
         boolean clientStarted;
+        // The client was slowed in the tick before the flag, in a use the server acknowledged ahead of that flag.
+        boolean slowedAheadOfFlag;
+        // The first tick end after that flag. The tick before the flag pays for the time between the two.
+        long firstTickEnd = Long.MIN_VALUE;
         // A stale flag clear paused the client's use after this time; ticks since then are not counted.
         long pausedAt = Long.MIN_VALUE;
         // The send gap from that clear to the confirming flag: the most server time the pause excludes.
@@ -206,6 +210,9 @@ public final class ServerItemUseView {
         long stallFrom = Long.MIN_VALUE;
         long stallTo;
         long stallCharged;
+        // Whether the latest stall opened in the open pause, and the pause's time its own ticks have not covered.
+        boolean stalledInPause;
+        long pauseTicksFree;
         // Client ticks due within the use that have not arrived, at most the rest of one frame's.
         double due;
         // The used hand's same-item stack this tick, NaN when unknown (LivingEntity#updatingUsingItem uses it).
@@ -243,6 +250,7 @@ public final class ServerItemUseView {
             pausedAt = at;
             pauseClearSentAt = clearSentAt;
             pauseCap = Math.max(0, flagSentAt - clearSentAt);
+            stalledInPause = false;
             pausedTicks = ticks;
             pausedUnslowed = unslowed;
             pausedDue = due;
@@ -315,20 +323,38 @@ public final class ServerItemUseView {
             return Math.max(Math.max(previous, start), excludedUntil);
         }
 
-        /** A counted client tick end arriving {@code gap} after the previous one, at {@code previous}. */
+        /** The end of the time an open pause takes out of the use when it lasts until {@code now} or longer. */
+        long pauseExcludes(long now) {
+            return paused() ? pausedAt + Math.min(Math.max(0, now - pausedAt), pauseCap) : Long.MIN_VALUE;
+        }
+
+        /** A client tick end arriving {@code gap} after the previous one, at {@code previous}. */
         void arrival(long previous, long gap, long now) {
             if (previous == Long.MIN_VALUE) return;
             if (gap > STALL_PERIODS * maxPeriod) {
                 stalledEarlier = stalled(Long.MAX_VALUE);
-                stallFrom = usingFrom(previous);
+                stallFrom = Math.max(usingFrom(previous), pauseExcludes(now));
                 stallTo = serverActive() ? now : Math.min(now, serverEnd);
-                stallCharged = maxPeriod;
-            } else if (stallFrom != Long.MIN_VALUE) {
+                stallCharged = 0;
+                stalledInPause = paused();
+                pauseTicksFree = pauseCap;
+                chargeStall(maxPeriod);
+            } else if (stallFrom != Long.MIN_VALUE && (!paused() || stalledInPause)) {
                 long end = serverActive() ? now : Math.min(now, serverEnd);
                 // The due ticks of a later late frame are not the stall's.
                 double passed = (double) Math.max(0, end - usingFrom(previous)) / maxPeriod + due;
-                stallCharged += (long) (maxPeriod * Math.max(0, 1 - passed));
+                chargeStall((long) (maxPeriod * Math.max(0, 1 - passed)));
             }
+        }
+
+        /** The ticks of a pause cover the time it takes out of the use before they charge its stall back. */
+        private void chargeStall(long time) {
+            if (paused()) {
+                long free = Math.min(time, pauseTicksFree);
+                pauseTicksFree -= free;
+                time -= free;
+            }
+            stallCharged += time;
         }
 
         /** The due ticks left unsent once a tick end or stop arrives {@code now}, {@code waited} after the last. */
@@ -337,6 +363,14 @@ public final class ServerItemUseView {
             long end = serverActive() ? now : Math.min(now, serverEnd);
             double passed = (double) Math.max(0, end - usingFrom(now - waited)) / maxPeriod;
             return Math.clamp(due + passed - 1, 0, STALL_PERIODS - 1);
+        }
+
+        /** The time from the flag to the next tick end or the server's end that the tick before the flag paid for. */
+        long paidAheadOfFlag() {
+            if (!slowedAheadOfFlag) return 0;
+            long until = firstTickEnd == Long.MIN_VALUE ? serverEnd : Math.min(firstTickEnd, serverEnd);
+            long time = Math.max(0, until - flagSentAt);
+            return time > STALL_PERIODS * maxPeriod ? 0 : Math.min(time, maxPeriod);
         }
 
         /** Uncharged stall time before {@code at}. */
@@ -352,6 +386,7 @@ public final class ServerItemUseView {
 
         void rebase(long at) {
             start = at;
+            slowedAheadOfFlag = false;
             stalledEarlier = 0;
             stallFrom = Long.MIN_VALUE;
         }
@@ -650,6 +685,7 @@ public final class ServerItemUseView {
         // LocalPlayer#onSyncedDataUpdated does not restart a use the client is still running.
         boolean clientUsing = candidate == null && localUse != null && localUse.offhand == offhand;
         clientStarted |= clientUsing;
+        boolean tickedAhead = clientUsing && localUse.firstTick < tick;
         localUse = null;
         candidates.clear();
         if (session != null) {
@@ -670,6 +706,8 @@ public final class ServerItemUseView {
         session.flagSentAt = now;
         session.pressed = candidate != null;
         session.clientStarted = clientStarted;
+        Evidence ahead = tickedAhead ? history[Math.floorMod(tick, HISTORY)] : null;
+        session.slowedAheadOfFlag = ahead != null && ahead.offset(session.multiplier()) <= threshold;
         // LocalPlayer#onSyncedDataUpdated starts the client's use when it processes this flag.
         if (!clientStarted && proof != NO_PROOF) session.pauseUntilStarted();
         var started = session;
@@ -717,19 +755,10 @@ public final class ServerItemUseView {
         }
     }
 
-    /**
-     * Entity event 9, at send. Only attributed when the active use could have completed by now:
-     * an early event cannot be this use's completion, which is at least duration - 1 server
-     * ticks after its start.
-     */
-    public void serverComplete(int proof, long now, long serverTickNanos) {
+    /** Entity event 9, at send. ServerPlayer#completeUsingItem sends it only for the use it completes. */
+    public void serverComplete(int proof, long now) {
         completionSentAt = now;
         if (session == null || !session.serverActive()) return;
-        int duration = session.profile.duration();
-        if (duration > 1 && (now - session.begun) * 2 < (long) (duration - 1) * serverTickNanos) {
-            trace(() -> "event 9 at " + at(now) + " ignored: too early for a " + duration + " tick use");
-            return;
-        }
         trace(() -> "event 9 at " + at(now) + ", " + proof(proof)
                 + (session.stoppedLocally() ? ", refutes the local stop" : ""));
         // updatingUsingItem stops a changed item before it can complete, so a local stop was refuted.
@@ -1040,9 +1069,11 @@ public final class ServerItemUseView {
             count(open, evidence);
         }
         if (session == null) return;
-        if (!session.paused()) session.arrival(previous, gap, now);
+        // The flag resent behind a returned item sets how much time its pause takes out of the use.
+        if (!session.paused() || !session.awaitsResentFlag) session.arrival(previous, gap, now);
         session.due = session.dueAfter(waited, now);
         count(session, evidence);
+        if (session.firstTickEnd == Long.MIN_VALUE) session.firstTickEnd = now;
         // An unresolved local stop is settled by the server's next packets, not provisionally.
         if (!session.serverActive()
                 || !session.tracked()
@@ -1154,14 +1185,15 @@ public final class ServerItemUseView {
             endUnstarted(now, AWAITING_CLEAR);
             return;
         }
+        // Minecraft#tick sends a stop before its ServerboundClientTickEnd: a late stop carries its tick's stall.
+        if (late(session, now) && (!session.paused() || !session.awaitsResentFlag))
+            session.arrival(lastTickEnd, now - lastTickEnd, now);
         if (session.paused()) {
             trace(() -> cause + " ends the paused use at " + at(now));
             session.endAtPause(now);
             finish(session, false);
             return;
         }
-        // Minecraft#tick sends a stop before its ServerboundClientTickEnd: a late stop carries its tick's stall.
-        if (late(session, now)) session.arrival(lastTickEnd, now - lastTickEnd, now);
         if (session.stoppedLocally()) {
             trace(() -> cause + " ends the use at its local stop " + at(session.stopTime));
             session.endAtLocalStop();
@@ -1284,11 +1316,10 @@ public final class ServerItemUseView {
                 * charge
                 / finished.maxPeriod;
         // The part of a server-started use that falls between two client ticks, at most one period.
-        double unaligned =
-                finished.clientStarted ? 0 : Math.min(Math.max(0, charged - (finished.ticks - unslowed)), charge);
+        double allowed = finished.clientStarted ? finished.paidAheadOfFlag() * charge / finished.maxPeriod : charge;
+        double unaligned = Math.min(Math.max(0, charged - (finished.ticks - unslowed)), allowed);
         if (unaligned > 0)
-            trace(() -> String.format(
-                    Locale.ROOT, "server-started use: %.3f of its unpaid time is not tick aligned", unaligned));
+            trace(() -> String.format(Locale.ROOT, "%.3f of the use's unpaid time is not tick aligned", unaligned));
         settleLateEnd();
         var outcome = new Outcome(charged - unaligned, finished.ticks, unslowed, false);
         if (due > 0 && outcome.debt() > 0) lateEnd = new LateEnd(outcome, at, finished.maxPeriod, due);

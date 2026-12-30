@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
-import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -212,6 +211,7 @@ class DroppedRiderSeatTest {
 
     private static JavaTickFixture start(ClientVersion version) throws Exception {
         JavaTickFixture f = new JavaTickFixture();
+        f.trackDisplays(true);
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.input(NONE);
         f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, -0.08 * 0.98F, 0));
@@ -262,7 +262,7 @@ class DroppedRiderSeatTest {
 
     /** Points the attacker's look (xRot yaw, yRot pitch) from its eye on its pick origin at {@code point}. */
     private static void lookAt(JavaTickFixture f, Vec3 point) {
-        List<Vec3> origins = ReachCheck.attackOrigins(f.player);
+        List<Vec3> origins = f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins();
         assertEquals(1, origins.size(), "one pick origin: " + origins);
         Vec3 seat = origins.getFirst();
         double dx = point.x - seat.x, dy = point.y - (seat.y + 1.62), dz = point.z - seat.z;

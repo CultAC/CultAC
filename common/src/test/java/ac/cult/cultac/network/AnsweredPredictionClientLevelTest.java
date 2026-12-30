@@ -494,7 +494,7 @@ class AnsweredPredictionClientLevelTest {
 
     private static void blocks(Session s, int state, BlockPos... positions) {
         for (BlockPos pos : positions) s.f.player.compensatedWorld.updateBlock(pos, state);
-        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     private static int state(String name) {

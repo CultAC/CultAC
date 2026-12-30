@@ -16,7 +16,7 @@ final class TestTransportRoutes {
     TestTransportRoutes(ProtocolRuntime runtime) {
         this.runtime = runtime;
         entries = new PacketDispatcher.Route[runtime.slotCount()];
-        snapshot = new PacketRoutes(runtime, entries);
+        snapshot = new PacketRoutes(runtime, entries, false);
         dispatcher = new PacketDispatcher(runtime) {
             @Override
             public Route get(PacketDirection direction, ConnectionPhase phase, int id) {
@@ -49,7 +49,7 @@ final class TestTransportRoutes {
                 PacketReceiveRoute.of(new PacketReceiveHandler[] {handler}),
                 PacketReceiveRoute.empty());
         entries[runtime.slot(type)] = new PacketDispatcher.Route(type, route, null);
-        snapshot = new PacketRoutes(runtime, entries);
+        snapshot = new PacketRoutes(runtime, entries, false);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -58,6 +58,6 @@ final class TestTransportRoutes {
         // These routes dispatch without a player, so they are connection handlers.
         PacketSendHandler<Object>[] handlers = new PacketSendHandler[] {handler};
         entries[runtime.slot(type)] = new PacketDispatcher.Route(type, null, PacketSendRoute.of(handlers, handlers));
-        snapshot = new PacketRoutes(runtime, entries);
+        snapshot = new PacketRoutes(runtime, entries, false);
     }
 }

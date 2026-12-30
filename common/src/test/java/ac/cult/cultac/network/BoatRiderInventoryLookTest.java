@@ -139,9 +139,7 @@ class BoatRiderInventoryLookTest {
                     boat = boat.add(drift);
                 }
                 rot(f, yaw, LOOK_PITCH);
-                // fromEntity reports the active path's target rotation and position, while
-                // controlBoat/positionRider above used the boat's physical rotation.
-                moveBoat(f, steps > 0 ? target : boat, steps > 0 ? targetYaw : boatYaw);
+                moveBoat(f, boat, boatYaw);
                 f.tickEnd();
                 if (tick == TELEPORT_TICK) f.pongThrough(nextPing);
             }
@@ -355,7 +353,6 @@ class BoatRiderInventoryLookTest {
                 .map(ClientboundMoveVehicle.class::cast)
                 .toList();
         assertTrue(!moves.isEmpty(), "no mount resync");
-        f.pongThrough(f.player.lastTransactionSent.get() - 1);
         for (ClientboundMoveVehicle move : moves) {
             assertEquals(trackedYaw, move.yaw());
             moveBoat(f, new Vec3(move.position().x(), move.position().y(), move.position().z()), move.yaw());

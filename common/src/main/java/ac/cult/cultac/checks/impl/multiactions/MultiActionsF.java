@@ -147,6 +147,12 @@ public class MultiActionsF extends BlockPlaceCheck
         }
     }
 
+    /** A tick end or tick movement a timer rejects still ends the client tick its actions were made in. */
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        block = entity = crystal = crystalUse = false;
+    }
+
     @Override
     public void onRejectedTickMovement() {
         block = entity = crystal = crystalUse = false;

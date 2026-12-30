@@ -14,7 +14,6 @@ import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.PacketPlayerAbilities;
-import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -26,11 +25,11 @@ import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.grim.grimac.api.AbstractCheck;
 import ac.grim.grimac.api.config.ConfigManager;
-import java.lang.reflect.Proxy;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 /**
  * Creative to survival as ServerPlayer#setGameMode sends it: player_abilities, the game event, player_abilities. The
@@ -41,6 +40,7 @@ import org.junit.jupiter.api.Test;
 class ModeChangeRoundTripTest {
     private static final Vec3 HOVER = new Vec3(0.5, FLOOR_Y + 80, 0.5);
     private static final Vec3 STEP = new Vec3(20, 0, 0);
+    private static final int DEFAULT_LIMIT_MS = 1000;
 
     @Test
     void aRoundTripBelowTheLimitIsNotSetBack() throws Exception {
@@ -72,6 +72,8 @@ class ModeChangeRoundTripTest {
                 assertNotNull(first[0]);
                 assertEquals(HOVER, first[0].getTeleportData().getLocation());
                 assertEquals(violations, violations(f), "the setback flags nothing");
+            } finally {
+                setLimit(DEFAULT_LIMIT_MS);
             }
         }
     }
@@ -80,17 +82,11 @@ class ModeChangeRoundTripTest {
         return run(f, rttMs, answer, new SetBackData[1], new int[] {-1});
     }
 
-    private static int run(JavaTickFixture f, int rttMs, int answer, SetBackData[] first, int[] firstAtMs) {
-        return run(f, rttMs, answer, first, firstAtMs, 0);
-    }
-
     /**
      * Two seconds of 50 ms client ticks: until the answer the client still flies and moves {@link #STEP} a tick; it
-     * answers every ping through {@code answer} {@code rttMs} after the change was sent and then falls, starting with
-     * {@code drift} along X.
+     * answers every ping through {@code answer} {@code rttMs} after the change was sent and then falls.
      */
-    private static int run(
-            JavaTickFixture f, int rttMs, int answer, SetBackData[] first, int[] firstAtMs, double drift) {
+    private static int run(JavaTickFixture f, int rttMs, int answer, SetBackData[] first, int[] firstAtMs) {
         Vec3 at = HOVER;
         boolean answered = false;
         double velocity = 0;
@@ -121,11 +117,9 @@ class ModeChangeRoundTripTest {
             } else {
                 // LivingEntity#travelInAir moves by the velocity, then applies gravity and drag.
                 double moved = velocity;
-                double movedX = drift;
                 velocity = (velocity - 0.08) * (double) 0.98F;
-                drift *= 0.91F;
-                at = at.add(movedX, moved, 0);
-                if (moved == 0 && movedX == 0) {
+                at = at.add(0, moved, 0);
+                if (moved == 0) {
                     f.tickEnd();
                 } else {
                     PredictionResult r = f.tick(at, false);
@@ -158,18 +152,9 @@ class ModeChangeRoundTripTest {
         return new int[] {first, mode, f.player.lastTransactionSent.get()};
     }
 
-    /** Sets max-ping-out-of-flying in the config of the open fixture, which is dropped when the fixture closes. */
-    private static void setLimit(int limitMs) throws Exception {
-        BaseConfigManager manager = CultAPI.INSTANCE.getConfigManager();
-        ConfigManager config = manager.getConfig();
-        Object limited = Proxy.newProxyInstance(
-                ConfigManager.class.getClassLoader(),
-                new Class<?>[] {ConfigManager.class},
-                (proxy, method, args) ->
-                        method.getName().equals("getIntElse") && "max-ping-out-of-flying".equals(args[0])
-                                ? (Object) limitMs
-                                : method.invoke(config, args));
-        JavaTickFixture.setField(BaseConfigManager.class, manager, "config", limited);
+    private static void setLimit(int limitMs) {
+        ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
+        Mockito.when(config.getIntElse("max-ping-out-of-flying", 1000)).thenReturn(limitMs);
     }
 
     private static void gameMode(JavaTickFixture f, GameMode mode) {

@@ -3,7 +3,10 @@ package ac.cult.cultac.codec;
 import ac.cult.cultac.protocol.WireValueDecoder.NbtFactory;
 import ac.cult.shaded.vialib.nbt.tag.*;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /** Matches the existing unnamed-NBT read, including zero normalization and list unwrapping. */
 final class PortableNbt {
@@ -22,27 +25,41 @@ final class PortableNbt {
         }
         if (tag instanceof StringTag text) return factory.text(text.getValue());
         if (tag instanceof ByteArrayTag array) {
-            var values = new ArrayList<Long>(array.getValue().length);
-            for (byte value : array.getValue()) values.add((long) value);
+            byte[] raw = array.getValue();
+            if (raw.length == 0) return factory.array(7, List.of());
+            var values = new ArrayList<Long>(raw.length);
+            for (byte value : raw) values.add((long) value);
             return factory.array(7, values);
         }
         if (tag instanceof IntArrayTag array) {
-            var values = new ArrayList<Long>(array.getValue().length);
-            for (int value : array.getValue()) values.add((long) value);
+            int[] raw = array.getValue();
+            if (raw.length == 0) return factory.array(11, List.of());
+            var values = new ArrayList<Long>(raw.length);
+            for (int value : raw) values.add((long) value);
             return factory.array(11, values);
         }
         if (tag instanceof LongArrayTag array) {
-            var values = new ArrayList<Long>(array.getValue().length);
-            for (long value : array.getValue()) values.add(value);
+            long[] raw = array.getValue();
+            if (raw.length == 0) return factory.array(12, List.of());
+            var values = new ArrayList<Long>(raw.length);
+            for (long value : raw) values.add(value);
             return factory.array(12, values);
         }
         if (depth >= 512) throw new IllegalArgumentException("NBT depth exceeds 512");
         if (tag instanceof CompoundTag compound) {
+            int size = compound.size();
+            if (size == 0) return factory.compound(Map.of());
+            if (size == 1) {
+                var only = compound.getValue().entrySet().iterator().next();
+                return factory.compound(
+                        Collections.singletonMap(only.getKey(), read(only.getValue(), factory, depth + 1)));
+            }
             var values = new HashMap<String, T>();
             compound.getValue().forEach((key, value) -> values.put(key, read(value, factory, depth + 1)));
             return factory.compound(values);
         }
         if (tag instanceof ListTag<?> sequence) {
+            if (sequence.isEmpty()) return factory.sequence(List.of());
             var values = new ArrayList<T>(sequence.size());
             for (Tag child : sequence) {
                 // ListTag.TYPE.load unwraps one marker compound at the list boundary.

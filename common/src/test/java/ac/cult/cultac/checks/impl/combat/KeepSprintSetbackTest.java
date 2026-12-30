@@ -21,6 +21,7 @@ import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
+import ac.cult.cultac.utils.math.Vec3;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -76,18 +77,25 @@ class KeepSprintSetbackTest {
             keepSprint.violations = 0;
         }
 
-        /** One client tick after an attack that certainly applied the slowdown; the damped candidate has this offset. */
+        /** One client tick after an attack that certainly applied the slowdown, kept by {@code offset} of 0.1. */
         void attackTick(double offset) {
+            PredictionResult damped = candidate(1, offset, Vec3.ZERO);
+            keepSprint.handleResult(player, damped, null);
+            keepSprint.handleResult(player, candidate(0, 0.1D - offset, new Vec3(0.1D, 0.0D, 0.0D)), null);
+            keepSprint.onPredictionComplete(new PredictionComplete(damped));
+        }
+
+        private static PredictionResult candidate(int slows, double miss, Vec3 move) {
             var context = mock(SimulationContext.class);
             when(context.getMinAttackSlow()).thenReturn(1);
             var start = mock(PredVector.class);
-            when(start.getAttackSlows()).thenReturn(1);
+            when(start.getAttackSlows()).thenReturn(slows);
             var result = mock(PredictionResult.class);
             when(result.getSimulationContext()).thenReturn(context);
             when(result.getInitialStartingVel()).thenReturn(start);
-            when(result.getFlagSeverity()).thenReturn(offset);
-            keepSprint.handleResult(player, result, null);
-            keepSprint.onPredictionComplete(new PredictionComplete(result));
+            when(result.horizontalMiss()).thenReturn(miss);
+            when(result.getAcceptedClosestToTarget()).thenReturn(move);
+            return result;
         }
     }
 }

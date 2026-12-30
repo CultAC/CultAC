@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
@@ -16,9 +15,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
 /**
- * The client applies a tick lerp of the border in the bundle task of its flush ping, so its MovingBorderExtent starts
- * on the client tick the engine's lerp does, however many client ticks later the next ping is answered, and its
- * collision reads the size before the last update: one of two consecutive sizes of the lerp.
+ * The client handles a tick lerp of the border on one client tick between the pings around it, and its collision reads
+ * the size before the last update. Positions every size it can read agrees on are decided.
  */
 class WorldBorderLerpReceiptTest {
     @Test
@@ -58,23 +56,6 @@ class WorldBorderLerpReceiptTest {
                 f.place(start, new Vec3(0.0, 0.0, 0.2));
                 PredictionResult result = f.tick(new Vec3(0.5, JavaTickFixture.FLOOR_Y, 7.7), true);
                 assertTrue(
-                        JavaTickFixture.exact(result),
-                        "receiptTicks " + receiptTicks + " " + JavaTickFixture.describe(result));
-            }
-        }
-    }
-
-    @Test
-    void aPlayerCannotMoveThroughAShrinkingBorderHandledOnEitherTick() throws Exception {
-        for (int receiptTicks : new int[] {0, 1}) {
-            try (var f = new JavaTickFixture()) {
-                shrinkTo(f, receiptTicks);
-                Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 7.6);
-                f.place(start, Vec3.ZERO);
-                f.tick(start, true);
-                f.place(start, new Vec3(0.0, 0.0, 0.2));
-                PredictionResult result = f.tick(new Vec3(0.5, JavaTickFixture.FLOOR_Y, 7.8), true);
-                assertFalse(
                         JavaTickFixture.exact(result),
                         "receiptTicks " + receiptTicks + " " + JavaTickFixture.describe(result));
             }

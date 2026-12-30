@@ -8,7 +8,8 @@ import ac.cult.cultac.events.packets.PacketServerPlayerRotation;
 import ac.cult.cultac.events.packets.PacketServerRegistries;
 import ac.cult.cultac.events.packets.PlayerLoginHooks;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
-import ac.cult.cultac.events.packets.listeners.ModProbeListener;
+import ac.cult.cultac.events.packets.listeners.LobbyListener;
+import ac.cult.cultac.events.packets.listeners.PacketBlockAction;
 import ac.cult.cultac.events.packets.listeners.PacketConfigurationListener;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
@@ -25,9 +26,10 @@ import ac.cult.cultac.events.packets.listeners.PlayerInfoListener;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.CultNetworkManager;
 import ac.cult.cultac.network.PacketRouteBuilder;
-import ac.cult.cultac.network.UpstreamInspection;
+import ac.cult.cultac.network.PacketRouteBuilder.Scope;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.platform.api.Platform;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 
@@ -49,12 +51,14 @@ public class PacketManager implements StartableInitable {
 
     /** Every packet listener, in the order a priority shares between them. */
     public static void registerListeners(PacketRouteBuilder registrar) {
+        registrar.scope(Scope.CHECKED);
         CheckManagerListener checkManagerListener = new CheckManagerListener();
         checkManagerListener.registerForwardingEarlyReceivePackets(registrar, PacketListenerPriority.LOW);
 
         PacketConfigurationListener configurationListener = new PacketConfigurationListener();
         registrar.registerReceiveListener(PacketListenerPriority.NORMAL, configurationListener);
 
+        registrar.scope(Scope.EVERYWHERE);
         PacketPingListener pingListener = new PacketPingListener();
         registrar.registerListener(PacketListenerPriority.LOWEST, pingListener);
         registrar.receiveConnection(
@@ -65,8 +69,7 @@ public class PacketManager implements StartableInitable {
                 ServerboundPackets.CUSTOM_CLICK_ACTION,
                 PacketListenerPriority.NORMAL,
                 DialogClickListener::onUncheckedClick);
-
-        registrar.registerReceiveListener(PacketListenerPriority.LOWEST, new ModProbeListener());
+        registrar.scope(Scope.CHECKED);
 
         PacketPlayerWindow windowListener = new PacketPlayerWindow();
         registrar.registerListener(PacketListenerPriority.LOW, windowListener);
@@ -96,6 +99,9 @@ public class PacketManager implements StartableInitable {
                     steerListener::onPlayerInputArrival);
         }
 
+        PacketBlockAction blockActionListener = new PacketBlockAction();
+        registrar.registerSendListener(PacketListenerPriority.HIGH, blockActionListener);
+
         PacketSelfMetadataListener selfMetadataListener = new PacketSelfMetadataListener();
         registrar.registerSendListener(PacketListenerPriority.HIGH, selfMetadataListener);
 
@@ -108,6 +114,7 @@ public class PacketManager implements StartableInitable {
         PacketWorldReaderTwentySix worldReader = new PacketWorldReaderTwentySix();
         registrar.registerSendListener(PacketListenerPriority.HIGH, worldReader);
 
+        registrar.scope(Scope.EVERYWHERE);
         PlayerInfoListener playerInfoListener = new PlayerInfoListener();
         // HIGHEST keeps this listener last, so compensation observes the real packet before spectate
         // visibility rewrites it.
@@ -115,12 +122,22 @@ public class PacketManager implements StartableInitable {
 
         // Proxy details may arrive before a CultPlayer exists.
         registrar.receiveConnection(
-                ServerboundPackets.CUSTOM_PAYLOAD, PacketListenerPriority.NORMAL, new PacketPluginMessage()::handle);
-        // A Geyser extension in front marks the Bedrock sessions it inspects, also through a proxy.
-        registrar.receiveConnection(
-                ServerboundPackets.CUSTOM_PAYLOAD, PacketListenerPriority.LOWEST, UpstreamInspection::received);
+                ServerboundPackets.CUSTOM_PAYLOAD,
+                PacketListenerPriority.NORMAL,
+                new PacketPluginMessage()::handle);
+        registrar.scope(Scope.CHECKED);
         registrar.registerSendListener(PacketListenerPriority.LOW, new PacketServerPlayerRotation());
         registrar.registerSendListener(PacketListenerPriority.NORMAL, new PacketServerRegistries());
         registrar.registerSendListener(PacketListenerPriority.LOWEST, new PacketModelRegistryNames());
+
+        registrar.scope(Scope.LOBBY);
+        registrar.registerListener(PacketListenerPriority.NORMAL, new LobbyListener());
+        registrar.scope(Scope.EVERYWHERE);
+        // A client older than 1.20.2 changes servers without a reconfiguration.
+        registrar.send(
+                ClientboundPackets.LOGIN,
+                PacketListenerPriority.MONITOR,
+                (event, player, packet) ->
+                        event.getUser().getCultConnection().lobby().leave());
     }
 }

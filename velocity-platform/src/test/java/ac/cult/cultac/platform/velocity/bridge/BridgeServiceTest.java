@@ -19,12 +19,6 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.Result;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.World;
 import ac.cult.cultac.bridge.protocol.BridgeProtocol;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
-import ac.cult.cultac.bridge.proxy.BridgeBackend;
-import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
-import ac.cult.cultac.bridge.proxy.BridgeSession;
-import ac.cult.cultac.bridge.proxy.ControlBudget;
-import ac.cult.cultac.bridge.proxy.ProxyBridgeSession;
-import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.PacketDispatcher;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -57,12 +51,14 @@ import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntFunction;
 import java.util.function.LongSupplier;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
@@ -209,6 +205,68 @@ class BridgeServiceTest {
         assertInstanceOf(BridgeMessage.SetGameMode.class, backend.next());
         assertInstanceOf(BridgeMessage.CloseInventory.class, backend.next());
         assertInstanceOf(BridgeMessage.ClearActiveItem.class, backend.next());
+    }
+
+    @Test
+    void aRequestAnotherSessionCanCarryFailsWhenItCannotBeWrittenAtOnce() throws Exception {
+        var session = readySession();
+        assertEquals(List.of(session), List.copyOf(service.ready()));
+        IntFunction<BridgeMessage> command = id -> new BridgeMessage.ConsoleExec(id, "ban Notch");
+
+        backend.inPlay = false;
+        assertThrows(
+                ExecutionException.class,
+                () -> session.exchangeNow(command, 1000).get(5, TimeUnit.SECONDS));
+        backend.inPlay = true;
+        var written = session.exchangeNow(command, 100);
+        assertInstanceOf(BridgeMessage.ConsoleExec.class, backend.next());
+        assertNull(written.get(5, TimeUnit.SECONDS));
+
+        service.close();
+        await(() -> session.state() == BridgeSession.State.CLOSED);
+        assertThrows(
+                ExecutionException.class,
+                () -> session.exchangeNow(command, 1000).get(5, TimeUnit.SECONDS));
+        assertEquals(List.of(), List.copyOf(service.ready()));
+    }
+
+    @Test
+    void aHeldRequestAnotherSessionCanCarryFailsUnsentWhenTheSessionEnds() throws Exception {
+        var session = readySession();
+        IntFunction<BridgeMessage> command = id -> new BridgeMessage.ConsoleExec(id, "ban Notch");
+        onLoop(() -> backend.midTick = true);
+        var leaving = session.exchangeNow(command, 1000);
+        backend.inPlay = false;
+        onLoop(backend::tickEnd);
+        assertThrows(ExecutionException.class, () -> leaving.get(5, TimeUnit.SECONDS));
+
+        backend.inPlay = true;
+        onLoop(() -> backend.midTick = true);
+        var closing = session.exchangeNow(command, 1000);
+        service.close();
+        assertThrows(ExecutionException.class, () -> closing.get(5, TimeUnit.SECONDS));
+        onLoop(backend::tickEnd);
+        assertInstanceOf(BridgeMessage.Close.class, backend.next());
+        assertNull(backend.frames.poll(100, TimeUnit.MILLISECONDS));
+    }
+
+    @Test
+    void aProxyExpectsACompanionUntilItMetNoneForAWhile() throws Exception {
+        var now = new AtomicLong();
+        service.close();
+        service = service(1000, 1000, now::get);
+        assertFalse(service.absent());
+        open(new Object(), backend);
+        backend.next();
+        service.receiveFrame(playerId, frame(new Reject("no")));
+        loop.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        assertFalse(service.absent());
+
+        now.addAndGet(TimeUnit.MINUTES.toNanos(10));
+        assertTrue(service.absent());
+
+        readySession();
+        assertFalse(service.absent());
     }
 
     @Test
@@ -429,6 +487,7 @@ class BridgeServiceTest {
                 proxy, new Object(), player -> channel, ignored -> null, recording(log), 1000, 1000, System::nanoTime);
         var config = bridgeConfig(false, "a-long-random-bridge-secret");
         assertFalse(service.start(dispatcher(), config));
+        assertTrue(service.absent());
         verify(config, never()).getStringElse(eq("bridge.secret"), anyString());
         verifyNoInteractions(proxy);
         assertEquals(List.of("CultAC companion bridge off by configuration (bridge.enabled: false)"), log);
@@ -443,8 +502,8 @@ class BridgeServiceTest {
         service.onServerPostConnect(connect);
         service.adopted(player);
         service.rejoinedWorld(sendEvent());
-        assertNull(loop.submit(
-                        () -> service.open(playerId, server, new VelocityBackend(server, channel, s -> true, null)))
+        assertNull(loop.submit(() -> service.open(
+                                playerId, server, new VelocityBackend(server, channel, s -> true, null)))
                 .get(5, TimeUnit.SECONDS));
 
         assertNull(frames.poll(3 * BridgeService.REOPEN_POLL_MILLIS, TimeUnit.MILLISECONDS));
@@ -746,18 +805,6 @@ class BridgeServiceTest {
     }
 
     @Test
-    void everyReadyTimeoutTellsListenersThereIsNoCompanion() throws Exception {
-        service = service(1000, 50);
-        for (int timeouts = 1; timeouts <= 2; timeouts++) {
-            int expected = timeouts;
-            open(new Object(), backend);
-            await(() -> listener.noCompanion == expected);
-            await(() -> service.current(playerId) == null);
-        }
-        assertEquals(0, listener.closed);
-    }
-
-    @Test
     void failedWriteEndsTheConnection() throws Exception {
         var session = readySession();
         backend.disconnected = true;
@@ -778,31 +825,6 @@ class BridgeServiceTest {
         service.stripClientPayload(other, new ServerboundCustomPayload("minecraft:brand", new byte[] {1}));
         verify(other, never()).setCancelled(anyBoolean());
         verify(other, never()).cancelFinally();
-    }
-
-    @Test
-    void bridgePayloadsOfASessionItsGeyserExtensionInspectsPassBothWays() {
-        var connection = mock(CultConnection.class);
-        when(connection.inspectedUpstream()).thenReturn(true);
-        var user = mock(User.class);
-        when(user.getCultConnection()).thenReturn(connection);
-
-        @SuppressWarnings("unchecked")
-        PacketReceiveEvent<ServerboundCustomPayload> fromExtension = mock(PacketReceiveEvent.class);
-        when(fromExtension.getUser()).thenReturn(user);
-        service.stripClientPayload(fromExtension, new ServerboundCustomPayload(BridgeProtocol.CHANNEL, new byte[] {1}));
-        verify(fromExtension, never()).cancelFinally();
-
-        @SuppressWarnings("unchecked")
-        PacketSendEvent<ClientboundCustomPayload> toExtension = mock(PacketSendEvent.class);
-        when(toExtension.getUser()).thenReturn(user);
-        service.interceptBackendPayload(
-                toExtension, new ClientboundCustomPayload(BridgeProtocol.CHANNEL, new byte[] {1}));
-        verify(toExtension, never()).cancelFinally();
-
-        when(connection.inspectedUpstream()).thenReturn(false);
-        service.stripClientPayload(fromExtension, new ServerboundCustomPayload(BridgeProtocol.CHANNEL, new byte[] {1}));
-        verify(fromExtension).cancelFinally();
     }
 
     @Test
@@ -925,7 +947,6 @@ class BridgeServiceTest {
         volatile int ready;
         volatile int messages;
         volatile int closed;
-        volatile int noCompanion;
 
         @Override
         public void onReady(BridgeSession session) {
@@ -940,11 +961,6 @@ class BridgeServiceTest {
         @Override
         public void onClosed(BridgeSession session) {
             closed++;
-        }
-
-        @Override
-        public void onNoCompanion(BridgeSession session) {
-            noCompanion++;
         }
     }
 }

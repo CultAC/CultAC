@@ -40,10 +40,13 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySizeable;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.RideTickStuckContact;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -137,7 +140,7 @@ class DismountRideStateTest {
     void aCobwebMultiplierFromBeforeTheRideIsConsumedByIt(ClientVersion version, boolean removeSeat) throws Exception {
         try (var f = fixture(version)) {
             web(f, new BlockPos(0, FLOOR_Y, 0));
-            f.place(SEAT, new Vec3(0, FALL, 0));
+            f.place(SEAT, Vec3.ZERO);
             PredictionResult inWeb = f.tick(SEAT, true);
             assertTrue(exact(inWeb), describe(inWeb));
             mount(f, SEAT);
@@ -156,22 +159,19 @@ class DismountRideStateTest {
             f.rideTick();
             dismount(f, removeSeat);
             Vec3 web = Collisions.getCobwebStuckSpeed(f.player);
-            assertCarriedStuckSpeed(f, version, COBWEB);
+            assertCarriedStuckCandidates(f, version, COBWEB, WEAVING_COBWEB);
             pushedMove(f, web);
         }
     }
 
     @ParameterizedTest
     @MethodSource("endings")
-    void aCobwebAtTheSeatCannotLeaveTheFirstMoveUnslowed(ClientVersion version, boolean removeSeat) throws Exception {
+    void aCobwebAtTheSeatCanLeaveTheFirstMoveUnslowed(ClientVersion version, boolean removeSeat) throws Exception {
         try (var f = riding(version, SEAT)) {
             web(f, seatTop(rideTickSeat(f)));
             f.rideTick();
             dismount(f, removeSeat);
-            f.pongThrough(f.velocity(new Vec3(PUSH, 0, 0)));
-            Vec3 from = new Vec3(f.player.x, f.player.y, f.player.z);
-            PredictionResult move = f.tick(from.add(PUSH, 0, 0), false);
-            assertFalse(exact(move), describe(move));
+            pushedMove(f, null);
         }
     }
 
@@ -186,7 +186,7 @@ class DismountRideStateTest {
             f.player.compensatedWorld.updateBlock(top, BlockIds.AIR.defaultState());
             dismount(f, removeSeat);
             Vec3 web = Collisions.getCobwebStuckSpeed(f.player);
-            assertCarriedStuckSpeed(f, version, COBWEB);
+            assertCarriedStuckCandidates(f, version, COBWEB, WEAVING_COBWEB);
             pushedMove(f, web);
         }
     }
@@ -207,7 +207,7 @@ class DismountRideStateTest {
                     "the new seat " + seat + " still touches the cobweb");
             dismount(f, removeSeat);
             Vec3 web = Collisions.getCobwebStuckSpeed(f.player);
-            assertCarriedStuckSpeed(f, version, COBWEB);
+            assertCarriedStuckCandidates(f, version, COBWEB, WEAVING_COBWEB);
             pushedMove(f, web);
         }
     }
@@ -223,7 +223,7 @@ class DismountRideStateTest {
             f.player.compensatedWorld.updateBlock(new BlockPos(0, y, 1), BlockIds.SWEET_BERRY_BUSH.defaultState());
             f.rideTick();
             dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, BERRY_BUSH);
+            assertCarriedStuckCandidates(f, version, COBWEB, WEAVING_COBWEB, BERRY_BUSH);
             pushedMove(f, BERRY_BUSH);
         }
     }
@@ -252,7 +252,7 @@ class DismountRideStateTest {
     void releasingCrouchOnTheSeatReachesTheCobwebAboveTheCrouchingBox(ClientVersion version, boolean removeSeat)
             throws Exception {
         try (var f = fixture(version)) {
-            f.place(SEAT, new Vec3(0, FALL, 0));
+            f.place(SEAT, Vec3.ZERO);
             f.input(new ServerboundPlayerInput(false, false, false, false, false, true, false));
             PredictionResult crouching = f.tick(SEAT, true);
             assertTrue(exact(crouching), describe(crouching));
@@ -306,7 +306,7 @@ class DismountRideStateTest {
     @MethodSource("endings")
     void aFluidJumpReachesTheCobwebAboveTheSeat(ClientVersion version, boolean removeSeat) throws Exception {
         try (var f = fixture(version)) {
-            f.place(SEAT, new Vec3(0, FALL, 0));
+            f.place(SEAT, Vec3.ZERO);
             PredictionResult standing = f.tick(SEAT, true);
             assertTrue(exact(standing), describe(standing));
             mount(f, SEAT.add(0, 0.805, 0));
@@ -323,7 +323,7 @@ class DismountRideStateTest {
             f.rideTick();
             f.input(NONE);
             dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, COBWEB);
+            assertCarriedStuckCandidates(f, version, COBWEB, WEAVING_COBWEB, BERRY_BUSH, POWDER_SNOW);
             pushedMove(f, Collisions.getCobwebStuckSpeed(f.player));
         }
     }
@@ -342,39 +342,47 @@ class DismountRideStateTest {
         }
     }
 
-    /**
-     * ClientPacketListener#handleTeleportEntity interpolates a nearby vehicle the client does not move, so
-     * ClientLevel#tickPassenger runs the ride tick from the prior seat.
-     */
+    /** LivingEntity#aiStep jumps from the ground in water shallower than the fluid jump threshold. */
     @ParameterizedTest
     @MethodSource("endings")
-    void aSeatTeleportedNearBeforeTheLastRideTickCarriesThePriorSeatsCobweb(ClientVersion version, boolean removeSeat)
+    void aShallowWaterJumpReachesACobwebAQuarterBlockAboveTheSeat(ClientVersion version, boolean removeSeat)
             throws Exception {
-        try (var f = riding(version, SEAT)) {
-            web(f, seatTop(rideTickSeat(f)));
-            teleportVehicle(f, SEAT.add(0, 30, 0));
+        try (var f = fixture(version)) {
+            f.place(SEAT, Vec3.ZERO);
+            PredictionResult standing = f.tick(SEAT, true);
+            assertTrue(exact(standing), describe(standing));
+            mount(f, SEAT.add(0, 0.495, 0));
             f.rideTick();
+            f.rideTick();
+            Vec3 seat = rideTickSeat(f);
+            int webY = (int) Math.floor(seat.y + 1.8F) + 1;
+            double gap = webY - playerBox(f, seat).maxY;
+            double waterHeight = Math.floor(seat.y) + 8.0 / 9.0 - seat.y;
+            assertTrue(gap > 0.25 && gap < 0.42, "the standing box is " + gap + " below the cobweb");
+            assertTrue(waterHeight > 0.001 && waterHeight < 0.4, "the seat is " + waterHeight + " under water");
+            f.player.compensatedWorld.updateBlock(
+                    BlockPos.containing(seat.x, seat.y, seat.z), BlockIds.WATER.defaultState());
+            web(f, new BlockPos(0, webY, 0));
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            f.rideTick();
+            f.input(NONE);
             dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, COBWEB);
             pushedMove(f, Collisions.getCobwebStuckSpeed(f.player));
         }
     }
 
-    /**
-     * A jump past 64 blocks is set, not interpolated (setValuesFromPositionPacket), and the handler's
-     * Entity#positionRider seats the player at once: the ride tick runs from the new seat, far from the cobweb.
-     */
+    /** The vehicle moves before ClientLevel#tickPassenger runs the ride tick from the prior seat. */
     @ParameterizedTest
     @MethodSource("endings")
-    void aSeatTeleportedFarBeforeTheLastRideTickLeavesThePriorSeatsCobweb(ClientVersion version, boolean removeSeat)
+    void aSeatTeleportedFarBeforeTheLastRideTickCarriesThePriorSeatsCobweb(ClientVersion version, boolean removeSeat)
             throws Exception {
         try (var f = riding(version, SEAT)) {
             web(f, seatTop(rideTickSeat(f)));
             teleportVehicle(f, SEAT.add(0, 1000, 0));
             f.rideTick();
             dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, null);
-            pushedMove(f, null);
+            assertCarriedStuckCandidates(f, version, COBWEB, WEAVING_COBWEB);
+            pushedMove(f, Collisions.getCobwebStuckSpeed(f.player));
         }
     }
 
@@ -385,7 +393,7 @@ class DismountRideStateTest {
         try (var f = riding(version, SEAT)) {
             f.rideTick();
             dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, null);
+            assertCarriedStuckCandidates(f, version);
             PredictionResult move = liftedMove(f, POWDER_SNOW.y);
             assertTrue(move.getFlagSeverity() > 0.0, describe(move));
         }
@@ -401,7 +409,7 @@ class DismountRideStateTest {
                     BlockPos.containing(seat.x, seat.y, seat.z), BlockIds.POWDER_SNOW.defaultState());
             f.rideTick();
             dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, POWDER_SNOW);
+            assertCarriedStuckCandidates(f, version, POWDER_SNOW);
             PredictionResult move = liftedMove(f, POWDER_SNOW.y);
             assertTrue(exact(move), describe(move));
         }
@@ -412,7 +420,7 @@ class DismountRideStateTest {
     @ValueSource(booleans = {false, true})
     void aLegacyFirstRideAtAHighMovementSpeedReachesAFarCobweb(boolean removeSeat) throws Exception {
         try (var f = fixture(ClientVersion.V_1_21_2)) {
-            f.place(SEAT, new Vec3(0, FALL, 0));
+            f.place(SEAT, Vec3.ZERO);
             assertTrue(exact(f.tick(SEAT, true)));
             var packet = new ClientboundUpdateAttributes(
                     f.player.entityID, List.of(new AttributeSnapshot("minecraft:movement_speed", 1.0, List.of())));
@@ -434,33 +442,34 @@ class DismountRideStateTest {
         }
     }
 
-    /** A prior tick's exact seat alternatives survive a later vehicle snap without filling their gap. */
+    /** The seat the first ride tick ends on is as uncertain as its vehicle's boxes, through a later vehicle snap. */
     @Test
-    void theFirstRideTickKeepsItsDiscreteSeatsForTheNextRideTick() throws Exception {
+    void theFirstRideTickKeepsItsSeatUncertaintyForTheNextRideTick() throws Exception {
         try (var f = fixture(ClientVersion.V_26_3)) {
-            f.place(SEAT, new Vec3(0, FALL, 0));
+            f.place(SEAT, Vec3.ZERO);
             f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.ARMOR_STAND, SEAT, 0, 0, 0);
             PacketEntity tracked = f.player.compensatedEntities.getEntity(VEHICLE);
-            var boxes = new ArrayList<SimpleCollisionBox>();
-            boxes.add(GetBoundingBox.getPacketEntityBoundingBox(f.player, .5, FLOOR_Y, .5, tracked));
-            boxes.add(GetBoundingBox.getPacketEntityBoundingBox(f.player, 4.5, FLOOR_Y, .5, tracked));
-            PacketEntity vehicle = new PacketEntity(f.player, VEHICLE, EntityTypeIds.ARMOR_STAND, .5, FLOOR_Y, .5) {
+            float width = BoundingBoxSize.getWidth(f.player, tracked);
+            float height = BoundingBoxSize.getHeight(f.player, tracked);
+            SimpleCollisionBox possible = new SimpleCollisionBox(
+                    0.5 - width / 2, FLOOR_Y, 0.5 - width / 2, 4.5 + width / 2, FLOOR_Y + height, 0.5 + width / 2);
+            PacketEntity vehicle = new PacketEntity(f.player, VEHICLE, EntityTypeIds.ARMOR_STAND, 0.5, FLOOR_Y, 0.5) {
                 @Override
-                public List<SimpleCollisionBox> getPossibleMovementCollisionBoxCandidates() {
-                    return boxes;
+                public SimpleCollisionBox getPossibleMovementCollisionBoxes(
+                        SimpleCollisionBox out, SimpleCollisionBox scratch) {
+                    return out.set(possible);
                 }
             };
-            f.player.compensatedEntities.entityMap.put(VEHICLE, vehicle);
-            f.player.compensatedEntities.getSelf().mount(vehicle);
-            f.player.compensatedEntities.recordRideTickSeat();
-            var prior = List.copyOf(f.player.compensatedEntities.lastRideTickSeats());
-            assertEquals(2, prior.size());
-            assertEquals(.5, prior.get(0).x);
-            assertEquals(4.5, prior.get(1).x);
-            boxes.removeLast();
-            assertEquals(prior, f.player.compensatedEntities.lastRideTickSeats());
-            f.player.compensatedEntities.recordRideTickSeat();
-            assertEquals(List.of(prior.getFirst()), f.player.compensatedEntities.lastRideTickSeats());
+            RideTickStuckContact contact = new RideTickStuckContact();
+            contact.scan(f.player, vehicle, null, false);
+            Vec3 priorSeat = BoundingBoxSize.getRidingOffsetFromVehicle(
+                    vehicle, f.player.compensatedEntities.getSelf(), f.player, possible);
+            assertEquals(2.5, priorSeat.x);
+            web(f, BlockPos.containing(4, priorSeat.y + 1, 0));
+            possible.set(new SimpleCollisionBox(
+                    0.5 - width / 2, FLOOR_Y, 0.5 - width / 2, 0.5 + width / 2, FLOOR_Y + height, 0.5 + width / 2));
+            int contacts = contact.scan(f.player, vehicle, priorSeat, false);
+            assertEquals(0b0011, contacts & 0b0011, "a seat the prior boxes allowed reaches the cobweb");
         }
     }
 
@@ -559,13 +568,13 @@ class DismountRideStateTest {
     }
 
     private static void mountPhantom(JavaTickFixture f, Vec3 phantom, int size) {
-        f.place(SEAT, new Vec3(0, FALL, 0));
+        f.place(SEAT, Vec3.ZERO);
         PredictionResult standing = f.tick(SEAT, true);
         assertTrue(exact(standing), describe(standing));
         var add = new ClientboundAddEntity(
                 VEHICLE, "minecraft:phantom", new Vec3d(phantom.x, phantom.y, phantom.z), 0, 0, 0);
-        var addEvent =
-                new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, add, false);
+        var addEvent = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, add, false);
         f.player.packetEntityReplication.onAddEntity(addEvent, f.player, add);
         addEvent.tasksAfter().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());
@@ -609,7 +618,7 @@ class DismountRideStateTest {
     }
 
     private static void ride(JavaTickFixture f, Vec3 vehicle, int type) {
-        f.place(vehicle, new Vec3(0, FALL, 0));
+        f.place(vehicle, Vec3.ZERO);
         PredictionResult standing = f.tick(vehicle, true);
         assertTrue(exact(standing), describe(standing));
         mount(f, vehicle, type);
@@ -624,12 +633,7 @@ class DismountRideStateTest {
         PredictionResult falling = f.tick(above.add(0, FALL, 0), false);
         assertTrue(exact(falling), describe(falling));
         double fallDistance = carry(f).fallDistance();
-        if (f.player.getClientVersion() == ClientVersion.V_1_21_4) {
-            // Entity#move's !isControlledByClient gate skips the local player's fall callback in this release.
-            assertEquals(0.0D, fallDistance);
-        } else {
-            assertTrue(fallDistance > 0, "the move before the ride leaves no fall distance");
-        }
+        assertTrue(fallDistance > 0, "the move before the ride leaves no fall distance");
         return fallDistance;
     }
 
@@ -671,6 +675,16 @@ class DismountRideStateTest {
             if (expected == null) assertNull(state.stuckSpeed());
             else assertEquals(expected, state.stuckSpeed());
         }
+    }
+
+    /** The carried states take no multiplier or one of {@code stuckSpeeds}, and each of those is carried. */
+    private static void assertCarriedStuckCandidates(JavaTickFixture f, ClientVersion version, Vec3... stuckSpeeds) {
+        if (!JavaMovementEngine.supportsExactEffects(version)) return;
+        var expected = new HashSet<Vec3>(List.of(stuckSpeeds));
+        expected.add(null);
+        var carried = new HashSet<Vec3>();
+        for (var state : carry(f).states()) carried.add(state.stuckSpeed());
+        assertEquals(expected, carried);
     }
 
     private static JavaPredictionCarry carry(JavaTickFixture f) {

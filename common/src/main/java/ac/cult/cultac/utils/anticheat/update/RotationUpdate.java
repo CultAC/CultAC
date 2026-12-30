@@ -17,6 +17,7 @@ public final class RotationUpdate {
     private final HeadRotation given;
     // False for the last sent look the engine holds a client to when its movement carries none.
     private final boolean sent;
+    private double sensitivityX, sensitivityY;
 
     public RotationUpdate(HeadRotation from, HeadRotation to, float deltaXRot, float deltaYRot) {
         this(from, to, deltaXRot, deltaYRot, null, true);

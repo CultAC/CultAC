@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.player.CultPlayer;
@@ -11,6 +12,7 @@ import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.grim.grimac.api.config.ConfigManager;
 
 /** Only source-proven incorrect movement produces a flag. Desync policy owns no violations. */
+@ReadsRide
 public final class NoSlow extends Check implements PostPredictionListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("NoSlow")

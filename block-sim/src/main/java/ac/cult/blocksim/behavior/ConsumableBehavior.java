@@ -12,8 +12,11 @@ public final class ConsumableBehavior {
     public ConsumableBehavior(Consumer<UseContext> effectListeners) { this.effectListeners = Objects.requireNonNull(effectListeners); }
 
     public SimInteraction start(UseContext context) {
-        if (!canConsume(context)) return SimInteraction.FAIL;
         int ticks = consumeTicks(context);
+        if (!canConsume(context)) {
+            context.player().refuseFood(ticks);
+            return SimInteraction.FAIL;
+        }
         if (ticks > 0) { context.player().startUsingItem(context.hand(), ticks); return SimInteraction.CONSUME; }
         onConsume(context);
         return SimInteraction.CONSUME.transformedTo(context.stack());

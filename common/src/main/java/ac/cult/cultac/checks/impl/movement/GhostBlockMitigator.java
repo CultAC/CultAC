@@ -22,7 +22,8 @@ import lombok.Data;
 
 // Agreement with bukkit is more important than agreement with the client (for buckets)
 //
-// Extra setbacks here are acceptable because the move already requires a setback.
+// Additionally, we don't give a shit if we setback too much here accidentally
+// We already would need to setback. lol. so it doesn't matter.
 //
 // A block-change acknowledgement ends every client prediction up to its sequence
 // (ClientLevel#handleBlockChangedAck), whether or not block updates precede it.
@@ -106,8 +107,8 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
      */
     public boolean meetsPendingPlacement(Vec3 from, Vec3 to) {
         if (unknownStuff.isEmpty() && bucketUseLocations.isEmpty() && pseudoPlaces.isEmpty()) return false;
-        // Uses player-sized movement bounds (does not expand for vehicle hitboxes).
-        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        // TODO: Support vehicle hitbox size...
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to).sort();
         movement.expandMax(0.33, 1.83, 0.33);
         movement.expandMin(-0.33, -0.03, -0.33);
         for (BlockPos used : bucketUseLocations.keySet()) {

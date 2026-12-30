@@ -29,29 +29,40 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * A 26.3 client sprinting forward through the air at full attack strength, with eight remote players beside it. Its
- * travel follows vanilla air physics; each step damps the carried X/Z by the attacks' 0.6 multipliers it applies.
+ * A 26.3 client sprinting forward through the air or along the floor at full attack strength, with eight remote players
+ * beside it. Its travel follows vanilla physics; each step damps the carried X/Z by the attacks' 0.6 multipliers it applies.
  */
 final class SprintingAttacker implements AutoCloseable {
     static final int TARGET = 200;
     private static final double GRAVITY = 0.08D;
     private static final double AIR_DRAG = 0.98F;
     private static final double AIR_FRICTION = 0.91F;
+    private static final double GROUND_FRICTION = 0.6F * 0.91F;
     private static final ServerboundPlayerInput SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
-    private static final Vec3 START = new Vec3(0.5, FLOOR_Y + 30, 0.5);
+    // High enough that no fall a test runs reaches the floor.
+    private static final Vec3 START = new Vec3(0.5, FLOOR_Y + 60, 0.5);
 
     final JavaTickFixture f;
     private final PacketPlayerAttack attacks = new PacketPlayerAttack();
-    private final Vec3 input;
+    private Vec3 input;
     private Vec3 delta;
     private Vec3 at;
     private double fall;
+    private final boolean ground;
+    private final double friction;
 
     SprintingAttacker(boolean knockbackAttribute) throws Exception {
+        this(knockbackAttribute, false);
+    }
+
+    SprintingAttacker(boolean knockbackAttribute, boolean ground) throws Exception {
+        this.ground = ground;
+        friction = ground ? GROUND_FRICTION : AIR_FRICTION;
+        Vec3 start = ground ? new Vec3(START.x, FLOOR_Y, START.z) : START;
         f = new JavaTickFixture();
         for (int i = 0; i < 8; i++) {
-            f.addRemotePlayer(TARGET + i, new Vec3(0.5, FLOOR_Y + 30, 2.0), GameMode.SURVIVAL);
+            f.addRemotePlayer(TARGET + i, new Vec3(0.5, start.y, 2.0), GameMode.SURVIVAL);
         }
         if (knockbackAttribute) {
             f.player.combatAttributes.onServerSnapshot(
@@ -62,26 +73,48 @@ final class SprintingAttacker implements AutoCloseable {
         // Player#getAttackStrengthScale reaches full strength while the player idles on the floor.
         f.place(new Vec3(START.x, FLOOR_Y, START.z), Vec3.ZERO);
         for (int tick = 0; tick < 20; tick++) tickEnd();
-        fall = (0.0D - GRAVITY) * AIR_DRAG;
-        f.place(START, new Vec3(0.0D, fall, 0.0D));
+        fall = ground ? 0.0D : (0.0D - GRAVITY) * AIR_DRAG;
+        f.place(start, new Vec3(0.0D, (0.0D - GRAVITY) * AIR_DRAG, 0.0D));
         f.command(PlayerCommandAction.START_SPRINTING);
         f.input(SPRINT);
-        input = ClientMoveInput.of(f, SPRINT, 1.0F, 0.025999999F, 0.0F);
+        input = ClientMoveInput.of(f, SPRINT, 1.0F, ground ? 0.13F : 0.025999999F, 0.0F);
         delta = input;
-        at = START.add(delta.x, fall, delta.z);
-        assertTrue(exact(f.tick(at, false)));
+        at = start.add(delta.x, fall, delta.z);
+        assertTrue(exact(f.tick(at, ground)));
         assertTrue(exact(move(1.0D)));
     }
 
-    /** The next travel, the carried X/Z kept by {@code damping} on top of the air friction; sends its move. */
+    /** The client reports the end of its sprint and moves on with {@code keys}. */
+    void stopSprinting(ServerboundPlayerInput keys) {
+        f.command(PlayerCommandAction.STOP_SPRINTING);
+        f.input(keys);
+        input = keys.forward() ? ClientMoveInput.of(f, keys, 1.0F, 0.02F, 0.0F) : Vec3.ZERO;
+    }
+
+    /** The client reports a sprint again, with forward held. */
+    void startSprinting() {
+        f.command(PlayerCommandAction.START_SPRINTING);
+        f.input(SPRINT);
+        input = ClientMoveInput.of(f, SPRINT, 1.0F, 0.025999999F, 0.0F);
+    }
+
+    /** The next travel, the carried X/Z kept by {@code damping} on top of the friction; sends its move. */
     void travel(double damping) {
-        fall = (fall - GRAVITY) * AIR_DRAG;
+        if (!ground) fall = (fall - GRAVITY) * AIR_DRAG;
         // LivingEntity#aiStep zeroes each horizontal axis below 0.003 before the travel.
-        double x = inertia(delta.x * AIR_FRICTION * damping);
-        double z = inertia(delta.z * AIR_FRICTION * damping);
+        double x = inertia(delta.x * friction * damping);
+        double z = inertia(delta.z * friction * damping);
         delta = new Vec3(x, 0.0D, z).add(input);
         at = at.add(delta.x, fall, delta.z);
-        f.move(at, false);
+        f.move(at, ground);
+    }
+
+    /** The server sets the client's velocity, which its next travel starts with. */
+    void velocity(Vec3 velocity) {
+        f.velocity(velocity);
+        pong();
+        delta = new Vec3(velocity.x / AIR_FRICTION, 0.0D, velocity.z / AIR_FRICTION);
+        fall = velocity.y / AIR_DRAG + GRAVITY;
     }
 
     private static double inertia(double axis) {
@@ -97,6 +130,12 @@ final class SprintingAttacker implements AutoCloseable {
         assertNotNull(result);
         assertTrue(result != before, "the tick committed no prediction");
         return result;
+    }
+
+    /** {@link #move} whose reported position lies {@code shift} from the travel's. */
+    PredictionResult shiftedMove(double damping, Vec3 shift) {
+        at = at.add(shift.x, shift.y, shift.z);
+        return move(damping);
     }
 
     /** ServerboundClientTickEndPacket, through the attack listener and then the check manager, as registered. */

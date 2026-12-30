@@ -50,7 +50,7 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
         // Leaving spectator revokes unsimulated movement at this ping.
         if (sentBefore == GameMode.SPECTATOR && next != GameMode.SPECTATOR)
             PacketPlayerAbilities.limitRevocation(player, preceding);
-        Runnable mode = () -> {
+        player.latencyUtils.addRealTimeTaskNow(() -> {
             GameMode previous = player.gamemode;
             player.gamemode = next;
             applyGameModeAbilities(player, next, false);
@@ -59,19 +59,9 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
             if (previous == GameMode.SPECTATOR && player.gamemode != GameMode.SPECTATOR) {
                 CultAPI.INSTANCE.getSpectateManager().handlePlayerStopSpectating(player.playerUUID);
             }
-        };
-        Runnable handled = () -> player.abilitiesHandled(instabuild, invulnerable);
-        // ClientPacketListener#handleGameEvent applies the mode and its abilities together, and LocalPlayer#aiStep
-        // reads them from the next tick: a proof in the packet's bundle applies them exactly.
-        if (!player.runAtTrailingProof(
-                event,
-                () -> {
-                    mode.run();
-                    handled.run();
-                },
-                handled)) {
-            // Unbundled, the mode follows the ping ahead of the packet.
-            player.latencyUtils.addRealTimeTask(preceding, mode);
+        });
+
+        if (!player.runAtTrailingProof(event, () -> player.abilitiesHandled(instabuild, invulnerable))) {
             player.latencyUtils.addRealTimeTask(preceding, () -> player.abilitiesSent(instabuild, invulnerable));
         }
     }

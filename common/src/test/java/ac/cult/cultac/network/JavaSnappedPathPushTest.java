@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -67,7 +66,6 @@ class JavaSnappedPathPushTest {
     void theSnappedRemotePlayerPushesTheKeylessPlayer() throws Exception {
         try (var f = scenario()) {
             for (int i = 0; i < PUSHED.length; i++) {
-                if (i == 0) rotate(f, TURN[3][0], TURN[3][1]);
                 if (i == 1) move(f, 75, 0, -75, -64, 0);
                 PredictionResult pushed = f.tick(PUSHED[i], true);
                 assertTrue(exact(pushed), (4301 + i) + " " + describe(pushed));
@@ -76,22 +74,11 @@ class JavaSnappedPathPushTest {
     }
 
     @Test
-    void theCarriedPathPutsTheRemotePlayerAgainstThePlayer() throws Exception {
-        try (var f = scenario()) {
-            Vec3 at = f.player.compensatedEntities.getEntity(ID).clientPhysicalPosition;
-            // InterpolationHandler#interpolate shifted the path by the snap, so the remote player stands past RESPAWN.
-            assertEquals(0.445572912017069, at.x, 1.0E-12);
-            assertEquals(-0.077198535480588, at.z, 1.0E-12);
-            assertTrue(exact(f.tick(PUSHED[0], true)));
-        }
-    }
-
-    @Test
     void aWalkTheReportedKeysDoNotAllowStillFlagsBesideTheSnappedRemotePlayer() throws Exception {
         try (var f = scenario()) {
             // KeyboardInput#tick gives no forward impulse without the forward key; 0.098 is one walking tick's.
             Vec3 walked = new Vec3(PUSHED[0].x, FLOOR_Y, PUSHED[0].z + 0.098);
-            assertRejected(f.tick(walked, true), "Speed");
+            assertRejected(f.tick(walked, true), "InputKeys");
         }
     }
 

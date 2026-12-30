@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.vehicle;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -18,6 +19,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.vehicle.boat_input_mismatch",
         experimental = true,
         description = "Sent incorrect boat paddle states")
+@ReadsRide
 public class VehicleF extends Check implements RejectedTickListener {
     private static final Verbose V = Verbose.of("sent=({bool}, {bool}), expected=({bool}, {bool})");
 

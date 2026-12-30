@@ -28,18 +28,15 @@ public class PacketDispatcher {
     private final PacketHandlerScanner scanner;
     private PacketRouteBuilder registrations;
     private volatile PacketRoutes snapshot;
+    private volatile PacketRoutes lobbySnapshot;
     private boolean registering;
 
     public PacketDispatcher(ProtocolRuntime runtime) {
-        this(new PacketHandlerScanner(runtime));
-    }
-
-    /** Dispatchers of one runtime can share {@code scanner}, whose handler schemas depend on the runtime alone. */
-    PacketDispatcher(PacketHandlerScanner scanner) {
-        this.scanner = scanner;
-        runtime = scanner.runtime();
+        this.runtime = Objects.requireNonNull(runtime);
+        scanner = new PacketHandlerScanner(runtime);
         registrations = newRouteBuilder();
-        snapshot = registrations.compile();
+        snapshot = registrations.compile(false);
+        lobbySnapshot = registrations.compile(true);
     }
 
     public ProtocolRuntime runtime() {
@@ -80,10 +77,13 @@ public class PacketDispatcher {
             next.own = own;
             Objects.requireNonNull(batch).accept(next);
             next.own = false;
-            var routes = next.compile();
+            next.scope(PacketRouteBuilder.Scope.EVERYWHERE);
+            var routes = next.compile(false);
+            var lobbyRoutes = next.compile(true);
             // Do not retain a mutable builder supplied to application code.
             registrations = next.copy();
             snapshot = routes;
+            lobbySnapshot = lobbyRoutes;
         } finally {
             registering = false;
         }
@@ -100,6 +100,11 @@ public class PacketDispatcher {
     /** Route for a canonical binding from {@link #runtime()}. */
     public Route get(ProtocolRuntime.ResolvedPacket<?> binding) {
         return getClass() == PacketDispatcher.class ? snapshot.get(binding.slot()) : get(binding.type());
+    }
+
+    /** The routes of a connection in {@link LobbyMode}. */
+    PacketRoutes lobbyRoutes() {
+        return lobbySnapshot;
     }
 
     /**

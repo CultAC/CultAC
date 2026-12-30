@@ -15,7 +15,6 @@ import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommandSigned;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundSpectatorAction;
 import ac.cult.cultac.protocol.testing.CodecFixture;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.Unpooled;
@@ -63,7 +62,7 @@ public final class PortDecodedFieldMappingTest {
                 null,
                 ConnectionPhase.PLAY,
                 ServerboundPackets.SPECTATOR_ACTION,
-                new ServerboundSpectatorAction(OptionalInt.empty()));
+                new ac.cult.cultac.protocol.packet.serverbound.ServerboundSpectatorAction(OptionalInt.empty()));
         assertFalse(event.isAcceptedTransactionResponse());
     }
 }

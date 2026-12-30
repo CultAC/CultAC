@@ -80,6 +80,13 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         tickedDelta = deltaMovement;
     }
 
+    /** {@code ClientPacketListener#handleProjectilePowerPacket}. */
+    public void setAccelerationPower(double accelerationPower) {
+        this.accelerationPower = accelerationPower;
+        fresh = false;
+        previousTickBox = null;
+    }
+
     /**
      * The possible movement boxes of a fresh wind charge one client tick behind its latest tick, while nothing from the
      * server has reached it since that tick; null otherwise. {@code ServerEntity#sendChanges} sends a tracked entity's
@@ -99,13 +106,6 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         return tickedDelta != null && !deltaMovement.equals(tickedDelta);
     }
 
-    /** {@code ClientPacketListener#handleProjectilePowerPacket}. */
-    public void setAccelerationPower(double accelerationPower) {
-        this.accelerationPower = accelerationPower;
-        fresh = false;
-        previousTickBox = null;
-    }
-
     public static boolean isHurtingProjectile(int type) {
         return isWindCharge(type)
                 || type == EntityTypeIds.FIREBALL
@@ -121,7 +121,6 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
      * (5, one fewer after each {@code WindCharge#tick}) is above zero.
      */
     public void onLocalAttack(CultPlayer player) {
-        if (player.isBedrockMovement()) return;
         if (player.gamemode == GameMode.SPECTATOR) return;
         if (!isWindCharge(type) && type != EntityTypeIds.FIREBALL) return;
         if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)
@@ -136,6 +135,11 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         return type == EntityTypeIds.WIND_CHARGE || type == EntityTypeIds.BREEZE_WIND_CHARGE;
     }
 
+    @Override
+    public boolean movesItself() {
+        return true;
+    }
+
     /**
      * {@code AbstractHurtingProjectile#tick} on 1.21.2+ clients: {@code applyInertia}, then {@code setPos} to the first
      * hit of {@code ProjectileUtil#getHitResultOnMoveVector} or one delta movement on, then
@@ -143,10 +147,10 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
      * can hit, the local player and the parts of ender dragons are modelled.
      */
     @Override
-    public void onMovement(CultPlayer player) {
+    public void onMovement(CultPlayer player, boolean tickingReliably) {
         if (pushedByServer() || movedByServer() && ++serverPositions > 1) fresh = false;
         previousTickBox = null;
-        super.onMovement(player);
+        super.onMovement(player, tickingReliably);
         tickCount++;
         if (aimDeflectPending) {
             aimDeflectPending = false;
@@ -313,8 +317,9 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
                     expandTowards(box(player, from), deltaMovement).inflate(1, 1, 1);
             Vec3 nearest = target == null ? null : clipTarget(target, search, from, to);
             for (PacketEntityEnderDragon dragon : dragons) {
+                boolean beforeTick = ticksBefore(player, dragon);
                 for (int part = 0; part < PacketEntityEnderDragon.PARTS; part++) {
-                    SimpleCollisionBox box = dragon.part(part);
+                    SimpleCollisionBox box = dragon.part(part, beforeTick);
                     Vec3 entityHit = box == null ? null : clipTarget(box, search, from, to);
                     if (entityHit != null
                             && (nearest == null || from.distanceToSqr(entityHit) < from.distanceToSqr(nearest)))
@@ -341,8 +346,12 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         return version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_2 || version == ClientVersion.V_26_3;
     }
 
-    @Override
-    public boolean movesItself() {
-        return true;
+    /**
+     * Whether {@code dragon}'s latest tick here comes after this projectile's in {@code ClientLevel#tickEntities}. From
+     * 26.3 the entities tick here in that order, which leaves such a dragon its tick yet to come.
+     */
+    private boolean ticksBefore(CultPlayer player, PacketEntityEnderDragon dragon) {
+        return player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                && getClientTickOrder() < player.compensatedEntities.clientTickOrder(dragon);
     }
 }

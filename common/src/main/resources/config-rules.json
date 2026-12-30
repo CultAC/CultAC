@@ -2092,6 +2092,10 @@
    "type": "switch",
    "applies": "now"
   },
+  "track-display-entities": {
+   "type": "switch",
+   "applies": "now"
+  },
   "update-permission-ticks": {
    "type": "number",
    "min": 20,

@@ -3,7 +3,6 @@ package ac.cult.cultac.bedrock.bridge;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
-import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.bedrock.player.BedrockBlockLayers;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -17,7 +16,8 @@ import org.geysermc.geyser.registry.populator.BlockRegistryPopulator;
 import org.junit.Test;
 
 public class GeyserClientBlockStatesTest {
-    private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
+    private static final ac.cult.blocksim.data.BlockRegistry REGISTRY =
+            DataTables.defaults().registry();
 
     /** Runtime ids are server states here: the session gets andesite slabs for gray wool slabs, straight stairs alone. */
     @Test

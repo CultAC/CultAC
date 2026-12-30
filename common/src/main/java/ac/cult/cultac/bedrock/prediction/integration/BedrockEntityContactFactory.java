@@ -13,8 +13,6 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
-import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.Optional;
 
 final class BedrockEntityContactFactory {
@@ -75,49 +73,17 @@ final class BedrockEntityContactFactory {
         SimpleCollisionBox box = new SimpleCollisionBox(), scratch = new SimpleCollisionBox();
         for (PacketEntity entity : entities.entityMap.values()) {
             if (entity == null || entity == entities.getSelf() || !entity.isLivingEntity()) continue;
-            boolean rider = entity.getRiding() != null;
-            Vec3 shown = entity.clientPhysicalPosition;
-            if (shown == null) continue;
-            // The client shows a moving mob at Cult's box for it, where it stood the tick before, or a lerp step on.
-            boolean atShown = strictlyMeets(entity.bedrockShownBox(player, box), reach);
-            Vec3 before = entity.bedrockTickStart(1);
-            boolean atBefore = !rider && strictlyMeets(boxAt(player, entity, before, box), reach);
-            int stepsLeft = entity.newPacketLocation == null ? 0 : entity.newPacketLocation.bedrockStepsLeft();
-            Vec3 target = entity.desyncClientPos;
-            boolean atNext = atShown;
-            if (!rider && target != null && stepsLeft > 0) {
-                atNext = strictlyMeets(
-                        boxAt(
-                                player,
-                                entity,
-                                new Vec3(
-                                        shown.x + (target.x - shown.x) / stepsLeft,
-                                        shown.y + (target.y - shown.y) / stepsLeft,
-                                        shown.z + (target.z - shown.z) / stepsLeft),
-                                box),
-                        reach);
-            }
-            if (atShown
-                    && atBefore
-                    && atNext
-                    && stepsLeft >= 0
-                    && !entity.isDead
-                    && entity.hasBedrockClientTick()
-                    && entity.hasProvenMovementCandidates(received)) {
+            // A mob the client shows in one box it has applied counts for sure; any other box it may show, maybe.
+            if (!entity.isDead
+                    && entity.hasCertainBox(received)
+                    && strictlyMeets(entity.getExactMovementCollisionBox(), reach)) {
                 certain++;
                 possible++;
-            } else if (atShown
-                    || atBefore
-                    || atNext
-                    || strictlyMeets(entity.getPossibleMovementCollisionBoxes(box, scratch), reach)) {
+            } else if (strictlyMeets(entity.getPossibleMovementCollisionBoxes(box, scratch), reach)) {
                 possible++;
             }
         }
         return possible == 0 ? SpinContact.NONE : new SpinContact(certain, possible);
-    }
-
-    private static SimpleCollisionBox boxAt(CultPlayer player, PacketEntity entity, Vec3 feet, SimpleCollisionBox out) {
-        return GetBoundingBox.getPacketEntityBoundingBox(out, player, feet.x, feet.y, feet.z, entity);
     }
 
     static boolean strictlyMeets(SimpleCollisionBox box, SimpleCollisionBox reach) {
