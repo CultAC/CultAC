@@ -195,8 +195,13 @@ class FilesReportTest {
 
         FilesReport report = report();
         String json = report.json("arena-1", "backend", "631");
-        assertFalse(json.contains(MARKER));
-        assertFalse(report.toString().contains(MARKER));
+        assertEquals(
+                Map.of(
+                        "g:post:steps",
+                        List.of(Map.of("at", 9, "do", "run", "every", 0, "cmd", "tell-discord " + MARKER))),
+                report.commands());
+        assertFalse(report.values().toString().contains(MARKER));
+        assertEquals(json.indexOf(MARKER), json.lastIndexOf(MARKER), "only the command holds it");
         assertNull(report.values().get("embed-image-url"));
         for (String key : JsonParser.parseString(json)
                 .getAsJsonObject()
@@ -283,6 +288,37 @@ class FilesReportTest {
                 group.put(key.substring(3 + id.length() - 1), value);
         });
         return group;
+    }
+
+    /** Builds of the service that know no {@code commands} read the steps as before. */
+    @Test
+    void aCommandThatStandsInNoStepIsToldBesideThem() throws IOException {
+        punishments("""
+            Punishments:
+              Speed:
+                checks: ["Timer"]
+                commands: ["1:0 warn %%player%%", "2:3 jail %%player%% 30", "4:0 ban Notch"]
+              Long:
+                checks: ["Timer"]
+                commands: ["1:0 jail %s"]
+              Plain:
+                checks: ["Timer"]
+                commands: ["1:0 ban %%player%%"]
+            punishment-check-name-version: 5
+            """.formatted("x".repeat(2_000)));
+        FilesReport report = report();
+        assertEquals(
+                List.of(
+                        Map.of("at", 1, "do", "run", "every", 0, "cmd", "warn %player%"),
+                        Map.of("at", 2, "do", "run", "every", 3, "cmd", "(set on the server)"),
+                        Map.of("at", 4, "do", "ban", "every", 0, "cmd", "ban Notch")),
+                report.values().get("g:speed:steps"));
+        assertEquals(
+                Map.of(
+                        "g:speed:steps",
+                        List.of(Map.of("at", 2, "do", "run", "every", 3, "cmd", "jail %player% 30"))),
+                report.commands());
+        assertTrue(report.json("arena-1", "backend", "694").contains("jail %player% 30"));
     }
 
     @Test

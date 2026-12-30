@@ -288,7 +288,8 @@ cloud:
   flagged player right after them: in a punishment group, as its kick or ban command and for staff bans. `["*"]` allows
   every command but the ones that control the server or its permissions, such as `stop`, `op` and `lp`. Name their first
   words to allow only those, such as `[warn, jail]`, and `[]` allows none.
-- The portal may always run the commands of this server's own `punishments.yml` as they are written there.
+- The commands of this server's own `punishments.yml` are shown in the portal to the people who may edit the config there,
+  also ones that hold a password or an address with a token. The portal may always run them as they are written here.
 - Checks on or off, punishments, observe-only mode and whether the server checks players can be switched by staff too:
   with a [network command](network.md), `/cult observe` or in `config.yml`. The newest change counts. What staff switched
   stays as they set it until somebody sets that switch to something else in the portal, which names what a server keeps.

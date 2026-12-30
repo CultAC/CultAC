@@ -347,11 +347,15 @@ public record ManagedConfig(
             if (part(id, "min") instanceof Integer minimum
                     && minimum != file.rule().minimumChecks()) return true;
             if ("each".equals(part(id, "mode"))) return true;
-            if (part(id, "steps") instanceof List<?> steps
-                    && !Step.of(steps)
-                            .equals(file.steps().stream().map(FileStep::step).toList())) return true;
+            if (part(id, "steps") instanceof List<?> steps && !same(Step.of(steps), file.steps())) return true;
             return members(id).entrySet().stream()
                     .anyMatch(member -> differs(member.getKey(), member.getValue(), file));
+        }
+
+        private static boolean same(List<Step> given, List<FileStep> file) {
+            if (given.size() != file.size()) return false;
+            for (int i = 0; i < given.size(); i++) if (!file.get(i).is(given.get(i))) return false;
+            return true;
         }
 
         /** Whether a group that holds {@code check}, or does not, is another than its {@code file}'s or an empty one. */
