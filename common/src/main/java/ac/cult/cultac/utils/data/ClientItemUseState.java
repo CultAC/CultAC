@@ -128,6 +128,7 @@ public final class ClientItemUseState {
     private boolean openUntilSwing;
     private @Nullable LastCrop lastCrop;
     private boolean mealFromUncertainFood;
+    private boolean shotSinceCharging;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
@@ -155,7 +156,17 @@ public final class ClientItemUseState {
         if (!certain) return;
         obligation = use;
         stopped = null;
+        shotSinceCharging = false;
         session++;
+    }
+
+    /**
+     * A click that shoots a charged crossbow. The server may load it again with no charge of the client's, and some
+     * clients keep the crossbow they shot empty and charge it at the next click. That moves slower than vanilla.
+     */
+    public void shotCrossbow(Hand hand, SimItemStack crossbow) {
+        if (shotSinceCharging) startUnlessSwung(hand, crossbow, duration(crossbow));
+        shotSinceCharging = true;
     }
 
     /**

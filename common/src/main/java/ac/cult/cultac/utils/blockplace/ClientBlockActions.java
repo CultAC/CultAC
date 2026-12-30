@@ -247,6 +247,12 @@ public final class ClientBlockActions {
             int ticks = result.player().refusedFoodTicks();
             if (ticks > 0) player.clientItemUse.startPossibleMeal(hand, player.getInventory().getHandItem(hand), ticks);
         }
+        var held = player.getInventory().getHandItem(hand);
+        if (player.usesModernJavaItemUse()
+                && held.is("minecraft:crossbow")
+                && result.decline() == null
+                && result.interaction().kind() == InteractionKind.CONSUME
+                && result.player().activeUse() == null) player.clientItemUse.shotCrossbow(hand, held);
         return prediction;
     }
 
