@@ -20,6 +20,7 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.Collisions.Axis;
 import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,6 +33,9 @@ import java.util.List;
  * shortens that move only while Player#isStayingOnGroundSurface, which is LocalPlayer#isShiftKeyDown.
  */
 public final class ReportedKeyInput {
+    /** The rounding of a movement between two positions within the world border. */
+    private static final double POSITION_ROUNDING = 1.0E-8D;
+
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1, 1, 1);
     private static final int ENDED_USE = 3;
     private static final int FIT_KEY = 9;
@@ -529,6 +533,16 @@ public final class ReportedKeyInput {
         offset = Math.min(offset, Math.hypot(movement.x - target.x, movement.z - target.z));
         if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
 
+        // Direction#axisStepOrder of an exact diagonal turns on bits the difference of two positions rounds away.
+        List<Axis> otherOrder = Math.abs(Math.abs(deltaX) - Math.abs(deltaZ)) <= POSITION_ROUNDING
+                ? Collisions.otherAxisStepOrder(deltaX, deltaZ)
+                : null;
+        if (otherOrder != null) {
+            Vec3 other = Collisions.collide(player, box, deltaX, start.y, deltaZ, otherOrder, true, true);
+            offset = Math.min(offset, Math.hypot(other.x - target.x, other.z - target.z));
+            if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+        }
+
         // Entity#move backs the delta off a shift edge before it collides, wherever the moved box could fall.
         Vec3 backedOff = SneakEdgeBackoff.backedOffDelta(player, context, start, deltaX, deltaZ);
         if (backedOff != null) {
@@ -562,10 +576,10 @@ public final class ReportedKeyInput {
         double farthestZ = Math.max(Math.abs(extents.minZ + inputZ), Math.abs(extents.maxZ + inputZ));
         List<SimpleCollisionBox> unknown = scratch.unknown;
         unknown.clear();
-        if (nearX < farthestZ) {
+        if (nearX < farthestZ || otherOrder != null) {
             addUnknownAlongTheRest(player, context, box, target, movement, farX, farZ, true, unknown, scratch);
         }
-        if (farthestX >= nearZ) {
+        if (farthestX >= nearZ || otherOrder != null) {
             addUnknownAlongTheRest(player, context, box, target, movement, farX, farZ, false, unknown, scratch);
         }
         boolean noUnknown = unknown.isEmpty();
@@ -582,6 +596,12 @@ public final class ReportedKeyInput {
         if (worlds == null) return 0.0D;
         for (List<SimpleCollisionBox> colliders : worlds) {
             if (colliders.isEmpty()) continue;
+            if (otherOrder != null) {
+                Vec3 other = Collisions.collideWithAdditionalCollisionBoxes(
+                        player, box, deltaX, start.y, deltaZ, otherOrder, true, colliders, true);
+                offset = Math.min(offset, Math.hypot(other.x - target.x, other.z - target.z));
+                if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+            }
             for (int far = 0; far <= 3; far++) {
                 double x = (far & 1) != 0 ? farX : deltaX;
                 double z = (far & 2) != 0 ? farZ : deltaZ;
