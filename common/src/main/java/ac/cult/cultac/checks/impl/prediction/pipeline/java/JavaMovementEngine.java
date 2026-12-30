@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
@@ -27,6 +28,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.Collisions;
@@ -303,6 +305,21 @@ public final class JavaMovementEngine implements MovementEngine {
         }
     }
 
+    private static boolean climbsOverSlime(CultPlayer player, PredictionResult result, JavaFallDistance.Moved moved) {
+        SimulationContext context = result.getSimulationContext();
+        if (!BlockIds.is(context.getWorldData().getOnBlock(), BlockIds.SLIME_BLOCK)
+                || context.getVehicle() != null || player.isFlying || context.isSneaking()
+                || result.getPositionOnlyDelta().lengthSqr() != 0.0D) return false;
+        Vec3 movement = moved.movement();
+        Vec3 attempted = JavaInsideBlockEffects.attemptedMovement(result);
+        // Entity#applyEffectsFromBlocks steps on the slime only from the ground.
+        if (!JavaFallDistance.collidesBelow(attempted.y, moved)) return false;
+        if (context.getKeys().jump() && VelocityTransformer.reportsJumping(player, context)) return true;
+        if (!result.getCollideAxisData().couldCollideHorizontally()) return false;
+        return result.getCollideAxisData().getX().isLikelyCollide() && !CultMath.equal(attempted.x, movement.x)
+                || result.getCollideAxisData().getZ().isLikelyCollide() && !CultMath.equal(attempted.z, movement.z);
+    }
+
     private static PredictionCommit commitNextTick(
             CultPlayer player,
             PredictionResult result,
@@ -317,15 +334,16 @@ public final class JavaMovementEngine implements MovementEngine {
             result.setJavaCommittedMove(moved);
             SimulationContext context = result.getSimulationContext();
             Vec3 end = context.getStart().add(moved.movement());
-            // LivingEntity#handleRelativeFrictionAndCalculateMovement replaces Y after moving. A plume's ticker
-            // needs that climb after gravity and drag, before the next tick can resolve Ladder.
+            // LivingEntity#handleRelativeFrictionAndCalculateMovement replaces Y after moving.
+            // SlimeBlock#stepOn and the plume ticker read it after gravity and drag, before Ladder runs.
             result.setJavaClimbBoost(context.getWorldData().getClimbing() == DesyncStatus.TRUE
-                    && context.getKeys().jump()
-                    && VelocityTransformer.reportsJumping(player, context)
                     && !player.isInBed
                     && !context.getWorldData().maybeInLiquid()
                     && !context.usesFallFlyingMovement()
-                    && GeyserVelocity.playerInPlume(player, context, end));
+                    && (climbsOverSlime(player, result, moved)
+                            || context.getKeys().jump()
+                                    && VelocityTransformer.reportsJumping(player, context)
+                                    && GeyserVelocity.playerInPlume(player, context, end)));
             Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(
                     player, result, lastPrediction, moved.movement(), scratch);
             var states = new ArrayList<JavaPredictionCarry.State>(velocities.size());
