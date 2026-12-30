@@ -29,7 +29,18 @@ class ConfigRulesTest {
 
     /** The keys shipped files hold that the rules file does not name. */
     private static final Set<String> UNNAMED = Set.of(
+            "ban-content",
+            "ban-failed-content",
+            "ban-failed-title",
+            "ban-page-link",
+            "ban-replay-link",
+            "ban-title",
             "checks-off",
+            "cloud-ban",
+            "cloud-ban-failed",
+            "cloud-ban-hover",
+            "cloud-ban-hover-page",
+            "cloud-ban-withheld",
             "cloud.remote-config",
             "cloud.remote-config-commands",
             "cloud.remote-config-keep",

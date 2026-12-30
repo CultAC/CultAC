@@ -27,7 +27,15 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Verdicts.** Every tick's check flags, the simulation engine's state and combat geometry (reach targets and
   hitboxes). Flags of packet checks and of the movement prediction carry a short verbose; a movement flag's verbose is
   its offset, the per-axis difference between predicted and reported movement, and the matching prediction and Cult
-  Log id where known. A tick carries at most 4 verbose texts, each once, and movement flags take at most 2 of them.
+  Log id where known. A tick carries at most 4 verbose texts, each once per check, and movement flags take at most 2
+  of them.
+- **The text of a message or command that triggers a chat check, with passwords hidden.** A flag of ChatB, ChatC,
+  ChatD or ChatE carries the chat message or command that caused it, so it shows with the flag in the portal. The
+  server hides passwords before it sends anything: at the first word that names or may announce a password, login or
+  code (`login`, `register`, `reg`, `password`, `code` and the like, in several languages) everything after that word
+  is sent as `***`, and so is the word itself when it is not a known name. This goes by known words: a password typed
+  without one or before it, or after a server's own command of another name, cannot be recognized. The text is cut to fit 256
+  bytes. All other messages and commands stay on the server.
 - **Outcomes.** What the server did with the player's inventory clicks, held-slot changes and hand swaps (the item
   keys and counts left in the slots, cursor and hands), and the player's totem pops. Items are named by their key.
 - **Other players, as the capture sees them.** The entities around the player, and the tab list's entries for other
@@ -72,7 +80,8 @@ reason they are not streamed, and nothing more.
 
 ## What is never uploaded
 
-Whatever the service asks for, these packets are never sent:
+Whatever the service asks for, these packets are never sent. The one text taken from them is that of a message or
+command that triggers a chat check, as described above.
 
 - **What the client sends privately.** Chat messages and acknowledgements, commands and command suggestions, its chat
   session key, signs, books, item renames, command-block, structure-block, jigsaw and test-block edits, dialog
@@ -397,6 +406,30 @@ claim lapses. Staff bans are not punishments: `punishments.yml` and observe-only
 runs the same ban twice, and a server without the matching command never claims one, so leave both empty on servers
 that should not ban. `/cult reload` applies changes.
 
+### Cloud bans
+
+Gladiator can ban cheaters by itself. Under Cloud bans in the portal your network picks a level for each group of cloud
+checks, and what the bans say and how long they are; every group is off until then. Each ban reaches the server its
+player is online on and runs the same `cloud.staff-ban` commands as a staff ban, with the same placeholders (`%staff%`
+is `Gladiator`). Nothing else has to be set: no group of `punishments.yml` and no switch of a cloud flag. A cloud ban is
+no flag: it counts no violation, runs no group of `punishments.yml` and is not in `/cult history`.
+
+Once the command ran, staff with alerts on get one line, `FrostyOtter was banned for Aim and Triggerbot`,
+the console gets one with the command that ran, and the webhook of `discord.yml` gets one message with
+links to the replay and the player page. If the command fails, all three say that instead, and the console
+and Discord say why. They name the group and never its checks, and the player is told
+neither. The texts are `cloud-ban`, `cloud-ban-failed`,
+`cloud-ban-withheld` and `cloud-ban-hover` in `messages.yml` and `ban-title`, `ban-content`, `ban-failed-title` and
+`ban-failed-content` in `discord.yml`; a file without them uses the shipped ones.
+
+- It never runs in observe-only mode, while punishments are paused, for a player with `cult.immune`, or for one exempt
+  from the check or marked clean in the portal. The service then gets `not banned: ` and why, and in the first three
+  cases staff get a line that the player would have been banned.
+- It waits for the player: one who left before it came is banned when they next join, within 24 hours.
+- A server with neither command set gets none of these bans. The portal then says why the group is not active.
+- A network that had cloud flags on before cloud bans came keeps banning through `punishments.yml` until it switches in
+  the portal.
+
 ### Ban reports
 
 Your network's own bans can show in the cloud panel: whether a player is banned, until when, why and by whom. A network
@@ -434,7 +467,8 @@ on in the Gladiator panel. Every flag has a check of the same name:
 
 While the upload is configured, a flag reaches the server while the player is online on it, and raises one violation
 of that check. A flag for a player who is offline waits until they are online on one of your organization's servers.
-These checks only flag: they never set back or cancel anything. What a flag does is up to `punishments.yml`. The
+These checks only flag: they never set back or cancel anything. What a flag does is up to `punishments.yml`. A flag
+that comes with a ban of the service ([Cloud bans](#cloud-bans)) reaches no group here. The
 default `Cloud` group selects them along with `Cloud` and bans nothing; to ban on the stable flags, add a group such
 as:
 

@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -46,6 +47,7 @@ import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -63,6 +65,10 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
     static final String DEFAULT_TITLE = "%player% has been detected for %check% [%violations%]";
     static final String DEFAULT_FOOTER_TEXT = "v%cult_version%";
     static final String CLIENT_TYPE_LINE = "**Client Type**: `%client_classification%`";
+    /** What a flag has and a ban has not: a ban's message leaves out the lines of violation-content that hold one. */
+    private static final List<String> FLAG_VALUES = List.of("%check%", "%violations%", "%verbose%");
+    private static final int BANNED_COLOR = 0xE5484D;
+    private static final int BAN_FAILED_COLOR = 0xF5A623;
     private URI url;
     private int embedColor;
     private CompiledDiscordTemplate compiledContent;
@@ -75,6 +81,27 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
     private @Nullable String embedThumbnailUrl;
     private @Nullable String embedFooterUrl;
     private String embedFooterText = "";
+    private BanTemplate banned = BanTemplate.NONE;
+    private BanTemplate banFailed = BanTemplate.NONE;
+    /** The lines of {@link #compiledContent} that a ban's message has too. */
+    private CompiledDiscordTemplate playerContent = CompiledDiscordTemplate.compile("");
+
+    private String replayLink = "";
+    private String pageLink = "";
+
+    /** The title of a ban's message and the lines it starts with. */
+    private record BanTemplate(CompiledDiscordTemplate title, CompiledDiscordTemplate content) {
+        static final BanTemplate NONE =
+                new BanTemplate(CompiledDiscordTemplate.compile(""), CompiledDiscordTemplate.compile(""));
+
+        static BanTemplate read(ConfigManager config, String key) {
+            String title = config.getStringElse(key + "-title", EnglishDefaults.string("discord", key + "-title"));
+            List<String> lines = config.getStringListElse(
+                    key + "-content", EnglishDefaults.stringList("discord", key + "-content"));
+            return new BanTemplate(
+                    CompiledDiscordTemplate.compile(title), CompiledDiscordTemplate.compile(String.join("\n", lines)));
+        }
+    }
 
     private static final Pattern URL_PATTERN = Pattern.compile(
             "^https?://(?:www\\.)?[-a-z0-9@:%._+~#=]{1,256}\\.[a-z0-9()]{1,6}\\b[-a-z0-9()@:%_+.~#?&/=]*$",
@@ -165,6 +192,13 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
             String btReplace = config.getStringElse("backtick-replacement-char", "\u02CB");
             backtickReplacement = (btReplace.isEmpty()) ? '\u02CB' : btReplace.charAt(0);
             compiledContent = CompiledDiscordTemplate.compile(sb.toString());
+            playerContent = CompiledDiscordTemplate.compile(withClientType(content).stream()
+                    .filter(line -> FLAG_VALUES.stream().noneMatch(line::contains))
+                    .collect(Collectors.joining("\n")));
+            banned = BanTemplate.read(config, "ban");
+            banFailed = BanTemplate.read(config, "ban-failed");
+            replayLink = config.getStringElse("ban-replay-link", EnglishDefaults.string("discord", "ban-replay-link"));
+            pageLink = config.getStringElse("ban-page-link", EnglishDefaults.string("discord", "ban-page-link"));
         } catch (Exception e) {
             LogUtil.error("Failed to load Discord webhook configuration", e);
         }
@@ -216,8 +250,66 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
         String content = compiledContent.render(player, statics, dynamics, backtickReplacement);
         String title = compiledTitle.render(player, statics, dynamics, backtickReplacement);
 
+        Embed embed = embed(player, title, embedColor, content);
+        if (!verbose.isEmpty() && includeVerbose && !compiledContent.uses("%verbose%")) {
+            embed.addFields(new EmbedField("Verbose", codeBlock(verbose)));
+        }
+        if (includeState && !compiledContent.uses("%state%")) {
+            embed.addFields(new EmbedField("State", codeBlock(AlertDetails.state(player))));
+        }
+        return embed;
+    }
+
+    /**
+     * What is posted of the ban of {@code player} for {@code why}: given null, of one that ran, written now; given why
+     * it did not go through, of one that failed.
+     */
+    @NotNull
+    Function<@Nullable String, Embed> banEmbed(@NotNull CultPlayer player, @NotNull BanReason why) {
+        Map<String, String> values =
+                new HashMap<>(CultAPI.INSTANCE.getExternalAPI().getStaticReplacements());
+        values.put("%world%", AlertDetails.worldLocation(player));
+        values.put("%ban_group%", why.group());
+        Map<String, Function<GrimUser, String>> dynamics =
+                CultAPI.INSTANCE.getExternalAPI().getVariableReplacements();
+        StringJoiner links = new StringJoiner(" · ");
+        if (why.replay() != null) links.add("[" + replayLink + "](" + why.replay() + ")");
+        if (why.player() != null) links.add("[" + pageLink + "](" + why.player() + ")");
+        String content = playerContent.render(player, values, dynamics, backtickReplacement);
+        String about = links.length() == 0 ? content : content + "\n" + links;
+        String state = includeState && !playerContent.uses("%state%") ? codeBlock(AlertDetails.state(player)) : null;
+        BanTemplate failed = banFailed;
+
+        Embed ran = banEmbed(player, banned, BANNED_COLOR, values, dynamics, about, state);
+        return error -> {
+            Embed embed = ran;
+            if (error != null) {
+                values.put("%ban_error%", error);
+                embed = banEmbed(player, failed, BAN_FAILED_COLOR, values, dynamics, about, state);
+            }
+            return includeTimestamp ? embed.timestamp(Instant.now()) : embed;
+        };
+    }
+
+    private Embed banEmbed(
+            CultPlayer player,
+            BanTemplate template,
+            int color,
+            Map<String, String> values,
+            Map<String, Function<GrimUser, String>> dynamics,
+            String about,
+            @Nullable String state) {
+        String content = template.content().render(player, values, dynamics, backtickReplacement);
+        String title = template.title().render(player, values, dynamics, backtickReplacement);
+        Embed embed = embed(player, title, color, content + "\n" + about);
+        if (state != null) embed.addFields(new EmbedField("State", state));
+        return embed;
+    }
+
+    /** What every message about {@code player} has: the title, the images and the footer. */
+    private Embed embed(CultPlayer player, String title, int color, String content) {
         Embed embed = new Embed(truncate(content, Embed.MAX_DESCRIPTION_LENGTH))
-                .color(embedColor)
+                .color(color)
                 .title(truncate(title, Embed.MAX_TITLE_LENGTH))
                 .imageURL(MessageUtil.replacePlaceholders(player, embedImageUrl))
                 .thumbnailURL(MessageUtil.replacePlaceholders(player, embedThumbnailUrl))
@@ -226,13 +318,6 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
                         MessageUtil.replacePlaceholders(player, embedFooterUrl)));
 
         if (includeTimestamp) embed.timestamp(Instant.now());
-
-        if (!verbose.isEmpty() && includeVerbose && !compiledContent.uses("%verbose%")) {
-            embed.addFields(new EmbedField("Verbose", codeBlock(verbose)));
-        }
-        if (includeState && !compiledContent.uses("%state%")) {
-            embed.addFields(new EmbedField("State", codeBlock(AlertDetails.state(player))));
-        }
         return embed;
     }
 

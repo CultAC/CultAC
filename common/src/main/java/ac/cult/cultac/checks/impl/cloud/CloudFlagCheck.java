@@ -77,11 +77,33 @@ public abstract class CloudFlagCheck extends Check implements CheckListener {
      * the server has turned off.
      */
     public final boolean raise(CloudCause told, List<String> categories) {
+        if (isOff(told)) return false;
         String check = named(told.check());
-        if (check != null) ManagedPunishments.tellCloudKey(check, told.key());
-        if (check != null && player.punishmentManager.isCloudCheckOff(check)) return false;
         String exact = player.punishmentManager.goesByCloudChecks() ? check : null;
         return raiseFor(exact == null && told.broad() ? null : new CloudCause(exact, told.broad()), categories);
+    }
+
+    /**
+     * Whether a flag the service told {@code cause} of, null for nothing, concerns the player at all: the server has
+     * switched off neither this check nor the one behind the flag, and they are not exempt.
+     */
+    public boolean applies(@Nullable CloudCause cause) {
+        return flagsApply() && (cause == null || !isOff(cause));
+    }
+
+    /** Whether the server has turned off the exact check {@code told} names. */
+    private boolean isOff(CloudCause told) {
+        String check = named(told.check());
+        if (check == null) return false;
+        ManagedPunishments.tellCloudKey(check, told.key());
+        return player.punishmentManager.isCloudCheckOff(check);
+    }
+
+    /** Why this server bans the player for no cloud check now; null when it does. */
+    public @Nullable String withheld() {
+        if (player.isObserveOnly()) return "observe-only";
+        if (player.isPunishmentsPaused()) return "punishments are paused";
+        return player.isImmune() ? "the player has cult.immune" : null;
     }
 
     private static @Nullable String named(@Nullable String cloudCheck) {

@@ -47,6 +47,17 @@ alerts-format-proxy: "%prefix% &f[&cproxy&f] &f<click:run_command:'/%command% sp
 # Sent by a punishments.yml [alert:alerts-format-suspected] command; same placeholders, and
 # %categories% - what a cloud flag suspects the player of, such as " (Triggerbot, AimAssist)"; empty when it names nothing
 alerts-format-suspected: "%prefix% &f<click:run_command:'/%command% spectate %player%'><hover:show_text:\"&7Click to spectate %player%\n&b%check_name%%experimental%\n&8%description%\">%player%</hover></click> &cis suspected of cheating!%categories%"
+# Staff see these for a ban Gladiator sends: it ran, its command failed, or this server bans nobody now. %player% and
+# %ban_group%, what they are banned for; %ban_withheld%, why there is no ban
+cloud-ban: "%prefix% &f%player% &cwas banned for &f%ban_group%"
+cloud-ban-failed: "%prefix% &f%player% &ccould not be banned for &f%ban_group%&c: the ban command failed"
+cloud-ban-withheld: "%prefix% &f%player% &cwould have been banned for &f%ban_group% &7(%ban_withheld%)"
+# The hover on them. A click opens the player page.
+cloud-ban-hover:
+    - "&bClient: &f%version%, %client_classification%"
+    - "&bPing: &f%ping% ms"
+    - "&bServer: &f%server%, %world%"
+cloud-ban-hover-page: "&7Click to open the player page"
 experimental-symbol: "*"
 
 profile-client-classification: "&bClient Type: &f%client_classification%"

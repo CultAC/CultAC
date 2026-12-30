@@ -152,9 +152,16 @@ public final class CloudCapture implements PlayerObserver {
 
     private static final List<Class<? extends ReachCheck>> REACH_CHECKS =
             List.of(PlayerReach.class, EntityReach.class, BedrockPlayerReach.class, BedrockEntityReach.class);
-    /** The checks whose flags carry their verbose; none of their verbose holds text a player wrote. */
+    /**
+     * The checks whose flags carry their verbose. Only the chat checks' holds text a player wrote: the message or
+     * command that flagged, with what may be a password left out.
+     */
     static final Set<String> VERBOSE_CHECKS = Set.of(
             "Timer",
+            "ChatB",
+            "ChatC",
+            "ChatD",
+            "ChatE",
             "ItemUseBurst",
             "ExploitC",
             "ExploitF",
