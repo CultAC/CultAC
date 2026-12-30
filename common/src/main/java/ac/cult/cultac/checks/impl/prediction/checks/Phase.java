@@ -177,6 +177,8 @@ public class Phase extends Check implements PostPredictionListener {
             for (int i = 0, size = boxes.size(); i < size; i++) {
                 SimpleCollisionBox box = boxes.get(i);
                 if (intersects(newBox, box, bedrock) && !intersects(oldBox, box, bedrock)) {
+                    if (box.minY == Double.NEGATIVE_INFINITY
+                            && !player.checkManager.getWorldBorder().everyBorderHasWall(box)) continue;
                     BlockPos blockPos = BlockPos.containing(
                             (box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2);
                     int state = player.compensatedWorld.getBlockStateIdAt(blockPos);
