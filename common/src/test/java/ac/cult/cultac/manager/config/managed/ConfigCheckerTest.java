@@ -427,6 +427,7 @@ class ConfigCheckerTest {
             {"run", "lpv user %player% parent add slow", "lpv can't be run from here."},
             {"run", "velocity:Shutdown", "velocity:Shutdown can't be run from here."},
             {"run", "sync console all op %player%", "op can't be run from here."},
+            {"run", "sync console all sync console all op X", "sync can't be run from here."},
             {"ban", "sync console all minecraft:op %player%", "minecraft:op can't be run from here."},
             {"run", "esudo %player% op", "esudo can't be run from here."},
             {"run", "return run say %player%", "return can't be run from here."},

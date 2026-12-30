@@ -229,7 +229,7 @@ final class ConfigTexts {
                 .toList();
         for (int i = 0; i < all.size(); i++) {
             String word = all.get(i);
-            if (word.contains("%") || i > 0 && NEVER.contains(name(word))) return word;
+            if (word.contains("%") || i > 0 && (NEVER.contains(name(word)) || name(word).equals(SYNC))) return word;
         }
         return null;
     }
