@@ -83,6 +83,7 @@ import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.latency.LatencyUtils;
+import ac.cult.cultac.utils.latency.UndeclaredLinearInterpolation;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
@@ -319,6 +320,7 @@ public class CultPlayer implements GrimUser {
     public boolean sprintClearedAsPassenger;
     public final ClientSprintState sprintState = new ClientSprintState();
     public final ClientInterpolationOptIn interpolationOptIn = new ClientInterpolationOptIn();
+    public final UndeclaredLinearInterpolation undeclaredInterpolation = new UndeclaredLinearInterpolation();
     public final ClientSwimState swimState = new ClientSwimState();
     public final ClientAttackStrength attackStrength = new ClientAttackStrength();
     public final ClientCombatAttributes combatAttributes = new ClientCombatAttributes();
