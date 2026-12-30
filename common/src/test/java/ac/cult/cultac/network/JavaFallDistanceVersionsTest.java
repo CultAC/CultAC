@@ -3,6 +3,7 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static ac.cult.cultac.network.JavaTickFixture.setField;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
+import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -34,6 +36,70 @@ class JavaFallDistanceVersionsTest {
     private static final float AIR_DRAG = 0.98F;
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
+    void snowBesideTheNextFallIsNoLongerSolidAfterSteppingPastTheCorner(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            set(f, new BlockPos(0, FLOOR_Y, 0), "minecraft:powder_snow");
+            set(f, new BlockPos(-1, FLOOR_Y, -1), "minecraft:grass_block");
+            Vec3 start = new Vec3(0.26, FLOOR_Y + 1.15, 0.32);
+            Vec3 velocity = new Vec3(0.09, -0.72, -0.28);
+            f.place(start, velocity);
+            f.input(NONE);
+            setField(
+                    SimulationProcessor.class,
+                    f.player.checkManager.getSimulationProcessor(),
+                    "profileCarry",
+                    new JavaPredictionCarry(
+                            f.player.compensatedEntities.getSelf(),
+                            3.25,
+                            List.of(new JavaPredictionCarry.State(velocity, 3.25, null))));
+            Vec3 end = new Vec3(0.35, FLOOR_Y + 1, 0.04);
+            PredictionResult step = f.tick(end, true);
+            assertTrue(exact(step), describe(step));
+            double dy = -GRAVITY * AIR_DRAG;
+            Vec3 first = end.add(velocity.x * 0.91F, dy, velocity.z * 0.91F);
+            PredictionResult fall = f.tick(first, false);
+            assertTrue(exact(fall), describe(fall));
+            double drag = (double) 0.91F * (0.6F * 0.91F);
+            Vec3 second = first.add(velocity.x * drag, (dy - GRAVITY) * AIR_DRAG, velocity.z * drag);
+            PredictionResult past = f.tick(second, false);
+            assertTrue(exact(past), describe(past));
+        }
+    }
+
+    /** The Z clip at a corner disappears after stepping up from the slab, then X clears the corner. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
+    void steppingPastACornerOnTheWayDownEndsTheFall(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            set(f, new BlockPos(0, FLOOR_Y, 0), "minecraft:stone_slab");
+            set(f, new BlockPos(-1, FLOOR_Y, -1), "minecraft:stone");
+            Vec3 start = new Vec3(0.26, FLOOR_Y + 1.15, 0.32);
+            f.place(start, new Vec3(0.09, -0.72, -0.28));
+            f.input(NONE);
+            PredictionResult step = f.tick(new Vec3(0.35, FLOOR_Y + 1, 0.04), true);
+            assertTrue(exact(step), describe(step));
+            assertEquals(Boolean.TRUE, step.getSourceProvenStep());
+            assertEquals(0.0, fallDistance(f));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
+    void fallingPastACornerWithoutTouchingItKeepsTheFall(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            set(f, new BlockPos(-1, FLOOR_Y, -1), "minecraft:stone");
+            Vec3 start = new Vec3(0.36, FLOOR_Y + 1.15, 0.32);
+            Vec3 velocity = new Vec3(0.09, -0.72, -0.28);
+            f.place(start, velocity);
+            f.input(NONE);
+            PredictionResult fall = f.tick(start.add(velocity), false);
+            assertTrue(exact(fall), describe(fall));
+            assertEquals((double) 0.72F, fallDistance(f));
+        }
+    }
 
     /**
      * A fall into a cobweb. Through 26.3 Entity#makeStuckInBlock resets the distance the move had just added; from
