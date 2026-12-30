@@ -2051,6 +2051,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (this.lastPrediction != null) this.lastPrediction.setSneakEdgeDelta(null);
     }
 
+    /** Gives each state {@code vehicle} carries every one of {@code velocities} as its deltaMovement. */
+    public void replaceCarriedVelocities(PacketEntity vehicle, Collection<Vec3> velocities) {
+        if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == vehicle) {
+            this.profileCarry = carry.replacingVelocities(velocities);
+        }
+    }
+
     /** A rider sends each move of the mount it steers, so its own unsent positions on foot leave the mount's exact. */
     public void endUnsentPositions() {
         this.couldPotentiallyTickSkip = false;

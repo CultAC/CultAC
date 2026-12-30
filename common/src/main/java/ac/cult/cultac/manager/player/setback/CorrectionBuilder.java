@@ -76,7 +76,12 @@ public final class CorrectionBuilder {
         final boolean simulateNext = request.simulateNext();
         final PredictionResult flagged = request.flagged();
         final SetbackPosWithVector safe = inputs.safe();
-        Vec3 clientVel = safe.getVector();
+        // Entity#removeVehicle leaves the player none of its vehicle's delta movement.
+        boolean leftVehicle = !player.isBedrockMovement()
+                && flagged != null
+                && flagged.getSimulationContext().getVehicle() != null
+                && SetbackEntity.current(player).isPlayer();
+        Vec3 clientVel = leftVehicle ? Vec3.ZERO : safe.getVector();
         Vec3 position = safe.getPos();
         if (player.isBedrockMovement()
                 && inputs.paperVisiblePosition() != null
@@ -221,10 +226,12 @@ public final class CorrectionBuilder {
             // The vehicle's simulated tick from the safe state: its Entity#move and the deltaMovement it carries on.
             Vec3 movement = flagged.getAcceptedClosestToTarget();
             position = flagged.getSimulationContext().getStart().add(movement);
-            clientVel = NextTickVelocityDeriver.findVelocitiesForNextTick(
-                            player, flagged, lastPrediction, movement, null)
-                    .iterator()
-                    .next();
+            if (!leftVehicle) {
+                clientVel = NextTickVelocityDeriver.findVelocitiesForNextTick(
+                                player, flagged, lastPrediction, movement, null)
+                        .iterator()
+                        .next();
+            }
         } else if (serverVehiclePosition != null) {
             position = serverVehiclePosition;
             clientVel = Vec3.ZERO;

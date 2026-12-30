@@ -119,6 +119,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     // By model entity ID: whether the type is an item frame or a glow item frame.
     private static final boolean[] ITEM_FRAME_TYPES = itemFrameTypes();
     private final PacketHandlerEntityTransform transformScratch = new PacketHandlerEntityTransform();
+    // The vehicle the client answered a teleport of, and where that teleport found it, until its proof.
+    private @Nullable PacketEntity answeredRoot;
+    private final PacketHandlerEntityTransform answeredSource = new PacketHandlerEntityTransform();
     // Client ticks ended; a TrackerData handler transform holds only in the tick it was written in.
     private long transformTick;
     private long rejectedStepTick = -REJECTED_STEP_TICKS;
@@ -2562,6 +2565,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (riderInterpolation != null) applyRiderMovement(riderInterpolation, movement);
         boolean teleport = movement.kind == MovementKind.TELEPORT_ENTITY;
         boolean teleportAnswered = teleport && player.compensatedEntities.takeAnsweredTeleport(entity);
+        if (teleport && entity == answeredRoot) answeredRoot = null;
         boolean vehicleSnaps = teleport
                 && player.compensatedEntities.seatsRidersAtRideTick()
                 && entity == player.compensatedEntities.getSelf().getRiding()
@@ -2684,7 +2688,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * has steered it on since the packet was sent. PositionMoveRotation#of reads the target of a running path.
      */
     private void resolveAtClient(PacketEntity root, EntityMovement movement) {
-        PacketHandlerEntityTransform source = packetHandlerTransformSource(root, null, transformScratch);
+        PacketHandlerEntityTransform source = root == answeredRoot
+                ? answeredSource
+                : packetHandlerTransformSource(root, null, transformScratch);
         float sourceYaw = source.yRot;
         float sourcePitch = source.xRot;
         Vec3 target =
@@ -2710,6 +2716,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (!deltas.contains(delta)) deltas.add(delta);
         }
         movement.clientDeltas = deltas;
+    }
+
+    /** The client answers a teleport of {@code root}, which this answer places at its target before the proof does. */
+    public void teleportAnswered(PacketEntity root) {
+        packetHandlerTransformSource(root, null, answeredSource);
+        answeredRoot = root;
     }
 
     /** ClientPacketListener places an entity directly at a position more than 64 blocks from its own. */

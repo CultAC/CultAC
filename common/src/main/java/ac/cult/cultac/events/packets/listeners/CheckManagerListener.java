@@ -919,12 +919,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
 
         player.checkManager.dispatchReceiveHandlers(event);
         // The server would apply a removed vehicle's move, or an answer from another, to the one it has the player on.
-        if (drivesRemoved) event.setCancelled(true);
         Integer serverVehicle = vehicles.serverPlayerVehicle;
-        if (teleport.isTeleport()
+        boolean answersFromAnother = teleport.isTeleport()
                 && !player.isDisabled()
                 && root != null
-                && (serverVehicle == null || serverVehicle != root.getEntityId())) {
+                && (serverVehicle == null || serverVehicle != root.getEntityId());
+        if (drivesRemoved || answersFromAnother) {
             event.setCancelled(true);
         }
     }
@@ -990,6 +990,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         VehicleTeleportData vehicleTeleportData = teleportData.getVehicleTeleportData();
         if (vehicleTeleportData != null && vehicleTeleportData.getEntityId() == packetRoot.getEntityId()) {
             player.checkManager.getListener(VehiclePredictionRunner.class).dropZeroVerticalCarry();
+            player.packetEntityReplication.teleportAnswered(packetRoot);
             Runnable apply = () -> player.compensatedEntities.vehicles.applyAcceptedVehicleTeleportEntityState(
                     vehicleTeleportData.getEntityId(),
                     vehicleTeleportData.getPosition(),
@@ -1021,7 +1022,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(onGround));
                 }
             }
-            if (!player.isBedrockMovement()) {
+            if (!player.isBedrockMovement()
+                    && packetRoot == player.compensatedEntities.getSelf().getRiding()) {
                 player.checkManager
                         .getSimulationProcessor()
                         .keepSlimeLaunches(packetRoot.getPossibleMovementCollisionBoxes());

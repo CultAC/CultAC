@@ -6,6 +6,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GeyserVelocity;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 
@@ -68,6 +69,17 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
         for (var state : states) {
             for (double speed : speeds) {
                 Vec3 velocity = state.velocity().with(axis, speed);
+                addOnce(next, new State(velocity, state.fallDistance(), state.stuckSpeed()));
+            }
+        }
+        return new JavaPredictionCarry(actor, fallDistance, next);
+    }
+
+    /** Every carried state with each of {@code velocities} as its deltaMovement. */
+    public JavaPredictionCarry replacingVelocities(Collection<Vec3> velocities) {
+        var next = new ArrayList<State>(states.size() * velocities.size());
+        for (var state : states) {
+            for (Vec3 velocity : velocities) {
                 addOnce(next, new State(velocity, state.fallDistance(), state.stuckSpeed()));
             }
         }

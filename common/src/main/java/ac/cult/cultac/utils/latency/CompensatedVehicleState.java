@@ -647,7 +647,9 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /** As {@link #applyClientboundVehicleVelocity}, for a packet that can have left any of {@code velocities}. */
     public boolean applyClientboundVehicleVelocities(@Nullable PacketEntity vehicle, List<Vec3> velocities) {
-        return applyClientboundVehicleVelocity(vehicle, velocities.get(0), velocities);
+        if (!applyClientboundVehicleVelocity(vehicle, velocities.get(0), velocities)) return false;
+        player.checkManager.getSimulationProcessor().replaceCarriedVelocities(vehicle, velocities);
+        return true;
     }
 
     private boolean applyClientboundVehicleVelocity(
