@@ -682,7 +682,37 @@ public final class CompensatedWorldPistons {
                 }
             }
         }
+        for (MovingPistonState state : movingPistonStates.values()) {
+            if (cutBeforeLeavingBase(state, end)) return true;
+        }
         return false;
+    }
+
+    /**
+     * Whether PistonMovingBlockEntity#fixEntityWithinPistonBase put {@code end} past a retracting piston's block and the
+     * full shove before it ran into that piston's extended base.
+     */
+    private boolean cutBeforeLeavingBase(MovingPistonState state, SimpleCollisionBox end) {
+        Direction direction = state.movementDirection();
+        if (state.extending || !state.source || state.progress() >= 1.0F || direction.getStepY() == 0) return false;
+        SimpleCollisionBox base = blockBox(state.pos());
+        if (end.minX >= base.maxX || end.maxX <= base.minX || end.minZ >= base.maxZ || end.maxZ <= base.minZ) {
+            return false;
+        }
+        double past = -movementNeededToExit(base, direction.getOpposite(), end);
+        if (Math.abs(past - 2.0D * PISTON_ENTITY_PUSH_EPSILON) > SimpleCollisionBox.COLLISION_EPSILON) return false;
+        double needed = 0.0D;
+        for (SimpleCollisionBox area : state.getCurrentMovementCollisionBoxes(world, state.pos())) {
+            if (end.isIntersected(area)) needed = Math.max(needed, movementNeededToExit(area, direction, end));
+        }
+        if (needed < PISTON_PROGRESS_PER_CLIENT_TICK) return false;
+        double shove = MAX_PISTON_MOVEMENT_PER_TICK * direction.getStepY();
+        noClip = direction;
+        try {
+            return Collisions.collide(player, end, 0.0D, shove, 0.0D, false).y != shove;
+        } finally {
+            noClip = null;
+        }
     }
 
     public PistonPushes tickPlayerInPistonPushingArea(SimpleCollisionBox playerBox) {
