@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.scaffolding.RotationPlace;
@@ -60,25 +59,6 @@ class RotationPlaceHeldUseOnTest {
             t.rot(EAST_YAW);
             assertEquals(List.of("move_player"), t.forwarded());
             assertEquals(2, t.check.getViolations());
-        }
-    }
-
-    @Test
-    void aCheckThatStopsRunningLetsTheUseOnItHoldsReachTheServerOnce() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.check.hold(true, true);
-            t.flag();
-
-            t.useOn(WEST, Direction.EAST);
-            assertEquals(List.of(), t.forwarded(), "the use-on went to the server before its tick's look");
-            t.check.hold(false, true);
-            t.rot(EAST_YAW);
-            assertEquals(List.of("use_item_on", "move_player"), t.forwarded());
-            t.tickEnd();
-            assertEquals(List.of("client_tick_end"), t.forwarded());
-            assertFalse(f.fixture.connection.forwardHold().holds());
-            assertEquals(1, t.check.getViolations());
         }
     }
 

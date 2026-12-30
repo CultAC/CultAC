@@ -1,7 +1,7 @@
 # Configuration principale de CultAC
-# Code source : https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
+# Code source : https://github.com/CultAC/CultAC
 # Copyright 2025 DefineOutside et contributeurs, sous licence GPLv3.
-# Les binaires modifiés, ou les plugins contenant du code grim copié, doivent être privés,
+# Les binaires modifiés, ou les plugins contenant du code cult copié, doivent être privés,
 # ou avec le code source complet disponible pour les acheteurs sans frais supplémentaires.
 
 alerts:
@@ -52,6 +52,9 @@ launch-safety:
 # Do not enable this if you are not sure what you are doing.
 disable-pong-cancelling: false
 
+# Track display entities. Off saves CPU, but can affect checks while players ride display entities.
+track-display-entities: false
+
 # On a Velocity proxy, offer clients the 26.2-style linear entity interpolation that AntiStutter and Interpolation Fix
 # use, over the antistutter:linear_3 channel.
 # Cult is the only component that offers it: registrations of that channel by other plugins are not passed on.
@@ -70,19 +73,13 @@ linear-interpolation-channels:
 # their own flags. Plugins that listen for flag events see no flag of a check no group names. A reload applies a change.
 skip-unheld-checks: false
 
-# Ask each Java client once, about two seconds after it joins, which mods from a built-in list it has, by reading back
-# translation keys through an anvil screen the player never sees. The answer is reported with the client profile; it
-# punishes nobody. A client can hide from it, and clients that do not answer stay unknown. On a network, turn it on for
-# the proxy only. A change applies from a player's next join.
-client-mod-probe: false
-
 # How many inventory clicks should we allow per server tick?
 # Any clicks after this threshold is reached will be cancelled.
 # Set to -1 to disable.
 max-clicks-per-tick: 3
 
-# Flag and alert without acting: no punishment commands, setbacks, packet cancels or kicks. Client packets reach the server as sent.
-# /cult reload applies a change.
+# Flag and alert without changing gameplay: no setbacks, packet cancels or kicks. Client packets reach the server as sent.
+# Punishments have their own switch, pause-punishments. /cult reload applies a change.
 observe-only: false
 
 # CultAC checks no one and frees the memory checking uses.
@@ -91,7 +88,7 @@ dormant: false
 # Checks that neither flag nor set back, by name.
 checks-off: []
 
-# Withhold the punishment commands of punishments.yml; flags, alerts and setbacks keep running.
+# Punishments off: no punishment commands of punishments.yml and no cloud bans; flags, alerts and setbacks keep running.
 pause-punishments: false
 
 Simulation:
@@ -118,18 +115,6 @@ Simulation:
 Phase:
     setbackvl: 1 # Rentrer dans des blocs peut permettre de cultper sur les murs, et cette vérification est relativement stable.
     decay: 0.005
-
-AirLiquidPlace:
-    cancelvl: 0
-
-FabricatedPlace:
-    cancelvl: 5
-
-FarPlace:
-    cancelvl: 5
-
-RotationPlace:
-    cancelvl: 5
 
 # Vérification de no-slow basée sur la prédiction.
 # Cult tient compte des problèmes de netcode ici... difficile à tromper même en spamant le clic droit et le bouton de la main secondaire.
@@ -236,13 +221,10 @@ max-ping-out-of-flying: 1000
 # Mettez -1 pour désactiver le sondage. Mettez une valeur positive pour actualiser tous les X ticks.
 update-permission-ticks: -1
 
-# Shared secret for the CultAC bridge: on Velocity and in the Geyser extension, to the CultAC companion on backend
-# servers; on a server or mod, to a CultAC Geyser extension in front of it, which then gets the companion's server
-# actions for the Bedrock players it inspects (needs the same network.secret on both too).
-# On Velocity, leave empty to use Velocity's modern-forwarding secret; everywhere else it must be set.
-# The other end must use the same value.
+# Velocity only: shared secret for the bridge to the CultAC companion on backend servers.
+# Leave empty to use Velocity's modern-forwarding secret; the companion must use the same value.
 # Use a long random value (at least 32 characters): a short one can be guessed offline.
-# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a restart.
+# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a proxy restart.
 bridge:
   enabled: true
   secret: ""
@@ -276,8 +258,8 @@ cloud:
   remote-config: true
   # Ce que ce serveur décide lui-même : réglages (Simulation.threshold, alerts), on:<check> ou punishments.
   remote-config-keep: []
-  # Ce que les groupes de sanctions du portail peuvent exécuter ici en plus des expulsions et des bannissements.
-  remote-config-commands: [warn, mute, tempmute]
+  # Ce que les groupes de sanctions du portail peuvent exécuter ici en plus des kicks et des bans ("*": tout, []: rien).
+  remote-config-commands: ["*"]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -288,6 +270,8 @@ cloud:
   # %reason%, %reason_label% and %staff% may hold spaces, so they are only safe last: put %reason% at the end.
   # On a Paper server, use the ban plugin's namespaced command, such as litebans:ban, so a server without the plugin
   # never runs minecraft:ban. Examples for common ban plugins: docs/cloud-upload.md in CultAC's source.
+  # Cloud bans run the ban command of your punishments instead: the one set in the portal, else the first in
+  # punishments.yml.
   staff-ban:
     # Runs every panel ban when it holds %duration% ("ban %silent% %uuid% %duration% %reason%" for LiteBans), else
     # permanent bans and bans whose length your server decides. Empty: temp-command runs those it can.
@@ -452,7 +436,6 @@ cult:
     strip-pattern: ' \(Velocity\)$'
 
   diagnostics:
-
     # Écrit dans la console les diagnostics de téléportation, de correction de position et de resynchronisation.
     teleports: false
 
@@ -472,7 +455,6 @@ cult:
       # Intervalle minimal entre les rapports de déplacement Bedrock de chaque joueur, en secondes.
       # Mettre 0 pour supprimer ce délai.
       cooldown-seconds: 10
-
 # The version of the check names this server uses outside punishments.yml: the names each check's
 # own settings are written under in this file (AttackEntityVisibility.setbackvl), the names in its
 # permission nodes (cult.exempt.attackentityvisibility), and the names alerts, logs, placeholders
@@ -490,4 +472,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 25
+config-version: 28

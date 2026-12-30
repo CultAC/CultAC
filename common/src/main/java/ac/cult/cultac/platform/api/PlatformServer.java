@@ -19,13 +19,44 @@ public interface PlatformServer {
     }
 
     /**
-     * Runs {@code command} like {@link #dispatchCommand(Sender, String, PlatformPlayer)}, on the thread that method needs;
-     * completes once the platform reports what became of it, exceptionally when it threw.
+     * Whether {@link #runCommand} picks a server for {@code command}, as a proxy does that lacks the command; a command
+     * that bans then goes there with its player online or not.
+     */
+    default boolean routes(String command) {
+        return false;
+    }
+
+    /**
+     * Whether {@link #runCommand} can hand {@code command} to a console now. A proxy without the command says false while
+     * {@code player} is joining a server, or while no server it can reach takes commands.
+     */
+    default boolean reaches(String command, UUID player) {
+        return true;
+    }
+
+    /**
+     * Runs a command that bans {@code player}, who may be offline, on the thread {@link #dispatchCommand(Sender, String)}
+     * needs; completes once the platform reports what became of it, exceptionally when it threw. A proxy without the
+     * command runs it on one server that has it: the player's own, else the last one they were on, else another.
+     */
+    default CompletableFuture<CommandOutcome> runCommand(Sender sender, String command, UUID player) {
+        dispatchCommand(sender, command);
+        return CompletableFuture.completedFuture(CommandOutcome.SENT);
+    }
+
+    /**
+     * {@link #runCommand(Sender, String, UUID)} for a ban {@code check} triggered. While the player is here as
+     * {@code subject}, CommandExecuteEvent listeners of their backend can cancel it first, which ends it.
      */
     default CompletableFuture<CommandOutcome> runCommand(
-            Sender sender, String command, @Nullable PlatformPlayer subject) {
-        dispatchCommand(sender, command, subject);
-        return CompletableFuture.completedFuture(CommandOutcome.SENT);
+            Sender sender,
+            String command,
+            UUID player,
+            @Nullable PlatformPlayer subject,
+            AbstractCheck check,
+            double violations,
+            String verbose) {
+        return runCommand(sender, command, player);
     }
 
     /**
@@ -76,7 +107,13 @@ public interface PlatformServer {
      * Places a real server block as an explicit validation stimulus, then reports through the
      * callback. Only platforms with server authority support this.
      */
-    void applyValidationBlock(PlatformPlayer player, int x, int y, int z, String state, Runnable applied);
+    void applyValidationBlock(
+            ac.cult.cultac.platform.api.player.PlatformPlayer player,
+            int x,
+            int y,
+            int z,
+            String state,
+            Runnable applied);
 
     double getTPS();
 

@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.floodgate;
 
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -97,6 +98,7 @@ public final class GeyserUtil {
     }
 
     private static boolean isGeyserPluginEnabled() {
-        return GeyserPresence.enabled();
+        var plugins = CultAPI.INSTANCE.getPluginManager();
+        return plugins.isPluginEnabled("Geyser-Spigot") || plugins.isPluginEnabled("Geyser-Velocity");
     }
 }

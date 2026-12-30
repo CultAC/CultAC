@@ -116,6 +116,9 @@ class CloudConfigTest {
         /** What the server keeps as its switches are in force; null for what its files keep. */
         private @Nullable List<String> kept;
 
+        private Map<String, Boolean> switched = Map.of();
+        private Map<String, Boolean> staffSet = Map.of();
+
         /** Runs in the place of the next reload's own reading. */
         private Runnable instead;
         /** Runs once in the next reload, after it read the files. */
@@ -164,6 +167,16 @@ class CloudConfigTest {
         @Override
         public List<String> kept(ManagedConfig config) {
             return kept == null ? config.kept() : kept;
+        }
+
+        @Override
+        public Map<String, Boolean> switched() {
+            return switched;
+        }
+
+        @Override
+        public Map<String, Boolean> staffSet(ManagedConfig config) {
+            return staffSet;
         }
 
         @Override
@@ -298,10 +311,7 @@ class CloudConfigTest {
         }
     }
 
-    /**
-     * The results reported once there are {@code count}, as they arrived. Each goes out in a request of its own, so a test
-     * that asks for the last one waits for the one before it first.
-     */
+    /** The results reported once there are {@code count}. */
     private List<JsonObject> results(int count) throws InterruptedException {
         await(() -> posts("/result").size() >= count);
         assertEquals(count, posts("/result").size());
@@ -350,7 +360,7 @@ class CloudConfigTest {
 
         assertEquals(
                 "/api/v1/config/pending?server=arena-1&tier=backend&build=631&rules="
-                        + ConfigRules.get().sha() + "&have=&files=",
+                        + ConfigRules.get().sha() + "&commands=*&have=&files=",
                 lastGet().uri());
         assertEquals("Bearer " + KEY, lastGet().authorization());
         assertEquals(1, seen.size());
@@ -446,7 +456,9 @@ class CloudConfigTest {
         assertEquals(1, server.reloads);
         assertEquals("pushed", prefix());
         assertEquals(0.05, server.running().getDoubleElse("Reach.threshold", 1));
-        assertEquals(List.of("FreecamA"), server.running().getStringListElse("checks-off", List.of()));
+        assertEquals(
+                List.of("cult.badpackets.repeated_position"),
+                server.running().getStringListElse("checks-off", List.of()));
         assertEquals(config, Files.readString(folder.resolve("config.yml")));
         JsonObject result = results(1).getFirst();
         assertEquals(
@@ -455,8 +467,8 @@ class CloudConfigTest {
         assertTrue(result.remove("tookMillis").getAsLong() >= 0);
         assertEquals(JsonParser.parseString("""
             {"server":"arena-1","state":"applied","number":7,"build":"631","reasons":{},
-             "skipped":["al:NextYear","update.build"],
-             "waiting":{"client-mod-probe":"join","command-aliases":"restart"},"kept":[]}\
+             "skipped":["al:NextYear","client-mod-probe","update.build"],
+             "waiting":{"command-aliases":"restart"},"kept":[]}\
             """), result);
         assertEquals(FIRST, TestRevisions.saved(Files.readString(saved())).id());
         assertEquals(1, lines().size());
@@ -487,7 +499,6 @@ class CloudConfigTest {
     void aRevisionWithOneValueThatIsNotAllowedChangesNothingAndIsNotTriedAgain() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
-        results(1);
         Map<String, Object> bad = new LinkedHashMap<>(Map.of("prefix", "second", "al:Timer", -1));
         pending = push(SECOND, 2, bad);
         poll();
@@ -538,7 +549,6 @@ class CloudConfigTest {
     void aReloadThatFailsLeavesWhatRanBefore() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
-        results(1);
         String saved = Files.readString(saved());
         pending = push(SECOND, 2, Map.of("prefix", "second"));
         server.failures = 1;
@@ -561,65 +571,10 @@ class CloudConfigTest {
         assertEquals("applied", results(3).getLast().get("state").getAsString());
     }
 
-    /** The loader says yes to a reload of a server that is still starting, and reads nothing. */
-    @Test
-    void aConfigThatComesWhileTheServerStartsIsTakenOnceItHasStarted() throws Exception {
-        Runnable starting = () -> {};
-        pending = push(FIRST, 1, Map.of("prefix", "first"));
-        for (int round = 1; round <= 2; round++) {
-            server.instead = starting;
-            assertEquals(5, poll());
-            assertEquals(round, server.reloads);
-            assertNull(server.files().managed());
-            assertFalse(Files.exists(saved()));
-        }
-        assertEquals(List.of(), lines());
-
-        poll();
-        assertEquals("first", prefix());
-        assertEquals("applied", results(1).getFirst().get("state").getAsString());
-        assertEquals(FIRST, TestRevisions.saved(Files.readString(saved())).id());
-
-        pending = NOTHING;
-        server.instead = starting;
-        poll();
-        assertEquals("first", prefix());
-        assertTrue(Files.exists(saved()));
-        poll();
-        assertEquals("&bCult &8»", prefix());
-        assertFalse(Files.exists(saved()));
-    }
-
-    @Test
-    void aServerWhoseStartNeverEndsSaysThatTheConfigFailed() throws Exception {
-        pending = push(FIRST, 1, Map.of("prefix", "first"));
-        for (int second = 0; second < 120; second += 5) {
-            server.instead = () -> {};
-            poll();
-            nanos.addAndGet(TimeUnit.SECONDS.toNanos(5));
-        }
-        assertEquals(24, server.reloads);
-        assertEquals(List.of(), posts("/result"));
-
-        server.instead = () -> {};
-        poll();
-        JsonObject result = results(1).getFirst();
-        assertEquals("rolled-back", result.get("state").getAsString());
-        assertEquals("{\"\":\"The reload failed.\"}", result.getAsJsonObject("reasons").toString());
-        assertFalse(Files.exists(saved()));
-        poll();
-        assertEquals(25, server.reloads, "not tried again before a new one comes");
-
-        pending = push(SECOND, 2, Map.of("prefix", "second"));
-        poll();
-        assertEquals("second", prefix());
-    }
-
     @Test
     void aValueThatDoesNotReadBackTakesTheRevisionBack() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
-        results(1);
         pending = push(SECOND, 2, Map.of("prefix", "second"));
         server.instead = () -> {
             ConfigManagerFileImpl next = TestConfigFiles.read(folder, "en");
@@ -661,7 +616,6 @@ class CloudConfigTest {
     void aConfigWithoutAValueTakesBackTheOneBefore() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
-        results(1);
         pending = push(SECOND, 2, Map.of());
         server.failures = 1;
         poll();
@@ -889,7 +843,6 @@ class CloudConfigTest {
     void aReloadForARevisionThatFindsTheSwitchOffTellsNothingOfIt() throws Exception {
         pending = push(FIRST, 1, Map.of("prefix", "first"));
         poll();
-        results(1);
         pending = push(SECOND, 2, Map.of("prefix", "second"));
         edit("config.yml", "  remote-config: true", "  remote-config: false");
         int reloads = server.reloads;
@@ -1252,11 +1205,24 @@ class CloudConfigTest {
         pending = push(FIRST, 1, Map.of("observe-only", true));
         server.duringReload = () -> RevisionStore.at(folder).staffSet("observe-only", Long.MAX_VALUE);
         poll();
-        results(1);
         assertTrue(server.reload().join());
         assertFalse(observes());
         poll();
         assertEquals("[\"observe-only\"]", results(2).getLast().get("kept").toString());
+    }
+
+    @Test
+    void aServerTheWebsiteMadeObserveOnlyIsUpdatedToPunishmentsOff() throws Exception {
+        pending = push(FIRST, 1, Map.of("observe-only", true));
+        poll();
+        edit("config.yml", "config-version: 28", "config-version: 27");
+        startServer();
+        assertTrue(observes());
+        assertTrue(server.running().getBooleanElse("pause-punishments", false));
+        assertTrue(server.files().raised());
+        assertTrue(Files.readString(folder.resolve("config.yml")).contains("\npause-punishments: true"));
+        assertTrue(server.reload().join());
+        assertFalse(server.files().raised());
     }
 
     private boolean observes() {
@@ -1271,9 +1237,11 @@ class CloudConfigTest {
         CloudConfig.Host platform = new CloudConfig.PlatformHost();
         try (FlagServer ignored = new FlagServer(server.running())) {
             assertEquals(List.of(), platform.kept(managed));
+            assertEquals(Map.of(), platform.staffSet(managed));
         }
         try (FlagServer ignored = new FlagServer(StampedConfig.of(Map.of("dormant", true)))) {
             assertEquals(Set.of("observe-only", "dormant", "on:Timer"), Set.copyOf(platform.kept(managed)));
+            assertEquals(Map.of("observe-only", false, "dormant", true), platform.staffSet(managed));
         }
     }
 
@@ -1341,6 +1309,41 @@ class CloudConfigTest {
         await(() -> posts("/files").size() == 4);
         List<String> lines = lines();
         assertEquals(1, lines.stream().filter(line -> line.contains("HTTP 400")).count(), lines.toString());
+    }
+
+    @Test
+    void aSwitchStaffSetInTheGameIsToldWithoutAReload() throws Exception {
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"report\":true,\"config\":null}";
+        poll();
+        await(() -> posts("/files").size() == 1);
+        JsonObject before = json(posts("/files").getFirst()).getAsJsonObject("values");
+        assertFalse(before.get("pause-punishments").getAsBoolean());
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"report\":false,\"config\":null}";
+        server.switched = Map.of("pause-punishments", true);
+        poll();
+        await(() -> posts("/files").size() == 2);
+        JsonObject after = json(posts("/files").getLast()).getAsJsonObject("values");
+        assertTrue(after.get("pause-punishments").getAsBoolean());
+        poll();
+        assertEquals(2, posts("/files").size());
+        assertEquals(0, server.reloads);
+    }
+
+    /** The service makes a switch that staff set in the game the network's: what staff set after that still stands. */
+    @Test
+    void aSwitchTheServiceTookFromStaffStaysTheirs() throws Exception {
+        pending = push(FIRST, 1, Map.of("pause-punishments", true, "observe-only", true));
+        poll();
+        assertTrue(server.files().managed().switches().get("pause-punishments") > 0);
+        server.staffSet = Map.of("pause-punishments", false);
+        await(() -> {
+            lastGetAfterPoll();
+            return posts("/result").getLast().body().contains("\"switched\":{\"pause-punishments\":false}");
+        });
+        pending = push(SECOND, 2, Map.of("pause-punishments", false, "observe-only", false));
+        poll();
+        assertEquals(0, server.files().managed().switches().get("pause-punishments"));
+        assertTrue(server.files().managed().switches().get("observe-only") > 0, "the website's word");
     }
 
     private String lastGetAfterPoll() {

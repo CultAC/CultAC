@@ -175,6 +175,24 @@ public final class BackendTickEstimator implements AutoCloseable {
         windowMerges = 0;
     }
 
+    /**
+     * Ends the measurement of a stream whose ticks nobody reads; what the next {@link #onGameTime} starts is measured
+     * afresh.
+     */
+    public void pause() {
+        cancelTimer();
+        mode = Mode.FLUSH;
+        wave.clear();
+        unendedTrackingWave.clear();
+        windowGameTime = Long.MIN_VALUE;
+        windowMerges = 0;
+        unstableWindows = 0;
+        stableWindows = 0;
+        phaseSampleCount = 0;
+        phaseSampleNext = 0;
+        ticksPerSecond = Double.NaN;
+    }
+
     private void splitMergedTick() {
         windowMerges++;
         if (mode == Mode.FLUSH) fire();

@@ -34,6 +34,7 @@ import org.jetbrains.annotations.Nullable;
  * @param kept the keys the server's own files decide: those they keep for themselves, with one word for all of
  *     punishments.yml, and the switches staff set to something else since the revision did
  * @param switches when the server took each switch of the revision that staff set too, but those its files keep
+ * @param ban the command a ban without one of its own runs; null when the server has none it can run
  */
 public record ManagedConfig(
         @Nullable Revision revision,
@@ -42,7 +43,8 @@ public record ManagedConfig(
         Set<String> cloudOff,
         List<String> skipped,
         List<String> kept,
-        Map<String, Long> switches) {
+        Map<String, Long> switches,
+        @Nullable String ban) {
 
     /** A revision this server does not run: why, by key. */
     public static final class Refused extends Exception {
@@ -56,6 +58,11 @@ public record ManagedConfig(
         public Map<String, String> reasons() {
             return reasons;
         }
+    }
+
+    /** The command a ban without one of its own runs on a server whose {@code files} alone decide. */
+    public static String ban(ServerFiles files) {
+        return files.punishments().shared("ban");
     }
 
     private static final Set<String> LEVEL_FIELDS = Set.of("al", "ae", "dc", "de", "aw", "hi", "tx");
@@ -97,6 +104,15 @@ public record ManagedConfig(
         return List.copyOf(now);
     }
 
+    /** The settings of {@link #kept(Map, Set)} that staff switched, as they are in force: {@code settings} by their keys. */
+    public Map<String, Boolean> staffSet(Map<String, Boolean> settings) {
+        Map<String, Boolean> set = new LinkedHashMap<>();
+        settings.forEach((key, now) -> {
+            if (switches.containsKey(key) && !now.equals(revision.values().get(key))) set.put(key, now);
+        });
+        return set;
+    }
+
     /**
      * What this server runs when the revision it ran cannot be read: its own files, without the kicks, bans and other
      * commands the revision may have taken out of them.
@@ -113,7 +129,8 @@ public record ManagedConfig(
                 Set.of(),
                 List.of(),
                 List.of(),
-                Map.of());
+                Map.of(),
+                null);
     }
 
     /** Sorts the values of a revision and makes them into what the server runs. */
@@ -182,7 +199,8 @@ public record ManagedConfig(
                     cloudOff(),
                     List.copyOf(skipped),
                     List.copyOf(kept),
-                    Collections.unmodifiableMap(switches));
+                    Collections.unmodifiableMap(switches),
+                    shared("ban"));
         }
 
         // ---------------------------------------------------------------- the settings
@@ -215,7 +233,7 @@ public record ManagedConfig(
                 }
             });
             if (!offNow.equals(off))
-                settings.put(BaseConfigManager.CHECKS_OFF_KEY, CheckCatalog.names(offNow, nameVersion));
+                settings.put(BaseConfigManager.CHECKS_OFF_KEY, List.copyOf(offNow));
             return settings;
         }
 
@@ -329,11 +347,15 @@ public record ManagedConfig(
             if (part(id, "min") instanceof Integer minimum
                     && minimum != file.rule().minimumChecks()) return true;
             if ("each".equals(part(id, "mode"))) return true;
-            if (part(id, "steps") instanceof List<?> steps
-                    && !Step.of(steps)
-                            .equals(file.steps().stream().map(FileStep::step).toList())) return true;
+            if (part(id, "steps") instanceof List<?> steps && !same(Step.of(steps), file.steps())) return true;
             return members(id).entrySet().stream()
                     .anyMatch(member -> differs(member.getKey(), member.getValue(), file));
+        }
+
+        private static boolean same(List<Step> given, List<FileStep> file) {
+            if (given.size() != file.size()) return false;
+            for (int i = 0; i < given.size(); i++) if (!file.get(i).is(given.get(i))) return false;
+            return true;
         }
 
         /** Whether a group that holds {@code check}, or does not, is another than its {@code file}'s or an empty one. */

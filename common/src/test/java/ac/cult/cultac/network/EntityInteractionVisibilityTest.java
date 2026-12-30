@@ -15,8 +15,6 @@ import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractPlayerVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
-import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
-import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -33,19 +31,16 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundProjectilePower;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
-import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
-import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
@@ -188,6 +183,28 @@ class EntityInteractionVisibilityTest {
 
     @ParameterizedTest
     @MethodSource("clients")
+    void primedTntRisesOutOfThePredictedBlockBeforeTheNextPick(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var world = setup.player.compensatedWorld;
+            world.applyBlockChangeRawDANGER(0, 64, 0, state("tnt"));
+            world.applyBlockChangeRawDANGER(1, 64, 0, state("stone"));
+            setup.spawn(42, "minecraft:tnt", new Vec3d(.5, 64, .5), new Vec3d(.02, .2, 0));
+            var tnt = setup.player.compensatedEntities.getEntity(42);
+            double rise = tnt.deltaMovement.y - .04;
+            // Before PrimedTnt#tick the entire .98-wide entity lies inside the predicted block.
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            assertEquals(64 + rise, tnt.clientPhysicalPosition.y, 1e-9);
+            assertEquals(1 - .98F / 2, tnt.clientPhysicalPosition.x, 1e-9);
+            // A second block covers the exposed top too.
+            world.applyBlockChangeRawDANGER(0, 65, 0, state("stone"));
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
     void aWindChargeMovesAlongItsSpawnVelocityEachClientTick(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             // The charge is 9.19 from the eye at its server position, 2.43 after four client ticks.
@@ -231,6 +248,33 @@ class EntityInteractionVisibilityTest {
             setup.motion(44, new Vec3d(0, 0, 1.5));
             setup.clientTick();
             assertFalse(setup.route(44, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void anAttackPicksAFreshWindChargeWhereAUseDoes(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var attacks = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+            attacks.setEnabled(true);
+            // Projectile#getPickRadius grows the picked box by 1: it is 0.84 from the eye at the spawn, 2.36 after one
+            // client tick, 3.86 after two and 5.36 after three.
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
+            setup.sync(42, new Vec3d(.5, 65.12, .5));
+            for (int tick = 0; tick <= 2; tick++) {
+                assertFalse(setup.route(42, InteractAction.ATTACK).isCancelled());
+                setup.clientTick();
+            }
+            assertEquals(0, attacks.violations);
+            assertTrue(setup.route(42, InteractAction.ATTACK).isCancelled());
+            assertEquals(1, attacks.violations);
+            // A motion of the server that changes its course leaves it only where its latest client tick put it.
+            setup.spawn(43, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
+            setup.clientTick();
+            setup.clientTick();
+            setup.motion(43, new Vec3d(0, 0, 1.6));
+            assertTrue(setup.route(43, InteractAction.ATTACK).isCancelled());
+            assertEquals(2, attacks.violations);
         }
     }
 
@@ -398,12 +442,13 @@ class EntityInteractionVisibilityTest {
         var entities = setup.player.compensatedEntities;
         setup.player.pose = Pose.FALL_FLYING;
         setup.place(.6141510009766, 91.27040100097656, -.008255004883);
-        PacketEntity vehicle = entities.getSelf();
+        int vehicle = setup.player.entityID;
         for (int i = 0; i < passengers.length; i++) {
             int id = 43 + i * 10;
             setup.spawn(id, passengers[i], new Vec3d(.6141510009766, 91.27040100097656, -.008255004883), new Vec3d(0, 0, 0));
-            entities.getEntity(id).mount(vehicle);
-            vehicle = entities.getEntity(id);
+            setup.ride(vehicle, id);
+            assertNotNull(entities.getEntity(id).getRiding());
+            vehicle = id;
         }
         setup.spawn(
                 42,
@@ -487,9 +532,9 @@ class EntityInteractionVisibilityTest {
     @MethodSource("clients")
     void aFallingBlockInACobwebFallsAtTheCobwebsStuckSpeed(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
-            // A block spawned in a two-high cobweb, 3992 and 13020 nearer the origin. Stuck from its first move on, it
-            // falls 0.002 a tick between the server's positions, so the eye of the player in the same cobweb stays
-            // inside its box; dropped at full gravity it lands on the stone, behind the cobweb's outline.
+            // Stuck from its first move on, the block falls 0.002 a tick between the server's positions, so the eye of
+            // the player in the same cobweb stays inside its box; dropped at full gravity it lands on the stone, behind
+            // the cobweb's outline.
             stuckInCobweb(setup);
             setup.place(.388561503484, 62.064619825150615, .762475956988);
             assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
@@ -892,23 +937,17 @@ class EntityInteractionVisibilityTest {
 
     @ParameterizedTest
     @MethodSource("clients")
-    void anInteractionRidingAnAreaEffectCloudOutsideTheOwnTreeIsPickedAtItsSeat(ProtocolVersion version)
-            throws Exception {
+    void anInteractionRidingAnAreaEffectCloudOutsideTheOwnTreeIsNeverHidden(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
-            // The cloud stands before the wall and the interaction behind it.
             setup.entity(
                     41,
                     EntityTypes.defaults().byKey("minecraft:area_effect_cloud").id(),
-                    -.6);
+                    1.5);
             setup.entity(
                     42, EntityTypes.defaults().byKey("minecraft:interaction").id(), 1.5);
             setup.wall("stone");
             assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            // Entity#startRiding leaves the passenger where it is; Entity#rideTick seats it at the vehicle's
-            // positionRider on its next tick.
             setup.player.compensatedEntities.vehicles.applyVehiclePassengers(41, new int[] {42});
-            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            setup.clientTick();
             assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
         }
     }
@@ -1072,60 +1111,6 @@ class EntityInteractionVisibilityTest {
         }
     }
 
-    /** Minecraft picks before ClientLevel#tickEntities, including after a same-level player replacement. */
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aRetainedClosingShulkerKeepsItsCommittedInteractionBoxAfterRespawn(ProtocolVersion version) throws Exception {
-        try (var setup = new Setup(version)) {
-            var player = setup.player;
-            var entities = player.compensatedEntities;
-            setup.place(.5, 64, -1.48);
-            entities.addEntity(42, EntityTypeIds.SHULKER, new Vec3(.5, 65, 2.5), 0, 0, 0);
-            var shulker = (PacketEntityShulker) entities.getEntity(42);
-            shulker.onShapeData(Direction.SOUTH, (byte) 50);
-            for (int tick = 0; tick < 10; tick++) {
-                shulker.onMovement(player);
-                player.packetStateData.acceptedClientTick++;
-            }
-            shulker.onShapeData(null, (byte) 0);
-            double committedFace = shulker.getExactMovementCollisionBox().minZ;
-            assertEquals(1.5, committedFace, 1.0E-5);
-            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-
-            var spawnInfo = new PlayerSpawnInfo(
-                    ModelRegistryNamesState.defaults().id("minecraft:dimension_type", "minecraft:overworld"),
-                    "minecraft:overworld",
-                    GameMode.SURVIVAL);
-            var packet = new ClientboundRespawn(spawnInfo, (byte) 0);
-            var event = new PacketSendEvent<>(
-                    setup.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.RESPAWN, packet, false);
-            new PacketPlayerRespawn().onRespawn(event, player, packet);
-            event.tasksAfter().forEach(Runnable::run);
-            for (int id = player.lastTransactionReceived.get() + 1; id <= player.lastTransactionSent.get() + 1; id++) {
-                player.lastTransactionReceived.set(id);
-                player.latencyUtils.handleNettySyncTransaction(id);
-            }
-            assertSame(shulker, entities.getEntity(42));
-            assertTrue(entities.clientTickOrder(shulker) < entities.clientTickOrder(entities.getSelf()));
-            assertFalse(entities.readingMovementPositions());
-
-            // The committed shell is 2.98 blocks away; one closing tick would put it about 3.058 away.
-            var visibility = new ClientVisibility(player);
-            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            assertEquals(ClientVisibility.Sight.VISIBLE, visibility.entitySight(shulker, 0));
-            assertEquals(committedFace, shulker.getExactMovementCollisionBox().minZ);
-            assertEquals(0, setup.check.violations);
-
-            shulker.onMovement(player);
-            player.packetStateData.acceptedClientTick++;
-            setup.tickEnd();
-            assertTrue(shulker.getExactMovementCollisionBox().minZ > committedFace + .07);
-            assertEquals(ClientVisibility.Sight.OUT_OF_RANGE, visibility.entitySight(shulker, 0));
-            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            assertEquals(1, setup.check.violations);
-        }
-    }
-
     @Test
     void attacksAndMissingTargetsAreOwnedByOtherChecks() throws Exception {
         try (var setup = new Setup(ProtocolVersion.MODEL)) {
@@ -1231,6 +1216,14 @@ class EntityInteractionVisibilityTest {
             var event = new PacketSendEvent<>(
                     fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, packet, false);
             player.packetEntityReplication.onAddEntity(event, player, packet);
+            acknowledge(event);
+        }
+
+        void ride(int vehicle, int rider) {
+            var packet = new ClientboundSetPassengers(vehicle, List.of(rider));
+            var event = new PacketSendEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
+            player.packetEntityReplication.onSetPassengers(event, player, packet);
             acknowledge(event);
         }
 

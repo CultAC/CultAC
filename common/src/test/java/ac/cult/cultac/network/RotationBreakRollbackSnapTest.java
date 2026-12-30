@@ -27,12 +27,13 @@ class RotationBreakRollbackSnapTest {
     // Two ticks of fall into the broken block: (0 - 0.08) * 0.98F, then ((0 - 0.08) * 0.98F - 0.08) * 0.98F.
     private static final Vec3 FALL_1 = new Vec3(0.5, TOP.y - 0.0784000015258789, 0.5);
     private static final Vec3 FALL_2 = new Vec3(0.5, FALL_1.y - 0.1552320045166016, 0.5);
-    // East and 9.3 degrees up: from the eye on the block the ray enters UPPER's west face and passes over LOWER; from
-    // the eye FALL_2 left it enters LOWER's west face and leaves under UPPER.
+    // East and 11.4 degrees up, from the standing, crouching and swimming eyes: on the block only the standing eye
+    // reaches UPPER, through its underside, and every eye passes over LOWER; from FALL_2 every eye passes under UPPER
+    // and the swimming eye enters LOWER's west face.
     private static final float YAW = -90f;
-    private static final float PITCH = -9.3f;
-    private static final BlockPos LOWER = new BlockPos(3, JavaTickFixture.FLOOR_Y + 1, 0);
-    private static final BlockPos UPPER = new BlockPos(3, JavaTickFixture.FLOOR_Y + 2, 0);
+    private static final float PITCH = -11.4f;
+    private static final BlockPos LOWER = new BlockPos(4, JavaTickFixture.FLOOR_Y, 0);
+    private static final BlockPos UPPER = new BlockPos(2, JavaTickFixture.FLOOR_Y + 2, 0);
 
     @Test
     void aDigAfterTheSnapRaysFromTheSnappedEye() throws Exception {

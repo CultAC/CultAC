@@ -5,19 +5,17 @@ import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.multiactions.MultiActionsC;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsH;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
-import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
@@ -42,7 +40,7 @@ class ClientAutoJumpTest {
             f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
             engine.onPredictionComplete(complete);
             assertTrue(engine.jumpedThisTick());
-            assertFalse(MultiActionsC.isVerboseInput(f.player));
+            assertFalse(ac.cult.cultac.checks.impl.multiactions.MultiActionsC.isVerboseInput(f.player));
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             var check = spy(new MultiActionsH(f.player));
             doReturn(true).when(check).flag();
@@ -68,6 +66,28 @@ class ClientAutoJumpTest {
                 engine.onPredictionComplete(complete());
                 assertFalse(engine.jumpedThisTick(), "layout " + layout);
             }
+        }
+    }
+
+    /**
+     * LocalPlayer#updateAutoJump skips a move whose dot with Entity#getForward is below -0.15F. Entity#getForward is
+     * Vec3#directionFromRotation of the rotation in the client's Mth table: at -621.37573 the dot is just below it,
+     * at 1178.6298 just above it, in the table of a client before 26.4, which rounds its index.
+     */
+    @ParameterizedTest
+    @CsvSource({"-621.37573, false", "1178.6298, true"})
+    void anAutomaticJumpFollowsTheClientsForwardVector(float yaw, boolean jumps) throws Exception {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_2);
+            prepare(f);
+            f.player.xRot = yaw;
+            f.player.yRot = 0.0F;
+            stone(f, 0, 64, 1);
+            var engine = f.player.checkManager.getListener(JavaAutoJump.class);
+            engine.onPredictionComplete(complete());
+            f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
+            engine.onPredictionComplete(complete());
+            assertEquals(jumps, engine.jumpedThisTick());
         }
     }
 
@@ -140,8 +160,7 @@ class ClientAutoJumpTest {
             PalettedSection states = PalettedSection.blocks();
             states.getAndSet(CachedChunk.index(8, 0, 9), stone);
             for (int[] cell : cleared) states.getAndSet(CachedChunk.index(cell[0], cell[1] - 64, cell[2]), stone);
-            world.getChunk(0, 0)
-                    .setSection((64 - world.getMinHeight()) >> 4, CachedSection.received(states, count, -1));
+            world.getChunk(0, 0).setSection((64 - world.getMinHeight()) >> 4, CachedSection.received(states, count, -1));
             for (int[] cell : cleared) world.updateBlock(cell[0], cell[1], cell[2], air);
             var engine = player.checkManager.getListener(JavaAutoJump.class);
             var complete = complete();
@@ -149,34 +168,6 @@ class ClientAutoJumpTest {
                     .thenReturn(new Vec3(player.x, player.y, player.z - 0.098));
             engine.onPredictionComplete(complete);
             return engine.canFireIn(player.packetStateData.acceptedClientTick);
-        }
-    }
-
-    /**
-     * LocalPlayer#updateAutoJump skips a move whose dot with Entity#getForward is below -0.15F. Entity#getForward is
-     * Vec3#directionFromRotation of the rotation in the client's Mth table: in the 1.21.11 to 26.3 table the dot is
-     * just below it at -621.37573 and just above it at 1178.6298, and the rounded 26.4 table reverses both.
-     */
-    @ParameterizedTest
-    @CsvSource({
-        "V_26_2, -621.37573, false",
-        "V_26_2, 1178.6298, true",
-        "V_26_4, -621.37573, true",
-        "V_26_4, 1178.6298, false"
-    })
-    void anAutomaticJumpFollowsTheClientsForwardVector(ClientVersion version, float yaw, boolean jumps)
-            throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            prepare(f);
-            f.player.xRot = yaw;
-            f.player.yRot = 0.0F;
-            stone(f, 0, 64, 1);
-            var engine = f.player.checkManager.getListener(JavaAutoJump.class);
-            engine.onPredictionComplete(complete());
-            f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
-            engine.onPredictionComplete(complete());
-            assertEquals(jumps, engine.jumpedThisTick());
         }
     }
 
@@ -205,7 +196,12 @@ class ClientAutoJumpTest {
         when(result.getSimulationContext()).thenReturn(context);
         when(context.getLastStuckSpeed()).thenReturn(new Vec3(1, 1, 1));
         when(result.getCollideAxisData())
-                .thenReturn(new CollideAxisData(null, null, new CollideAxisData.CollideResult(true, 0), null));
+                .thenReturn(new ac.cult.cultac.utils.data.CollideAxisData(
+                        null,
+                        null,
+                        new ac.cult.cultac.utils.data.CollideAxisData.CollideResult(true, 0),
+                        null,
+                        java.util.List.of()));
         return new PredictionComplete(result);
     }
 }

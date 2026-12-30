@@ -132,6 +132,10 @@ class ClientEntityQueryCandidateTest {
         return f;
     }
 
+    static Vec3 position(double x, double y, double z) {
+        return new Vec3(x, y, z);
+    }
+
     /** Adds an entity and applies {@code moves} relative moves whose old locations stay possible. */
     static PacketEntity moving(JavaTickFixture f, int id, int type, Vec3 at, int moves) {
         var entities = f.player.compensatedEntities;
@@ -191,7 +195,9 @@ class ClientEntityQueryCandidateTest {
             if (random.nextInt(4) == 0) entity.onSecondTransaction();
             if (random.nextBoolean()) entity.onMovement(f.player, true);
             entity.actionPose = random.nextInt(4) == 0 ? EntityPose.SLEEPING : EntityPose.STANDING;
-            if (random.nextInt(5) == 0) entity.scale = random.nextFloat() * 2;
+            if (random.nextInt(5) == 0) {
+                entity.dimensionScale = entity.scale = random.nextFloat() * 2;
+            }
             entity.actionAlive = random.nextInt(5) > 0;
             if (entity instanceof PacketEntityHappyGhast ghast) {
                 ghast.staysStill = random.nextBoolean();
@@ -280,9 +286,8 @@ class ClientEntityQueryCandidateTest {
     }
 
     private static boolean present(CultPlayer player, PacketEntity entity) {
-        // Level#getEntities returns a passenger where its vehicle seats it; only a Bedrock rider has no seat here.
         return (!(entity instanceof PacketEntityPlayer remote) || remote.actionPresent)
-                && (!player.isBedrockMovement() || !player.compensatedEntities.isUntrackedRider(entity));
+                && !player.compensatedEntities.isUntrackedRider(entity);
     }
 
     private static boolean spectator(CultPlayer player, PacketEntity entity) {

@@ -85,7 +85,9 @@ public final class BedrockSlimePushSlowdownTest {
                 true,
                 BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
         assertTrue(result.predictedState().collisionFlags().onGround());
-        return BedrockForwardTick.finish(result, result.predictedState());
+        List<BedrockMovementState> finished = BedrockForwardTick.finish(result, result.predictedState());
+        assertEquals(1, finished.size());
+        return finished.getFirst();
     }
 
     private static WorldCollisionBox cube(BlockPosition position) {

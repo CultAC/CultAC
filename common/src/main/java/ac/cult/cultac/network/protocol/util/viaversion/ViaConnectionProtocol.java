@@ -1,11 +1,8 @@
 package ac.cult.cultac.network.protocol.util.viaversion;
 
-import com.viaversion.viaversion.api.platform.ViaChannelHandler;
+import com.viaversion.viaversion.platform.ViaDecodeHandler;
+import com.viaversion.viaversion.platform.ViaEncodeHandler;
 import io.netty.channel.Channel;
-import io.netty.channel.ChannelHandler;
-import io.netty.channel.ChannelInboundHandler;
-import io.netty.channel.ChannelOutboundHandler;
-import java.util.Map;
 
 /** Reads the original handshake from Via on this physical connection, never a UUID lookup. */
 public final class ViaConnectionProtocol {
@@ -15,15 +12,8 @@ public final class ViaConnectionProtocol {
     public static int originalProtocol(Channel channel) {
         // Plugins such as ProtocolLib hand out channel wrappers; Via keys its connection on the pipeline owner.
         channel = channel.pipeline().channel();
-        // Match Via's codecs by its handler interface: platforms bring their own codec classes (ViaSponge's encoder
-        // is a SpongeEncodeHandler, not a ViaEncodeHandler).
-        ViaChannelHandler decoder = null;
-        ViaChannelHandler encoder = null;
-        for (Map.Entry<String, ChannelHandler> entry : channel.pipeline()) {
-            if (!(entry.getValue() instanceof ViaChannelHandler via)) continue;
-            if (decoder == null && via instanceof ChannelInboundHandler) decoder = via;
-            if (encoder == null && via instanceof ChannelOutboundHandler) encoder = via;
-        }
+        var decoder = channel.pipeline().get(ViaDecodeHandler.class);
+        var encoder = channel.pipeline().get(ViaEncodeHandler.class);
         if (decoder == null && encoder == null) return -1;
         if (decoder == null
                 || encoder == null

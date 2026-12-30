@@ -38,7 +38,8 @@ public class Check extends CultProcessor implements AbstractCheck {
     public double violations;
     private long lastViolationTime;
     private boolean lastFlagStoredBinaryVerbose;
-    private final VerboseBuf verbose = new VerboseBuf();
+    @Getter(AccessLevel.NONE)
+    private @Nullable VerboseBuf verbose;
 
     // Touched only on the player's packet thread, and only while a FlagArbiter defers flags.
     @Getter(AccessLevel.NONE)
@@ -80,6 +81,12 @@ public class Check extends CultProcessor implements AbstractCheck {
     /** {@link CloudVerboseOnly}: the check's flags reach the player's observer and nothing else. */
     private final boolean cloudVerboseOnly;
 
+    @Getter(AccessLevel.NONE)
+    private final boolean readsRide;
+
+    @Getter(AccessLevel.NONE)
+    private final boolean runsInLobby;
+
     /** config.yml's {@value #SKIP_UNHELD_KEY}: a check no punishments.yml group holds stops running and recording. */
     @Getter(AccessLevel.NONE)
     private boolean skipUnheld;
@@ -104,7 +111,7 @@ public class Check extends CultProcessor implements AbstractCheck {
 
         final CheckData checkData = this.getClass().getAnnotation(CheckData.class);
         if (checkData != null) {
-            this.names = CheckNames.of(checkData);
+            this.names = CheckNames.forClass(this.getClass());
             this.declaredConfigName = checkData.configName();
             this.defaultDecay = checkData.decay();
             this.defaultSetbackVL = checkData.setback();
@@ -124,6 +131,8 @@ public class Check extends CultProcessor implements AbstractCheck {
         }
         this.runsUnheld = runsUnheld(names, getClass());
         this.cloudVerboseOnly = getClass().isAnnotationPresent(CloudVerboseOnly.class);
+        this.readsRide = getClass().isAnnotationPresent(ReadsRide.class);
+        this.runsInLobby = getClass().isAnnotationPresent(RunsInLobby.class);
 
         reload();
     }
@@ -143,6 +152,8 @@ public class Check extends CultProcessor implements AbstractCheck {
         this.stableKey = Objects.requireNonNull(checkInfo.getStableKey(), "checkInfo.stableKey");
         this.runsUnheld = runsUnheld(names, getClass());
         this.cloudVerboseOnly = getClass().isAnnotationPresent(CloudVerboseOnly.class);
+        this.readsRide = getClass().isAnnotationPresent(ReadsRide.class);
+        this.runsInLobby = getClass().isAnnotationPresent(RunsInLobby.class);
 
         reload();
     }
@@ -219,6 +230,11 @@ public class Check extends CultProcessor implements AbstractCheck {
      */
     protected void onResume() {}
 
+    /** The player leaves a lobby server, where the check's handlers did not run. On the player's packet owner. */
+    public final void lobbyLeft() {
+        if (runs) onResume();
+    }
+
     /** Whether punishments.yml lets the check record flags: a group holds it, or {@value #SKIP_UNHELD_KEY} is off. */
     private boolean records() {
         return isEnabled || !skipUnheld;
@@ -283,7 +299,18 @@ public class Check extends CultProcessor implements AbstractCheck {
                 && !player.isDisabled()
                 && !player.noModifyPacketPermission
                 && !noModifyPacketPermission
-                && !exemptPermission;
+                && !exemptPermission
+                && !rideUntracked();
+    }
+
+    /** Whether the player is on a lobby server, where only a {@link RunsInLobby} check has all its evidence. */
+    private boolean stoppedInLobby() {
+        return !runsInLobby && player.inLobby();
+    }
+
+    /** Whether the check reads the player's ride, which goes over a display nothing tracks: see {@link ReadsRide}. */
+    private boolean rideUntracked() {
+        return readsRide && player.compensatedEntities.displays.carrySelfUntracked();
     }
 
     /**
@@ -382,6 +409,12 @@ public class Check extends CultProcessor implements AbstractCheck {
         return recordFlag(binary, alertText, null);
     }
 
+    /** Flags as {@link #flag(Verbose.Writer)} does and gives the player's observer {@code recorded}. */
+    protected final boolean flagRecording(@NotNull Verbose.Writer verbose, @NotNull Supplier<String> recorded) {
+        BinaryVerbose binary = lazyVerbose(verbose);
+        return recordFlag(binary, binary.rendered(), memoize(recorded));
+    }
+
     /** Flags as {@link #flag(Verbose.Writer, Supplier)} does and gives the player's observer {@code recorded}. */
     public final boolean flag(
             @NotNull Verbose.Writer verbose, @NotNull Supplier<String> alertText, @NotNull Supplier<String> recorded) {
@@ -391,23 +424,20 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     /**
      * Whether a flag of this check reaches its consumers: false while {@value #SKIP_UNHELD_KEY} is on and no
-     * punishments.yml group holds it, the player is disabled or exempt from it, the check is switched off, or it is on
-     * trial.
+     * punishments.yml group holds it, the player is disabled or exempt from it, the check is switched off or stopped on
+     * the player's lobby server, or it is on trial.
      */
     public final boolean canRecordFlags() {
         return !cloudVerboseOnly && records() && flagsApply();
     }
 
-    private boolean flagsApply() {
+    protected final boolean flagsApply() {
         return !switchedOff
+                && !stoppedInLobby()
                 && !player.isDisabled()
                 && (!experimental || player.isExperimentalChecks())
-                && !exemptPermission;
-    }
-
-    /** Whether a violation of this check may set back: a flag of it reaches its consumers or counts unheld. */
-    protected final boolean flagsCount() {
-        return !cloudVerboseOnly && flagsApply() && (records() || runsUnheld);
+                && !exemptPermission
+                && !rideUntracked();
     }
 
     /**
@@ -417,7 +447,8 @@ public class Check extends CultProcessor implements AbstractCheck {
      */
     private boolean observeFlag(@NotNull Supplier<String> verbose) {
         PlayerObserver observer = player.observer;
-        if (observer == null || switchedOff || player.isDisabled() || exemptPermission) return false;
+        if (observer == null || switchedOff || player.isDisabled() || exemptPermission || rideUntracked()) return false;
+        if (stoppedInLobby()) return false;
         observer.flagged(this, ++observedViolations, verbose);
         return false;
     }
@@ -464,7 +495,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         Supplier<String> rendered = verbose.rendered();
         byte[] verboseData = verbose.data();
 
-        if (cloudVerboseOnly) return observeFlag(rendered);
+        if (cloudVerboseOnly) return observeFlag(recorded != null ? recorded : rendered);
         if (!canRecordFlags()) return countUnheldFlag(); // Avoid calling event if disabled
 
         if (FLAG_CHANNEL.fire(
@@ -535,7 +566,12 @@ public class Check extends CultProcessor implements AbstractCheck {
     }
 
     protected final @NotNull VerboseBuf verbose() {
-        return verbose;
+        VerboseBuf buffer = verbose;
+        if (buffer == null) {
+            buffer = new VerboseBuf();
+            verbose = buffer;
+        }
+        return buffer;
     }
 
     public final boolean flagWithSetback() {
@@ -618,6 +654,7 @@ public class Check extends CultProcessor implements AbstractCheck {
                 && !switchedOff
                 && !noSetbackPermission
                 && !player.isObserveOnly()
+                && !rideUntracked()
                 && violations + deferredFlags > setbackVL;
     }
 
@@ -625,6 +662,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         return !cloudVerboseOnly
                 && !switchedOff
                 && !noSetbackPermission
+                && !rideUntracked()
                 && player.getSetbackTeleportUtil().executeViolationSetback(this);
     }
 

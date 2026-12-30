@@ -27,7 +27,7 @@ public final class LoginCodec implements PacketCodec<ClientboundLogin> {
         boolean showDeathScreen = input.readBoolean();
         input.readBoolean(); // Limited crafting
         return new ClientboundLogin(
-                playerId, showDeathScreen, SpawnInfoCodec.read(input, context.version()), chunkRadius);
+                playerId, showDeathScreen, chunkRadius, SpawnInfoCodec.read(input, context.version()));
     }
 
     @Override

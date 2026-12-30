@@ -11,6 +11,10 @@ class EnglishDefaultsTest {
             "alerts-format",
             "alerts-format-proxy",
             "alerts-format-suspected",
+            "cloud-ban",
+            "cloud-ban-failed",
+            "cloud-ban-hover-page",
+            "cloud-ban-withheld",
             "experimental-symbol",
             "info-button-all",
             "info-button-all-hover",
@@ -24,7 +28,6 @@ class EnglishDefaultsTest {
             "info-experimental-note",
             "info-former-names",
             "info-group",
-            "info-group-empty",
             "info-group-header",
             "info-group-hover",
             "info-groups-header",
@@ -54,10 +57,14 @@ class EnglishDefaultsTest {
         for (String key : MESSAGE_STRINGS)
             assertFalse(EnglishDefaults.string("messages", key).isEmpty(), key);
         assertFalse(EnglishDefaults.stringList("messages", "info-check").isEmpty());
+        assertFalse(EnglishDefaults.stringList("messages", "cloud-ban-hover").isEmpty());
     }
 
     @Test
     void everyDiscordKeyResolves() {
-        assertFalse(EnglishDefaults.stringList("discord", "violation-content").isEmpty());
+        for (String key : List.of("violation-content", "ban-content", "ban-failed-content"))
+            assertFalse(EnglishDefaults.stringList("discord", key).isEmpty(), key);
+        for (String key : List.of("ban-title", "ban-failed-title", "ban-replay-link", "ban-page-link"))
+            assertFalse(EnglishDefaults.string("discord", key).isEmpty(), key);
     }
 }

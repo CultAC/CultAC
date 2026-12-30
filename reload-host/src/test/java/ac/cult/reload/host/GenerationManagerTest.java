@@ -10,7 +10,6 @@ import ac.grim.grimac.api.GrimUser;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
@@ -44,7 +43,6 @@ class GenerationManagerTest {
                 getClass().getClassLoader(),
                 reports::add);
         manager.connectionResolver(connection -> controls.get("upstream:" + connection));
-        manager.sessionClosures(connection -> (CompletionStage<?>) controls.get("closed:" + connection));
         manager.loadInitial(Files.newInputStream(bundled));
         manager.startInitial();
         return manager;
@@ -306,30 +304,6 @@ class GenerationManagerTest {
     }
 
     @Test
-    void runtimeReleaseOfAPinnedUpstreamBeforeTranslatedHandoffEndsItsLease() throws Exception {
-        var manager = start();
-        var cleanup = new CompletableFuture<Void>();
-        try {
-            var uuid = UUID.randomUUID();
-            assertTrue(host("initial").pin("bedrock"));
-            controls.put("upstream:java", "bedrock");
-            manager.attach("java", uuid);
-            artifact("v2.jar", "2", "v2", "paper");
-            await(manager.update("v2.jar"));
-            host("initial").release("bedrock", cleanup);
-            assertFalse(manager.handoff("java", uuid));
-            cleanup.complete(null);
-            await(manager.disconnect("java"));
-            eventually(() -> manager.ownerOf("bedrock") == null);
-            eventually(() -> events.contains("initial:close") && manager.status().size() == 1);
-            assertTrue(manager.status().getFirst().contains("sessions=0"));
-        } finally {
-            cleanup.complete(null);
-            await(manager.stop());
-        }
-    }
-
-    @Test
     void failedTranslatedAdoptionCleansBothTransports() throws Exception {
         var manager = start();
         try {
@@ -389,7 +363,7 @@ class GenerationManagerTest {
     void hungStartIsFencedWithoutBlockingLaterUpdates() throws Exception {
         var manager = start();
         try {
-            manager.lifecycleTimeout(Duration.ofMillis(300));
+            manager.lifecycleTimeout(java.time.Duration.ofMillis(300));
             var hung = new CompletableFuture<Void>();
             controls.put("start:hung", hung);
             artifact("hung.jar", "2", "hung", "paper");
@@ -414,7 +388,7 @@ class GenerationManagerTest {
         var release = new CompletableFuture<Void>();
         var entered = new CompletableFuture<Void>();
         try {
-            manager.lifecycleTimeout(Duration.ofMillis(300));
+            manager.lifecycleTimeout(java.time.Duration.ofMillis(300));
             controls.put("superseded:initial", release);
             controls.put("entered:superseded:initial", entered);
             artifact("next.jar", "2", "next", "paper");
@@ -440,7 +414,7 @@ class GenerationManagerTest {
     void hungStopKeepsLoaderOpenUntilItFinishes() throws Exception {
         var manager = start();
         try {
-            manager.lifecycleTimeout(Duration.ofMillis(300));
+            manager.lifecycleTimeout(java.time.Duration.ofMillis(300));
             var stopping = new CompletableFuture<Void>();
             controls.put("close:initial", stopping);
             artifact("v2.jar", "2", "v2", "paper");
@@ -602,6 +576,11 @@ class GenerationManagerTest {
         } finally {
             await(manager.stop());
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private HostContext host(String variant) {
+        return ((WeakReference<HostContext>) controls.get("host:" + variant)).get();
     }
 
     @Test
@@ -961,6 +940,51 @@ class GenerationManagerTest {
     }
 
     @Test
+    void aUserNamedAfterTheirConnectionWasUnboundIsNotKeptByTheRunningGeneration() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("gone", UUID.randomUUID());
+            controls.put("late:gone", true);
+            await(manager.disconnect("gone"));
+
+            assertEquals("initial", controls.get("late-name:gone"), "a late event still names the user");
+            controls.remove("late-handle:gone");
+            var user = (WeakReference<?>) controls.get("late-user:gone");
+            eventually(() -> {
+                System.gc();
+                return user.get() == null;
+            });
+            assertEquals(1, manager.status().size(), "the generation that made the handle still runs");
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void aHandleMadeAfterTheUnbindLetsGoOfItsGenerationOnceThatRetires() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("old", UUID.randomUUID());
+            controls.put("late:old", true);
+            @SuppressWarnings("unchecked")
+            var loader = (WeakReference<ClassLoader>) controls.get("loader:initial");
+            artifact("new.jar", "2", "new", "paper");
+            await(manager.update("new.jar"));
+            await(manager.disconnect("old"));
+            eventually(() -> manager.status().size() == 1);
+
+            var held = (GrimUser) controls.get("late-handle:old");
+            assertThrows(RuntimeException.class, held::getName);
+            eventually(() -> {
+                System.gc();
+                return loader.get() == null;
+            });
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void admittedConnectionKeepsItsOwnerWhenPublicationRacesWithAttach() throws Exception {
         var manager = start();
         var release = new CompletableFuture<Void>();
@@ -1106,71 +1130,6 @@ class GenerationManagerTest {
         assertThrows(ExecutionException.class, () -> await(stopped));
         assertTrue(manager.status().getFirst().contains("CLEANUP_FAILED"));
         assertFalse(events.contains("initial:close"));
-    }
-
-    @SuppressWarnings("unchecked")
-    private HostContext host(String variant) {
-        return ((WeakReference<HostContext>) controls.get("host:" + variant)).get();
-    }
-
-    @Test
-    void aPinnedSessionThatClosesWithoutItsDisconnectEventReleasesItsLease() throws Exception {
-        var manager = start();
-        var closed = new CompletableFuture<Void>();
-        var live = new CompletableFuture<Void>();
-        controls.put("closed:bedrock", closed);
-        controls.put("closed:live", live);
-        try {
-            assertTrue(host("initial").pin("bedrock"));
-            assertTrue(host("initial").pin("live"));
-            artifact("v2.jar", "2", "v2", "paper");
-            await(manager.update("v2.jar"));
-            assertEquals(2, manager.drainingSessions());
-            closed.complete(null);
-            eventually(() -> manager.drainingSessions() == 1);
-            assertTrue(events.contains("initial:disconnect:bedrock"));
-            assertNull(manager.ownerOf("bedrock"));
-            assertNotNull(manager.ownerOf("live"));
-            assertFalse(events.contains("initial:close"));
-            live.complete(null);
-            eventually(() -> manager.drainingSessions() == 0);
-            eventually(
-                    () -> events.contains("initial:close") && manager.status().size() == 1);
-            assertTrue(reports.stream().noneMatch(line -> line.contains("cleanup failed")));
-        } finally {
-            await(manager.stop());
-        }
-    }
-
-    @Test
-    void aHandedOffPinnedSessionDoesNotKeepItsFirstLoaderWhileItsCloseIsPending() throws Exception {
-        var manager = start();
-        var closed = new CompletableFuture<Void>();
-        controls.put("closed:bedrock", closed);
-        try {
-            var uuid = UUID.randomUUID();
-            assertTrue(host("initial").pin("bedrock"));
-            controls.put("upstream:java", "bedrock");
-            manager.attach("java", uuid);
-            @SuppressWarnings("unchecked")
-            var loader = (WeakReference<ClassLoader>) controls.get("loader:initial");
-            artifact("v2.jar", "2", "v2", "paper");
-            await(manager.update("v2.jar"));
-            assertTrue(manager.handoff("java", uuid));
-            assertEquals(manager.currentId(), manager.ownerOf("bedrock"));
-            eventually(() -> events.contains("initial:close") && manager.status().size() == 1);
-            eventually(() -> {
-                System.gc();
-                return loader.get() == null;
-            });
-            assertFalse(closed.isDone());
-            closed.complete(null);
-            eventually(() -> manager.ownerOf("bedrock") == null);
-            assertTrue(events.contains("v2:disconnect:bedrock"));
-            assertFalse(events.contains("initial:disconnect:bedrock"));
-        } finally {
-            await(manager.stop());
-        }
     }
 
     @Test

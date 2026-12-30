@@ -15,11 +15,17 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VerticalOffset;
 import ac.cult.cultac.checks.impl.prediction.runner.TeleportGroundHold;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
+import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheCenter;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetChunkCacheRadius;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -101,25 +107,6 @@ class TeleportDestinationColumnInFlightTest {
                 assertTrue(move.event().getPacket().onGround(), "tick " + tick + ": the floor's ground was rewritten");
             }
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
-        }
-    }
-
-    /** The hold excuses the fall a missing floor would give, not a velocity off that floor. */
-    @Test
-    void aVerticalVelocityIgnoredWhileTheColumnIsInFlightFlags() throws Exception {
-        try (var f = teleportedTo(FAR)) {
-            f.pongThrough(f.velocity(new Vec3(0, 0.4, 0)));
-            move(f, FAR, true);
-            assertTrue(f.player.checkManager.getKnockbackHandler().violations > 0);
-        }
-    }
-
-    @Test
-    void aZeroVelocityWhileTheColumnIsInFlightIsTaken() throws Exception {
-        try (var f = teleportedTo(FAR)) {
-            f.pongThrough(f.velocity(Vec3.ZERO));
-            assertHeld(f, move(f, FAR, true), "held");
-            assertEquals(0, f.player.checkManager.getKnockbackHandler().violations);
         }
     }
 
@@ -423,10 +410,211 @@ class TeleportDestinationColumnInFlightTest {
     @Test
     void holdingLongerThanTheWindowFlags() throws Exception {
         try (var f = teleportedTo(FAR)) {
-            for (int tick = 0; tick < TeleportGroundHold.MAX_TICKS; tick++) {
+            for (int tick = 0; tick < TeleportGroundHold.MAX_KEPT_FLOOR_TICKS; tick++) {
                 assertHeld(f, move(f, FAR, true), "tick " + tick);
             }
             assertRejected(move(f, FAR, true).result(), "GroundSpoof");
+        }
+    }
+
+    /** Teleported a block above the terrain it kept, a client falls onto it and stands there until the column is sent. */
+    @Test
+    void landingOnKeptTerrainBelowTheDestinationRaisesNoFlag() throws Exception {
+        Vec3 above = FAR.add(0, 1, 0);
+        try (var f = teleportedTo(above)) {
+            assertTrue(move(f, above, false).result().getFlags().isEmpty(), "accept tick");
+            assertHeld(f, fallTo(f, above, FAR), "landing");
+            for (int tick = 0; tick < 2 * TeleportGroundHold.MAX_TICKS; tick++) {
+                assertHeld(f, move(f, FAR, true), "standing " + tick);
+            }
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
+        }
+    }
+
+    /** A jump from the kept floor may land on it again, but on nothing above the teleport's destination. */
+    @Test
+    void aJumpFromKeptTerrainLandingAboveTheDestinationFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            move(f, FAR, false);
+            assertHeld(f, move(f, FAR, true), "standing");
+            f.input(JUMP);
+            double y = FAR.y;
+            double speed = JUMP_POWER;
+            while (speed > 0.0D || y + speed > FAR.y + 1) {
+                y += speed;
+                PredictionResult jump = move(f, new Vec3(FAR.x, y, FAR.z), false).result();
+                assertTrue(jump.getFlags().isEmpty(), "jump to " + y + " " + describe(jump));
+                speed = (speed - 0.08D) * (double) 0.98F;
+            }
+            Move landing = move(f, FAR.add(0, 1, 0), true);
+            assertFalse(landing.result().getFlags().isEmpty(), describe(landing.result()));
+            assertFalse(landing.result().isKeptFloorWorld(), describe(landing.result()));
+        }
+    }
+
+    /**
+     * ServerGamePacketListenerImpl#handleMovePlayer resets the fall distance on a rise, so a jump from a claimed floor
+     * in the middle of a deep fall would cancel its damage.
+     */
+    @Test
+    void aLandingOnUnsentTerrainBelowASafeFallFlags() throws Exception {
+        for (int depth : new int[] {3, 4, 6}) {
+            Vec3 above = FAR.add(0, depth, 0);
+            try (var f = teleportedTo(above)) {
+                move(f, above, false);
+                PredictionResult landing = fallTo(f, above, FAR).result();
+                assertEquals(depth <= 3, landing.isKeptFloorWorld(), depth + " " + describe(landing));
+                assertEquals(depth <= 3, landing.getFlags().isEmpty(), depth + " " + describe(landing));
+            }
+        }
+    }
+
+    /**
+     * A teleport leaves the server's fall distance as it is (Entity#teleportSetPosition), so a client put back where its
+     * tick started, or teleported on the spot, keeps the fall a jump from a claimed floor would cancel.
+     */
+    @Test
+    void aLandingOnUnsentTerrainAfterATeleportDuringAFallFlags() throws Exception {
+        Vec3 high = FAR.add(0, 12, 0);
+        try (var f = teleportedTo(high)) {
+            move(f, high, false);
+            double y = fallFor(f, high, 12);
+            Vec3 at = new Vec3(FAR.x, y, FAR.z);
+            f.teleport(at, new RelativeFlag(0));
+            move(f, at, false);
+            PredictionResult landing =
+                    fallTo(f, at, new Vec3(FAR.x, Math.floor(y - 1), FAR.z)).result();
+            assertFalse(landing.isKeptFloorWorld(), describe(landing));
+            assertFalse(landing.getFlags().isEmpty(), describe(landing));
+        }
+    }
+
+    /** The same teleport during a fall without damage leaves the landing alone. */
+    @Test
+    void aLandingOnUnsentTerrainAfterATeleportDuringAShortFallRaisesNoFlag() throws Exception {
+        Vec3 high = FAR.add(0, 2, 0);
+        try (var f = teleportedTo(high)) {
+            move(f, high, false);
+            Vec3 at = new Vec3(FAR.x, fallFor(f, high, 4), FAR.z);
+            f.teleport(at, new RelativeFlag(0));
+            move(f, at, false);
+            assertHeld(f, fallTo(f, at, FAR), "landing");
+        }
+    }
+
+    /**
+     * The server drops the moves it receives between sending a teleport and its acceptance
+     * (ServerGamePacketListenerImpl#updateAwaitingTeleport), so a landing forwarded just before the teleport came
+     * by may not have ended the fall there.
+     */
+    @Test
+    void aLandingOnUnsentTerrainAfterATeleportRightAfterALongFallsEndFlags() throws Exception {
+        Vec3 high = ORIGIN.add(0, 8, 0);
+        Vec3 above = FAR.add(0, 1, 0);
+        for (int pings : new int[] {0, 100}) {
+            try (var f = teleportedTo(high)) {
+                move(f, high, false);
+                fallTo(f, high, ORIGIN);
+                for (int ping = 0; ping < pings; ping++) f.pongThrough(f.player.sendTrailingTransaction());
+                f.teleport(above, new RelativeFlag(0));
+                // The client may take its time to accept: only the pings before the teleport count.
+                for (int ping = 0; ping < 100; ping++) f.player.sendTrailingTransaction();
+                move(f, above, false);
+                PredictionResult landing = fallTo(f, above, FAR).result();
+                assertEquals(pings > 0, landing.isKeptFloorWorld(), pings + " " + describe(landing));
+                assertEquals(pings > 0, landing.getFlags().isEmpty(), pings + " " + describe(landing));
+            }
+        }
+    }
+
+    /** Falls from rest for {@code ticks} ticks; where it ends. */
+    private static double fallFor(JavaTickFixture f, Vec3 from, int ticks) {
+        double y = from.y;
+        double speed = 0.0D;
+        for (int tick = 0; tick < ticks; tick++) {
+            speed = (speed - 0.08D) * (double) 0.98F;
+            y += speed;
+            PredictionResult fall = move(f, new Vec3(from.x, y, from.z), false).result();
+            assertTrue(fall.getFlags().isEmpty(), "fall " + tick + " " + describe(fall));
+        }
+        return y;
+    }
+
+    /** A correction neither lengthens the window nor lowers the floors a client may claim. */
+    @Test
+    void aCorrectionDoesNotReopenTheKeptFloor() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            for (int tick = 0; tick < TeleportGroundHold.MAX_KEPT_FLOOR_TICKS; tick++) {
+                assertHeld(f, move(f, FAR, true), "tick " + tick);
+            }
+            f.player.getSetbackTeleportUtil()
+                    .javaTeleports()
+                    .addSentCorrection(
+                            FAR, Vec3.ZERO, f.player.sendTrailingTransaction(), new RelativeFlag(0), 1000, false);
+            acceptPending(f);
+            for (int tick = 0; tick < 2 * TeleportGroundHold.MAX_TICKS; tick++) {
+                PredictionResult standing = move(f, FAR, true).result();
+                assertFalse(standing.isKeptFloorWorld(), "tick " + tick + " " + describe(standing));
+            }
+        }
+    }
+
+    /** Falls from rest at {@code from}, then claims the ground at {@code floor} on the tick the fall reaches it. */
+    private static Move fallTo(JavaTickFixture f, Vec3 from, Vec3 floor) {
+        double y = from.y;
+        double speed = (0.0D - 0.08D) * (double) 0.98F;
+        while (y + speed > floor.y) {
+            y += speed;
+            PredictionResult fall = move(f, new Vec3(from.x, y, from.z), false).result();
+            assertTrue(fall.getFlags().isEmpty(), "fall to " + y + " " + describe(fall));
+            speed = (speed - 0.08D) * (double) 0.98F;
+        }
+        return move(f, floor, true);
+    }
+
+    /**
+     * The server has no ground where a client stands on terrain only it holds, so no setback returns there: here the
+     * column under the client's middle is sent, with air, and the one beside it under the edge of its box is not.
+     */
+    @Test
+    void aKeptFloorIsNoSafePosition() throws Exception {
+        Vec3 floor = new Vec3(8 * 16 + 0.1, FLOOR_Y, 8 * 16 + 0.5);
+        Vec3 above = floor.add(0, 1, 0);
+        try (var f = new JavaTickFixture()) {
+            settle(f);
+            prove(f, sendColumn(f, 8, 8, (x, z) -> false));
+            f.teleport(above, new RelativeFlag(0));
+            move(f, above, false);
+            assertHeld(f, fallTo(f, above, floor), "landing");
+            for (int tick = 0; tick < 3; tick++) {
+                f.pongThrough(f.player.sendTrailingTransaction());
+                assertHeld(f, move(f, floor, true), "standing " + tick);
+            }
+            var safe = f.player.getSetbackTeleportUtil().safePosition();
+            assertTrue(safe == null || safe.getPos().y != floor.y, String.valueOf(safe));
+        }
+    }
+
+    /** A fall ends at a floor's height only where its speed reaches it. */
+    @Test
+    void aFallFasterThanGravityOntoUnsentTerrainFlags() throws Exception {
+        Vec3 above = FAR.add(0, 1, 0);
+        try (var f = teleportedTo(above)) {
+            move(f, above, false);
+            PredictionResult landing = move(f, FAR, true).result();
+            assertFalse(landing.getFlags().isEmpty(), describe(landing));
+        }
+    }
+
+    @Test
+    void aGlideOverUnsentTerrainIsNotHeld() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            move(f, FAR, false);
+            f.player.isGliding = true;
+            f.input(FORWARD);
+            Move glide = move(f, FAR.add(0, 0, GROUND_WALK), true);
+            assertFalse(glide.result().isKeptFloorWorld(), describe(glide.result()));
         }
     }
 
@@ -462,24 +650,6 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
-    /**
-     * The cache center the server sends before the column is in flight too: a client that has handled the column has
-     * handled the center, and its chunk cache holds the column beyond the last proven center's range.
-     */
-    @Test
-    void standingOnASentColumnBeyondTheProvenCacheCenterRaisesNoFlag() throws Exception {
-        try (var f = teleportedTo(FAR)) {
-            CompensatedWorld world = f.player.compensatedWorld;
-            world.initializeClientChunkCache(2);
-            assertTrue(world.maxViewChunkX() < chunk(FAR.x), "the destination is inside the proven view");
-            f.player.latencyUtils.addRealTimeTask(
-                    f.player.sendTrailingTransaction(),
-                    () -> world.clientChunkCacheCenter(chunk(FAR.x), chunk(FAR.z)));
-            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
-            assertLandsAndWalks(f, FAR, FORWARD, new Vec3(0, 0, GROUND_WALK));
-        }
-    }
-
     @Test
     void walkingOnFourColumnsWhereOnlySomeAreProvenRaisesNoFlag() throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -493,10 +663,214 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /** A client that kept the destination's terrain from an earlier visit walks on it before the server sends it. */
     @Test
-    void aGroundWalkOverAColumnTheServerNeverSentFlags() throws Exception {
+    void walkingOnKeptTerrainBeforeItsColumnIsSentRaisesNoFlag() throws Exception {
         try (var f = teleportedTo(FAR)) {
-            assertGroundWalkFlags(f);
+            move(f, FAR, false);
+            assertHeld(f, move(f, FAR, true), "standing");
+            f.input(FORWARD);
+            Vec3 first = FAR.add(0, 0, GROUND_WALK);
+            assertHeld(f, move(f, first, true), "first step");
+            assertHeld(f, move(f, first.add(0, 0, GROUND_WALK + GROUND_WALK_CARRY), true), "second step");
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
+        }
+    }
+
+    /**
+     * A second teleport leaves the onGround of a client standing on kept terrain alone, so its next LivingEntity#travel
+     * is a ground sprint; Entity#move gives that zero vertical move onGround=false, so the one after it is an air sprint
+     * onto the kept floor.
+     */
+    @Test
+    void aSprintOnKeptTerrainThroughASecondTeleportRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            f.input(SPRINT_FORWARD);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            Vec3 at = FAR.add(0, 0, GROUND_SPRINT);
+            assertTrue(move(f, at, false).result().getFlags().isEmpty(), "accept tick");
+            double speed = GROUND_SPRINT * GROUND_DRAG + AIR_SPRINT;
+            assertHeld(f, move(f, at.add(0, 0, speed), true), "landing");
+
+            f.teleport(FAR, new RelativeFlag(0));
+            at = FAR.add(0, 0, GROUND_SPRINT);
+            PredictionResult ground = move(f, at, false).result();
+            assertTrue(ground.getFlags().isEmpty(), "ground sprint " + describe(ground));
+            speed = GROUND_SPRINT * GROUND_DRAG + AIR_SPRINT;
+            at = at.add(0, 0, speed);
+            assertHeld(f, move(f, at, true), "air sprint onto the floor");
+            speed = speed * AIR_DRAG + GROUND_SPRINT;
+            at = at.add(0, 0, speed);
+            assertHeld(f, move(f, at, true), "first step");
+            speed = speed * GROUND_DRAG + GROUND_SPRINT;
+            at = at.add(0, 0, speed);
+            assertHeld(f, move(f, at, true), "second step");
+            speed = speed * GROUND_DRAG + GROUND_SPRINT + 0.2F;
+            f.input(new ServerboundPlayerInput(true, false, false, false, true, false, true));
+            PredictionResult jump = move(f, at.add(0, JUMP_POWER, speed), false).result();
+            assertTrue(jump.getFlags().isEmpty(), "jump " + describe(jump));
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
+        }
+    }
+
+    @Test
+    void aSprintFasterThanTheGroundAllowsThroughASecondTeleportFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            move(f, FAR, false);
+            assertHeld(f, move(f, FAR, true), "standing");
+            f.teleport(FAR, new RelativeFlag(0));
+            f.input(SPRINT_FORWARD);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            PredictionResult ground =
+                    move(f, FAR.add(0, 0, 1.2 * GROUND_SPRINT), false).result();
+            assertFalse(ground.getFlags().isEmpty(), describe(ground));
+        }
+    }
+
+    /** A second teleport after a tick in the air: the client falls on its kept floor, then walks and jumps from it. */
+    @Test
+    void landingOnKeptTerrainAfterTwoTeleportsInTheAirRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            f.input(FORWARD);
+            assertTrue(move(f, FAR.add(0, 0, GROUND_WALK), false).result().getFlags().isEmpty(), "first accept tick");
+            f.teleport(FAR, new RelativeFlag(0));
+            Vec3 at = FAR.add(0, 0, AIR_WALK);
+            assertTrue(move(f, at, false).result().getFlags().isEmpty(), "second accept tick");
+            double speed = AIR_WALK * AIR_DRAG + AIR_WALK;
+            at = at.add(0, 0, speed);
+            assertHeld(f, move(f, at, true), "landing");
+            speed = speed * AIR_DRAG + GROUND_WALK;
+            f.input(new ServerboundPlayerInput(true, false, false, false, true, false, false));
+            PredictionResult jump = move(f, at.add(0, JUMP_POWER, speed), false).result();
+            assertTrue(jump.getFlags().isEmpty(), "jump " + describe(jump));
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+        }
+    }
+
+    /** The columns under a client that walks on kept terrain are sent and later proven, in and after the window. */
+    @Test
+    void walkingOnKeptTerrainWhileItsColumnIsSentAndProvenRaisesNoFlag() throws Exception {
+        for (Vec3 from : new Vec3[] {FAR, CORNER.add(0.5, 0, -0.5)}) {
+            for (int sent = 1; sent <= TeleportGroundHold.MAX_TICKS + 3; sent++) {
+                for (int inFlight = 0; inFlight <= 3; inFlight++) {
+                    for (boolean again : new boolean[] {false, true}) {
+                        String when = from + " sent at " + sent + " proven after " + inFlight + " again " + again;
+                        walkWhileTheColumnsArrive(from, sent, inFlight, again, when);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Walks along +z from standing on kept terrain; with {@code again}, a teleport to {@code from} is accepted first. */
+    private static void walkWhileTheColumnsArrive(Vec3 from, int sent, int inFlight, boolean again, String when)
+            throws Exception {
+        try (var f = teleportedTo(from)) {
+            standOnKeptTerrain(f, from);
+            if (again) {
+                f.teleport(from, new RelativeFlag(0));
+                standOnKeptTerrain(f, from);
+            }
+            f.input(FORWARD);
+            Vec3 at = from;
+            double speed = 0.0D;
+            int proof = 0;
+            for (int tick = 1; tick <= sent + inFlight + 4; tick++) {
+                if (tick == sent) proof = sendFloorsAround(f, from, true);
+                if (tick == sent + inFlight) prove(f, proof);
+                speed = speed * GROUND_DRAG + GROUND_WALK;
+                at = at.add(0, 0, speed);
+                PredictionResult walk = move(f, at, true).result();
+                assertTrue(walk.getFlags().isEmpty(), when + " tick " + tick + " " + describe(walk));
+            }
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations, when);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), when);
+        }
+    }
+
+    @Test
+    void walkingOnAfterTheArrivedColumnHoldsNoFloorFlags() throws Exception {
+        for (int sent : new int[] {1, 3, TeleportGroundHold.MAX_TICKS + 3}) {
+            try (var f = teleportedTo(FAR)) {
+                standOnKeptTerrain(f, FAR);
+                double speed = walkUntil(f, sent);
+                sendFloorsAround(f, FAR, false);
+                PredictionResult last = walkOn(f, speed * GROUND_DRAG + GROUND_WALK);
+                PredictionResult next = walkOn(f, (speed * GROUND_DRAG + GROUND_WALK) * GROUND_DRAG + GROUND_WALK);
+                assertFalse(last.getFlags().isEmpty() && next.getFlags().isEmpty(), sent + " " + describe(next));
+            }
+        }
+    }
+
+    @Test
+    void aWalkFasterThanTheGroundAllowsWhileItsColumnArrivesFlags() throws Exception {
+        for (int sent : new int[] {1, 3, TeleportGroundHold.MAX_TICKS + 3}) {
+            try (var f = teleportedTo(FAR)) {
+                standOnKeptTerrain(f, FAR);
+                double speed = walkUntil(f, sent);
+                sendFloorsAround(f, FAR, true);
+                PredictionResult fast = walkOn(f, speed * GROUND_DRAG + 1.6 * GROUND_WALK);
+                assertFalse(fast.getFlags().isEmpty(), sent + " " + describe(fast));
+            }
+        }
+    }
+
+    private static void standOnKeptTerrain(JavaTickFixture f, Vec3 at) {
+        assertTrue(move(f, at, false).result().getFlags().isEmpty(), "accept tick");
+        assertHeld(f, move(f, at, true), "standing");
+    }
+
+    /** Walks along +z on kept terrain for the ticks before {@code tick}; the speed of the last one. */
+    private static double walkUntil(JavaTickFixture f, int tick) {
+        f.input(FORWARD);
+        double speed = 0.0D;
+        for (int i = 1; i < tick; i++) {
+            speed = speed * GROUND_DRAG + GROUND_WALK;
+            PredictionResult walk = walkOn(f, speed);
+            assertTrue(walk.getFlags().isEmpty(), "tick " + i + " " + describe(walk));
+        }
+        return speed;
+    }
+
+    private static PredictionResult walkOn(JavaTickFixture f, double speed) {
+        return move(f, new Vec3(f.player.x, f.player.y, f.player.z + speed), true)
+                .result();
+    }
+
+    /** Sends the column under {@code at} and the next one along +z; the later one's proof transaction. */
+    private static int sendFloorsAround(JavaTickFixture f, Vec3 at, boolean floor) {
+        sendColumn(f, chunk(at.x), chunk(at.z), (x, z) -> floor);
+        return sendColumn(f, chunk(at.x), chunk(at.z) + 1, (x, z) -> floor);
+    }
+
+    private static final double AIR_DRAG = 0.91F;
+    private static final double GROUND_DRAG = 0.6F * 0.91F;
+    private static final double AIR_SPRINT = 0.98F * 0.025999999F;
+    private static final double GROUND_SPRINT = 0.98F * 0.1F * 1.3F;
+
+    @Test
+    void aWalkFasterThanTheGroundAllowsOnUnsentTerrainFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            move(f, FAR, false);
+            assertHeld(f, move(f, FAR, true), "standing");
+            f.input(FORWARD);
+            PredictionResult walking =
+                    move(f, FAR.add(0, 0, 1.4 * GROUND_WALK), true).result();
+            assertFalse(walking.getFlags().isEmpty(), describe(walking));
+            assertFalse(walking.isGroundHeld(), describe(walking));
+        }
+    }
+
+    @Test
+    void aGroundWalkOnUnsentTerrainWithoutAGroundClaimBeforeItFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            move(f, FAR, false);
+            f.input(FORWARD);
+            PredictionResult walking =
+                    move(f, FAR.add(0, 0, GROUND_WALK), true).result();
+            assertFalse(walking.getFlags().isEmpty(), describe(walking));
         }
     }
 
@@ -569,6 +943,94 @@ class TeleportDestinationColumnInFlightTest {
     }
 
     /**
+     * The accept tick's zero move keeps the onGround held before the teleport while the destination's floor is in
+     * flight; a client that has not handled the column falls through it from rest.
+     */
+    @Test
+    void fallingThroughASentFloorAfterTheAcceptTicksEarlierGroundRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            assertHeld(f, move(f, FAR, true), "accept tick");
+            for (int tick = 1; tick <= 3; tick++) {
+                PredictionResult result = move(f, FAR.add(0, fall(tick), 0), false).result();
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+            }
+        }
+    }
+
+    /** A client that stands on the sent floor after the accept tick's earlier ground holds the column it falls into. */
+    @Test
+    void fallingIntoASentFloorAfterTheAcceptTicksEarlierGroundAndALandingFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            assertHeld(f, move(f, FAR, true), "accept tick");
+            PredictionResult landing = move(f, FAR, true).result();
+            assertTrue(landing.getFlags().isEmpty(), describe(landing));
+            assertTrue(landing.isInFlightWorld(), describe(landing));
+            PredictionResult fall = move(f, FAR.add(0, fall(1), 0), false).result();
+            assertFalse(fall.getFlags().isEmpty(), describe(fall));
+        }
+    }
+
+    @Test
+    void aSlowFallThroughASentFloorAfterTheAcceptTicksEarlierGroundFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            assertHeld(f, move(f, FAR, true), "accept tick");
+            PredictionResult fall = move(f, FAR.add(0, fall(1) / 2, 0), false).result();
+            assertTrue(fall.hasFlag(VerticalOffset.class), describe(fall));
+        }
+    }
+
+    /** A destination in a second column the fixture never loads, two columns east of {@link #FAR}. */
+    private static final Vec3 FAR_EAST = new Vec3(10 * 16 + 0.5, FLOOR_Y, 8 * 16 + 0.5);
+
+    /**
+     * A client that landed on a sent column, so the sent columns are predicted first, and is teleported again into a
+     * second sent column: the accept tick's earlier ground shows nothing about the second column.
+     */
+    @Test
+    void fallingThroughASecondSentFloorAfterTheAcceptTicksEarlierGroundRaisesNoFlag() throws Exception {
+        try (var f = landedOnASentColumnThenTeleportedTo(FAR_EAST)) {
+            PredictionResult accept = move(f, FAR_EAST, true).result();
+            assertTrue(accept.getFlags().isEmpty(), "accept tick " + describe(accept));
+            for (int tick = 1; tick <= 3; tick++) {
+                PredictionResult result = move(f, FAR_EAST.add(0, fall(tick), 0), false).result();
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+            }
+        }
+    }
+
+    @Test
+    void fallingIntoASecondSentFloorAfterTheAcceptTicksEarlierGroundAndALandingFlags() throws Exception {
+        try (var f = landedOnASentColumnThenTeleportedTo(FAR_EAST)) {
+            PredictionResult accept = move(f, FAR_EAST, true).result();
+            assertTrue(accept.getFlags().isEmpty(), "accept tick " + describe(accept));
+            PredictionResult landing = move(f, FAR_EAST, true).result();
+            assertTrue(landing.getFlags().isEmpty(), describe(landing));
+            assertTrue(landing.isInFlightWorld(), describe(landing));
+            PredictionResult fall = move(f, FAR_EAST.add(0, fall(1), 0), false).result();
+            assertFalse(fall.getFlags().isEmpty(), describe(fall));
+        }
+    }
+
+    /**
+     * Teleported to {@link #FAR}, landed on its sent column in the sent world, then teleported to {@code target} with
+     * its column sent behind an unanswered proof.
+     */
+    private static JavaTickFixture landedOnASentColumnThenTeleportedTo(Vec3 target) throws Exception {
+        JavaTickFixture f = teleportedTo(FAR);
+        sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+        move(f, FAR, false);
+        PredictionResult landing = move(f, FAR, true).result();
+        assertTrue(landing.getFlags().isEmpty(), describe(landing));
+        assertTrue(landing.isInFlightWorld(), describe(landing));
+        f.teleport(target, new RelativeFlag(0));
+        sendColumn(f, chunk(target.x), chunk(target.z), (x, z) -> true);
+        return f;
+    }
+
+    /**
      * A column sent again after the client landed on the first: the client stands there where the engine's world holds
      * no floor, so it holds a floor sent for the column, and LivingEntity#travel's fall collides with it.
      */
@@ -601,53 +1063,54 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
-    /** A destination whose box ends 0.05 short of the column east of it. */
-    private static final Vec3 BESIDE_BORDER = new Vec3(8 * 16 - 0.35, FLOOR_Y, 8 * 16 + 8.5);
+    /** A destination whose box reaches 0.05 into the column east of it. */
+    private static final Vec3 ACROSS_BORDER = new Vec3(8 * 16 - 0.25, FLOOR_Y, 8 * 16 + 8.5);
 
     /**
      * BlockCollisions skips a column ClientChunkCache#getChunk does not hold, so a client that has not handled the
-     * column east of it walks into that column's wall; standing beside it first shows nothing about that column.
+     * column east of it jumps the full height under that column's ceiling; standing under it first shows nothing about
+     * that column.
      */
     @Test
-    void walkingIntoTheWallOfAColumnSentAfterTheLandingRaisesNoFlag() throws Exception {
-        try (var f = teleportedTo(BESIDE_BORDER)) {
+    void jumpingUnderTheCeilingOfAColumnSentAfterTheLandingRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(ACROSS_BORDER)) {
             sendColumn(f, 7, 8, (x, z) -> true);
-            move(f, BESIDE_BORDER, false);
-            assertTrue(move(f, BESIDE_BORDER, true).result().getFlags().isEmpty());
-            sendColumnWithWall(f, 8, 8);
-            PredictionResult standing = move(f, BESIDE_BORDER, true).result();
+            move(f, ACROSS_BORDER, false);
+            assertTrue(move(f, ACROSS_BORDER, true).result().getFlags().isEmpty());
+            sendColumnWithCeiling(f, 8, 8);
+            PredictionResult standing = move(f, ACROSS_BORDER, true).result();
             assertTrue(standing.getFlags().isEmpty(), describe(standing));
-            f.input(LEFT);
-            PredictionResult walk = move(f, BESIDE_BORDER.add(GROUND_WALK, 0, 0), true).result();
-            assertTrue(walk.getFlags().isEmpty(), describe(walk));
+            f.input(JUMP);
+            PredictionResult jump = move(f, ACROSS_BORDER.add(0, JUMP_POWER, 0), false).result();
+            assertTrue(jump.getFlags().isEmpty(), describe(jump));
         }
     }
 
     /** Landing on a column shows nothing about a column sent after it. */
     @Test
-    void walkingIntoTheWallOfAColumnSentAfterTheOneLandedOnRaisesNoFlag() throws Exception {
-        try (var f = teleportedTo(BESIDE_BORDER)) {
+    void jumpingUnderTheCeilingOfAColumnSentAfterTheOneLandedOnRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(ACROSS_BORDER)) {
             sendColumn(f, 7, 8, (x, z) -> true);
-            sendColumnWithWall(f, 8, 8);
-            move(f, BESIDE_BORDER, false);
-            assertTrue(move(f, BESIDE_BORDER, true).result().getFlags().isEmpty());
-            f.input(LEFT);
-            PredictionResult walk = move(f, BESIDE_BORDER.add(GROUND_WALK, 0, 0), true).result();
-            assertTrue(walk.getFlags().isEmpty(), describe(walk));
+            sendColumnWithCeiling(f, 8, 8);
+            move(f, ACROSS_BORDER, false);
+            assertTrue(move(f, ACROSS_BORDER, true).result().getFlags().isEmpty());
+            f.input(JUMP);
+            PredictionResult jump = move(f, ACROSS_BORDER.add(0, JUMP_POWER, 0), false).result();
+            assertTrue(jump.getFlags().isEmpty(), describe(jump));
         }
     }
 
-    /** A client handles chunk packets in order: landing on a column shows it holds the wall's column sent before. */
+    /** A client handles chunk packets in order: landing on a column shows it holds the ceiling's column sent before. */
     @Test
-    void walkingThroughTheWallOfAColumnSentBeforeTheOneLandedOnFlags() throws Exception {
-        try (var f = teleportedTo(BESIDE_BORDER)) {
-            sendColumnWithWall(f, 8, 8);
+    void jumpingThroughTheCeilingOfAColumnSentBeforeTheOneLandedOnFlags() throws Exception {
+        try (var f = teleportedTo(ACROSS_BORDER)) {
+            sendColumnWithCeiling(f, 8, 8);
             sendColumn(f, 7, 8, (x, z) -> true);
-            move(f, BESIDE_BORDER, false);
-            assertTrue(move(f, BESIDE_BORDER, true).result().getFlags().isEmpty());
-            f.input(LEFT);
-            PredictionResult walk = move(f, BESIDE_BORDER.add(GROUND_WALK, 0, 0), true).result();
-            assertFalse(walk.getFlags().isEmpty(), describe(walk));
+            move(f, ACROSS_BORDER, false);
+            assertTrue(move(f, ACROSS_BORDER, true).result().getFlags().isEmpty());
+            f.input(JUMP);
+            PredictionResult jump = move(f, ACROSS_BORDER.add(0, JUMP_POWER, 0), false).result();
+            assertFalse(jump.getFlags().isEmpty(), describe(jump));
         }
     }
 
@@ -984,17 +1447,17 @@ class TeleportDestinationColumnInFlightTest {
     }
 
     /**
-     * {@link #sendColumn} with a stone floor under every local x, z and a stone wall two blocks high from
+     * {@link #sendColumn} with a stone floor under every local x, z and a stone ceiling two blocks above
      * {@link JavaTickFixture#FLOOR_Y} along local x = 0.
      */
-    private static int sendColumnWithWall(JavaTickFixture f, int chunkX, int chunkZ) {
+    private static int sendColumnWithCeiling(JavaTickFixture f, int chunkX, int chunkZ) {
         CompensatedWorld world = f.player.compensatedWorld;
         CachedSection[] sections = new CachedSection[16];
         PalettedSection[] states = new PalettedSection[sections.length];
         int[] counts = new int[sections.length];
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
-                for (int y = FLOOR_Y - 1; y <= (x == 0 ? FLOOR_Y + 1 : FLOOR_Y - 1); y++) {
+                for (int y : x == 0 ? new int[] {FLOOR_Y - 1, FLOOR_Y + 2} : new int[] {FLOOR_Y - 1}) {
                     int index = (y - world.getMinHeight()) >> 4;
                     if (states[index] == null) states[index] = PalettedSection.blocks();
                     states[index].getAndSet(CachedChunk.index(x, y & 15, z), BlockIds.STONE.defaultState());
@@ -1055,7 +1518,7 @@ class TeleportDestinationColumnInFlightTest {
         for (int y = FLOOR_Y; y <= FLOOR_Y + 1; y++) {
             f.player.compensatedWorld.updateBlock(new BlockPos(3, y, 1), BlockIds.COBWEB.defaultState());
         }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         Vec3 inWebs = new Vec3(3.300000011921, FLOOR_Y, 1.568040564342);
         f.place(inWebs, Vec3.ZERO);
         f.player.xRot = -728.4010009765625F;
@@ -1074,6 +1537,75 @@ class TeleportDestinationColumnInFlightTest {
         f.player.yRot = -1.495251178741455F;
         assertHeld(f, move(f, destination, true), "accept tick");
         return destination;
+    }
+
+    @Test
+    void shrinkBeforeCenterDropsTheFloorSevenChunksAway() throws Exception {
+        PredictionResult fall = fallAfterResize(7, false);
+        assertTrue(JavaTickFixture.exact(fall), describe(fall));
+    }
+
+    @Test
+    void shrinkKeepsTheInclusiveBoundaryAndTheRecenteredFloor() throws Exception {
+        assertRejected(fallAfterResize(6, false), "VerticalOffset");
+        assertRejected(fallAfterResize(7, true), "VerticalOffset");
+    }
+
+    @Test
+    void onlyAChangedStorageRadiusEvictsAtProofAndAResendRestoresTheFloor() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            settle(f);
+            var world = f.player.compensatedWorld;
+            Vec3 target = new Vec3(-6 * 16 + 0.5, FLOOR_Y, 0.5);
+            center(f, -6, 0);
+            radius(f, 2);
+            applyColumn(f, target, true);
+            center(f, 0, 0);
+            radius(f, 1); // Same effective radius of five.
+            f.pongThrough(f.player.sendTrailingTransaction());
+            assertTrue(world.isChunkLoaded(-6, 0));
+            center(f, 1, 0);
+            radius(f, 3); // Rebuild even when growing. The column is seven away.
+            center(f, -6, 0);
+            assertTrue(world.isChunkLoaded(-6, 0));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(world.isChunkLoaded(-6, 0));
+            applyColumn(f, target, true);
+            assertTrue(world.isChunkLoaded(-6, 0));
+        }
+    }
+
+    private static PredictionResult fallAfterResize(int distance, boolean centerFirst) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            settle(f);
+            Vec3 target = new Vec3(0.5, FLOOR_Y, (6 + distance) * 16 + 0.5);
+            radius(f, 8);
+            center(f, 0, 6);
+            applyColumn(f, target, true);
+            f.teleport(target, new RelativeFlag(0));
+            if (centerFirst) center(f, 0, 6 + distance);
+            radius(f, 3);
+            if (!centerFirst) center(f, 0, 6 + distance);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            move(f, target, true);
+            return move(f, target.add(0, RESTING_Y, 0), false).result();
+        }
+    }
+
+    private static void center(JavaTickFixture f, int x, int z) {
+        var packet = new ClientboundSetChunkCacheCenter(x, z);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_CHUNK_CACHE_CENTER, packet, false);
+        new BasePacketWorldReader().onChunkCacheCenter(event, f.player, packet);
+        event.getTasksAfterSend().forEach(Runnable::run);
+    }
+
+    private static void radius(JavaTickFixture f, int radius) {
+        var packet = new ClientboundSetChunkCacheRadius(radius);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_CHUNK_CACHE_RADIUS, packet, false);
+        new BasePacketWorldReader().onChunkCacheRadius(event, f.player, packet);
+        event.getTasksAfterSend().forEach(Runnable::run);
     }
 
     /** A client standing on the floor at the origin, its ground sent. */

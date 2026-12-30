@@ -25,20 +25,20 @@ class ReachInterpolationWeightedStepsTest {
     void aPlayerArrivesInThreeTicksFrom26_4AndInItsUpdateIntervalBefore() {
         ReachInterpolationData modern = stepped(ClientVersion.V_26_4, EntityTypeIds.PLAYER);
         move(modern, EntityPositionPath.linear(new Vec3(3, 1, 0)));
-        modern.tickMovement(true);
+        modern.tickMovement(true, true);
         assertEquals(1.0, x(modern), 1e-6);
-        modern.tickMovement(true);
+        modern.tickMovement(true, true);
         assertEquals(2.0, x(modern), 1e-6);
         assertTrue(modern.hasActiveInterpolationTarget());
-        modern.tickMovement(true);
+        modern.tickMovement(true, true);
         assertEquals(3.0, x(modern), 1e-9);
         assertFalse(modern.hasActiveInterpolationTarget());
 
         ReachInterpolationData older = stepped(ClientVersion.V_26_3, EntityTypeIds.PLAYER);
         move(older, EntityPositionPath.linear(new Vec3(3, 1, 0)));
-        older.tickMovement(true);
+        older.tickMovement(true, true);
         assertEquals(1.5, x(older), 1e-6);
-        older.tickMovement(true);
+        older.tickMovement(true, true);
         assertEquals(3.0, x(older), 1e-9);
     }
 
@@ -46,16 +46,16 @@ class ReachInterpolationWeightedStepsTest {
     void aNewTargetRestartsTheTicksAndSpendsEveryQueuedStepInThem() {
         ReachInterpolationData data = stepped(ClientVersion.V_26_4, EntityTypeIds.ZOMBIE);
         move(data, EntityPositionPath.linear(new Vec3(3, 1, 0)));
-        data.tickMovement(true);
+        data.tickMovement(true, true);
         assertEquals(1.0, x(data), 1e-6);
 
         move(data, EntityPositionPath.linear(new Vec3(6, 1, 0)));
         assertEquals(3, data.remainingSteppedTicks());
         // Weights 2 and 3 over three ticks: 5/3 of weight a tick.
-        data.tickMovement(true);
+        data.tickMovement(true, true);
         assertEquals(1.0 + 2.0 * (5.0 / 3.0 / 2.0), x(data), 1e-5);
-        data.tickMovement(true);
-        data.tickMovement(true);
+        data.tickMovement(true, true);
+        data.tickMovement(true, true);
         assertEquals(6.0, x(data), 1e-9);
         assertFalse(data.hasActiveInterpolationTarget());
     }
@@ -67,21 +67,21 @@ class ReachInterpolationWeightedStepsTest {
 
         ReachInterpolationData queued = stepped(ClientVersion.V_26_4, EntityTypeIds.ZOMBIE);
         move(queued, EntityPositionPath.linear(new Vec3(3, 1, 0)));
-        queued.tickMovement(true);
+        queued.tickMovement(true, true);
         move(queued, new EntityPositionPath(new Vec3(4, 1, 0), steps, false));
-        queued.tickMovement(true);
+        queued.tickMovement(true, true);
         // Still on the way to the first target: weights 2, 1 and 1 over three ticks.
         assertEquals(1.0 + 2.0 * (4.0 / 3.0 / 2.0), x(queued), 1e-5);
 
         ReachInterpolationData immediate = stepped(ClientVersion.V_26_4, EntityTypeIds.ZOMBIE);
         move(immediate, EntityPositionPath.linear(new Vec3(3, 1, 0)));
-        immediate.tickMovement(true);
+        immediate.tickMovement(true, true);
         move(immediate, new EntityPositionPath(new Vec3(4, 1, 0), steps, true));
-        immediate.tickMovement(true);
+        immediate.tickMovement(true, true);
         // From where it stands to the path's first step: weights 1 and 1 over three ticks.
         assertEquals(1.0 + 1.0 * (2.0 / 3.0), x(immediate), 1e-5);
-        immediate.tickMovement(true);
-        immediate.tickMovement(true);
+        immediate.tickMovement(true, true);
+        immediate.tickMovement(true, true);
         // The float weights of two steps need not sum to the total the last tick spends, so it can stop just short.
         assertEquals(4.0, x(immediate), 1e-6);
         assertFalse(immediate.hasActiveInterpolationTarget());
@@ -94,9 +94,9 @@ class ReachInterpolationWeightedStepsTest {
         ReachInterpolationData plain = stepped(ClientVersion.V_26_3, EntityTypeIds.ZOMBIE);
         for (ReachInterpolationData data : List.of(flagged, plain)) {
             move(data, EntityPositionPath.linear(new Vec3(3, 1, 0)));
-            data.tickMovement(true);
+            data.tickMovement(true, true);
             move(data, new EntityPositionPath(new Vec3(4, 1, 0), steps, data == flagged));
-            data.tickMovement(true);
+            data.tickMovement(true, true);
         }
         assertEquals(x(plain), x(flagged));
     }
@@ -123,7 +123,9 @@ class ReachInterpolationWeightedStepsTest {
         SimpleCollisionBox start = new SimpleCollisionBox(-0.3, 1, -0.3, 0.3, 2.8, 0.3);
         ReachInterpolationData data = new ReachInterpolationData(player, start, 0, 1, 0, 0, 0, 0, 0, entity);
         assertTrue(data.usesSteppedInterpolation());
-        data.finishInitialPlacement();
+        // The path the constructor starts from the spawn box ends where it began.
+        for (int tick = 0; tick < 8 && data.remainingSteppedTicks() > 0; tick++) data.tickMovement(true, true);
+        assertEquals(0, data.remainingSteppedTicks());
         return data;
     }
 }

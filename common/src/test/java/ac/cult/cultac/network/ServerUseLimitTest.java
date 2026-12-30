@@ -1,6 +1,7 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.SwapOffhandHandsTest.setSlot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,7 +31,6 @@ import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
-import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.manager.player.setback.SetbackReason;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
@@ -76,7 +76,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
 import java.util.function.LongSupplier;
@@ -122,15 +121,15 @@ class ServerUseLimitTest {
     private static final int LIGHT = state("light");
     private static final Vec3 FALLING_FROM = START.add(0, 2.5, 0);
     /** The recorded session: the block the first placement is made on, and where the two placements go. */
-    private static final BlockPos RECORDED_SUPPORT = new BlockPos(-88, 69, -50);
+    private static final BlockPos RECORDED_SUPPORT = new BlockPos(8, 69, 14);
 
-    private static final BlockPos RECORDED_FIRST = new BlockPos(-88, 69, -51);
-    private static final BlockPos RECORDED_SECOND = new BlockPos(-87, 69, -51);
-    /** The recorded positions the uses of ticks 8546 and 8549 were sent from, those of ticks 8545 and 8548. */
-    private static final Vec3 RECORDED_FIRST_USES_AT = new Vec3(-86.30000001192093, 68.0, -51.03685690801586);
+    private static final BlockPos RECORDED_FIRST = new BlockPos(8, 69, 13);
+    private static final BlockPos RECORDED_SECOND = new BlockPos(9, 69, 13);
+    /** The positions the two ticks' uses were sent from, those of the ticks before them. */
+    private static final Vec3 RECORDED_FIRST_USES_AT = new Vec3(9.69999998807907, 68.0, 12.96314309198414);
 
-    private static final Vec3 RECORDED_SECOND_USES_AT = new Vec3(-86.30614761292073, 68.0, -51.536331561289664);
-    /** The recorded blocks at y 67 to 70, z -52 to -50, x -89 to -86, before tick 8546. */
+    private static final Vec3 RECORDED_SECOND_USES_AT = new Vec3(9.69385238707927, 68.0, 12.463668438710336);
+    /** The recorded blocks around the two placements, by y, z and x, before the first. */
     private static final String[][][] RECORDED_BLOCKS = {
         {
             {"polished_blackstone_bricks", "polished_blackstone_bricks", "basalt", "basalt"},
@@ -241,6 +240,7 @@ class ServerUseLimitTest {
     @Test
     void aWithheldPlacementNeverEntersTheWorldAndItsClientIsCorrected() throws Exception {
         try (var s = new Session(2)) {
+            setSlot(s.f.player, Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:stone", 64));
             s.settle();
             s.f.player.yRot = PITCH_AT_BESIDE;
             s.move(START, true);
@@ -257,7 +257,7 @@ class ServerUseLimitTest {
             assertTrue(sent.contains(new BlockUpdate(BESIDE, STONE)), sent.toString());
             assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE, AIR)), sent.toString());
             assertTrue(sent.contains(new ClientboundBlockChangedAck(placement)), sent.toString());
-            assertEquals(63, s.f.player.getInventory().getHeldItem().count(), "the client's until its correction");
+            assertEquals(64, s.f.player.getInventory().getHeldItem().count(), "the stack is the server's");
             assertTrue(s.f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
             assertTrue(s.flags.isEmpty(), s.flags.toString());
         }
@@ -373,6 +373,12 @@ class ServerUseLimitTest {
     @Test
     void aFullDigOfABlockHeldOverALightIsNotFlagged() throws Exception {
         assertFullDigNotFlagged(LIGHT);
+    }
+
+    @Test
+    void aFullDigOfABlockHeldOverAFluidIsNotFlagged() throws Exception {
+        assertFullDigNotFlagged(WATER);
+        assertFullDigNotFlagged(state("lava"));
     }
 
     private static void assertFullDigNotFlagged(int server) throws Exception {
@@ -506,6 +512,26 @@ class ServerUseLimitTest {
         }
     }
 
+    /**
+     * Minecraft#startAttack starts no dig on the air that MultiPlayerGameMode#destroyBlock left in the ClientLevel. The
+     * client answers no ping here, and its held block still breaks once.
+     */
+    @Test
+    void aSecondStartOnAHeldBlockThatBrokeAtOnceIsFlagged() throws Exception {
+        for (int server : new int[] {AIR, WATER, state("lava")}) {
+            for (int ticksBetween = 0; ticksBetween < 2; ticksBetween++) {
+                try (var s = held("slime_block", 200, server)) {
+                    s.dig(PLACED_BESIDE, Direction.UP);
+                    assertNoDigFlags(s);
+                    assertEquals(AIR, s.clientLevel(PLACED_BESIDE));
+                    for (int tick = 0; tick < ticksBetween; tick++) s.endTick();
+                    s.dig(PLACED_BESIDE, Direction.UP);
+                    assertTrue(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+                }
+            }
+        }
+    }
+
     @Test
     void aUseDuringTheDigOfAHeldBlockIsFlagged() throws Exception {
         try (var s = held("netherrack", 12, AIR)) {
@@ -552,7 +578,7 @@ class ServerUseLimitTest {
         s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, server);
         s.f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:" + block, 64));
         withholdPlacementBeside(s);
-        // Minecraft#pick sees the block for the first time in the tick after the use.
+        // Minecraft#pick saw the block for the first time in the tick after the use.
         s.endTick();
         assertEquals(state(block), s.clientLevel(PLACED_BESIDE));
         assertEquals(server, s.world(PLACED_BESIDE));
@@ -595,18 +621,18 @@ class ServerUseLimitTest {
         }
     }
 
-    /** PositionBreakA compares the eye with the outline of the slab the client holds, half a block over the floor. */
+    /** PositionBreakA compares the eye with the outline of the block the client holds: a slab's top lies under it. */
     @Test
-    void aDigOfAHeldSlabIsJudgedByTheSlabsOutline() throws Exception {
-        BlockPos slab = PLACED_BESIDE.relative(Direction.UP);
-        for (Direction face : List.of(Direction.UP, Direction.DOWN)) {
+    void aDigOnTopOfAHeldBlockIsJudgedByItsOutline() throws Exception {
+        BlockPos held = PLACED_BESIDE.relative(Direction.UP);
+        for (String block : List.of("stone_slab", "stone")) {
             try (var s = Session.withBreakChecks(12)) {
                 s.f.player.checkManager.getCheck(PositionBreakA.class).setEnabled(true);
                 s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
                 s.settle();
-                s.f.player.compensatedWorld.holdClientOnly(slab, state("stone_slab"), 1);
-                s.dig(slab, face);
-                assertEquals(face == Direction.DOWN, s.flags.containsKey("PositionBreakA"), s.flags.toString());
+                s.f.player.compensatedWorld.holdClientOnly(held, state(block), 1);
+                s.dig(held, Direction.UP);
+                assertEquals(block.equals("stone"), s.flags.containsKey("PositionBreakA"), s.flags.toString());
             }
         }
     }
@@ -632,7 +658,7 @@ class ServerUseLimitTest {
     }
 
     /**
-     * A recorded session, ticks 8546 to 8553: the server answers an off-hand placement with air, the client places
+     * A recorded session: the server answers an off-hand placement with air, the client places
      * against its own prediction of it before that answer reaches it, then digs the second prediction before its
      * answer arrives.
      */
@@ -665,20 +691,20 @@ class ServerUseLimitTest {
     }
 
     /**
-     * The recorded session's packets from tick 8546 to 8552, with its blocks, hands, sequences, looks and four-tick
+     * The recorded session's packets, with its blocks, hands, sequences, looks and four-tick
      * ping; the player stands where it sent each tick's uses and sends no movement.
      */
     private static Session recordedOffHandPlacements() throws Exception {
         var s = new Session(4, RECORDED_FIRST_USES_AT, 44.17919158935547F, 10.173733711242676F, true);
         JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
-        for (int x = -7; x <= -5; x++) {
-            for (int z = -5; z <= -3; z++) s.f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) s.f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
         }
         for (int y = 0; y < RECORDED_BLOCKS.length; y++) {
             for (int z = 0; z < RECORDED_BLOCKS[y].length; z++) {
                 for (int x = 0; x < RECORDED_BLOCKS[y][z].length; x++) {
                     s.f.player.compensatedWorld.updateBlock(
-                            new BlockPos(-89 + x, 67 + y, -52 + z), state(RECORDED_BLOCKS[y][z][x]));
+                            new BlockPos(7 + x, 67 + y, 12 + z), state(RECORDED_BLOCKS[y][z][x]));
                 }
             }
         }
@@ -870,7 +896,6 @@ class ServerUseLimitTest {
             int withheld = s.place(BESIDE, Direction.UP);
             assertEquals(AIR, s.world(PLACED_BESIDE));
             setbacks.getRequiredSetBack().setComplete(true);
-            SetbackFixtures.setBlockOffsets(setbacks, false);
             s.f.player.yRot = pitchAt(2.0, 0.62);
             s.place(onFar, Direction.UP);
             assertEquals(2, s.placesHandled);
@@ -1122,24 +1147,27 @@ class ServerUseLimitTest {
 
     @Test
     void aReloadAppliesTheConfiguredThreshold() throws Exception {
+        ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
         try (var s = new Session(2)) {
-            try (var ignored = configured("incoming-packet-threshold", -1)) {
-                s.f.player.onReload();
-            }
+            Mockito.when(config.getIntElse("incoming-packet-threshold", 300)).thenReturn(-1);
+            s.f.player.onReload();
             s.server.threshold = -1;
             s.settle();
             for (int use = 0; use < 30; use++) s.use();
 
             assertEquals(30, s.usesHandled);
+        } finally {
+            Mockito.when(config.getIntElse("incoming-packet-threshold", 300)).thenReturn(300);
         }
     }
 
     @Test
     void aReloadAppliesTheThresholdInPlaceOfServersThatHaveNone() throws Exception {
+        ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
         try (var s = new Session(2)) {
-            try (var ignored = configured("enforce-incoming-packet-threshold", true)) {
-                s.f.player.onReload();
-            }
+            Mockito.when(config.getBooleanElse("enforce-incoming-packet-threshold", false))
+                    .thenReturn(true);
+            s.f.player.onReload();
             s.server.threshold = -1;
             s.settle();
             for (int use = 0; use < 10; use++) s.use();
@@ -1151,6 +1179,9 @@ class ServerUseLimitTest {
             s.endTick();
             s.use();
             assertEquals(10, s.usesHandled, "the window is over at 300 ms");
+        } finally {
+            Mockito.when(config.getBooleanElse("enforce-incoming-packet-threshold", false))
+                    .thenReturn(false);
         }
     }
 
@@ -1176,21 +1207,6 @@ class ServerUseLimitTest {
         limit.setAccessible(true);
         JavaTickFixture.setField(
                 ServerUseLimit.class, limit.get(player.blockActionReconciler), "clock", (LongSupplier) () -> nanos[0]);
-    }
-
-    /** The config that answers {@code key} with {@code value}, installed until closed. */
-    private static AutoCloseable configured(String key, Object value) throws ReflectiveOperationException {
-        Field field = CultAPI.class.getDeclaredField("configManager");
-        field.setAccessible(true);
-        Object installed = field.get(CultAPI.INSTANCE);
-        ConfigManager config = StampedConfig.of(Map.of(key, value));
-        field.set(CultAPI.INSTANCE, new BaseConfigManager() {
-            @Override
-            public ConfigManager getConfig() {
-                return config;
-            }
-        });
-        return () -> field.set(CultAPI.INSTANCE, installed);
     }
 
     private static ServerUseLimit limitAt(long[] nanos) throws Exception {
@@ -1391,10 +1407,6 @@ class ServerUseLimitTest {
 
         /** Three ticks at rest, flags forgotten. */
         void settle() {
-            // LocalPlayer#sendPosition sends StatusOnly when its first tick on the floor sets onGround.
-            receive(f.fixture.encode(
-                    ServerboundPackets.MOVE_PLAYER,
-                    new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, true, false, false, false)));
             for (int i = 0; i < 3; i++) endTick();
             flags.clear();
             setbacks = 0;

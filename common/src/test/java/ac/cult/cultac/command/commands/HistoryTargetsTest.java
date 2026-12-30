@@ -107,14 +107,14 @@ class HistoryTargetsTest {
     }
 
     @Test
-    void aTypedUuidIsTakenAsItIs() throws Exception {
-        HistoryTargets targets = targets(Map.of(), Map.of(MOJANG.toString(), KNOWN));
+    void aTypedUuidNeedsNoMojang() throws Exception {
+        HistoryTargets targets = targets(Map.of(), Map.of());
 
         TargetLookup.Outcome outcome = resolve(targets, MOJANG.toString());
 
         assertNotNull(outcome.target());
         assertEquals(MOJANG, outcome.target().id());
-        assertEquals(List.of("roster"), asked);
+        assertEquals(List.of("roster", "identities"), asked);
     }
 
     @Test

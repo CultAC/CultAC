@@ -6,7 +6,6 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.IdTable;
 import ac.cult.cultac.protocol.data.ModelIdMappings;
 import ac.cult.cultac.protocol.data.ModelRegistryData;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -209,7 +208,7 @@ class Hop26_4Test {
             String[] fields = entry.split(" ");
             tags.put(
                     "minecraft:" + fields[0],
-                    Arrays.stream(fields)
+                    java.util.Arrays.stream(fields)
                             .skip(1)
                             .map(member -> "minecraft:" + member)
                             .toList());
@@ -218,7 +217,9 @@ class Hop26_4Test {
     }
 
     private static List<String> members(String... members) {
-        return Arrays.stream(members).map(member -> "minecraft:" + member).toList();
+        return java.util.Arrays.stream(members)
+                .map(member -> "minecraft:" + member)
+                .toList();
     }
 
     @Test

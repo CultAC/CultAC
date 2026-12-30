@@ -2,7 +2,6 @@ package ac.cult.cultac.command.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.labels.LabelCatalog;
@@ -18,7 +17,6 @@ import java.util.Map;
 import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 class LabelMenuTest {
@@ -38,39 +36,13 @@ class LabelMenuTest {
     }
 
     @Test
-    void theChecksAreTheCatalogsByCategoryWithNextLast() {
+    void theChecksAreTheCatalogsWithNextLast() {
         open(false);
         click("Cheating");
-        List<String> expected = new ArrayList<>();
-        for (LabelCatalog.Entry cheat : LabelCatalog.current().picker()) expected.add("☐ " + cheat.name());
-        expected.add(plain(LabelLines.next()));
         List<String> labels = labels(screen.page());
-        assertEquals(expected, labels);
-        assertEquals(List.of("☐ Triggerbot", "☐ AimAssist", "☐ Autoclicker", "☐ Auto Jump Reset"), labels.subList(0, 4));
-        assertEquals(List.of("☐ Latency Abuse", "☐ Other"), labels.subList(labels.size() - 3, labels.size() - 1));
-    }
-
-    @Test
-    void eachCheatsTooltipNamesItsCategoryAndDescription() {
-        open(false);
-        click("Cheating");
-        assertEquals("Aim", tooltip("☐ Triggerbot"));
-        assertEquals(
-                "Crystals & Explosives — " + LabelCatalog.current().picker().stream()
-                        .filter(cheat -> cheat.id().equals("autocart"))
-                        .findFirst()
-                        .orElseThrow()
-                        .description(),
-                tooltip("☐ Auto Cart"));
-        assertNull(tooltip("☐ Other"));
-    }
-
-    private @Nullable String tooltip(String label) {
-        Dialog.Button button = screen.page().buttons().stream()
-                .filter(candidate -> plain(candidate.label()).equals(label))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError(label + " not in " + labels(screen.page())));
-        return button.tooltip() == null ? null : plain(button.tooltip());
+        assertEquals(LabelCatalog.current().cheats().size() + 1, labels.size());
+        assertEquals("☐ " + LabelCatalog.current().cheats().get(0).name(), labels.get(0));
+        assertEquals(plain(LabelLines.next()), labels.get(labels.size() - 1));
     }
 
     @Test

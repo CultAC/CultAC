@@ -1,8 +1,7 @@
 package ac.cult.blocksim.engine;
 
 import ac.cult.blocksim.interaction.Hand;
-import java.util.Objects;
-import java.util.function.UnaryOperator;
+import java.util.function.Predicate;
 
 /** Proven tick state and action-local hands. It never reads a server player. */
 public final class SimPlayer {
@@ -19,7 +18,12 @@ public final class SimPlayer {
     }
     private final State state;
     private final SimInventory inventory;
-    public record Sight(Vec3 eyePosition, double blockInteractionRange) { }
+    /** {@code wholeBlockFluids}: the fluid states this client's raycasts hit as whole blocks; see {@link FluidQueries#shape}. */
+    public record Sight(Vec3 eyePosition, double blockInteractionRange, Predicate<SimFluidState> wholeBlockFluids) {
+        public Sight(Vec3 eyePosition, double blockInteractionRange) {
+            this(eyePosition, blockInteractionRange, fluid -> false);
+        }
+    }
     private final Sight sight;
     private final EntityCollisionContext collision;
     public record Movement(boolean fallFlying) { }
@@ -33,6 +37,7 @@ public final class SimPlayer {
     private float saturationLevel;
     public record ActiveUse(Hand hand, SimItemStack stack, int remainingTicks) { }
     private ActiveUse activeUse;
+    private int refusedFoodTicks;
     private boolean yawRead;
 
     public SimPlayer(State state, SimItemStack mainHand, SimItemStack offHand) {
@@ -56,8 +61,8 @@ public final class SimPlayer {
     }
     public SimPlayer(State state, SimInventory inventory, ActiveUse activeUse, Sight sight, EntityCollisionContext collision, Movement movement,
                      TridentUse tridentUse) {
-        this.state = Objects.requireNonNull(state);
-        this.inventory = Objects.requireNonNull(inventory);
+        this.state = java.util.Objects.requireNonNull(state);
+        this.inventory = java.util.Objects.requireNonNull(inventory);
         if (state.infiniteMaterials() != inventory.infiniteMaterials()) throw new IllegalArgumentException("Inconsistent ability snapshot");
         foodLevel = state.foodLevel(); saturationLevel = state.saturationLevel();
         this.activeUse = activeUse;
@@ -77,12 +82,12 @@ public final class SimPlayer {
             state.mayBuild(), state.gameMaster(), state.gameMode(), state.invulnerable(), state.foodLevel(), state.saturationLevel());
         return new SimPlayer(turned, inventory, activeUse, sight, collision, movement, tridentUse);
     }
-    public Sight sight() { return Objects.requireNonNull(sight, "Item raycast requires compensated eye position and interaction range"); }
-    public EntityCollisionContext collision() { return Objects.requireNonNull(collision, "Collision raycast requires compensated entity facts"); }
-    public Movement movement() { return Objects.requireNonNull(movement, "Firework use requires compensated gliding state"); }
-    public TridentUse tridentUse() { return Objects.requireNonNull(tridentUse, "Trident use requires folded effects and compensated wet state"); }
+    public Sight sight() { return java.util.Objects.requireNonNull(sight, "Item raycast requires compensated eye position and interaction range"); }
+    public EntityCollisionContext collision() { return java.util.Objects.requireNonNull(collision, "Collision raycast requires compensated entity facts"); }
+    public Movement movement() { return java.util.Objects.requireNonNull(movement, "Firework use requires compensated gliding state"); }
+    public TridentUse tridentUse() { return java.util.Objects.requireNonNull(tridentUse, "Trident use requires folded effects and compensated wet state"); }
     /** Copy one action using a shared stack copier, including aliases in active use and breaking. */
-    public SimPlayer copy(UnaryOperator<SimItemStack> copy) {
+    public SimPlayer copy(java.util.function.UnaryOperator<SimItemStack> copy) {
         var slots = inventory.slots().stream().map(copy).toList();
         var copiedInventory = new SimInventory(slots, inventory.selected(), state.infiniteMaterials(), copy.apply(inventory.empty()));
         var use = activeUse == null ? null : new ActiveUse(activeUse.hand(), copy.apply(activeUse.stack()), activeUse.remainingTicks());
@@ -91,6 +96,7 @@ public final class SimPlayer {
         return result;
     }
     public int foodLevel() { return foodLevel; }
+    public float saturationLevel() { return saturationLevel; }
     public ActiveUse activeUse() { return activeUse; }
     public void stopUsingItem() { activeUse = null; }
     public void startUsingItem(Hand hand, int duration) {
@@ -98,6 +104,9 @@ public final class SimPlayer {
         if (!stack.isEmpty() && activeUse == null) activeUse = new ActiveUse(hand, stack, duration);
     }
     public boolean canEat(boolean canAlwaysEat) { return state.invulnerable() || canAlwaysEat || foodLevel < 20; }
+    /** Duration of the use this action refused solely because FoodData was full. */
+    public int refusedFoodTicks() { return refusedFoodTicks; }
+    public void refuseFood(int ticks) { refusedFoodTicks = ticks; }
     public void eat(int food, float saturationModifier) {
         addFood(food, food * saturationModifier * 2.0F);
     }

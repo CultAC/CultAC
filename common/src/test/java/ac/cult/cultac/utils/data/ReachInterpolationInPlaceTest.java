@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class ReachInterpolationInPlaceTest {
     private static final SimpleCollisionBox START = new SimpleCollisionBox(0, 0, 0, 1, 1, 1);
+    private static final SimpleCollisionBox TARGET = new SimpleCollisionBox(3, 3, 3, 4, 4, 4);
 
     /** Entity#refreshDimensions resizes each position a pending second transaction leaves possible around its feet. */
     @Test
@@ -33,6 +34,15 @@ class ReachInterpolationInPlaceTest {
         assertTrue(start.maxX - start.minX >= 0.06F - 1e-9, "start X " + start.minX + ".." + start.maxX);
         assertTrue(start.maxZ - start.minZ >= 0.06F - 1e-9, "start Z " + start.minZ + ".." + start.maxZ);
         assertTrue(start.maxY - start.minY >= 0.195F - 1e-9, "start Y " + start.minY + ".." + start.maxY);
+    }
+
+    private static ReachInterpolationData data(int steps, int low, int high) throws Exception {
+        ReachInterpolationData data = new ReachInterpolationData(START);
+        set(data, "targetLocation", TARGET.copy());
+        set(data, "interpolationSteps", steps);
+        set(data, "interpolationStepsLowBound", low);
+        set(data, "interpolationStepsHighBound", high);
+        return data;
     }
 
     private static void set(ReachInterpolationData data, String name, Object value) throws Exception {

@@ -1,7 +1,6 @@
 package ac.cult.cultac.player;
 
 import ac.cult.cultac.checks.impl.aim.processor.AimProcessor;
-import ac.cult.cultac.player.modprobe.ModProbeResult;
 import java.util.ArrayList;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
@@ -9,8 +8,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * A player's client as {@code /cult profile} shows it: sensitivity in that command's percent scale, NaN until known
  * and for Bedrock; {@code fastMath} null for Bedrock. {@code channels} are the plugin channels the client registered or
- * used and {@code mods} the mods it reports, each sorted, both empty when not asked for. {@code modProbe} is how the
- * translation-key probe went and {@code probedMods} the mods it found, each as {@code id name}, sorted.
+ * used and {@code mods} the mods it reports, each sorted, both empty when not asked for.
  */
 public record ClientProfile(
         boolean bedrock,
@@ -22,35 +20,7 @@ public record ClientProfile(
         double verticalSensitivity,
         @Nullable Boolean fastMath,
         List<String> channels,
-        List<String> mods,
-        ModProbeResult.State modProbe,
-        List<String> probedMods) {
-
-    public ClientProfile(
-            boolean bedrock,
-            int protocol,
-            String version,
-            String brand,
-            ClientClassification classification,
-            double horizontalSensitivity,
-            double verticalSensitivity,
-            @Nullable Boolean fastMath,
-            List<String> channels,
-            List<String> mods) {
-        this(
-                bedrock,
-                protocol,
-                version,
-                brand,
-                classification,
-                horizontalSensitivity,
-                verticalSensitivity,
-                fastMath,
-                channels,
-                mods,
-                ModProbeResult.State.UNKNOWN,
-                List.of());
-    }
+        List<String> mods) {
 
     public ClientProfile(
             boolean bedrock,
@@ -87,7 +57,6 @@ public record ClientProfile(
                 vertical = sensitivity.vertical() * 200;
             }
         }
-        ModProbeResult probe = player.modProbe.result();
         return new ClientProfile(
                 bedrock,
                 player.getClientVersion().getProtocolVersion(),
@@ -98,9 +67,7 @@ public record ClientProfile(
                 vertical,
                 bedrock ? null : !player.isVanillaMath(),
                 lists ? List.copyOf(player.pluginChannelManager.channels()) : List.of(),
-                lists ? mods(player) : List.of(),
-                lists ? probe.state() : ModProbeResult.State.UNKNOWN,
-                lists ? probe.mods() : List.of());
+                lists ? mods(player) : List.of());
     }
 
     /** The mods the client reports, each as {@code id name version type}, sorted. */

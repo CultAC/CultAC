@@ -1,473 +1,517 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.BlockIds;
-import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaForwardMove;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaHiddenTravelInput;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassAfterTravel;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiddenTravel;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
-import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UncertaintyHelper;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UnknownCollisionProvider;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
+import ac.cult.cultac.utils.data.PistonPushes;
+import ac.cult.cultac.utils.data.StuckEdgeData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalDouble;
 import java.util.Set;
 
 public final class VelocityCandidates {
-    private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
+    private static final String SWIM_PULL = "AquaticSwim";
+    /** The reasons of the steps that give a rise all vanilla adds; any other fits Y to the reported end. */
+    private static final Set<String> WHOLE_RISES = Set.of(
+            VelocityTransformer.LIQUID_JUMP_REASON,
+            VelocityTransformer.SPRINT_JUMP_REASON,
+            VelocityTransformer.JUMP_REASON,
+            SWIM_PULL);
 
-    private static final Vec3 DOWN = new Vec3(0.0D, -1.0D, 0.0D);
+    /** The vertical drag of an entity that is not living: AbstractBoat#floatBoat only adds gravity to its y. */
+    private static final double BOAT_AIR_DRAG = 1.0D;
+    private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
+    /** How far past the end of a move the box is tested for a block it was stopped against. */
+    private static final double CLIENT_ONLY_CONTACT = 1.0E-7D;
+    /** Mth#equal's tolerance, with which Entity#move compares the move with the one asked for. */
+    private static final double MOVE_EQUAL = 1.0E-5F;
 
     private VelocityCandidates() {}
 
-    /** Entity#move's stored deltaMovement, and whether that move set Entity#horizontalCollision. */
-    record Moved(Vec3 velocity, boolean horizontalCollision) {}
+    /**
+     * On 26.3 the travel precedes this tick's piston pass. The probe includes the entire sweep, but an unshoved
+     * level move cannot have lost horizontal velocity to a future face. Check the whole path in both axis orders
+     * against the current shapes, leaving a possible stop wherever another unknown collider reaches it.
+     */
+    private static boolean clearBeforePistonPass(CultPlayer player, PredictionResult result, Vec3 moved) {
+        SimulationContext context = result.getSimulationContext();
+        if (moved.y != 0.0D
+                || result.getCollideAxisData().getUnknown().isEmpty()
+                || context.getVehicle() != null
+                || !context.isOnGround()
+                || context.isTestingPointThree()
+                || !player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                || player.compensatedWorld.pistons.activePistons().isEmpty()
+                || ExternalMovementUncertainty.mayShove(player, context, null)
+                || result.getPositionOnlyDelta().lengthSqr() != 0.0D) return false;
+
+        SimpleCollisionBox path = context.getFromMaximumExtent()
+                .expandToCoordinate(moved.x, 0.0D, moved.z)
+                .expand(2 * CLIENT_ONLY_CONTACT, 0.0D, 2 * CLIENT_ONLY_CONTACT);
+        List<SimpleCollisionBox> boxes = new ArrayList<>();
+        player.compensatedWorld.pistons.addDynamicBlockCollisionUncertaintyBoxes(path, boxes);
+        int sweeps = boxes.size();
+        if (sweeps == 0) return false;
+        boxes.clear();
+        UnknownCollisionProvider.addMovementUnknownCollisions(
+                player, context, context.getStart(), path, boxes, new SimpleCollisionBox(), new SimpleCollisionBox());
+        return boxes.size() == sweeps && Collisions.isEmpty(player, path, path.minY);
+    }
+
 
     public static List<PredictionResult> nextTickVelocityRealities(CultPlayer player, PredictionResult result) {
-        if (shouldRetainItemControlledZeroMoveRealities(player, result)) {
-            List<PredictionResult> realities = new ArrayList<>();
-            realities.add(result);
-            realities.addAll(result.getAnyReality());
-            return realities;
-        }
-
         // Do not carry current-tick alternatives into the next tick's velocity set.
         return List.of(result);
     }
 
     /**
-     * Adds the candidates to the empty sets: {@code collided} gets those whose Entity#move set horizontalCollision,
-     * {@code validPlayerStartingVels} the rest, and it is returned. A velocity both kinds of move leave is in both.
+     * Whether the tick started from the client's deltaMovement: no committed tick before it, one whose velocities hid
+     * nothing, or one that bounds the client's horizontal deltaMovement under LivingEntity#aiStep's 0.003 for a start
+     * the engine also has at zero; and no skipped ticks between.
+     */
+    private static boolean exactSneakEdgeStart(PredictionResult result, PredictionResult lastPrediction) {
+        PredVector start = result.getInitialStartingVel();
+        if (start == null || start.isTickSkip()) return false;
+        if (lastPrediction == null || lastPrediction.isSneakEdgeExact()) return true;
+        double bound = lastPrediction.getSneakEdgeSpeedBound();
+        // LivingEntity#aiStep zeroes a player's horizontal deltaMovement whose horizontalDistanceSqr is under 9.0E-6.
+        return bound * bound < 9.0E-6 && start.x == 0.0D && start.z == 0.0D;
+    }
+
+    /** A carry is the client's deltaMovement only when its tick started from deltaMovement. */
+    private static void recordSneakEdge(
+            PredictionResult result, PredictionResult lastPrediction, SneakEdgeBackoff.Carry edge, boolean exactStart) {
+        boolean onEdge = result.getSimulationContext().getWorldData().getSneak().isOnEdge();
+        boolean exact = edge.leavesExact(exactStart, onEdge);
+        result.setSneakEdgeCarried(edge.carriesExactly(exactStart));
+        result.setSneakEdgeExact(exact);
+        if (exact) return;
+        result.setSneakEdgeSpeedBound(SneakEdgeBackoff.nextSpeedBound(
+                result, exactStart ? startSpeed(result) : lastPrediction.getSneakEdgeSpeedBound()));
+    }
+
+    /**
+     * {@link PredictionResult#getSneakEdgeDelta} after the accepted move {@code moved}. The pushes of a tick precede
+     * its travel, so Player#maybeBackOffFromEdge cuts them out of the position with the rest of the delta, on the side
+     * of the drop alone and never past zero, and leaves deltaMovement whole for LivingEntity#travel's friction. An axis
+     * whose move the edge can't have shortened shows its delta.
+     */
+    private static SimpleCollisionBox sneakEdgeDelta(
+            PredictionResult result, PredictionResult lastPrediction, Vec3 moved) {
+        SimulationContext context = result.getSimulationContext();
+        StuckEdgeData edge = context.getWorldData().getSneak();
+        PredVector start = result.getInitialStartingVel();
+        if (context.getVehicle() != null || !edge.isOnEdge() || start == null) return null;
+        // Entity#move zeroes deltaMovement with the stuck-speed multiplier it takes.
+        if (consumedRequiredStuckSpeedThisMove(result)) return null;
+        // ClientPacketListener#handleSetEntityMotion replaces the deltaMovement an earlier edge held.
+        SimpleCollisionBox held =
+                lastPrediction == null || start.isEntityMotion() ? null : lastPrediction.getSneakEdgeDelta();
+        SimpleCollisionBox pushes = context.getWorldData().getEntityPushes();
+        if (held == null && pushes == null) return null;
+        SimpleCollisionBox added = null;
+        for (Vec3 option : SneakEdgeBackoff.travelAdditions(result.getPlayer(), context, start)) {
+            SimpleCollisionBox at = new SimpleCollisionBox(option.x, 0, option.z, option.x, 0, option.z);
+            added = added == null ? at : added.union(at);
+        }
+        if (added == null) return null;
+        boolean heldX = held != null && !Double.isNaN(held.minX);
+        boolean heldZ = held != null && !Double.isNaN(held.minZ);
+        double[] x = heldRange(
+                moved.x,
+                edge.isWest(),
+                edge.isEast(),
+                (heldX ? Math.min(held.minX, start.x) : start.x) + added.minX + (pushes == null ? 0.0D : pushes.minX),
+                (heldX ? Math.max(held.maxX, start.x) : start.x) + added.maxX + (pushes == null ? 0.0D : pushes.maxX));
+        double[] z = heldRange(
+                moved.z,
+                edge.isNorth(),
+                edge.isSouth(),
+                (heldZ ? Math.min(held.minZ, start.z) : start.z) + added.minZ + (pushes == null ? 0.0D : pushes.minZ),
+                (heldZ ? Math.max(held.maxZ, start.z) : start.z) + added.maxZ + (pushes == null ? 0.0D : pushes.maxZ));
+        if (x == null && z == null) return null;
+        SimpleCollisionBox delta = travelled(
+                result,
+                new Vec3(x == null ? 0.0D : x[0], 0.0D, z == null ? 0.0D : z[0]),
+                new Vec3(x == null ? 0.0D : x[1], 0.0D, z == null ? 0.0D : z[1]));
+        if (x == null) delta.minX = delta.maxX = Double.NaN;
+        if (z == null) delta.minZ = delta.maxZ = Double.NaN;
+        return delta;
+    }
+
+    /** The deltas {@code min} to {@code max} an edge may have shortened to {@code moved}; null when it shows the delta. */
+    private static double[] heldRange(double moved, boolean below, boolean above, double min, double max) {
+        boolean cutAbove = above && moved >= 0.0D;
+        boolean cutBelow = below && moved <= 0.0D;
+        if (!cutAbove && !cutBelow) return null;
+        double greatest = cutAbove ? Math.max(moved, max) : moved;
+        double least = cutBelow ? Math.min(moved, min) : moved;
+        if (!cutBelow) least = CultMath.clamp(min, moved, greatest);
+        if (!cutAbove) greatest = CultMath.clamp(max, least, moved);
+        return new double[] {least, greatest};
+    }
+
+    /** The bounds LivingEntity#travel's friction leaves of the deltas from {@code min} to {@code max}. */
+    private static SimpleCollisionBox travelled(PredictionResult result, Vec3 min, Vec3 max) {
+        CultPlayer player = result.getPlayer();
+        SimulationContext context = result.getSimulationContext();
+        float speedFactor = BlockSpeedFactors.nextTickForResult(player, result);
+        SimpleCollisionBox travelled = null;
+        for (boolean onGround : context.getWorldData().getLastOnGround().getStates()) {
+            for (Vec3 corner : new Vec3[] {min, max}) {
+                for (Vec3 delta : TravelVelocityTransformer.transform(
+                        player, onGround, context.getStart(), corner, result, speedFactor)) {
+                    SimpleCollisionBox at = new SimpleCollisionBox(delta.x, 0, delta.z, delta.x, 0, delta.z);
+                    travelled = travelled == null ? at : travelled.union(at);
+                }
+            }
+        }
+        return travelled;
+    }
+
+    /** The longest horizontal start of the result and its zero-flag realities. */
+    private static double startSpeed(PredictionResult result) {
+        double speed = Math.sqrt(result.getInitialStartingVel().horizontalDistanceSqr());
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality.getFlagSeverity() != 0.0) continue;
+            speed = Math.max(speed, Math.sqrt(reality.getInitialStartingVel().horizontalDistanceSqr()));
+        }
+        return speed;
+    }
+
+    /**
+     * Adds the candidates to the empty {@code validPlayerStartingVels} and returns it. A {@code commit} derivation
+     * records on {@code result} whether they are a sneaking edge's carried deltaMovement and whether they hide nothing
+     * an edge's back-off kept.
      */
     static Set<Vec3> derive(
             PredictionResult result,
             PredictionResult lastPrediction,
+            Vec3 diff,
             Set<Vec3> validPlayerStartingVels,
-            Set<Vec3> collided) {
-        // Every committed Java travel ran Entity#move, exempt or not. A teleport replaces deltaMovement in
-        // ClientPacketListener#setValuesFromPositionPacket instead, which SimulationProcessor#handleTeleport applies.
-        if (!hasEngineTrace(result)) throw new IllegalStateException("No simulated Entity#move to carry");
-        for (Moved moved : engineCandidates(result, lastPrediction)) {
-            (moved.horizontalCollision() ? collided : validPlayerStartingVels).add(moved.velocity());
+            boolean commit) {
+        Vec3 committed = diff;
+        Vec3 positionOnlyDelta = result.getValidMovements().getPositionOnlyDelta();
+        if (positionOnlyDelta.lengthSqr() > 1.0E-14) {
+            // MCP-Reborn has a few packet-visible Entity#move paths that do not
+            // write their displacement to Entity#deltaMovement, such as piston,
+            // shulker, shulker-box, and grounded riptide lift movement. Remove
+            // only that per-reality displacement before deriving carried
+            // next-tick velocity.
+            diff = diff.subtract(positionOnlyDelta);
         }
+        // Entity#restituteMovementAfterCollisions receives the movement which
+        // survived collision resolution. Keep it separate from subsequent
+        // transformations of deltaMovement and from the restitution result.
+        double collisionMovementY = diff.y;
+
+        CultPlayer player = result.getPlayer();
+        Vec3 withoutCurrent = null;
+        Vec3 forgeLava = null;
+        if (player != null) {
+            Vec3 moved = diff;
+            forgeLava = forgeLavaCurrent(player, result, diff);
+            diff = applyPostMoveLivingFluidCurrent(player, result, diff);
+            boolean exactStart = exactSneakEdgeStart(result, lastPrediction);
+            // The current applyPostMoveLivingFluidCurrent adds reaches only a player that was out of water.
+            boolean dryCurrent = !moved.equals(diff);
+            SneakEdgeBackoff.Carry edge =
+                    !hasUnknownStuckSpeed(lastPrediction) && !consumedRequiredStuckSpeedThisMove(result)
+                            ? SneakEdgeBackoff.addDeltaMovements(
+                                    result, moved, validPlayerStartingVels, exactStart, dryCurrent)
+                            : SneakEdgeBackoff.Carry.UNKNOWN;
+            if (commit) {
+                recordSneakEdge(result, lastPrediction, edge, exactStart);
+                result.setSneakEdgeDelta(sneakEdgeDelta(result, lastPrediction, moved));
+            }
+            if (edge.found()) return validPlayerStartingVels;
+            // A pre-move water state the engine cannot resolve leaves both LivingEntity#checkFallDamage branches open.
+            if (!moved.equals(diff)
+                    && result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
+                withoutCurrent = moved;
+            }
+        }
+
+        boolean isX = result.getCollideAxisData().getX().isLikelyCollide();
+        boolean isY = result.getCollideAxisData().getYPos() != null
+                        && result.getCollideAxisData().getYPos().isLikelyCollide()
+                || result.getCollideAxisData().getYNeg() != null
+                        && result.getCollideAxisData().getYNeg().isLikelyCollide()
+                || result.getValidMovements().isCanStep() && mayHaveClippedVertically(result);
+        boolean isZ = result.getCollideAxisData().getZ().isLikelyCollide();
+        if (player != null && !result.isClientOnlyWorld()) {
+            if ((isX || isZ) && clearBeforePistonPass(player, result, committed)) {
+                isX = false;
+                isZ = false;
+            }
+            isX |= meetsClientOnlyBlock(player, result, committed, true);
+            isZ |= meetsClientOnlyBlock(player, result, committed, false);
+        }
+        Vec3 handOverDelta = result.getHandOverDelta();
+        if (handOverDelta != null) {
+            isX = !CultMath.equal(handOverDelta.x, committed.x);
+            isZ = !CultMath.equal(handOverDelta.z, committed.z);
+        }
+
+        // Before 1.21.2, BouncyBlock handles vertical bounce uncertainty. Do not
+        // replace its falling/zero carry with a mandatory bounce from a probe.
+        OptionalDouble requiredPostCollisionY =
+                player != null ? requiredPacketVisibleSlimeBounceY(result, collisionMovementY) : OptionalDouble.empty();
+        if (requiredPostCollisionY.isEmpty() && player != null) {
+            requiredPostCollisionY = risingMoveY(player, result, collisionMovementY);
+        }
+        if (requiredPostCollisionY.isPresent()) {
+            diff = new Vec3(diff.x, requiredPostCollisionY.getAsDouble(), diff.z);
+            if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
+            isY = false;
+        }
+        boolean stepped = requiredPostCollisionY.isEmpty()
+                && result.getValidMovements().isCanStep()
+                && result.getInitialStartingVel() != null
+                && result.getRealities().stream()
+                        .allMatch(r -> r.getValidMovements().isCanStep());
+        if (stepped) {
+            diff = new Vec3(
+                    diff.x,
+                    applyPostVerticalCollisionBlockVelocity(result, preCollisionVelocity(result).y, collisionMovementY),
+                    diff.z);
+            if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
+            isY = false;
+        } else if (requiredPostCollisionY.isEmpty()
+                && player != null
+                && landedOnFloor(result, diff, collisionMovementY)) {
+            // Entity#move runs Block#updateEntityMovementAfterFallOn on every vertical clip, so the clipped move's y
+            // never survives into deltaMovement.
+            diff = new Vec3(diff.x, afterVerticalCollision(result, collisionMovementY), diff.z);
+            if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
+            isY = false;
+        }
+
+        addVelocityCandidates(validPlayerStartingVels, diff, isX, isY, isZ);
+        if (withoutCurrent != null) addVelocityCandidates(validPlayerStartingVels, withoutCurrent, isX, isY, isZ);
+        if (forgeLava != null) addVelocityCandidates(validPlayerStartingVels, diff.add(forgeLava), isX, isY, isZ);
+        addPostMoveDeltaMovementCandidates(validPlayerStartingVels, result, isX, isY, isZ, collisionMovementY, stepped);
+        // Entity#move applies vertical restitution only if collision changed the actual Y movement.
+        // A taller pose's ceiling probe cannot zero a full column rise and make jumpOutOfFluid test a lower box.
+        if (isY
+                && diff.y > 0
+                && result.followsColumnHop(lastPrediction)
+                && !result.getValidMovements().isCanStep()
+                && result.getSimulationContext().getOtherPose() == null) {
+            MovementTrace trace = result.getValidMovements().getClosestTrace();
+            if (tracesVerticalClip(result, trace) && roundsRise(result, trace) && !meetsCeiling(result, trace))
+                validPlayerStartingVels.removeIf(velocity -> velocity.y == 0.0D);
+        }
+        if (player != null) {
+            addOtherShoves(validPlayerStartingVels, result, committed, isX, isY, isZ);
+            addShovedFall(player, validPlayerStartingVels, result, committed, isX, isZ);
+        }
+        if (player != null) {
+            addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
+            addFreeRise(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
+        }
+        if (player != null && mayMeetUnplacedEntity(result)) {
+            addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
+        }
+
+        if (hasUnknownStuckSpeed(lastPrediction)) {
+            validPlayerStartingVels.add(Vec3.ZERO);
+        }
+
+        if (consumedRequiredStuckSpeedThisMove(result)) {
+            // MCP-Reborn Entity#move applies Entity#stuckSpeedMultiplier to the
+            // current move, then immediately clears both stuckSpeedMultiplier and
+            // deltaMovement before collision resolution. Any next-tick carried
+            // velocity must therefore be rebuilt from that zero base by later
+            // vanilla logic such as LivingEntity#travelInWater,
+            // LivingEntity#floatInWaterWhileRidden, or jumpOutOfFluid; it cannot
+            // be derived directly from the full accepted packet delta.
+            validPlayerStartingVels.clear();
+            addStuckReset(validPlayerStartingVels, player, result, isX, isY, isZ);
+        } else if (anotherMoveConsumedStuckSpeed(result)) {
+            addStuckReset(validPlayerStartingVels, player, result, isX, isY, isZ);
+        }
+
         return validPlayerStartingVels;
     }
 
-    /**
-     * Whether {@code result} holds a simulated Entity#move. An exemption only skips the checks on a travel the engine
-     * still simulated, so it carries that travel's state like any other.
-     */
-    public static boolean hasEngineTrace(PredictionResult result) {
-        return !result.isTeleport()
-                && result.getProfilePredictionVector() == null
-                && result.getInitialStartingVel() != null
-                && result.getValidMovements() != null
-                && result.getValidMovements().getClosestTrace() != null
-                && result.getAcceptedClosestToTarget() != null;
-    }
-
-    /** Entity#move's stored deltaMovement, before block speed and travel drag, in the climbable branch order. */
-    static List<Moved> engineCandidates(PredictionResult result, PredictionResult lastPrediction) {
-        return engineCandidates(result, lastPrediction, reportedDifference(result));
-    }
-
-    /** As {@link #engineCandidates(PredictionResult, PredictionResult)}, moving {@code difference} further. */
-    static List<Moved> engineCandidates(
-            PredictionResult result, PredictionResult lastPrediction, Vec3 difference) {
-        if (result.getSimulationContext().isNoPhysics()) {
-            // Entity#move's early noPhysics branch changes position only; it never clips or clears deltaMovement.
-            // The reported move is that deltaMovement.
-            return List.of(new Moved(
-                    result.getSimulationContext().getPacketMovement(),
-                    result.getSimulationContext().isNoPhysicsHorizontalCollision()));
-        }
-        if (consumedRequiredStuckSpeedThisMove(result, lastPrediction)) {
-            // Entity#move clears deltaMovement when it consumes stuck speed, before checkFallDamage can
-            // push
-            // the entity by a newly entered fluid and before collision restitution. Those effects still
-            // run.
-            return afterMove(result, Vec3.ZERO, acceptedInput(result), true, null);
-        }
-        // The report of a root still interpolating is the path the server authored, never deltaMovement.
-        if (result.isAcceptedInPlaceOfSetback() && result.getJavaReportedMovement() == null)
-            return afterAcceptedMove(result);
-        Vec3 carried = preCollisionVelocity(result).add(difference);
-        Vec3 input = acceptedInput(result);
-        CultPlayer player = result.getPlayer();
-        SimulationContext context = result.getSimulationContext();
-        // From 26.3 a block-entity pass may hide an axis of the travel's input; the reported keys give it.
-        List<JavaHiddenTravelInput.Variant> hidden = JavaHiddenTravelInput.variants(player, result, input);
-        if (hidden != null) {
-            List<Moved> candidates = new ArrayList<>(hidden.size());
-            for (JavaHiddenTravelInput.Variant variant : hidden)
-                candidates.addAll(travelCandidates(result, lastPrediction, carried, variant.input(), variant));
-            return candidates;
-        }
-        // A forward move already carries the deltaMovement Player#maybeBackOffFromEdge hid from the position.
-        if (player != null && !hasUnknownStuckSpeed(lastPrediction) && forwardMove(result) == null) {
-            // Player#maybeBackOffFromEdge hides deltaMovement, including the actual input and fluid
-            // current.
-            // Reconstruct that engine velocity from the client keys when one source-valid move proves it.
-            // The accepted ENGINE movement selects the branch; the packet displacement is never carried.
-            Vec3 edge = SneakEdgeBackoff.deltaMovement(result, result.getLegacyLikePredictionVector());
-            if (edge != null && edge.equals(applyPostMoveLivingFluidCurrent(player, result, edge)))
-                return List.of(new Moved(edge, collidedHorizontally(result)));
-        }
-        return travelCandidates(result, lastPrediction, carried, input, null);
-    }
-
-    /**
-     * The deltaMovement observe-only's accepted travel leaves. Entity#move ran on the client's travel, so an axis that
-     * ended against a collider holds its collision response; stopping there unclipped leaves the travel itself.
-     */
-    private static List<Moved> afterAcceptedMove(PredictionResult result) {
-        SimulationContext context = result.getSimulationContext();
-        Vec3 travel = context.getPacketMovement().subtract(context.getPreTravelMovement());
-        // A step ends grounded: Entity#move's vertical collision was the one below, so the step's height never reaches
-        // deltaMovement.
-        boolean stepped = result.getPlayer().onGround
-                && travel.y > 0.0D
-                && travel.y <= result.getInitialStartingVel().maxUpStep(result.getPlayer())
-                && JavaForwardMove.contactsAfter(result, travel, DOWN).verticalCollision();
-        JavaMoveCollision contacts = JavaForwardMove.contactsAfter(result, travel, travel);
-        Vec3 velocity = applyPostMoveLivingFluidCurrent(result.getPlayer(), result, travel);
-        double restitution = horizontalRestitution(result);
-        double y = stepped || contacts.verticalCollision()
-                ? afterVerticalCollision(
-                        result.getPlayer(),
-                        context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle(),
-                        context.getWorldData().getOnBlock(),
-                        isSuppressingBounce(context),
-                        livingMover(context),
-                        stepped || travel.y < 0.0D,
-                        stepped ? Math.min(preCollisionVelocity(result).y, 0.0D) : velocity.y,
-                        stepped ? 0.0D : travel.y)
-                : velocity.y;
-        List<Moved> moved = new ArrayList<>(4);
-        for (int clip = 0; clip < 4; clip++) {
-            boolean x = (clip & 1) != 0, z = (clip & 2) != 0;
-            if (x && !contacts.collidedX() || z && !contacts.collidedZ()) continue;
-            moved.add(new Moved(
-                    new Vec3(
-                            x ? restitution == 0.0D ? 0.0D : -velocity.x * restitution : velocity.x,
-                            y,
-                            z ? restitution == 0.0D ? 0.0D : -velocity.z * restitution : velocity.z),
-                    x || z));
-        }
-        return moved;
-    }
-
-    /**
-     * How far the client's own move carries past a flagged travel. Entity#move leaves the move the client reports as its
-     * deltaMovement whatever the engine predicted, and no setback replaces it. Only the horizontal part within one
-     * tick's input allowance of the travel before its input counts: a move beyond that keeps the engine's velocity for
-     * the rest. The setback budget is charged for what this carries: SimulationProcessor#carriedDifference.
-     */
-    static Vec3 reportedDifference(PredictionResult result) {
-        // The report of a root still interpolating is the path the server authored.
-        if (!result.hasEffectiveFlags()
-                || result.isAcceptedInPlaceOfSetback()
-                || result.getJavaReportedMovement() != null) return Vec3.ZERO;
-        PredVector start = result.getInitialStartingVel();
-        SimulationContext context = result.getSimulationContext();
-        // A player's travel without an exact input already took this allowance toward the report.
-        boolean ridden = context.getVehicle() != null;
-        if (!ridden && !start.hasTravelInput()) return Vec3.ZERO;
-        // LivingEntity#travelFallFlying moves without moveRelative, so a dry glide has no input allowance.
-        if (context.usesFallFlyingMovement() && !context.getWorldData().isInLiquid()) return Vec3.ZERO;
-        JavaMoveCollision forward = forwardMove(result);
-        CultPlayer player = result.getPlayer();
-        double radius = ridden
-                ? context.getMaxSpeed(player)
-                : context.getHorizontalInputAllowance(player, context.getSprintOutcome(player, start));
-        Vec3 predicted = result.getLegacyLikePredictionVector();
-        // A root's travel holds its rider's exact input, and the reported move is measured from that travel.
-        Vec3 input = ridden ? Vec3.ZERO : start.getTravelInput();
-        JavaPassAfterTravel pass = JavaMovementEngine.passAfterTravel(result);
-        boolean fixedX = pass != null && pass.result().fixedX();
-        boolean fixedZ = pass != null && pass.result().fixedZ();
-        boolean collidedX = forward != null && forward.collidedX();
-        boolean collidedZ = forward != null && forward.collidedZ();
-        PredVector before = new PredVector(new Vec3(
-                collidedX || fixedX ? predicted.x : predicted.x - input.x,
-                predicted.y,
-                collidedZ || fixedZ ? predicted.z : predicted.z - input.z));
-        Vec3 reported = result.getTarget();
-        Vec3 reached = UncertaintyHelper.handleCircular(
-                before,
-                new Vec3(fixedX ? predicted.x : reported.x, predicted.y, fixedZ ? predicted.z : reported.z),
-                radius);
-        return new Vec3(reached.x - predicted.x, 0, reached.z - predicted.z);
-    }
-
-    /** The climbable branches of the travel that added {@code input} to {@code carried}. */
-    private static List<Moved> travelCandidates(
+    private static void addStuckReset(
+            Set<Vec3> candidates,
+            CultPlayer player,
             PredictionResult result,
-            PredictionResult lastPrediction,
-            Vec3 carried,
-            Vec3 input,
-            JavaHiddenTravelInput.Variant hidden) {
-        CultPlayer player = result.getPlayer();
-        SimulationContext context = result.getSimulationContext();
-        DesyncStatus climbing = player == null ? DesyncStatus.FALSE : Ladder.clampsDeltaMovement(context);
-        Boolean replayedClimbing = result.getValidMovements().getReplayedClimbing();
-        if (replayedClimbing != null) climbing = DesyncStatus.fromBoolean(replayedClimbing);
-        List<Moved> candidates = new ArrayList<>(3);
-        if (climbing != DesyncStatus.TRUE)
-            candidates.addAll(afterMove(result, carried.add(input), input, false, hidden));
-        if (climbing != DesyncStatus.FALSE) {
-            // LivingEntity#handleRelativeFrictionAndCalculateMovement clamps the input-inclusive
-            // deltaMovement.
-            Vec3 climbingDelta = replayedClimbing != null
-                    ? carried.add(input)
-                    : Ladder.handleOnClimbable(player, context, carried).add(input);
-            candidates.addAll(
-                    afterMove(result, Ladder.handleOnClimbable(player, context, climbingDelta), input, false, hidden));
+            boolean canZeroX,
+            boolean canZeroY,
+            boolean canZeroZ) {
+        Vec3 current = stuckResetCurrent(player, result);
+        addVelocityCandidates(candidates, current, canZeroX, canZeroY, canZeroZ);
+        if (!current.equals(Vec3.ZERO)
+                && result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
+            candidates.add(Vec3.ZERO);
         }
-        if (hasUnknownStuckSpeed(lastPrediction)) candidates.addAll(afterMove(result, Vec3.ZERO, input, true, hidden));
-        return candidates;
     }
 
-    /**
-     * Entity#move: checkFallDamage's fluid current, collided-axis response, then (in the caller) block speed.
-     * Entity#move zeroes only an axis its collision changed. An axis whose clip is uncertain carries both the
-     * collision response and the deltaMovement that reaches the move unclipped. The variants depend only on the trace,
-     * so the first is the trace's own outcome. A move that consumed stuck speed ({@code cleared}) zeroed deltaMovement
-     * before colliding, so it carries no alternative. Each variant sets horizontalCollision from its own X and Z
-     * clips, as Entity#move does. On an axis {@code hidden} fixes, its own travel's clip decides.
-     */
-    private static List<Moved> afterMove(
-            PredictionResult result, Vec3 velocity, Vec3 input, boolean cleared, JavaHiddenTravelInput.Variant hidden) {
-        CultPlayer player = result.getPlayer();
-        if (player == null) return afterMove(result, velocity, velocity, input, cleared, hidden);
-        JavaLoaderFluids fluids = player.loaderFluids;
-        if (!fluids.buildsApart()) {
-            Vec3 pushed = applyPostMoveLivingFluidCurrent(player, result, velocity);
-            List<Moved> moved = afterMove(result, velocity, pushed, input, cleared, hidden);
-            Vec3 lava = forgeLavaCurrent(player, result, pushed);
-            if (lava == null) return moved;
-            List<Moved> either = new ArrayList<>(moved);
-            for (Moved other : afterMove(result, velocity, pushed.add(lava), input, cleared, hidden))
-                if (!either.contains(other)) either.add(other);
-            return either;
+    /** ClientPacketListener#handleSetEntityMotion replaces deltaMovement before Entity#move takes a multiplier. */
+    public static boolean tookConfirmedMotionInsteadOfCarry(PredictionResult move, PredictionResult other) {
+        var motion = move.getSimulationContext().getConfirmedSelfMotion();
+        return motion != null
+                && move.getInitialStartingVel().hasPacketModifier(motion)
+                && !other.getInitialStartingVel().isEntityMotion();
+    }
+
+    /** Whether a clean move beside the committed one took a stuck-speed multiplier the committed one did not. */
+    private static boolean anotherMoveConsumedStuckSpeed(PredictionResult result) {
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality.getFlagSeverity() == 0.0
+                    && consumedRequiredStuckSpeedThisMove(reality)
+                    && !tookConfirmedMotionInsteadOfCarry(result, reality)) return true;
         }
-        // The move ends where it does on either build of the claimed loader, so no report has told them apart when
-        // checkFallDamage refreshes the fluids: carry what each leaves, the simulated build's first.
-        boolean simulated = fluids.select(false);
-        Vec3 pushed;
-        try {
-            pushed = applyPostMoveLivingFluidCurrent(player, result, velocity);
-        } finally {
-            fluids.restore(simulated);
+        return false;
+    }
+
+    /**
+     * The current LivingEntity#checkFallDamage adds to the deltaMovement Entity#move zeroed for the stuck-speed
+     * multiplier: the reset precedes collision and checkFallDamage in 1.21.11 and 26.3 Entity#move.
+     */
+    private static Vec3 stuckResetCurrent(CultPlayer player, PredictionResult result) {
+        if (player == null || !player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+            return Vec3.ZERO;
         }
-        List<Moved> wet = afterMove(result, velocity, pushed, input, cleared, hidden);
-        if (pushed.equals(velocity)) return wet;
-        List<Moved> dry = afterMove(result, velocity, velocity, input, cleared, hidden);
-        List<Moved> either = new ArrayList<>(simulated ? dry : wet);
-        for (Moved other : simulated ? wet : dry) if (!either.contains(other)) either.add(other);
-        return either;
+        return applyPostMoveLivingFluidCurrent(player, result, Vec3.ZERO);
     }
 
-    /** The lava current {@link JavaLoaderFluids#mayPushByLavaAfterMove} adds behind the move, or null. */
-    private static Vec3 forgeLavaCurrent(CultPlayer player, PredictionResult result, Vec3 moving) {
-        SimulationContext context = result.getSimulationContext();
-        if (!player.loaderFluids.mayPushByLavaAfterMove()
-                || context.getVehicle() != null
-                || !context.getWorldData().isInLava()
-                || context.getWorldData().isInWater()) return null;
-        return WaterCurrent.calculateLavaCurrent(player, context, context.getEnd(), moving);
-    }
-
-    /** {@link #afterMove} for the deltaMovement checkFallDamage left {@code velocity}, from {@code beforeCurrent}. */
-    private static List<Moved> afterMove(
-            PredictionResult result,
-            Vec3 beforeCurrent,
-            Vec3 velocity,
-            Vec3 input,
-            boolean cleared,
-            JavaHiddenTravelInput.Variant hidden) {
-        Vec3 current = velocity.subtract(beforeCurrent);
-        JavaMoveCollision forward = forwardMove(result);
-        if (forward != null) return List.of(afterForwardMove(result, forward, velocity));
-        MovementTrace trace = result.getValidMovements().getClosestTrace();
-        Vec3 attempted = trace.preCollisionMovement();
-        Vec3 moved = collisionMovement(result);
-        Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(result.getSimulationContext());
-        Vec3 scale = stuck == null ? NO_STUCK_SPEED : stuck;
-        attempted = attempted.add(input.multiply(scale));
-        if (result.getValidMovements().getReplayedClimbing() != null)
-            attempted = result.getValidMovements().getReplayedTravelMovement();
-        moved = moved.add(result.getLegacyLikePredictionVector()
-                .subtract(result.getAcceptedClosestToTarget())
-                .multiply(scale));
-        // Mth#equal uses 1e-5 for X/Z; verticalCollision uses exact inequality.
-        boolean hiddenX = hidden != null && hidden.fixedX();
-        boolean hiddenZ = hidden != null && hidden.fixedZ();
-        boolean x = hiddenX ? hidden.collidedX() : !CultMath.equal(attempted.x, moved.x);
-        boolean z = hiddenZ ? hidden.collidedZ() : !CultMath.equal(attempted.z, moved.z);
-        boolean y = collidedVertically(result);
-        double restitution = horizontalRestitution(result);
-        double clippedX = restitution == 0.0D ? 0.0D : -velocity.x * restitution;
-        double clippedY = applyPostVerticalCollisionBlockVelocity(result, velocity.y, moved.y);
-        double clippedZ = restitution == 0.0D ? 0.0D : -velocity.z * restitution;
-        Vec3 collided = new Vec3(x ? clippedX : velocity.x, y ? clippedY : velocity.y, z ? clippedZ : velocity.z);
-        if (cleared) return List.of(new Moved(collided, x || z));
-        // A clipped axis may also have been free; a free one may also have been clipped.
-        boolean otherX = !hiddenX && (x ? scale.x != 0.0D && !endsAtLimit(result, true) : endsAtLimit(result, true));
-        boolean otherY = y ? scale.y != 0.0D && !certainlyClippedVertically(result) : mayHaveClippedVertically(result);
-        boolean otherZ = !hiddenZ && (z ? scale.z != 0.0D && !endsAtLimit(result, false) : endsAtLimit(result, false));
-        if (!otherX && !otherY && !otherZ) return List.of(new Moved(collided, x || z));
-        // Unclipped, Entity#move leaves deltaMovement as the move over the stuck scale; checkFallDamage's current
-        // follows it.
-        double alternateX = x ? moved.x / scale.x + current.x : clippedX;
-        double alternateY = y ? moved.y / scale.y + current.y : clippedY;
-        double alternateZ = z ? moved.z / scale.z + current.z : clippedZ;
-        List<Moved> variants = new ArrayList<>(8);
-        for (int other = 0; other < 8; other++) {
-            boolean swapX = (other & 1) != 0, swapY = (other & 2) != 0, swapZ = (other & 4) != 0;
-            if (swapX && !otherX || swapY && !otherY || swapZ && !otherZ) continue;
-            Vec3 variant = new Vec3(
-                    swapX ? alternateX : collided.x, swapY ? alternateY : collided.y, swapZ ? alternateZ : collided.z);
-            variants.add(new Moved(variant, x != swapX || z != swapZ));
+    /**
+     * Adds the carry of {@code moved} for each zero-flag reality that lands where the result ends. The clipped move
+     * hides the fall it started with, and Entity#move sets the y of deltaMovement from that fall and the block below:
+     * none on most blocks, a bounce of its own on a bouncy one. Entity#collide steps after its vertical clip, so a step
+     * up lands as well and its rise never reaches deltaMovement.
+     */
+    private static void addLandings(
+            Set<Vec3> candidates, PredictionResult result, Vec3 moved, double clippedY, boolean isX, boolean isZ) {
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality == result
+                    || reality.getFlagSeverity() != 0.0
+                    || !steppedUp(reality, clippedY)
+                            && (!(preCollisionVelocity(reality).y < 0.0D) || !clipsFall(reality))) continue;
+            double landed = afterVerticalCollision(reality, clippedY);
+            addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
         }
-        return variants;
-    }
-
-    /** The exact Entity#move collision of a candidate the engine moved forward, or null. */
-    static JavaMoveCollision forwardMove(PredictionResult result) {
-        return result.getCollideAxisData() instanceof JavaMoveCollision move ? move : null;
     }
 
     /**
-     * Entity#move's deltaMovement after the forward {@code move} (1.21.11 Entity.java:735-772): a collided horizontal
-     * axis is zeroed, or from 26.2 restituted with the bounciness attribute, and a vertical collision applies the
-     * landing block's response at Entity#getOnPosLegacy. Exactly one velocity; the move's flags are not guessed.
+     * Adds the carry of {@code moved} with its whole rise where a zero-flag reality rises that far on its own. A step up
+     * or a ceiling a moving block may hold ends a rise at any height, and leaves the result none of it.
      */
-    private static Moved afterForwardMove(PredictionResult result, JavaMoveCollision move, Vec3 velocity) {
-        double restitution = horizontalRestitution(result);
-        double x = move.collidedX() ? (restitution == 0.0D ? 0.0D : -velocity.x * restitution) : velocity.x;
-        double y = move.verticalCollision()
-                ? applyPostVerticalCollisionBlockVelocity(result, velocity.y, move.collided().y)
-                : velocity.y;
-        double z = move.collidedZ() ? (restitution == 0.0D ? 0.0D : -velocity.z * restitution) : velocity.z;
-        return new Moved(new Vec3(x, y, z), move.horizontalCollision());
+    private static void addFreeRise(
+            Set<Vec3> candidates, PredictionResult result, Vec3 moved, double risen, boolean isX, boolean isZ) {
+        if (!(risen > 0.0D)) return;
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality == result
+                    || reality.getFlagSeverity() != 0.0
+                    || reality.getInitialStartingVel().isTickSkip()
+                    || consumedRequiredStuckSpeedThisMove(reality)
+                    || !risesFreely(reality, risen)) continue;
+            addVelocityCandidates(candidates, new Vec3(moved.x, risen, moved.z), isX, false, isZ);
+            return;
+        }
+    }
+
+    private static boolean risesFreely(PredictionResult reality, double risen) {
+        MovementTrace trace = reality.getValidMovements().getClosestTrace();
+        if (trace == null
+                || trace.preCollisionMovement() == null
+                || reality.getValidMovements().isCanStep()
+                || Math.abs(risen - trace.preCollisionMovement().y) > SimpleCollisionBox.COLLISION_EPSILON) {
+            return false;
+        }
+        if (!trace.position().movedYOnlyFor(WHOLE_RISES)) return false;
+        // AquaticUpdateSwim takes any share of the pull, Player#travel all of it.
+        PredVector pulled = trace.position().latestWithReason(SWIM_PULL);
+        if (pulled == null) return true;
+        double carried = pulled.y - trace.position().additionOfReason(SWIM_PULL).y;
+        double whole = SneakEdgeBackoff.swimPull(reality.getPlayer(), reality.getSimulationContext(), carried);
+        return Math.abs(pulled.y - whole) <= SimpleCollisionBox.COLLISION_EPSILON;
     }
 
     /**
-     * The restitution 26.2 Entity#restituteMovementAfterCollisions applies to a collided horizontal axis: the mover's
-     * bounciness attribute unless it suppresses bounces. Older clients zero the axis.
+     * Adds the carry of each zero-flag reality that explains {@code moved} with another position-only displacement than
+     * the result: what the client's own travel was, and so its deltaMovement, depends on which share a piston shoved.
      */
-    private static double horizontalRestitution(PredictionResult result) {
-        CultPlayer player = result.getPlayer();
-        if (player == null || player.getClientVersion().isOlderThan(ClientVersion.V_26_2)) return 0.0D;
-        if (isSuppressingBounce(result.getSimulationContext())) return 0.0D;
-        return player.compensatedEntities.getEntityInControl().bounciness;
+    private static void addOtherShoves(
+            Set<Vec3> candidates, PredictionResult result, Vec3 moved, boolean isX, boolean isY, boolean isZ) {
+        if (result.getSimulationContext().getVehicle() != null) return;
+        Vec3 shoved = result.getPositionOnlyDelta();
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality == result || reality.getFlagSeverity() != 0.0) continue;
+            if (consumedRequiredStuckSpeedThisMove(reality)) continue;
+            Vec3 other = reality.getPositionOnlyDelta();
+            if (other.distanceToSqr(shoved) <= 1.0E-14) continue;
+            addVelocityCandidates(candidates, moved.subtract(other), isX, isY, isZ);
+        }
     }
 
     /**
-     * Entity#isSuppressingBounce of the entity that moved, which is isShiftKeyDown: LocalPlayer reads the client's
-     * shift key, and every other mover, a vehicle included, reads its own shared flag 1. The rider's keys do not
-     * reach a vehicle's flag.
+     * Adds the whole fall where the result clips it to match a shove up that ends the move. A shove ends at the moving
+     * block's top wherever the travel left the player, and leaves deltaMovement alone unless a block above cuts it.
      */
-    private static boolean isSuppressingBounce(SimulationContext context) {
-        PacketEntity vehicle = context.getVehicle();
-        return vehicle == null ? context.isSneaking() : (vehicle.actionSharedFlags & 2) != 0;
+    private static void addShovedFall(
+            CultPlayer player, Set<Vec3> candidates, PredictionResult result, Vec3 moved, boolean isX, boolean isZ) {
+        Vec3 shoved = result.getPositionOnlyDelta();
+        if (!(shoved.y > 0.0D)
+                || result.getSimulationContext().getVehicle() != null
+                || consumedRequiredStuckSpeedThisMove(result)
+                || !player.compensatedWorld.pistons.reportsAfterBlockEntities()) return;
+        double fall = preCollisionVelocity(result).y;
+        if (fall < moved.y - shoved.y && moved.y - fall <= CompensatedWorldPistons.MAX_PISTON_MOVEMENT_PER_TICK) {
+            addVelocityCandidates(
+                    candidates, new Vec3(moved.x - shoved.x, fall, moved.z - shoved.z), isX, false, isZ);
+        }
     }
 
-    /**
-     * Whether Entity#collide certainly clipped the closest movement's Y: it stopped at a known floor's or ceiling's
-     * limit.
-     */
-    private static boolean certainlyClippedVertically(PredictionResult result) {
-        var collisions = result.getCollideAxisData();
-        return collisions != null && endsAtVerticalLimit(result, collisions);
+    /** Whether the reality needs Entity#collide's step up to rise by {@code movedY}. */
+    private static boolean steppedUp(PredictionResult reality, double movedY) {
+        return reality.getValidMovements().isCanStep()
+                && movedY > preCollisionVelocity(reality).y + SimpleCollisionBox.COLLISION_EPSILON;
     }
 
-    /**
-     * Whether Entity#collide may have clipped a Y the closest movement completed unclipped: a move that reaches or
-     * passes a known floor's or ceiling's limit, which a shove can make up, may have been one it stopped.
-     */
-    private static boolean mayHaveClippedVertically(PredictionResult result) {
-        var collisions = result.getCollideAxisData();
-        return collisions != null && reachesVerticalLimit(result, collisions);
+    /** Whether Entity#collide clipped the reality's fall onto a collider's top. */
+    private static boolean clipsFall(PredictionResult reality) {
+        MovementTrace trace = reality.getValidMovements().getClosestTrace();
+        return tracesVerticalClip(reality, trace)
+                && trace.position().y != trace.preCollisionMovement().y
+                && restsOnCollider(reality, trace);
     }
 
-    private static boolean reachesVerticalLimit(
-            PredictionResult result, CollideAxisData collisions) {
-        boolean down = requestedMovementY(result) < 0;
-        var limit = down ? collisions.getYNeg() : collisions.getYPos();
-        if (limit == null || !limit.isLikelyCollide()) return false;
-        Vec3 stuck = result.getValidMovements()
-                .getClosestTrace()
-                .position()
-                .collisionStuckSpeedMultiplier(result.getSimulationContext());
-        double bound = limit.getResult() * (stuck == null ? 1 : stuck.y);
-        double moved = collisionMovement(result).y;
-        return down ? moved <= bound : moved >= bound;
-    }
-
-    private static boolean endsAtVerticalLimit(
-            PredictionResult result, CollideAxisData collisions) {
-        var limit = requestedMovementY(result) < 0 ? collisions.getYNeg() : collisions.getYPos();
-        if (limit == null || !limit.isLikelyCollide()) return false;
-        Vec3 stuck = result.getValidMovements()
-                .getClosestTrace()
-                .position()
-                .collisionStuckSpeedMultiplier(result.getSimulationContext());
-        return collisionMovement(result).y == limit.getResult() * (stuck == null ? 1 : stuck.y);
-    }
-
-    /**
-     * Whether the closest movement on X or Z ends at a known collider's limit. On a clipped axis this proves
-     * Entity#collide clipped it, since a stop short of a known limit is reachable without one; on an axis the
-     * movement completed, it may have been a longer move Entity#collide stopped.
-     */
-    private static boolean endsAtLimit(PredictionResult result, boolean xAxis) {
-        var collisions = result.getCollideAxisData();
-        if (collisions == null) return false;
-        var axis = xAxis ? collisions.getX() : collisions.getZ();
-        if (axis == null || !axis.isLikelyCollide()) return false;
-        return CultMath.equal(clippedAxis(result, xAxis), axis.getResult());
-    }
-
-    /**
-     * The move on X or Z, with the accepted input and without external collision-base shoves, as the collision probes
-     * measure it. LivingEntity#moveRelative adds the input before Entity#collide, so the clip acts on this whole move,
-     * not on the closest movement before the input.
-     */
-    private static double clippedAxis(PredictionResult result, boolean xAxis) {
-        Vec3 clipped = result.getLegacyLikePredictionVector()
-                .subtract(result.getValidMovements().getClosestTrace().collisionBaseOffset());
-        return xAxis ? clipped.x : clipped.z;
-    }
-
-    /** The trace's travel move, in client movement space, without external collision-base shoves. */
-    private static Vec3 collisionMovement(PredictionResult result) {
-        MovementTrace trace = result.getValidMovements().getClosestTrace();
-        Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(result.getSimulationContext());
-        Vec3 move = trace.position().hasReason("Entity#move setPos guard")
-                ? trace.position().vectorBeforeFirstReason("Entity#move setPos guard")
-                : trace.position().subtract(trace.collisionBaseOffset());
-        return stuck == null ? move : move.multiply(stuck);
-    }
-
-    private static boolean hasUnknownStuckSpeed(PredictionResult lastPrediction) {
+    static boolean hasUnknownStuckSpeed(PredictionResult lastPrediction) {
         return lastPrediction != null
                 && lastPrediction
                                 .getSimulationContext()
@@ -481,25 +525,13 @@ public final class VelocityCandidates {
             CultPlayer player, PredictionResult result, Vec3 postMoveDelta) {
         SimulationContext context = result.getSimulationContext();
         PacketEntity vehicle = context == null ? null : context.getVehicle();
+        // From 26.4 LivingEntity#checkFallDamage refreshes no fluid: Entity#baseTick's update stands until the next tick.
         if (context == null
-                || JavaRiddenTravel.clearsWithoutTravel(context)
                 || vehicle != null && (EntityTypeUtil.isBoat(vehicle.type) || vehicle instanceof PacketEntityHappyGhast)
                 || player.getClientVersion() == ClientVersion.V_1_21_4
-                || context.getWorldData().isInWater()) {
+                || WaterCurrent.sumsImpulses(player)
+                || context.getWorldData().getInWater().determinePessimistically()) {
             return postMoveDelta;
-        }
-
-        if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
-            PacketEntity actor = vehicle == null ? player.compensatedEntities.getSelf() : vehicle;
-            return JavaLivingMoveFluids.apply(
-                            player,
-                            context.getVersion(),
-                            actor,
-                            postMoveFluidBox(result),
-                            postMoveDelta,
-                            context.getWorldData().isInWater(),
-                            context.getWorldData().isInLava())
-                    .velocity();
         }
 
         // Entity#move updates the position, then LivingEntity#checkFallDamage
@@ -508,7 +540,11 @@ public final class VelocityCandidates {
         // packet-visible move which just completed; it does affect deltaMovement
         // before block speed and travel drag derive the next tick.
         // The current's 0.003 minimum-push test reads deltaMovement before Entity#move zeroes collided axes.
-        Vec3 moving = postMoveDelta;
+        return addFluidCurrent(player, context, postMoveDelta, preCollisionDeltaMovement(result, postMoveDelta));
+    }
+
+    static Vec3 addFluidCurrent(CultPlayer player, SimulationContext context, Vec3 postMoveDelta, Vec3 moving) {
+        PacketEntity vehicle = context.getVehicle();
         Vec3 delta = postMoveDelta;
         if (vehicle == null || vehicle.isLivingEntity()) {
             Vec3 water = WaterCurrent.calculateWaterCurrent(player, context, context.getEnd(), moving);
@@ -516,64 +552,83 @@ public final class VelocityCandidates {
             moving = addFinite(moving, water);
         }
         // Before 26.1 checkFallDamage runs updateInWaterStateAndDoWaterCurrentPushing, which pushes water only.
-        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)
-                && context.getWorldData().isInLava()) {
+        // From 26.1 it runs updateFluidInteraction, which pushes the lava the move ends in, entered by that move or not.
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)) {
             delta = addFinite(delta, WaterCurrent.calculateLavaCurrent(player, context, context.getEnd(), moving));
         }
         return delta;
     }
 
     /**
-     * The box LivingEntity#checkFallDamage refreshes the fluid interaction at, inside the travel's own Entity#move:
-     * EntityDimensions#makeBoundingBox where that move left the actor, before any later block-entity pass.
+     * The lava current after the move, or null. Forge 1.21.11's Entity#updateFluidHeightAndDoFluidPushing pushes by every
+     * fluid the entity touches, whichever tag it is asked for, so the water push of LivingEntity#checkFallDamage adds
+     * lava's current too.
      */
-    static SimpleCollisionBox postMoveFluidBox(PredictionResult result) {
+    private static Vec3 forgeLavaCurrent(CultPlayer player, PredictionResult result, Vec3 postMoveDelta) {
         SimulationContext context = result.getSimulationContext();
-        var moved = result.getJavaCommittedMove();
-        return context.getActualPoseAt(
-                moved == null ? context.getEnd() : context.getStart().add(moved.movement()));
+        if (context == null
+                || player.getClientVersion() != ClientVersion.V_1_21_11
+                || context.getVehicle() != null
+                || !context.getWorldData().getInLava().determineOptimistically()
+                || context.getWorldData().getInWater().determinePessimistically()
+                || ClientClassification.brandType(player.getBrand()) != ClientClassification.Type.FORGE) {
+            return null;
+        }
+        return WaterCurrent.calculateLavaCurrent(
+                player, context, context.getEnd(), preCollisionDeltaMovement(result, postMoveDelta));
+    }
+
+    /**
+     * Entity#deltaMovement while Entity#move runs checkFallDamage: the selected velocity plus the accepted
+     * LivingEntity#moveRelative input, or zero when the move consumed a stuck-speed multiplier.
+     */
+    private static Vec3 preCollisionDeltaMovement(PredictionResult result, Vec3 fallback) {
+        if (consumedRequiredStuckSpeedThisMove(result)) {
+            return Vec3.ZERO;
+        }
+        if (result.getValidMovements() == null
+                || result.getValidMovements().getClosestTrace() == null
+                || result.getAcceptedClosestToTarget() == null) {
+            return fallback;
+        }
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        Vec3 velocity = trace.preCollisionVelocity();
+        SimulationContext context = result.getSimulationContext();
+        if (context.getVehicle() == null
+                && context.getWorldData().getInFlowingLiquid() != DesyncStatus.FALSE
+                && !result.getPlayer().isBedrockMovement()
+                && result.getPlayer().getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)) {
+            // checkFallDamage tests the velocity including baseTick's current and moveRelative, before
+            // restitution. A large enough move rules out the minimum even at a wall. A short move ending
+            // at a wall can hide velocity or input in FluidPush's disk, so keep the pre-collision estimate.
+            FluidPush.Current current = FluidPush.currentAt(trace.position());
+            if (current != null && current.before().x == velocity.x && current.before().z == velocity.z) {
+                Vec3 moved = result.getLegacyLikePredictionVector();
+                if (!FluidCurrent.belowMinimumPushThreshold(moved.x, moved.z)) return moved;
+                CollideAxisData collide = result.getCollideAxisData();
+                // Player#maybeBackOffFromEdge can also shorten the move without changing deltaMovement,
+                // including over gaps narrower than a back-off step.
+                // An unresolved entity shape can hide a clipped axis without recording a face.
+                StuckEdgeData edge = context.getWorldData().getSneak();
+                if (collide.getUnknown().isEmpty()
+                        && !edge.isOnEdge()
+                        && !edge.isGap()
+                        && !endsAtWall(collide.getX(), moved.x)
+                        && !endsAtWall(collide.getZ(), moved.z)) return moved;
+            }
+        }
+        return velocity.add(acceptedInput(result));
+    }
+
+    private static boolean endsAtWall(CollideAxisData.CollideResult axis, double moved) {
+        return axis.isLikelyCollide()
+                && (Math.abs(axis.getResult() - moved) <= CLIENT_ONLY_CONTACT
+                        || Math.abs(axis.farthestFace(axis.getSide()) - moved) <= CLIENT_ONLY_CONTACT);
     }
 
     /** The accepted LivingEntity#moveRelative input: the circular allowance the closest movement used. */
-    static Vec3 acceptedInput(PredictionResult result) {
-        Vec3 replayed = result.getValidMovements().getReplayedTravelInput();
-        if (replayed != null) return replayed;
-        // A candidate holding its exact input already moved by it: there is no allowance left to accept.
-        if (result.getInitialStartingVel() != null
-                && result.getInitialStartingVel().hasTravelInput()) return Vec3.ZERO;
-        Vec3 closest = result.getAcceptedClosestToTarget();
-        Vec3 predicted = result.getLegacyLikePredictionVector();
-        MovementTrace trace = result.getValidMovements().getClosestTrace();
-        Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(result.getSimulationContext());
-        Vec3 before = trace.preCollisionMovement();
-        if (stuck != null) before = before.multiply(1 / stuck.x, 1 / stuck.y, 1 / stuck.z);
-        before = before.add(trace.collisionBaseOffset());
-        var collisions = result.getCollideAxisData();
-        // CollisionModifier clamps towards the target inside the probe envelope. Away from a collider's
-        // actual
-        // limit, a horizontal adjustment can be moveRelative input rather than Entity#collide clipping
-        // velocity.
-        double x = !CultMath.equal(before.x, closest.x)
-                        && !CultMath.equal(
-                                closest.x - trace.collisionBaseOffset().x,
-                                collisions.getX().getResult())
-                ? before.x
-                : closest.x;
-        double z = !CultMath.equal(before.z, closest.z)
-                        && !CultMath.equal(
-                                closest.z - trace.collisionBaseOffset().z,
-                                collisions.getZ().getResult())
-                ? before.z
-                : closest.z;
-        if (x == closest.x && z == closest.z) {
-            // This allowance is the X/Z moveRelative circle. Vertical jump/swim changes are already
-            // in the trace; a difference in reported Y never becomes additional movement input.
-            Vec3 input = predicted.subtract(closest);
-            return new Vec3(input.x, 0, input.z);
-        }
-        PredVector inputBase = new PredVector(new Vec3(x, closest.y, z));
-        return UncertaintyHelper.handleCircular(inputBase, predicted, result.getHorizontalInputRadius())
-                .subtract(inputBase);
+    private static Vec3 acceptedInput(PredictionResult result) {
+        return result.getLegacyLikePredictionVector().subtract(result.getAcceptedClosestToTarget());
     }
 
     private static Vec3 addFinite(Vec3 delta, Vec3 current) {
@@ -582,16 +637,259 @@ public final class VelocityCandidates {
                 : delta;
     }
 
+    private static OptionalDouble requiredPacketVisibleSlimeBounceY(PredictionResult result, double clippedY) {
+        if (result.getInitialStartingVel() == null
+                || result.getCollideAxisData().getYNeg() == null
+                || !result.getCollideAxisData().getYNeg().isLikelyCollide()) {
+            return OptionalDouble.empty();
+        }
+
+        SimulationContext context = result.getSimulationContext();
+        if (context == null || context.getVehicle() != null || context.isSneaking() || context.getWorldData() == null) {
+            return OptionalDouble.empty();
+        }
+
+        int onBlock = context.getWorldData().getOnBlock();
+        CultPlayer player = result.getPlayer();
+        boolean use26Dot2 = player != null && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2);
+        boolean bed = player != null && carriesBedBounce(player) && ClientBlockProperties.isBed(onBlock);
+        if (use26Dot2 ? !isBouncyBlock(onBlock) : !BlockIds.is(onBlock, BlockIds.SLIME_BLOCK) && !bed) {
+            return OptionalDouble.empty();
+        }
+
+        double deltaY = use26Dot2 ? preCollisionVelocity(result).y : travelledDeltaY(player, result);
+        if (deltaY >= 0.0D) {
+            return OptionalDouble.empty();
+        }
+
+        double bounceY;
+        if (use26Dot2) {
+            // MCP-Reborn 26.2 Entity#restituteMovementAfterCollisions (Entity.java:803-844)
+            double gravity = effectiveGravity(player);
+            if (suppressesBounceAtGravity(player.getClientVersion(), deltaY, gravity)
+                    || BlockIds.is(onBlock, BlockIds.HONEY_BLOCK)) {
+                // Below the effective-gravity impact speed (or inside
+                // #suppresses_bounce) restitution is zero, which zeroes y.
+                return mayHaveClippedVertically(result) ? OptionalDouble.of(0.0D) : OptionalDouble.empty();
+            }
+            bounceY = restitutedBounceY(
+                    player, deltaY, clippedY, gravity, blockBounciness(onBlock, livingMover(context)));
+        } else {
+            // 1.21.11 and 26.1 SlimeBlock#bounceUp, BedBlock#bounceUp (0.66F for a living entity).
+            bounceY = bed ? -deltaY * 0.66F : -deltaY;
+        }
+        double packetVisibleThreshold = player == null ? 2.0E-4D : player.getMovementThreshold();
+        return bounceY > packetVisibleThreshold && mayHaveClippedVertically(result)
+                ? OptionalDouble.of(bounceY)
+                : OptionalDouble.empty();
+    }
+
+    /**
+     * The y Entity#move received: Player#travel pulls a swimmer's delta toward its look after LivingEntity#aiStep's
+     * jumpInLiquid and before the move.
+     */
+    private static double travelledDeltaY(CultPlayer player, PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        double deltaY = preCollisionVelocity(result).y;
+        return player != null
+                        && !player.isBedrockMovement()
+                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                        && context.getVehicle() == null
+                        && context.getWorldData().isSwimming()
+                ? SneakEdgeBackoff.swimPull(player, context, deltaY)
+                : deltaY;
+    }
+
+    /**
+     * Whether the velocity {@link #derive} carries out of a landing on a bed holds BedBlock#bounceUp: a 1.21.11 or 26.1
+     * client's. From 26.2 Entity#restituteMovementAfterCollisions bounces it.
+     */
+    public static boolean carriesBedBounce(CultPlayer player) {
+        return !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && player.getClientVersion().isOlderThan(ClientVersion.V_26_2);
+    }
+
+    /**
+     * Before 26.2, SlimeBlock and BedBlock#updateEntityMovementAfterFallOn bounce only a falling deltaMovement
+     * (SlimeBlock#bounceUp), so Entity#move keeps a rising one whether or not a ceiling clipped the move. Every other
+     * Entity#getOnPosLegacy block runs Block#updateEntityMovementAfterFallOn, which zeroes the y of a clipped rising
+     * move. A rise no ceiling clipped shows its delta in {@code movedY}, which a delta modelled from an uncertain fluid
+     * may miss.
+     */
+    private static OptionalDouble risingMoveY(CultPlayer player, PredictionResult result, double movedY) {
+        SimulationContext context = result.getSimulationContext();
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)
+                || result.getInitialStartingVel() == null
+                || context == null) {
+            return OptionalDouble.empty();
+        }
+        int onBlock = context.getWorldData().getOnBlock();
+        if (!suppressesBounce(context)
+                && (BlockIds.is(onBlock, BlockIds.SLIME_BLOCK) || ClientBlockProperties.isBed(onBlock))) {
+            double deltaY = travelledDeltaY(player, result);
+            if (deltaY <= 0.0D) return OptionalDouble.empty();
+            if (!tracesVerticalClip(result, result.getValidMovements().getClosestTrace())
+                    || clippedVertically(result)) return OptionalDouble.of(deltaY);
+            return movedY > 0.0D ? OptionalDouble.of(movedY) : OptionalDouble.empty();
+        }
+        if (preCollisionVelocity(result).y <= 0.0D) return OptionalDouble.empty();
+        return clippedVertically(result) ? OptionalDouble.of(0.0D) : OptionalDouble.empty();
+    }
+
+    /** Whether Entity#collide changed the accepted move's vertical movement, {@code delta.y != movement.y}. */
+    private static boolean clippedVertically(PredictionResult result) {
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        return tracesVerticalClip(result, trace)
+                && trace.position().y != trace.preCollisionMovement().y
+                && (!roundsRise(result, trace) && (!exactPoseRise(result) || !shortensRise(trace))
+                        || meetsCeiling(result, trace));
+    }
+
+    /**
+     * Whether {@code trace}'s accepted rise is the one before collision but for the rounding of the reported heights
+     * it is the difference of. A step up leaves a rise of its own height.
+     */
+    private static boolean roundsRise(PredictionResult result, MovementTrace trace) {
+        SimulationContext context = result.getSimulationContext();
+        PistonPushes pushes = context.getWorldData().getPistonPushes();
+        double rise = trace.preCollisionMovement().y;
+        double height = Math.max(Math.abs(context.getStart().y), Math.abs(context.getEnd().y));
+        return rise > 0.0D
+                && Math.abs(trace.position().y - rise) <= Math.ulp(height)
+                && context.getVehicle() == null
+                && (pushes == null || pushes.getShulkerBoxShoveResult() == null);
+    }
+
+    /**
+     * Whether a 1.21.11 or 26.1 client's rise is decided by its own pose box: Entity#collide resolves Y first
+     * (Direction#axisStepOrder) from Entity#getBoundingBox, the box Player#updatePlayerPose left last tick, unless a
+     * shulker box shove moved that box first or a stepping move changes Y on its own.
+     */
+    private static boolean exactPoseRise(PredictionResult result) {
+        CultPlayer player = result.getPlayer();
+        SimulationContext context = result.getSimulationContext();
+        PistonPushes pushes = context.getWorldData().getPistonPushes();
+        ClientVersion version = player.getClientVersion();
+        return (version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_1)
+                && context.getVehicle() == null
+                && (pushes == null || pushes.getShulkerBoxShoveResult() == null)
+                && !result.getValidMovements().isCanStep();
+    }
+
+    /** Whether {@code trace}'s accepted rise is one Entity#collide can leave: it never lengthens a move. */
+    private static boolean shortensRise(MovementTrace trace) {
+        return trace.position().y < trace.preCollisionMovement().y;
+    }
+
+    /**
+     * Whether a block or a possible entity box stops the pose box within {@code trace}'s rise before collision.
+     * Entity#collide resolves Y first from the start box and clips a rise onto a collider's bottom, and Entity#move
+     * reads a vertical collision where that clip changed the move.
+     */
+    private static boolean meetsCeiling(PredictionResult result, MovementTrace trace) {
+        CultPlayer player = result.getPlayer();
+        SimpleCollisionBox start = result.getSimulationContext().getFromActualPose().copy();
+        double rise = trace.preCollisionMovement().y;
+        return Collisions.collideWithAdditionalCollisionBoxes(
+                                player, start, 0.0D, rise, 0.0D, player.entityCollisionBoxes(), false)
+                        .y
+                != rise;
+    }
+
     /**
      * The onGround the accepted move leaves: Entity#move's verticalCollisionBelow, {@code delta.y != movement.y &&
-     * delta.y < 0.0}, which a locally authoritative entity sets on every move. UNKNOWN when the result holds no
-     * simulated Entity#move.
+     * delta.y < 0.0}, which a locally authoritative entity sets on every move. UNKNOWN when the trace cannot show the
+     * clip.
      */
     public static DesyncStatus verticalCollisionBelow(PredictionResult result) {
-        if (result.getValidMovements() == null || !hasEngineTrace(result)) return DesyncStatus.UNKNOWN;
-        JavaMoveCollision forward = forwardMove(result);
-        if (forward != null) return DesyncStatus.fromBoolean(forward.verticalCollisionBelow());
-        return DesyncStatus.fromBoolean(requestedMovementY(result) < 0.0D && collidedVertically(result));
+        MovementTrace trace =
+                result.getValidMovements() == null ? null : result.getValidMovements().getClosestTrace();
+        if (!tracesVerticalClip(result, trace)) return DesyncStatus.UNKNOWN;
+        double delta = trace.preCollisionMovement().y;
+        return DesyncStatus.fromBoolean(delta < 0.0D && trace.position().y != delta);
+    }
+
+    /**
+     * Whether Entity#collide clipped the fall onto a collider's top where the client's move ended and that landing
+     * changes the carry {@code diff} offers. A +0.0 move whose collision leaves +0.0 already yields that carry alone.
+     */
+    private static boolean landedOnFloor(PredictionResult result, Vec3 diff, double collisionMovementY) {
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (!clippedVertically(result)
+                || trace.preCollisionMovement().y >= 0.0D
+                || trace.position().y != result.getTarget().y) {
+            return false;
+        }
+        if (Double.compare(diff.y, 0.0D) == 0
+                && collidedVertically(result)
+                && Double.compare(afterVerticalCollision(result, collisionMovementY), 0.0D) == 0) {
+            return false;
+        }
+        return restsOnCollider(result, trace);
+    }
+
+    /** Whether {@code trace} holds Entity#collide's vertical movement: an unshifted move at full vertical speed. */
+    private static boolean tracesVerticalClip(PredictionResult result, MovementTrace trace) {
+        if (trace == null
+                || trace.preCollisionMovement() == null
+                || trace.collisionBaseOffset().lengthSqr() > 1.0E-14) {
+            return false;
+        }
+        Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(result.getSimulationContext());
+        return stuck == null || stuck.y == 1.0D;
+    }
+
+    /**
+     * Whether Entity#collide may have changed the accepted move's vertical movement. Entity#move sets
+     * verticalCollision only when it did (Entity.java:800, 770 in 26.2, {@code delta.y != movement.y}), and
+     * Entity#restituteMovementAfterCollisions bounces only on a vertical collision.
+     */
+    private static boolean mayHaveClippedVertically(PredictionResult result) {
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (!tracesVerticalClip(result, trace)) return true;
+        return trace.position().y != trace.preCollisionMovement().y && restsOnCollider(result, trace);
+    }
+
+    /**
+     * Whether the box of {@code trace}'s move rests on a block or a possible entity box after its vertical part, which
+     * Entity#collide resolves first (Direction#axisStepOrder), or at the client's end, where a step leaves it: the
+     * trace holds no LivingEntity#moveRelative input, which can alone take a step over its ledge. Entity#collide
+     * clips a downward move only onto a collider's top, so after that clip the box cannot move down at all. The probe
+     * continues the clipped move from 1.21.11: a query reaching only the collision epsilon below the
+     * box can miss the collider it touches, as BlockCollisions keeps only shapes the query overlaps.
+     */
+    private static boolean restsOnCollider(PredictionResult result, MovementTrace trace) {
+        CultPlayer player = result.getPlayer();
+        SimulationContext context = result.getSimulationContext();
+        if (player == null || context == null) {
+            return true;
+        }
+        ClientVersion version = player.getClientVersion();
+        double probe = version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                ? Math.min(trace.preCollisionMovement().y - trace.position().y, -SimpleCollisionBox.COLLISION_EPSILON)
+                : -SimpleCollisionBox.COLLISION_EPSILON;
+        SimpleCollisionBox start = context.getFromActualPose();
+        Vec3 moved = context.getEnd().subtract(context.getStart());
+        double y = trace.position().y;
+        return stopsFall(player, start.copy().offset(moved.x, y, moved.z), probe)
+                || stopsFall(player, start.copy().offset(0.0D, y, 0.0D), probe);
+    }
+
+    private static boolean stopsFall(CultPlayer player, SimpleCollisionBox box, double fall) {
+        return Collisions.collideWithAdditionalCollisionBoxes(
+                                player, box, 0.0D, fall, 0.0D, player.entityCollisionBoxes(), false)
+                        .y
+                > -SimpleCollisionBox.COLLISION_EPSILON;
+    }
+
+    /** Whether a boat's move may meet an entity whose place the client's handled packets leave open. */
+    private static boolean mayMeetUnplacedEntity(PredictionResult result) {
+        PacketEntity vehicle = result.getSimulationContext().getVehicle();
+        return vehicle != null
+                && vehicle.isBoat()
+                && !result.getPlayer().isBedrockMovement()
+                && !result.getCollideAxisData().getUnknown().isEmpty();
     }
 
     /**
@@ -601,30 +899,6 @@ public final class VelocityCandidates {
      */
     public static Vec3 preCollisionVelocity(PredictionResult result) {
         return result.getValidMovements().getClosestTrace().preCollisionVelocity();
-    }
-
-    /** Whether this source trace, including its accepted input, actually hit a horizontal collider. */
-    private static boolean collidedHorizontally(PredictionResult result) {
-        if (!hasEngineTrace(result)) return false;
-        JavaMoveCollision forward = forwardMove(result);
-        if (forward != null) return forward.horizontalCollision();
-        MovementTrace trace = result.getValidMovements().getClosestTrace();
-        Vec3 scale = trace.position().collisionStuckSpeedMultiplier(result.getSimulationContext());
-        if (scale == null) scale = NO_STUCK_SPEED;
-        Vec3 attempted = trace.preCollisionMovement().add(acceptedInput(result).multiply(scale));
-        Vec3 moved = collisionMovement(result)
-                .add(result.getLegacyLikePredictionVector()
-                        .subtract(result.getAcceptedClosestToTarget())
-                        .multiply(scale));
-        return !CultMath.equal(attempted.x, moved.x) || !CultMath.equal(attempted.z, moved.z);
-    }
-
-    public static boolean carriesClimbBoost(PredictionResult result) {
-        return result != null
-                && result.getPlayer() != null
-                && !result.getPlayer().isBedrockMovement()
-                && hasEngineTrace(result)
-                && result.getSimulationContext().getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
     }
 
     private static boolean isBouncyBlock(int onBlock) {
@@ -644,8 +918,13 @@ public final class VelocityCandidates {
     private static double blockBounciness(int onBlock, boolean living) {
         // MCP-Reborn 26.2 Entity#getBlockBounciness: non-living entities (such as
         // boats and minecarts) only receive 80% of the block's restitution.
-        float restitution = blockBounceRestitution(onBlock);
-        return living ? restitution : restitution * 0.8F;
+        double restitution = blockBounceRestitution(onBlock);
+        return living ? restitution : restitution * 0.8D;
+    }
+
+    /** Entity#isSuppressingBounce of the client's own movement: its shift key. */
+    private static boolean suppressesBounce(SimulationContext context) {
+        return context.getVehicle() == null && context.isSneaking();
     }
 
     private static boolean livingMover(SimulationContext context) {
@@ -654,10 +933,10 @@ public final class VelocityCandidates {
     }
 
     private static double restitutedBounceY(
-            PacketEntity actor, double deltaY, double clippedY, double gravity, double restitution) {
-        // AbstractBoat overrides Entity#getAirDrag; LivingEntity applies its own attribute modifier.
-        double airDrag = actor.isBoat() ? 1.0F : actor.isLivingEntity()
-                ? Friction.computeModifiedFriction(0.98F, (float) actor.airDragModifier) : 0.98F;
+            CultPlayer player, double deltaY, double clippedY, double gravity, double blockRestitution) {
+        double restitution = Math.max(player.compensatedEntities.getEntityInControl().bounciness, blockRestitution);
+        double airDrag = Friction.computeModifiedFriction(
+                0.98F, (float) player.compensatedEntities.getEntityInControl().airDragModifier);
         return restitutedBounceY(deltaY, clippedY, gravity, airDrag, restitution);
     }
 
@@ -676,112 +955,193 @@ public final class VelocityCandidates {
         return version.isNewerThanOrEquals(ClientVersion.V_26_3) ? -deltaY <= gravity : -deltaY < gravity;
     }
 
-    private static double effectiveGravity(PacketEntity actor, double deltaY, ClientVersion version) {
-        if (!actor.hasGravity) return 0.0D;
-        // AbstractBoat#getDefaultGravity is independent of LivingEntity's gravity attribute and effects.
-        if (actor.isBoat()) return 0.04D;
-        if (actor.type == EntityTypeIds.FISHING_BOBBER)
-            return version.isNewerThanOrEquals(ClientVersion.V_26_3) ? (double) 0.03F : 0.03D;
-        double gravity = actor.gravity;
-        if (actor.isLivingEntity() && deltaY <= 0 && actor.potionsMap != null
-                && actor.potionsMap.containsKey(MovementEffect.SLOW_FALLING))
+    /** Entity#getGravity of the boat the player drives, whose AbstractBoat#getDefaultGravity is 0.04. */
+    private static double boatGravity(CultPlayer player) {
+        return player.compensatedEntities.getEntityInControl().hasGravity ? 0.04D : 0.0D;
+    }
+
+    private static double effectiveGravity(CultPlayer player) {
+        // MCP-Reborn LivingEntity#getEffectiveGravity: slow falling while falling
+        // caps gravity at 0.01; the base value is the gravity attribute (0.08).
+        double gravity = player.compensatedEntities.getEntityInControl().gravity;
+        if (player.compensatedEntities.getSlowFallingAmplifier() != null) {
             gravity = Math.min(gravity, 0.01D);
+        }
         return gravity;
     }
 
-    private static boolean shouldRetainItemControlledZeroMoveRealities(CultPlayer player, PredictionResult result) {
-        SimulationContext context = result.getSimulationContext();
-        PacketEntity vehicle = context == null ? null : context.getVehicle();
-        if (vehicle == null
-                || !isItemControlledRideable(vehicle)
-                || context.getTarget().lengthSqr() > 1.0E-14D
-                || result.getValidMovements() == null
-                || result.getValidMovements().getClosestTrace() == null) {
-            return false;
-        }
-
-        // Entity#move can skip Entity#setPos for tiny/collided movement while
-        // LivingEntity#travel still carries the post-input deltaMovement into the
-        // next tick. A zero MoveVehicle packet therefore does not distinguish the
-        // sibling item-controlled starting velocities that collapse to the same
-        // root position through this guard.
-        return result.getValidMovements().getClosestTrace().position().hasReason("Entity#move setPos guard");
-    }
-
-    private static boolean isItemControlledRideable(PacketEntity vehicle) {
-        return vehicle.type == EntityTypeIds.PIG || vehicle.type == EntityTypeIds.STRIDER;
-    }
-
-    private static boolean consumedRequiredStuckSpeedThisMove(
-            PredictionResult result, PredictionResult lastPrediction) {
+    private static boolean consumedRequiredStuckSpeedThisMove(PredictionResult result) {
         SimulationContext context = result.getSimulationContext();
         if (context == null) {
             return false;
         }
 
         Vec3 lastStuckSpeed = context.getLastStuckSpeed();
-        if (lastStuckSpeed != null && lastStuckSpeed.distanceToSqr(NO_STUCK_SPEED) > 1.0E-14) return true;
-        // A block can set an all-ones multiplier at full movement efficiency. Entity#move still
-        // consumes that
-        // nonzero multiplier and clears deltaMovement; null in the exact carry means no multiplier was
-        // set.
-        if (hasEngineTrace(result)
-                && context.getProfileCarry() instanceof JavaPredictionCarry carry
-                && !carry.states().isEmpty()) {
-            Vec3 start = result.getInitialStartingVel().carriedVelocity();
-            boolean set = false;
-            for (var state : carry.states()) {
-                if (!state.velocity().equals(start)) continue;
-                if (state.stuckSpeed() == null || state.stuckSpeed().lengthSqr() <= 1.0E-7) return false;
-                set = true;
+        return lastStuckSpeed != null && lastStuckSpeed.distanceToSqr(NO_STUCK_SPEED) > 1.0E-14;
+    }
+
+    /**
+     * Whether the box {@code movement} moved ends against a block only the client holds, on one horizontal axis in the
+     * direction it moved there. Entity#move collides in the ClientLevel, which keeps the states
+     * MultiPlayerGameMode#useItemOn predicted until the client applies the server's answer, and zeroes the deltaMovement
+     * of each axis Entity#collide shortened. Entity#collide never stops a box against a shape it already overlaps, so
+     * the box must end clear of the client's blocks and meet one only past its end.
+     */
+    private static boolean meetsClientOnlyBlock(
+            CultPlayer player, PredictionResult result, Vec3 movement, boolean xAxis) {
+        double along = xAxis ? movement.x : movement.z;
+        CompensatedWorld world = player.compensatedWorld;
+        SimulationContext context = result.getSimulationContext();
+        if (along == 0.0D
+                || context.getVehicle() != null
+                || !world.holdsClientOnly()
+                || !player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) return false;
+        Vec3 start = context.getStart();
+        Vec3 end = context.getEnd();
+        double step = Math.copySign(CLIENT_ONLY_CONTACT, along);
+        SimpleCollisionBox ended = context.getToActualPose(new SimpleCollisionBox())
+                .offset(start.x + movement.x - end.x, start.y + movement.y - end.y, start.z + movement.z - end.z);
+        SimpleCollisionBox touching = ended.copy().offset(xAxis ? step : 0.0D, 0.0D, xAxis ? 0.0D : step);
+        if (!world.showClientLevel(touching)) return false;
+        boolean clientHit;
+        try {
+            clientHit = !Collisions.isEmpty(player, touching) && Collisions.isEmpty(player, ended);
+        } finally {
+            world.setClientOnlyView(false);
+        }
+        return clientHit && Collisions.isEmpty(player, touching);
+    }
+
+    /**
+     * Entity#move zeroes the delta movement on each horizontal axis whose move is not the one it asked for. An entity
+     * whose place is open may have stopped the axis or not, so the velocities found without a stop stay.
+     */
+    private static void addHorizontalStops(Set<Vec3> candidates, Vec3 request, Vec3 moved) {
+        boolean stopsX = Math.abs(request.x - moved.x) > MOVE_EQUAL;
+        boolean stopsZ = Math.abs(request.z - moved.z) > MOVE_EQUAL;
+        if (!stopsX && !stopsZ) return;
+        for (Vec3 velocity : List.copyOf(candidates)) addVelocityCandidates(candidates, velocity, stopsX, false, stopsZ);
+    }
+
+    private static void addVelocityCandidates(
+            Set<Vec3> candidates, Vec3 diff, boolean canZeroX, boolean canZeroY, boolean canZeroZ) {
+        for (int mask = 0; mask < 8; mask++) {
+            if (((mask & 1) != 0 && !canZeroX) || ((mask & 2) != 0 && !canZeroY) || ((mask & 4) != 0 && !canZeroZ)) {
+                continue;
             }
-            return set;
+            // Zeroing an axis that is already +0.0 repeats the vector of the smaller mask added before it.
+            if (((mask & 1) != 0 && Double.compare(diff.x, 0.0D) == 0)
+                    || ((mask & 2) != 0 && Double.compare(diff.y, 0.0D) == 0)
+                    || ((mask & 4) != 0 && Double.compare(diff.z, 0.0D) == 0)) {
+                continue;
+            }
+
+            candidates.add(
+                    mask == 0
+                            ? (diff.getClass() == Vec3.class ? diff : new Vec3(diff.x, diff.y, diff.z))
+                            : new Vec3(
+                                    (mask & 1) != 0 ? 0 : diff.x,
+                                    (mask & 2) != 0 ? 0 : diff.y,
+                                    (mask & 4) != 0 ? 0 : diff.z));
         }
-        if (lastPrediction != null
-                && lastPrediction.getSimulationContext() != null
-                && lastPrediction.getSimulationContext().getWorldData() != null) {
-            Vec3 required = lastPrediction
-                    .getSimulationContext()
-                    .getWorldData()
-                    .getStuckSpeed()
-                    .getStuckSpeedMultiplier();
-            return required != null && required.equals(lastStuckSpeed) && required.lengthSqr() > 1.0E-7;
-        }
-        return false;
     }
 
-    /** Whether the selected travel actually clipped Y; probes alone do not prove a landing. */
+    private static void addPostMoveDeltaMovementCandidates(
+            Set<Vec3> candidates,
+            PredictionResult result,
+            boolean canZeroX,
+            boolean canZeroY,
+            boolean canZeroZ,
+            double clippedY,
+            boolean stepped) {
+        if (result.getInitialStartingVel() == null) {
+            return;
+        }
+
+        // MCP-Reborn Entity#move does not generally replace deltaMovement with
+        // the packet-visible displacement. It zeros collided horizontal axes
+        // after collision, lets the landed block update vertical motion, applies
+        // block speed factor, then LivingEntity#travelInWater/#travelInAir apply
+        // drag/gravity to that stored deltaMovement for the next tick. A fully
+        // collided or movement-thresholded packet can therefore have a zero
+        // displacement while still carrying a non-zero next-tick root velocity.
+        // LivingEntity#travelFallFlying has already replaced deltaMovement
+        // before Entity#move. Carry that velocity on uncollided axes as well;
+        // carrying the initial vector would retain a stale pre-elytra candidate.
+        // In LivingEntity#handleRelativeFrictionAndCalculateMovement,
+        // LivingEntity#moveRelative adds the input to deltaMovement and
+        // LivingEntity#handleOnClimbable then clamps it on a climbable, both
+        // before Entity#move, so the carried velocity holds the accepted input,
+        // clamped while climbing. The travelFallFlying glide adds no input; its
+        // carried velocity is the accepted glide movement.
+        Vec3 carried = preCollisionVelocity(result);
+        Vec3 postMoveDelta = carried;
+        Vec3 input = null;
+        if (result.getValidMovements().getClosestTrace() != null && result.getAcceptedClosestToTarget() != null) {
+            input = acceptedInput(result);
+            postMoveDelta = postMoveDelta.add(input);
+        }
+        CultPlayer player = result.getPlayer();
+        SimulationContext context = result.getSimulationContext();
+        DesyncStatus climbing = player == null ? DesyncStatus.FALSE : Ladder.clampsDeltaMovement(context);
+        if (climbing != DesyncStatus.TRUE) {
+            addPostMoveDeltaMovementCandidates(
+                    candidates, result, postMoveDelta, canZeroX, canZeroY, canZeroZ, clippedY, stepped);
+        }
+        if (climbing != DesyncStatus.FALSE) {
+            // On a climbable the accepted input extends Ladder's clamp of the carried velocity.
+            Vec3 climbingDelta = Ladder.handleOnClimbable(player, context, carried);
+            if (input != null) climbingDelta = climbingDelta.add(input);
+            addPostMoveDeltaMovementCandidates(
+                    candidates,
+                    result,
+                    Ladder.handleOnClimbable(player, context, climbingDelta),
+                    canZeroX,
+                    canZeroY,
+                    canZeroZ,
+                    clippedY,
+                    stepped);
+        }
+    }
+
+    /** Adds what Entity#move leaves of the deltaMovement {@code postMoveDelta} it moved by. */
+    private static void addPostMoveDeltaMovementCandidates(
+            Set<Vec3> candidates,
+            PredictionResult result,
+            Vec3 postMoveDelta,
+            boolean canZeroX,
+            boolean canZeroY,
+            boolean canZeroZ,
+            double clippedY,
+            boolean stepped) {
+        CultPlayer player = result.getPlayer();
+        boolean use26Dot2 = player != null && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2);
+        if (use26Dot2) {
+            // MCP-Reborn 26.2 Entity#restituteMovementAfterCollisions reflects
+            // collided horizontal axes as -v * bounciness instead of zeroing them
+            // (zero at the default bounciness attribute of 0.0).
+            SimulationContext context = result.getSimulationContext();
+            double bounciness =
+                    suppressesBounce(context) ? 0.0D : player.compensatedEntities.getEntityInControl().bounciness;
+            if (canZeroX) {
+                postMoveDelta = new Vec3(-postMoveDelta.x * bounciness, postMoveDelta.y, postMoveDelta.z);
+            }
+            if (canZeroZ) {
+                postMoveDelta = new Vec3(postMoveDelta.x, postMoveDelta.y, -postMoveDelta.z * bounciness);
+            }
+        }
+        if (stepped || collidedVertically(result)) {
+            postMoveDelta = new Vec3(
+                    postMoveDelta.x,
+                    applyPostVerticalCollisionBlockVelocity(result, postMoveDelta.y, clippedY),
+                    postMoveDelta.z);
+            canZeroY = false;
+        }
+        addVelocityCandidates(candidates, postMoveDelta, canZeroX, canZeroY, canZeroZ);
+    }
+
+    /** Whether {@code result}'s move likely collided vertically. */
     public static boolean collidedVertically(PredictionResult result) {
-        if (!hasEngineTrace(result)) return likelyVerticalCollision(result);
-        JavaMoveCollision forward = forwardMove(result);
-        if (forward != null) return forward.verticalCollision();
-        double requested = requestedMovementY(result), moved = collisionMovement(result).y;
-        if (requested == moved) return false;
-        var limit = requested < 0
-                ? result.getCollideAxisData().getYNeg()
-                : result.getCollideAxisData().getYPos();
-        Vec3 stuck = result.getValidMovements()
-                .getClosestTrace()
-                .position()
-                .collisionStuckSpeedMultiplier(result.getSimulationContext());
-        if (limit != null && limit.isLikelyCollide() && moved == limit.getResult() * (stuck == null ? 1 : stuck.y))
-            return true;
-        // Entity#setPos adds the simulated move to an absolute double position. The collision-ignored
-        // selector
-        // can follow the packet's rounded subtraction by one position ulp without reaching the probed
-        // collider.
-        Vec3 end = result.getSimulationContext().getEnd();
-        return end == null || Math.abs(requested - moved) > Math.ulp(end.y);
-    }
-
-    /** Entity#move's attempted Y before collision. */
-    public static double requestedMovementY(PredictionResult result) {
-        JavaMoveCollision forward = forwardMove(result);
-        if (forward != null) return forward.attempted().y;
-        return result.getValidMovements().getClosestTrace().preCollisionMovement().y;
-    }
-
-    private static boolean likelyVerticalCollision(PredictionResult result) {
         return result.getCollideAxisData().getYPos() != null
                         && result.getCollideAxisData().getYPos().isLikelyCollide()
                 || result.getCollideAxisData().getYNeg() != null
@@ -798,11 +1158,9 @@ public final class VelocityCandidates {
         SimulationContext context = result.getSimulationContext();
         return afterVerticalCollision(
                 result.getPlayer(),
-                context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle(),
                 context.getWorldData().getOnBlock(),
-                isSuppressingBounce(context),
+                suppressesBounce(context),
                 livingMover(context),
-                requestedMovementY(result) < 0.0D,
                 deltaY,
                 clippedY);
     }
@@ -828,20 +1186,6 @@ public final class VelocityCandidates {
             boolean below,
             double deltaY,
             double clippedY) {
-        return afterVerticalCollision(player, player == null ? null : player.compensatedEntities.getEntityInControl(),
-                onBlock, suppressingBounce, living, below, deltaY, clippedY);
-    }
-
-    /** The actor that moved owns gravity, drag and restitution, including a passenger's own travel. */
-    public static double afterVerticalCollision(
-            CultPlayer player,
-            PacketEntity actor,
-            int onBlock,
-            boolean suppressingBounce,
-            boolean living,
-            boolean below,
-            double deltaY,
-            double clippedY) {
         if (player != null && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)) {
             // MCP-Reborn 26.2 Entity#restituteMovementAfterCollisions (Entity.java:803-844):
             // sneaking zeroes restitution; otherwise a downward collision bounces
@@ -851,8 +1195,8 @@ public final class VelocityCandidates {
                 return 0.0D;
             }
 
-            double gravity = effectiveGravity(actor, deltaY, player.getClientVersion());
-            double bounciness = actor.isLivingEntity() ? actor.bounciness : 0.0D;
+            double gravity = living ? effectiveGravity(player) : boatGravity(player);
+            double bounciness = player.compensatedEntities.getEntityInControl().bounciness;
             double restitution = bounciness;
             if (below) {
                 // #suppresses_bounce (vanilla: honey block) and the impact-speed
@@ -867,7 +1211,9 @@ public final class VelocityCandidates {
             if (restitution <= 0.0D) {
                 return 0.0D;
             }
-            return restitutedBounceY(actor, deltaY, clippedY, gravity, restitution);
+            return living
+                    ? restitutedBounceY(player, deltaY, clippedY, gravity, restitution)
+                    : restitutedBounceY(deltaY, clippedY, gravity, BOAT_AIR_DRAG, restitution);
         }
 
         if (suppressingBounce) {
@@ -875,8 +1221,7 @@ public final class VelocityCandidates {
         }
 
         if (deltaY < 0.0D) {
-            // 1.21.11 and 26.1 SlimeBlock#bounceUp and BedBlock#bounceUp scale by 0.8 unless the entity
-            // is living.
+            // SlimeBlock#bounceUp, BedBlock#bounceUp: LivingEntity 1.0, any other entity 0.8.
             double factor = living ? 1.0D : 0.8D;
             if (BlockIds.is(onBlock, BlockIds.SLIME_BLOCK)) {
                 return -deltaY * factor;

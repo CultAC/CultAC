@@ -31,15 +31,11 @@ class JavaVehicleFallDistanceKeptTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
-    /**
-     * Eight ridden ticks fall 2.1 blocks and the three after the remount 1.95 more: only together they pass 2.5.
-     * Through 1.21.4 Entity#move skips checkFallDamage for an entity the client controls, so that horse never gains a
-     * fall distance and falls through the powder snow.
-     */
+    /** Eight ridden ticks fall 2.1 blocks and the three after the remount 1.95 more: only together they pass 2.5. */
     @ParameterizedTest(name = "{0}")
-    @MethodSource({"ac.cult.cultac.network.JavaPistonReleaseCases#releases", "current"})
+    @MethodSource("accumulating")
     void aHorseRiddenAgainFallsOnFromTheDistanceItWasLeftWith(String release, ClientVersion version) throws Exception {
-        fall(version, false, version != ClientVersion.V_1_21_4);
+        fall(version, false, true);
     }
 
     /**
@@ -47,7 +43,7 @@ class JavaVehicleFallDistanceKeptTest {
      * horse left in water for a tick starts the next ride at zero; from 26.4 only a move's block pass reads water.
      */
     @ParameterizedTest(name = "{0}")
-    @MethodSource({"ac.cult.cultac.network.JavaPistonReleaseCases#releases", "current"})
+    @MethodSource("releases")
     void waterAroundTheHorseLeftAloneResetsItsDistanceThrough26_3(String release, ClientVersion version)
             throws Exception {
         fall(version, true, version.isNewerThanOrEquals(ClientVersion.V_26_4));
@@ -96,8 +92,32 @@ class JavaVehicleFallDistanceKeptTest {
         }
     }
 
-    static Stream<Arguments> current() {
-        return Stream.of(Arguments.of("26.4", ClientVersion.V_26_4));
+    /**
+     * Through 1.21.4 Entity#move skips checkFallDamage for an entity the client controls, so that horse gains no fall
+     * distance to keep.
+     */
+    static Stream<Arguments> accumulating() {
+        return releases().filter(release -> release.get()[1] != ClientVersion.V_1_21_4);
+    }
+
+    /** Release names remain distinct even where the handshake protocol number is shared. */
+    static Stream<Arguments> releases() {
+        return Stream.of(
+                Arguments.of("1.21.2", ClientVersion.V_1_21_2),
+                Arguments.of("1.21.3", ClientVersion.V_1_21_2),
+                Arguments.of("1.21.4", ClientVersion.V_1_21_4),
+                Arguments.of("1.21.5", ClientVersion.V_1_21_5),
+                Arguments.of("1.21.6", ClientVersion.V_1_21_6),
+                Arguments.of("1.21.7", ClientVersion.V_1_21_7),
+                Arguments.of("1.21.8", ClientVersion.V_1_21_7),
+                Arguments.of("1.21.9", ClientVersion.V_1_21_9),
+                Arguments.of("1.21.10", ClientVersion.V_1_21_9),
+                Arguments.of("1.21.11", ClientVersion.V_1_21_11),
+                Arguments.of("26.1", ClientVersion.V_26_1),
+                Arguments.of("26.1.2", ClientVersion.V_26_1),
+                Arguments.of("26.2", ClientVersion.V_26_2),
+                Arguments.of("26.3", ClientVersion.V_26_3),
+                Arguments.of("26.4", ClientVersion.V_26_4));
     }
 
     /** The player rides the horse, which starts its ridden ticks in the air with {@code velocity}. */

@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -30,7 +29,6 @@ import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
-import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
@@ -125,43 +123,6 @@ class JavaSpectatorStuckSpeedTest {
         try (var f = spectated(version, true)) {
             assertFallsFromRest(f, slowedFirstFall(f));
         }
-    }
-
-    /**
-     * AbstractClientPlayer#getPlayerInfo keeps the entry the client's first tick found: a spectator the server takes off
-     * the list and lists again as a new entry stays one until a respawn makes a new LocalPlayer.
-     */
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aSpectatorTakenOffTheListStaysASpectatorUntilARespawn(ClientVersion version) throws Exception {
-        try (var f = spectated(version, false)) {
-            var entities = f.player.compensatedEntities;
-            assertTrue(noPhysicsTick(f), "listed");
-            entities.clientPlayerModes.remove(List.of(f.player.playerUUID));
-            assertTrue(noPhysicsTick(f), "taken off");
-            playerInfoMode(f, GameMode.SURVIVAL);
-            assertTrue(noPhysicsTick(f), "listed again");
-            entities.setSelf(new PacketEntitySelf(f.player, entities.playerEntity));
-            assertFalse(noPhysicsTick(f), "after the respawn");
-        }
-    }
-
-    /** The mode of the entry the client holds changes with the list's while that entry is listed. */
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aListedSpectatorFollowsItsEntrysMode(ClientVersion version) throws Exception {
-        try (var f = spectated(version, false)) {
-            assertTrue(noPhysicsTick(f), "spectator");
-            playerInfoMode(f, GameMode.SURVIVAL);
-            assertFalse(noPhysicsTick(f), "survival");
-            playerInfoMode(f, GameMode.SPECTATOR);
-            assertTrue(noPhysicsTick(f), "spectator again");
-        }
-    }
-
-    private static boolean noPhysicsTick(JavaTickFixture f) throws Exception {
-        PredictionResult hover = f.tick(new Vec3(f.player.x, f.player.y, f.player.z), false);
-        return hover.getSimulationContext().isNoPhysics();
     }
 
     /** The first slowed fall clears the multiplier, so a second one is no late tick. */
@@ -487,7 +448,7 @@ class JavaSpectatorStuckSpeedTest {
     }
 
     /** ClientboundPlayerInfoUpdate ADD_PLAYER and UPDATE_GAME_MODE for the local player. */
-    static void playerInfoMode(JavaTickFixture f, GameMode mode) {
+    private static void playerInfoMode(JavaTickFixture f, GameMode mode) {
         var info = new ClientboundPlayerInfoUpdate(
                 EnumSet.of(
                         ClientboundPlayerInfoUpdate.Action.ADD_PLAYER,

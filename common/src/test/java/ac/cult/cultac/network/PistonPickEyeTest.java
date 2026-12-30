@@ -27,9 +27,9 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -70,6 +70,30 @@ class PistonPickEyeTest {
         }
     }
 
+    /**
+     * Player#updatePlayerPose reads the world before Level#tickBlockEntities, where the client stands clear of the head,
+     * so it still stands after a silent tick whose pass shoved it. Its eyes are then inside a sign it digs from there.
+     */
+    @Test
+    void aClientShovedInASilentTickPicksFromItsStandingEyes() throws Exception {
+        BlockPos sign = new BlockPos(0, FLOOR_Y + 1, 1);
+        Vec3 clear = new Vec3(0.5, FLOOR_Y, 0.9);
+        for (boolean shoved : new boolean[] {true, false}) {
+            for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_2)) {
+                try (var s = session(version, clear, FIRST_ROW, NO_WALL)) {
+                    block(s, sign, "minecraft:oak_sign");
+                    settle(s);
+                    if (shoved) extend(s, PISTON, Direction.SOUTH);
+                    s.endTick();
+                    s.endTick();
+                    assertEquals(Pose.STANDING, s.f.player.pose, version.toString());
+                    dig(s, sign);
+                    assertEquals(shoved, breakFlags(s) == 0, version + " " + s.flags);
+                }
+            }
+        }
+    }
+
     @Test
     void aDigThroughAWallFromWhereThePistonFoundThePlayerFlags() throws Exception {
         try (var s = shovedTwice(ClientVersion.V_1_21_11, FIRST_ROW, 1)) {
@@ -102,7 +126,7 @@ class PistonPickEyeTest {
             piston(s, new BlockPos(-1, FLOOR_Y + 1, -1), "south");
             extend(s, new BlockPos(-1, FLOOR_Y + 1, -1), Direction.SOUTH);
             tick(s, beside);
-            assertEquals(beside, s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertEquals(beside, s.f.player.pickPosition());
             dig(s, SECOND_ROW);
             assertTrue(s.flags.containsKey("BreakVisibility"), s.flags.toString());
         }
@@ -162,49 +186,13 @@ class PistonPickEyeTest {
         }
     }
 
-    /**
-     * Level#tickBlockEntities runs after Entity#positionRider: a piston shoves the rider off its seat until the next
-     * ride tick, in a tick whose end the timer rejects as in any other.
-     */
-    @Test
-    void aRejectedRideTickLeavesTheRiderWhereThePistonShovedIt() throws Exception {
-        for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
-            List<List<Vec3>> accepted = shovedRider(version, -1);
-            assertPick(new Vec3(0.5, FLOOR_Y, FIRST_Z), accepted.get(0).getFirst());
-            for (int rejected = 0; rejected < 5; rejected++)
-                assertEquals(
-                        accepted.get(rejected), shovedRider(version, rejected).get(rejected), version + " " + rejected);
-        }
-    }
-
-    /** A rider's attack origins after each ride tick from the piston's event on, up to the rejected one. */
-    private static List<List<Vec3>> shovedRider(ClientVersion version, int rejected) throws Exception {
-        try (var s = session(version, START, SECOND_ROW, 0)) {
-            s.f.player.packetEntityReplication.addEntity(
-                    STAND, EntityTypeIds.BLOCK_DISPLAY, START.add(0, 0.6, 0), 0, 0, 0, -1);
-            s.f.setPassengers(STAND, List.of(s.f.player.entityID));
-            s.f.pongThrough(s.f.player.lastTransactionSent.get());
-            for (int tick = 0; tick < 3; tick++) s.f.rideTick();
-            var reach = s.f.player.checkManager.getCheck(PlayerReach.class);
-            assertPick(START, reach.getAttackOrigins().getFirst());
-            extend(s, PISTON, Direction.SOUTH);
-            var origins = new ArrayList<List<Vec3>>();
-            for (int tick = 0; tick < (rejected < 0 ? 5 : rejected + 1); tick++) {
-                if (tick == rejected) RiderPickSeatTest.rejectRideTick(s.f);
-                else s.f.rideTick();
-                origins.add(List.copyOf(reach.getAttackOrigins()));
-            }
-            return origins;
-        }
-    }
-
     /** ClientPacketListener#handleMovePlayer places the player, whatever a shove had left. */
     @Test
     void aTeleportReplacesTheShovedPosition() throws Exception {
         try (var s = shovedTwice(ClientVersion.V_1_21_11, SECOND_ROW, 0)) {
             Vec3 reported = new Vec3(s.f.player.x, s.f.player.y, s.f.player.z);
             s.f.teleport(reported, new RelativeFlag(0));
-            assertEquals(reported, s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertEquals(reported, s.f.player.pickPosition());
         }
     }
 
@@ -214,7 +202,7 @@ class PistonPickEyeTest {
         try (var s = session(ClientVersion.V_26_3, START, SECOND_ROW, 0)) {
             extend(s, PISTON, Direction.SOUTH);
             tick(s, START);
-            assertEquals(START, s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertEquals(START, s.f.player.pickPosition());
         }
     }
 
@@ -230,9 +218,9 @@ class PistonPickEyeTest {
             var world = s.f.player.compensatedWorld;
             world.applyClientTime(new TimeUpdate(world.endedTickGameTime(), Map.of()));
             Vec3 first = new Vec3(0.5, FLOOR_Y, FIRST_Z);
-            assertPick(first, s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertPick(first, s.f.player.pickPosition());
             tick(s, first);
-            assertPick(first, s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertPick(first, s.f.player.pickPosition());
         }
     }
 
@@ -257,7 +245,7 @@ class PistonPickEyeTest {
                     s.f, base, 1, Direction.SOUTH.get3DDataValue(), world.getBlockStateIdAt(base));
             s.move(onArm, false);
             s.endTick();
-            assertPick(new Vec3(onArm.x, onArm.y, START_Z + 0.02), s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertPick(new Vec3(onArm.x, onArm.y, START_Z + 0.02), s.f.player.pickPosition());
         }
     }
 
@@ -278,10 +266,10 @@ class PistonPickEyeTest {
             }
             extend(s, PISTON, Direction.SOUTH);
             tick(s, START);
-            assertPick(new Vec3(0.5, FLOOR_Y, FIRST_Z), s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertPick(new Vec3(0.5, FLOOR_Y, FIRST_Z), s.f.player.pickPosition());
 
             acknowledge(s, 1);
-            assertEquals(START, s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertEquals(START, s.f.player.pickPosition());
         }
     }
 
@@ -295,7 +283,7 @@ class PistonPickEyeTest {
             extend(s, PISTON, Direction.SOUTH);
             extend(s, second, Direction.SOUTH);
             tick(s, between);
-            assertPick(new Vec3(0, FLOOR_Y, FIRST_Z), s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertPick(new Vec3(0, FLOOR_Y, FIRST_Z), s.f.player.pickPosition());
         }
     }
 
@@ -308,7 +296,7 @@ class PistonPickEyeTest {
             settle(s);
             extend(s, PISTON, Direction.SOUTH);
             tick(s, START);
-            assertPick(new Vec3(0.5, FLOOR_Y, 1 - START_Z), s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertPick(new Vec3(0.5, FLOOR_Y, 1 - START_Z), s.f.player.pickPosition());
         }
     }
 
@@ -331,7 +319,7 @@ class PistonPickEyeTest {
             extend(s, pusher, Direction.SOUTH);
             s.f.player.onGround = true;
             tick(s, onHoney);
-            assertPick(onHoney.add(new Vec3(0, 0, 0.5)), s.f.player.compensatedEntities.pickPositions().getFirst());
+            assertPick(onHoney.add(new Vec3(0, 0, 0.5)), s.f.player.pickPosition());
         }
     }
 
@@ -340,7 +328,7 @@ class PistonPickEyeTest {
         Session s = session(version, START, target, wallZ);
         extend(s, PISTON, Direction.SOUTH);
         tick(s, START);
-        tick(s, new Vec3(0.5, FLOOR_Y, s.f.player.compensatedEntities.pickPositions().getFirst().z));
+        tick(s, new Vec3(0.5, FLOOR_Y, s.f.player.pickPosition().z));
         s.flags.clear();
         return s;
     }
@@ -374,7 +362,7 @@ class PistonPickEyeTest {
     }
 
     private static void settle(Session s) {
-        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /** Level#blockEvent reaches PistonBaseBlock#triggerEvent before the next tick's LocalPlayer#tick. */
@@ -442,7 +430,7 @@ class PistonPickEyeTest {
 
     /** LocalPlayer#sendPosition after the action: the position it was made from and its look, east. */
     private static void report(Session s) {
-        Vec3 at = s.f.player.compensatedEntities.pickPositions().getFirst();
+        Vec3 at = s.f.player.pickPosition();
         s.f.fixture.channel.writeInbound(s.f.fixture.encode(
                 ServerboundPackets.MOVE_PLAYER,
                 new ServerboundMovePlayer(at.x, at.y, at.z, -90F, 0F, true, false, true, true)));

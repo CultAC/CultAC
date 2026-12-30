@@ -104,11 +104,11 @@ class LinearSaddleHandOverTest {
             Vec3 target = walk(f, null);
             saddle(f);
             PredictionResult first = move(f, target, false);
-            PredictionResult second = move(f, target, true);
+            PredictionResult second = move(f, target, false);
             PredictionResult third = move(f, target, true);
             PredictionResult fourth = move(f, target, true);
 
-            assertExact(first, second, third, fourth);
+            assertExact(second, third, fourth);
             assertFalse(first.hasFlag(VehicleOffset.class), describe(first));
             assertEquals(0, offset.violations);
             assertEquals(0, simulation.violations);

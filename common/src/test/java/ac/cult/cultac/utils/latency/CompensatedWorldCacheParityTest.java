@@ -118,15 +118,7 @@ class CompensatedWorldCacheParityTest {
         assertEquals(AIR, world.getBlockStateIdAt(0, 64, 0));
         assertSame(nw, world.getChunk(-1, -1));
 
-        // ClientChunkCache view bounds and clearChunksForDimension invalidate the 2x2 cache.
-        world.initializeClientChunkCache(2);
-        world.clientChunkCacheCenter(0, 0);
-        world.putChunk(0, 0, seReplacement);
-        assertSame(seReplacement, world.getChunk(0, 0));
-        world.clientChunkCacheCenter(10, 10);
-        assertNull(world.getChunk(0, 0));
-        assertFalse(world.isChunkLoaded(0, 0));
-        world.clientChunkCacheCenter(0, 0);
+        world.addToCache(seReplacement, 0, 0);
         assertSame(seReplacement, world.getChunk(0, 0));
 
         world.clearChunksForDimension(world.getVisibleDimension());

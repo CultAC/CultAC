@@ -42,26 +42,25 @@ import org.junit.jupiter.api.Test;
 /**
  * A chunk the client takes while its break of a block in it is unacknowledged replaces the predicted air
  * (ClientChunkCache#replaceWithPacketData), so the client can dig that block again before the acknowledgement.
- * Positions, sequences and faces are bundle 01a218af's (seqs 28353..28357).
  */
 class ChunkDuringBreakPredictionTest {
     private static final int SECTIONS = 24, MIN_Y = -64, CHUNK_X = 16, CHUNK_Z = 50;
-    private static final BlockPos GRASS = new BlockPos(258, 66, 807);
+    private static final BlockPos GRASS = new BlockPos(260, 66, 810);
 
     @Test
     void aChunkResentDuringTheBreakShowsTheBlockAgain() throws Exception {
         try (var setup = new Setup()) {
             setup.chunk(true);
-            setup.at(259.6711713082228, 805.206481603378);
-            setup.dig(GRASS, Direction.NORTH, 741);
+            setup.at(261.5, 808.5);
+            setup.dig(GRASS, Direction.NORTH, 1);
             assertEquals(state("air"), setup.block(GRASS));
             setup.chunk(true);
             setup.confirm(setup.output());
             assertEquals(state("short_grass"), setup.block(GRASS));
-            setup.fixture.user.write(new ClientboundBlockChangedAck(741));
+            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
             var ack = setup.output();
-            setup.at(259.65299385968297, 805.2383467451207);
-            setup.dig(GRASS, Direction.UP, 742);
+            setup.at(261.5, 808.75);
+            setup.dig(GRASS, Direction.UP, 2);
             assertEquals(0, setup.breaking.violations);
             setup.confirm(ack);
             assertEquals(state("air"), setup.block(GRASS));
@@ -72,12 +71,12 @@ class ChunkDuringBreakPredictionTest {
     void theAcknowledgementRestoresTheBlockRetainedAtTheBreakNotTheChunks() throws Exception {
         try (var setup = new Setup()) {
             setup.chunk(true);
-            setup.at(259.6711713082228, 805.206481603378);
-            setup.dig(GRASS, Direction.NORTH, 741);
+            setup.at(261.5, 808.5);
+            setup.dig(GRASS, Direction.NORTH, 1);
             setup.chunk(false);
             setup.confirm(setup.output());
             assertEquals(state("air"), setup.block(GRASS));
-            setup.fixture.user.write(new ClientboundBlockChangedAck(741));
+            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
             setup.confirm(setup.output());
             assertEquals(state("short_grass"), setup.block(GRASS));
         }
@@ -87,10 +86,10 @@ class ChunkDuringBreakPredictionTest {
     void aBlockBrokenAgainBeforeAnyChunkStillFlags() throws Exception {
         try (var setup = new Setup()) {
             setup.chunk(true);
-            setup.at(259.6711713082228, 805.206481603378);
-            setup.dig(GRASS, Direction.NORTH, 741);
-            setup.at(259.65299385968297, 805.2383467451207);
-            setup.dig(GRASS, Direction.UP, 742);
+            setup.at(261.5, 808.5);
+            setup.dig(GRASS, Direction.NORTH, 1);
+            setup.at(261.5, 808.75);
+            setup.dig(GRASS, Direction.UP, 2);
             assertEquals(1, setup.breaking.violations);
         }
     }

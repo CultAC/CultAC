@@ -35,8 +35,6 @@ dependencies {
     paperweight.paperDevBundle(providers.gradleProperty("paperDevBundleVersion").get())
 
     implementation(project(":bridge-protocol"))
-    implementation(project(":companion-core"))
-    implementation(project(":paper-bridge"))
     implementation(libs.cult.api)
     implementation(libs.cult.internal) { isTransitive = false }
     implementation(libs.cult.bukkit.internal) { isTransitive = false }
@@ -67,7 +65,6 @@ tasks.shadowJar {
         check(ProcessBuilder("python3", rootProject.file("scripts/verify-no-bundled-minecraft.py").path,
             archiveFile.get().asFile.path).inheritIO().start().waitFor() == 0)
     }
-    bundleLicenseTexts()
 }
 
 tasks.assemble { dependsOn(tasks.shadowJar) }

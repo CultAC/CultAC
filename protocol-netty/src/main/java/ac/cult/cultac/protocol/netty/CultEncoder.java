@@ -26,6 +26,7 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.concurrent.Future;
 import io.netty.util.concurrent.PromiseCombiner;
+import io.netty.util.concurrent.SingleThreadEventExecutor;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -78,6 +79,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     private Families idleFamilies = new Families();
     private Output idleOutput = new Output();
     private Batch idleBatch = new Batch(false);
+    private CloseFlushBundleTask idleCloseTask = new CloseFlushBundleTask();
     // Released own-route events; a nested expansion takes the second while its parent holds the first.
     private PacketSendEvent<?> idleSendEvent, spareSendEvent;
     // Emitted frames for reuse, linked through Frame#next; none holds bytes or a promise.
@@ -87,6 +89,11 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
 
     public CultEncoder(CultConnection connection) {
         this.connection = connection;
+    }
+
+    @Override
+    public void handlerAdded(ChannelHandlerContext ctx) {
+        connection.encoderProvingPing(provingPingSource);
     }
 
     public static void install(CultConnection connection) {
@@ -149,16 +156,11 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                     int packetId = (int) idAndEnd;
                     int payloadIndex = (int) (idAndEnd >>> 32);
                     var bound = packets.observed().binding(phase, PacketDirection.CLIENTBOUND, packetId);
-                    boolean knownByHost = bound != null || hostHas(phase, packetId);
-                    PacketType<?> type = bound != null
-                            ? bound.type()
-                            : (knownByHost ? resolveUnbound(phase, packetId) : null);
+                    PacketType<?> type = bound != null ? bound.type() : resolveUnbound(phase, packetId);
                     if (!PacketBundlePolicy.requiresStandalone(type)) {
-                        var route = !knownByHost
-                                ? null
-                                : (bound != null && packets.observed() == connection.dispatcher().runtime()
-                                        ? connection.dispatcher().get(bound)
-                                        : connection.dispatcher().get(PacketDirection.CLIENTBOUND, phase, packetId));
+                        var route = bound != null && packets.observed() == connection.dispatcher().runtime()
+                                ? connection.route(bound)
+                                : connection.route(PacketDirection.CLIENTBOUND, phase, packetId);
                         if (route == null
                                 || (route.type().checksForwardsUndecoded()
                                         && route.type().codec().forwardsUndecoded(frame, payloadIndex))) {
@@ -365,7 +367,8 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                 // The active writer captures callback-generated packets at this exact
                 // queue position, before packets that arrived after the callback.
                 task.action().run();
-                output.flush |= !output.isEmpty();
+                if (task.flush()) output.flush |= !output.isEmpty();
+                else if (!output.isEmpty()) connection.markBackendFlushDeferred();
                 promise.trySuccess();
             } else if (message instanceof CultConnection.WriteGroup group) {
                 prepareGroup(ctx, group, promise, activeFamilies, batch);
@@ -402,7 +405,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
             var packets = connection.packets();
             if (!packets.translated() || packets.closed() || resolved == UNRESOLVED) return false;
             var type = (PacketType<?>) resolved;
-            return type == null || connection.dispatcher().get(type) == null;
+            return type == null || connection.route(type) == null;
         } catch (Throwable failure) {
             return false;
         }
@@ -411,8 +414,13 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     private PacketType<?> fallbackType(ByteBuf frame) {
         try {
             // The frame's ID is in the client's numbering, which differs from the dispatcher's when translated.
-            var type = type(connection.phase(PacketDirection.CLIENTBOUND), Wire.peekVarInt(frame));
-            var route = type == null ? null : connection.dispatcher().get(type);
+            var type = connection
+                    .packets()
+                    .type(
+                            connection.phase(PacketDirection.CLIENTBOUND),
+                            PacketDirection.CLIENTBOUND,
+                            Wire.peekVarInt(frame));
+            var route = type == null ? null : connection.route(type);
             return route == null ? null : route.type();
         } catch (Throwable failure) {
             CultNetworkManager.reportFailure("outbound fallback identity", failure);
@@ -579,8 +587,8 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                     if (packets.closed()) throw new IllegalStateException("Packet values are closed");
                     var type = preBound.type();
                     route = packets.observed() == connection.dispatcher().runtime()
-                            ? connection.dispatcher().get(preBound)
-                            : connection.dispatcher().get(type);
+                            ? connection.route(preBound)
+                            : connection.route(type);
                     if (route != null) {
                         boolean consumed = phase != ConnectionPhase.PLAY
                                 || tracked()
@@ -608,11 +616,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                 routeProbe.found = null;
                 routeProbe.skipped = null;
                 try {
-                    // A frame of no packet in this phase holds no value. An unreadable ID is left to the read to report.
-                    long id = peekId(bytes);
-                    if (id == UNREADABLE_ID || hostHas(phase, (int) id)) {
-                        value = packets.readOne(phase, PacketDirection.CLIENTBOUND, bytes, connection, routeProbe);
-                    }
+                    value = packets.readOne(phase, PacketDirection.CLIENTBOUND, bytes, connection, routeProbe);
                 } finally {
                     connection.sinkMoves(false);
                     lender.close(lease);
@@ -728,7 +732,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         @Override
         public boolean test(PacketType<?> type) {
             var phase = this.phase;
-            var route = connection.dispatcher().get(type);
+            var route = connection.route(type);
             if (route == null) return false;
             boolean consumed = phase != ConnectionPhase.PLAY
                     || tracked()
@@ -899,24 +903,15 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     /** The model family of a clientbound frame, whether or not CultAC listens to it; null when unknown. */
     private PacketType<?> wireType(ByteBuf frame) {
         try {
-            return type(connection.phase(PacketDirection.CLIENTBOUND), Wire.peekVarInt(frame));
+            return connection
+                    .packets()
+                    .type(
+                            connection.phase(PacketDirection.CLIENTBOUND),
+                            PacketDirection.CLIENTBOUND,
+                            Wire.peekVarInt(frame));
         } catch (RuntimeException failure) {
             return null;
         }
-    }
-
-    /**
-     * Whether the host's protocol has clientbound packet {@code id} in {@code phase}. A frame with any other ID, such
-     * as one a plugin encoded for another phase, has no type or route and is forwarded unchanged.
-     */
-    private boolean hostHas(ConnectionPhase phase, int id) {
-        var packets = connection.packets().observed().data().packets(phase, PacketDirection.CLIENTBOUND);
-        return id >= 0 && id < packets.size();
-    }
-
-    /** The model family of clientbound packet {@code id} in {@code phase}; null when the model or the host has none. */
-    private PacketType<?> type(ConnectionPhase phase, int id) {
-        return hostHas(phase, id) ? connection.packets().type(phase, PacketDirection.CLIENTBOUND, id) : null;
     }
 
     /** The frame's packet ID, or {@link #UNREADABLE_ID} where {@link Wire#peekVarInt} throws. */
@@ -931,7 +926,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     /** {@link #wireType} of a frame with packet ID {@code id}: a type or null, else {@link #UNRESOLVED} when it throws. */
     private Object resolve(ConnectionPhase phase, int id) {
         try {
-            return type(phase, id);
+            return connection.packets().type(phase, PacketDirection.CLIENTBOUND, id);
         } catch (RuntimeException failure) {
             return UNRESOLVED;
         }
@@ -939,7 +934,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
 
     private PacketType<?> resolveUnbound(ConnectionPhase phase, int id) {
         try {
-            return type(phase, id);
+            return connection.packets().type(phase, PacketDirection.CLIENTBOUND, id);
         } catch (RuntimeException failure) {
             return null;
         }
@@ -1003,8 +998,20 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
      * still share one ping. The client handles nothing in the bundle before its closing delimiter.
      */
     private void flushBundle(ChannelHandlerContext ctx) {
+        connection.markBackendFlushSeen();
         if (!connection.flushBundleOpen()) {
             ctx.flush();
+            return;
+        }
+        // At the end of a Velocity backend burst (BackendPlaySessionHandler#readCompleted), all packets of the burst
+        // have already been written on this event loop. When no other tasks are queued behind this flush on the loop,
+        // closing and flushing synchronously emits the same wire bytes without a deferred task hop or extra latency.
+        if (delimitsFlushBundle() && connection.isEndingBackendBurst() && !hasQueuedOwnerTasks()) {
+            try {
+                closeFlushBundle(ctx);
+            } finally {
+                ctx.flush();
+            }
             return;
         }
         // The client handles none of a delimited bundle before its closing delimiter, so sending its members now
@@ -1014,20 +1021,43 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         if (closeQueuedFor == flushBundles) return;
         int bundle = flushBundles;
         closeQueuedFor = bundle;
+        CloseFlushBundleTask task = idleCloseTask;
+        if (task != null) idleCloseTask = null;
+        else task = new CloseFlushBundleTask();
+        task.ctx = ctx;
+        task.bundle = bundle;
         try {
-            connection.executeLater(() -> {
-                if (!ctx.channel().isActive()) return;
-                try {
-                    if (!removed && bundle == flushBundles) closeFlushBundle(ctx);
-                } finally {
-                    // Also sends a deferred flush whose bundle was closed by another path before this ran.
-                    ctx.flush();
-                }
-            });
+            connection.executeLater(task);
         } catch (RuntimeException | Error failure) {
+            task.ctx = null;
+            if (idleCloseTask == null) idleCloseTask = task;
             closeQueuedFor = -1;
             if (deferFlush) ctx.flush();
             throw failure;
+        }
+    }
+
+    private boolean hasQueuedOwnerTasks() {
+        return !(connection.owner() instanceof SingleThreadEventExecutor loop) || loop.pendingTasks() > 0;
+    }
+
+    private final class CloseFlushBundleTask implements Runnable {
+        ChannelHandlerContext ctx;
+        int bundle;
+
+        @Override
+        public void run() {
+            ChannelHandlerContext target = ctx;
+            int targetBundle = bundle;
+            ctx = null;
+            if (idleCloseTask == null) idleCloseTask = this;
+            if (target == null || !target.channel().isActive()) return;
+            try {
+                if (!removed && targetBundle == flushBundles) closeFlushBundle(target);
+            } finally {
+                // Also sends a deferred flush whose bundle was closed by another path before this ran.
+                target.flush();
+            }
         }
     }
 
@@ -1167,6 +1197,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     @Override
     public void handlerRemoved(ChannelHandlerContext ctx) {
         removed = true;
+        connection.encoderProvingPing(null);
         // Uninstall and rebind happen on live connections. A flush bundle left open on the
         // wire would absorb every later packet, so close it first.
         if (ctx.channel().isActive() && connection.flushBundleOpen()) {

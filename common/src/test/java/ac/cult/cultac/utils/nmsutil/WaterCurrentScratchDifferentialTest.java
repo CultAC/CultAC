@@ -12,7 +12,6 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
 import ac.cult.cultac.network.PlatformConnection;
 import ac.cult.cultac.network.TestUsers;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
@@ -62,22 +61,14 @@ class WaterCurrentScratchDifferentialTest {
                     var velocity = new Vec3(velocity(random), velocity(random), velocity(random));
                     boolean playerEntity = random.nextBoolean();
                     String expected, actual;
-                    switch (random.nextInt(4)) {
+                    switch (random.nextInt(2)) {
                         case 0 -> {
                             expected = bits(frozen(player, box, false, velocity, FluidTags.WATER, 0.014D));
                             actual = bits(WaterCurrent.calculateNonPlayerWaterCurrent(player, box, velocity));
                         }
-                        case 1 -> {
-                            expected = bits(frozen(player, box, false, velocity, FluidTags.LAVA, lavaScale(player)));
-                            actual = bits(WaterCurrent.calculateNonPlayerLavaCurrent(player, box, velocity));
-                        }
-                        case 2 -> {
+                        default -> {
                             expected = bits(frozenImpulse(player, box, playerEntity));
                             actual = bits(WaterCurrent.calculateImpulse(player, box, playerEntity));
-                        }
-                        default -> {
-                            expected = bits(frozenNonPlayerCurrents(player, box, velocity));
-                            actual = bits(WaterCurrent.withNonPlayerCurrents(player, box, velocity));
                         }
                     }
                     assertEquals(expected, actual, "box=" + box + " velocity=" + velocity);
@@ -165,19 +156,6 @@ class WaterCurrentScratchDifferentialTest {
                     ? new Vec3(current.x, current.y, current.z)
                     : impulse.add(current.x, current.y, current.z);
         return impulse;
-    }
-
-    private static Vec3 frozenNonPlayerCurrents(CultPlayer player, SimpleCollisionBox entityBox, Vec3 velocity) {
-        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
-            Vec3 impulse = frozenImpulse(player, entityBox, false);
-            return impulse == null
-                    ? velocity
-                    : velocity.add(FluidCurrent.pushedImpulse(velocity.x, velocity.z, impulse));
-        }
-        Vec3 water = frozen(player, entityBox, false, velocity, FluidTags.WATER, 0.014D);
-        if (water != null) velocity = velocity.add(water);
-        Vec3 lava = frozen(player, entityBox, false, velocity, FluidTags.LAVA, lavaScale(player));
-        return lava == null ? velocity : velocity.add(lava);
     }
 
     private static CultPlayer player(ProtocolVersion version) {

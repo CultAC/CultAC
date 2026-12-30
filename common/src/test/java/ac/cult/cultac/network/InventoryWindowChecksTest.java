@@ -7,7 +7,6 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.ItemDefinition;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.CultAPI;
-import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsP;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsWindow;
@@ -18,7 +17,6 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.checks.impl.sprint.SprintH;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
-import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -33,7 +31,6 @@ import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundShowDialog;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChat;
@@ -44,9 +41,12 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.ChatVisibility;
 import ac.cult.cultac.protocol.value.ClientInformation;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.MainHand;
+import ac.cult.cultac.protocol.value.SwingKind;
 import ac.cult.cultac.protocol.value.ParticleStatus;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.protocol.value.SwingKind;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -55,7 +55,6 @@ import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
-import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
 import ac.grim.grimac.api.event.events.FlagEvent;
 import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
@@ -65,6 +64,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -111,7 +112,7 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 7);
             acknowledge(f, 2);
-            var packet = new ClientboundContainerClose(7);
+            var packet = new ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose(7);
             var event = new PacketSendEvent<>(
                     f.user, ConnectionPhase.PLAY, ClientboundPackets.CONTAINER_CLOSE, packet, true);
             f.player.openWindow.onServerWindow(event, 0, null);
@@ -137,7 +138,7 @@ class InventoryWindowChecksTest {
             new PacketPlayerWindow().onContainerClick(event, f.player, click);
             assertTrue(state.mustBeOpen());
             var check = spy(new BadPacketsWindow(f.player));
-            doReturn(true).when(check).alert(any(Supplier.class));
+            doReturn(true).when(check).alert(any(java.util.function.Supplier.class));
             doReturn(true).when(check).shouldModifyPackets();
             check.onContainerClick(event, f.player, click);
             assertFalse(event.isCancelled());
@@ -234,8 +235,95 @@ class InventoryWindowChecksTest {
     }
 
     @Test
-    void aCraftingResultQuickMoveMayFollowTheSwingOfItsOverflowDrop() throws Exception {
+    void aSplitSwapWithoutAClientDropPacketStillFlags() throws Exception {
+        try (var f = client(ClientVersion.V_26_3)) {
+            openScreen(f, 21, "minecraft:enchantment");
+            fillMainInventory(f);
+            setResult(f, 0);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, enchantmentSwap()));
+            verify(check).flag();
+        }
+    }
+
+    private static InventoryClick enchantmentSwap() {
+        return new InventoryClick(
+                21, 0, 0, 0, WindowClickType.SWAP,
+                Map.of(0, ItemUtil.of(ItemTypes.END_CRYSTAL, 1), 29, ItemUtil.of(ItemTypes.END_CRYSTAL, 63)),
+                SimItemStack.EMPTY);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"5,7,carved_pumpkin", "5,40,carved_pumpkin", "42,4,white_bed"})
+    void splitSwapNeedsTheExactPredictionAndMainHand(int target, int button, String item) throws Exception {
         try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            fillMainInventory(f);
+            var menu = f.player.getInventory().menu;
+            int source = button == 40 ? 45 : 36 + button;
+            var stack = ItemUtil.modelItems().stack("minecraft:" + item, 4);
+            menu.getSlot(source).set(stack);
+            menu.getSlot(target).set(ItemUtil.modelItems().stack("minecraft:iron_helmet", 1));
+            var claims = Map.of(target, stack.copyWithCount(1), source, stack.copyWithCount(3));
+            var click = new InventoryClick(0, 0, target, button, WindowClickType.SWAP, claims, SimItemStack.EMPTY);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            verify(check, never()).flag();
+
+            check.onDecodedPacketReceive(new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY,
+                    ServerboundPackets.SWING, new ServerboundSwing(Hand.OFF_HAND, SwingKind.PUNCH)));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(0, 0, target, button, WindowClickType.SWAP,
+                    Map.of(target, stack.copyWithCount(1), source, stack.copyWithCount(2)), SimItemStack.EMPTY)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(0, 0, target, button, WindowClickType.SWAP,
+                    claims, SimItemStack.EMPTY, (slot, predicted) -> false)));
+            menu.getSlot(target).set(SimItemStack.EMPTY);
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            verify(check, times(4)).flag();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void splitSwapDropsTheDisplacedItemOnlyWhenStorageIsFull(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            openScreen(f, 21, "minecraft:enchantment");
+            fillMainInventory(f);
+            setResult(f, 0);
+            var storage = f.player.getInventory().inventory.getInventoryStorage();
+            var click = enchantmentSwap();
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            verify(check, never()).flag();
+
+            f.player.canInstabuild = true;
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            f.player.canInstabuild = false;
+            storage.setItem(Inventory.SLOT_OFFHAND, result());
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            storage.setItem(Inventory.SLOT_OFFHAND, SimItemStack.EMPTY);
+            storage.setItem(Inventory.ITEMS_START, SimItemStack.EMPTY);
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click));
+            verify(check, times(3)).flag();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void aCraftingResultQuickMoveMayFollowTheSwingOfItsOverflowDrop(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
             openScreen(f, 21, "minecraft:crafting");
             fillMainInventory(f);
             setResult(f, 0);
@@ -245,6 +333,22 @@ class InventoryWindowChecksTest {
             check.onDecodedPacketReceive(swing(f));
             check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 64)));
             verify(check, never()).flag();
+        }
+    }
+
+    /** From 26.3 on Player#drop plays the predicted swing without sending it. */
+    @Test
+    void aSwingBeforeAResultOverflowStillFlagsOn26_3() throws Exception {
+        try (var f = client(ClientVersion.V_26_3)) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            setHotbarResult(f, 63);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 64)));
+            verify(check).flag();
         }
     }
 
@@ -308,9 +412,10 @@ class InventoryWindowChecksTest {
         }
     }
 
-    @Test
-    void anInventoryResultQuickMoveMayFollowTheSwingOfItsOverflowDrop() throws Exception {
-        try (var f = client1_21_11()) {
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void anInventoryResultQuickMoveMayFollowTheSwingOfItsOverflowDrop(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             fillMainInventory(f);
             setResult(f, 0);
@@ -437,6 +542,275 @@ class InventoryWindowChecksTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void honeyCraftDropsOneBottlePerRemainingStack(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, false);
+            checkHoney(f, claims, ItemUtil.of(ItemTypes.SUGAR, 3), 1, true);
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, true);
+
+            // One sugar fits, the other two and the glass bottle drop separately.
+            f.player.getInventory().menu.getSlot(25).set(ItemUtil.of(ItemTypes.SUGAR, 63));
+            claims.put(0, ItemUtil.of(ItemTypes.SUGAR, 2));
+            checkHoney(f, claims, SimItemStack.EMPTY, 2, true);
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void hotbarCraftFillsLastSpaceBeforeBottleReturn(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, false);
+            var slots = f.player.getInventory().menu.getSlots();
+            var dirt = modelItem("minecraft:dirt");
+            for (int i = 9; i < 45; i++) slots.get(i).set(ItemUtil.of(dirt, 64));
+            slots.get(1).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 8));
+            slots.get(36).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 8));
+            slots.get(40).set(SimItemStack.EMPTY);
+            claims.put(1, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 7));
+            claims.put(40, ItemUtil.of(ItemTypes.SUGAR, 3));
+            checkCraftSwap(f, claims, 4, 1, true);
+            checkCraftSwap(f, claims, 4, 2, false);
+            checkCraftSwap(f, claims, 3, 1, false);
+            checkCraftSwap(f, claims, 40, 1, false);
+            claims.put(40, ItemUtil.of(ItemTypes.SUGAR, 2));
+            checkCraftSwap(f, claims, 4, 1, false);
+            claims.put(40, ItemUtil.of(ItemTypes.SUGAR, 3));
+            slots.get(40).set(ItemUtil.of(ItemTypes.SUGAR, 1));
+            checkCraftSwap(f, claims, 4, 1, false);
+            slots.get(40).set(SimItemStack.EMPTY);
+            slots.get(25).set(SimItemStack.EMPTY);
+            checkCraftSwap(f, claims, 4, 1, false);
+            slots.get(25).set(ItemUtil.of(ItemTypes.GLASS_BOTTLE, 63));
+            claims.put(25, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 64));
+            checkCraftSwap(f, claims, 4, 1, false);
+        }
+    }
+
+    private static void checkCraftSwap(RecordReceiveFixture f, Map<Integer, SimItemStack> claims,
+            int button, int swings, boolean valid) {
+        var check = spy(new MultiActionsS(f.player));
+        doReturn(true).when(check).flag();
+        for (int i = 0; i < swings; i++) check.onDecodedPacketReceive(swing(f));
+        check.onDecodedPacketReceive(clickEvent(f,
+                new InventoryClick(f.player.getInventory().openWindowID, 0, 0, button,
+                        WindowClickType.SWAP, claims, SimItemStack.EMPTY)));
+        verify(check, valid ? never() : atLeastOnce()).flag();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void honeyBlockDropsFourBottles(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, true);
+            checkHoney(f, claims, ItemUtil.of(ItemTypes.HONEY_BLOCK, 1), 4, true);
+            claims.put(25, ItemUtil.of(ItemTypes.HONEY_BLOCK, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 4, true);
+            checkHoney(f, claims, SimItemStack.EMPTY, 3, false);
+            checkHoney(f, claims, SimItemStack.EMPTY, 5, false);
+        }
+    }
+
+    @Test
+    void craftingTableReturnsSingleBottleInGridAndMergesGlassBeforeDropping() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            var slots = f.player.getInventory().menu.getSlots();
+            slots.get(0).set(ItemUtil.of(ItemTypes.HONEY_BLOCK, 1));
+            slots.get(5).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 1));
+            slots.get(25).set(ItemUtil.of(ItemTypes.GLASS_BOTTLE, 63));
+            var claims = new HashMap<Integer, SimItemStack>();
+            claims.put(0, SimItemStack.EMPTY);
+            claims.put(5, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 1));
+            claims.put(25, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 64));
+            for (int i : new int[] {6, 8, 9}) {
+                slots.get(i).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 3));
+                claims.put(i, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 2));
+            }
+            var cursor = ItemUtil.of(ItemTypes.HONEY_BLOCK, 1);
+            checkHoney(f, claims, cursor, 2, true);
+            checkThrow(f, claims, 0, 3, true);
+            checkThrow(f, claims, 0, 2, false);
+            checkThrow(f, claims, 0, 4, false);
+            checkHoney(f, claims, cursor, 3, false);
+            slots.get(45).set(SimItemStack.EMPTY);
+            claims.put(45, cursor);
+            checkCraftSwap(f, claims, 8, 2, true);
+            checkCraftSwap(f, claims, 8, 1, false);
+            claims.remove(45);
+            slots.get(45).set(ItemUtil.of(ItemTypes.END_CRYSTAL, 64));
+            slots.get(1).set(slots.get(9).getItem());
+            slots.get(9).set(SimItemStack.EMPTY);
+            claims.put(1, claims.remove(9));
+            checkHoney(f, claims, cursor, 2, false);
+        }
+    }
+
+    @Test
+    void honeyDropRequiresExactSwingsAndChanges() throws Exception {
+        try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, false);
+            var slots = f.player.getInventory().menu.getSlots();
+            checkHoney(f, claims, ItemUtil.of(ItemTypes.SUGAR, 2), 1, false);
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 64));
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.SWING,
+                    new ServerboundSwing(Hand.OFF_HAND, SwingKind.SWING)));
+            check.onDecodedPacketReceive(clickEvent(f,
+                    new InventoryClick(0, 0, 0, 0, WindowClickType.QUICK_MOVE, claims, SimItemStack.EMPTY)));
+            verify(check).flag();
+
+            slots.get(9).set(SimItemStack.EMPTY);
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            slots.get(9).set(ItemUtil.of(ItemTypes.END_CRYSTAL, 64));
+            slots.get(45).set(ItemUtil.of(ItemTypes.GLASS_BOTTLE, 63));
+            claims.put(45, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            slots.get(45).set(SimItemStack.EMPTY);
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            claims.remove(45);
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 63));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 64));
+            claims.put(1, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 1));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+            claims.put(1, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 2));
+            slots.get(2).set(result());
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, false);
+        }
+    }
+
+    @Test
+    void creativeSugarThatFitsOnlyPartlySwingsOnce() throws Exception {
+        try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            f.player.canInstabuild = true;
+            var claims = honeyRecipe(f, false);
+            f.player.getInventory().menu.getSlots().get(25).set(ItemUtil.of(ItemTypes.SUGAR, 63));
+            claims.put(0, ItemUtil.of(ItemTypes.SUGAR, 2));
+            claims.put(25, ItemUtil.of(ItemTypes.SUGAR, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 1, true);
+            checkHoney(f, claims, SimItemStack.EMPTY, 2, false);
+        }
+    }
+
+    @Test
+    void honeyCraftNoLongerSendsSwingsOn26_3() throws Exception {
+        try (var f = client(ClientVersion.V_26_3)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, true);
+            checkThrow(f, claims, 0, 5, false);
+            claims.put(25, ItemUtil.of(ItemTypes.HONEY_BLOCK, 64));
+            checkHoney(f, claims, SimItemStack.EMPTY, 4, false);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void throwingSugarDropsBottleBeforeWholeResult(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, false);
+            checkThrow(f, claims, 0, 2, true);
+            checkThrow(f, claims, 1, 2, true);
+            checkThrow(f, claims, 0, 1, false);
+            checkThrow(f, claims, 0, 3, false);
+            checkThrow(f, claims, 2, 2, false);
+            claims.put(0, ItemUtil.of(ItemTypes.SUGAR, 2));
+            checkThrow(f, claims, 0, 2, false);
+            claims.put(0, SimItemStack.EMPTY);
+            f.player.canInstabuild = true;
+            checkThrow(f, claims, 0, 1, true);
+            checkThrow(f, claims, 0, 2, false);
+            f.player.canInstabuild = false;
+            var slots = f.player.getInventory().menu.getSlots();
+            slots.get(25).set(SimItemStack.EMPTY);
+            checkThrow(f, claims, 0, 2, false);
+            claims.put(25, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 1));
+            checkThrow(f, claims, 0, 1, true);
+            slots.get(25).set(ItemUtil.of(ItemTypes.END_CRYSTAL, 64));
+            claims.remove(25);
+            var cane = modelItem("minecraft:sugar_cane");
+            slots.get(0).set(ItemUtil.of(ItemTypes.SUGAR, 1));
+            slots.get(1).set(ItemUtil.of(cane, 3));
+            claims.put(1, ItemUtil.of(cane, 2));
+            checkThrow(f, claims, 0, 1, true);
+            checkThrow(f, claims, 0, 2, false);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void throwingHoneyBlockDropsAtMostFiveStacks(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, true);
+            checkThrow(f, claims, 0, 5, true);
+            checkThrow(f, claims, 1, 5, true);
+            checkThrow(f, claims, 0, 4, false);
+            checkThrow(f, claims, 0, 6, false);
+            claims.put(4, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 1));
+            checkThrow(f, claims, 0, 5, false);
+            claims.put(4, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 2));
+            // An extra group of four must still flag even if the suffix matches a legal throw.
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            for (int i = 0; i < 9; i++) check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(0, 0, 0, 0,
+                    WindowClickType.THROW, claims, SimItemStack.EMPTY)));
+            verify(check, times(8)).flag();
+            f.player.canInstabuild = true;
+            checkThrow(f, claims, 0, 5, false);
+            checkThrow(f, claims, 0, 1, true);
+        }
+    }
+
+    private static void checkThrow(RecordReceiveFixture f, Map<Integer, SimItemStack> claims,
+            int button, int swings, boolean valid) {
+        var check = spy(new MultiActionsS(f.player));
+        doReturn(true).when(check).flag();
+        for (int i = 0; i < swings; i++) check.onDecodedPacketReceive(swing(f));
+        check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(f.player.getInventory().openWindowID,
+                0, 0, button, WindowClickType.THROW, claims, SimItemStack.EMPTY)));
+        verify(check, valid ? never() : atLeastOnce()).flag();
+    }
+
+    private static Map<Integer, SimItemStack> honeyRecipe(RecordReceiveFixture f, boolean block) {
+        fillMainInventory(f);
+        var slots = f.player.getInventory().menu.getSlots();
+        var output = block ? ItemTypes.HONEY_BLOCK : ItemTypes.SUGAR;
+        int amount = block ? 1 : 3;
+        slots.get(0).set(ItemUtil.of(output, amount));
+        slots.get(25).set(ItemUtil.of(output, 64 - amount));
+        Map<Integer, SimItemStack> claims = new HashMap<>();
+        claims.put(0, SimItemStack.EMPTY);
+        for (int i = 1; i <= (block ? 4 : 1); i++) {
+            slots.get(i).set(ItemUtil.of(ItemTypes.HONEY_BOTTLE, 3));
+            claims.put(i, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 2));
+        }
+        return claims;
+    }
+
+    private static void checkHoney(RecordReceiveFixture f, Map<Integer, SimItemStack> claims,
+            SimItemStack cursor, int swings, boolean valid) {
+        var check = spy(new MultiActionsS(f.player));
+        doReturn(true).when(check).flag();
+        for (int i = 0; i < swings; i++) check.onDecodedPacketReceive(swing(f));
+        var type = cursor.isEmpty() ? WindowClickType.QUICK_MOVE : WindowClickType.PICKUP;
+        check.onDecodedPacketReceive(clickEvent(f,
+                new InventoryClick(f.player.getInventory().openWindowID, 0, 0, 0, type, claims, cursor)));
+        verify(check, valid ? never() : atLeastOnce()).flag();
+    }
+
     private static ItemDefinition modelItem(String key) {
         return DataTables.defaults()
                 .items()
@@ -528,10 +902,14 @@ class InventoryWindowChecksTest {
     }
 
     private static RecordReceiveFixture client1_21_11() throws Exception {
+        return client(ClientVersion.V_1_21_11);
+    }
+
+    private static RecordReceiveFixture client(ClientVersion clientVersion) throws Exception {
         var f = new RecordReceiveFixture(ProtocolVersion.V1_21_11);
         Field version = CultPlayer.class.getDeclaredField("resolvedClientVersion");
         version.setAccessible(true);
-        version.set(f.player, ClientVersion.V_1_21_11);
+        version.set(f.player, clientVersion);
         return f;
     }
 
@@ -557,7 +935,7 @@ class InventoryWindowChecksTest {
     void rateLimitedClickStillCarriesValidatedClientPrediction() {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var inventory = f.player.getInventory();
-            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
             inventory.inventory.getInventoryStorage().setItem(36, stone.copy());
             int[] slots = {36, 37, 37, 38};
             PacketReceiveEvent<InventoryClick> last = null;
@@ -590,7 +968,7 @@ class InventoryWindowChecksTest {
             f.user.bind(platform);
             f.player.platformPlayer = platform;
             var inventory = f.player.getInventory();
-            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
             var authoritative = new ArrayList<SimItemStack>();
             for (int i = 0; i < inventory.menu.getSlots().size(); i++) authoritative.add(SimItemStack.EMPTY);
             authoritative.set(36, stone.copy());
@@ -648,7 +1026,7 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
-            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
             inventory.inventory.getInventoryStorage().setItem(36, stone.copy());
             int sent = f.player.lastTransactionSent.get();
             inventory.resyncCancelledClick(new InventoryClick(
@@ -665,7 +1043,7 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
-            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
             var authoritative = new ArrayList<SimItemStack>();
             for (int i = 0; i < inventory.menu.getSlots().size(); i++) authoritative.add(SimItemStack.EMPTY);
             var two = stone.copy();
@@ -677,9 +1055,10 @@ class InventoryWindowChecksTest {
             // A local placement consumed one; the server rejected it and never echoes its unchanged slot.
             var one = stone.copy();
             one.setCount(1);
-            var storage = (CorrectingPlayerInventoryStorage) inventory.inventory.getInventoryStorage();
+            var storage = (ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage)
+                    inventory.inventory.getInventoryStorage();
             storage.setItem(36, one);
-            var ticks = CultAPI.INSTANCE.getTickManager();
+            var ticks = ac.cult.cultac.CultAPI.INSTANCE.getTickManager();
             int start = ticks.currentTick;
             try {
                 storage.tickServerView();
@@ -703,7 +1082,7 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
-            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
             var authoritative = new ArrayList<SimItemStack>();
             for (int i = 0; i < inventory.menu.getSlots().size(); i++) authoritative.add(SimItemStack.EMPTY);
             var two = stone.copy();
@@ -719,8 +1098,9 @@ class InventoryWindowChecksTest {
                     f.player,
                     drop);
             int remaining = action == PlayerAction.DROP_ALL_ITEMS ? 0 : 1;
-            var storage = (CorrectingPlayerInventoryStorage) inventory.inventory.getInventoryStorage();
-            var ticks = CultAPI.INSTANCE.getTickManager();
+            var storage = (ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage)
+                    inventory.inventory.getInventoryStorage();
+            var ticks = ac.cult.cultac.CultAPI.INSTANCE.getTickManager();
             int start = ticks.currentTick;
             int sent = f.player.lastTransactionSent.get();
             try {
@@ -746,7 +1126,9 @@ class InventoryWindowChecksTest {
     private static void writeClickItem(ByteBuf output, SimItemStack item) {
         output.writeBoolean(!item.isEmpty());
         if (item.isEmpty()) return;
-        Wire.writeVarInt(output, ModelRegistryNamesState.defaults().id("minecraft:item", item.itemKey()));
+        Wire.writeVarInt(
+                output,
+                ac.cult.cultac.network.codec.ModelRegistryNamesState.defaults().id("minecraft:item", item.itemKey()));
         Wire.writeVarInt(output, item.count());
         Wire.writeVarInt(output, 0); // Added component hashes.
         Wire.writeVarInt(output, 0); // Removed components.
@@ -769,8 +1151,8 @@ class InventoryWindowChecksTest {
             serverOpen(f, 1, "minecraft:lectern", MenuType.LECTERN);
             acknowledge(f, 2);
             assertTrue(f.player.openWindow.mustBeOpen());
+            f.player.setFlagArbiter((flagged, verbose, violations, outcome) -> true);
             var check = spy(new ChatE(f.player));
-            doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
             var command = new ServerboundChatCommand("list");
             var commandEvent =
@@ -796,8 +1178,8 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 1);
             acknowledge(f, 2);
+            f.player.setFlagArbiter((flagged, verbose, violations, outcome) -> true);
             var check = spy(new ChatE(f.player));
-            doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
             assertTrue(sendCommand(f, check));
 
@@ -837,8 +1219,8 @@ class InventoryWindowChecksTest {
             showDialog(f);
             acknowledge(f, 2);
             assertTrue(f.player.openWindow.mustBeOpen());
+            f.player.setFlagArbiter((flagged, verbose, violations, outcome) -> true);
             var check = spy(new ChatE(f.player));
-            doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
             assertFalse(sendCommand(f, check));
         }
@@ -868,8 +1250,8 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 1);
             acknowledge(f, 2);
+            f.player.setFlagArbiter((flagged, verbose, violations, outcome) -> true);
             var check = spy(new ChatE(f.player));
-            doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
             check.reload(StampedConfig.of(Map.of("ChatE.exempt-regex", "/pl")));
             assertFalse(sendCommand(f, check, "pl"));
@@ -877,7 +1259,6 @@ class InventoryWindowChecksTest {
             assertTrue(sendCommand(f, check));
 
             var hidden = spy(new ChatD(f.player));
-            doReturn(true).when(hidden).flag();
             doReturn(true).when(hidden).shouldModifyPackets();
             hidden.reload(StampedConfig.of(Map.of("ChatD.exempt-regex", "/pl")));
             hidden.observe(new ClientInformation(

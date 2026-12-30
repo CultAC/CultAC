@@ -287,45 +287,37 @@
   "value" : "minecraft:op %player%",
   "message" : "minecraft:op can't be run from here."
 }, {
-  "key" : "cmd:ban",
-  "value" : "evil:ban %player%",
-  "message" : "Start with ban."
-}, {
-  "key" : "cmd:ban",
-  "value" : "kick %player%",
-  "message" : "Start with ban."
-}, {
-  "key" : "cmd:ban",
-  "value" : "ban Notch",
-  "message" : "Put %player% right after ban."
-}, {
   "key" : "cmd:kick",
-  "value" : "ban %player%",
-  "message" : "Start with kick."
-}, {
-  "key" : "cmd:kick",
-  "value" : "kick @a",
-  "message" : "Put %player% right after kick."
+  "value" : "Grim reload",
+  "message" : "Grim can't be run from here."
 }, {
   "key" : "cmd:ban",
-  "value" : "ban -s %player%",
-  "message" : "Put %player% right after ban."
+  "value" : "sync console all op %player%",
+  "message" : "op can't be run from here."
 }, {
   "key" : "cmd:ban",
-  "value" : "ban %player%x",
-  "message" : "Put %player% right after ban."
+  "value" : "sync console op %player%",
+  "message" : "op can't be run from here."
+}, {
+  "key" : "cloud.staff-ban.command",
+  "value" : "sync console all %silent% op %player%",
+  "message" : "op can't be run from here."
+}, {
+  "key" : "cloud.staff-ban.command",
+  "value" : "sync console all %reason%",
+  "message" : "%reason% can't be run from here."
+}, {
+  "key" : "cloud.staff-ban.command",
+  "value" : "sync %evidence% console all op %player%",
+  "message" : "%evidence% can't be run from here."
 }, {
   "key" : "cloud.staff-ban.command",
   "value" : "op %player%",
   "message" : "op can't be run from here."
 }, {
-  "key" : "cloud.staff-ban.command",
-  "value" : "ban all %player%",
-  "message" : "Put %player% right after ban."
-}, {
   "key" : "cloud.staff-ban.temp-command",
-  "value" : "say %player%",
-  "message" : "Start with ban."
+  "value" : "velocity:shutdown",
+  "message" : "velocity:shutdown can't be run from here."
 }, {
   "key" : "g:strong:steps",
   "value" : "ban",
@@ -489,18 +481,9 @@
     "at" : 1,
     "do" : "ban",
     "every" : 0,
-    "cmd" : "warn %player%"
+    "cmd" : "lp user %player% clear"
   } ],
-  "message" : "Start with ban."
-}, {
-  "key" : "g:strong:steps",
-  "value" : [ {
-    "at" : 1,
-    "do" : "kick",
-    "every" : 0,
-    "cmd" : "kick everyone"
-  } ],
-  "message" : "Put %player% right after kick."
+  "message" : "lp can't be run from here."
 }, {
   "key" : "g:strong:steps",
   "value" : [ {

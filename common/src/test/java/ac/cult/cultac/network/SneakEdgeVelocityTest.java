@@ -60,7 +60,7 @@ class SneakEdgeVelocityTest {
             for (int x = -8; x <= 8; x++) {
                 f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, 8), PACKED_ICE);
             }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             Vec3 input = VelocityTransformer.getExactControllerModifiedInputStatic(new Vec3(1, 0, 1), 0.3F)
                     .scale(ICE_SPEED);
             double x = 0.5;

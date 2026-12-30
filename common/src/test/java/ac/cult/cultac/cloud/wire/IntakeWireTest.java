@@ -22,7 +22,6 @@ import ac.cult.cultac.cloud.intake.v3.Intake;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Join;
 import ac.cult.cultac.cloud.intake.v3.Meta;
-import ac.cult.cultac.cloud.intake.v3.ModProbe;
 import ac.cult.cultac.cloud.intake.v3.Outcome;
 import ac.cult.cultac.cloud.intake.v3.PortalRole;
 import ac.cult.cultac.cloud.intake.v3.Profile;
@@ -41,7 +40,6 @@ import ac.cult.cultac.cloud.intake.v3.Verdict;
 import ac.cult.cultac.cloud.intake.v3.World;
 import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.ClientProfile;
-import ac.cult.cultac.player.modprobe.ModProbeResult;
 import com.github.luben.zstd.ZstdDecompressCtx;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.CodedOutputStream;
@@ -456,8 +454,7 @@ class IntakeWireTest {
 
     @Test
     void teamRolesMatchTheGoldenBytes() throws InvalidProtocolBufferException {
-        byte[] golden =
-                hex("0a 24 3a 22 0a 20 0a 10 " + TEAM_PLAYER_HEX + " 12 0a 44 69 73 72 65 67 61 72 64 31 18 03");
+        byte[] golden = hex("0a 24 3a 22 0a 20 0a 10 " + TEAM_PLAYER_HEX + " 12 0a 44 69 73 72 65 67 61 72 64 31 18 03");
 
         byte[] written = IntakeWire.team(
                 List.of(IntakeWire.teamRole(TEAM_PLAYER, "Disregard1", PortalRole.PORTAL_ROLE_MODERATOR, false)));
@@ -482,8 +479,7 @@ class IntakeWireTest {
         assertArrayEquals(
                 enabled,
                 Replies.newBuilder()
-                        .addReplies(Reply.newBuilder()
-                                .setTeamState(TeamState.newBuilder().setEnabled(true)))
+                        .addReplies(Reply.newBuilder().setTeamState(TeamState.newBuilder().setEnabled(true)))
                         .build()
                         .toByteArray());
         assertArrayEquals(
@@ -550,39 +546,6 @@ class IntakeWireTest {
         assertEquals("~truncated 12", profile.getChannels(255));
         assertEquals(List.of("a:1", "b:1"), IntakeWire.profileNames(List.of("b:1", "a:1", "a:1")));
         assertEquals(List.of("m".repeat(IntakeWire.MAX_PROFILE_NAME_BYTES)), profile.getModsList());
-    }
-
-    @Test
-    void aProfileCarriesTheModProbesOutcome() throws InvalidProtocolBufferException {
-        ClientClassification types = new ClientClassification(
-                ClientClassification.Type.FABRIC, ClientClassification.Type.UNSET, ClientClassification.Type.UNSET);
-        Profile answered = Intake.parseFrom(IntakeWire.profile(
-                        TEAM_PLAYER,
-                        new ClientProfile(
-                                false,
-                                775,
-                                "26.3",
-                                "fabric",
-                                types,
-                                100,
-                                100,
-                                false,
-                                List.of(),
-                                List.of(),
-                                ModProbeResult.State.ANSWERED,
-                                List.of("litematica Litematica", "freecam Freecam"))))
-                .getMessages(0)
-                .getProfile();
-        assertEquals(ModProbe.MOD_PROBE_ANSWERED, answered.getModProbe());
-        assertEquals(List.of("freecam Freecam", "litematica Litematica"), answered.getProbedModsList());
-        assertEquals(List.of(), answered.getModsList());
-
-        Profile unasked = Intake.parseFrom(IntakeWire.profile(
-                        TEAM_PLAYER, new ClientProfile(false, 775, "26.3", "fabric", types, 100, 100, false)))
-                .getMessages(0)
-                .getProfile();
-        assertEquals(ModProbe.MOD_PROBE_UNKNOWN, unasked.getModProbe());
-        assertEquals(0, unasked.getProbedModsCount());
     }
 
     @Test

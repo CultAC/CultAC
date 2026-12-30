@@ -190,17 +190,6 @@ public interface WireValueDecoder extends AutoCloseable {
         }
     }
 
-    /**
-     * A HashedStack: item and count, and the data component type IDs its HashedPatchMap adds and removes. The hashes
-     * are not values.
-     */
-    record HashedItemValue(int id, int count, Set<Integer> addedTypes, Set<Integer> removedTypes) {
-        public HashedItemValue {
-            addedTypes = Set.copyOf(addedTypes);
-            removedTypes = Set.copyOf(removedTypes);
-        }
-    }
-
     /** Complete patch plus source-defined details that its persistent codec omits. Both own their bytes. */
     record ItemValue(
             int id,
@@ -329,12 +318,6 @@ public interface WireValueDecoder extends AutoCloseable {
         return reuse.decoded(item, input, start, input.readerIndex());
     }
 
-    /**
-     * The id and count of a stack in {@code item}'s non-creative framing, consumed whole. The same structure checks step
-     * over its components, and no component is decoded, so what only their decode refuses passes.
-     */
-    ItemValue itemOnly(ProtocolVersion version, ByteBuf input);
-
     /** Values for accepted stacks: a held value for a stack the input repeats, otherwise one per decoded stack. */
     interface ItemReuse<T, R> {
         /**
@@ -354,7 +337,7 @@ public interface WireValueDecoder extends AutoCloseable {
         return decoded(itemCost(version, input, optional, registries), factory);
     }
 
-    HashedItemValue hashedItem(ProtocolVersion version, ByteBuf input);
+    ItemValue hashedItem(ProtocolVersion version, ByteBuf input);
 
     List<MetadataValue> metadata(ProtocolVersion version, ByteBuf input, Registries registries);
 

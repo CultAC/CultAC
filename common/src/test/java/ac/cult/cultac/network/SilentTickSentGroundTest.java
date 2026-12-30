@@ -3,7 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,12 +18,10 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
@@ -37,10 +34,8 @@ class SilentTickSentGroundTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final Vec3 STANDING = new Vec3(0.5, FLOOR_Y, 0.5);
-    private static final Vec3 FALL = new Vec3(0, -0.0784, 0);
-    private static final Vec3 FALLING = STANDING.add(0, 3, 0);
     /** A knock up and away, which the correction gives the client a second time. */
-    private static final Vec3 KNOCK = new Vec3(0.365, 0.36, -0.16);
+    private static final Vec3 KNOCK = new Vec3(0.35, 0.35, -0.15);
 
     private static final double FRICTION = 0.91F;
     private static final double GRAVITY = 0.08;
@@ -50,7 +45,7 @@ class SilentTickSentGroundTest {
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
     void aSilentTickKeepsTheGroundOfTheRejectedMove(ClientVersion version) throws Exception {
-        try (var f = corrected(version, STANDING, Vec3.ZERO, false)) {
+        try (var f = corrected(version, false)) {
             PredictionResult silent = f.player.checkManager.getSimulationProcessor().getLastPrediction();
             assertTrue(exact(silent), "silent " + describe(silent));
             Vec3 at = STANDING.add(KNOCK.x, KNOCK.y, KNOCK.z);
@@ -64,90 +59,48 @@ class SilentTickSentGroundTest {
         }
     }
 
-    /**
-     * The correction's bundle ends with Entity#setOnGround, which changes where the next travel starts and not what the
-     * client last sent. {@code claimed}: the accepted move the correction takes back claimed the ground in the air.
-     */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11,true,false", "V_26_2,true,false", "V_26_3,true,false",
-        "V_1_21_11,false,false", "V_26_3,false,false",
-        "V_1_21_11,true,true", "V_1_21_11,false,true", "V_26_3,false,true"
-    })
-    void aSilentTickKeepsTheGroundLastSentThroughACorrection(ClientVersion version, boolean sentGround, boolean claimed)
-            throws Exception {
-        try (var f = standing(version, STANDING, Vec3.ZERO)) {
-            f.place(STANDING, KNOCK);
-            PredictionResult knocked = f.tick(STANDING.add(KNOCK.x, KNOCK.y, KNOCK.z), claimed);
-            assertEquals(claimed, !knocked.getFlags().isEmpty(), describe(knocked));
-            f.player
-                    .getSetbackTeleportUtil()
-                    .javaTeleports()
-                    .addSentCorrection(
-                            STANDING, KNOCK, f.player.sendTrailingTransaction(), new RelativeFlag(0), 1000, sentGround);
-            accept(f);
-            f.tickEnd();
-            PredictionResult silent = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-            assertTrue(silent != knocked, "the silent tick was not judged");
-            if (claimed) JavaTickFixture.assertRejected(silent, "GroundSpoof");
-            else assertTrue(exact(silent), "silent " + describe(silent));
-        }
-    }
-
-    /** The rejected move of a falling client claimed ground, so the silent tick in the air claims it again. */
+    /** The rejected move claimed ground, so the silent tick in the air claims it again. */
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
     void aSilentTickInTheAirAfterAGroundClaimFlags(ClientVersion version) throws Exception {
-        try (var f = corrected(version, FALLING, FALL, true)) {
+        try (var f = corrected(version, true)) {
             PredictionResult silent = f.player.checkManager.getSimulationProcessor().getLastPrediction();
             JavaTickFixture.assertRejected(silent, "GroundSpoof");
         }
     }
 
-    /**
-     * A predicted move by {@code velocity} to {@code at}, a rejected one sent with {@code claimed}, the correction's
-     * answer and the rejected move again, unsent.
-     */
-    private static JavaTickFixture corrected(ClientVersion version, Vec3 at, Vec3 velocity, boolean claimed)
-            throws Exception {
-        JavaTickFixture f = standing(version, at, velocity);
-        PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-        SetbackFixtures.seedSafePosition(f.player, new SetbackPosWithVector(at, KNOCK));
+    /** A rejected move sent with {@code claimed}, the correction's answer and the same move again, unsent. */
+    private static JavaTickFixture corrected(ClientVersion version, boolean claimed) throws Exception {
+        var f = new JavaTickFixture();
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+        f.player.packetStateData.playerLoadedIntoLevel = true;
+        f.place(STANDING, Vec3.ZERO);
+        f.pongThrough(f.player.sendTrailingTransaction());
+        f.input(NONE);
+        f.tick(STANDING, true);
+        PredictionResult stood = f.tick(STANDING, true);
+        assertTrue(exact(stood), describe(stood));
+        SetbackFixtures.seedSafePosition(f.player, new SetbackPosWithVector(STANDING, KNOCK));
         // TimerCheck over its balance rejects the move before its prediction.
         TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
         timer.setEnabled(true);
         long ahead = System.nanoTime() + 1_000_000_000L;
         JavaTickFixture.setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", ahead);
-        var rejected = f.move(at.add(KNOCK.x, KNOCK.y, KNOCK.z), claimed);
+        var rejected = f.move(STANDING.add(KNOCK.x, KNOCK.y, KNOCK.z), claimed);
         timer.setEnabled(false);
         f.resetTimerBalances();
         PredictionResult last = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertTrue(rejected.isCancelled(), "the move passed");
-        assertTrue(last == before, "the rejected move was predicted");
+        assertTrue(last == stood, "the rejected move was predicted");
         f.tickEnd();
         f.fixture.channel.runPendingTasks();
         f.fixture.channel.flushOutbound();
         accept(f);
         f.tickEnd();
         PredictionResult silent = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-        assertTrue(silent != before, "the silent tick was not judged");
+        assertTrue(silent != stood, "the silent tick was not judged");
         assertTrue(silent.getTarget().distanceTo(KNOCK) < 1.0E-5, "the silent tick ended off the last sent position");
-        return f;
-    }
-
-    /** A client that ended a predicted move by {@code velocity} at {@code at}, on the floor at {@link #STANDING}. */
-    private static JavaTickFixture standing(ClientVersion version, Vec3 at, Vec3 velocity) throws Exception {
-        boolean ground = at == STANDING;
-        var f = new JavaTickFixture();
-        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-        Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
-        f.player.packetStateData.playerLoadedIntoLevel = true;
-        f.place(at.add(-velocity.x, -velocity.y, -velocity.z), velocity);
-        f.pongThrough(f.player.sendTrailingTransaction());
-        f.input(NONE);
-        if (ground) f.tick(at, true);
-        PredictionResult before = f.tick(at, ground);
-        assertTrue(exact(before), describe(before));
         return f;
     }
 

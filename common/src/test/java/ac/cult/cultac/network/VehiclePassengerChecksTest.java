@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
-import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsC;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsO;
@@ -18,6 +17,7 @@ import ac.cult.cultac.manager.init.start.PacketManager;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -30,14 +30,17 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import ac.cult.blocksim.data.BlockIds;
 
 /**
  * LocalPlayer#sendChanges sends a passenger's Rot every tick, changed or not, and a ServerboundMoveVehiclePacket only
@@ -47,6 +50,7 @@ import org.junit.jupiter.api.Test;
 class VehiclePassengerChecksTest {
     private static final int VEHICLE = 100;
     private static final Vec3 SEAT = new Vec3(0.5, FLOOR_Y + 1, 0.5);
+    private static final List<String> FACINGS = List.of("north", "south", "west", "east");
 
     @Test
     void anInventoryOpenedWhileRidingIsNotRotatedByThePassengersUnchangedRot() throws Exception {
@@ -82,6 +86,31 @@ class VehiclePassengerChecksTest {
             pongAfterTwoSeconds(f, check);
 
             assertEquals(0, check.violations);
+        }
+    }
+
+    /** The saddle's Equippable admits only can_equip_saddle, which holds no llama, so Mob#isSaddled stays false. */
+    @Test
+    void aRiderOfALlamaWearingASaddleSendsOnlyItsRot() throws Exception {
+        assertEquals(0, ridesSendingOnlyRot(EntityTypeIds.LLAMA));
+    }
+
+    @Test
+    void aRiderOfASaddledHorseThatStopsSendingTheVehicleIsStillFlagged() throws Exception {
+        assertEquals(1, ridesSendingOnlyRot(EntityTypeIds.HORSE));
+    }
+
+    private static double ridesSendingOnlyRot(int mount) throws Exception {
+        try (var f = ride(mount)) {
+            f.player.compensatedEntities.updateEntityEquipment(
+                    VEHICLE,
+                    List.of(new InventoryPackets.EquipmentEntry(
+                            EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1))));
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            for (int tick = 0; tick < 21; tick++) passengerTick(f, check, false);
+            pongAfterTwoSeconds(f, check);
+            return check.violations;
         }
     }
 
@@ -241,10 +270,42 @@ class VehiclePassengerChecksTest {
     }
 
     @Test
-    void aSleeperBelowTheBedsTopIsStillRejectedByPrediction() throws Exception {
+    void aSleeperBelowTheBedsTopIsStillCancelled() throws Exception {
         try (var f = sleeping()) {
-            // Java sleeping movement reaches the engine, which checks travel and collisions before cancellation.
-            JavaTickFixture.assertRejected(f.tick(new Vec3(SEAT.x, FLOOR_Y + 0.5, SEAT.z), true), "VerticalOffset");
+            var route = moveRoute();
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            var below = positionEvent(f, FLOOR_Y + 0.5);
+            route.dispatch(below, f.player);
+            assertTrue(below.isCancelled(), "a sleeper below the bed was taken");
+            for (int tick = 0; tick < 21; tick++) f.tickEnd();
+            pongAfterTwoSeconds(f, check);
+
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @Test
+    void aSleeperRestingOnAStrawBedsPillowStillSendsItsPosition() throws Exception {
+        for (String facing : FACINGS) {
+            try (var f = sleepingOnStraw(facing)) {
+                var route = moveRoute();
+                var rest = positionEvent(f, FLOOR_Y + 0.3125);
+                route.dispatch(rest, f.player);
+                assertFalse(rest.isCancelled(), "the resting sleeper's position was cancelled, facing " + facing);
+            }
+        }
+    }
+
+    @Test
+    void aSleeperBelowAStrawBedsPillowIsStillCancelled() throws Exception {
+        for (String facing : FACINGS) {
+            try (var f = sleepingOnStraw(facing)) {
+                var route = moveRoute();
+                var below = positionEvent(f, FLOOR_Y + 0.28125);
+                route.dispatch(below, f.player);
+                assertTrue(below.isCancelled(), "a sleeper below the pillow was taken, facing " + facing);
+            }
         }
     }
 
@@ -309,10 +370,17 @@ class VehiclePassengerChecksTest {
         return sleepingIn(head, FLOOR_Y + 0.6875);
     }
 
+    /** A 26.3 sleeper in a straw bed's head on the floor, at LivingEntity#setPosToBed's position. */
+    private static JavaTickFixture sleepingOnStraw(String facing) throws Exception {
+        var registry = DataTables.defaults().registry();
+        int head = registry.with(registry.with(BlockIds.STRAW_BED.defaultState(), "part", "head"), "facing", facing);
+        return sleepingIn(head, FLOOR_Y + 0.375);
+    }
+
     private static JavaTickFixture sleepingIn(int head, double y) throws Exception {
         var f = new JavaTickFixture();
         f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), head);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         Vec3 bed = new Vec3(SEAT.x, y, SEAT.z);
         f.place(bed, Vec3.ZERO);
         f.player.isInBed = true;
@@ -354,7 +422,7 @@ class VehiclePassengerChecksTest {
         return f;
     }
 
-    private static <T extends Check> T enabled(JavaTickFixture f, Class<T> type) {
+    private static <T extends ac.cult.cultac.checks.Check> T enabled(JavaTickFixture f, Class<T> type) {
         f.player.setExperimentalChecks(true);
         T check = f.player.checkManager.getCheck(type);
         check.setEnabled(true);

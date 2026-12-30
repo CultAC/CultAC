@@ -10,7 +10,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.command.commands.TestObserve;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.config.managed.ManagedConfig;
@@ -217,7 +216,7 @@ class StaffSwitchesTest {
 
         private static List<String> checksOff(Map<String, Object> config) {
             return config.get(BaseConfigManager.CHECKS_OFF_KEY) instanceof List<?> names
-                    ? BaseConfigManager.checkKeys(names, CheckNames.LATEST, BaseConfigManager.CHECKS_OFF_KEY)
+                    ? BaseConfigManager.checkKeys(names, BaseConfigManager.CHECKS_OFF_KEY)
                     : List.of();
         }
 
@@ -301,8 +300,7 @@ class StaffSwitchesTest {
     }
 
     private Server server(String config, boolean commands) throws IOException {
-        Files.writeString(
-                folder.resolve("config.yml"), config + CheckNames.CONFIG_KEY + ": " + CheckNames.LATEST + "\n");
+        Files.writeString(folder.resolve("config.yml"), config);
         Server server = new Server();
         if (!commands) server.options = new NetCommands.Options(true, Set.of("status"), NetCommands.Webhook.NONE);
         return server.start();

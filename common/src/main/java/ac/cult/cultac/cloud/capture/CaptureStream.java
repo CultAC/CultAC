@@ -138,20 +138,58 @@ public final class CaptureStream {
 
     private static final int MAX_PRESIZED_RECORDS = 4096;
     /** The record capacity released frames leave, in all, for the next frames to reuse. */
-    private static final int MAX_SPARE_RECORDS = 1024;
+    private static final int MAX_SPARE_RECORDS = 2048;
     /** Released frames' record columns kept at most, for ticks cut before the last one's verdict. */
     private static final int MAX_SPARES = 4;
+    /** Released frames' copy pools kept at most, covering back-to-back overlapping ticks. */
+    private static final int MAX_SPARE_COPIES = 2;
     /** Room a section record leaves in a frame for its header, verdict and envelopes. */
     static final int RELEASE_HEADROOM = FRAME_HEADROOM + 1024;
 
-    private static final List<TerrainRecord> NO_TERRAIN = List.of();
     private static final List<ActionRef> NO_ACTIONS = List.of();
     private static final byte[] NO_BODY = new byte[0];
     /** A ping too short to carry a wire id: it takes an ordinal, and no VELOCITY can name it. */
     private static final long NO_WIRE_ID = Long.MIN_VALUE;
 
-    /** A protocol 5 terrain record in a frame, or a WORLD starting the terrain over: its kind and section. */
-    private record TerrainRecord(int kind, long section) {}
+    /** Primitive reusable list of protocol 5 terrain records in one frame: kind and section per entry. */
+    private static final class TerrainList {
+        private static final int MAX_KEPT_CAPACITY = 512;
+
+        private int[] kinds = new int[8];
+        private long[] sections = new long[8];
+        private int size;
+
+        void add(int kind, long section) {
+            if (size == kinds.length) {
+                int next = kinds.length * 2;
+                kinds = Arrays.copyOf(kinds, next);
+                sections = Arrays.copyOf(sections, next);
+            }
+            kinds[size] = kind;
+            sections[size] = section;
+            size++;
+        }
+
+        int size() {
+            return size;
+        }
+
+        int kind(int index) {
+            return kinds[index];
+        }
+
+        long section(int index) {
+            return sections[index];
+        }
+
+        boolean keepable() {
+            return kinds.length <= MAX_KEPT_CAPACITY;
+        }
+
+        void clear() {
+            size = 0;
+        }
+    }
 
     /** An outcome waiting to go out: the action it names (null for none) and the clock when it was seen. */
     private static final class Queued {
@@ -176,12 +214,12 @@ public final class CaptureStream {
         /** Empty once it is released. */
         CaptureRecords records;
 
-        final long bytes;
-        final long nanos;
-        final long index;
-        final boolean dropped;
-        /** On protocol 5: its terrain records, by the index their record's id holds. */
-        List<TerrainRecord> terrain = List.of();
+        long bytes;
+        long nanos;
+        long index;
+        boolean dropped;
+        /** On protocol 5: its terrain records, by the index their record's id holds; null when none. */
+        TerrainList terrain;
         /** The terrain records it left out, by index; null while none. */
         BitSet omittedTerrain;
         /** The client was sent a world while it was open. */
@@ -202,12 +240,35 @@ public final class CaptureStream {
         /** The arrays its records hold, until it is released. */
         CapturePacketCopies copies;
 
-        Tick(CaptureRecords records, long bytes, long nanos, long index, boolean dropped) {
+        void init(CaptureRecords records, long bytes, long nanos, long index, boolean dropped) {
             this.records = records;
             this.bytes = bytes;
             this.nanos = nanos;
             this.index = index;
             this.dropped = dropped;
+        }
+
+        void resetForPool() {
+            records = CaptureRecords.EMPTY;
+            bytes = 0;
+            nanos = 0;
+            index = 0;
+            dropped = false;
+            terrain = null;
+            omittedTerrain = null;
+            world = false;
+            actions = NO_ACTIONS;
+            missing = true;
+            conditions = 0;
+            handled = 0;
+            flags = List.of();
+            setbacks = List.of();
+            target = null;
+            geometries = List.of();
+            engine = null;
+            lostBefore = 0;
+            reserved = 0;
+            copies = null;
         }
     }
 
@@ -298,10 +359,20 @@ public final class CaptureStream {
 
     private int spares;
     private int spareCapacity;
+    /** Released Tick holders kept for reuse across frames. */
+    private final Tick[] spareTicks = new Tick[MAX_SPARES];
+
+    private int spareTickCount;
+    /** Released TerrainList holders kept for reuse across frames. */
+    private final TerrainList[] spareTerrains = new TerrainList[MAX_SPARES];
+
+    private int spareTerrainCount;
     /** The open frame's packet copies; null until it copies one. */
     private CapturePacketCopies copies;
-    /** Packet copies a released frame left, for the next frame to reuse. */
-    private CapturePacketCopies spareCopies;
+    /** Packet copies released frames left, LIFO so quiet periods age out extra slots cleanly. */
+    private final CapturePacketCopies[] spareCopies = new CapturePacketCopies[MAX_SPARE_COPIES];
+
+    private int spareCopyCount;
     /** Where the last copy's bytes start in its array. */
     private int copiedAt;
 
@@ -346,8 +417,8 @@ public final class CaptureStream {
     private final PlayerText.Reader reader = new PlayerText.Reader();
 
     private final Sections sections = new Sections();
-    /** The open frame's terrain records, in the order put; each record's id is its index here. */
-    private List<TerrainRecord> framedTerrain = NO_TERRAIN;
+    /** The open frame's terrain records, in the order put; each record's id is its index here; null while empty. */
+    private TerrainList framedTerrain;
     /** Bytes of the open frame's section records. */
     private long framedTerrainBytes;
 
@@ -510,6 +581,7 @@ public final class CaptureStream {
                 send(tick);
             } finally {
                 release(tick);
+                recycle(tick);
             }
         }
     }
@@ -609,8 +681,7 @@ public final class CaptureStream {
         copiedAt = 0;
         if (source.readableBytes() > CapturePacketCopies.MAX_PACKET_BYTES) return FrameCopies.bytes(source);
         if (copies == null) {
-            copies = spareCopies != null ? spareCopies : CapturePacketCopies.of(copyBudget, nanos);
-            spareCopies = null;
+            copies = takeSpareCopies(false, nanos);
             if (copies == null) return FrameCopies.bytes(source);
         }
         byte[] bytes = copies.copy(source, nanos);
@@ -623,10 +694,27 @@ public final class CaptureStream {
         return copyBudget.bytes();
     }
 
+    private CapturePacketCopies takeSpareCopies(boolean forTerrain, long nanos) {
+        if (spareCopyCount > 0) {
+            if (forTerrain
+                    && spareCopyCount > 1
+                    && !spareCopies[spareCopyCount - 1].hasTerrainChunks()
+                    && spareCopies[0].hasTerrainChunks()) {
+                CapturePacketCopies tmp = spareCopies[0];
+                spareCopies[0] = spareCopies[spareCopyCount - 1];
+                spareCopies[spareCopyCount - 1] = tmp;
+            }
+            CapturePacketCopies reused = spareCopies[--spareCopyCount];
+            spareCopies[spareCopyCount] = null;
+            return reused;
+        }
+        return CapturePacketCopies.of(copyBudget, nanos);
+    }
+
     private void releaseCopies(CapturePacketCopies released) {
         if (released == null) return;
         released.clear(copyClock);
-        if (spareCopies == null) spareCopies = released;
+        if (spareCopyCount < MAX_SPARE_COPIES) spareCopies[spareCopyCount++] = released;
         else released.release();
     }
 
@@ -751,9 +839,10 @@ public final class CaptureStream {
 
     /** A record of protocol 5's terrain into the open frame; false when the frame dropped it. */
     private boolean putTerrain(int kind, byte[] body, long section, long nanos) {
-        if (!put(kind, framedTerrain.size(), body, 0, body.length, nanos, 0, 0, tapped, 0, false)) return false;
-        if (framedTerrain == NO_TERRAIN) framedTerrain = new ArrayList<>();
-        framedTerrain.add(new TerrainRecord(kind, section));
+        int id = framedTerrain == null ? 0 : framedTerrain.size();
+        if (!put(kind, id, body, 0, body.length, nanos, 0, 0, tapped, 0, false)) return false;
+        if (framedTerrain == null) framedTerrain = takeTerrainList();
+        framedTerrain.add(kind, section);
         if (kind == IntakeWire.SECTION) framedTerrainBytes += body.length;
         return true;
     }
@@ -765,12 +854,13 @@ public final class CaptureStream {
         byte[] bytes = terrainCopy(length, nanos);
         int offset = copiedAt;
         body.write(bytes, offset);
-        if (!put(kind, framedTerrain.size(), bytes, offset, length, nanos, 0, 0, tapped, 0, false)) {
+        int id = framedTerrain == null ? 0 : framedTerrain.size();
+        if (!put(kind, id, bytes, offset, length, nanos, 0, 0, tapped, 0, false)) {
             if (copies != null) copies.abandon(bytes, offset, length);
             return false;
         }
-        if (framedTerrain == NO_TERRAIN) framedTerrain = new ArrayList<>();
-        framedTerrain.add(new TerrainRecord(kind, section));
+        if (framedTerrain == null) framedTerrain = takeTerrainList();
+        framedTerrain.add(kind, section);
         if (kind == IntakeWire.SECTION) framedTerrainBytes += length;
         return true;
     }
@@ -780,20 +870,45 @@ public final class CaptureStream {
         copyClock = Math.max(copyClock, nanos);
         copiedAt = 0;
         if (copies == null) {
-            copies = spareCopies != null ? spareCopies : CapturePacketCopies.of(copyBudget, nanos);
-            spareCopies = null;
+            copies = takeSpareCopies(true, nanos);
             if (copies == null) return new byte[length];
+        }
+        if (spareCopyCount > 0
+                && copies.needsTerrainBudget(length)
+                && !copyBudget.fits(
+                        CapturePacketCopies.TERRAIN_CHUNK_BYTES
+                                + CapturePacketCopies.TERRAIN_BOOK_BYTES
+                                + CapturePacketCopies.PACKET_RESERVE_BYTES)) {
+            spareCopies[0].release();
+            int last = --spareCopyCount;
+            for (int i = 0; i < last; i++) spareCopies[i] = spareCopies[i + 1];
+            spareCopies[last] = null;
         }
         byte[] bytes = copies.reserve(length, nanos);
         copiedAt = copies.offset();
         return bytes;
     }
 
+    private TerrainList takeTerrainList() {
+        if (spareTerrainCount > 0) {
+            TerrainList reused = spareTerrains[--spareTerrainCount];
+            spareTerrains[spareTerrainCount] = null;
+            return reused;
+        }
+        return new TerrainList();
+    }
+
+    private void recycleTerrainList(TerrainList list) {
+        if (list == null) return;
+        list.clear();
+        if (spareTerrainCount < MAX_SPARES && list.keepable()) spareTerrains[spareTerrainCount++] = list;
+    }
+
     /** Terrain records that never reached the service are owed again. */
-    private void lostTerrain(List<TerrainRecord> records, BitSet only) {
+    private void lostTerrain(TerrainList records, BitSet only) {
+        if (records == null) return;
         for (int i = 0; i < records.size(); i++) {
-            if (only == null || only.get(i))
-                sections.lost(records.get(i).kind(), records.get(i).section());
+            if (only == null || only.get(i)) sections.lost(records.kind(i), records.section(i));
         }
     }
 
@@ -901,10 +1016,11 @@ public final class CaptureStream {
         frameBytes = 0;
         if (copies != null) copies.clear(copyClock);
         releaseOpen();
-        List<TerrainRecord> terrain = framedTerrain;
-        framedTerrain = NO_TERRAIN;
+        TerrainList terrain = framedTerrain;
+        framedTerrain = null;
         framedTerrainBytes = 0;
         lostTerrain(terrain, null);
+        recycleTerrainList(terrain);
     }
 
     private void releaseOpen() {
@@ -943,9 +1059,14 @@ public final class CaptureStream {
      */
     private List<ActionRef> complete(long nanos) {
         copyClock = Math.max(copyClock, nanos);
-        if (spareCopies != null && copyClock - spareCopies.lastUse() > CapturePacketCopies.IDLE_NANOS) {
-            spareCopies.release();
-            spareCopies = null;
+        for (int i = spareCopyCount - 1; i >= 0; i--) {
+            CapturePacketCopies candidate = spareCopies[i];
+            if (copyClock - candidate.lastUse() > CapturePacketCopies.IDLE_NANOS) {
+                candidate.release();
+                int last = --spareCopyCount;
+                for (int j = i; j < last; j++) spareCopies[j] = spareCopies[j + 1];
+                spareCopies[last] = null;
+            }
         }
         if (pendingJoin != null && sink.send(pendingJoin)) pendingJoin = null;
         List<ActionRef> cutActions = actions;
@@ -977,13 +1098,24 @@ public final class CaptureStream {
     private Tick takeOpen(long nanos, long index, List<ActionRef> cutActions) {
         CaptureRecords records = frame;
         if (records.isEmpty()) records = CaptureRecords.EMPTY;
-        else if (spares > 0) {
-            frame = spareRecords[--spares];
-            spareRecords[spares] = null;
-            spareCapacity -= frame.capacity();
-            frame.reserve(Math.min(records.size(), MAX_PRESIZED_RECORDS));
-        } else frame = new CaptureRecords(Math.clamp(records.size(), MIN_FRAME_RECORDS, MAX_PRESIZED_RECORDS));
-        Tick tick = new Tick(records, frameBytes, nanos, index, overflow);
+        else {
+            int presize = CaptureRecords.roundedCapacity(
+                    Math.clamp(records.size(), MIN_FRAME_RECORDS, MAX_PRESIZED_RECORDS));
+            if (spares > 0) {
+                frame = spareRecords[--spares];
+                spareRecords[spares] = null;
+                spareCapacity -= frame.capacity();
+                frame.reserve(presize);
+            } else frame = new CaptureRecords(presize);
+        }
+        Tick tick;
+        if (spareTickCount > 0) {
+            tick = spareTicks[--spareTickCount];
+            spareTicks[spareTickCount] = null;
+        } else {
+            tick = new Tick();
+        }
+        tick.init(records, frameBytes, nanos, index, overflow);
         tick.reserved = frameReserved;
         tick.copies = copies;
         copies = null;
@@ -999,7 +1131,7 @@ public final class CaptureStream {
         frameReserved = 0;
         overflow = false;
         frameWorld = false;
-        framedTerrain = NO_TERRAIN;
+        framedTerrain = null;
         framedTerrainBytes = 0;
         return tick;
     }
@@ -1049,11 +1181,15 @@ public final class CaptureStream {
     /** A frame is done waiting for its verdict: it goes out, or is held for the service's answer. */
     private void leaveQueue(Tick tick) {
         if (tick.dropped) {
-            release(tick);
-            teams.scoreboard.lost(tick.index);
-            lostFrames++;
-            lose(tick.actions);
-            settle(tick, false);
+            try {
+                release(tick);
+                teams.scoreboard.lost(tick.index);
+                lostFrames++;
+                lose(tick.actions);
+                settle(tick, false);
+            } finally {
+                recycle(tick);
+            }
             return;
         }
         tick.lostBefore = lostFrames;
@@ -1063,6 +1199,7 @@ public final class CaptureStream {
                 send(tick);
             } finally {
                 release(tick);
+                recycle(tick);
             }
         } else {
             held.add(tick);
@@ -1083,6 +1220,12 @@ public final class CaptureStream {
             spareRecords[spares++] = records;
             spareCapacity += records.capacity();
         }
+    }
+
+    private void recycle(Tick tick) {
+        recycleTerrainList(tick.terrain);
+        tick.resetForPool();
+        if (spareTickCount < MAX_SPARES) spareTicks[spareTickCount++] = tick;
     }
 
     /** A frame's terrain records are done with: those it did not carry to the service are owed again. */
@@ -1595,7 +1738,7 @@ public final class CaptureStream {
         outcomesDropped.addAndGet(outcomes.size());
         outcomes.clear();
         sending = List.of();
-        framedTerrain = NO_TERRAIN;
+        framedTerrain = null;
         framedTerrainBytes = 0;
         sections.close();
         joined = false;
@@ -1625,11 +1768,18 @@ public final class CaptureStream {
         Arrays.fill(spareRecords, null);
         spares = 0;
         spareCapacity = 0;
+        Arrays.fill(spareTicks, null);
+        spareTickCount = 0;
+        Arrays.fill(spareTerrains, null);
+        spareTerrainCount = 0;
         frameBytes = 0;
         if (copies != null) copies.release();
-        if (spareCopies != null) spareCopies.release();
+        for (int i = 0; i < spareCopyCount; i++) {
+            spareCopies[i].release();
+            spareCopies[i] = null;
+        }
+        spareCopyCount = 0;
         copies = null;
-        spareCopies = null;
         overflow = false;
         awaiting.clear();
         if (sink != null && heldBytes != 0) sink.release(heldBytes);

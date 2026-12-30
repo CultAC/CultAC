@@ -7,7 +7,6 @@ import ac.cult.blocksim.data.nbt.NbtValue;
 import io.netty.buffer.Unpooled;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class BlockEntityNbtTest {
@@ -134,10 +133,10 @@ class BlockEntityNbtTest {
             var book = (NbtValue.Compound) tag.values().get("Book");
             var components = (NbtValue.Compound) book.values().get("components");
             assertEquals(
-                    Set.of("minecraft:written_book_content"),
+                    java.util.Set.of("minecraft:written_book_content"),
                     components.values().keySet());
             var content = (NbtValue.Compound) components.values().get("minecraft:written_book_content");
-            assertEquals(Set.of("pages"), content.values().keySet());
+            assertEquals(java.util.Set.of("pages"), content.values().keySet());
             var retained = (NbtValue.Sequence) content.values().get("pages");
             assertEquals(pages.values().size(), retained.values().size());
             assertTrue(retained.values().stream()

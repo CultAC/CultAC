@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.bedrock;
 import ac.cult.cultac.checks.BedrockSupported;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.player.CultPlayer;
 import java.util.Locale;
@@ -10,6 +11,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 @BedrockSupported
+@ReadsRide
 public final class BedrockMovement extends Check implements CheckListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("BedrockMovement")

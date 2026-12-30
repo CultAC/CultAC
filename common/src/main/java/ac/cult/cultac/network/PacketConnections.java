@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import ac.cult.cultac.CultAPI;
-import ac.cult.cultac.checks.impl.misc.ClientBrand;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
@@ -111,7 +110,7 @@ final class PacketConnections {
         var player = session.player();
         var platform = session.platform();
         if (player == null || platform == null) return;
-        var brand = player.checkManager.getCheck(ClientBrand.class);
+        var brand = player.checkManager.getCheck(ac.cult.cultac.checks.impl.misc.ClientBrand.class);
         if (brand != null) brand.observe(platform.clientBrand());
     }
 
@@ -181,8 +180,6 @@ final class PacketConnections {
 
     private void finishDisconnect(CultConnection session, boolean transferred) {
         if (!session.markDisconnected()) return;
-        // A host that closes the channel after this engine stopped must not call back into it.
-        session.detachCloseListener();
         session.stopPacketLog("disconnect");
         var user = session.user();
         try {

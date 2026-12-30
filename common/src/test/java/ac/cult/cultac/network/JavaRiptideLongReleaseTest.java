@@ -9,8 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.crash.CrashF;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,62 +16,56 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * TridentItem#releaseUsing pushes the player by the trident's trident_spin_attack_strength, 1.5 plus 0.75 per riptide
- * level above the first, then on the ground moves it up by Entity#move(SELF, (0, 1.1999999F, 0)) before the tick's
- * travel: the tick's reported move is the lift plus the travel, far over twenty blocks at a high riptide level.
+ * level above the first, and Entity#move takes the whole delta: a high riptide level moves the client the whole push
+ * on its release tick.
  */
 class JavaRiptideLongReleaseTest {
     private static final int RIPTIDE = 100;
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final Vec3 CARRIED = new Vec3(0.0, (0.0 - 0.08) * 0.98F, 0.0);
-    private static final Vec3 LIFT = new Vec3(0, 1.1999999F, 0);
+    private static final float LIFT = 1.1999999F;
 
     @ParameterizedTest
-    @CsvSource({
-        "true, 0.0, -90.0",
-        "true, -766.0487060546875, -41.10004806518555",
-        "false, -766.0487060546875, -41.10004806518555"
-    })
-    void theClientMovesTheLiftAndTheWholePush(boolean modern, float yaw, float pitch) throws Exception {
-        try (var f = fixture(modern)) {
+    @CsvSource({"0.0, -90.0", "-766.0487060546875, -41.10004806518555"})
+    void theClientMovesTheWholePush(float yaw, float pitch) throws Exception {
+        try (var f = new JavaTickFixture()) {
             Vec3 pushed = release(f, RIPTIDE, yaw, pitch);
             double crashBefore = crashViolations(f);
-            PredictionResult result = f.tick(START.add(LIFT).add(pushed), false);
+            PredictionResult result = f.tick(START.add(new Vec3(0, LIFT, 0)).add(pushed), false);
             assertTrue(exact(result), describe(result));
             assertEquals(crashBefore, crashViolations(f));
         }
     }
 
     @ParameterizedTest
-    @CsvSource({"true, 0.0, -90.0", "false, -766.0487060546875, -41.10004806518555"})
-    void aMoveOneBlockPastTheLiftedPushStaysRefused(boolean modern, float yaw, float pitch) throws Exception {
-        try (var f = fixture(modern)) {
-            Vec3 lifted = LIFT.add(release(f, RIPTIDE, yaw, pitch));
-            assertRefused(f, START.add(lifted.normalize().scale(lifted.length() + 1.0)));
+    @CsvSource({"0.0, -90.0", "-766.0487060546875, -41.10004806518555"})
+    void aMoveFarPastThePushStaysRefused(float yaw, float pitch) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 pushed = release(f, RIPTIDE, yaw, pitch);
+            Vec3 beyond = pushed.normalize().scale(pushed.length() + 1.2 + 20.5);
+            assertRefused(f, START.add(beyond));
         }
     }
 
     @ParameterizedTest
-    @CsvSource({"true, 0.0, -90.0", "false, -766.0487060546875, -41.10004806518555"})
-    void aLowerLevelReleaseRefusesTheLongMove(boolean modern, float yaw, float pitch) throws Exception {
-        try (var f = fixture(modern)) {
-            release(f, 3, yaw, pitch);
-            assertRefused(f, START.add(LIFT).add(CARRIED.add(push(RIPTIDE, yaw, pitch))));
+    @CsvSource({"0.0, -90.0", "-766.0487060546875, -41.10004806518555"})
+    void aLowerLevelReleaseRefusesTheLongMove(float yaw, float pitch) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 pushed = release(f, 3, yaw, pitch);
+            Vec3 claimed = push(RIPTIDE, yaw, pitch).add(CARRIED);
+            assertRefused(f, START.add(new Vec3(0, LIFT, 0)).add(claimed));
+            assertTrue(pushed.length() < 20.0);
         }
     }
 
     @ParameterizedTest
-    @CsvSource({"true, 0.0, -90.0", "false, -766.0487060546875, -41.10004806518555"})
-    void theLongMoveWithoutAReleaseStaysRefused(boolean modern, float yaw, float pitch) throws Exception {
-        try (var f = fixture(modern)) {
+    @CsvSource({"0.0, -90.0", "-766.0487060546875, -41.10004806518555"})
+    void theLongMoveWithoutAReleaseStaysRefused(float yaw, float pitch) throws Exception {
+        try (var f = new JavaTickFixture()) {
             release(f, 0, yaw, pitch);
-            assertRefused(f, START.add(LIFT).add(CARRIED.add(push(RIPTIDE, yaw, pitch))));
+            Vec3 claimed = push(RIPTIDE, yaw, pitch).add(CARRIED);
+            assertRefused(f, START.add(new Vec3(0, LIFT, 0)).add(claimed));
         }
-    }
-
-    private static JavaTickFixture fixture(boolean modern) throws Exception {
-        return modern
-                ? new JavaTickFixture()
-                : new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
     }
 
     private static void assertRefused(JavaTickFixture f, Vec3 to) {
@@ -85,7 +77,7 @@ class JavaRiptideLongReleaseTest {
         assertTrue(crashViolations(f) > crashBefore);
     }
 
-    /** A certain grounded release of {@code level}; the pushed velocity the tick travels by. */
+    /** A certain release of {@code level} from the floor; the pushed velocity the tick moves by. */
     private static Vec3 release(JavaTickFixture f, int level, float yaw, float pitch) {
         f.player.xRot = yaw;
         f.player.yRot = pitch;

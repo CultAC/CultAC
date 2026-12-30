@@ -61,8 +61,7 @@ class RepeatedSetPassengersTest {
             acceptEveryTeleport(f);
             assertFalse(f.player.compensatedEntities.getSelf().inVehicle());
             assertFalse(f.player.compensatedEntities.vehicles.hasPendingServerDismount());
-            // The teleport leaves no velocity, so Entity#move collides nothing below on the first tick.
-            var result = f.tick(DISMOUNT, false);
+            var result = f.tick(DISMOUNT, true);
             assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
         }
     }
@@ -95,8 +94,7 @@ class RepeatedSetPassengersTest {
 
             acceptEveryTeleport(f);
             assertFalse(f.player.compensatedEntities.getSelf().inVehicle());
-            // The teleport leaves no velocity, so Entity#move collides nothing below on the first tick.
-            var result = f.tick(DISMOUNT, false);
+            var result = f.tick(DISMOUNT, true);
             assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
         }
     }
@@ -125,7 +123,8 @@ class RepeatedSetPassengersTest {
     void aRepeatedMountResyncsTheVehicleOnce() throws Exception {
         try (var f = unmounted(new JavaTickFixture())) {
             passengers(f, f.player.entityID);
-            assertTrue(count(written(f), "minecraft:move_vehicle") > 0);
+            // The boat rests at its tracked position: the snap nudge, then the resync.
+            assertEquals(2, count(written(f), "minecraft:move_vehicle"));
             var vehicleTeleports = f.player.getSetbackTeleportUtil().vehicleTeleports();
             int queued = vehicleTeleports.queuedVehicleTeleportCount();
             passengers(f, f.player.entityID);

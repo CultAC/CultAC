@@ -2,11 +2,12 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
 import ac.cult.cultac.network.ServerUseLimitTest.Session;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -16,16 +17,16 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
-import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.ClientMiningState;
 import io.netty.buffer.ByteBuf;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -51,13 +52,15 @@ class LastTickEyeDigTest {
     private static final int SHOVEL_SLOT = 6;
     /** Efficiency V's mining_efficiency. */
     private static final double EFFICIENCY = 26;
-    /** 01a29154's blocks at x -199 to -193 (characters), z -414 to -410 (rows), y 60 to 62 (layers), after seq 24292. */
-    private static final String[][] BUNDLE_LAYERS = {
-        {"gd..8..", "gsgGGGG", "ggggGGG", "ggggGGG", "ggssgGG"},
-        {"0d..4..", "0gg.3..", "001.2..", "00.88..", "00..8.."},
-        {"0GG....", "001....", "00.....", "00001..", "00001.."},
-    };
-    private static final int BUNDLE_COLUMNS = 7;
+    /** Entity#getInputVector of the forward key: the movement speed on stone, and the speed in water. */
+    private static final float GROUND_SPEED = 0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F));
+    private static final float WATER_SPEED = 0.02F;
+    private static final double GROUND_FRICTION = 0.6F * 0.91F;
+    private static final double WATER_FRICTION = 0.8F;
+    /** Facing east. */
+    private static final float WALK_YAW = -90.0F;
+    /** The column east of the start that holds water at the height of the eyes. */
+    private static final BlockPos WATER_AT_EYES = new BlockPos(1, FLOOR_Y + 1, 0);
 
     @Test
     void waterReachingTheEyesAfterTheLastTickLeavesTheStartAnInstantBreak() throws Exception {
@@ -106,69 +109,135 @@ class LastTickEyeDigTest {
     }
 
     /**
-     * Diag bundle 01a29154 (1.21.11): blocks, moves, keys and digs of seqs 24292 to 24297, at the bundle's x and z and
-     * with its feet on {@link JavaTickFixture#FLOOR_Y} (y 61 in the bundle). The move of seq 24295 crosses x -195 into the
-     * column whose cell at the eyes holds water; the START of seq 24296 (sequence 437) is mined with the eye the 24294
-     * position left, dry, and breaks the gravel at once; the START of seq 24297 (sequence 438) digs the gravel behind it
-     * through its east face. Every client from 1.21.2 through 1.21.11 runs Minecraft#handleKeybinds before
-     * ClientLevel#tickEntities and samples the eye only in Entity#baseTick.
+     * The player walks east into a column whose cell at the eyes holds water, its box first and its eyes two ticks
+     * later, and travels in water from the tick after its box is in. The first START is mined with the dry eye of the
+     * tick before the crossing move and breaks the gravel at once; the second, after that move, digs the gravel behind
+     * it. Every client from 1.21.2 runs Minecraft#handleKeybinds before ClientLevel#tickEntities and
+     * samples the eye only in Entity#baseTick.
      */
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_6", "V_1_21_7", "V_1_21_9", "V_1_21_11"})
-    void theBundlesStepIntoTheWaterColumnLeavesItsStartAnInstantBreak(ClientVersion version) throws Exception {
-        Vec3 from = bundle(-194.81079975122177, -411.6290792569286);
-        try (var s = new Session(LATE, from, 62.337524F, 14.824219F)) {
+            names = {
+                "V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_6", "V_1_21_7", "V_1_21_9", "V_1_21_11", "V_26_2", "V_26_3",
+                "V_26_4"
+            })
+    void theStepIntoTheWaterColumnLeavesItsStartAnInstantBreak(ClientVersion version) throws Exception {
+        BlockPos first = new BlockPos(2, FLOOR_Y + 1, 0);
+        BlockPos behind = first.relative(Direction.EAST);
+        Vec3 from = new Vec3(0.4, FLOOR_Y, 0.5);
+        try (var s = new Session(LATE, from, WALK_YAW, 0.0F)) {
             var world = s.f.player.compensatedWorld;
-            for (int chunkX = -14; chunkX <= -12; chunkX++) {
-                for (int chunkZ = -27; chunkZ <= -25; chunkZ++) world.ensureValidationChunkLoaded(chunkX, chunkZ);
-            }
-            for (int x = 0; x < BUNDLE_COLUMNS; x++) {
-                for (int z = 0; z < BUNDLE_LAYERS[0].length; z++) {
-                    for (int y = 0; y < BUNDLE_LAYERS.length; y++) {
-                        world.updateBlock(bundle(-199 + x, 60 + y, -414 + z), block(BUNDLE_LAYERS[y][z].charAt(x)));
-                    }
-                }
-            }
+            world.updateBlock(WATER_AT_EYES, WATER);
+            world.updateBlock(first, GRAVEL);
+            world.updateBlock(behind, GRAVEL);
             for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
             JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
             s.f.player.getInventory().inventory.setHeldItem(OfflineCultTestBootstrap.item("minecraft:stone_shovel"));
             s.readsTeleports = true;
             var digs = new Digs(s);
-            // LivingEntity#travelInWater: the move of seq 24292 scaled by 0.8F, then the water's gravity.
-            float inertia = 0.8F;
-            s.f.place(from, new Vec3(-0.10827945592933474 * inertia, -0.08 / 16.0, -0.034678379639444756 * inertia));
+            s.f.place(from, new Vec3(0, -0.08 * 0.98F, 0));
 
-            world.updateBlock(bundle(-197, 62, -412), water(1));
-            world.updateBlock(bundle(-197, 61, -411), water(8));
-            walk(s, -194.89742331725603, -411.67082196105355, 78.54456F, 16.136719F, false, false);
-            world.updateBlock(bundle(-197, 61, -410), water(0));
-            world.updateBlock(bundle(-195, 61, -412), water(1));
-            world.updateBlock(bundle(-196, 62, -413), water(2));
-            world.updateBlock(bundle(-196, 62, -412), water(1));
-            world.updateBlock(bundle(-196, 61, -412), water(1));
-            world.updateBlock(bundle(-197, 61, -412), AIR);
-            walk(s, -194.96277916117765, -411.73427257932525, 88.294556F, 18.714844F, false, true);
-            world.updateBlock(bundle(-196, 61, -410), water(8));
-            world.updateBlock(bundle(-199, 60, -412), AIR);
-            walk(s, -195.0228182642054, -411.8093658871835, 93.48596F, 21.972656F, true, true);
+            // Three ticks on the ground, then two in water; the last one carries the eyes into the column.
+            Walk walk = new Walk(s, from);
+            for (int tick = 0; tick < 3; tick++) walk.tick(false);
+            walk.tick(true);
+            walk.tick(true);
+            assertTrue(walk.at.x > WATER_AT_EYES.getX(), "the eyes are in the water column: " + walk.at.x);
 
-            BlockPos first = bundle(-197, 61, -413);
-            BlockPos behind = bundle(-198, 61, -413);
             s.f.player.compensatedEntities.getSelf().miningEfficiency = EFFICIENCY;
-            look(s, 97.37659F, 26.214844F);
-            digs.send(first, Direction.SOUTH);
-            assertEquals(AIR, s.world(first), "the eye the move of seq 24294 left is dry");
-            walk(s, -195.0775577363896, -411.89463803317267, 97.37659F, 26.214844F, true, true);
-            look(s, 100.868774F, 30.960938F);
-            digs.send(behind, Direction.EAST);
-            var sprint = new ServerboundPlayerCommand(s.f.player.entityID, PlayerCommandAction.START_SPRINTING, 0);
-            new PacketEntityAction()
-                    .onPlayerCommand(s.f.event(ServerboundPackets.PLAYER_COMMAND, sprint), s.f.player, sprint);
-            assertEquals(GRAVEL, s.world(behind), "the eye the move of seq 24295 left is submerged");
-            walk(s, -195.12706956644533, -411.9887679070464, 100.868774F, 30.960938F, true, true);
+            digs.start(first, walk.at);
+            assertEquals(AIR, s.world(first), "the eye the tick before the crossing move left is dry");
+            walk.tick(true);
+            digs.start(behind, walk.at);
+            assertEquals(GRAVEL, s.world(behind), "the eye the crossing move left is submerged");
+            walk.tick(true);
             assertTrue(s.flags.isEmpty(), version + " " + s.flags);
+        }
+    }
+
+    /** A walk east from rest holding forward. */
+    private static final class Walk {
+        private static final ServerboundPlayerInput FORWARD =
+                new ServerboundPlayerInput(true, false, false, false, false, false, false);
+        private final Session s;
+        private Vec3 at;
+        private Vec3 carried = Vec3.ZERO;
+
+        Walk(Session s, Vec3 from) {
+            this.s = s;
+            this.at = from;
+        }
+
+        /** One client tick on the floor, travelling in water or not: its keys, then its move and tick end. */
+        void tick(boolean inWater) {
+            s.f.input(FORWARD);
+            s.f.player.xRot = WALK_YAW;
+            s.f.player.yRot = 0.0F;
+            float speed = inWater ? WATER_SPEED : GROUND_SPEED;
+            Vec3 move = carried.add(ClientMoveInput.of(s.f, FORWARD, 1.0F, speed, WALK_YAW));
+            at = at.add(move.x, 0, move.z);
+            carried = move.scale(inWater ? WATER_FRICTION : GROUND_FRICTION);
+            s.move(at, true);
+            s.endTick();
+        }
+    }
+
+    /**
+     * In 26.1 to 26.3 LivingEntity#checkFallDamage updates the whole EntityFluidInteraction after the move of a player
+     * out of water, so a fall into water leaves the eye submerged. 1.21.11 updates only the water's height there, 26.4
+     * nothing.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aFallIntoWaterSubmergesTheEyeInItsOwnTickFrom26_1To26_3(ClientVersion version) throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s);
+            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
+            s.f.player.compensatedWorld.updateBlock(EYES.below(), WATER);
+            s.f.player.compensatedWorld.updateBlock(EYES, WATER);
+            double fall = 1.9;
+            Vec3 landing = START.add(0, 0, 0.1);
+            s.f.place(landing.add(0, fall, 0), new Vec3(0, -fall, 0));
+            s.move(landing, true);
+            s.endTick();
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+            digs.start(AT_EYES);
+            boolean sampledAfterTheMove = version == ClientVersion.V_26_2 || version == ClientVersion.V_26_3;
+            assertEquals(sampledAfterTheMove ? GRAVEL : AIR, s.world(AT_EYES));
+        }
+    }
+
+    /** SetbackPolicy#checkIfMustMove predicts a standing player between its ticks. */
+    @Test
+    void aProbeBetweenTicksKeepsTheEyeTheLastTickLeft() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s);
+            s.f.player.compensatedWorld.updateBlock(EYES, WATER);
+            s.f.player.checkManager.getSimulationProcessor().tryToAchievePointThree(START, 0, 0);
+            digs.start(AT_EYES);
+            assertEquals(AIR, s.world(AT_EYES));
+        }
+    }
+
+    @Test
+    void aRiderMinesWithTheEyeItsLastRideTickLeft() throws Exception {
+        int donkey = 100;
+        try (var f = new JavaTickFixture()) {
+            f.place(START.add(0, 1, 0), Vec3.ZERO);
+            f.player.compensatedEntities.addEntity(donkey, EntityTypeIds.DONKEY, START, 0, 0, 0);
+            f.setPassengers(donkey, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 3; tick++) f.rideTick();
+            assertFalse(ClientMiningState.of(f.player).eyesInWater());
+
+            for (int y = 1; y <= 4; y++) f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y + y, 0), WATER);
+            assertFalse(ClientMiningState.of(f.player).eyesInWater(), "the eye the last ride tick left is dry");
+            f.rideTick();
+            assertTrue(ClientMiningState.of(f.player).eyesInWater());
         }
     }
 
@@ -190,51 +259,12 @@ class LastTickEyeDigTest {
         return digs;
     }
 
-    /** A bundle position with its feet on the fixture's floor. */
-    private static Vec3 bundle(double x, double z) {
-        return new Vec3(x, FLOOR_Y, z);
-    }
-
-    private static BlockPos bundle(int x, int y, int z) {
-        return new BlockPos(x, y - 61 + FLOOR_Y, z);
-    }
-
-    private static int block(char c) {
-        return switch (c) {
-            case '.' -> AIR;
-            case 'g' -> GRAVEL;
-            case 's' -> state("stone");
-            case 'd' -> state("dirt");
-            case 'G' -> state("grass_block");
-            default -> water(c - '0');
-        };
-    }
-
-    private static int water(int level) {
-        var registry = DataTables.defaults().registry();
-        return registry.with(WATER, "level", Integer.toString(level));
-    }
-
-    private static void look(Session s, float yaw, float pitch) {
-        s.f.player.xRot = yaw;
-        s.f.player.yRot = pitch;
-    }
-
-    /** One recorded client tick on the ground: its keys, then its move and tick end. */
-    private static void walk(Session s, double x, double z, float yaw, float pitch, boolean forward, boolean right) {
-        s.f.input(new ServerboundPlayerInput(forward, false, false, right, false, false, true));
-        look(s, yaw, pitch);
-        s.move(bundle(x, z), true);
-        s.endTick();
-    }
-
     private static int state(String name) {
         return DataTables.defaults().registry().block("minecraft:" + name).defaultState();
     }
 
     /**
-     * MultiPlayerGameMode#startDestroyBlock by hand, sent with the look from the eyes at {@link #START} on the middle of
-     * the west face. ServerGamePacketListenerImpl#handlePlayerAction acknowledges each in the tick it arrives.
+     * MultiPlayerGameMode#startDestroyBlock by hand, sent with the look from the eyes on the middle of the west face. ServerGamePacketListenerImpl#handlePlayerAction acknowledges each in the tick it arrives.
      */
     private static final class Digs {
         private final Session s;
@@ -245,10 +275,15 @@ class LastTickEyeDigTest {
         }
 
         void start(BlockPos pos) {
+            start(pos, START);
+        }
+
+        /** A START on the west face of {@code pos}, looking at its middle from a player at {@code at}. */
+        void start(BlockPos pos, Vec3 at) {
             Direction face = Direction.WEST;
-            double x = pos.getX() + 0.5 + 0.5 * face.getStepX() - START.x;
-            double y = pos.getY() + 0.5 - (START.y + 1.62F);
-            double z = pos.getZ() + 0.5 - START.z;
+            double x = pos.getX() + 0.5 + 0.5 * face.getStepX() - at.x;
+            double y = pos.getY() + 0.5 - (at.y + 1.62F);
+            double z = pos.getZ() + 0.5 - at.z;
             s.f.player.xRot = (float) Math.toDegrees(Math.atan2(-x, z));
             s.f.player.yRot = (float) Math.toDegrees(Math.atan2(-y, Math.sqrt(x * x + z * z)));
             send(pos, face);

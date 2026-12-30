@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.network.ServerUseLimitTest.Session;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -14,6 +16,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
@@ -26,7 +29,7 @@ import java.lang.reflect.Field;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * ClientPacketListener#handleSetEntityPassengersPacket runs Entity#startRiding, which moves nothing; the first
@@ -41,13 +44,9 @@ class MountPickEyeTest {
     /** At the client's eyes, east of {@link #START}; its west face faces them. */
     private static final BlockPos AT_EYES = new BlockPos(1, FLOOR_Y + 1, 0);
 
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aDigInTheTickTheClientHandlesTheMountIsPickedFromWhereThePlayerStood(ClientVersion version) throws Exception {
+    @Test
+    void aDigInTheTickTheClientHandlesTheMountIsPickedFromWhereThePlayerStood() throws Exception {
         try (var s = new Session(0)) {
-            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
             setUp(s);
             mountAtTickStart(s);
             assertNotNull(s.f.player.compensatedEntities.getSelf().getRiding(), "the client handled the mount");
@@ -55,22 +54,63 @@ class MountPickEyeTest {
             dig(s, AT_EYES);
             assertTrue(s.flags.isEmpty(), s.flags.toString());
         }
+        try (var s = new Session(0)) {
+            setUp(s);
+            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_26_2);
+            mountAtTickStart(s);
+
+            dig(s, AT_EYES);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
     }
 
     /** Entity#rideTick seats the player on the vehicle at the first tick's end, so the next pick is from the seat. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aDigAfterTheFirstRideTickIsPickedFromTheSeat(ClientVersion version) throws Exception {
+    @Test
+    void aDigAfterTheFirstRideTickIsPickedFromTheSeat() throws Exception {
         try (var s = new Session(0)) {
-            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
             setUp(s);
             mountAtTickStart(s);
             s.endTick();
 
             dig(s, AT_EYES);
             assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    /**
+     * Minecraft#tick picks before the ride tick, so the digs and uses of a tick whose end the timer rejects start where
+     * the player stood, whether its Rot arrived ahead of the end or not.
+     */
+    @ParameterizedTest
+    @CsvSource({"V_1_21_11, true", "V_1_21_11, false", "V_26_2, true", "V_26_2, false", "V_26_3, true", "V_26_3, false"})
+    void aDigInARejectedTickIsPickedFromWhereThePlayerStood(ClientVersion version, boolean rot) throws Exception {
+        for (boolean fromTheSeat : new boolean[] {false, true}) {
+            try (var s = Session.withBreakChecks(0)) {
+                setUp(s);
+                JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
+                BlockPos atSeat = new BlockPos(1, FLOOR_Y + 3, 14);
+                s.f.player.compensatedWorld.updateBlock(
+                        atSeat, DataTables.defaults().registry().block("minecraft:dirt").defaultState());
+                mountAtTickStart(s);
+                assertNotNull(s.f.player.compensatedEntities.getSelf().getRiding(), "the client handled the mount");
+
+                dig(s, fromTheSeat ? atSeat : AT_EYES);
+                TimerCheck timer = s.f.player.checkManager.getCheck(TimerCheck.class);
+                int ticks = s.f.player.packetStateData.acceptedClientTick;
+                timer.setEnabled(true);
+                JavaTickFixture.setField(
+                        AbstractTimerCheck.class, timer, "timerBalanceRealTime", Long.MAX_VALUE / 2);
+                if (rot) {
+                    var look = new ServerboundMovePlayer(
+                            0, 0, 0, s.f.player.xRot, s.f.player.yRot, false, false, false, true);
+                    s.f.listener.onMovePlayer(s.f.event(ServerboundPackets.MOVE_PLAYER, look), s.f.player, look);
+                }
+                s.f.tickEnd();
+                assertEquals(ticks, s.f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
+                s.flags.remove("Timer");
+                if (fromTheSeat) assertTrue(s.flags.containsKey("BreakVisibility"), s.flags.toString());
+                else assertTrue(s.flags.isEmpty(), s.flags.toString());
+            }
         }
     }
 
@@ -114,7 +154,7 @@ class MountPickEyeTest {
     private static void setUp(Session s) {
         s.f.player.compensatedWorld.updateBlock(
                 AT_EYES, DataTables.defaults().registry().block("minecraft:dirt").defaultState());
-        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         s.move(START, true);
         s.endTick();
         s.f.addEntity(STAND, "minecraft:armor_stand", STAND_AT);

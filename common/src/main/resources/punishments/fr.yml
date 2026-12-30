@@ -24,7 +24,6 @@ Punishments:
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     # Limite : Intervale entre chaque Commande
     #
     # Par exemple, pour exclure le joueur avec le message "Mouvement incorrect !" après 100 violations, sans intervale
@@ -162,4 +161,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 5
 
-cult-config-version: 7
+cult-config-version: 6

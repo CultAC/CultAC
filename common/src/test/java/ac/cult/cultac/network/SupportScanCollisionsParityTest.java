@@ -21,13 +21,11 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.collisions.datatypes.VoxelShapeCollisionBox;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import ac.cult.cultac.utils.latency.CompensatedWorld.ClientboundDimensionData;
-import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
@@ -220,13 +218,11 @@ class SupportScanCollisionsParityTest {
                         player.y = y;
                         player.z = z;
                         SimpleCollisionBox pose = new SimpleCollisionBox(x - 0.3, y, z - 0.3, x + 0.3, y + 1.8, z + 0.3);
-                        Vec3 ownPos = new Vec3(x, y, z);
 
                         MainSupportingBlockData previous = new MainSupportingBlockData(new BlockPos(0, FLOOR_Y - 1, 0), true);
                         MainSupportingBlockData actual = builder.findMainSupportingBlockPos(
-                                player, previous, 0.1, -0.1, pose, true, ownPos);
-                        BlockPos expected = referenceMainSupportingBlock(
-                                player, 0.1, -0.1, pose, ownPos);
+                                player, previous, 0.1, -0.1, pose, true);
+                        BlockPos expected = referenceMainSupportingBlock(player, 0.1, -0.1, pose);
 
                         assertEquals(
                                 expected,
@@ -239,10 +235,10 @@ class SupportScanCollisionsParityTest {
     }
 
     private static BlockPos referenceMainSupportingBlock(
-            CultPlayer player, double lastMoveX, double lastMoveZ, SimpleCollisionBox maxPose, Vec3 ownPosition) {
+            CultPlayer player, double lastMoveX, double lastMoveZ, SimpleCollisionBox maxPose) {
         double minX = maxPose.minX, minY = maxPose.minY - 1.0E-6D, minZ = maxPose.minZ;
         double maxX = maxPose.maxX, maxY = maxPose.minY, maxZ = maxPose.maxZ;
-        BlockPos found = referenceFindSupportingBlock(player, minX, minY, minZ, maxX, maxY, maxZ, ownPosition);
+        BlockPos found = referenceFindSupportingBlock(player, minX, minY, minZ, maxX, maxY, maxZ);
         if (found == null) {
             found = referenceFindSupportingBlock(
                     player,
@@ -251,8 +247,7 @@ class SupportScanCollisionsParityTest {
                     minZ - lastMoveZ,
                     maxX - lastMoveX,
                     maxY,
-                    maxZ - lastMoveZ,
-                    ownPosition);
+                    maxZ - lastMoveZ);
         }
         return found;
     }
@@ -265,8 +260,7 @@ class SupportScanCollisionsParityTest {
             double minZ,
             double maxX,
             double maxY,
-            double maxZ,
-            Vec3 ownPosition) {
+            double maxZ) {
         SimpleCollisionBox searchBox = new SimpleCollisionBox(minX, minY, minZ, maxX, maxY, maxZ);
         int cellMinX = (int) Math.floor(minX - 1.0E-7) - 1;
         int cellMinY = (int) Math.floor(minY - 1.0E-7) - 1;
@@ -289,17 +283,11 @@ class SupportScanCollisionsParityTest {
                             || outer == 2 && !BlockIds.is(block, BlockIds.MOVING_PISTON)) continue;
 
                     CollisionBox collision = ClientBlockShapes.movement(player, block, x, y, z);
-                    boolean fullBlock = collision instanceof VoxelShapeCollisionBox voxel
-                            ? voxel.usesStrictFullBlockIntersection()
-                            : collision.isFullBlock();
-                    boolean intersects = !player.isBedrockMovement() && fullBlock
-                            ? searchBox.intersects(x, y, z, x + 1.0, y + 1.0, z + 1.0)
-                            : collision.isIntersected(searchBox);
-                    if (!intersects) continue;
+                    if (!collision.isIntersected(searchBox)) continue;
 
-                    double dx = x + 0.5 - ownPosition.x;
-                    double dy = y + 0.5 - ownPosition.y;
-                    double dz = z + 0.5 - ownPosition.z;
+                    double dx = x + 0.5 - player.x;
+                    double dy = y + 0.5 - player.y;
+                    double dz = z + 0.5 - player.z;
                     double distance = dx * dx + dy * dy + dz * dz;
                     if (distance < bestDistance) {
                         best = new BlockPos(x, y, z);

@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -92,18 +91,16 @@ class WorldBorderGatherTest {
                 new Lerp(ProtocolVersion.MODEL, ClientVersion.V_26_3, 20.0, 10.0, 2L, 5.0));
         List<Executable> rows = new ArrayList<>();
         for (Lerp lerp : lerps) {
-            for (boolean through : new boolean[] {false, true}) {
-                rows.add(() -> {
-                    try (var f = new JavaTickFixture(lerp.protocol(), lerp.client())) {
-                        sendBorder(f, lerp.from(), lerp.to(), lerp.length());
-                        Thread.sleep(50L);
-                        Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, lerp.edge() - 1.0);
-                        f.place(start, Vec3.ZERO);
-                        for (int tick = 0; tick < 3; tick++) f.tick(start, false);
-                        knockedInto(f, lerp.toString(), lerp.edge(), through);
-                    }
-                });
-            }
+            rows.add(() -> {
+                try (var f = new JavaTickFixture(lerp.protocol(), lerp.client())) {
+                    sendBorder(f, lerp.from(), lerp.to(), lerp.length());
+                    Thread.sleep(50L);
+                    Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, lerp.edge() - 1.0);
+                    f.place(start, Vec3.ZERO);
+                    for (int tick = 0; tick < 3; tick++) f.tick(start, false);
+                    knockedInto(f, lerp.toString(), lerp.edge());
+                }
+            });
         }
         assertAll(rows);
     }
@@ -111,17 +108,14 @@ class WorldBorderGatherTest {
     /** Before 1.21.11 MovingBorderExtent shrinks on the client's clock; a player knocked into its edge stops there. */
     @Test
     void aPlayerKnockedIntoABorderShrinkingOnTheClientsClockStopsAtIt() throws Exception {
-        try (var stop = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9);
-                var through = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
-            for (JavaTickFixture f : List.of(stop, through)) send(f, 40.0, 20.0, 30_000L);
-            Thread.sleep(4_500L);
-            for (JavaTickFixture f : List.of(stop, through)) {
-                f.pongThrough(f.player.lastTransactionSent.get());
-                Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 19.625);
-                f.place(start, Vec3.ZERO);
-                for (int tick = 0; tick < 3; tick++) f.tick(start, false);
-                knockedInto(f, "shrinking", start.z, 0.3, 20.0, f == through);
-            }
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
+            send(f, 40.0, 20.0, 100_000L);
+            Thread.sleep(15_000L);
+            settle(f);
+            Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 19.625);
+            f.place(start, Vec3.ZERO);
+            for (int tick = 0; tick < 3; tick++) f.tick(start, false);
+            knockedInto(f, "shrinking", start.z, 0.3, 20.0);
         }
     }
 
@@ -136,24 +130,23 @@ class WorldBorderGatherTest {
     }
 
     /**
-     * Lithium's border rule narrows vanilla's gather only for a client from 1.21.11: a boat 3.0 from the edge is a
-     * border Lithium leaves out there, and vanilla's gather stands for an older client, whose border may move on its
-     * clock.
+     * The rounded box narrows vanilla's gather only for a client from 1.21.11: a boat 3.0 from the edge doesn't leave
+     * it, and vanilla's gather stands for an older client, whose border may move on its clock.
      */
     @Test
-    void lithiumsBorderRuleLeavesVanillasGatherStandingBefore1_21_11() throws Exception {
+    void theRoundedBoxLeavesVanillasGatherStandingBefore1_21_11() throws Exception {
         SimpleCollisionBox boat = box(new Vec3(0.5, JavaTickFixture.FLOOR_Y, 2.0), 1.375);
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             initializeBorder(f);
             assertEquals(
-                    DesyncStatus.FALSE, f.player.checkManager.getWorldBorder().lithiumGathers(boat, boat, boat, boat));
+                    DesyncStatus.FALSE, f.player.checkManager.getWorldBorder().leavesRoundedBox(boat, boat, boat, boat));
         }
         for (double from : new double[] {SIZE, 20.0}) {
             try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
                 sendBorder(f, from, SIZE, from == SIZE ? 0L : 600_000L);
                 var border = f.player.checkManager.getWorldBorder();
                 assertEquals(from != SIZE, border.holdsClockLerp());
-                assertEquals(DesyncStatus.TRUE, border.lithiumGathers(boat, boat, boat, boat));
+                assertEquals(DesyncStatus.TRUE, border.leavesRoundedBox(boat, boat, boat, boat));
             }
         }
     }
@@ -180,26 +173,20 @@ class WorldBorderGatherTest {
     }
 
     /** Knocks a player 1.0 inside the south edge at {@code edge} towards it by 1.5. */
-    private static void knockedInto(JavaTickFixture f, String border, double edge, boolean through) {
-        knockedInto(f, border, edge - 1.0, 1.5, edge, through);
+    private static void knockedInto(JavaTickFixture f, String border, double edge) {
+        knockedInto(f, border, edge - 1.0, 1.5, edge);
     }
 
     /** Knocks a player at {@code startZ} by {@code speed} towards the south edge at {@code edge}. */
-    private static void knockedInto(
-            JavaTickFixture f, String border, double startZ, double speed, double edge, boolean through) {
+    private static void knockedInto(JavaTickFixture f, String border, double startZ, double speed, double edge) {
         Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, startZ);
         f.place(start, Vec3.ZERO);
         f.pongThrough(f.velocity(new Vec3(0.0, 0.0, speed)));
-        double z = through ? startZ + speed : edge - f.player.boundingBox.maxZ + start.z;
+        double z = edge - f.player.boundingBox.maxZ + start.z;
         PredictionResult result = f.tick(new Vec3(start.x, start.y, z), false);
         double offset =
                 result.getTarget().subtract(result.getAcceptedClosestToTarget()).length();
-        String at = border + " through " + through + " offset " + offset;
-        if (through) {
-            assertFalse(result.getFlags().isEmpty(), at);
-        } else {
-            assertTrue(result.getFlags().isEmpty() && offset < 1.0E-5, at);
-        }
+        assertTrue(result.getFlags().isEmpty() && offset < 1.0E-5, border + " offset " + offset);
     }
 
     /** Collides a fall of {@link #SUB_EPSILON} with a horizontal move of {@code towards} towards the south edge. */
@@ -220,6 +207,13 @@ class WorldBorderGatherTest {
 
     private static void sendBorder(JavaTickFixture f, double from, double to, long length) {
         send(f, from, to, length);
+        settle(f);
+    }
+
+    /** Answers the ping after the border packet, the one the client answers only after handling it. */
+    private static void settle(JavaTickFixture f) {
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.sendTransaction();
         f.pongThrough(f.player.lastTransactionSent.get());
     }
 

@@ -4,9 +4,7 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.EyePositions;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
-import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.network.ForwardHold;
-import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -26,34 +24,22 @@ import org.joml.Vector3f;
         name = "RotationPlace",
         stableKey = "cult.scaffolding.rotation_place",
         description = "Placed a block while not looking at it")
-public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListener {
+public class RotationPlace extends BlockPlaceCheck {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying]");
 
     // Once the player has flagged, its use-ons wait for the look they were made with and reach the server only if it
     // hits.
     private double flagBuffer = 0;
     private final ClientVisibilityProcessor visibility;
-    // From 26.3, a boat rider's places of this client tick and where its pick saw it from.
-    private final List<TurnedPlace> turnedPlaces = new ArrayList<>();
-    private final List<BlockPlace> heldPlaces = new ArrayList<>();
 
     public RotationPlace(CultPlayer player, ClientVisibilityProcessor visibility) {
         super(player);
         this.visibility = visibility;
     }
 
-    // No handler of this check would judge the use-ons it holds; unjudged, each reaches the server.
-    @Override
-    protected void onStop() {
-        for (BlockPlace place : heldPlaces) hold().settle(place, true);
-        heldPlaces.clear();
-        turnedPlaces.clear();
-    }
-
     @Override
     protected void onResume() {
         flagBuffer = 0;
-        turnedPlaces.clear();
     }
 
     // Minecraft#tick sends a use-on from handleKeybinds, before LocalPlayer#sendPosition sends the look Minecraft#pick
@@ -62,40 +48,23 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
     public void onBlockPlace(final BlockPlace place) {
         if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
-        if (flagBuffer > 0 && holdsPlaces() && hold().gate(place) && mayStop()) heldPlaces.add(place);
+        if (player.inVehicle()) return;
+        if (flagBuffer > 0 && holdsPlaces()) hold().gate(place);
     }
 
     // Use post flying because it has the correct rotation, and can't false easily.
     @Override
     public void onPostFlyingBlockPlace(BlockPlace place) {
-        if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
-        if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
-
-        List<Vec3> origins = player.compensatedEntities.pickPositions();
-        if (player.rotationTurnedAfterPick()) {
-            turnedPlaces.add(new TurnedPlace(place, origins));
+        boolean held = hold().gating(place);
+        if (place.getMaterial() == BlockIds.SCAFFOLDING
+                || !player.cameraEntity.isSelf() // you don't send flying packets when spectating entities
+                || player.inVehicle()) {
+            if (held) hold().settle(place, true);
             return;
         }
-        judge(place, origins, player.xRot);
-    }
 
-    // After the tick's vehicle move and the riding tree's interpolation, which give the boat's turn and yaw.
-    @Override
-    public void onPlayerTickEnd(PacketReceiveEvent event) {
-        if (!heldPlaces.isEmpty()) heldPlaces.removeIf(place -> !hold().gating(place));
-        if (turnedPlaces.isEmpty()) return;
-        float yaw = player.yawBeforeRideTurn(player.xRot);
-        if (!Float.isNaN(yaw)) {
-            for (TurnedPlace turned : turnedPlaces) judge(turned.place(), turned.origins(), yaw);
-        }
-        turnedPlaces.clear();
-    }
-
-    private void judge(BlockPlace place, List<Vec3> origins, float yaw) {
-        boolean held = hold().gating(place);
-        if (!heldPlaces.isEmpty()) heldPlaces.remove(place);
         // Ray trace to try and hit the target block.
-        if (didRayTraceHit(place, origins, place.eyeHeights, yaw)) {
+        if (didRayTraceHit(place)) {
             flagBuffer = Math.max(0, flagBuffer - 0.1);
             hold().settle(place, true);
             return;
@@ -120,15 +89,17 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
         return player.user.getCultConnection().forwardHold();
     }
 
-    private boolean didRayTraceHit(
-            BlockPlace place, List<Vec3> origins, List<Double> possibleEyeHeights, float yaw) {
+    private boolean didRayTraceHit(BlockPlace place) {
+        if (player.lookUnreported()) return visibility.unreportedLookPicks(place.getPlacedAgainstBlockLocation());
         SimpleCollisionBox box = new SimpleCollisionBox(place.getPlacedAgainstBlockLocation());
 
         List<Vector3f> possibleLookDirs = new ArrayList<>(Arrays.asList(
-                new Vector3f(yaw, player.yRot, 0), new Vector3f(player.lastTickXRot, player.yRot, 0)));
+                new Vector3f(player.xRot, player.yRot, 0), new Vector3f(player.lastTickXRot, player.yRot, 0)));
+
+        final List<Double> possibleEyeHeights = player.getPossibleEyeHeights();
 
         // Start checking if player is in the block
-        SimpleCollisionBox eyePositions = EyePositions.box(origins, possibleEyeHeights);
+        SimpleCollisionBox eyePositions = EyePositions.box(player, possibleEyeHeights);
         eyePositions.expand(player.getMovementThreshold());
 
         // If the player is inside a block, then they can ray trace through the block and hit the other side of the
@@ -142,18 +113,16 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
         possibleLookDirs.add(new Vector3f(player.lastTickXRot, player.lastTickYRot, 0));
 
         List<SimpleCollisionBox> outline = visibility.outlineBoxes(place.getPlacedAgainstBlockLocation());
-        for (Vec3 origin : origins) {
-            for (double d : possibleEyeHeights) {
-                for (Vector3f lookDir : possibleLookDirs) {
-                    Ray trace = new Ray(player, origin.x, origin.y + d, origin.z, lookDir.x, lookDir.y);
-                    if (ReachUtils.pickHits(player, place.getPlacedAgainstBlockLocation(), outline, trace))
-                        return true;
-                }
+        for (double d : possibleEyeHeights) {
+            for (Vector3f lookDir : possibleLookDirs) {
+                // x, y, z are correct for the block placement even after post tick because of code elsewhere
+                Vec3 starting = new Vec3(player.x, player.y + d, player.z);
+                // xRot and yRot are a tick behind
+                Ray trace = new Ray(player, starting.x, starting.y, starting.z, lookDir.x, lookDir.y);
+                if (ReachUtils.pickHits(player, place.getPlacedAgainstBlockLocation(), outline, trace)) return true;
             }
         }
 
-        return false;
+        return visibility.headLookPicks(place.getPlacedAgainstBlockLocation(), outline);
     }
-
-    private record TurnedPlace(BlockPlace place, List<Vec3> origins) {}
 }

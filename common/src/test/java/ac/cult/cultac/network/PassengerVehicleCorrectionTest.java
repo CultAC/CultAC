@@ -42,7 +42,6 @@ class PassengerVehicleCorrectionTest {
     private static final int DRIVER = 102;
     private static final Vec3 BOAT_AT = new Vec3(.5, FLOOR_Y, .5);
     private static final Vec3 NEXT_BOAT_AT = new Vec3(3.5, FLOOR_Y, .5);
-    private static final Vec3 STEP = new Vec3(0.2, 0, 0);
 
     @Test
     void aCorrectionOfAVehicleAnotherPassengerDrivesEndsUnanswered() throws Exception {
@@ -120,7 +119,7 @@ class PassengerVehicleCorrectionTest {
     @Test
     void aCorrectionIgnoredAcrossAHopMovesNoOtherBoat() throws Exception {
         try (var f = client()) {
-            ignoreCorrectionAcrossAHop(f, STEP, f.player.entityID);
+            ignoreCorrectionAcrossAHop(f, f.player.entityID);
             assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
             f.pongThrough(f.player.lastTransactionSent.get());
             assertTrue(tickMove(f, NEXT_BOAT_AT).isCancelled());
@@ -131,7 +130,7 @@ class PassengerVehicleCorrectionTest {
     @Test
     void aCorrectionIgnoredAcrossAHopToASecondSeatStaysPending() throws Exception {
         try (var f = client()) {
-            ignoreCorrectionAcrossAHop(f, STEP, DRIVER, f.player.entityID);
+            ignoreCorrectionAcrossAHop(f, DRIVER, f.player.entityID);
             f.pongThrough(f.player.lastTransactionSent.get());
             assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
         }
@@ -144,7 +143,7 @@ class PassengerVehicleCorrectionTest {
     @Test
     void aCorrectionIgnoredAcrossAHopWithItsTeleportLeavesTheNextBoatJudged() throws Exception {
         try (var f = clientWithTeleports()) {
-            ignoreCorrectionAcrossAHop(f, Vec3.ZERO, f.player.entityID);
+            ignoreCorrectionAcrossAHop(f, f.player.entityID);
             acceptEveryTeleport(f);
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
 
@@ -156,7 +155,7 @@ class PassengerVehicleCorrectionTest {
     @Test
     void aCorrectionIgnoredAcrossAHopWithItsTeleportToASecondSeatEnds() throws Exception {
         try (var f = clientWithTeleports()) {
-            ignoreCorrectionAcrossAHop(f, Vec3.ZERO, DRIVER, f.player.entityID);
+            ignoreCorrectionAcrossAHop(f, DRIVER, f.player.entityID);
             acceptEveryTeleport(f);
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
             assertTrue(tickMove(f, NEXT_BOAT_AT.add(0.2, 0, 0)).isCancelled());
@@ -185,32 +184,6 @@ class PassengerVehicleCorrectionTest {
             f.fixture.channel.flush();
             f.fixture.channel.runPendingTasks();
             assertTrue(correctionTransaction(f) > sent, "the correction was not sent to the player");
-        }
-    }
-
-    /**
-     * The client reads a correction it answers nothing to, as from a mount it does not steer in that moment, and is
-     * seated on another boat. Its answer to that mount's move_vehicle stands where the server has it.
-     */
-    @Test
-    void aMountsAnswerEndsTheCorrectionOfTheVehicleBefore() throws Exception {
-        for (boolean leaves : new boolean[] {false, true}) {
-            for (int boat : new int[] {NEXT_BOAT, BOAT}) {
-                try (var f = client()) {
-                    passengers(f, BOAT, f.player.entityID);
-                    answerMoves(f);
-                    correct(f);
-                    readSilently(f);
-                    if (leaves) passengers(f, BOAT);
-                    if (boat == BOAT) passengers(f, BOAT, DRIVER, f.player.entityID);
-                    passengers(f, boat, f.player.entityID);
-                    answerMoves(f);
-                    Vec3 at = boat == BOAT ? BOAT_AT : NEXT_BOAT_AT;
-                    for (int tick = 0; tick < 5; tick++)
-                        assertFalse(tickMove(f, at).isCancelled(), boat + ", leaves " + leaves + ", tick " + tick);
-                    assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-                }
-            }
         }
     }
 
@@ -283,7 +256,7 @@ class PassengerVehicleCorrectionTest {
     }
 
     /** The client answers the pings behind the correction and not its move, then moves the old boat on. */
-    private static void ignoreCorrectionAcrossAHop(JavaTickFixture f, Vec3 step, int... seats) {
+    private static void ignoreCorrectionAcrossAHop(JavaTickFixture f, int... seats) {
         passengers(f, BOAT, f.player.entityID);
         answerMoves(f);
         correct(f);
@@ -297,7 +270,7 @@ class PassengerVehicleCorrectionTest {
         int correction = correctionTransaction(f);
 
         f.pongThrough(beforeHop);
-        tickMove(f, BOAT_AT.add(step));
+        tickMove(f, BOAT_AT.add(0.2, 0, 0));
         f.fixture.channel.flush();
         f.fixture.channel.runPendingTasks();
         var packets = f.fixture.data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND);

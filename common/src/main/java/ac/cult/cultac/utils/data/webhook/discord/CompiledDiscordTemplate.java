@@ -10,6 +10,7 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public record CompiledDiscordTemplate(Segment[] segments) {
 
@@ -34,7 +35,11 @@ public record CompiledDiscordTemplate(Segment[] segments) {
         /**
          * Inside a code span: only backtick substitution (backslash escaping doesn't work in Discord code spans)
          */
-        CODE_SPAN
+        CODE_SPAN,
+        /**
+         * No escaping (placeholder left raw for PAPI)
+         */
+        NONE
     }
 
     // Matches MessageUtil's UNIFIED_PLACEHOLDER_PATTERN.
@@ -90,7 +95,7 @@ public record CompiledDiscordTemplate(Segment[] segments) {
      * @param backtickReplacement Char to substitute for backticks inside code spans (loaded from config)
      */
     public String render(
-            @NotNull CultPlayer player,
+            @Nullable CultPlayer player,
             @NotNull Map<String, String> statics,
             @NotNull Map<String, Function<GrimUser, String>> dynamics,
             char backtickReplacement) {
@@ -112,7 +117,7 @@ public record CompiledDiscordTemplate(Segment[] segments) {
                 if (val == null) {
                     String resolved = CultAPI.INSTANCE
                             .getMessagePlaceHolderManager()
-                            .replacePlaceholders(player.platformPlayer, p.key);
+                            .replacePlaceholders(player == null ? null : player.platformPlayer, p.key);
                     if (!resolved.equals(p.key)) val = resolved;
                 }
 
@@ -128,6 +133,7 @@ public record CompiledDiscordTemplate(Segment[] segments) {
     }
 
     private static String escape(String value, EscapeMode mode, char backtickReplacement) {
+        if (mode == EscapeMode.NONE) return value;
         if (mode == EscapeMode.CODE_SPAN) return escapeCodeSpan(value, backtickReplacement);
         return escapeMarkdown(value);
     }

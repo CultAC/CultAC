@@ -11,6 +11,8 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Minecraft#startAttack attacks only an entity Minecraft#pick hit, one hit result per tick, and a sprinting
@@ -100,12 +102,26 @@ class AttackTargetDampingTest {
         }
     }
 
+    /** The first hit restarts the attack strength ticker, so the next ones of the tick are no knockback hits. */
+    @ParameterizedTest
+    @ValueSource(ints = {2, 5})
+    void hitsInOneTickOnAPlayerSpawnInFlightMayDampOnce(int hits) throws Exception {
+        for (int dampings = 0; dampings <= 1; dampings++) {
+            try (var s = new SprintingAttacker(false)) {
+                s.spawn(SPAWNED, "minecraft:player");
+                for (int hit = 0; hit < hits; hit++) s.attack(SPAWNED);
+                PredictionResult r = s.move(Math.pow(0.6D, dampings));
+                assertEquals(1, r.getSimulationContext().getMaxAttackSlow(), describe(r));
+                assertTrue(exact(r), describe(r));
+            }
+        }
+    }
+
     @Test
     void aSpawnWhoseProofArrivesInABurstStaysPossibleUntilThen() throws Exception {
         try (var s = new SprintingAttacker(false)) {
             s.spawn(SPAWNED, "minecraft:player");
-            // Ten ticks: the attacker's fall keeps it above the floor through the last move.
-            for (int tick = 0; tick < 10; tick++) assertTrue(exact(s.move(1.0D)));
+            for (int tick = 0; tick < 15; tick++) assertTrue(exact(s.move(1.0D)));
             s.attack(SPAWNED);
             PredictionResult r = s.move(1.0D);
             assertTrue(exact(r), describe(r));

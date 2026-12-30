@@ -54,15 +54,8 @@ public final class ConnectionModelValues {
                                         .getLastClientboundDimension()
                                         .dimension();
                     },
-                    stacks,
-                    entityId -> sentEntity(connection, entityId));
+                    stacks);
         return values;
-    }
-
-    /** Whether {@code entityId} is an entity the server sent the attached player. */
-    static boolean sentEntity(CultConnection connection, int entityId) {
-        var player = connection.player();
-        return player != null && player.compensatedEntities.isSentEntity(entityId);
     }
 
     /** Decoded stacks the server sent on this connection, for the decode the wire uses. */
@@ -110,7 +103,6 @@ public final class ConnectionModelValues {
     }
 
     public void beginConfiguration() {
-        names.beginConfiguration();
         if (values != null) values.beginConfiguration();
     }
 }

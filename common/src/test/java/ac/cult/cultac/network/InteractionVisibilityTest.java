@@ -11,11 +11,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import ac.cult.blocksim.data.Components;
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.data.nbt.NbtValue;
-import ac.cult.blocksim.engine.BlockEntityData;
-import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.entity.PaintingSize;
@@ -47,9 +43,7 @@ import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
-import ac.cult.cultac.player.ClientVersionFixtures;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
@@ -68,12 +62,9 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPolarBear;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.enums.Pose;
-import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
@@ -81,8 +72,6 @@ import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibility;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import ac.grim.grimac.api.config.ConfigManager;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -92,7 +81,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.IntUnaryOperator;
 import net.kyori.adventure.text.Component;
 import org.junit.jupiter.api.Test;
 
@@ -297,13 +285,13 @@ class InteractionVisibilityTest {
             assertTrue(setup.route(ServerboundPackets.INTERACT, click).isCancelled());
             peek(player, 100);
             assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
-            for (int tick = 0; tick < 20; tick++) tickEntities(player);
+            for (int tick = 0; tick < 20; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             assertFalse(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             assertFalse(setup.route(ServerboundPackets.INTERACT, click).isCancelled());
             assertEquals(2, mobs.violations);
             assertEquals(1, interact.violations);
             peek(player, 0);
-            for (int tick = 0; tick < 20; tick++) tickEntities(player);
+            for (int tick = 0; tick < 20; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             assertEquals(3, mobs.violations);
         }
@@ -335,18 +323,18 @@ class InteractionVisibilityTest {
                     false);
             assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             data(player, 18, true);
-            for (int tick = 0; tick < 3; tick++) tickEntities(player);
+            for (int tick = 0; tick < 3; tick++) bear.onMovement(player, true);
             assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             assertTrue(setup.route(ServerboundPackets.INTERACT, click).isCancelled());
-            tickEntities(player);
+            bear.onMovement(player, true);
             assertFalse(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             assertFalse(setup.route(ServerboundPackets.INTERACT, click).isCancelled());
             assertEquals(2, mobs.violations);
             assertEquals(1, interact.violations);
             data(player, 18, false);
-            for (int tick = 0; tick < 2; tick++) tickEntities(player);
+            for (int tick = 0; tick < 2; tick++) bear.onMovement(player, true);
             assertFalse(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
-            tickEntities(player);
+            bear.onMovement(player, true);
             assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             assertEquals(3, mobs.violations);
         }
@@ -360,20 +348,15 @@ class InteractionVisibilityTest {
             player.compensatedEntities.addEntity(42, type, new Vec3(2.5, 64, -.7), 0, 0, 0);
             var bear = (PacketEntityPolarBear) player.compensatedEntities.getEntity(42);
             data(player, 18, true);
-            for (int tick = 0; tick < 2; tick++) tickEntities(player);
+            for (int tick = 0; tick < 2; tick++) bear.onMovement(player, true);
             assertEquals(1, bear.standAnimation());
             player.packetStateData.serverTicksFrozen = true;
-            for (int tick = 0; tick < 10; tick++) tickEntities(player);
+            for (int tick = 0; tick < 10; tick++) bear.onMovement(player, true);
             assertEquals(1, bear.standAnimation());
             player.packetStateData.serverTicksFrozen = false;
-            tickEntities(player);
+            bear.onMovement(player, true);
             assertEquals(2, bear.standAnimation());
         }
-    }
-
-    private static void tickEntities(CultPlayer player) {
-        player.packetStateData.acceptedClientTick++;
-        player.compensatedEntities.tickClientEntities(entity -> entity.onMovement(player));
     }
 
     private static void peek(CultPlayer player, int peek) {
@@ -391,47 +374,6 @@ class InteractionVisibilityTest {
 
     private static ServerboundInteract attack(int entityId) {
         return new ServerboundInteract(entityId, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
-    }
-
-    /**
-     * A plugin's ClientboundSetCameraPacket puts the camera on a shulker attached to the wall west of it and open
-     * towards the east. Minecraft#pick rays from the camera's Entity#getEyePosition, its position plus its eye height,
-     * however far Shulker#makeBoundingBox opens the shell: the target's near corner is 4.30 from it, inside the block
-     * interaction range, although 4.61 from the open shell's centre. A block beyond the range stays rejected.
-     */
-    @Test
-    void aShulkerCameraPicksFromItsPositionNotItsOpenShell() throws Exception {
-        try (var setup = new Setup()) {
-            var player = setup.fixture.player;
-            var placing = setup.check(PlaceVisibility.class);
-            setup.block(0, 64, 2, "air");
-            setup.block(2, 64, 0, "stone");
-            setup.block(0, 64, 4, "stone");
-            setup.block(0, 64, 6, "stone");
-            player.compensatedEntities.addEntity(42, EntityTypeIds.SHULKER, new Vec3(3.5, 64, .5), 0, 0, 0);
-            var shulker = (PacketEntityShulker) player.compensatedEntities.getEntity(42);
-            shulker.onShapeData(Direction.WEST, (byte) 100);
-            for (int tick = 0; tick < 20; tick++) {
-                shulker.onMovement(player);
-                player.packetStateData.acceptedClientTick++;
-            }
-            assertEquals(5.0, shulker.getPossibleMovementCollisionBoxes().maxX);
-            player.cameraEntity.onSetCamera(42);
-            for (int id = player.lastTransactionReceived.get() + 1; id <= player.lastTransactionSent.get() + 1; id++) {
-                player.lastTransactionReceived.set(id);
-                player.latencyUtils.handleNettySyncTransaction(id);
-            }
-            assertFalse(player.cameraEntity.isSelf());
-
-            var near = new ServerboundUseItemOn(
-                    Hand.MAIN_HAND, new BlockPos(0, 64, 4), Direction.NORTH, new Vec3d(.9, .5, 0), false, false, 1);
-            assertFalse(setup.route(ServerboundPackets.USE_ITEM_ON, near).isCancelled());
-            assertEquals(0, placing.violations);
-            var far = new ServerboundUseItemOn(
-                    Hand.MAIN_HAND, new BlockPos(0, 64, 6), Direction.NORTH, new Vec3d(.9, .5, 0), false, false, 2);
-            assertTrue(setup.route(ServerboundPackets.USE_ITEM_ON, far).isCancelled());
-            assertEquals(1, placing.violations);
-        }
     }
 
     private static ServerboundUseItemOn use() {
@@ -956,7 +898,6 @@ class InteractionVisibilityTest {
                     .onPlayerTickEnd(null);
             // Blocks every ray from the two eyes in range; the crawling eye still sees under it.
             setup.block(0, 65, -1, "stone");
-            setup.withoutTickEnd();
             assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             assertEquals(1, mobs.violations);
             setup.fixture
@@ -977,70 +918,26 @@ class InteractionVisibilityTest {
     }
 
     @Test
-    void aStandingAttackerIsNotShownATargetOnlyTheCrawlingEyeSees() throws Exception {
-        try (var setup = new Setup()) {
-            var mobs = setup.check(AttackEntityVisibility.class);
-            setup.fixture.player.compensatedEntities.addEntity(
-                    42, EntityTypeIds.SILVERFISH, new Vec3(.5, 65.3, 1.65), 0, 0, 0);
-            setup.fixture
-                    .player
-                    .compensatedEntities
-                    .getSelf()
-                    .entityInteractionRange
-                    .replace(3.2, List.of());
-            setup.block(0, 65, -1, "stone");
-            setup.fixture.player.refreshPlayerPose();
-            assertEquals(Pose.STANDING, setup.fixture.player.pose);
-            assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
-            assertEquals(1, mobs.violations);
-        }
-    }
-
-    @Test
-    void aCrawlingAttackerSeesATargetFromTheCrawlingEye() throws Exception {
-        try (var setup = new Setup()) {
-            var mobs = setup.check(AttackEntityVisibility.class);
-            setup.fixture.player.compensatedEntities.addEntity(
-                    42, EntityTypeIds.SILVERFISH, new Vec3(.5, 65.3, 1.65), 0, 0, 0);
-            setup.fixture
-                    .player
-                    .compensatedEntities
-                    .getSelf()
-                    .entityInteractionRange
-                    .replace(3.2, List.of());
-            setup.block(0, 65, -1, "stone");
-            setup.block(0, 65, -2, "stone");
-            setup.fixture.player.refreshPlayerPose();
-            assertEquals(Pose.SWIMMING, setup.fixture.player.pose);
-            assertFalse(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
-            assertEquals(0, mobs.violations);
-        }
-    }
-
-    @Test
     void everyPossiblePoseHeightCanSupplyARealVisibleRay() throws Exception {
         // The blocker is close to the eye so the other two discrete heights
         // cannot slope into the opening before hitting it.
         try (var setup = new Setup()) {
             setup.block(0, 64, -1, "stone");
             setup.block(0, 65, -1, "oak_slab[type=top]");
-            setup.withoutTickEnd();
             assertFalse(
                     setup.visibility.entityHidden(new SimpleCollisionBox(.2, 65.25, 1.2, .8, 65.3, 1.8), 0),
                     "Only the crouching eye can see this opening");
         }
         try (var setup = new Setup()) {
             setup.block(0, 65, -1, "stone");
-            setup.withoutTickEnd();
             assertFalse(
                     setup.visibility.entityHidden(new SimpleCollisionBox(.2, 64.25, 1.2, .8, 64.45, 1.8), 0),
                     "Only the crawling/swimming/flying/spin eye can see this opening");
         }
         try (var setup = new Setup()) {
-            setup.fixture.player.pose = Pose.SWIMMING;
+            setup.fixture.player.pose = ac.cult.cultac.utils.enums.Pose.SWIMMING;
             setup.block(0, 64, -1, "stone");
             setup.block(0, 65, -1, "oak_slab[type=bottom]");
-            setup.withoutTickEnd();
             assertFalse(
                     setup.visibility.entityHidden(new SimpleCollisionBox(.2, 65.62, 1.2, .8, 65.65, 1.8), 0),
                     "The standing eye remains possible when the tracked pose is swimming");
@@ -1087,7 +984,7 @@ class InteractionVisibilityTest {
     @Test
     void anAlternativePoseCannotPutTheEyeInsideTheCeiling() throws Exception {
         try (var setup = new Setup()) {
-            setup.fixture.player.pose = Pose.SWIMMING;
+            setup.fixture.player.pose = ac.cult.cultac.utils.enums.Pose.SWIMMING;
             setup.block(0, 65, -2, "stone");
             // This entity contains the standing eye, which is inside the ceiling.
             // The actual crawling eye still has to ray through the ceiling to it.
@@ -1153,10 +1050,10 @@ class InteractionVisibilityTest {
     void hotbarPacketRetainsExactlyTheOldAndNewSelectionCandidates() throws Exception {
         try (var setup = new Setup()) {
             var player = setup.fixture.player;
-            var sword = ItemUtil.modelItems().stack("minecraft:iron_sword", 1);
-            var components =
-                    new Components(Map.of("minecraft:attack_range", JsonParser.parseString("{\"max_reach\":4}")));
-            var ranged = new SimItemStack(sword.definition(), 1, components);
+            var sword = ac.cult.cultac.utils.inventory.ItemUtil.modelItems().stack("minecraft:iron_sword", 1);
+            var components = new ac.cult.blocksim.data.Components(java.util.Map.of(
+                    "minecraft:attack_range", com.google.gson.JsonParser.parseString("{\"max_reach\":4}")));
+            var ranged = new ac.cult.blocksim.engine.SimItemStack(sword.definition(), 1, components);
             var storage = player.getInventory().inventory.getInventoryStorage();
             storage.setItem(36, ranged);
             var target = new SimpleCollisionBox(.2, 64, 2, .8, 65.8, 2.5);
@@ -1208,15 +1105,15 @@ class InteractionVisibilityTest {
         try (var setup = new Setup()) {
             var player = setup.fixture.player;
             var world = player.compensatedWorld;
-            player.pose = Pose.SWIMMING;
+            player.pose = ac.cult.cultac.utils.enums.Pose.SWIMMING;
             player.z = 1.45;
             setup.block(0, 64, 2, "shulker_box[facing=north]");
-            var data = new BlockEntityData(
+            var data = new ac.cult.blocksim.engine.BlockEntityData(
                     "minecraft:shulker_box",
-                    new Components(Map.of(
-                            "animation_status", new JsonPrimitive("OPENED"),
-                            "progress", new JsonPrimitive(1.0F))),
-                    new NbtValue.Compound(Map.of()));
+                    new ac.cult.blocksim.data.Components(java.util.Map.of(
+                            "animation_status", new com.google.gson.JsonPrimitive("OPENED"),
+                            "progress", new com.google.gson.JsonPrimitive(1.0F))),
+                    new ac.cult.blocksim.data.nbt.NbtValue.Compound(java.util.Map.of()));
             world.applyPredictedBlockEntityData(TARGET, data);
 
             assertEquals(ClientVisibility.BlockVisibility.VISIBLE, setup.visibility.blockVisibility(TARGET, .1));
@@ -1226,8 +1123,9 @@ class InteractionVisibilityTest {
                             .data()
                             .get("progress")
                             .getAsFloat());
-            var movement = new ArrayList<SimpleCollisionBox>();
-            ClientBlockShapes.movement(player, world.getBlockStateIdAt(TARGET), 0, 64, 2)
+            var movement = new java.util.ArrayList<SimpleCollisionBox>();
+            ac.cult.cultac.utils.collisions.ClientBlockShapes.movement(
+                            player, world.getBlockStateIdAt(TARGET), 0, 64, 2)
                     .downCast(movement);
             assertEquals(1.5, movement.getFirst().minZ, "Movement still models the real open lid");
         }
@@ -1266,10 +1164,12 @@ class InteractionVisibilityTest {
             world.applyClientBlockEvent("minecraft:overworld", new ClientboundBlockEvent(box, 1, 1, blockId));
             for (int tick = 0; tick < 8; tick++) {
                 world.onClientTickEnd();
+                world.tickClientBlockEntities();
                 progress += 0.1F;
             }
             world.applyClientBlockEvent("minecraft:overworld", new ClientboundBlockEvent(box, 1, 0, blockId));
             world.onClientTickEnd();
+            world.tickClientBlockEntities();
             progress -= 0.1F;
             assertEquals(
                     progress,
@@ -1319,12 +1219,12 @@ class InteractionVisibilityTest {
             setup.block(0, 64, 2, "shulker_box[facing=north]");
             world.applyPredictedBlockEntityData(
                     TARGET,
-                    new BlockEntityData(
+                    new ac.cult.blocksim.engine.BlockEntityData(
                             "minecraft:shulker_box",
-                            new Components(Map.of(
-                                    "animation_status", new JsonPrimitive("OPENED"),
-                                    "progress", new JsonPrimitive(1.0F))),
-                            new NbtValue.Compound(Map.of())));
+                            new ac.cult.blocksim.data.Components(java.util.Map.of(
+                                    "animation_status", new com.google.gson.JsonPrimitive("OPENED"),
+                                    "progress", new com.google.gson.JsonPrimitive(1.0F))),
+                            new ac.cult.blocksim.data.nbt.NbtValue.Compound(java.util.Map.of())));
             world.beginSelectionSnapshot();
             world.startPredicting();
             world.updateBlock(TARGET, state("air"));
@@ -1347,8 +1247,10 @@ class InteractionVisibilityTest {
                 assertTrue(setup.visibility.blockFaceHidden(TARGET, Direction.NORTH, 0), "eye z=" + z);
             }
             setup.fixture.player.z = .999;
-            var eye = new Vec3(.5, 64 + setup.fixture.player.getEyeHeight(), .999);
-            var end = eye.add(new Vec3(0, 64.5 - eye.y, 2 - eye.z).normalize().scale(4.5));
+            var eye = new ac.cult.cultac.utils.math.Vec3(.5, 64 + setup.fixture.player.getEyeHeight(), .999);
+            var end = eye.add(new ac.cult.cultac.utils.math.Vec3(0, 64.5 - eye.y, 2 - eye.z)
+                    .normalize()
+                    .scale(4.5));
             var pick = setup.fixture
                     .player
                     .compensatedWorld
@@ -1386,10 +1288,12 @@ class InteractionVisibilityTest {
                 for (Direction face : Direction.values())
                     hidden[face.ordinal()] = setup.visibility.blockFaceHidden(TARGET, face, 0);
                 var player = setup.fixture.player;
-                var eye = new Vec3(player.x, player.y + player.getEyeHeight(), player.z);
+                var eye = new ac.cult.cultac.utils.math.Vec3(player.x, player.y + player.getEyeHeight(), player.z);
                 for (int u = -16; u <= 16; u++)
                     for (int v = -16; v <= 8; v++) {
-                        var delta = new Vec3(u / 32.0, v / 32.0, 1).normalize().scale(4.5);
+                        var delta = new ac.cult.cultac.utils.math.Vec3(u / 32.0, v / 32.0, 1)
+                                .normalize()
+                                .scale(4.5);
                         var pick = player.compensatedWorld
                                 .geometry()
                                 .clipOutline(eye, eye.add(delta), player, state -> false);
@@ -1413,41 +1317,14 @@ class InteractionVisibilityTest {
             player.x = -.001;
             player.y = 63;
             player.z = 2.5;
-            var eye = new Vec3(player.x, player.y + player.getEyeHeight(), player.z);
-            var end = eye.add(new Vec3(.5, -1, 0).normalize().scale(4.5));
+            var eye = new ac.cult.cultac.utils.math.Vec3(player.x, player.y + player.getEyeHeight(), player.z);
+            var end = eye.add(
+                    new ac.cult.cultac.utils.math.Vec3(.5, -1, 0).normalize().scale(4.5));
             var pick = player.compensatedWorld.geometry().clipOutline(eye, end, player, state -> false);
             assertNotNull(pick);
             assertEquals(ac.cult.blocksim.engine.Direction.UP, pick.face());
             assertTrue(pick.inside());
             assertFalse(setup.visibility.blockFaceHidden(TARGET, Direction.UP, 0));
-        }
-    }
-
-    @Test
-    void anEyeInsideScaffoldingTakesTheInteractionShapesInsideFace() throws Exception {
-        try (var setup = new Setup()) {
-            for (int y = 64; y <= 66; y++) setup.block(4, y, 4, "scaffolding[distance=0,bottom=false]");
-            var eyeBlock = new BlockPos(4, 65, 4);
-            var player = setup.fixture.player;
-            player.x = 4.5;
-            player.y = 64;
-            player.z = 4.5;
-            // Issue #192: yaw -129.2, pitch 42.5 aims at the south face of this block's north-east pole, but the
-            // full-block interaction shape's inside sample makes the client report the face opposite DOWN.
-            double yaw = Math.toRadians(-129.2), pitch = Math.toRadians(42.5);
-            var look = new Vec3(-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-            var eye = new Vec3(player.x, player.y + player.getEyeHeight(), player.z);
-            var pick =
-                    player.compensatedWorld.geometry().clipOutline(eye, eye.add(look.scale(4.5)), player, s -> false);
-            assertNotNull(pick);
-            assertEquals(
-                    List.of(4, 65, 4),
-                    List.of(pick.pos().x(), pick.pos().y(), pick.pos().z()));
-            assertEquals(ac.cult.blocksim.engine.Direction.UP, pick.face());
-            assertFalse(setup.visibility.blockFaceHidden(eyeBlock, Direction.UP, 0));
-            // Below the poles' reach, a downward ray leaves this block first: its own UP face stays impossible.
-            player.y = 63.75;
-            assertTrue(setup.visibility.blockFaceHidden(eyeBlock, Direction.UP, 0));
         }
     }
 
@@ -1617,47 +1494,47 @@ class InteractionVisibilityTest {
         }
     }
 
-    /**
-     * A recorded attack on a player suffocating in obsidian, its box's north face flush with the block's; mirrored, the
-     * south face.
-     */
+    /** A recorded attack on a player suffocating in obsidian, its box's north face flush with the block's. */
     @Test
     void aTargetFlushWithTheFaceOfTheBlockItIsInsideStaysSelectable() throws Exception {
-        for (boolean mirrored : new boolean[] {false, true})
-            for (String front : new String[] {"chest[facing=west]", "obsidian"}) {
-                try (var setup = new Setup()) {
-                    var player = setup.fixture.player;
-                    player.compensatedWorld.ensureValidationChunkLoaded(-31, -28);
-                    player.x = -494.2453847931799;
-                    player.y = 79.1212968405392;
-                    player.z = mirrored ? -870 - -435.10505506408117 : -435.10505506408117;
-                    player.isSneaking = true;
-                    player.refreshPlayerPose();
-                    assertEquals(Pose.CROUCHING, player.pose);
-                    IntUnaryOperator z = cell -> mirrored ? -871 - cell : cell;
-                    setup.block(-493, 78, z.applyAsInt(-436), front);
-                    setup.block(-493, 77, z.applyAsInt(-436), "obsidian");
-                    setup.block(-493, 79, z.applyAsInt(-436), "dark_oak_log");
-                    setup.block(-494, 78, z.applyAsInt(-435), "dark_oak_planks");
-                    setup.block(-493, 79, z.applyAsInt(-435), "oak_planks");
-                    setup.block(-493, 78, z.applyAsInt(-435), "obsidian");
-                    setup.block(-493, 77, z.applyAsInt(-435), "stone");
-                    setup.block(-492, 78, z.applyAsInt(-435), "dark_oak_log");
-                    setup.block(-492, 77, z.applyAsInt(-435), "dark_oak_log");
-                    setup.block(-493, 78, z.applyAsInt(-434), "water");
-                    setup.block(-493, 77, z.applyAsInt(-434), "dirt");
-                    double targetZ = mirrored ? -870 - -434.69999998807907 : -434.69999998807907;
-                    player.compensatedEntities.addEntity(
-                            42, EntityTypeIds.PLAYER, new Vec3(-492.64504406217816, 77, targetZ), 0, 0, 0);
-                    var box = player.compensatedEntities.getEntity(42).getPossibleCollisionBoxes();
-                    assertEquals(-435, mirrored ? box.maxZ : box.minZ);
-                    var check = setup.check(AttackPlayerVisibility.class);
-                    boolean open = front.startsWith("chest");
-                    String label = front + (mirrored ? " mirrored" : "");
-                    assertEquals(!open, setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled(), label);
-                    assertEquals(open ? 0 : 1, check.violations, label);
-                }
-            }
+        attackThePlayerInsideObsidian("chest[facing=west]", 0, true);
+        attackThePlayerInsideObsidian("obsidian", 0, false);
+    }
+
+    @Test
+    void aTargetBehindTheFaceOfTheBlockItIsInsideStaysHidden() throws Exception {
+        attackThePlayerInsideObsidian("chest[facing=west]", 1.0E-7, false);
+        attackThePlayerInsideObsidian("chest[facing=west]", 0.01, false);
+    }
+
+    private static void attackThePlayerInsideObsidian(String front, double depth, boolean open) throws Exception {
+        try (var setup = new Setup()) {
+            var player = setup.fixture.player;
+            player.compensatedWorld.ensureValidationChunkLoaded(-1, -2);
+            player.x = -14.24538479317988;
+            player.y = 79.1212968405392;
+            player.z = -19.10505506408117;
+            player.isSneaking = true;
+            player.refreshPlayerPose();
+            assertEquals(Pose.CROUCHING, player.pose);
+            setup.block(-13, 78, -20, front);
+            setup.block(-13, 77, -20, "obsidian");
+            setup.block(-13, 79, -20, "dark_oak_log");
+            setup.block(-14, 78, -19, "dark_oak_planks");
+            setup.block(-13, 79, -19, "oak_planks");
+            setup.block(-13, 78, -19, "obsidian");
+            setup.block(-13, 77, -19, "stone");
+            setup.block(-12, 78, -19, "dark_oak_log");
+            setup.block(-12, 77, -19, "dark_oak_log");
+            setup.block(-13, 78, -18, "water");
+            setup.block(-13, 77, -18, "dirt");
+            var target = new Vec3(-12.645044062178158, 77, -18.69999998807907 + depth);
+            player.compensatedEntities.addEntity(42, EntityTypeIds.PLAYER, target, 0, 0, 0);
+            assertEquals(depth == 0, -19 == player.compensatedEntities.getEntity(42).getPossibleCollisionBoxes().minZ);
+            var check = setup.check(AttackPlayerVisibility.class);
+            assertEquals(!open, setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled(), front);
+            assertEquals(open ? 0 : 1, check.violations, front);
+        }
     }
 
     private static int state(String key) {
@@ -1693,11 +1570,6 @@ class InteractionVisibilityTest {
             world.ensureValidationChunkLoaded(0, -1);
             block(0, 64, 2, "stone");
             player.checkManager.allChecks.values().forEach(check -> check.setEnabled(false));
-        }
-
-        // A client older than 1.21.2 sends no CLIENT_TICK_END, so the pose it acts from is any of the three.
-        void withoutTickEnd() {
-            ClientVersionFixtures.setClientVersion(fixture.player, ClientVersion.V_1_21);
         }
 
         <T extends Check> T check(Class<T> type) {

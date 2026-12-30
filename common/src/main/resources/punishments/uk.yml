@@ -25,7 +25,6 @@ Punishments:
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     # Поріг:Інтервал Команда
     #
     # N — кількість активних порушень, потрібна для виконання команди.
@@ -167,4 +166,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 5
 
-cult-config-version: 7
+cult-config-version: 6

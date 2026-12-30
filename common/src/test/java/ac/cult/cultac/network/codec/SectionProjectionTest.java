@@ -3,7 +3,6 @@ package ac.cult.cultac.network.codec;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.cultac.network.packet.SectionSnapshot;
 import ac.cult.cultac.protocol.MalformedPacketException;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelIdMappings;
@@ -13,7 +12,6 @@ import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import ac.cult.cultac.utils.latency.PalettedSection;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
-import java.util.Arrays;
 import java.util.function.IntUnaryOperator;
 import org.junit.jupiter.api.Test;
 
@@ -206,7 +204,7 @@ class SectionProjectionTest {
                 input.readerIndex(0);
                 var snapshots = SectionProjection.decodedBiomes(input, version, 2, registries);
                 assertFalse(input.isReadable());
-                var encoded = SectionSnapshot.encode(snapshots);
+                var encoded = ac.cult.cultac.network.packet.SectionSnapshot.encode(snapshots);
                 byte[] bytes = new byte[encoded.remaining()];
                 encoded.get(bytes);
                 assertArrayEquals(original, bytes);
@@ -267,7 +265,7 @@ class SectionProjectionTest {
         input.readerIndex(start);
         var decoded = SectionProjection.decodedSections(input, version, count, registries);
         assertEquals(end, input.readerIndex());
-        var encoded = SectionSnapshot.encode(decoded);
+        var encoded = ac.cult.cultac.network.packet.SectionSnapshot.encode(decoded);
         byte[] bytes = new byte[encoded.remaining()];
         encoded.get(bytes);
         assertArrayEquals(original, bytes);
@@ -338,7 +336,7 @@ class SectionProjectionTest {
 
     private static int[] filled(int size, int value) {
         int[] values = new int[size];
-        Arrays.fill(values, value);
+        java.util.Arrays.fill(values, value);
         return values;
     }
 }

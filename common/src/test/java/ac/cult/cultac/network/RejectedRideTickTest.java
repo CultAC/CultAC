@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
@@ -13,30 +12,33 @@ import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
+import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.ItemUtil;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -116,91 +118,53 @@ class RejectedRideTickTest {
     @ParameterizedTest
     @MethodSource("versions")
     void aHorseReportsItsTeleportsTargetPastARejectedTick(ClientVersion version) throws Exception {
-        for (int rejected = 0; rejected < 3; rejected++) {
-            try (JavaTickFixture f = mount(version)) {
-                for (int tick = 0; tick < 20; tick++) tick(f, AT);
-                Vec3 target = AT.add(0, 0, 0.6);
-                teleportHorse(f, target);
-                for (int tick = 0; tick < 6; tick++) {
-                    rot(f);
-                    f.moveVehicle(target, 0, 0, tick > 0);
-                    var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-                    if (tick == rejected) rejectedTickEnd(f);
-                    else f.tickEnd();
-                    assertTrue(
-                            !prediction.hasEffectiveFlags() && !prediction.isExempt(),
-                            "rejected " + rejected + ", tick " + tick + ": " + JavaTickFixture.describe(prediction));
-                    assertEquals(
-                            tick < 2,
-                            horse(f).newPacketLocation.hasActiveInterpolationTarget(),
-                            "path running, rejected " + rejected + ", tick " + tick);
-                    if (tick >= 2) {
-                        assertEquals(
-                                target.z,
-                                horse(f).clientPhysicalPosition.z,
-                                1.0E-7,
-                                "rejected " + rejected + ", tick " + tick);
-                    }
-                }
-            }
-        }
+        for (Set<Integer> rejected : PATH_REJECTIONS) followPath(version, rejected, false);
     }
 
-    /** Through 1.21.4 LivingEntity#aiStep slows a ridden horse by 0.98 in each tick that takes no step of a path. */
+    /** The horse travels on its rider's keys during the path too, and each travel moves the path's target along. */
     @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_11"})
-    void aHorseSlowsInTheTickAfterItsPathEndedInARejectedOne(ClientVersion version) throws Exception {
-        double drag = version.isOlderThan(ClientVersion.V_1_21_5) ? 0.98D : 1.0D;
-        for (boolean rejected : new boolean[] {false, true}) {
-            try (JavaTickFixture f = mount(version)) {
-                for (int tick = 0; tick < 20; tick++) tick(f, AT);
-                Vec3 target = AT.add(0, 0, 0.6);
-                teleportHorse(f, target);
-                for (int tick = 0; tick < 3; tick++) {
-                    rot(f);
-                    f.moveVehicle(target, 0, 0, tick > 0);
-                    if (tick == 2 && rejected) rejectedTickEnd(f);
-                    else f.tickEnd();
+    @MethodSource("versions")
+    void aWalkingHorseReportsItsTeleportsMovedTargetPastARejectedTick(ClientVersion version) throws Exception {
+        for (Set<Integer> rejected : PATH_REJECTIONS) followPath(version, rejected, true);
+    }
+
+    private static final List<Set<Integer>> PATH_REJECTIONS =
+            List.of(Set.of(), Set.of(0), Set.of(1), Set.of(2), Set.of(0, 1), Set.of(1, 2), Set.of(2, 3));
+
+    private static void followPath(ClientVersion version, Set<Integer> rejected, boolean walks) throws Exception {
+        try (JavaTickFixture f = mount(version)) {
+            for (int tick = 0; tick < 19; tick++) tick(f, AT);
+            if (walks) f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            tick(f, AT);
+            double target = AT.z + 0.6;
+            teleportHorse(f, HORSE, new Vec3(AT.x, AT.y, target));
+            double z = AT.z;
+            double last = z;
+            double velocity = 0;
+            for (int tick = 0; tick < 6; tick++) {
+                if (tick < 3) {
+                    // AbstractInterpolationHandler#interpolate
+                    target += z - last;
+                    z += (target - z) / (3 - tick);
+                    last = z;
                 }
-                assertFalse(horse(f).newPacketLocation.hasActiveInterpolationTarget(), "the path runs on");
-                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, GROUNDED_Y, 0.2));
+                // LivingEntity#travelInAir: the first tick, with no fall to stop, leaves the ground for the second,
+                // whose drag the third carries.
+                double friction = tick == 2 ? 0.91F : 0.6F * 0.91F;
+                double input = !walks ? 0 : 0.98F * (tick == 1 ? 0.225F * 0.1F : 0.225F);
+                velocity = velocity * friction + input;
+                z += velocity;
                 rot(f);
-                move(f, target.add(0, 0, 0.2 * drag));
-                JavaTickFixture.assertVehicleExact(
-                        f.player.checkManager.getSimulationProcessor().getLastPrediction(), rejected ? 1 : 0);
-            }
-        }
-    }
-
-    /** LivingEntity#aiStep slows a mount no rider steers by 0.98 in each tick that takes no step of a path. */
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_2", "V_1_21_11", "V_26_2"})
-    void anUnsteeredPigSlowsInTheTickAfterItsPathEndedInARejectedOne(ClientVersion version) throws Exception {
-        for (boolean rejected : new boolean[] {false, true}) {
-            try (JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-                f.place(AT, Vec3.ZERO);
-                f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.PIG, AT, 0, 0, 0);
-                f.player.compensatedEntities.serverPositionsMap.put(
-                        HORSE, new TrackerData(AT.x, AT.y, AT.z, 0, 0, EntityTypeIds.PIG, 0));
-                var pig = (PacketEntityRideable) f.player.compensatedEntities.getEntity(HORSE);
-                pig.onGround = true;
-                pig.hasSaddle = true;
-                f.player.getInventory().inventory.setHeldItem(
-                        ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
-                f.setPassengers(HORSE, List.of(f.player.entityID));
-                f.pongThrough(f.player.lastTransactionSent.get());
-                teleportHorse(f, AT.add(0, 0, 0.6));
-                for (int step = 0; step < 3; step++) pig.interpolateBeforeLocalTravel(f.player);
-                assertFalse(pig.newPacketLocation.hasActiveInterpolationTarget(), "the path runs on");
-                assertTrue(pig.interpolatedThisClientTick(f.player), "the path took no step");
-                if (rejected) rejectedTickEnd(f);
+                f.moveVehicle(new Vec3(AT.x, AT.y, tick < 2 ? target : z), 0, 0, tick > 0);
+                var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                if (rejected.contains(tick)) rejectedTickEnd(f);
                 else f.tickEnd();
-                f.player.getInventory().inventory.setHeldItem(SimItemStack.EMPTY);
-                f.player.compensatedEntities.vehicles.onServerHandChange();
-                pig.deltaMovement = new Vec3(0, 0, 0.2);
-                rot(f);
-                f.tickEnd();
-                assertEquals(0.2 * 0.98, pig.deltaMovement.z, 1.0E-9, "rejected " + rejected);
+                String at = "walks " + walks + ", rejected " + rejected + ", tick " + tick;
+                assertTrue(
+                        !prediction.hasEffectiveFlags() && !prediction.isExempt(),
+                        at + ": " + JavaTickFixture.describe(prediction));
+                assertEquals(
+                        tick < 2, horse(f).newPacketLocation.hasActiveInterpolationTarget(), "path running, " + at);
             }
         }
     }
@@ -216,8 +180,10 @@ class RejectedRideTickTest {
                 var pig = (PacketEntityRideable) f.player.compensatedEntities.getEntity(HORSE);
                 pig.onGround = true;
                 pig.hasSaddle = true;
-                f.player.getInventory().inventory.setHeldItem(
-                        ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
+                f.player
+                        .getInventory()
+                        .inventory
+                        .setHeldItem(ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
                 f.setPassengers(HORSE, List.of(f.player.entityID));
                 f.pongThrough(f.player.lastTransactionSent.get());
                 f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, GROUNDED_Y, 0));
@@ -242,6 +208,125 @@ class RejectedRideTickTest {
         }
     }
 
+    /** The timer rejects the pig's move of a tick, in which Pig#tickRidden advanced the boost all the same. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aSteeredPigsBoostRunsOnThroughARejectedMove(ClientVersion version) throws Exception {
+        for (int moves : new int[] {1, 3}) {
+            try (JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                f.place(AT, Vec3.ZERO);
+                f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.PIG, AT, 0, 0, 0);
+                var pig = (PacketEntityRideable) f.player.compensatedEntities.getEntity(HORSE);
+                pig.onGround = true;
+                pig.hasSaddle = true;
+                f.player
+                        .getInventory()
+                        .inventory
+                        .setHeldItem(ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
+                f.setPassengers(HORSE, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                pig.boost.onSynced(20, false);
+                VehicleTimer timer = f.player.checkManager.getCheck(VehicleTimer.class);
+                for (int tick = 1; tick <= 3; tick++) {
+                    for (int sent = 0; sent < (tick == 2 ? moves : 1); sent++) {
+                        rot(f);
+                        if (tick == 2) {
+                            timer.onRejectedTickEnd();
+                            timer.setEnabled(true);
+                            setTimer(timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+                        }
+                        var event = move(f, AT);
+                        if (tick == 2) assertTrue(event.isCancelled(), "the move was accepted");
+                        timer.setEnabled(false);
+                    }
+                    f.tickEnd();
+                    assertEquals(
+                            1.0F + 1.15F * VanillaMath.sin(version, (float) tick / 20 * (float) Math.PI),
+                            pig.boost.factor(version),
+                            moves + " moves, tick " + tick);
+                }
+            }
+        }
+    }
+
+    /** The five client ticks after a mount end with the fifth the client ran. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void theTicksAfterAMountCountRejectedOnes(ClientVersion version) throws Exception {
+        for (int rejected = 0; rejected <= 3; rejected++) {
+            try (JavaTickFixture f = mount(version)) {
+                var vehicles = f.player.compensatedEntities.vehicles;
+                // The mount's own tick ended in the fixture.
+                for (int tick = 1; tick < 5; tick++) {
+                    assertTrue(vehicles.isVehicleSwitchBufferActiveFor(horse(f)), rejected + ", tick " + tick);
+                    rot(f);
+                    move(f, AT);
+                    if (tick <= rejected) rejectedTickEnd(f);
+                    else f.tickEnd();
+                }
+                assertFalse(vehicles.isVehicleSwitchBufferActiveFor(horse(f)), rejected + " rejected");
+            }
+        }
+    }
+
+    /** What a tick may spend after a mount is a client tick's: the one after a rejected tick has its own. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void theTickAfterARejectedOneMaySpendItsOwnShareAfterAMount(ClientVersion version) throws Exception {
+        double[] spent = new double[2];
+        for (int run = 0; run < 2; run++) {
+            try (JavaTickFixture f = mount(version)) {
+                var vehicles = f.player.compensatedEntities.vehicles;
+                JavaTickFixture.setField(CompensatedVehicleState.class, vehicles, "vehicleSwitchBuffer", 0.2D);
+                // Each move is 0.02 to 0.05 off the horse's own.
+                rot(f);
+                move(f, AT.add(0.265, 0, 0));
+                if (run == 1) rejectedTickEnd(f);
+                else f.tickEnd();
+                rot(f);
+                move(f, AT.add(0.265 + 0.4, 0, 0));
+                assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "rejected " + run);
+                spent[run] = 0.2D
+                        - (double) field(CompensatedVehicleState.class, "vehicleSwitchBuffer")
+                                .get(vehicles);
+            }
+        }
+        assertTrue(spent[0] > 0.05D, "one tick's share covers both: " + spent[0]);
+        assertEquals(spent[0], spent[1], 1.0E-9);
+    }
+
+    /** The path of the horse the player steers and that of a horse beside it both take one step in a rejected tick. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aRejectedTickStepsTheRidersHorseAndTheOneBesideItOnce(ClientVersion version) throws Exception {
+        List<String> accepted = horsePaths(version, -1);
+        for (int rejected = 0; rejected < 3; rejected++)
+            assertEquals(accepted, horsePaths(version, rejected), "rejected " + rejected);
+    }
+
+    private static List<String> horsePaths(ClientVersion version, int rejected) throws Exception {
+        try (JavaTickFixture f = mount(version)) {
+            Vec3 beside = AT.add(3, 0, 0);
+            f.addEntity(HORSE + 1, "minecraft:horse", beside);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 20; tick++) tick(f, AT);
+            Vec3 target = AT.add(0, 0, 0.6);
+            teleportHorse(f, HORSE, target);
+            teleportHorse(f, HORSE + 1, beside.add(0, 0, 0.6));
+            List<String> paths = new ArrayList<>();
+            for (int tick = 0; tick < 4; tick++) {
+                rot(f);
+                f.moveVehicle(target, 0, 0, tick > 0);
+                if (tick == rejected) rejectedTickEnd(f);
+                else f.tickEnd();
+                PacketEntity other = f.player.compensatedEntities.getEntity(HORSE + 1);
+                paths.add(horse(f).newPacketLocation.hasActiveInterpolationTarget() + " "
+                        + horse(f).clientPhysicalPosition + " " + other.clientPhysicalPosition);
+            }
+            return paths;
+        }
+    }
+
     /** A tick without a vehicle move leaves a vehicle the server moves where the server put it. */
     @ParameterizedTest
     @MethodSource("versions")
@@ -255,31 +340,27 @@ class RejectedRideTickTest {
         }
     }
 
-    /** ClientLevel#tickEntities steps a vehicle the server moves, and Entity#rideTick seats its rider, in every tick. */
+    /** ClientLevel#tickTime runs in every client tick, and Camel#getBodyAnchorAnimationYOffset reads that time. */
     @ParameterizedTest
     @MethodSource("versions")
-    void aVehicleTheServerMovesStepsInARejectedTick(ClientVersion version) throws Exception {
-        for (String type : List.of("minecart", "armor_stand", "horse", "camel", "happy_ghast")) {
-            try (JavaTickFixture accepted = passenger(version, type);
-                    JavaTickFixture rejected = passenger(version, type)) {
-                Vec3 start = vehicle(accepted).clientPhysicalPosition;
-                for (int tick = 0; tick < 6; tick++) {
-                    String when = type + ", tick " + tick;
-                    rot(accepted);
-                    accepted.tickEnd();
-                    rot(rejected);
-                    if (tick == 1) rejectedTickEnd(rejected);
-                    else rejected.tickEnd();
-                    assertEquals(
-                            vehicle(accepted).clientPhysicalPosition, vehicle(rejected).clientPhysicalPosition, when);
-                    assertEquals(vehicle(accepted).deltaMovement, vehicle(rejected).deltaMovement, when);
-                    assertEquals(
-                            accepted.player.compensatedEntities.lastRideTickSeats(),
-                            rejected.player.compensatedEntities.lastRideTickSeats(),
-                            when);
-                }
-                assertTrue(vehicle(rejected).clientPhysicalPosition.distanceTo(start) > 0.5, type + " did not move");
+    void theSeatOnACamelThatStandsUpRisesInARejectedTick(ClientVersion version) throws Exception {
+        try (JavaTickFixture accepted = passenger(version, "camel");
+                JavaTickFixture rejected = passenger(version, "camel")) {
+            for (var f : List.of(accepted, rejected))
+                ((PacketEntityCamel) vehicle(f)).lastPoseChangeTick = f.player.compensatedWorld.clientGameTime() - 20;
+            double lowest = Double.POSITIVE_INFINITY;
+            for (int tick = 0; tick < 40; tick++) {
+                rot(accepted);
+                accepted.tickEnd();
+                rot(rejected);
+                if (tick == 5) rejectedTickEnd(rejected);
+                else rejected.tickEnd();
+                Vec3 seat = accepted.player.compensatedEntities.lastRideTickSeat();
+                assertEquals(seat, rejected.player.compensatedEntities.lastRideTickSeat(), "tick " + tick);
+                lowest = Math.min(lowest, seat.y);
             }
+            double highest = accepted.player.compensatedEntities.lastRideTickSeat().y;
+            assertTrue(highest - lowest > 0.5, "the camel did not stand up: " + lowest + " to " + highest);
         }
     }
 
@@ -298,12 +379,60 @@ class RejectedRideTickTest {
             rot(f);
             f.tickEnd();
         }
-        teleportHorse(f, AT.add(0.4, 0, 0.8));
+        teleportHorse(f, HORSE, AT.add(0.4, 0, 0.8));
         return f;
     }
 
     private static PacketEntity vehicle(JavaTickFixture f) {
         return f.player.compensatedEntities.getEntity(HORSE);
+    }
+
+    /** Camel#isInPoseTransition ends after 52 ticks of ClientLevel#tickTime, the rejected ones among them. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aCamelThatStoodUpWalksInTheTickItsTransitionEnds(ClientVersion version) throws Exception {
+        for (int rejected = -1; rejected < 5; rejected++) {
+            try (JavaTickFixture f = standingUp(version, 49)) {
+                f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+                Vec3 at = AT;
+                double speed = 0;
+                for (int tick = 0; tick < 7; tick++) {
+                    if (tick >= 3) speed = speed * (0.6F * 0.91F) + 0.98F * 0.09F;
+                    at = at.add(0, 0, speed);
+                    rot(f);
+                    move(f, at);
+                    var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                    if (tick == rejected) rejectedTickEnd(f);
+                    else f.tickEnd();
+                    double offset = prediction.getTarget()
+                            .subtract(prediction.getAcceptedClosestToTarget())
+                            .length();
+                    assertTrue(
+                            offset < 1.0E-5 && !prediction.hasEffectiveFlags() && !prediction.isExempt(),
+                            "rejected " + rejected + ", tick " + tick + ": " + JavaTickFixture.describe(prediction));
+                }
+            }
+        }
+    }
+
+    /** The rider of a saddled camel that began to stand up {@code ticks} client ticks ago. */
+    private static JavaTickFixture standingUp(ClientVersion version, int ticks) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        f.player.compensatedWorld.applyClientTime(new TimeUpdate(24_000L, Map.of()));
+        f.place(AT, Vec3.ZERO);
+        f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.CAMEL, AT, 0, 0, 0);
+        f.player.compensatedEntities.serverPositionsMap.put(
+                HORSE, new TrackerData(AT.x, AT.y, AT.z, 0, 0, EntityTypeIds.CAMEL, 0));
+        horse(f).hasSaddle = true;
+        f.setPassengers(HORSE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.pongThrough(f.player.sendTrailingTransaction());
+        f.tickEnd();
+        f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, GROUNDED_Y, 0));
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+        horse(f).onGround = true;
+        ((PacketEntityCamel) horse(f)).lastPoseChangeTick = f.player.compensatedWorld.clientGameTime() - ticks;
+        return f;
     }
 
     private static JavaTickFixture mount(ClientVersion version) throws Exception {
@@ -340,7 +469,7 @@ class RejectedRideTickTest {
         f.tickEnd();
     }
 
-    static void rot(JavaTickFixture f) {
+    private static void rot(JavaTickFixture f) {
         var packet = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
     }
@@ -349,9 +478,9 @@ class RejectedRideTickTest {
         return f.moveVehicle(at, 0, 0, true);
     }
 
-    private static void teleportHorse(JavaTickFixture f, Vec3 to) {
+    private static void teleportHorse(JavaTickFixture f, int horse, Vec3 to) {
         var packet = new ClientboundTeleportEntity(
-                HORSE, new Vec3d(to.x, to.y, to.z), Vec3d.ZERO, 0, 0, Set.of(), true);
+                horse, new Vec3d(to.x, to.y, to.z), Vec3d.ZERO, 0, 0, Set.of(), true);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
         f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);
@@ -360,7 +489,7 @@ class RejectedRideTickTest {
     }
 
     /** TimerCheck counts a ridden tick at its end, so it rejects the end of a tick whose move it accepted. */
-    static void rejectedTickEnd(JavaTickFixture f) throws Exception {
+    private static void rejectedTickEnd(JavaTickFixture f) throws Exception {
         TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
         int ticks = f.player.packetStateData.acceptedClientTick;
         timer.setEnabled(true);

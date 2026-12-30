@@ -39,7 +39,7 @@ class JavaPistonOverPredictionTest {
             int piston = registry.with(registry.block("minecraft:piston").defaultState(), "facing", "up");
             world.updateBlock(BASE, piston);
             world.updateBlock(HEAD, BlockIds.STONE.defaultState());
-            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
             Vec3 beside = new Vec3(2.5, FLOOR_Y, 0.5);
             f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
             f.place(beside, new Vec3(0, FALL, 0));
@@ -63,9 +63,17 @@ class JavaPistonOverPredictionTest {
             f.place(edge, new Vec3(0, FALL, 0));
             PredictionResult stood = f.tick(edge, true);
             assertTrue(exact(stood), "stood " + describe(stood));
-            // The first pass lifts the client 0.01 over the head, which then holds it half a block up.
+            // The head lifts it by 0.51, and the fall ends on the head halfway out.
             PredictionResult next = f.tick(acknowledged ? edge : edge.add(0, 0.5, 0), true);
             assertTrue(exact(next), "next " + describe(next));
+            assertEquals(
+                    acknowledged,
+                    next.getSimulationContext()
+                            .getWorldData()
+                            .getPistonPushes()
+                            .getPistonPush()
+                            .isEmpty(),
+                    "shoved by the head");
         }
     }
 }

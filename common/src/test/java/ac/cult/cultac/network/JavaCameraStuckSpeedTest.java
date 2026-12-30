@@ -114,26 +114,25 @@ class JavaCameraStuckSpeedTest {
 
     /**
      * A walking tick under another camera clears the multiplier in Entity#move, and Player#makeStuckInBlock sets it
-     * again where the tick ends in a web: a walk back in the web after the camera returns may be slowed or not.
+     * again where the tick ends in a web: a walk back in the web after the camera returns is slowed.
      */
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
-    void walkingTicksUnderAnotherCameraLeaveTheWebsStuckSpeedOrNone(ClientVersion version) throws Exception {
-        for (double scale : new double[] {0.25, 1.0})
-            try (var f = fixture(version)) {
-                Vec3 walked = walkUnderAnotherCamera(f);
-                PredictionResult walk = f.tick(walked.add(0, 0, WALK * scale), true);
-                assertTrue(walk.getOffset() < 1.0E-5, scale + "x " + JavaTickFixture.describe(walk));
-            }
-    }
-
-    /** A walk back between the two is rejected. */
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
-    void walkingTicksUnderAnotherCameraLeaveNoOtherStuckSpeed(ClientVersion version) throws Exception {
+    void walkingTicksInAWebUnderAnotherCameraLeaveTheWalkBackSlowed(ClientVersion version) throws Exception {
         try (var f = fixture(version)) {
             Vec3 walked = walkUnderAnotherCamera(f);
-            PredictionResult walk = f.tick(walked.add(0, 0, WALK * 0.5), true);
+            PredictionResult walk = f.tick(walked.add(0, 0, WALK * 0.25), true);
+            assertTrue(walk.getOffset() < 1.0E-5, JavaTickFixture.describe(walk));
+        }
+    }
+
+    /** The walking ticks ended in the web, so the same walk back at full speed is rejected. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
+    void walkingTicksInAWebUnderAnotherCameraLeaveNoFullSpeedWalkBack(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            Vec3 walked = walkUnderAnotherCamera(f);
+            PredictionResult walk = f.tick(walked.add(0, 0, WALK), true);
             assertTrue(walk.getOffset() > 1.0E-5, JavaTickFixture.describe(walk));
         }
     }

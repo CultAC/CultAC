@@ -80,6 +80,8 @@ class ManagedConfigTest {
 
     @Test
     void theServiceAndThisServerRefuseTheSameValuesInTheSameWords() throws Exception {
+        TestConfigFiles.read(folder, "en");
+        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("warn"));
         ServerFiles files = TestConfigFiles.read(folder, "en").serverFiles();
         ConfigChecker checker = new ConfigChecker(ConfigRules.get());
         int refused = 0;
@@ -138,13 +140,13 @@ class ManagedConfigTest {
                 Revision.read(resource("pending-files.json").getAsJsonObject().getAsJsonObject("config"));
         ConfigManagerFileImpl config = run(revision);
         ManagedConfig managed = config.managed();
-        assertEquals(List.of(), managed.skipped());
+        assertEquals(List.of("client-mod-probe"), managed.skipped());
         assertEquals(List.of("acme", "cult"), config.getStringListElse("command-aliases", List.of()));
         assertEquals(List.of(), managed.kept());
         assertEquals("&6Acme &8»", config.getStringElse("prefix", ""));
         assertEquals("Speed", config.getStringElse("TimerA.displayname", ""));
         assertEquals("Plays faster than the game allows", config.getStringElse("TimerA.description", ""));
-        assertEquals(List.of("Post"), config.getStringListElse(BaseConfigManager.CHECKS_OFF_KEY, List.of()));
+        assertEquals(List.of(key("Post")), config.getStringListElse(BaseConfigManager.CHECKS_OFF_KEY, List.of()));
         assertEquals(Set.of("c:aimassist2"), managed.cloudOff());
         assertEquals(Set.of(0, 1), managed.punishments().changed());
         assertEquals(
@@ -281,6 +283,31 @@ class ManagedConfigTest {
         assertEquals(0.0005, config.getDoubleElse("Reach.threshold", 1));
     }
 
+    private static boolean tracksDisplays(ConfigManagerFileImpl config) {
+        BaseConfigManager manager = new BaseConfigManager();
+        manager.load(config);
+        return manager.isTrackDisplayEntities();
+    }
+
+    @Test
+    void theWebsitesDisplayTrackingStandsOverTheFileAndEndsWithIt() throws Exception {
+        assertFalse(tracksDisplays(TestConfigFiles.read(folder, "en")));
+        for (boolean file : new boolean[] {true, false}) {
+            FilesReportTest.set(folder.resolve("config.yml"), "track-display-entities", file);
+            for (boolean files : new boolean[] {true, false}) {
+                assertEquals(file, tracksDisplays(run(revision(files, Map.of("prefix", "pushed")))));
+                for (boolean website : new boolean[] {true, false}) {
+                    ConfigManagerFileImpl config =
+                            run(revision(files, Map.of("track-display-entities", website)));
+                    assertEquals(website, tracksDisplays(config));
+                    assertEquals(List.of(), config.managed().skipped());
+                    config.reload();
+                    assertEquals(file, tracksDisplays(config));
+                }
+            }
+        }
+    }
+
     @Test
     void oneValueThatIsNotAllowedRefusesTheWholeRevision() {
         Refused refused = assertThrows(
@@ -324,6 +351,8 @@ class ManagedConfigTest {
             punishment-check-name-version: 5
             cult-config-version: 7
             """);
+        TestConfigFiles.read(folder, "en");
+        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("warn"));
         ServerFiles files = TestConfigFiles.read(folder, "en").serverFiles();
         Map<String, Object> values = new LinkedHashMap<>(Map.of(
                 "prefix",
@@ -389,7 +418,7 @@ class ManagedConfigTest {
                 Set.of("Simulation.threshold", "Simulation.max-ceiling", "prefix", "on:Timer"),
                 Set.copyOf(config.kept()));
         assertEquals(
-                Map.of("Reach.threshold", 0.002, "checks-off", List.of("Post"), "TimerA.displayname", "Speed"),
+                Map.of("Reach.threshold", 0.002, "checks-off", List.of(key("Post")), "TimerA.displayname", "Speed"),
                 config.settings());
         assertNotNull(config.punishments());
 
@@ -437,7 +466,7 @@ class ManagedConfigTest {
             ManagedConfig config = keeping(List.of("punishments"), files, values);
             assertEquals(List.of("punishments"), config.kept(), "one word stands for all of them");
             assertNull(config.punishments(), "punishments.yml alone decides");
-            assertEquals(Map.of("prefix", "pushed", "checks-off", List.of("Timer")), config.settings());
+            assertEquals(Map.of("prefix", "pushed", "checks-off", List.of(key("Timer"))), config.settings());
         }
     }
 
@@ -462,10 +491,16 @@ class ManagedConfigTest {
     }
 
     @Test
-    void theServersFileAllowsMoreCommands() throws Exception {
+    void theServersFileSaysWhichCommandsThePortalRuns() throws Exception {
         Map<String, Object> values = Map.of(
                 "g:mine:on", true, "g:mine:steps", List.of(Map.of("at", 1, "do", "run", "cmd", "jail %player%")));
-        assertThrows(Refused.class, () -> keeping(List.of(), true, values));
+        assertEquals(
+                1, run(revision(true, values)).managed().punishments().groups().size());
+        Map<String, Object> op = Map.of(
+                "g:mine:on", true, "g:mine:steps", List.of(Map.of("at", 1, "do", "run", "cmd", "op %player%")));
+        assertThrows(Refused.class, () -> run(revision(true, op)));
+        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of());
+        assertThrows(Refused.class, () -> run(revision(true, values)));
         FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("jail"));
         assertEquals(
                 1, run(revision(true, values)).managed().punishments().groups().size());
@@ -505,7 +540,7 @@ class ManagedConfigTest {
         assertNull(config.managedPunishments());
         Object groups = config.serverFiles().written("Punishments");
         assertSame(groups, config.written("Punishments"));
-        assertEquals(List.of("Post"), config.getStringListElse("checks-off", List.of()));
+        assertEquals(List.of(key("Post")), config.getStringListElse("checks-off", List.of()));
     }
 
     @Test
@@ -592,6 +627,38 @@ class ManagedConfigTest {
                     flags(server, key("Timer"), 5));
             assertTrue(server.checks().get(key("Post")).isEnabled(), "the checks of the group still run");
         }
+    }
+
+    /** A command only the server knew comes back from the portal as it is in the file, or as somebody changed it. */
+    @Test
+    void aCommandOfTheFileIsRunAsItIsAndAsThePortalChangesIt() throws Exception {
+        messages();
+        write("punishments.yml", """
+            Punishments:
+              Speed:
+                checks: ["Timer"]
+                commands: ["1:0 lp user %player% parent add slow", "2:0 staffwarn %player%"]
+            punishment-check-name-version: 5
+            cult-config-version: 7
+            """);
+        Map<String, Object> lp = Map.of("at", 1, "do", "run", "cmd", "lp user %player% parent add slow");
+        List<Map<String, Object>> same = List.of(lp, Map.of("at", 2, "do", "run", "cmd", "staffwarn %player%"));
+        assertNull(run(revision(true, Map.of("g:speed:steps", same))).managed().punishments());
+        Map<String, Object> changed = Map.of(
+                "g:speed:steps", List.of(lp, Map.of("at", 2, "do", "run", "cmd", "staffwarn %player% Timer")));
+        try (FlagServer server = new FlagServer(run(revision(true, changed)))) {
+            assertEquals(
+                    List.of(
+                            "1 due lp user Flagged parent add slow",
+                            "1 ran lp user Flagged parent add slow",
+                            "2 due staffwarn Flagged Timer",
+                            "2 ran staffwarn Flagged Timer"),
+                    flags(server, key("Timer"), 2));
+        }
+        Map<String, Object> more = Map.of(
+                "g:speed:steps",
+                List.of(Map.of("at", 1, "do", "run", "cmd", "lp user %player% permission set *")));
+        assertThrows(Refused.class, () -> run(revision(true, more)));
     }
 
     /** The checks of a group stand in its file, and a check that may not punish any more is left out of the values. */

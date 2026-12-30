@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Test;
  * client sinking through a cobweb travels in it until it applies the correction.
  */
 class WithheldBucketWaterTest {
-    // The recorded positions, moved by (0, 2, -9984) onto the fixture's loaded chunks.
+    // Sink positions through the cobweb, offset by (DY, DZ) onto the fixture's loaded chunks.
     private static final double DY = 2;
     private static final double DZ = -9984;
     private static final BlockPos WEB = new BlockPos(-1, 62 + (int) DY, 9991 + (int) DZ);
@@ -42,46 +42,45 @@ class WithheldBucketWaterTest {
         }
     }
 
-    // move_player_pos_rot of seqs 3623..3631.
-    private static final Move M3623 = new Move(
-            -0.42164188573755673, 62.82758039853113, 9991.636828187948, -140.77001953125F, 38.08771514892578F);
-    private static final Move M3624 =
-            new Move(-0.4212119441032326, 62.82366039839643, 9991.64180966792, -139.93421936035156F, 34.86399841308594F);
-    private static final Move M3625 =
+    private static final Move SINK_0 =
+            new Move(-0.42164188573755673, 62.82758039853113, 9991.636828187948, -140.77001953125F, 38.08771514892578F);
+    private static final Move SINK_1 = new Move(
+            -0.4212119441032326, 62.82366039839643, 9991.64180966792, -139.93421936035156F, 34.86399841308594F);
+    private static final Move SINK_2 =
             new Move(-0.4174164559593096, 62.81974039826172, 9991.644908743516, -140.77001953125F, 36.41615295410156F);
-    private static final Move M3626 = new Move(
+    private static final Move SINK_3 = new Move(
             -0.41298070141070026, 62.815820398127016, 9991.6469905892, -154.85887145996094F, 50.62440490722656F);
-    private static final Move M3627 = new Move(
-            -0.408091202833403, 62.81190039799231, 9991.646669957594, -183.7529754638672F, 71.87709045410156F);
-    private static final Move M3628 = new Move(
+    private static final Move USE_TICK =
+            new Move(-0.408091202833403, 62.81190039799231, 9991.646669957594, -183.7529754638672F, 71.87709045410156F);
+    private static final Move AFTER_USE_1 = new Move(
             -0.408091202833403, 62.811650397988586, 9991.646669957594, -185.42454528808594F, 72.83226776123047F);
-    private static final Move M3629 = new Move(
+    private static final Move AFTER_USE_2 = new Move(
             -0.40763851004810664, 62.81140039798486, 9991.651549001494, -185.30514526367188F, 72.83226776123047F);
-    private static final Move M3630 = new Move(
+    private static final Move AFTER_USE_3 = new Move(
             -0.40719564137781983, 62.81115039798114, 9991.65642894699, -185.1857452392578F, 72.83226776123047F);
-    private static final Move M3631 = new Move(
+    private static final Move AFTER_USE_4 = new Move(
             -0.4067022685946902, 62.81090039797741, 9991.661304045121, -185.78274536132812F, 73.19046783447266F);
 
     @Test
     void theWithheldWaterSlowsTheSinkThroughTheCobweb() throws Exception {
         try (var f = sinking()) {
             useWithheldBucket(f);
-            assertExact(f, M3627);
+            assertExact(f, USE_TICK);
             f.input(new ServerboundPlayerInput(false, false, false, false, false, false, true));
-            assertExact(f, M3628);
+            assertExact(f, AFTER_USE_1);
             f.input(new ServerboundPlayerInput(false, true, false, false, false, false, true));
-            assertExact(f, M3629);
-            assertExact(f, M3630);
-            assertExact(f, M3631);
+            assertExact(f, AFTER_USE_2);
+            assertExact(f, AFTER_USE_3);
+            assertExact(f, AFTER_USE_4);
         }
     }
 
     @Test
     void aClientClaimingWaterItNeverPlacedFlags() throws Exception {
         try (var f = sinking()) {
-            assertExact(f, M3627);
+            assertExact(f, USE_TICK);
             f.input(new ServerboundPlayerInput(false, false, false, false, false, false, true));
-            JavaTickFixture.assertRejected(tick(f, M3628), "VerticalOffset");
+            JavaTickFixture.assertRejected(tick(f, AFTER_USE_1), "VerticalOffset");
         }
     }
 
@@ -89,14 +88,13 @@ class WithheldBucketWaterTest {
     void aClientKeepingTheWaterAfterItsCorrectionFlags() throws Exception {
         try (var f = sinking()) {
             int sequence = useWithheldBucket(f);
-            assertExact(f, M3627);
-            f.player.compensatedWorld.handlePredictionConfirmation(
-                    sequence, f.player.lastTransactionReceived.get());
+            assertExact(f, USE_TICK);
+            f.player.compensatedWorld.handlePredictionConfirmation(sequence, f.player.lastTransactionReceived.get());
             assertTrue(!f.player.compensatedWorld.holdsClientOnly(), "the correction ends the client's water");
             f.input(new ServerboundPlayerInput(false, false, false, false, false, false, true));
-            assertExact(f, M3628);
+            assertExact(f, AFTER_USE_1);
             f.input(new ServerboundPlayerInput(false, true, false, false, false, false, true));
-            JavaTickFixture.assertRejected(tick(f, M3629), "VerticalOffset");
+            JavaTickFixture.assertRejected(tick(f, AFTER_USE_2), "VerticalOffset");
         }
     }
 
@@ -104,11 +102,11 @@ class WithheldBucketWaterTest {
     void aClientJumpingInItsWithheldWaterIsReturnedToTheServersPosition() throws Exception {
         try (var f = sinking()) {
             useWithheldBucket(f);
-            assertExact(f, M3627);
+            assertExact(f, USE_TICK);
             f.input(new ServerboundPlayerInput(false, false, false, false, true, false, true));
             // LivingEntity#jumpInLiquid on the -0.005 the water left, moved at the cobweb's 0.05F.
             double rise = (-0.08 / 16.0 + 0.04F) * 0.05F;
-            Move swum = new Move(M3627.x, M3627.y + rise, M3627.z, M3628.yaw, M3628.pitch);
+            Move swum = new Move(USE_TICK.x, USE_TICK.y + rise, USE_TICK.z, AFTER_USE_1.yaw, AFTER_USE_1.pitch);
             PredictionResult result = tick(f, swum);
             assertTrue(result.isClientOnlyWorld(), JavaTickFixture.describe(result));
             assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
@@ -121,29 +119,31 @@ class WithheldBucketWaterTest {
         f.player.setExperimentalChecks(false);
         plains(f, WEB.getX() >> 4, WEB.getZ() >> 4);
         f.player.compensatedWorld.updateBlock(WEB, state("cobweb"));
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.player
                 .getInventory()
                 .inventory
                 .getInventoryStorage()
-                .setItem(Inventory.HOTBAR_OFFSET + WATER_SLOT, ItemUtil.modelItems().stack("minecraft:water_bucket", 1));
+                .setItem(
+                        Inventory.HOTBAR_OFFSET + WATER_SLOT,
+                        ItemUtil.modelItems().stack("minecraft:water_bucket", 1));
         f.player.getInventory().selectHotbarSlot(WATER_SLOT);
-        f.place(M3623.at(), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+        f.place(SINK_0.at(), new Vec3(0, JavaTickFixture.RESTING_Y, 0));
         f.input(new ServerboundPlayerInput(false, true, false, true, false, false, true));
-        tick(f, M3624);
+        tick(f, SINK_1);
         f.input(new ServerboundPlayerInput(false, false, false, true, false, false, true));
-        tick(f, M3625);
-        assertExact(f, M3626);
+        tick(f, SINK_2);
+        assertExact(f, SINK_3);
         return f;
     }
 
     /** A bucket use the server rejects: the client keeps its own water until it applies the correction. */
     private static int useWithheldBucket(JavaTickFixture f) {
-        f.player.xRot = M3627.yaw;
-        f.player.yRot = M3627.pitch;
-        f.player.packetStateData.clientSidePosition = M3626.at();
+        f.player.xRot = USE_TICK.yaw;
+        f.player.yRot = USE_TICK.pitch;
+        f.player.packetStateData.clientSidePosition = SINK_3.at();
         int sequence = f.player.compensatedWorld.clientPredictionSequence() + 1;
-        var use = new ServerboundUseItem(Hand.MAIN_HAND, sequence, M3627.yaw, M3627.pitch);
+        var use = new ServerboundUseItem(Hand.MAIN_HAND, sequence, USE_TICK.yaw, USE_TICK.pitch);
         f.player.compensatedWorld.advanceClientPredictionSequence(sequence);
         var prediction = PlaceHandler.handleWithheldUseItem(f.player, use);
         f.player.blockActionReconciler.rejectUse(use, prediction);
@@ -164,7 +164,7 @@ class WithheldBucketWaterTest {
     }
 
     /** The overworld's plains in the chunk, which BucketItem#emptyContents reads for WATER_EVAPORATES. */
-    private static void plains(JavaTickFixture f, int chunkX, int chunkZ) throws Exception {
+    static void plains(JavaTickFixture f, int chunkX, int chunkZ) throws Exception {
         var world = f.player.compensatedWorld;
         int[][] palettes = new int[world.getLastClientboundSectionCount()][64];
         int plains = ModelRegistryNamesState.defaults().id("minecraft:worldgen/biome", "minecraft:plains");

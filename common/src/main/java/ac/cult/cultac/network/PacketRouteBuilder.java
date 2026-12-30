@@ -5,6 +5,7 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ public final class PacketRouteBuilder {
     private final Map<PacketType<?>, List<SendRegistration>> sends = new HashMap<>();
     // Handlers added while this is set are CultAC's own, which keep no event past their handler.
     boolean own;
+    private Scope scope = Scope.EVERYWHERE;
 
     public PacketRouteBuilder(PacketHandlerScanner scanner) {
         this.scanner = Objects.requireNonNull(scanner);
@@ -34,10 +36,49 @@ public final class PacketRouteBuilder {
         return copy;
     }
 
+    /**
+     * Where a handler runs. The packets that move a client between servers ({@link PacketRoutes#SWITCHES}) reach every
+     * handler but the {@link #LOBBY} ones, whatever its scope.
+     */
+    public enum Scope {
+        EVERYWHERE,
+        /** Not while the player is on a lobby server; see {@link LobbyMode}. */
+        CHECKED,
+        /** Only while the player is on a lobby server. */
+        LOBBY;
+
+        boolean runs(PacketType<?> type, boolean lobby) {
+            return switch (this) {
+                case EVERYWHERE -> true;
+                case CHECKED -> !lobby || PacketRoutes.SWITCHES.contains(type);
+                case LOBBY -> lobby;
+            };
+        }
+    }
+
+    /** The scope of the handlers added from here on. */
+    public void scope(Scope scope) {
+        this.scope = Objects.requireNonNull(scope);
+    }
+
     public enum ReceiveStage {
         EARLY,
         ORDINARY,
         CONNECTION
+    }
+
+    public void receiveOpaque(
+            List<PacketType<Opaque>> types, PacketListenerPriority priority, PacketReceiveHandler<Opaque> handler) {
+        Objects.requireNonNull(handler);
+        for (var type : types) {
+            if (!type.isOpaque()) throw new IllegalArgumentException("Not an opaque family: " + type);
+            if (type.direction() != PacketDirection.SERVERBOUND)
+                throw new IllegalArgumentException("Not a serverbound family: " + type);
+            scanner.supports(type);
+        }
+        for (var type : types) {
+            receive(type, priority, handler);
+        }
     }
 
     public PacketHandlerScanner scanner() {
@@ -169,7 +210,7 @@ public final class PacketRouteBuilder {
             throw new IllegalArgumentException("Not serverbound: " + type);
         if (scanner.supports(type))
             receives.computeIfAbsent(type, ignored -> new ArrayList<>())
-                    .add(new ReceiveRegistration(priority, stage, handler, own));
+                    .add(new ReceiveRegistration(priority, stage, handler, own, scope));
     }
 
     private void addSend(
@@ -183,7 +224,7 @@ public final class PacketRouteBuilder {
             throw new IllegalArgumentException("Not clientbound: " + type);
         if (scanner.supports(type))
             sends.computeIfAbsent(type, ignored -> new ArrayList<>())
-                    .add(new SendRegistration(priority, handler, connection, own));
+                    .add(new SendRegistration(priority, handler, connection, own, scope));
     }
 
     public Map<PacketType<?>, PacketReceiveRoute<Object>> receiveRoutes(ReceiveStage stage) {
@@ -224,10 +265,14 @@ public final class PacketRouteBuilder {
                         .toArray(PacketSendHandler[]::new));
     }
 
-    PacketRoutes compile() {
+    /** The routes of a connection whose player is on a lobby server, or on any other. */
+    PacketRoutes compile(boolean lobby) {
         var runtime = scanner.runtime();
         var entries = new PacketDispatcher.Route[runtime.slotCount()];
-        receives.forEach((type, registrations) -> {
+        receives.forEach((type, all) -> {
+            var registrations =
+                    all.stream().filter(r -> r.scope().runs(type, lobby)).toList();
+            if (registrations.isEmpty()) return;
             var route = new PacketDispatcher.ReceiveRoute<ServerboundPacket>(
                     compileReceive(registrations, ReceiveStage.EARLY),
                     compileReceive(registrations, ReceiveStage.ORDINARY),
@@ -235,16 +280,27 @@ public final class PacketRouteBuilder {
             boolean own = registrations.stream().allMatch(ReceiveRegistration::own);
             entries[runtime.slot(type)] = new PacketDispatcher.Route(type, route, null, own);
         });
-        sends.forEach((type, registrations) -> {
+        sends.forEach((type, all) -> {
+            var registrations =
+                    all.stream().filter(r -> r.scope().runs(type, lobby)).toList();
+            if (registrations.isEmpty()) return;
             boolean own = registrations.stream().allMatch(SendRegistration::own);
             entries[runtime.slot(type)] = new PacketDispatcher.Route(type, null, compileSend(registrations), own);
         });
-        return new PacketRoutes(runtime, entries);
+        return new PacketRoutes(runtime, entries, lobby);
     }
 
     private record ReceiveRegistration(
-            PacketListenerPriority priority, ReceiveStage stage, PacketReceiveHandler<Object> handler, boolean own) {}
+            PacketListenerPriority priority,
+            ReceiveStage stage,
+            PacketReceiveHandler<Object> handler,
+            boolean own,
+            Scope scope) {}
 
     private record SendRegistration(
-            PacketListenerPriority priority, PacketSendHandler<Object> handler, boolean connection, boolean own) {}
+            PacketListenerPriority priority,
+            PacketSendHandler<Object> handler,
+            boolean connection,
+            boolean own,
+            Scope scope) {}
 }

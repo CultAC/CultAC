@@ -24,7 +24,7 @@ class ClientItemUseRestartTest {
     private static final ClientVersion VERSION = ClientVersion.V_1_21_11;
 
     @Test
-    void aRestartAddsOnlyItsMultiplierToTheSnapshot() {
+    void aRestartChangesOnlyTheSlowestMultiplier() {
         var food = food();
         var restarted = restartedAndCompleted(food);
         var completed = new ClientItemUseState();
@@ -32,17 +32,15 @@ class ClientItemUseRestartTest {
         completed.release();
         var snapshot = prepare(restarted, food);
         var base = prepare(completed, food);
-        assertEquals(List.of(1.0F, 0.2F), snapshot.multipliers());
-        assertEquals(List.of(1.0F), base.multipliers());
+        assertEquals(0.2F, snapshot.slowestMultiplier());
+        assertEquals(1.0F, base.slowestMultiplier());
         assertEquals(base.session(), snapshot.session());
         assertEquals(base.legalMultiplier(), snapshot.legalMultiplier());
         assertEquals(base.requiredMultiplier(), snapshot.requiredMultiplier());
-        assertEquals(base.slowestMultiplier(), snapshot.slowestMultiplier());
         assertEquals(base.canSprint(), snapshot.canSprint());
         assertEquals(base.required(), snapshot.required());
         assertEquals(base.definitelyUsing(), snapshot.definitelyUsing());
-        assertEquals(base.possiblyUsing(), snapshot.possiblyUsing());
-        assertEquals(base.possiblyBlocksSprint(), snapshot.possiblyBlocksSprint());
+        assertEquals(base.endedMultiplier(), snapshot.endedMultiplier());
     }
 
     @Test
@@ -78,7 +76,7 @@ class ClientItemUseRestartTest {
         state.restarted(Hand.MAIN_HAND, SimItemStack.EMPTY, SEQUENCE, 0);
         state.release();
         state.completionHandled();
-        assertEquals(List.of(1.0F), prepare(state, food).multipliers());
+        assertEquals(1.0F, prepare(state, food).slowestMultiplier());
     }
 
     /** The cap counts a 32-tick use as the server's LivingEntity#updateUsingItem does: its first 31 ticks slowed. */
@@ -86,9 +84,9 @@ class ClientItemUseRestartTest {
     void aRestartedConsumableEndsWhenItsUseDurationHasPassed() {
         var food = food();
         var state = restartedAndCompleted(food, 10);
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, food, 10).multipliers());
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, food, 40).multipliers());
-        assertEquals(List.of(1.0F), prepare(state, food, 41).multipliers());
+        assertEquals(0.2F, prepare(state, food, 10).slowestMultiplier());
+        assertEquals(0.2F, prepare(state, food, 40).slowestMultiplier());
+        assertEquals(1.0F, prepare(state, food, 41).slowestMultiplier());
         assertEquals(0, state.openRestarts());
     }
 
@@ -99,8 +97,8 @@ class ClientItemUseRestartTest {
         quick.setComponent("minecraft:consumable", CanonicalSnbt.parse("{consume_seconds:0.5f}"));
         assertEquals(10, ClientItemUseState.duration(quick));
         var state = restartedAndCompleted(quick, 0);
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, quick, 8).multipliers());
-        assertEquals(List.of(1.0F), prepare(state, quick, 9).multipliers());
+        assertEquals(0.2F, prepare(state, quick, 8).slowestMultiplier());
+        assertEquals(1.0F, prepare(state, quick, 9).slowestMultiplier());
     }
 
     @Test
@@ -108,7 +106,7 @@ class ClientItemUseRestartTest {
         var food = food();
         var state = restartedAndCompleted(food);
         state.serverAnswered(SEQUENCE);
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, food, 1).multipliers());
+        assertEquals(0.2F, prepare(state, food, 1).slowestMultiplier());
     }
 
     @Test
@@ -116,9 +114,9 @@ class ClientItemUseRestartTest {
         var bow = bow();
         var state = restartedAndCompleted(bow);
         state.serverAnswered(SEQUENCE - 1);
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, bow, 0).multipliers());
+        assertEquals(0.2F, prepare(state, bow, 0).slowestMultiplier());
         state.serverAnswered(SEQUENCE);
-        assertEquals(List.of(1.0F), prepare(state, bow, 1).multipliers());
+        assertEquals(1.0F, prepare(state, bow, 1).slowestMultiplier());
     }
 
     /** A trident's own use duration precedes its consumable component, so its restart is held until a release. */
@@ -127,9 +125,9 @@ class ClientItemUseRestartTest {
         var trident = ItemUtil.modelItems().stack("minecraft:trident", 1);
         trident.setComponent("minecraft:consumable", CanonicalSnbt.parse("{consume_seconds:0.5f}"));
         var state = restartedAndCompleted(trident);
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, trident, 0).multipliers());
+        assertEquals(0.2F, prepare(state, trident, 0).slowestMultiplier());
         state.serverAnswered(SEQUENCE);
-        assertEquals(List.of(1.0F), prepare(state, trident, 1).multipliers());
+        assertEquals(1.0F, prepare(state, trident, 1).slowestMultiplier());
     }
 
     /** One entry per hand and item; the latest use_item replaces it and starts its timer again. */
@@ -150,8 +148,8 @@ class ClientItemUseRestartTest {
         state.completionHandled();
         state.serverAnswered(last);
         assertEquals(2, state.openRestarts());
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, food, 35).multipliers());
-        assertEquals(List.of(1.0F), prepare(state, food, 36).multipliers());
+        assertEquals(0.2F, prepare(state, food, 35).slowestMultiplier());
+        assertEquals(1.0F, prepare(state, food, 36).slowestMultiplier());
         assertEquals(0, state.openRestarts());
     }
 
@@ -160,7 +158,7 @@ class ClientItemUseRestartTest {
         var food = food();
         var state = restartedAndCompleted(food);
         state.clientReleased();
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, food).multipliers());
+        assertEquals(0.2F, prepare(state, food).slowestMultiplier());
     }
 
     @Test
@@ -168,7 +166,7 @@ class ClientItemUseRestartTest {
         var bow = bow();
         var state = restartedAndCompleted(bow);
         state.clientReleased();
-        assertEquals(List.of(1.0F), prepare(state, bow).multipliers());
+        assertEquals(1.0F, prepare(state, bow).slowestMultiplier());
     }
 
     @Test
@@ -176,7 +174,7 @@ class ClientItemUseRestartTest {
         var food = food();
         var state = restartedAndCompleted(food);
         state.reset();
-        assertEquals(List.of(1.0F), prepare(state, food).multipliers());
+        assertEquals(1.0F, prepare(state, food).slowestMultiplier());
     }
 
     /** LocalPlayer#canStartSprinting requires !isSlowDueToUsingItem. */
@@ -185,11 +183,11 @@ class ClientItemUseRestartTest {
         var food = food();
         var state = restartedAndCompleted(food);
         state.startedSprinting(VERSION);
-        assertEquals(List.of(1.0F), prepare(state, food).multipliers());
+        assertEquals(1.0F, prepare(state, food).slowestMultiplier());
         var bow = bow();
         var held = restartedAndCompleted(bow);
         held.startedSprinting(VERSION);
-        assertEquals(List.of(1.0F), prepare(held, bow).multipliers());
+        assertEquals(1.0F, prepare(held, bow).slowestMultiplier());
     }
 
     /** UseEffects#canSprint lets the client start sprinting while it uses the item. */
@@ -202,7 +200,7 @@ class ClientItemUseRestartTest {
                         JsonParser.parseString("{\"can_sprint\":true,\"speed_multiplier\":0.5}")));
         var state = restartedAndCompleted(food);
         state.startedSprinting(VERSION);
-        assertEquals(List.of(1.0F, 0.5F), prepare(state, food).multipliers());
+        assertEquals(0.5F, prepare(state, food).slowestMultiplier());
     }
 
     @Test
@@ -211,30 +209,26 @@ class ClientItemUseRestartTest {
         var main = mainHandRestart(food);
         main.claimedSlotChanged(0);
         assertEquals(
-                List.of(1.0F, 0.2F),
+                0.2F,
                 main.prepare(1, 3, VERSION, food, SimItemStack.EMPTY, hotbar(food))
-                        .multipliers());
+                        .slowestMultiplier());
     }
 
     @Test
     void aSlotChangeKeepsAMainHandRestartWhileTheHandHoldsItsItem() {
         // LivingEntity#updatingUsingItem compares the item, not the slot.
         var bow = bow();
-        var offhand = restartedAndCompleted(bow);
-        offhand.claimedSlotChanged(0);
-        assertEquals(List.of(1.0F, 0.2F), prepare(offhand, bow).multipliers());
-
         var main = mainHandRestart(bow);
         main.claimedSlotChanged(0);
         assertEquals(
-                List.of(1.0F, 0.2F),
+                0.2F,
                 main.prepare(1, 3, VERSION, bow, SimItemStack.EMPTY, hotbar(bow))
-                        .multipliers());
+                        .slowestMultiplier());
         var stone = ItemUtil.modelItems().stack("minecraft:stone", 1);
         assertEquals(
-                List.of(1.0F),
+                1.0F,
                 main.prepare(2, 3, VERSION, stone, SimItemStack.EMPTY, hotbar(stone))
-                        .multipliers());
+                        .slowestMultiplier());
     }
 
     @Test
@@ -242,9 +236,9 @@ class ClientItemUseRestartTest {
         var food = food();
         var state = restartedAndCompleted(food);
         assertEquals(
-                List.of(1.0F, 0.2F),
+                0.2F,
                 prepare(state, ItemUtil.modelItems().stack("minecraft:stone", 1))
-                        .multipliers());
+                        .slowestMultiplier());
     }
 
     @Test
@@ -252,18 +246,18 @@ class ClientItemUseRestartTest {
         var bow = bow();
         var state = restartedAndCompleted(bow);
         assertEquals(
-                List.of(1.0F),
+                1.0F,
                 prepare(state, ItemUtil.modelItems().stack("minecraft:stone", 1))
-                        .multipliers());
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, bow, 1).multipliers());
+                        .slowestMultiplier());
+        assertEquals(0.2F, prepare(state, bow, 1).slowestMultiplier());
     }
 
     @Test
     void aRestartOfTheLastItemKeepsItsMultiplierOnceTheHandIsEmpty() {
         var state = restartedAndCompleted(food());
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, SimItemStack.EMPTY).multipliers());
+        assertEquals(0.2F, prepare(state, SimItemStack.EMPTY).slowestMultiplier());
         state.serverAnswered(SEQUENCE);
-        assertEquals(List.of(1.0F, 0.2F), prepare(state, SimItemStack.EMPTY, 1).multipliers());
+        assertEquals(0.2F, prepare(state, SimItemStack.EMPTY, 1).slowestMultiplier());
     }
 
     @Test
@@ -273,14 +267,17 @@ class ClientItemUseRestartTest {
         state.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
         state.completionSent();
         state.restarted(Hand.OFF_HAND, food, SEQUENCE, 0);
-        assertEquals(List.of(0.2F), prepare(state, food).multipliers());
+        assertEquals(0.2F, prepare(state, food).slowestMultiplier());
     }
 
     private static ClientItemUseState restartedAndCompleted(SimItemStack restartedStack) {
         return restartedAndCompleted(restartedStack, 0);
     }
 
-    /** A held offhand food use whose completion is in flight, restarted with {@code restartedStack}, then the completion handled. */
+    /**
+     * A held offhand food use whose completion is in flight, restarted with {@code restartedStack}, then the completion
+     * handled.
+     */
     private static ClientItemUseState restartedAndCompleted(SimItemStack restartedStack, int tick) {
         var state = new ClientItemUseState();
         var food = food();
@@ -305,9 +302,9 @@ class ClientItemUseRestartTest {
         main.release();
         main.completionHandled();
         assertEquals(
-                List.of(1.0F, 0.2F),
+                0.2F,
                 main.prepare(0, 3, VERSION, restartedStack, SimItemStack.EMPTY, hotbar(restartedStack))
-                        .multipliers());
+                        .slowestMultiplier());
         return main;
     }
 

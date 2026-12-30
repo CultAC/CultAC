@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.chat;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -13,6 +14,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundCommandSuggestion;
         stableKey = "cult.exploit.blank_tab_complete",
         description = "Sent a tab complete packet with no command or input text",
         experimental = true)
+@RunsInLobby
 public class ChatA extends Check implements CheckListener {
     public ChatA(CultPlayer player) {
         super(player);

@@ -65,19 +65,24 @@ class VehicleMountResyncTest {
         }
     }
 
-    /** End rods close the corner on +x and +z, their faces flush with the boat's box. */
+    /**
+     * End rods close the corner on +x and +z, their faces flush with the boat's box. No nudge is clear of the pocket, so
+     * the resync goes alone at the resting position, and the boat paddled into the corner stays there.
+     */
     @Test
-    void aBoatInAClosedPocketReturnsToItsRestingPositionWithinTheResyncBundle() throws Exception {
+    void aBoatInAClosedPocketIsResyncedAtItsRestingPositionAndPaddlesInPlace() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
-            assertEquals(CORNER, mount(f, true));
+            Vec3 resync = mount(f, true);
+            assertEquals(CORNER, resync);
+            for (int tick = 0; tick < 4; tick++) assertVehicleExact(paddleTick(f, resync), tick);
         }
     }
 
     /**
      * Walls on -x and -z of the corner, with {@code pocket} end rods on +x and +z, the boat resting in it and the rider
-     * holding forward; the server's set_passengers, and for a resync the client's answer to its proof and
-     * handleMoveVehicle's echoes. The bundled nudge forces a snap, then the second packet restores the resting
-     * position before a client tick can collide or travel there.
+     * holding forward; the server's set_passengers, and handleMoveVehicle's echoes before the client's answer to its
+     * proof. Outside the pocket the bundled nudge forces a snap, then the second packet restores the resting position
+     * before a client tick can collide or travel there.
      */
     private static @Nullable Vec3 mount(JavaTickFixture f, boolean pocket) {
         int endRod = DataTables.defaults().registry().block("minecraft:end_rod").defaultState();
@@ -92,7 +97,7 @@ class VehicleMountResyncTest {
                 f.player.compensatedWorld.updateBlock(new BlockPos(0, y, 1), endRod);
             }
         }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(new Vec3(1.5, FLOOR_Y, 1.5), Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, CORNER, BOAT_YAW, 0, 0);
         f.player.compensatedEntities.getEntity(BOAT).onGround = true;
@@ -111,13 +116,15 @@ class VehicleMountResyncTest {
                 .filter(ClientboundMoveVehicle.class::isInstance)
                 .map(ClientboundMoveVehicle.class::cast)
                 .toList();
-        assertEquals(2, moves.size());
-        assertTrue(new Vec3(
-                                moves.getFirst().position().x(),
-                                moves.getFirst().position().y(),
-                                moves.getFirst().position().z())
-                        .distanceTo(CORNER)
-                > 1.0E-5F);
+        assertEquals(pocket ? 1 : 2, moves.size());
+        if (!pocket) {
+            assertTrue(new Vec3(
+                                    moves.getFirst().position().x(),
+                                    moves.getFirst().position().y(),
+                                    moves.getFirst().position().z())
+                            .distanceTo(CORNER)
+                    > 1.0E-5F);
+        }
         Vec3 resync = null;
         for (var move : moves) {
             resync = new Vec3(

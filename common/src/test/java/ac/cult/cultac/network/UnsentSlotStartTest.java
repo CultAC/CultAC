@@ -16,9 +16,11 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
@@ -49,8 +51,179 @@ class UnsentSlotStartTest {
     private static final int SHOVEL_SLOT = 8;
     private static final int STICK_SLOT = 2;
     private static final int SHEARS_SLOT = 3;
+    private static final int SWORD_SLOT = 5;
     /** Efficiency IV's mining_efficiency, which the client holds from the pickaxe. */
     private static final double PICKAXE_EFFICIENCY = 17;
+
+    /** A sword mines leaves at 1.5. Instant damage needs 0.2 * 30, so the synced bonus must reach 4.5. */
+    @Test
+    void useBehindLeavesProvesThePreviousTicksHotbarBreak() throws Exception {
+        for (double efficiency : new double[] {4.5, 4.49}) {
+            try (var s = Session.withBreakChecks(LATE)) {
+                var digs = swordOnLeaves(s, efficiency);
+                digs.start(AT_EYES);
+                s.swing();
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s);
+
+                if (efficiency == 4.5) {
+                    assertTrue(s.flags.isEmpty(), s.flags.toString());
+                    assertEquals(AIR, s.world(AT_EYES));
+                    for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+                    assertEquals(LEAVES, s.world(AT_EYES));
+                } else {
+                    assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                    assertEquals(LEAVES, s.world(AT_EYES));
+                }
+            }
+        }
+    }
+
+    @Test
+    void useCannotSeeThroughLeavesInTheDigTickOrAfterAcknowledgement() throws Exception {
+        for (boolean sameTick : new boolean[] {true, false}) {
+            try (var s = Session.withBreakChecks(0)) {
+                var digs = swordOnLeaves(s, PICKAXE_EFFICIENCY);
+                digs.start(AT_EYES);
+                s.swing();
+                if (!sameTick) s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s);
+                assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                assertEquals(LEAVES, s.world(AT_EYES));
+            }
+        }
+    }
+
+    /** An instant replacement leaves the old dig active until continueAttack(false) stops it. */
+    @Test
+    void stoppingTheOldDigDoesNotUndoAnInstantReplacement() throws Exception {
+        for (var version : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
+            try (var s = Session.withBreakChecks(LATE)) {
+                var digs = swordOnLeaves(s, 4.5);
+                JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
+                replaceDig(s, digs);
+                digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s, 3);
+                assertTrue(s.flags.isEmpty(), s.flags.toString());
+                assertEquals(AIR, s.world(AT_EYES));
+                for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+                assertEquals(LEAVES, s.world(AT_EYES));
+            }
+        }
+    }
+
+    @Test
+    void stoppingASlowOrAcknowledgedReplacementLeavesTheBlockInTheWay() throws Exception {
+        for (int delay : new int[] {LATE, 0}) {
+            try (var s = Session.withBreakChecks(delay)) {
+                var digs = swordOnLeaves(s, delay == LATE ? 4.49 : 4.5);
+                replaceDig(s, digs);
+                digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s, 3);
+                assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                assertEquals(LEAVES, s.world(AT_EYES));
+            }
+        }
+    }
+
+    @Test
+    void onlyTheImmediateStopOfTheOldTargetCanLeaveAReplacementBreak() throws Exception {
+        for (boolean interrupted : new boolean[] {true, false}) {
+            try (var s = Session.withBreakChecks(LATE)) {
+                var digs = swordOnLeaves(s, 4.5);
+                replaceDig(s, digs);
+                if (interrupted) s.swing();
+                digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, interrupted ? AT_EYES : BEHIND, Direction.DOWN);
+                s.endTick();
+                digs.select(SWORD_SLOT);
+                useBehind(s, 3);
+                assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+                assertEquals(LEAVES, s.world(AT_EYES));
+            }
+        }
+    }
+
+    @Test
+    void pickingTheAbortedBlockAgainKeepsItInTheLevel() throws Exception {
+        try (var s = Session.withBreakChecks(LATE)) {
+            var digs = swordOnLeaves(s, 4.5);
+            replaceDig(s, digs);
+            digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+            s.endTick();
+            digs.select(SWORD_SLOT);
+            s.f.player.xRot = -90F;
+            s.f.player.yRot = 0F;
+            s.recordedUses(AT_EYES, Direction.WEST, new Vec3d(0, START.y + 1.62F - AT_EYES.getY(), 0.5), 3);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(LEAVES, s.world(AT_EYES));
+        }
+    }
+
+    @Test
+    void releasingAnOrdinaryDigBeforeScrollingDoesNotBreakTheBlock() throws Exception {
+        try (var s = Session.withBreakChecks(LATE)) {
+            var digs = swordOnLeaves(s, 4.5);
+            digs.start(AT_EYES);
+            s.swing();
+            digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES, Direction.DOWN);
+            s.endTick();
+            digs.select(SWORD_SLOT);
+            useBehind(s);
+            assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+            assertEquals(LEAVES, s.world(AT_EYES));
+        }
+    }
+
+    private static void replaceDig(Session s, Digs digs) {
+        digs.start(AT_EYES);
+        s.swing();
+        s.swing();
+        s.endTick();
+        digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES);
+        digs.start(AT_EYES);
+        s.swing();
+    }
+
+    @Test
+    void abortBeforeUseLeavesTheBlockInTheWay() throws Exception {
+        try (var s = Session.withBreakChecks(LATE)) {
+            var digs = swordOnLeaves(s, PICKAXE_EFFICIENCY);
+            digs.start(AT_EYES);
+            s.swing();
+            s.endTick();
+            digs.select(SWORD_SLOT);
+            digs.receive(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES);
+            useBehind(s);
+            assertTrue(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+            assertEquals(LEAVES, s.world(AT_EYES));
+        }
+    }
+
+    private static Digs swordOnLeaves(Session s, double efficiency) throws Exception {
+        var digs = setUp(s, efficiency, LEAVES);
+        JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_26_3);
+        var storage = s.f.player.getInventory().inventory.getInventoryStorage();
+        storage.setItem(Inventory.HOTBAR_OFFSET + SWORD_SLOT, OfflineCultTestBootstrap.item("minecraft:iron_sword"));
+        return digs;
+    }
+
+    private static void useBehind(Session s) {
+        useBehind(s, 2);
+    }
+
+    private static void useBehind(Session s, int sequence) {
+        // Session answers every use-on with a placement. Observe the dig acknowledgement before those answers.
+        s.answerLate = LATE + 3;
+        s.f.player.xRot = -90F;
+        s.f.player.yRot = 0F;
+        s.recordedUses(BEHIND, Direction.WEST, new Vec3d(0, START.y + 1.62F - BEHIND.getY(), 0.5), sequence);
+    }
 
     @Test
     void aStartDugWithTheSlotTheNextTickSendsBreaksItsBlockInTheClientsLevel() throws Exception {
@@ -377,6 +550,81 @@ class UnsentSlotStartTest {
         }
     }
 
+    /**
+     * A walk against the dirt ends on its face, and the tick that breaks it goes on by the key input alone: the engine
+     * takes a stop on that face for as likely, so only Phase reads the block.
+     */
+    @Test
+    void theClientWalksIntoTheBlockItBrokeBeforeTheSlotFollows() throws Exception {
+        for (ClientVersion version : MODELED) {
+            try (var s = new Session(LATE)) {
+                var digs = walkingAgainstDirt(s, version, PICKAXE_EFFICIENCY);
+
+                digs.receive(PlayerAction.START_DESTROY_BLOCK, AT_FEET);
+                s.move(INSIDE, true);
+                assertTrue(s.flags.isEmpty(), version + " " + s.flags);
+                assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
+                s.endTick();
+                digs.select(SHOVEL_SLOT);
+                assertTrue(s.f.player.compensatedWorld.holdsClientOnly(), "the slot keeps the break");
+            }
+        }
+    }
+
+    @Test
+    void aWalkIntoTheBlockNoHotbarItemBreaksAtOnceFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = walkingAgainstDirt(s, ClientVersion.V_1_21_11, 0);
+
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, AT_FEET);
+            s.move(INSIDE, true);
+            assertEquals(1, s.flags.getOrDefault("Phase", 0), s.flags.toString());
+            assertFalse(s.f.player.compensatedWorld.holdsClientOnly());
+        }
+    }
+
+    @Test
+    void aWalkIntoTheBlockWithNoStartFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            walkingAgainstDirt(s, ClientVersion.V_1_21_11, PICKAXE_EFFICIENCY);
+
+            s.move(INSIDE, true);
+            assertEquals(1, s.flags.getOrDefault("Phase", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aWalkIntoAnotherBlockThanTheOneTheStartBrokeFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = walkingAgainstDirt(s, ClientVersion.V_1_21_11, PICKAXE_EFFICIENCY);
+
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, AT_EYES);
+            s.move(INSIDE, true);
+            assertEquals(1, s.flags.getOrDefault("Phase", 0), s.flags.toString());
+            assertFalse(s.f.player.compensatedWorld.holdsClientOnly());
+        }
+    }
+
+    private static final BlockPos AT_FEET = new BlockPos(1, FLOOR_Y, 0);
+    private static final Vec3 AGAINST = new Vec3(1.0 - (double) (0.6F / 2.0F), FLOOR_Y, 0.5);
+    /** One tick's forward input past {@link #AGAINST}. */
+    private static final Vec3 INSIDE = AGAINST.add(0.98F * 0.1F, 0.0, 0.0);
+
+    private static Digs walkingAgainstDirt(Session s, ClientVersion version, double efficiency) throws Exception {
+        var digs = setUp(s, efficiency);
+        JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
+        s.f.player.compensatedWorld.updateBlock(AT_FEET, DIRT);
+        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        s.f.player.xRot = -90F;
+        s.f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+        s.move(START.add(0.098, 0.0, 0.0), true);
+        s.endTick();
+        s.move(AGAINST, true);
+        s.endTick();
+        assertTrue(s.flags.isEmpty(), s.flags.toString());
+        return digs;
+    }
+
     private static final BlockPos UNDER = new BlockPos(0, FLOOR_Y - 1, 0);
     private static final Vec3 FALLEN = START.add(0.0, JavaTickFixture.RESTING_Y, 0.0);
 
@@ -393,7 +641,7 @@ class UnsentSlotStartTest {
         var world = s.f.player.compensatedWorld;
         world.updateBlock(AT_EYES, block);
         world.updateBlock(BEHIND, block);
-        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
         var storage = s.f.player.getInventory().inventory.getInventoryStorage();
         storage.setItem(
                 Inventory.HOTBAR_OFFSET + PICKAXE_SLOT, OfflineCultTestBootstrap.item("minecraft:iron_pickaxe"));

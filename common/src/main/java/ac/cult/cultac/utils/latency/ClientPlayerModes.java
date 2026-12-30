@@ -20,26 +20,6 @@ public final class ClientPlayerModes {
     public record Entry(Object identity, GameMode mode, String name) {}
 
     private final Map<UUID, Entry> profiles = new HashMap<>();
-    private @Nullable Entry localPlayer;
-
-    /**
-     * The local player's tick read AbstractClientPlayer#getPlayerInfo, which keeps the first entry listed for the
-     * player: a removal from the list leaves the LocalPlayer its entry.
-     */
-    public void cacheLocalPlayer(UUID id) {
-        if (localPlayer == null) localPlayer = profiles.get(id);
-    }
-
-    /** A new LocalPlayer holds no entry until it reads one. */
-    public void localPlayerReplaced() {
-        localPlayer = null;
-    }
-
-    /** Player#isSpectator on the client: Player#gameMode is the mode of the entry the local player holds. */
-    public boolean localPlayerSpectates(UUID id) {
-        Entry entry = localPlayer != null ? localPlayer : profiles.get(id);
-        return entry != null && entry.mode() == GameMode.SPECTATOR;
-    }
 
     public Entry get(UUID id) {
         return profiles.get(id);
@@ -60,14 +40,17 @@ public final class ClientPlayerModes {
 
     public void clear() {
         profiles.clear();
-        localPlayer = null;
     }
 
     public void update(ClientboundPlayerInfoUpdate packet, Set<UUID> visibleModes, Iterable<PacketEntity> entities) {
         update(packet, visibleModes, entities, (id, mode) -> {});
     }
 
-    public void update(ClientboundPlayerInfoUpdate packet, Set<UUID> visibleModes, Iterable<PacketEntity> entities,
+    /** {@code onModeChanged} runs for each profile whose mode the update changes, before the new mode is stored. */
+    public void update(
+            ClientboundPlayerInfoUpdate packet,
+            Set<UUID> visibleModes,
+            Iterable<PacketEntity> entities,
             BiConsumer<UUID, GameMode> onModeChanged) {
         var actions = packet.actions();
         if (actions.contains(ClientboundPlayerInfoUpdate.Action.ADD_PLAYER))
@@ -77,12 +60,9 @@ public final class ClientPlayerModes {
         for (var entry : packet.entries()) {
             var previous = profiles.get(entry.profileId());
             if (previous == null || !visibleModes.contains(entry.profileId())) continue;
-            // ClientPacketListener#applyPlayerInfoUpdate invokes the local callback BEFORE storing the mode.
-            // ADD_PLAYER creates a default SURVIVAL entry first, even when both actions share one packet.
             if (previous.mode() != entry.gameMode()) onModeChanged.accept(entry.profileId(), entry.gameMode());
             var next = new Entry(previous.identity(), entry.gameMode(), previous.name());
             profiles.put(entry.profileId(), next);
-            if (localPlayer != null && localPlayer.identity() == previous.identity()) localPlayer = next;
             for (var entity : entities)
                 if (entity instanceof PacketEntityPlayer remote
                         && remote.cachedInfo != null

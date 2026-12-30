@@ -3,10 +3,6 @@ package ac.cult.cultac.checks.impl.prediction;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.checks.HorizontalAnalyzer;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassState;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaTravelInputs;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UncertaintyHelper;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
@@ -23,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.function.IntSupplier;
 import lombok.*;
 
@@ -51,6 +48,51 @@ public class PredictionResult {
     @ToString.Exclude
     JavaFallDistance.Moved javaCommittedMove;
 
+    /** The climb was already applied in travel, before the block entity tick. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean javaClimbBoost;
+
+    /**
+     * Velocities whose water hop ran before the column callbacks. Empty when every probe was blocked,
+     * null when the commit left the hop to MovementModifiers.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    Set<Vec3> javaBubbleHops;
+
+    /**
+     * Before 26.3 a shulker lid can clip deltaMovement between sendPosition and the next travel.
+     * Match JavaMovementEngine's starting velocities without changing the carry shared by other poses.
+     */
+    public boolean carriesColumnHop(SimulationContext next, Vec3 velocity) {
+        if (javaBubbleHops == null || javaBubbleHops.isEmpty()) return false;
+        var pushes = next.getWorldData().getPistonPushes();
+        var shove = pushes == null ? null : pushes.getShulkerBoxShoveResult();
+        if (shove == null) return javaBubbleHops.contains(velocity);
+        for (Vec3 hop : javaBubbleHops) {
+            if (shove.velocityAfter(hop).equals(velocity)) return true;
+        }
+        return false;
+    }
+
+    /** A water wall slide that carries a hop from the preceding column pass. */
+    public boolean followsColumnHop(PredictionResult last) {
+        return last != null
+                && last.javaBubbleHops != null
+                && initialStartingVel != null
+                && last.carriesColumnHop(simulationContext, initialStartingVel.carriedStart())
+                && simulationContext.getVehicle() == null
+                && simulationContext.getWorldData().getInWater() == DesyncStatus.TRUE
+                && collideAxisData.couldCollideHorizontally()
+                && last.simulationContext.getWorldData().getBubbleColumn().hasBubbleColumn();
+    }
+
+    /** A wall slide blocked by an entity or a blocked follow-up to a column hop. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean blockedColumnExit;
+
     /**
      * AbstractBoat#lastYd as the travel's block pass left it for a 26.4 client's boat, set by the Java commit; null
      * where that pass wrote none.
@@ -59,23 +101,58 @@ public class PredictionResult {
     @ToString.Exclude
     Double javaBoatLastYd;
 
+    /** Whether the committed next-tick velocities are the deltaMovement a sneaking edge's back-off left. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean sneakEdgeCarried;
+
     /**
-     * Where the last pass the runner replayed after this result's commit left its actor: the block entities after a
-     * pre-26.3 report, or the shulkers ticking before the next travel. Null until such a pass moves it.
+     * The delta movement a root travelled with in a tick whose move named its path's target, before Entity#collide cut
+     * it, or null for any other move. That move shows no collision.
      */
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
-    JavaPassState javaReplayedPassState;
+    Vec3 handOverDelta;
+
+    /** Whether the committed next-tick velocities hide nothing a sneaking edge's back-off kept in deltaMovement. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean sneakEdgeExact;
+
+    /**
+     * When the committed next-tick velocities may hide a sneaking edge's back-off, a bound on the horizontal length of
+     * the client's deltaMovement at the next tick's start; infinite when unknown.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    double sneakEdgeSpeedBound = Double.POSITIVE_INFINITY;
+
+    /**
+     * The x/z range of the client's deltaMovement at the next tick's start on each axis a sneaking edge holds, once
+     * Entity#push may have added to it; NaN on an axis whose move shows it, null without a held and pushed axis.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    SimpleCollisionBox sneakEdgeDelta;
+
+    /**
+     * The Entity#isInWater whose travel friction applies to the sneaking edge's carries when they reproduce the move in
+     * one water state only; null otherwise.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    DesyncStatus sneakEdgeInWater;
 
     List<Flag> flags = List.of();
     double flagSeverity = 0; // Cache for performance and to allow exempting
+    private double inputMiss;
 
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     private double selectionOffset = Double.NaN;
-    // The last legacy-like vector and the closest, input target and radius bits it was built from.
+    // The last legacy-like vector and the closest, target and radius bits it was built from.
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     @EqualsAndHashCode.Exclude
@@ -87,6 +164,13 @@ public class PredictionResult {
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     private long legacyLikeRadius;
+
+    private Boolean cachedAnyRealityControlsVerticalMovement;
+    private Boolean cachedAnyRealityDidTickSkipGravity;
+
+    /** VanillaStepProof's source-proven step for this result; one handleResult pass reads it from two checks. */
+    @EqualsAndHashCode.Exclude
+    Boolean sourceProvenStep;
 
     @Getter
     @Setter
@@ -141,22 +225,14 @@ public class PredictionResult {
     @Setter
     Boolean desiredOnGround = null;
 
-    /** Whether the client's own travel ended in the air over the floor the accepted move landed on. */
-    @Getter
-    @Setter
-    boolean endedOffFloor;
-
-    /** Whether the client claimed the ground above the floor its travel could have landed on. */
-    @Getter
-    @Setter
-    boolean claimedAboveFloor;
-
     /** Whether the position the client sent rises though the accepted move does not. */
     @Getter
     @Setter
     boolean unmovedRise;
+    /** Whether a block cut the piston shove up or down that followed this travel, from 26.3. */
+    boolean fallEndedByPiston;
 
-    /** Whether the tick is a move holding the ground the client stood on at a teleport's destination. */
+    /** Whether the tick is a zero move holding the ground the client stood on at a teleport's destination. */
     @Getter
     @Setter
     boolean groundHeld;
@@ -165,6 +241,11 @@ public class PredictionResult {
     @Getter
     @Setter
     boolean inFlightWorld;
+
+    /** Whether the tick was predicted with a floor in the columns the server has not sent. */
+    @Getter
+    @Setter
+    boolean keptFloorWorld;
 
     /** Whether the tick was predicted with the block states only the client holds, which the server does not have. */
     @Getter
@@ -195,12 +276,12 @@ public class PredictionResult {
     @Setter
     Vec3 profilePredictionVector;
 
-    /** The source packet position, when MoveVehicle reports a path target rather than physical travel. */
-    Vec3 javaReportedMovement;
-
-    public Vec3 getReportedPredictionVector() {
-        return javaReportedMovement == null ? getAcceptedClosestToTarget() : javaReportedMovement;
-    }
+    // CollisionModifier result-pool generation owning this result's CollideAxisData, or -1 when unpooled.
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    @Getter
+    @Setter
+    int collidePoolGen = -1;
 
     /** Lets the first text that shows the identifier, until {@link #closeLog}, build the Cult Log with {@code log}. */
     public void buildLogWhenShown(IntSupplier log) {
@@ -233,7 +314,7 @@ public class PredictionResult {
      * reported), the reality among several, and the Cult Log identifier once one exists. Never builds a log.
      */
     public String recordedVerbose() {
-        Vec3 predicted = javaReportedMovement != null ? javaReportedMovement : getLegacyLikePredictionVector();
+        Vec3 predicted = getLegacyLikePredictionVector();
         Vec3 diff = predicted.subtract(getTarget());
         int reality = realities == null ? -1 : realities.indexOf(this);
         return recordedVerbose(
@@ -280,7 +361,7 @@ public class PredictionResult {
     }
 
     /** The leading words of {@code text} that fit in {@code room} bytes; empty when not even the first fits. */
-    private static String words(String text, int room) {
+    static String words(String text, int room) {
         if (bytes(text) <= room) return text;
         int end = -1;
         for (int space = text.indexOf(' '); space >= 0; space = text.indexOf(' ', space + 1)) {
@@ -299,7 +380,7 @@ public class PredictionResult {
         if (text.length() + part.length() <= RECORDED_VERBOSE_BYTES) text.append(part);
     }
 
-    private static int bytes(String text) {
+    static int bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
@@ -329,17 +410,12 @@ public class PredictionResult {
     }
 
     public void addFlag(Check check, StringReturner message, double flagSeverity) {
-        addFlag(check, message, flagSeverity, true);
-    }
-
-    /** {@code raised} is false for a verdict another flag of this result already raises. */
-    public void addFlag(Check check, StringReturner message, double flagSeverity, boolean raised) {
         if (!MovementProfiles.forPlayer(player).shouldRunPseudoCheck(check.getClass())) {
             return;
         }
         this.flagSeverity += flagSeverity;
         if (flags.isEmpty()) flags = new ArrayList<>(2);
-        flags.add(new Flag(check, message, flagSeverity, raised));
+        flags.add(new Flag(check, message, flagSeverity));
     }
 
     /** Drops the flags of {@code check} and their severity, leaving every other flag on this result. */
@@ -365,14 +441,6 @@ public class PredictionResult {
         return getFlag(check) != null;
     }
 
-    /** Whether a flag of {@code check} on this result counts as a violation of its own. */
-    public boolean raises(Class<? extends Check> check) {
-        for (Flag flag : flags) {
-            if (flag.isRaised() && flag.getCheck().getClass() == check) return true;
-        }
-        return false;
-    }
-
     public Flag getFlag(Class<? extends Check> check) {
         for (Flag flag : flags) {
             if (flag.getCheck().getClass() == check) {
@@ -382,8 +450,18 @@ public class PredictionResult {
         return null;
     }
 
+    /** Records that the input this candidate needs lies {@code miss} from the nearest one the client could have had. */
+    public void inputMiss(double miss) {
+        inputMiss = Math.max(inputMiss, miss);
+    }
+
+    /** At most the horizontal distance from the client's move to the nearest one this candidate could have made. */
+    public double horizontalMiss() {
+        Vec3 predicted = getLegacyLikePredictionVector();
+        return Math.max(inputMiss, Math.hypot(predicted.x - getTarget().x, predicted.z - getTarget().z));
+    }
+
     public double getOffset() {
-        if (javaReportedMovement != null) return javaReportedMovement.distanceTo(getTarget());
         Vec3 predicted = getLegacyLikePredictionVector();
         return predicted.distanceTo(getTarget());
     }
@@ -409,38 +487,61 @@ public class PredictionResult {
         return !isExempt && flagSeverity > 0.0D;
     }
 
+    public boolean anyRealityControlsVerticalMovement() {
+        if (cachedAnyRealityControlsVerticalMovement != null) {
+            return cachedAnyRealityControlsVerticalMovement;
+        }
+
+        boolean result = false;
+        for (int i = 0, size = realities.size(); i < size; i++) {
+            if (realities.get(i).getValidMovements().isControlsVerticalMovement()) {
+                result = true;
+                break;
+            }
+        }
+        cachedAnyRealityControlsVerticalMovement = result;
+        return result;
+    }
+
+    public boolean anyRealityDidTickSkipGravity() {
+        if (cachedAnyRealityDidTickSkipGravity != null) {
+            return cachedAnyRealityDidTickSkipGravity;
+        }
+
+        boolean result = false;
+        for (int i = 0, size = realities.size(); i < size; i++) {
+            if (realities.get(i).getValidMovements().isDidTickSkipGravity()) {
+                result = true;
+                break;
+            }
+        }
+        cachedAnyRealityDidTickSkipGravity = result;
+        return result;
+    }
+
     public int getEffectiveFlagCount() {
         return hasEffectiveFlags() ? flags.size() : 0;
     }
 
     public Vec3 getLegacyLikePredictionVector() {
-        // Ridden input is already in the physical trace. An interpolation-target report supplies no
-        // extra moveRelative input and must never turn a server-authored path into carried velocity.
-        if (javaReportedMovement != null) return getAcceptedClosestToTarget();
         if (profilePredictionVector != null) {
             return profilePredictionVector;
         }
         Vec3 closest = getAcceptedClosestToTarget();
-        // Every Java Entity#move includes its input before clipping. No input may be added after that collision.
-        if (collideAxisData instanceof JavaMoveCollision) return closest;
-        Vec3 inputTarget = getTarget();
-        var pass = JavaMovementEngine.passAfterTravel(this);
-        if (pass != null && !simulationContext.isWithheldPosition()) {
-            inputTarget = new Vec3(
-                    pass.result().fixedX() ? closest.x : inputTarget.x,
-                    inputTarget.y,
-                    pass.result().fixedZ() ? closest.z : inputTarget.z);
+        if (closest == null) {
+            return UncertaintyHelper.handleCircularInput(
+                    new PredVector(closest), getTarget(), getHorizontalInputRadius());
         }
+        Vec3 target = getTarget();
         double radius = getHorizontalInputRadius();
         long radiusBits = Double.doubleToRawLongBits(radius);
-        // An input target a pass rebuilt is a new vector, which no earlier read was built from.
         if (legacyLikeVector != null
                 && closest == legacyLikeClosest
-                && inputTarget == legacyLikeTarget
+                && target == legacyLikeTarget
                 && radiusBits == legacyLikeRadius) return legacyLikeVector;
-        Vec3 vector = UncertaintyHelper.handleCircular(new PredVector(closest), inputTarget, radius);
+        Vec3 vector = UncertaintyHelper.circularInputVec(closest, target, radius);
         legacyLikeClosest = closest;
-        legacyLikeTarget = inputTarget;
+        legacyLikeTarget = target;
         legacyLikeRadius = radiusBits;
         legacyLikeVector = vector;
         return vector;
@@ -452,24 +553,11 @@ public class PredictionResult {
     }
 
     public Vec3 getInputVectorAndVerticals() {
-        Vec3 input = getHorizontalInput();
-        return new Vec3(input.x, getAcceptedClosestToTarget().y, input.z);
-    }
-
-    /**
-     * The strafe (x) and forward (z) input of this result's travel at its moveRelative speed, before
-     * Entity#getInputVector rotates it. An exact-input candidate already added that input in LivingEntity#moveRelative
-     * before Entity#move, so what is left of the report past it is no input; otherwise the input is the least that
-     * explains that remainder.
-     */
-    public Vec3 getHorizontalInput() {
-        Vec3 movement = JavaTravelInputs.isExact(initialStartingVel)
-                ? initialStartingVel.getTravelInput()
-                : getTarget().subtract(getAcceptedClosestToTarget());
-        return HorizontalAnalyzer.getBestTheoreticalPlayerInput(
-                movement,
-                getSimulationContext().getXRot(),
-                getSimulationContext().getVersion());
+        Vec3 closest = getAcceptedClosestToTarget();
+        Vec3 diff = getTarget().subtract(closest);
+        Vec3 minimumInputRequired = HorizontalAnalyzer.getBestTheoreticalPlayerInput(
+                diff, getSimulationContext().getXRot(), getSimulationContext().getVersion());
+        return new Vec3(minimumInputRequired.x, closest.y, minimumInputRequired.z);
     }
 
     public boolean isBetterThan(PredictionResult other) {
@@ -484,12 +572,6 @@ public class PredictionResult {
         Check check;
         StringReturner verbose;
         double severity;
-        /** Whether the check raises a violation for it. The result is judged by the flag either way. */
-        boolean raised;
-
-        public Flag(Check check, StringReturner verbose, double severity) {
-            this(check, verbose, severity, true);
-        }
 
         @Override
         public String toString() {
@@ -498,7 +580,8 @@ public class PredictionResult {
     }
 
     public DesyncStatus getIsFalling() {
-        if (validMovements.getCollisionIgnoredMaxStartingVelExtents() == null) return DesyncStatus.UNKNOWN;
+        if (initialStartingVel.isTickSkip() || validMovements.getCollisionIgnoredMaxStartingVelExtents() == null)
+            return DesyncStatus.UNKNOWN;
         DesyncStatus falling =
                 DesyncStatus.fromBoolean(validMovements.getCollisionIgnoredMaxStartingVelExtents().minY <= 0);
         if (falling.determineOptimistically() && validMovements.getCollisionIgnoredMaxStartingVelExtents().maxY > 0) {
@@ -518,7 +601,7 @@ public class PredictionResult {
         double gravity = getSimulationContext().getEntities().getEntityInControl().gravity;
         if (!hasSlowFalling) {
             return Collections.singletonList(gravity);
-        } else if (minVelocityY <= 0.0D && maxVelocityY > 0.0D) {
+        } else if (initialStartingVel.isTickSkip() || (minVelocityY <= 0.0D && maxVelocityY > 0.0D)) {
             return Arrays.asList(Math.min(gravity, 0.01D), gravity);
         } else {
             return Collections.singletonList(maxVelocityY <= 0.0D ? Math.min(gravity, 0.01D) : gravity);

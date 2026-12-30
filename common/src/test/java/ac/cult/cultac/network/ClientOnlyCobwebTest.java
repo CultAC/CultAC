@@ -84,7 +84,7 @@ class ClientOnlyCobwebTest {
         Jump(Session s) throws Exception {
             this.s = s;
             s.f.player.compensatedWorld.updateBlock(SIDE, state("stone"));
-            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             var client = new Client(s, START);
             s.readsTeleports = true;
             s.move(START, true);

@@ -38,10 +38,9 @@ class ObserveOnlyVehicleResyncTest {
                 assertEquals(!observeOnly, has(mount, ClientboundEntityMotion.class), "observeOnly=" + observeOnly);
                 assertTrue(has(mount, ClientboundPing.class));
                 assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
-                // A handler echo precedes the trailing pong. Once the proof is answered, neither the snap nudge
-                // nor its return target may remain available to consume a later client tick.
+                // The boat already sits at its tracked position, so the resync's snap nudge is answered too.
                 assertEquals(
-                        0,
+                        observeOnly ? 0 : 2,
                         f.player.getSetbackTeleportUtil().vehicleTeleports().queuedVehicleTeleportCount(),
                         "observeOnly=" + observeOnly);
 

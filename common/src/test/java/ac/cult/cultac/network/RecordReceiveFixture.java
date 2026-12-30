@@ -6,7 +6,6 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.manager.config.BaseConfigManager;
-import ac.cult.cultac.network.codec.ConnectionModelValues;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.player.User;
@@ -29,7 +28,6 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.util.UUID;
-import org.mockito.Mockito;
 
 final class RecordReceiveFixture implements AutoCloseable {
     final ProtocolData data;
@@ -47,7 +45,10 @@ final class RecordReceiveFixture implements AutoCloseable {
     }
 
     RecordReceiveFixture(ProtocolVersion version, boolean createPlayer) {
-        this(version, OfflineCultTestBootstrap.platformConnection(), createPlayer);
+        this(
+                version,
+                ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.platformConnection(),
+                createPlayer);
     }
 
     /**
@@ -59,23 +60,24 @@ final class RecordReceiveFixture implements AutoCloseable {
     }
 
     static RecordReceiveFixture olderHost(ProtocolVersion observed, boolean createPlayer) {
-        var platform = OfflineCultTestBootstrap.platformConnection();
-        var values = new ConnectionModelValues(ProtocolCodecs.decoder());
-        Mockito.when(platform.getObservedProtocol()).thenReturn(observed);
-        Mockito.when(platform.modelValues()).thenReturn(values);
+        var platform = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.platformConnection();
+        var values = new ac.cult.cultac.network.codec.ConnectionModelValues(ProtocolCodecs.decoder());
+        org.mockito.Mockito.when(platform.getObservedProtocol()).thenReturn(observed);
+        org.mockito.Mockito.when(platform.modelValues()).thenReturn(values);
         // The PlatformConnection defaults, which both platform adapters inherit.
-        Mockito.when(platform.registryNames()).thenAnswer(ignored -> values.registryNames());
-        Mockito.when(platform.packetValues(Mockito.any()))
+        org.mockito.Mockito.when(platform.registryNames()).thenAnswer(ignored -> values.registryNames());
+        org.mockito.Mockito.when(platform.packetValues(org.mockito.Mockito.any()))
                 .thenAnswer(invocation -> values.packetValues(observed, invocation.getArgument(0)));
         return new RecordReceiveFixture(observed, platform, createPlayer);
     }
 
     private RecordReceiveFixture(ProtocolVersion version, PlatformConnection platform, boolean createPlayer) {
         OfflineCultTestBootstrap.installConfig();
-        data = TestProtocolRuntime.shared(version).data();
-        var model = platform.getObservedProtocol() == null ? version : ProtocolVersion.MODEL;
-        var runtime = TestProtocolRuntime.shared(model);
-        TestProtocolRuntime.configure(manager, model);
+        data = ProtocolData.load(version);
+        var runtime = TestProtocolRuntime.create(
+                platform.getObservedProtocol() == null ? data : ProtocolData.load(ProtocolVersion.MODEL));
+        manager.configureTransport(
+                runtime, () -> {}, () -> java.util.concurrent.CompletableFuture.completedFuture(null));
         registrar = manager.dispatcher();
         var routes = registrar;
         codec = new CodecFixture(runtime);

@@ -14,9 +14,12 @@ import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -27,7 +30,10 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * The ridden horse's onGround, which AbstractHorse#tickRidden's jump and the next travel's speed start from. Entity#move
@@ -51,6 +57,7 @@ class HorseGroundStateTest {
     private static final double VERTICAL_DRAG = 0.98F;
     /** CompensatedVehicleState absorbs offsets for this many client ticks after the first ridden move. */
     private static final int VEHICLE_SWITCH_TICKS = 5;
+    private static final double AIR_FRICTION = 0.91F;
     /** LocalPlayer#aiStep's jumpRidingScale reaches 1.0 after the press and ten held ticks. */
     private static final int FULL_CHARGE_TICKS = 10;
     private static final ServerboundPlayerInput JUMP_HELD =
@@ -182,6 +189,95 @@ class HorseGroundStateTest {
     }
 
     /**
+     * A client that rode on past an edge before it handled the setback answers off the ground, so its next travel keeps
+     * the 0.91 of the air and no jump starts from the floor below the setback position.
+     */
+    @Test
+    void aSetbackOnTheFloorKeepsTheAirOfTheClientsLastTick() throws Exception {
+        for (boolean withheld : new boolean[] {false, true}) {
+            try (Ride ride = mount(GROUND, new Vec3(0, GROUNDED_Y, 0), true)) {
+                SetBackData setback = ride.rejectedSlide(!withheld);
+                if (withheld) ride.withheldTick(GROUND.add(1.3, 0, 0), true);
+                if (withheld) ride.withheldTick(GROUND.add(1.4, 0.5, 0), false);
+                Vec3 at = setback.getTeleportData().getLocation();
+                var echo = ride.acceptSetback(setback, false);
+                assertFalse(ride.horse.onGround, "the echo is off the ground");
+                assertFalse(echo.getPacket().onGround(), "the server received a ground the client is not on");
+
+                double speed = ride.sentSpeed(setback);
+                at = at.add(speed, 0, 0);
+                assertVehicleExact(ride.tick(at, true, false).result(), 0);
+                assertVehicleExact(
+                        ride.tick(at.add(speed * AIR_FRICTION, 0, 0), true, false).result(), 1);
+            }
+        }
+    }
+
+    /**
+     * ClientPacketListener#handleTeleportEntity sets the onGround its packet carries, whatever the last tick left: for
+     * a target the client interpolates to and for one past 64 blocks, which it answers. The correction behind it
+     * echoes that ground.
+     */
+    @ParameterizedTest
+    @CsvSource({"5, true", "5, false", "70, true", "70, false"})
+    void aServerTeleportReplacesTheGroundOfTheClientsLastTick(double distance, boolean onGround) throws Exception {
+        try (Ride ride = mount(GROUND, new Vec3(0, GROUNDED_Y, 0), true)) {
+            Vec3 target = GROUND.add(0, 0, distance);
+            SetBackData setback = ride.rejectedSlide(onGround, () -> ride.teleport(target, onGround));
+            ride.f.pongThrough(ride.f.player.lastTransactionSent.get());
+            if (distance > 64) ride.f.moveVehicle(target, 0, 0, onGround);
+            var echo = ride.acceptSetback(setback, onGround);
+            assertEquals(onGround, ride.horse.onGround);
+            assertEquals(onGround, echo.getPacket().onGround());
+        }
+    }
+
+    /** The horse a rider left in the air moves on without it, so its last tick says nothing at the next mount. */
+    @Test
+    void aDismountForgetsTheAirOfTheClientsLastTick() throws Exception {
+        try (Ride ride = mount(AIR, Vec3.ZERO, false)) {
+            ride.fallFromRest(AIR);
+            var vehicles = ride.f.player.compensatedEntities.vehicles;
+            assertTrue(vehicles.clientHoldsAirborne(ride.horse));
+            ride.f.setPassengers(HORSE, List.of());
+            ride.f.pongThrough(ride.f.player.lastTransactionSent.get());
+            ride.f.setPassengers(HORSE, List.of(ride.f.player.entityID));
+            ride.f.pongThrough(ride.f.player.lastTransactionSent.get());
+            assertTrue(ride.f.player.compensatedEntities.getSelf().inVehicle());
+            assertFalse(vehicles.clientHoldsAirborne(ride.horse));
+        }
+    }
+
+    @Test
+    void aSetbackAnsweredFromTheAirStartsNoJump() throws Exception {
+        try (Ride ride = mount(GROUND, new Vec3(0, GROUNDED_Y, 0), true)) {
+            ride.idleOnFloor();
+            ride.chargeOnFloor();
+            assertRejected(ride.tick(GROUND.add(0.5, 0.5, 0), false, true).result(), "VehicleOffset");
+            SetBackData setback = ride.f.player.getSetbackTeleportUtil().getRequiredSetBack();
+            Vec3 at = setback.getTeleportData().getLocation();
+            ride.acceptSetback(setback, false);
+            assertRejected(ride.tick(jumpFrom(at, setback.getVelocity()), false, false).result(), "VehicleOffset");
+        }
+    }
+
+    /** The echo alone proves no air: a client whose last tick was on the ground slides with the ground's friction. */
+    @Test
+    void aSetbackEchoClaimingAirAfterAGroundedTickKeepsTheGroundFriction() throws Exception {
+        try (Ride ride = mount(GROUND, new Vec3(0, GROUNDED_Y, 0), true)) {
+            SetBackData setback = ride.rejectedSlide(true);
+            ride.withheldTick(GROUND.add(1.3, 0, 0), true);
+            Vec3 at = setback.getTeleportData().getLocation();
+            ride.acceptSetback(setback, false);
+            assertTrue(ride.horse.onGround);
+            double speed = ride.sentSpeed(setback);
+            at = at.add(speed, 0, 0);
+            assertVehicleExact(ride.tick(at, true, false).result(), 0);
+            assertRejected(ride.tick(at.add(speed * AIR_FRICTION, 0, 0), true, false).result(), "VehicleOffset");
+        }
+    }
+
+    /**
      * Where a full jump from {@code at} ends: AbstractHorse#executeRidersJump replaces only the Y of the deltaMovement
      * the move then travels.
      */
@@ -222,6 +318,52 @@ class HorseGroundStateTest {
             for (int i = 0; i < VEHICLE_SWITCH_TICKS; i++) {
                 assertVehicleExact(tick(GROUND, true, false).result(), i);
             }
+        }
+
+        /** A horse sliding along the floor claims a move no tick makes; the setback of that tick. */
+        SetBackData rejectedSlide(boolean airborne) {
+            return rejectedSlide(airborne, () -> {});
+        }
+
+        /** {@link #rejectedSlide(boolean)} with packets sent {@code before} the rejected tick and not yet handled. */
+        SetBackData rejectedSlide(boolean airborne, Runnable before) {
+            // The correction's motion reaches KnockbackHandler through the send routes.
+            f.fixture.registrar.register(
+                    routes -> f.listener.registerForwardingSendPackets(routes, PacketListenerPriority.LOW));
+            idleOnFloor();
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.3, GROUNDED_Y, 0));
+            before.run();
+            assertRejected(tick(GROUND.add(1, airborne ? 0.5 : 0, 0), !airborne, false).result(), "VehicleOffset");
+            SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+            assertEquals(GROUND.y, setback.getTeleportData().getLocation().y, 1.0E-9);
+            assertTrue(setback.getVelocity().x > 0.1, "the setback stops the horse: " + setback.getVelocity());
+            return setback;
+        }
+
+        void teleport(Vec3 to, boolean onGround) {
+            var packet = new ClientboundTeleportEntity(
+                    HORSE, new Vec3d(to.x, to.y, to.z), new Vec3d(0, 0, 0), 0F, 0F, Set.of(), onGround);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
+            f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);
+            event.tasksAfter().forEach(Runnable::run);
+        }
+
+        /** The setback's speed as its ClientboundEntityMotion gives it to the client. */
+        double sentSpeed(SetBackData setback) {
+            var velocities = f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels();
+            assertEquals(1, velocities.size());
+            double speed = velocities.iterator().next().x;
+            assertEquals(setback.getVelocity().x, speed, 1.0E-4);
+            return speed;
+        }
+
+        /** A client tick before the client handles the setback, which the engine withholds. */
+        void withheldTick(Vec3 to, boolean onGround) {
+            var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            assertTrue(f.moveVehicle(to, 0, 0, onGround).isCancelled());
+            f.tickEnd();
         }
 
         /** Presses jump on the floor and holds it until the riding jump is fully charged. */

@@ -1,15 +1,16 @@
 package ac.cult.reload.host;
 
-import ac.grim.grimac.api.GrimUser;
 import java.lang.reflect.*;
 import java.util.*;
-import java.util.function.Function;
-import java.util.function.Supplier;
 
 /** Public API wrappers belong to the bootstrap and sever delegates when a generation retires. */
 final class HostApiRouter {
     private final GenerationManager manager;
     private final IdentityHashMap<Object, Handle> handles = new IdentityHashMap<>();
+    private final IdentityHashMap<Object, List<Handle>> handlesByUser = new IdentityHashMap<>();
+    /** The handles callers alone hold, still to be severed when their generation retires. */
+    private final Set<Handle> unkept = Collections.newSetFromMap(new WeakHashMap<>());
+
     private final Map<String, Object> services = new HashMap<>();
     private final Map<String, Registration> registrations = new LinkedHashMap<>();
     private Object facade;
@@ -92,10 +93,15 @@ final class HostApiRouter {
         return user == null ? null : wrap(user.owner(), user.user(), user.user());
     }
 
+    /**
+     * {@code value} as API callers may hold it. The same value gives the same handle for as long as its user is bound; a
+     * handle made for a user that is not bound belongs to its caller alone.
+     */
     synchronized Object wrap(String owner, Object value, Object suppliedUser) {
-        final Object user = suppliedUser == null && value instanceof GrimUser ? value : suppliedUser;
+        final Object user = suppliedUser == null && value instanceof ac.grim.grimac.api.GrimUser ? value : suppliedUser;
         if (value == null) return null;
-        if (value instanceof Supplier<?> supplier) return new TextSupplier(String.valueOf(supplier.get()));
+        if (value instanceof java.util.function.Supplier<?> supplier)
+            return new TextSupplier(String.valueOf(supplier.get()));
         if (value instanceof Set<?> values) {
             var result = new LinkedHashSet<Object>();
             for (var element : values) result.add(wrap(owner, element, user));
@@ -111,20 +117,33 @@ final class HostApiRouter {
         if (value.getClass().getClassLoader() == manager.parentLoader()) return value;
         var handle = handles.get(value);
         if (handle != null) {
-            if (handle.user == null && user != null) handle.user = user;
+            if (handle.user == null && user != null) {
+                handle.user = user;
+                indexByUser(user, handle);
+            }
             return handle.proxy;
         }
         var contracts = new LinkedHashSet<Class<?>>();
         collect(value.getClass(), contracts);
-        if (value instanceof Function<?, ?>) contracts.add(Function.class);
+        if (value instanceof java.util.function.Function<?, ?>) contracts.add(java.util.function.Function.class);
         if (contracts.isEmpty()) {
             if (value.getClass().getClassLoader() instanceof RuntimeClassLoader)
                 throw new IllegalArgumentException("Implementation objects cannot cross the public API boundary");
             return value;
         }
         handle = new Handle(owner, value, user, contracts.toArray(Class<?>[]::new));
-        handles.put(value, handle);
+        // Only unbinding a user removes its handles, so a user that is not bound must never get one kept here.
+        if (user == null || manager.bound(user)) {
+            handles.put(value, handle);
+            if (user != null) indexByUser(user, handle);
+        } else {
+            unkept.add(handle);
+        }
         return handle.proxy;
+    }
+
+    private void indexByUser(Object user, Handle handle) {
+        handlesByUser.computeIfAbsent(user, ignored -> new ArrayList<>(4)).add(handle);
     }
 
     private static void collect(Class<?> type, Set<Class<?>> interfaces) {
@@ -148,24 +167,43 @@ final class HostApiRouter {
         return value;
     }
 
+    Object tryUnwrap(Object value) {
+        if (value != null
+                && Proxy.isProxyClass(value.getClass())
+                && Proxy.getInvocationHandler(value) instanceof Handle handle) {
+            return handle.target;
+        }
+        return value;
+    }
+
     synchronized void detach(String owner) {
-        handles.entrySet().removeIf(entry -> {
-            if (!Objects.equals(entry.getValue().owner, owner)) return false;
-            entry.getValue().owner = null;
-            entry.getValue().target = null;
-            entry.getValue().user = null;
-            return true;
+        handles.values().removeIf(handle -> sever(handle, owner));
+        unkept.removeIf(handle -> sever(handle, owner));
+        handlesByUser.values().removeIf(owned -> {
+            owned.removeIf(handle -> handle.owner == null);
+            return owned.isEmpty();
         });
     }
 
+    private static boolean sever(Handle handle, String owner) {
+        if (!Objects.equals(handle.owner, owner)) return false;
+        handle.owner = null;
+        handle.target = null;
+        handle.user = null;
+        return true;
+    }
+
     synchronized void detachUser(Object user) {
-        handles.entrySet().removeIf(entry -> {
-            if (entry.getValue().user != user) return false;
-            entry.getValue().owner = null;
-            entry.getValue().target = null;
-            entry.getValue().user = null;
-            return true;
-        });
+        if (user == null) return;
+        List<Handle> owned = handlesByUser.remove(user);
+        if (owned == null) return;
+        for (Handle handle : owned) {
+            Object target = handle.target;
+            if (target != null) handles.remove(target, handle);
+            handle.owner = null;
+            handle.target = null;
+            handle.user = null;
+        }
     }
 
     void initialize(String owner) throws Exception {
@@ -177,10 +215,10 @@ final class HostApiRouter {
 
     private void register(String owner, Method method, Object[] arguments) throws Exception {
         var copied = arguments.clone();
-        if (copied[1] instanceof Function<?, ?> function) {
+        if (copied[1] instanceof java.util.function.Function<?, ?> function) {
             @SuppressWarnings("unchecked")
-            var callback = (Function<Object, Object>) function;
-            copied[1] = (Function<Object, Object>) value -> callback.apply(wrap(owner, value, null));
+            var callback = (java.util.function.Function<Object, Object>) function;
+            copied[1] = (java.util.function.Function<Object, Object>) value -> callback.apply(wrap(owner, value, null));
         }
         manager.call(owner, runtime -> method.invoke(runtime.api(), copied));
     }
@@ -254,7 +292,7 @@ final class HostApiRouter {
         }
     }
 
-    private record TextSupplier(String text) implements Supplier<String> {
+    private record TextSupplier(String text) implements java.util.function.Supplier<String> {
         public String get() {
             return text;
         }

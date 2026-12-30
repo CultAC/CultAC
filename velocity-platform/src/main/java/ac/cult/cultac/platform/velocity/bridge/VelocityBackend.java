@@ -1,7 +1,6 @@
 package ac.cult.cultac.platform.velocity.bridge;
 
 import ac.cult.cultac.bridge.protocol.BridgeProtocol;
-import ac.cult.cultac.bridge.proxy.BridgeBackend;
 import ac.cult.cultac.network.CultConnection;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;

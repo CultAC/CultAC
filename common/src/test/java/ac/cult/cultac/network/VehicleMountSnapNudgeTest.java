@@ -75,6 +75,20 @@ class VehicleMountSnapNudgeTest {
         }
     }
 
+    @Test
+    void aResyncThatAlreadySnapsIsSentAlone() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 tracked = new Vec3(0.75, FLOOR_Y, 0.5);
+            addVehicle(f, EntityTypeIds.OAK_BOAT, new Vec3(0.5, FLOOR_Y, 0.5), tracked);
+
+            List<ClientboundMoveVehicle> moves = mountMoves(f);
+
+            assertEquals(1, moves.size());
+            assertEquals(tracked, position(moves.get(0)));
+            assertEquals(1, f.player.getSetbackTeleportUtil().vehicleTeleports().queuedVehicleTeleportCount());
+        }
+    }
+
     /**
      * A boat the client already drives as sent stays where the client moved it, which the resync alone snaps: here a
      * second passenger boards behind the player.
@@ -191,9 +205,9 @@ class VehicleMountSnapNudgeTest {
         JavaTickFixture f = new JavaTickFixture();
         addVehicle(f, EntityTypeIds.OAK_BOAT, new Vec3(0.75, FLOOR_Y, 0.5), BOARDED_AT);
         f.addEntity(SECOND_PASSENGER, "minecraft:pig", new Vec3(1.5, FLOOR_Y, 0.5));
-        List<ClientboundMoveVehicle> mount = mountMoves(f);
+        f.setPassengers(VEHICLE, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get() - 1);
-        for (ClientboundMoveVehicle move : mount) assertTrue(answers(f, position(move), false));
+        assertTrue(answers(f, BOARDED_AT, false));
         f.pongThrough(f.player.lastTransactionSent.get());
         place(f, BOARDED_Y + 1.1E-4);
 
@@ -240,11 +254,6 @@ class VehicleMountSnapNudgeTest {
             assertEquals(tracked, position(moves.get(0)));
             assertEquals(1, f.player.getSetbackTeleportUtil().vehicleTeleports().queuedVehicleTeleportCount());
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T> PacketSendEvent<T> cast(PacketSendEvent<?> event) {
-        return (PacketSendEvent<T>) event;
     }
 
     private static void addVehicle(JavaTickFixture f, int type, Vec3 client, Vec3 tracked) {

@@ -1,7 +1,7 @@
 # config.yml - CultAC 主要配置
-# 源代码链接: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
+# 源代码链接: https://github.com/CultAC/CultAC
 # 版权所有 © 2025 DefineOutside 及贡献者 / 遵循 GPLv3 开源协议
-# 修改过的二进制文件，或带有复制的Grim代码的插件，必须是私有仓库，不得公开售卖此插件。
+# 修改过的二进制文件，或带有复制的Cult代码的插件，必须是私有仓库，不得公开售卖此插件。
 # 中文翻译提供 Regotly / nuym / Dg32z_ / tjshtqwq , 如有错误请提交 Issues 并@我们
 
 alerts:
@@ -54,6 +54,9 @@ launch-safety:
 # 在你不知道你在干什么的情况下，不要启用。
 disable-pong-cancelling: false
 
+# Track display entities. Off saves CPU, but can affect checks while players ride display entities.
+track-display-entities: false
+
 # 在 Velocity 代理上，通过 antistutter:linear_3 频道向客户端提供 AntiStutter 和 Interpolation Fix 使用的 26.2 风格实体线性插值。
 # Cult 是唯一提供该频道的组件：其他插件对该频道的注册不会转发给客户端。
 # 更改从玩家下次进入或切换服务器时生效。
@@ -71,19 +74,13 @@ linear-interpolation-channels:
 # 重载后更改生效。
 skip-unheld-checks: false
 
-# Ask each Java client once, about two seconds after it joins, which mods from a built-in list it has, by reading back
-# translation keys through an anvil screen the player never sees. The answer is reported with the client profile; it
-# punishes nobody. A client can hide from it, and clients that do not answer stay unknown. On a network, turn it on for
-# the proxy only. A change applies from a player's next join.
-client-mod-probe: false
-
 # How many inventory clicks should we allow per server tick?
 # Any clicks after this threshold is reached will be cancelled.
 # Set to -1 to disable.
 max-clicks-per-tick: 3
 
-# Flag and alert without acting: no punishment commands, setbacks, packet cancels or kicks. Client packets reach the server as sent.
-# /cult reload applies a change.
+# Flag and alert without changing gameplay: no setbacks, packet cancels or kicks. Client packets reach the server as sent.
+# Punishments have their own switch, pause-punishments. /cult reload applies a change.
 observe-only: false
 
 # CultAC checks no one and frees the memory checking uses.
@@ -92,7 +89,7 @@ dormant: false
 # Checks that neither flag nor set back, by name.
 checks-off: []
 
-# Withhold the punishment commands of punishments.yml; flags, alerts and setbacks keep running.
+# Punishments off: no punishment commands of punishments.yml and no cloud bans; flags, alerts and setbacks keep running.
 pause-punishments: false
 
 Simulation:
@@ -127,18 +124,6 @@ Simulation:
 Phase:
     setbackvl: 1 # 错误的方块可以允许爬墙，加上这个检查是相对稳定的
     decay: 0.005
-
-AirLiquidPlace:
-    cancelvl: 0
-
-FabricatedPlace:
-    cancelvl: 5
-
-FarPlace:
-    cancelvl: 5
-
-RotationPlace:
-    cancelvl: 5
 
 # 使用模拟移动进行的NoSlow(使用物品时不会减速)检查
 # 在这里解释错误的服务器代码......即使在发送垃圾数据包时右键单击和副手按钮也很分辨
@@ -249,13 +234,10 @@ max-ping-out-of-flying: 1000
 # 设为 -1 可禁用轮询。设为正数则每 X tick 刷新一次。
 update-permission-ticks: -1
 
-# Shared secret for the CultAC bridge: on Velocity and in the Geyser extension, to the CultAC companion on backend
-# servers; on a server or mod, to a CultAC Geyser extension in front of it, which then gets the companion's server
-# actions for the Bedrock players it inspects (needs the same network.secret on both too).
-# On Velocity, leave empty to use Velocity's modern-forwarding secret; everywhere else it must be set.
-# The other end must use the same value.
+# Velocity only: shared secret for the bridge to the CultAC companion on backend servers.
+# Leave empty to use Velocity's modern-forwarding secret; the companion must use the same value.
 # Use a long random value (at least 32 characters): a short one can be guessed offline.
-# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a restart.
+# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a proxy restart.
 bridge:
   enabled: true
   secret: ""
@@ -289,8 +271,8 @@ cloud:
   remote-config: true
   # 由此服务器自行决定的内容：设置项（Simulation.threshold、alerts）、on:<check> 或 punishments。
   remote-config-keep: []
-  # 云门户的处罚组在此服务器上除踢出和封禁外可以执行的命令。
-  remote-config-commands: [warn, mute, tempmute]
+  # 云门户的处罚组在此服务器上除踢出和封禁外可以执行的命令 ("*": 全部, []: 无).
+  remote-config-commands: ["*"]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -301,6 +283,8 @@ cloud:
   # %reason%, %reason_label% and %staff% may hold spaces, so they are only safe last: put %reason% at the end.
   # On a Paper server, use the ban plugin's namespaced command, such as litebans:ban, so a server without the plugin
   # never runs minecraft:ban. Examples for common ban plugins: docs/cloud-upload.md in CultAC's source.
+  # Cloud bans run the ban command of your punishments instead: the one set in the portal, else the first in
+  # punishments.yml.
   staff-ban:
     # Runs every panel ban when it holds %duration% ("ban %silent% %uuid% %duration% %reason%" for LiteBans), else
     # permanent bans and bans whose length your server decides. Empty: temp-command runs those it can.
@@ -460,7 +444,6 @@ cult:
     strip-pattern: ' \(Velocity\)$'
 
   diagnostics:
-
     # 将传送、位置纠正和重新同步的诊断信息写入控制台。
     teleports: false
 
@@ -479,7 +462,6 @@ cult:
       # 每位玩家的 Bedrock 移动报告之间的最小间隔，单位为秒。
       # 设为 0 可取消等待间隔。
       cooldown-seconds: 10
-
 # The version of the check names this server uses outside punishments.yml: the names each check's
 # own settings are written under in this file (AttackEntityVisibility.setbackvl), the names in its
 # permission nodes (cult.exempt.attackentityvisibility), and the names alerts, logs, placeholders
@@ -497,4 +479,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 25
+config-version: 28

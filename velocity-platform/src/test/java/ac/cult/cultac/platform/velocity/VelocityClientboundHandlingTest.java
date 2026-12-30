@@ -4,11 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.events.packets.PacketEntityReplication;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
-import ac.cult.cultac.manager.player.CheckManager;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.PacketDispatcher;
@@ -26,11 +24,12 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
-import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.latency.ClientItemPositions;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.LatencyUtils;
+import ac.cult.cultac.utils.latency.UntrackedDisplays;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
@@ -74,16 +73,16 @@ class VelocityClientboundHandlingTest {
                     })
                     .when(fixture.player)
                     .appendTrailingProofTransaction(any(), anyList());
-            // Drive the real set_passengers handler for an unrelated vehicle the client holds: it still proves
-            // receipt with a trailing ping bundled with the packet.
+            // Drive the real set_passengers handler for an unrelated vehicle: it still proves receipt with a
+            // trailing ping bundled with the packet.
             var entities = mock(CompensatedEntities.class);
-            when(entities.existsAsSent(42)).thenReturn(true);
             setField(CompensatedEntities.class, entities, "vehicles", mock(CompensatedVehicleState.class));
+            setField(CompensatedEntities.class, entities, "clientItems", new ClientItemPositions());
+            var displays = mock(UntrackedDisplays.class);
+            when(displays.passengersSent(anyInt(), any())).thenReturn(() -> {});
+            setField(CompensatedEntities.class, entities, "displays", displays);
             fixture.player.compensatedEntities = entities;
             fixture.player.latencyUtils = mock(LatencyUtils.class);
-            var checks = mock(CheckManager.class);
-            when(checks.getFairReach()).thenReturn(mock(FairReach.class));
-            fixture.player.checkManager = checks;
             var replication = new PacketEntityReplication(fixture.player);
             var callbackWriteCount = new AtomicInteger(-1);
             fixture.dispatcher.register(routes -> routes.send(
@@ -167,7 +166,7 @@ class VelocityClientboundHandlingTest {
                     verify(fixture.player).sendTrailingTransaction();
                     acknowledgement.get().run();
                     assertFalse(fixture.player.isInBed);
-                    verify(fixture.player).refreshPlayerPose(Pose.STANDING);
+                    verify(fixture.player).refreshPlayerPose();
                 } else {
                     assertNull(acknowledgement.get(), "Swing and particle actions must not wake the player");
                     verify(fixture.player, never()).sendTrailingTransaction();
@@ -215,7 +214,6 @@ class VelocityClientboundHandlingTest {
                     .when(fixture.player)
                     .sendTransaction();
             doCallRealMethod().when(fixture.player).runAtTrailingProof(any(), any());
-            doCallRealMethod().when(fixture.player).runAtTrailingProof(any(), any(), any());
             if (proofSendable) {
                 doAnswer(call -> {
                             PacketSendEvent<?> event = call.getArgument(0);

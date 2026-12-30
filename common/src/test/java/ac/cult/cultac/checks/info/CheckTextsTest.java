@@ -64,7 +64,7 @@ class CheckTextsTest {
     void parsesChecksAndCategoryLabels() {
         CheckTexts parsed = CheckTexts.parse("""
                 categories:
-                  aim: "Aiming"
+                  combat: "Fighting"
                 checks:
                   SprintD:
                     summary: "Sprinted while blinded"
@@ -72,7 +72,7 @@ class CheckTextsTest {
                 """);
         assertEquals(
                 new CheckTexts.Text("Sprinted while blinded", "Blind players cannot sprint."), parsed.text("SprintD"));
-        assertEquals("Aiming", parsed.label(CheckCategory.AIM));
+        assertEquals("Fighting", parsed.label(CheckCategory.COMBAT));
         assertEquals("movement", parsed.label(CheckCategory.MOVEMENT));
     }
 }

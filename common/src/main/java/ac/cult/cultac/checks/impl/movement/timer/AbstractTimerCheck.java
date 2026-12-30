@@ -38,6 +38,7 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
     private int movePacketsSinceLastClientTickEnd = 0;
     // Whether this tick's first movement, which charges the tick, was rejected and refunded.
     private boolean clientTickMovementRejected = false;
+    private boolean lastTickWithinRealTime = false;
 
     // Proof for this timer check
     // https://i.imgur.com/Hk2Wb6c.png
@@ -83,6 +84,15 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
         hasGottenMovementAfterTransaction = false;
         movePacketsSinceLastClientTickEnd = 0;
         clientTickMovementRejected = false;
+        lastTickWithinRealTime = false;
+    }
+
+    /** The client handled a packet sent at {@code clock}, as an answered ping proves, while this check counted nothing. */
+    public void clientReached(long clock) {
+        knownPlayerClockTime = Math.max(knownPlayerClockTime, clock);
+        lastMovementPlayerClock = Math.max(lastMovementPlayerClock, clock);
+        hasGottenMovementAfterTransaction = false;
+        timerBalanceRealTime = Math.max(timerBalanceRealTime, knownPlayerClockTime - clockDrift);
     }
 
     protected void recordModernMovePlayerPacket(PacketReceiveEvent event, boolean countClientTickMovement) {
@@ -168,9 +178,15 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
         doCheckForPacketDecision(event);
     }
 
+    /** Whether real time had room for the last tick this check counted. */
+    public final boolean lastTickWithinRealTime() {
+        return lastTickWithinRealTime;
+    }
+
     private boolean doCheckForPacketDecision(final PacketReceiveEvent event) {
         boolean rejected = false;
         long now = nanoTime.getAsLong();
+        lastTickWithinRealTime = timerBalanceRealTime <= now;
         if (timerBalanceRealTime > now) {
             if (flagBalance(timerBalanceRealTime - now, now - knownPlayerClockTime)) {
                 // Cancel the packet

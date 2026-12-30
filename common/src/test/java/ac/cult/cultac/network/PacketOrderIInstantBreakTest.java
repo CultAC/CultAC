@@ -70,7 +70,7 @@ class PacketOrderIInstantBreakTest {
                     .defaultState();
             f.player.compensatedWorld.updateBlock(DUG, seagrass);
             f.player.compensatedWorld.updateBlock(BESIDE, BlockIds.OBSIDIAN.defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             f.place(STAND, Vec3.ZERO);
             PacketOrderI check = f.player.checkManager.getListener(PacketOrderI.class);
             f.tick(STAND, true);
@@ -90,7 +90,7 @@ class PacketOrderIInstantBreakTest {
     /** Minecraft#startAttack's START, then Minecraft#startUseItem's use-on and use for each hand in one tick. */
     private static PacketOrderI startThenUseBothHands(JavaTickFixture f, int state) {
         f.player.compensatedWorld.updateBlock(DUG, state);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(STAND, Vec3.ZERO);
         PacketOrderI check = f.player.checkManager.getListener(PacketOrderI.class);
         f.tick(STAND, true);

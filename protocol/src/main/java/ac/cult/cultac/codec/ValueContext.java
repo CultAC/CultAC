@@ -27,7 +27,7 @@ final class ValueContext implements CodecContext, CodecContext.RegistryAccess {
     private final WireValueDecoder.Registries names;
     private final ProtocolVersion version;
     private final ModelIdMappings mappings;
-    private final Map<String, Map<Integer, String>> references = new HashMap<>();
+    private Map<String, Map<Integer, String>> references;
 
     ValueContext(WireValueDecoder.Registries names, ProtocolVersion version, ModelIdMappings mappings) {
         this.names = names;
@@ -113,14 +113,20 @@ final class ValueContext implements CodecContext, CodecContext.RegistryAccess {
         return names.id("minecraft:" + registry(type), Key.namespaced(name));
     }
 
+    static String qualified(String name) {
+        String cached = QUALIFIED.get(name);
+        if (cached == null) {
+            cached = Key.namespaced(name);
+            if (QUALIFIED.size() < MAX_SHARED) QUALIFIED.put(name, cached);
+        }
+        return cached;
+    }
+
     @Override
     public Key registryKey(String registry, int id) {
-        String qualified = QUALIFIED.get(registry);
-        if (qualified == null) {
-            qualified = Key.namespaced(registry);
-            if (QUALIFIED.size() < MAX_SHARED) QUALIFIED.put(registry, qualified);
-        }
+        String qualified = qualified(registry);
         String name = names.name(qualified, id);
+        if (references == null) references = new HashMap<>();
         references.computeIfAbsent(qualified, key -> new HashMap<>()).put(boxed(id), name);
         return key(modelName(qualified, name));
     }
@@ -151,13 +157,16 @@ final class ValueContext implements CodecContext, CodecContext.RegistryAccess {
 
     /** The live references; a {@link WireValueDecoder.ComponentEncoding} built from them copies them. */
     Map<String, Map<Integer, String>> references() {
-        return references;
+        return references == null ? Map.of() : references;
     }
 
     /** Adds the references {@code fork} recorded, as if its reads had used this context. */
     void include(ValueContext fork) {
-        fork.references.forEach((registry, entries) ->
-                references.computeIfAbsent(registry, key -> new HashMap<>()).putAll(entries));
+        if (fork.references == null || fork.references.isEmpty()) return;
+        if (references == null) references = new HashMap<>();
+        for (var entry : fork.references.entrySet()) {
+            references.computeIfAbsent(entry.getKey(), key -> new HashMap<>()).putAll(entry.getValue());
+        }
     }
 
     String modelName(String registry, String name) {

@@ -691,7 +691,7 @@ class DeclaredPlacementTest {
         var world = s.f.player.compensatedWorld;
         world.updateBlock(BEHIND, DIRT);
         world.updateBlock(AT_FEET.relative(Direction.EAST), DIRT);
-        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
         var storage = s.f.player.getInventory().inventory.getInventoryStorage();
         storage.setItem(Inventory.HOTBAR_OFFSET + HOE_SLOT, OfflineCultTestBootstrap.item("minecraft:iron_hoe"));
         storage.setItem(Inventory.HOTBAR_OFFSET + STICK_SLOT, OfflineCultTestBootstrap.item("minecraft:stick"));
@@ -789,7 +789,7 @@ class DeclaredPlacementTest {
 
         /** {@code ticks} ticks that report {@code at} on the ground, from a client put there. */
         void standAt(Vec3 at, int ticks) {
-            s.f.place(at, new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+            s.f.place(at, Vec3.ZERO);
             s.f.player.onGround = s.f.player.lastOnGround = true;
             for (int tick = 0; tick < ticks; tick++) {
                 s.move(at, true);

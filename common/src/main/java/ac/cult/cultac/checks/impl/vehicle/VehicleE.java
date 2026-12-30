@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.vehicle;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
@@ -17,6 +18,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.vehicle.spoofed_boat",
         experimental = true,
         description = "Sent boat paddle states while not in a boat")
+@ReadsRide
 public class VehicleE extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("vehicle=[{entity}|null]");
 

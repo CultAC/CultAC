@@ -47,6 +47,17 @@ alerts-format-proxy: "%prefix% &f[&cproxy&f] &f<click:run_command:'/%command% sp
 # Sent by a punishments.yml [alert:alerts-format-suspected] command; same placeholders, and
 # %categories% - what a cloud flag suspects the player of, such as " (Triggerbot, AimAssist)"; empty when it names nothing
 alerts-format-suspected: "%prefix% &f<click:run_command:'/%command% spectate %player%'><hover:show_text:\"&7Click to spectate %player%\n&b%check_name%%experimental%\n&8%description%\">%player%</hover></click> &cis suspected of cheating!%categories%"
+# Staff see these for a ban Gladiator sends: it ran, its command failed, or this server bans nobody now. %player% and
+# %ban_group%, what they are banned for; %ban_withheld%, why there is no ban
+cloud-ban: "%prefix% &f%player% &cwas banned for &f%ban_group%"
+cloud-ban-failed: "%prefix% &f%player% &ccould not be banned for &f%ban_group%&c: the ban command failed"
+cloud-ban-withheld: "%prefix% &f%player% &cwould have been banned for &f%ban_group% &7(%ban_withheld%)"
+# The hover on them. A click opens the player page.
+cloud-ban-hover:
+    - "&bClient: &f%version%, %client_classification%"
+    - "&bPing: &f%ping% ms"
+    - "&bServer: &f%server%, %world%"
+cloud-ban-hover-page: "&7Click to open the player page"
 experimental-symbol: "*"
 
 profile-client-classification: "&bClient Type: &f%client_classification%"
@@ -81,13 +92,6 @@ debug-channels-none: "%prefix% &f%player% &bhas no plugin channels open"
 # /cult debug mods <player> — %player%, %count%, %type%, %mod%, %name%, %version%
 debug-mods-header: "%prefix% &b%player% has &f%count% &bLunar Client mods"
 debug-mods-header-added: "%prefix% &b%player% added &f%count% &bmods to Lunar Client"
-debug-mods-probe-unknown: "%prefix% &bMod check for &f%player%&b: not run, or the client gave no answer"
-debug-mods-probe-off: "%prefix% &bMod check is off on this server (client-mod-probe in config.yml)"
-debug-mods-probe-unsupported: "%prefix% &bMod check cannot ask &f%player%&b: Bedrock, a client older than 1.21.2, or observe-only"
-debug-mods-probe-pending: "%prefix% &bMod check for &f%player%&b: pending. It runs once they turn the camera with no screen open, within a minute of joining"
-debug-mods-probe-unreliable: "%prefix% &bMod check for &f%player%&b: the client's answers cannot be trusted"
-debug-mods-probe-header: "%prefix% &bMod check found &f%count% &bknown mods on &f%player%"
-debug-mods-probe-entry: "&8- &f%mod%"
 debug-mods-internal-hidden: "&7%count% mods that come with Lunar Client are hidden. Add &f--internal &7to list them."
 debug-mods-type: "&b%type%:"
 debug-mods-entry: "&8- &f%name% &7(%mod%) &8%version%"
@@ -119,9 +123,9 @@ help:
     - "/%command% verbose &f- &7Shows every flag to you, without buffers"
     - "/%command% log [0-255] &f- &7Uploads a debug log for prediction flags"
     - "/%command% history <player> &f- &7Session list (newest first)"
-    - "/%command% history <player> [page] <N> &f- &7Jump to page N of the session list"
+    - "/%command% history <player> page <N> &f- &7Jump to page N of the session list"
     - "/%command% history <player> session <N|latest> [-d] [-v] &f- &7Session detail (most recent violations first)"
-    - "/%command% history <player> session <N|latest> [page] <N> [-d] [-v] &f- &7Session detail, violation page N"
+    - "/%command% history <player> session <N|latest> page <N> [-d] [-v] &f- &7Session detail, violation page N"
     - "/%command% cloud &f- &7Cloud upload status: sockets, held frames and counters"
     - "/%command% findings <player> [count] &f- &7A player's latest cloud findings"
     - "/%command% top [check] [minutes] &f- &7Players with the most confident cloud findings"
@@ -170,7 +174,6 @@ info-groups-header: "%prefix% &bCheck groups &7- click one to see its checks"
 info-group: "&8» &f%category% &7(%count%)"
 info-group-hover: "&7Click to see the %category% checks"
 info-group-header: "%prefix% &b%category% checks &7(%count%) - click one for info"
-info-group-empty: "%prefix% &b%category% &7- no checks in this group yet"
 # A group lists its checks by what their flags lead to here. %checks%
 info-handling-automatic: "&bAuto-punish: &f%checks%"
 info-handling-alerts: "&bAlerts only: &f%checks%"
@@ -282,8 +285,8 @@ net-reply: "&b%instance% &8» &f%line%"
 net-summary: "%prefix% &7%answered% of %expected% answered"
 net-no-answer: "%prefix% &cDid not answer: &f%instances%"
 net-older: "%prefix% &eOlder builds (cannot run network commands): &f%instances%"
-# One instance's status. %toggle% is checking or dormant, %observe% observe-only or enforcing, %punish% punishing or
-# punishments paused, %checks% the checks switched off. net-status-backends-line is a proxy's status for the players on
+# One instance's status. %toggle% is checking or dormant, %observe% observe-only or enforcing, %punish% punishments on
+# or punishments off, %checks% the checks switched off. net-status-backends-line is a proxy's status for the players on
 # %backends%, the backend servers named.
 net-status-line: "&f%build% &8· &7%role% &8· &f%players% &7players, &f%inspected% &7inspected, &f%dormant% &7dormant &8· &7%toggle% &8· &7%observe% &8· &7%punish% &8· &7checks off: &f%checks% &8· &f%prediction% &7ms/prediction &8· &7up &f%uptime% &7(engine &f%engine_uptime%&7, %generations% generations)"
 net-status-backends-line: "&f%build% &8· &7%role% &8· &7on &f%backends%&7: &f%players% &7players, &f%inspected% &7inspected, &f%dormant% &7dormant &8· &7%toggle% &8· &7%observe% &8· &7%punish% &8· &7checks off: &f%checks%"

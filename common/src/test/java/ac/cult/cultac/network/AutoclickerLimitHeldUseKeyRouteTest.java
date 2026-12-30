@@ -1,6 +1,7 @@
 package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,46 +9,45 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.type.AutoClickCheck;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
+import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.data.SetbackPosWithVector;
+import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
-import java.util.Random;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.Mockito;
 
 /**
- * A held use key repeating bone meal onto a crop or cave vines, through the receive listeners: BoneMealItem#useOn
- * succeeds on a crop or cave vines that can grow and Minecraft#startUseItem swings, and it passes on stone without a
- * swing.
+ * A held use key repeating bone meal onto a crop, through the receive listeners: BoneMealItem#useOn succeeds on a
+ * crop that can grow and Minecraft#startUseItem swings, and it passes on stone without a swing.
  */
 class AutoclickerLimitHeldUseKeyRouteTest {
     private static final String REPEAT_USES_PER_TICK =
             "2121212121211221212112121212121212121212121212121212121212121212121212121121212121212121212121212121"
                     + "2121212121211212121212121212121212121212121212112122121121212121212121212121212121212121211212122";
-    // Uses per client tick of a 26.2 client's held use key repeating bone meal onto cave vines.
-    private static final String REPEAT_USES_PER_TICK_26_2 =
-            "2121221122121212121212121212121212122112211221122121212121212122112211221122112212121212121212211221"
-                    + "12211221122112212121212121212121221211221211221211221212121212211212122112212112212121212121212"
-                    + "1221121221121221";
     /**
      * The uses in each tick of a recorded 26.2 client with bone meal in both hands: s swings, p passes with both hands
      * (use_item_on and use_item of the main hand, use_item_on of the off hand).
@@ -61,9 +61,6 @@ class AutoclickerLimitHeldUseKeyRouteTest {
     private static final Vec3 STANDING = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
     private static final BlockPos CROP = new BlockPos(0, JavaTickFixture.FLOOR_Y, 2);
     private static final BlockPos STONE = new BlockPos(0, JavaTickFixture.FLOOR_Y - 1, -2);
-    private static final BlockPos VINES = new BlockPos(-2, JavaTickFixture.FLOOR_Y + 1, 0);
-    private static final Vec3d TOP_FACE = new Vec3d(0.5, 1.0, 0.5);
-    private static final Vec3d VINES_EAST_FACE = new Vec3d(0.9375, 0.29797714948654175, 0.5908486247062683);
 
     @Test
     void aHeldUseKeyOnACropIsNotAnAutoclicker() throws Exception {
@@ -104,6 +101,108 @@ class AutoclickerLimitHeldUseKeyRouteTest {
         }
     }
 
+    /**
+     * A recorded 1.21.11 client that stalled for three seconds with the key held: the press, a use every fourth tick,
+     * the key repeat, and the 60 queued ticks at once. DumbTimer rejects the 23rd of them and the tick in which the
+     * client accepts its correction, and corrects it again. The key goes up 35 ticks later.
+     */
+    @Test
+    void aHeldUseKeyThroughAStallIsNotAnAutoclicker() throws Exception {
+        for (ClientVersion client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_2}) {
+            assertEquals(0, stalledHold(client, true, false), client.name());
+        }
+    }
+
+    /** Queued ticks past real time are more ticks than the client ran. */
+    @Test
+    void usesAmongTickEndsPastRealTimeStillCount() throws Exception {
+        for (ClientVersion client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_2}) {
+            assertTrue(stalledHold(client, false, false) > 0, client.name());
+        }
+    }
+
+    @Test
+    void attacksOfAHeldKeyThroughAStallStillCount() throws Exception {
+        for (ClientVersion client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_2}) {
+            assertTrue(stalledHold(client, true, true) > 0, client.name());
+        }
+    }
+
+    private static double stalledHold(ClientVersion client, boolean withinRealTime, boolean attacks) throws Exception {
+        try (var f = fixture(ProtocolVersion.MODEL, client)) {
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            SetbackFixtures.seedSafePosition(f.player, new SetbackPosWithVector(STANDING, Vec3.ZERO));
+            f.move(STANDING, true);
+            heldTick(f, 0, attacks);
+            // The client holds a chunk from the first ping it answers.
+            f.pongThrough(Math.max(1, f.player.lastTransactionSent.get()));
+            for (char uses : "10001000101".toCharArray()) heldTick(f, uses - '0', attacks);
+            int ticks = 0;
+            while (ticks < 37) heldTick(f, 1 + ticks++ % 2, attacks);
+            rejectedTick(f, 1 + ticks++ % 2, withinRealTime, attacks);
+            while (ticks < 75) heldTick(f, 1 + ticks++ % 2, attacks);
+            acceptCorrection(f);
+            rejectedTick(f, 1 + ticks++ % 2, withinRealTime, attacks);
+            while (ticks < 111) heldTick(f, 1 + ticks++ % 2, attacks);
+            heldTick(f, 0, attacks);
+            return f.player.checkManager.getCheck(AutoclickerLimit.class).violations;
+        }
+    }
+
+    /** A tick whose end is past DumbTimer's backlog limit, and past real time as well unless {@code withinRealTime}. */
+    private static void rejectedTick(JavaTickFixture f, int uses, boolean withinRealTime, boolean attacks)
+            throws Exception {
+        var backlog = f.player.checkManager.getListener(DumbTimer.class);
+        uses(f, uses, attacks);
+        JavaTickFixture.setField(DumbTimer.class, backlog, "limitAbuseOverPing", 1_000_000_000L);
+        JavaTickFixture.setField(DumbTimer.class, backlog, "balance", (double) System.nanoTime());
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class,
+                f.player.checkManager.getCheck(TimerCheck.class),
+                "timerBalanceRealTime",
+                System.nanoTime() + (withinRealTime ? -1_000_000_000L : 1_000_000_000L));
+        int before = f.player.packetStateData.acceptedClientTick;
+        f.fixture.channel.writeInbound(f.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+        assertEquals(before, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
+        assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+    }
+
+    /** ClientPacketListener#handleMovePlayer for the correction in flight. */
+    private static void acceptCorrection(JavaTickFixture f) {
+        for (TeleportData teleport : List.copyOf(f.player.getSetbackTeleportUtil().pendingTeleports)) {
+            f.pongThrough(teleport.getTransaction());
+            Vec3 at = teleport.getLocation();
+            var packet = new ServerboundAcceptTeleportation(
+                    teleport.getTeleportId(),
+                    new Vec3d(at.x, at.y, at.z),
+                    teleport.getFinalYaw(),
+                    teleport.getFinalPitch());
+            var event = f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet);
+            new PacketServerTeleport().onAcceptTeleportation(event, f.player, packet);
+            f.listener.onAcceptTeleportation(event, f.player, packet);
+        }
+        assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+    }
+
+    private static void heldTick(JavaTickFixture f, int uses, boolean attacks) throws Exception {
+        f.resetTimerBalances();
+        uses(f, uses, attacks);
+        endTick(f);
+    }
+
+    /** Uses on the crop, or an attack key's swings. */
+    private static void uses(JavaTickFixture f, int uses, boolean attacks) {
+        f.player
+                .getInventory()
+                .inventory
+                .getInventoryStorage()
+                .setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:bone_meal", 64));
+        for (int i = 0; i < uses; i++) {
+            if (!attacks) f.useItemOn(CROP, Direction.UP);
+            swing(f);
+        }
+    }
+
     @Test
     void attacksOfAHeldKeyBetweenUsesThatPassStillCount() throws Exception {
         try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_26_2)) {
@@ -131,40 +230,79 @@ class AutoclickerLimitHeldUseKeyRouteTest {
         }
     }
 
-    /** 26.1 and 26.2 KeyboardHandler#keyPress click the use mapping on every key repeat, as 26.3 does. */
-    @ParameterizedTest
-    @CsvSource({"V26_1, V_26_1", "V26_2, V_26_2"})
-    void aHeldUseKeyOfAnOlder26ClientIsNotAnAutoclicker(ProtocolVersion decoded, ClientVersion client)
-            throws Exception {
-        try (var f = fixture(decoded, client)) {
-            holdUse(f, VINES, Direction.EAST, VINES_EAST_FACE, true, REPEAT_USES_PER_TICK_26_2.toCharArray());
-            assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations);
+    /** KeyboardHandler#keyPress clicks the key mapping on every repeat in each of these versions. */
+    @Test
+    void aHeldUseKeyRepeatsOnEveryClientThatSendsTickEnds() throws Exception {
+        for (ClientVersion client : new ClientVersion[] {
+            ClientVersion.V_1_21_2, ClientVersion.V_1_21_9, ClientVersion.V_26_1, ClientVersion.V_26_2
+        }) {
+            try (var f = fixture(ProtocolVersion.V1_21_11, client)) {
+                holdUse(f, CROP, true);
+                assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations, client.name());
+            }
+            try (var f = fixture(ProtocolVersion.V1_21_11, client)) {
+                holdUse(f, STONE, false);
+                assertTrue(
+                        f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0, client.name());
+            }
         }
     }
 
-    /** KeyboardHandler#keyPress clicks the use mapping on every key repeat in each client that sends tick ends. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_6", "V_1_21_7", "V_1_21_9"})
-    void aHeldUseKeyOfAnOlderClientThatSendsTickEndsIsNotAnAutoclicker(ClientVersion client) throws Exception {
-        try (var f = fixture(ProtocolVersion.V1_21_11, client)) {
-            holdUse(f, CROP, true);
-            assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations);
+    /**
+     * ServerGamePacketListenerImpl#checkLimit leaves uses unhandled at a repeat rate above its own; the engine withholds
+     * them, and the client has swung for each.
+     */
+    @Test
+    void aHeldUseKeyTheServerLimitsIsNotAnAutoclicker() throws Exception {
+        for (BlockPos target : new BlockPos[] {CROP, STONE}) {
+            try (var f = fixture()) {
+                f.player.blockActionReconciler.serverUseThreshold(60_000, true);
+                holdUse(f, target, false);
+                assertTrue(f.player.blockActionReconciler.serverLimitsUse(), "no use was withheld");
+                double violations = f.player.checkManager.getCheck(AutoclickerLimit.class).violations;
+                assertEquals(target == STONE, violations > 0, target + " " + violations);
+            }
         }
-        try (var f = fixture(ProtocolVersion.V1_21_11, client)) {
-            holdUse(f, STONE, false);
-            assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
+    }
+
+    /**
+     * Minecraft#startUseItem tries the main hand first: the empty hand passes on the crop, and the off hand's bone meal
+     * succeeds and swings.
+     */
+    @Test
+    void aHeldOffHandUseKeyTheServerLimitsIsNotAnAutoclicker() throws Exception {
+        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            f.player.blockActionReconciler.serverUseThreshold(60_000, true);
+            var storage = f.player.getInventory().inventory.getInventoryStorage();
+            for (char uses : REPEAT_USES_PER_TICK.toCharArray()) {
+                storage.setItem(Inventory.SLOT_OFFHAND, OfflineCultTestBootstrap.item("minecraft:bone_meal", 64));
+                f.resetTimerBalances();
+                for (int i = 0; i < uses - '0'; i++) {
+                    f.useItemOn(Hand.MAIN_HAND, CROP, Direction.UP);
+                    f.useItemOn(Hand.OFF_HAND, CROP, Direction.UP);
+                    swing(f, Hand.OFF_HAND);
+                }
+                endTick(f);
+            }
+            assertTrue(f.player.blockActionReconciler.serverLimitsUse(), "no use was withheld");
+            assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations);
         }
     }
 
     @Test
-    void anIrregularUseMacroOfA26_2ClientStillCounts() throws Exception {
-        try (var f = fixture(ProtocolVersion.V26_2, ClientVersion.V_26_2)) {
-            var random = new Random(7);
-            var uses = new char[REPEAT_USES_PER_TICK_26_2.length()];
-            for (int tick = 0; tick < uses.length; tick++) uses[tick] = (char) ('1' + random.nextInt(2));
-            holdUse(f, VINES, Direction.EAST, VINES_EAST_FACE, false, uses);
+    void swingsBesideUsesTheServerLimitsStillCount() throws Exception {
+        try (var f = fixture()) {
+            f.player.blockActionReconciler.serverUseThreshold(60_000, true);
+            var storage = f.player.getInventory().inventory.getInventoryStorage();
+            for (int tick = 0; tick < 200; tick++) {
+                storage.setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:bone_meal", 64));
+                f.resetTimerBalances();
+                f.useItemOn(CROP, Direction.UP);
+                swing(f);
+                swing(f);
+                endTick(f);
+            }
+            assertTrue(f.player.blockActionReconciler.serverLimitsUse(), "no use was withheld");
             assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
         }
     }
@@ -178,7 +316,7 @@ class AutoclickerLimitHeldUseKeyRouteTest {
                 f.player.checkManager.getCheck(TimerCheck.class).resetTimerWindow();
                 for (int tick = 0; tick < 200; tick++) {
                     swing(f);
-                    f.fixture.forward(f.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+                    endTick(f);
                 }
                 assertTrue(
                         f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0,
@@ -203,7 +341,7 @@ class AutoclickerLimitHeldUseKeyRouteTest {
                     JavaTickFixture.setField(
                             CultPlayer.class, f.player, "playerClockAtLeast", System.nanoTime() - late);
                     swing(f);
-                    f.fixture.forward(f.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+                    endTick(f);
                 }
                 assertTrue(check.violations > 0, "observe-only " + observeOnly);
             }
@@ -219,14 +357,8 @@ class AutoclickerLimitHeldUseKeyRouteTest {
     }
 
     private static void holdUse(JavaTickFixture f, BlockPos target, boolean animates) throws Exception {
-        holdUse(f, target, Direction.UP, TOP_FACE, animates, REPEAT_USES_PER_TICK.toCharArray());
-    }
-
-    private static void holdUse(
-            JavaTickFixture f, BlockPos target, Direction face, Vec3d cursor, boolean animates, char[] chars)
-            throws Exception {
         var storage = f.player.getInventory().inventory.getInventoryStorage();
-        int sequence = 0;
+        var chars = REPEAT_USES_PER_TICK.toCharArray();
         for (int tick = 0; tick < chars.length; tick++) {
             storage.setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:bone_meal", 64));
             f.resetTimerBalances();
@@ -235,13 +367,12 @@ class AutoclickerLimitHeldUseKeyRouteTest {
                 echo(f);
             }
             for (int i = 0; i < chars[tick] - '0'; i++) {
-                var packet = new ServerboundUseItemOn(Hand.MAIN_HAND, target, face, cursor, false, false, ++sequence);
-                f.listener.onUseItemOn(f.event(ServerboundPackets.USE_ITEM_ON, packet), f.player, packet);
+                f.useItemOn(target, Direction.UP);
                 swing(f);
             }
             // LocalPlayer#sendPosition sends the unchanged position every 20 ticks.
             if (tick % 20 == 19) f.move(STANDING, true);
-            f.fixture.forward(f.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+            endTick(f);
         }
     }
 
@@ -305,7 +436,7 @@ class AutoclickerLimitHeldUseKeyRouteTest {
             return;
         }
         ByteBuf frame = f.fixture.id(ServerboundPackets.SWING, "swing");
-        Wire.writeVarInt(frame, 0);
+        Wire.writeVarInt(frame, hand.ordinal());
         f.fixture.forward(frame);
     }
 
@@ -331,11 +462,6 @@ class AutoclickerLimitHeldUseKeyRouteTest {
         var registry = DataTables.defaults().registry();
         f.player.compensatedWorld.updateBlock(CROP.offset(0, -1, 0), BlockIds.FARMLAND.defaultState());
         f.player.compensatedWorld.updateBlock(CROP, registry.block("minecraft:wheat").defaultState());
-        f.player.compensatedWorld.updateBlock(VINES.offset(0, 1, 0), BlockIds.STONE.defaultState());
-        f.player.compensatedWorld.updateBlock(
-                VINES, registry.block("minecraft:cave_vines_plant").defaultState());
-        f.player.compensatedWorld.updateBlock(
-                VINES.offset(0, -1, 0), registry.block("minecraft:cave_vines").defaultState());
         f.place(STANDING, Vec3.ZERO);
         f.pongThrough(f.player.lastTransactionSent.get());
         return f;

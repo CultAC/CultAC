@@ -116,28 +116,14 @@ class OlderClientDirtSupportTest {
     }
 
     @Test
-    void anOlderClientJudgesSupportByTheDirtOfItsLatestUpdateTags() throws Exception {
-        try (var s = new Setup(ClientVersion.V_1_21_11, NEW_DIRT, "minecraft:sunflower")) {
+    void anOlderClientWhoseDirtHoldsGrassPlacesOnGrassAndAPickThroughTheFlowerFlags() throws Exception {
+        try (var s = new Setup(ClientVersion.V_1_21_11, OLD_DIRT, "minecraft:sunflower")) {
+            placedFlowerBlocksThePick(s);
+        }
+        try (var s = new Setup(ClientVersion.V_1_21_11, OLD_DIRT, "minecraft:sugar_cane")) {
             assertTrue(s.place(GROUND, 1));
             s.tick();
-            assertEquals("minecraft:air", s.key(GROUND.above()));
-            s.tags(OLD_DIRT);
-            assertTrue(s.place(GROUND, 2));
-            s.tick();
-            assertEquals("minecraft:sunflower", s.key(GROUND.above()));
-            assertEquals("minecraft:sunflower", s.key(GROUND.above().above()));
-            assertFalse(s.place(GROUND, 3));
-            assertEquals(1, s.placing.violations);
-        }
-        try (var s = new Setup(ClientVersion.V_1_21_11, OLD_DIRT, "minecraft:poppy")) {
-            assertTrue(s.place(DIRT, 1));
-            s.tick();
-            assertEquals("minecraft:poppy", s.key(DIRT.above()));
-            s.tags(NEW_DIRT);
-            assertTrue(s.place(GROUND, 2));
-            s.tick();
-            assertEquals("minecraft:air", s.key(GROUND.above()));
-            assertEquals(0, s.placing.violations);
+            assertEquals("minecraft:sugar_cane", s.key(GROUND.above()));
         }
     }
 
@@ -146,12 +132,7 @@ class OlderClientDirtSupportTest {
         try (var s = new Setup(ClientVersion.V_26_3, NEW_DIRT, "minecraft:sunflower")) {
             placedFlowerBlocksThePick(s);
         }
-        for (String item : List.of(
-                "minecraft:sugar_cane",
-                "minecraft:azalea",
-                "minecraft:poppy",
-                "minecraft:wither_rose",
-                "minecraft:crimson_fungus")) {
+        for (String item : List.of("minecraft:sugar_cane", "minecraft:azalea", "minecraft:poppy")) {
             try (var s = new Setup(ClientVersion.V_26_3, NEW_DIRT, item)) {
                 assertTrue(s.place(GROUND, 1));
                 s.tick();
@@ -183,10 +164,9 @@ class OlderClientDirtSupportTest {
             String name = key.substring("block:".length());
             entries.put(
                     name,
-                    (name.equals("minecraft:dirt") ? dirt : List.copyOf(members))
-                            .stream()
-                                    .map(member -> registry.blockIndex(state(member)))
-                                    .toList());
+                    (name.equals("minecraft:dirt") ? dirt : List.copyOf(members)).stream()
+                            .map(member -> registry.blockIndex(state(member)))
+                            .toList());
         });
         return new RegistryTags(Map.of("minecraft:block", new RegistryTags.Payload(entries)));
     }
@@ -248,11 +228,6 @@ class OlderClientDirtSupportTest {
                 routes.registerListener(PacketListenerPriority.LOWEST, new PacketPingListener());
                 routes.registerSendListener(PacketListenerPriority.HIGH, new BasePacketWorldReader());
             });
-        }
-
-        /** A later update_tags with {@code dirt} as #dirt. */
-        void tags(List<String> dirt) {
-            player.registryState.appendTags(blockTags(dirt));
         }
 
         void set(BlockPos pos, String key) {

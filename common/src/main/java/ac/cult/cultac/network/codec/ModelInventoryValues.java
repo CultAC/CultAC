@@ -7,38 +7,30 @@ import ac.cult.cultac.network.packet.InventoryPackets.EquipmentEntry;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.wire.Wire;
-import ac.cult.cultac.utils.inventory.ClaimedItem;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import io.netty.buffer.ByteBuf;
 import java.util.*;
-import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 /** Versioned inventory framing around the isolated item value readers. */
 final class ModelInventoryValues {
     private final ModelItemValues values;
     private final ProtocolVersion version;
-    private final IntPredicate sentEntity;
 
     ModelInventoryValues(WireValueDecoder decoder, ProtocolVersion version, WireValueDecoder.Registries registries) {
-        this(decoder, version, registries, null, null, entityId -> false);
+        this(decoder, version, registries, null, null);
     }
 
-    /**
-     * Sent stacks reuse {@code cache} while {@code generation} names the same registry answers. {@code sentEntity}
-     * tells an entity the server sent from the client's own player.
-     */
+    /** Sent stacks reuse {@code cache} while {@code generation} names the same registry answers. */
     ModelInventoryValues(
             WireValueDecoder decoder,
             ProtocolVersion version,
             WireValueDecoder.Registries registries,
             ItemStackCache cache,
-            Supplier<?> generation,
-            IntPredicate sentEntity) {
+            Supplier<?> generation) {
         this.version = version;
-        this.sentEntity = sentEntity;
         values = new ModelItemValues(decoder, version, registries, ItemUtil.modelItems(), cache, generation);
     }
 
@@ -90,14 +82,10 @@ final class ModelInventoryValues {
         return new InventoryPackets.Equipment(id, entries);
     }
 
-    /**
-     * As the eager read; the deferred task that consumes an entry decides whether its stack is ever read. Of a sent
-     * entity's stacks only a saddle and body armour are read past their item, so every other one has no components.
-     */
+    /** As the eager read; the deferred task that consumes an entry decides whether its stack is ever read. */
     @SuppressWarnings("unchecked")
     private InventoryPackets.Equipment sentEquipment(ByteBuf input) {
         int id = Wire.readVarInt(input), slot, count = 0;
-        boolean sent = sentEntity.test(id);
         var slots = new EquipmentSlot[2];
         Supplier<SimItemStack>[] items = new Supplier[2];
         do {
@@ -108,9 +96,7 @@ final class ModelInventoryValues {
                 items = Arrays.copyOf(items, count * 2);
             }
             slots[count] = equipment;
-            items[count++] = sent && equipment != EquipmentSlot.SADDLE && equipment != EquipmentSlot.BODY
-                    ? values.sentItemOnly(input)
-                    : values.sentLater(input);
+            items[count++] = values.sentLater(input);
         } while ((slot & 128) != 0);
         if (count != slots.length) slots = Arrays.copyOf(slots, count);
         return new InventoryPackets.Equipment(id, new InventoryPackets.SentEquipment(slots, items));
@@ -123,25 +109,12 @@ final class ModelInventoryValues {
             throw new MalformedPacketException("Unknown click mode " + mode);
         int count = Wire.readLength(input, 128);
         var changed = new HashMap<Integer, SimItemStack>();
-        var claims = new HashMap<Integer, ClaimedItem>();
-        for (int index = 0; index < count; index++) {
-            int changedSlot = input.readShort();
-            ClaimedItem claim = clickItem(input);
-            changed.put(changedSlot, claim.stack());
-            claims.put(changedSlot, claim);
-        }
-        ClaimedItem carried = clickItem(input);
-        return new InventoryClick(
-                window, state, slot, button, WindowClickType.VALUES[mode], changed, carried.stack(), (index, stack) -> {
-                    ClaimedItem claim = index == InventoryClick.CARRIED ? carried : claims.get(index);
-                    return claim == null || claim.patchTypesMatch(stack);
-                });
+        for (int index = 0; index < count; index++) changed.put((int) input.readShort(), clickItem(input));
+        return new InventoryClick(window, state, slot, button, WindowClickType.VALUES[mode], changed, clickItem(input));
     }
 
-    private ClaimedItem clickItem(ByteBuf input) {
-        return version.atLeast(ProtocolVersion.V1_21_5)
-                ? values.hashedItem(input)
-                : ClaimedItem.untyped(values.item(input, false));
+    private SimItemStack clickItem(ByteBuf input) {
+        return version.atLeast(ProtocolVersion.V1_21_5) ? values.hashedItem(input) : values.item(input, false);
     }
 
     private InventoryPackets.Offers offers(ByteBuf input) {

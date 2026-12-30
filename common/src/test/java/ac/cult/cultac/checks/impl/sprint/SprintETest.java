@@ -12,7 +12,6 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -40,7 +39,13 @@ import org.junit.jupiter.api.Test;
  * minor and keeps the sprint.
  */
 class SprintETest {
-    private static final Vec3 NO_STUCK = new Vec3(1, 1, 1);
+    /** A ground sprint-jump's attempted move: 0.2 along the yaw from a start carried along -Z. */
+    private static final float JUMP_YAW = 186.0F;
+
+    private static final Vec3 JUMP_ATTEMPT =
+            ClientHorizontalCollisionTest.input(JUMP_YAW, 0, 1, 0.2F).add(0, 0.42F, -0.12);
+    private static final double NEAR_FACE_Z = -0.12;
+    private static final double FAR_FACE_Z = -0.25;
 
     @Test
     void sprintingAfterAMinorWallCollisionIsNotFlagged() {
@@ -67,15 +72,15 @@ class SprintETest {
 
     @Test
     void sprintingAfterAMoveThatEndsShortOfAWallIsNotFlagged() {
-        // Flush with a -X wall at yaw -21.8, the move drifts X off the wall. Entity#collide returns the attempted X,
-        // so Entity#move leaves horizontalCollision false and the sprint start after it is vanilla.
+        // Flush with a -X wall at yaw -30, the move leaves X a little off the wall. Entity#collide stops a collided X
+        // on the wall itself, so this X was never collided and horizontalCollision stays false.
         run(rig -> {
-            Vec3 drift = new Vec3(4.67E-4, 0, 0.1015);
-            PredictionResult away =
-                    rig.move(-21.8F, drift, drift, JavaMoveCollision.of(drift, drift, NO_STUCK, List.of()));
-            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hardForEveryReality(away));
+            Vec3 walk = ClientHorizontalCollisionTest.input(-30, 0, 1, 0.02F);
+            Vec3 carried = new Vec3(5.0E-4 - walk.x, 0, 0.08);
+            PredictionResult away = rig.move(-30, carried, carried.add(walk), Rig.wallAtNegativeX());
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(away));
             rig.complete(away);
-            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
+            rig.complete(rig.move(-30, Vec3.ZERO, new Vec3(0, 0, 0.1)));
             assertEquals(0, rig.sprintE.violations);
             verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
         });
@@ -83,23 +88,19 @@ class SprintETest {
 
     @Test
     void sprintingAfterAWallMinorFromAnAcceptedSiblingStartIsNotFlagged() {
-        // 01a17ffe move 2156: W at yaw -1.2172644 sprint-falls into a +Z wall. The selected start has X at 0, which W
-        // cannot turn into the reported -0.0018 X; the accepted start (-0.0023563, 0.371) reaches it with W exactly,
-        // 1.6 degrees off the collided movement, so LocalPlayer#isHorizontalCollisionMinor keeps the sprint.
+        // W at yaw -2 sprint-falls into a +Z wall. The selected start has X at 0, which W cannot turn into the reported
+        // -0.003 X; the accepted sibling start reaches it with W exactly, 2.9 degrees off the collided movement, so
+        // LocalPlayer#isHorizontalCollisionMinor keeps the sprint.
         run(rig -> {
             rig.player.packetStateData.knownInput = new KnownInput(true, false, false, false, false, false, true);
-            float yaw = -1.2172644F;
-            Vec3 target = new Vec3(-0.0018164858938689576, -0.15523200451660557, 0.24328455423164996);
+            float yaw = -2.0F;
+            double fall = (-0.0784000015258789 - 0.08) * (double) 0.98F;
+            Vec3 input = ClientHorizontalCollisionTest.input(yaw, 0, 1, (double) 0.98F * (double) 0.025999999F);
+            Vec3 target = new Vec3(-0.003, fall, 0.2);
             CollideAxisData wall = Rig.wallAtPositiveZ(target, target.z);
             List<PredictionResult> realities = new ArrayList<>();
-            PredictionResult selected = rig.reality(
-                    yaw, new Vec3(0.0, -0.1552320045166016, 0.37103305941942144), target, wall, realities);
-            rig.reality(
-                    yaw,
-                    new Vec3(-0.002356318533208103, -0.15523200451660105, 0.37103305941942144),
-                    target,
-                    wall,
-                    realities);
+            PredictionResult selected = rig.reality(yaw, new Vec3(0.0, fall, 0.3), target, wall, realities);
+            rig.reality(yaw, new Vec3(target.x - input.x, fall, 0.3), target, wall, realities);
             rig.complete(selected);
             rig.complete(rig.move(yaw, Vec3.ZERO, new Vec3(0, 0, 0.1)));
             assertEquals(0, rig.sprintE.violations);
@@ -109,14 +110,15 @@ class SprintETest {
 
     @Test
     void sprintingAfterALadderJumpThatStopsShortOfAWallIsNotFlagged() {
-        // A W+D sprint-jump onto a ladder at yaw -2452.5981. LivingEntity#handleOnClimbable clamps
+        // A W+D sprint-jump onto a ladder at yaw 90. LivingEntity#handleOnClimbable clamps
         // the X the input pushes past -0.15 back to it, so the input stays free to land Z 9e-4 short of the +Z wall.
         run(rig -> {
             rig.player.packetStateData.knownInput = new KnownInput(true, false, false, true, true, false, false);
-            Vec3 jump = new Vec3(-0.30004172400405343, 0.41999998688697815, 0.1343276239849551);
-            Vec3 target = new Vec3(-0.15000000596046448, 0.41999998688697815, 0.08477459692926459);
-            rig.complete(rig.climb(-2452.5981F, jump, target, 0.08568146244738273));
-            rig.complete(rig.move(-2457.7805F, Vec3.ZERO, new Vec3(0, 0, -0.1)));
+            Vec3 jump = new Vec3(-0.32, 0.42F, 0.15);
+            Vec3 input = ClientHorizontalCollisionTest.input(90, -1, 1, 0.13F);
+            Vec3 target = new Vec3(-(double) 0.15F, 0.42F, jump.z + input.z);
+            rig.complete(rig.climb(90, jump, target, target.z + 9.0E-4));
+            rig.complete(rig.move(85, Vec3.ZERO, new Vec3(0, 0, -0.1)));
             assertEquals(0, rig.sprintE.violations);
             verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
         });
@@ -176,11 +178,52 @@ class SprintETest {
                     new CollideResult(false, target.x, 0),
                     new CollideResult(false, 0),
                     new CollideResult(false, target.y, 0),
-                    new CollideResult(true, target.z, 1));
+                    new CollideResult(true, target.z, 1),
+                    List.of());
             List<PredictionResult> realities = new ArrayList<>();
             PredictionResult selected = rig.reality(85, new Vec3(-0.15000000596046448, 0, -0.2), target, wall, realities);
             realities.add(rig.climb(85, new Vec3(-0.3, 0, 0), target, target.z, realities));
             assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(selected));
+        });
+    }
+
+    @Test
+    void sprintingAfterAJumpPastTheNearestProbedWallWithin8DegreesIsNotFlagged() {
+        // W+jump+sprint at yaw 186 from the ground into a +X and a -Z wall. Entity#collide moves Y first and stops Z
+        // on the farther face, past the nearer wall a horizontal-first probe order met; the collided movement is 6
+        // degrees off W, so LocalPlayer#isHorizontalCollisionMinor keeps the sprint.
+        run(rig -> {
+            rig.player.packetStateData.knownInput = new KnownInput(true, false, false, false, true, false, true);
+            PredictionResult jump = rig.jumpIntoCorner(JUMP_YAW, true);
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(jump));
+            rig.complete(jump);
+            rig.complete(rig.move(JUMP_YAW, Vec3.ZERO, new Vec3(0, 0.33319999363422426, 0), Rig.corner()));
+            assertEquals(0, rig.sprintE.violations);
+            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
+        });
+    }
+
+    @Test
+    void sprintingAfterAJumpPastTheNearestProbedWallMoreThan8DegreesOffIsFlagged() {
+        // The same corner jump at yaw 200: W points 20 degrees off the collided movement, a hard collision.
+        run(rig -> {
+            rig.player.packetStateData.knownInput = new KnownInput(true, false, false, false, true, false, true);
+            PredictionResult jump = rig.jumpIntoCorner(200F, true);
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(jump));
+            rig.complete(jump);
+            rig.complete(rig.move(200F, Vec3.ZERO, new Vec3(0, 0.33319999363422426, 0), Rig.corner()));
+            assertEquals(1, rig.sprintE.violations);
+        });
+    }
+
+    @Test
+    void aMoveEndingPastTheNearestProbedWallOnNoProbedFaceLeavesTheAxisFree() {
+        // The same jump where no probe met a face at the reported Z: Entity#collide stops an axis only on a face, so
+        // Z is free, the W key cannot turn its attempted Z into the reported one and every key direction is judged.
+        run(rig -> {
+            rig.player.packetStateData.knownInput = new KnownInput(true, false, false, false, true, false, true);
+            assertEquals(
+                    DesyncStatus.TRUE, ClientHorizontalCollision.hard(rig.jumpIntoCorner(JUMP_YAW, false)));
         });
     }
 
@@ -221,7 +264,7 @@ class SprintETest {
         PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target, CollideAxisData collide) {
             PredictionResult result = ClientHorizontalCollisionTest.result(yaw, attemptedMomentum, target, collide);
             WorldData world = mock(WorldData.class);
-            doReturn(false).when(world).isInWater();
+            doReturn(DesyncStatus.FALSE).when(world).getInWater();
             doReturn(DesyncStatus.FALSE).when(world).getClimbingAtStart();
             doReturn(world).when(result.getSimulationContext()).getWorldData();
             return result;
@@ -235,7 +278,7 @@ class SprintETest {
             doReturn(yaw).when(context).getXRot();
             doReturn(0.02F * 1.3D).when(context).getHorizontalInputRadius(any(), any());
             WorldData world = mock(WorldData.class);
-            doReturn(false).when(world).isInWater();
+            doReturn(DesyncStatus.FALSE).when(world).getInWater();
             doReturn(DesyncStatus.FALSE).when(world).getClimbingAtStart();
             doReturn(world).when(context).getWorldData();
             ValidMovements valid = mock(ValidMovements.class);
@@ -299,7 +342,7 @@ class SprintETest {
             doReturn(yaw).when(context).getXRot();
             doReturn(0.13F * 1.3D).when(context).getHorizontalInputRadius(any(), any());
             WorldData world = mock(WorldData.class);
-            doReturn(false).when(world).isInWater();
+            doReturn(DesyncStatus.FALSE).when(world).getInWater();
             doReturn(DesyncStatus.TRUE).when(world).getClimbingAtStart();
             doReturn(world).when(context).getWorldData();
             ValidMovements valid = mock(ValidMovements.class);
@@ -313,12 +356,64 @@ class SprintETest {
                     new CollideResult(false, target.x, 0),
                     new CollideResult(false, 0),
                     new CollideResult(false, target.y, 0),
-                    new CollideResult(true, wallZ, 1)));
+                    new CollideResult(true, wallZ, 1),
+                    List.of()));
             return result;
+        }
+
+        /**
+         * The sprint-jump of {@link #JUMP_ATTEMPT}: Entity#collide stops X at a +X wall and Z on the face at
+         * {@link #FAR_FACE_Z}, and the probe's nearest -Z wall is at {@link #NEAR_FACE_Z}; {@code farFace}: a probe
+         * also met the face at {@link #FAR_FACE_Z}.
+         */
+        PredictionResult jumpIntoCorner(float yaw, boolean farFace) {
+            doReturn(ClientVersion.V_1_21_11).when(player).getClientVersion();
+            Vec3 attempted = JUMP_ATTEMPT;
+            Vec3 target = new Vec3(0.0, attempted.y, FAR_FACE_Z);
+            PredVector jump = new PredVector(attempted);
+            PredVector collidedX = jump.withXYZ(0.0, attempted.y, attempted.z, "collide x");
+            PredVector collidedZ = collidedX.withXYZ(0.0, attempted.y, target.z, "collide z");
+            SimulationContext context = mock(SimulationContext.class);
+            doReturn(yaw).when(context).getXRot();
+            doReturn((double) 0.13F).when(context).getHorizontalInputRadius(any(), any());
+            WorldData world = mock(WorldData.class);
+            doReturn(DesyncStatus.FALSE).when(world).getInWater();
+            doReturn(DesyncStatus.FALSE).when(world).getClimbingAtStart();
+            doReturn(world).when(context).getWorldData();
+            ValidMovements valid = mock(ValidMovements.class);
+            doReturn(new MovementTrace(collidedZ, Vec3.ZERO, Vec3.ZERO, attempted, attempted))
+                    .when(valid)
+                    .getClosestTrace();
+            doReturn(new SimpleCollisionBox(attempted, attempted))
+                    .when(valid)
+                    .getCollisionIgnoredMaxStartingVelExtents();
+            PredictionResult result = new PredictionResult(
+                    player, new PredVector(attempted), context, target, null, List.of(), List.of());
+            result.setValidMovements(valid);
+            CollideResult z = new CollideResult(true, NEAR_FACE_Z, -1);
+            if (farFace) z.combine(new CollideResult(true, target.z, -1));
+            result.setCollideAxisData(new CollideAxisData(
+                    new CollideResult(true, 0.0, 1),
+                    new CollideResult(false, 0),
+                    new CollideResult(false, 0),
+                    z,
+                    List.of()));
+            return result;
+        }
+
+        /** Walls flush on the +X and -Z sides of the player. */
+        static CollideAxisData corner() {
+            return ClientHorizontalCollisionTest.collide(new CollideResult(true, 0, 1), new CollideResult(true, 0, -1));
         }
 
         void complete(PredictionResult result) {
             sprintE.onPredictionComplete(new PredictionComplete(result));
+        }
+
+        /** A wall flush on the -X side of the player, with Z free. */
+        static CollideAxisData wallAtNegativeX() {
+            return ClientHorizontalCollisionTest.collide(
+                    new CollideResult(true, 0, -1), new CollideResult(false, 1, 0));
         }
 
         static CollideAxisData wallAtPositiveZ(Vec3 target, double wallZ) {
@@ -326,7 +421,8 @@ class SprintETest {
                     new CollideResult(false, target.x, 0),
                     new CollideResult(false, 0),
                     new CollideResult(false, target.y, 0),
-                    new CollideResult(true, wallZ, 1));
+                    new CollideResult(true, wallZ, 1),
+                    List.of());
         }
     }
 }

@@ -60,6 +60,22 @@ class BackendTickEstimatorTest {
     }
 
     @Test
+    void aPausedStreamRunsNoTimerAndIsMeasuredAfresh() {
+        var f = new Fixture();
+        f.enterTimerMode();
+        assertNotNull(f.liveTimer());
+        f.estimator.pause();
+        assertNull(f.liveTimer(), "no timer runs while paused");
+        assertEquals(BackendTickEstimator.Mode.FLUSH, f.estimator.mode());
+        f.fired = 0;
+        long later = 1_000_000 * TICK;
+        f.estimator.onGameTime(5_000, later);
+        assertEquals(0, f.fired, "the pause is no tick");
+        f.estimator.onBurstEnd(false, later);
+        assertEquals(1, f.fired);
+    }
+
+    @Test
     void aSecondEntityWaveOrTimeSyncInOneBurstSplitsTheMergedTick() {
         var f = new Fixture();
         f.estimator.onEntityTracked(1, 0);

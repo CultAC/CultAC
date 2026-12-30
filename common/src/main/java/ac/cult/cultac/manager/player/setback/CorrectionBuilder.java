@@ -76,7 +76,13 @@ public final class CorrectionBuilder {
         final boolean simulateNext = request.simulateNext();
         final PredictionResult flagged = request.flagged();
         final SetbackPosWithVector safe = inputs.safe();
-        Vec3 clientVel = safe.getVector();
+        // Entity#removeVehicle leaves the player none of its vehicle's delta movement.
+        boolean fromVehicle = !safe.getOwner().isPlayer()
+                || flagged != null && flagged.getSimulationContext().getVehicle() != null;
+        boolean leftVehicle = !player.isBedrockMovement()
+                && fromVehicle
+                && SetbackEntity.current(player).isPlayer();
+        Vec3 clientVel = leftVehicle ? Vec3.ZERO : safe.getVector();
         Vec3 position = safe.getPos();
         if (player.isBedrockMovement()
                 && inputs.paperVisiblePosition() != null
@@ -110,7 +116,7 @@ public final class CorrectionBuilder {
         // prove both the motion and a later explosion.
         final boolean explosionIsNewer = inputs.playerImpulsesApply()
                 && isPendingImpulse(inputs, sentExplosion)
-                && (sentKnockback == null || sentExplosion.getOutboundSequence() > sentKnockback.getOutboundSequence());
+                && (sentKnockback == null || TransactionVel.compareClientOrder(sentExplosion, sentKnockback) > 0);
         if (explosionIsNewer) {
             clientVel = clientVel.add(sentExplosion.getVel());
         }
@@ -205,8 +211,8 @@ public final class CorrectionBuilder {
                 clientVel = SetbackPhysics.simulateFriction(
                         player,
                         clientVel,
-                        context.getWorldData().mayBeInWater(),
-                        context.getWorldData().mayBeInLava(),
+                        context.getWorldData().getInWater().determineOptimistically(),
+                        context.getWorldData().getInLava().determineOptimistically(),
                         context.usesFallFlyingMovement(),
                         startOnGround,
                         stuckSpeedMultiplier != null,
@@ -221,9 +227,12 @@ public final class CorrectionBuilder {
             // The vehicle's simulated tick from the safe state: its Entity#move and the deltaMovement it carries on.
             Vec3 movement = flagged.getAcceptedClosestToTarget();
             position = flagged.getSimulationContext().getStart().add(movement);
-            clientVel = NextTickVelocityDeriver.findVelocitiesForNextTick(player, flagged, lastPrediction, null)
-                    .iterator()
-                    .next();
+            if (!leftVehicle) {
+                clientVel = NextTickVelocityDeriver.findVelocitiesForNextTick(
+                                player, flagged, lastPrediction, movement, null)
+                        .iterator()
+                        .next();
+            }
         } else if (serverVehiclePosition != null) {
             position = serverVehiclePosition;
             clientVel = Vec3.ZERO;
@@ -285,10 +294,13 @@ public final class CorrectionBuilder {
 
     /**
      * Whether the client has yet to take {@code impulse} from the safe state. The safe vector carries one the safe tick
-     * took, and the latest Java correction's delta movement replaced one the client applied before that teleport.
+     * took, and the latest Java correction's delta movement replaced one the client applied before that teleport. A
+     * push the client's own tick applies after travel follows the packets its transaction proves and precedes the rest.
      */
     private static boolean isPendingImpulse(Inputs inputs, TransactionVel impulse) {
         if (impulse == null || inputs.safe().carries(impulse)) return false;
-        return impulse.getTransaction() >= inputs.correctionTransaction();
+        return impulse.isAppliedAfterTravel()
+                ? impulse.getTransaction() > inputs.correctionTransaction()
+                : impulse.getTransaction() >= inputs.correctionTransaction();
     }
 }

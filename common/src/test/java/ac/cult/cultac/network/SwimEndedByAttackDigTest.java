@@ -62,7 +62,7 @@ class SwimEndedByAttackDigTest {
                 look(s, -89.15195F, -5.414597F);
                 endAt(s, COBWEB_ATTACK_END);
                 assertEquals(Pose.SWIMMING, s.f.player.pose, version.toString());
-                assertEquals(Pose.CROUCHING, s.f.player.swimState.exitPose(), version.toString());
+                assertEquals(Pose.CROUCHING, s.f.player.swimState.poseOutOfSwim(), version.toString());
 
                 look(s, -88.42355F, -8.247082F);
                 s.dig(EYES, Direction.WEST);
@@ -99,6 +99,7 @@ class SwimEndedByAttackDigTest {
         for (ClientVersion version : VERSIONS) {
             try (var s = buried(version)) {
                 assertEquals(Pose.SWIMMING, s.f.player.pose, version.toString());
+                assertEquals(Pose.CROUCHING, s.f.player.swimState.poseOutOfSwim(), version.toString());
 
                 s.dig(EYES, Direction.NORTH);
                 assertFalse(s.flags.containsKey("BreakVisibility"), version + " " + s.flags);
@@ -122,6 +123,7 @@ class SwimEndedByAttackDigTest {
             try (var s = buried(version)) {
                 fill(s, EYES.below(), WATER);
                 s.endTick();
+                assertNull(s.f.player.swimState.poseOutOfSwim(), version.toString());
 
                 s.flags.clear();
                 s.dig(EYES, Direction.NORTH);
@@ -159,14 +161,14 @@ class SwimEndedByAttackDigTest {
                 attack(s);
                 s.f.input(SNEAK_LEFT);
                 endAt(s, COBWEB_ATTACK_END);
-                assertEquals(Pose.CROUCHING, s.f.player.swimState.exitPose(), version.toString());
+                assertEquals(Pose.CROUCHING, s.f.player.swimState.poseOutOfSwim(), version.toString());
 
                 s.f.addEntity(STAND, "minecraft:armor_stand", COBWEB_ATTACK_END);
                 s.f.setPassengers(STAND, List.of(s.f.player.entityID));
                 s.f.pongThrough(s.f.player.lastTransactionSent.get());
                 assertTrue(s.f.player.inVehicle(), "the client handled the mount");
                 assertEquals(Pose.STANDING, s.f.player.pose, version.toString());
-                assertNull(s.f.player.swimState.exitPose(), version.toString());
+                assertNull(s.f.player.swimState.poseOutOfSwim(), version.toString());
             }
         }
     }
@@ -178,7 +180,7 @@ class SwimEndedByAttackDigTest {
                 s.f.player.compensatedWorld.updateBlock(EYES, COBWEB);
                 s.f.input(SNEAK_LEFT);
                 endAt(s, COBWEB_ATTACK_END);
-                assertNull(s.f.player.swimState.exitPose(), version.toString());
+                assertNull(s.f.player.swimState.poseOutOfSwim(), version.toString());
 
                 s.dig(EYES, Direction.WEST);
                 assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), version + " " + s.flags);
@@ -228,13 +230,10 @@ class SwimEndedByAttackDigTest {
         s.f.addRemotePlayer(TARGET, at.add(1.5, 0, 0), GameMode.SURVIVAL);
         s.f.player.pose = Pose.SWIMMING;
         s.f.place(at, Vec3.ZERO);
-        s.f.player.swimState.onClientTick(true);
+        s.f.player.swimState.onClientTick(true, false, false);
         s.f.player.isSprinting = true;
         s.f.player.sprintState.onClientTick(true);
         s.f.player.sprintState.onClientTickEnd();
-        // The swimming eye's tick under water, which LocalPlayer#aiStep reads when it sprints again.
-        endAt(s, at);
-        assertEquals(Pose.SWIMMING, s.f.player.pose, version.toString());
         // Whether the attack strength is full is open, which leaves the reset only possible.
         s.f.player.attackStrength.onPossibleReset();
         return s;

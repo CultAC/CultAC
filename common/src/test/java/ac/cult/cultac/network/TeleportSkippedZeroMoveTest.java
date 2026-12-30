@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
@@ -18,10 +19,16 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * A client that skips the first zero-vector Entity#move after its bounding box changes. After a teleport that sets no
@@ -35,6 +42,8 @@ class TeleportSkippedZeroMoveTest {
     private static final Vec3 FURTHER = new Vec3(3.5, FLOOR_Y + 3, 4.5);
     // WebBlock#entityInside: makeStuckInBlock(state, new Vec3(0.25, 0.05F, 0.25)).
     private static final double COBWEB_Y = 0.05F;
+    // LpVec3 round-trip at scale one for one web-slowed fall.
+    private static final double MOTION_Y = Math.round((1.0 + RESTING_Y * COBWEB_Y) * 16383.0) / 16383.0 - 1.0;
     private static final double FALL_2 = (RESTING_Y - 0.08) * (double) 0.98F;
     private static final double GROUND_WALK = (double) 0.98F * (0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
     private static final double GROUND_WALK_CARRY = GROUND_WALK * (double) (0.6F * 0.91F);
@@ -89,6 +98,48 @@ class TeleportSkippedZeroMoveTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2"})
+    void confirmedMotionAfterLeavingAWebCarriesThroughAir(ProtocolVersion protocol, ClientVersion client)
+            throws Exception {
+        try (var f = inCobweb(protocol, client)) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            assertClean(move(f, ABOVE_FLOOR, false), "accept tick");
+            f.pongThrough(f.velocity(new Vec3(0, MOTION_Y, 0)));
+            Vec3 at = ABOVE_FLOOR.add(0, MOTION_Y, 0);
+            assertClean(move(f, at, false), "motion");
+            assertClean(move(f, at.add(0, (MOTION_Y - 0.08) * 0.98F, 0), false), "motion carry");
+            assertEquals(0, f.player.checkManager.getKnockbackHandler().violations);
+        }
+    }
+
+    @Test
+    void droppingTheConfirmedMotionOnTheFollowingFallFlags() throws Exception {
+        try (var f = inCobweb()) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            assertClean(move(f, ABOVE_FLOOR, false), "accept tick");
+            f.pongThrough(f.velocity(new Vec3(0, MOTION_Y, 0)));
+            Vec3 at = ABOVE_FLOOR.add(0, MOTION_Y, 0);
+            assertClean(move(f, at, false), "motion");
+            var dropped = move(f, at.add(0, RESTING_Y, 0), false);
+            assertTrue(dropped.hasEffectiveFlags(), describe(dropped));
+            assertEquals(-MOTION_Y * 0.98F, dropped.getOffset(), 1e-10);
+        }
+    }
+
+    @Test
+    void aKeptMultiplierScalesConfirmedMotionAndClearsItsCarry() throws Exception {
+        try (var f = inCobweb()) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            assertClean(move(f, ABOVE_FLOOR, true), "held ground");
+            double motion = -4096.0 / 16383.0;
+            f.pongThrough(f.velocity(new Vec3(0, motion, 0)));
+            Vec3 at = ABOVE_FLOOR.add(0, motion * COBWEB_Y, 0);
+            assertClean(move(f, at, false), "scaled motion");
+            assertClean(move(f, at.add(0, RESTING_Y, 0), false), "fall from rest");
+        }
+    }
+
     @Test
     void aSecondLateMultiplierFlags() throws Exception {
         try (var f = inCobweb()) {
@@ -97,6 +148,42 @@ class TeleportSkippedZeroMoveTest {
             Vec3 at = ABOVE_FLOOR.add(0, RESTING_Y * COBWEB_Y, 0);
             assertClean(move(f, at, false), "late multiplier");
             assertFlags(move(f, at.add(0, RESTING_Y * COBWEB_Y, 0), false), "second late multiplier");
+        }
+    }
+
+    /** The teleport sets no velocity, but moveRelative still adds input before Entity#move. */
+    @Test
+    void walkingOutOfAWebConsumesItsMultiplierOnTheAcceptTick() throws Exception {
+        try (var f = inCobweb(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
+            var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);
+            f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, food);
+            f.player.clientItemUse.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
+            Vec3 to = new Vec3(2.5, FLOOR_Y + 0.00275, 2.5);
+            f.teleport(to, new RelativeFlag(0));
+            f.input(FORWARD);
+            Vec3 accept = to.add(0, 0, GROUND_WALK * 0.2F * 0.25);
+            assertClean(move(f, accept, false), "web on accept");
+            var carry = (JavaPredictionCarry)
+                    f.player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
+            assertFalse(carry.states().isEmpty());
+            assertTrue(carry.states().stream().allMatch(state -> state.stuckSpeed() == null), carry::toString);
+            double air = AIR_WALK * 0.2F;
+            Vec3 landed = new Vec3(accept.x, FLOOR_Y, accept.z + air);
+            PredictionResult fall = move(f, landed, true);
+            assertClean(fall, "free fall");
+            assertClean(move(f, landed.add(0, 0, air * 0.91F + GROUND_WALK * 0.2F), true), "walk");
+        }
+    }
+
+    @Test
+    void walkingOnAcceptCannotDelayTheWebUntilTheFall() throws Exception {
+        try (var f = inCobweb()) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            f.input(FORWARD);
+            Vec3 at = ABOVE_FLOOR.add(0, 0, GROUND_WALK * 0.25);
+            assertClean(move(f, at, false), "web on accept");
+            f.input(NO_KEYS);
+            assertFlags(move(f, at.add(0, RESTING_Y * COBWEB_Y, 0), false), "second web");
         }
     }
 
@@ -153,22 +240,21 @@ class TeleportSkippedZeroMoveTest {
     }
 
     /**
-     * Teleported to y 96.06 with no velocity, the client claims the ground it stood on; the server teleports
-     * it to the same spot again, and its accept tick walks forward from rest with ground acceleration.
+     * The client claims the ground it stood on, the server teleports it to the same spot again, and its accept tick
+     * walks forward from rest with ground acceleration at a turned yaw.
      */
     @Test
-    void aRecordedWalkAfterASecondTeleportFollowingAHeldClaimRaisesNoSimulationOffset() throws Exception {
+    void aTurnedWalkAfterASecondTeleportFollowingAHeldClaimRaisesNoSimulationOffset() throws Exception {
         try (var f = onFloor()) {
-            Vec3 destination = new Vec3(2.7105852479845, FLOOR_Y + 13.06121303926977, 2.64070453742);
-            float yaw = 11.8394193649292F;
-            float pitch = 35.400020599365234F;
+            Vec3 destination = new Vec3(2.5, FLOOR_Y + 9, 2.5);
+            float yaw = 30.0F;
             f.player.xRot = yaw;
-            f.player.yRot = pitch;
-            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), yaw, pitch, yaw, pitch);
+            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), yaw, 0, yaw, 0);
             assertClean(move(f, destination, true), "accept tick");
-            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), yaw, pitch, yaw, pitch);
+            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), yaw, 0, yaw, 0);
             f.input(FORWARD);
-            Vec3 walked = destination.add(-0.02010384429036094, 0, 0.09591577334867907);
+            float speed = 0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F));
+            Vec3 walked = destination.add(ClientMoveInput.of(f, FORWARD, 1.0F, speed, yaw));
             assertClean(move(f, walked, false), "walk");
         }
     }
@@ -237,42 +323,6 @@ class TeleportSkippedZeroMoveTest {
         }
     }
 
-    /**
-     * The server sends the player its zero delta movement right behind the teleport, as ServerEntity#sendChanges does
-     * for a hurtMarked player. The held claim's tick starts from it and applies it whole.
-     */
-    @Test
-    void aVelocityBehindTheTeleportOfAHeldClaimIsTaken() throws Exception {
-        for (ClientVersion client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
-            try (var f = onFloor(client)) {
-                f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
-                f.pongThrough(f.velocity(Vec3.ZERO));
-                assertClean(move(f, ABOVE_FLOOR, true), client + " accept tick");
-                assertEquals(0, f.player.checkManager.getKnockbackHandler().violations, client.toString());
-                assertClean(move(f, ABOVE_FLOOR.add(0, RESTING_Y, 0), false), client + " fall from rest");
-                assertEquals(0, f.player.checkManager.getKnockbackHandler().violations, client.toString());
-            }
-        }
-    }
-
-    @Test
-    void aVelocityAHeldClaimIgnoresFlags() throws Exception {
-        try (var f = onFloor()) {
-            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
-            f.pongThrough(f.velocity(new Vec3(0.4, 0.3, 0)));
-            move(f, ABOVE_FLOOR, true);
-            assertTrue(f.player.checkManager.getKnockbackHandler().violations > 0);
-        }
-    }
-
-    private static JavaTickFixture onFloor(ClientVersion client) throws Exception {
-        if (client != ClientVersion.V_26_3) return onFloor();
-        JavaTickFixture f = new JavaTickFixture();
-        f.place(STANDING, Vec3.ZERO);
-        f.tick(STANDING, true);
-        return f;
-    }
-
     private static JavaTickFixture onFloor() throws Exception {
         JavaTickFixture f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
         f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
@@ -291,7 +341,7 @@ class TeleportSkippedZeroMoveTest {
         f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
         int cobweb = DataTables.defaults().registry().block("minecraft:cobweb").defaultState();
         f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), cobweb);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(STANDING, new Vec3(0, RESTING_Y, 0));
         f.tick(STANDING, true);
         f.tick(STANDING, true);

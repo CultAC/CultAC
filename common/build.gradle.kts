@@ -60,20 +60,6 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(21)
 }
 
-// Geyser 2.13 changed the constructor of a class the Bedrock bridge extends, and a compiled super call links against
-// one Geyser only. geyserVersions holds the class that calls both constructors and is packaged with main. It compiles
-// against geyserSignatures, which declares both ahead of the pinned Geyser and is not packaged.
-val geyserSignatures by sourceSets.creating {
-    compileClasspath += configurations.compileClasspath.get()
-}
-val geyserVersions by sourceSets.creating {
-    compileClasspath = geyserSignatures.output + configurations.compileClasspath.get()
-}
-sourceSets.main {
-    compileClasspath += geyserVersions.output
-    output.dir(mapOf("builtBy" to geyserVersions.classesTaskName), geyserVersions.java.classesDirectory)
-}
-
 val bedrockMovementCollisionOverridesResource = layout.projectDirectory.file(
     "src/main/resources/bedrock/cultac-bedrock-collision-overrides.json.gz"
 )
@@ -182,10 +168,9 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
-    testImplementation("org.mockito:mockito-core:5.22.0")
-    // Under the default inline mock maker a test JVM stops part-way and silently skips the rest of its classes.
-    testRuntimeOnly("org.mockito:mockito-subclass:5.22.0")
-    testImplementation("org.objenesis:objenesis:3.3")
+    testImplementation("org.powermock:powermock-core:2.0.9")
+    testImplementation("org.powermock:powermock-api-mockito2:2.0.9")
+    testImplementation("org.powermock:powermock-module-junit4:2.0.9")
     testImplementation("com.google.code.gson:gson:2.13.2")
     testImplementation("com.google.guava:guava:31.1-jre")
     testImplementation(libs.netty)
@@ -236,10 +221,11 @@ tasks.test {
     // The combined transport/replay fixtures share the offline worker heap.
     maxHeapSize = "2g"
     // One JVM for the whole suite runs out of compressed class space part-way and silently skips the rest.
-    forkEvery = 50
-    // Run with -PtestForks=<n> to share the classes among n JVMs, each with a heap of its own.
-    maxParallelForks = providers.gradleProperty("testForks").map(String::toInt).getOrElse(1)
+    forkEvery = 200
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
+    System.getProperty("exportBedrockFixtures")?.let {
+        systemProperty("exportBedrockFixtures", it)
+    }
     System.getProperty("cultac.updatePlayerTextGoldens")?.let {
         systemProperty("cultac.updatePlayerTextGoldens", it)
     }
@@ -259,6 +245,9 @@ tasks.register<Test>("offlineBedrockReplayTest") {
     useJUnitPlatform()
     maxHeapSize = "2g"
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
+    System.getProperty("exportBedrockFixtures")?.let {
+        systemProperty("exportBedrockFixtures", it)
+    }
     include("**/bedrock/replay/offline/**/*Test.class")
     exclude("**/*$*")
 }
@@ -277,14 +266,4 @@ for (variant in listOf("apiElements", "runtimeElements")) {
 }
 
 // Run with -PgeyserLinkageJars=<jars> to check this module against another Geyser build.
-checkGeyserLinkage(
-    alternatives = listOf(
-        // GeyserUpstream: the constructor before and since Geyser 2.13.
-        setOf(
-            "ac.cult.cultac.bedrock.bridge.GeyserUpstream.<init> -> org/geysermc/geyser/session/UpstreamSession.<init>"
-                + " (Lorg/cloudburstmc/protocol/bedrock/BedrockServerSession;)V",
-            "ac.cult.cultac.bedrock.bridge.GeyserUpstream.<init> -> org/geysermc/geyser/session/UpstreamSession.<init>"
-                + " (Lorg/geysermc/geyser/session/GeyserSession;Lorg/cloudburstmc/protocol/bedrock/BedrockServerSession;)V",
-        ),
-    ),
-)
+checkGeyserLinkage()

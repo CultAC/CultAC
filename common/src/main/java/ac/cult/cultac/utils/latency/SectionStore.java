@@ -14,13 +14,13 @@ import java.util.function.IntUnaryOperator;
  * multi-entry 64-cell sections, each shared only with a section whose every value equals it.
  */
 public final class SectionStore {
-    static final int SETS = 4096, WAYS = 2;
+    static final int SETS = 4096, WAYS = 4;
     static final long NOT_STORED = 0;
     private static final int FINGERPRINT_WORDS = 8;
     private static final AtomicReferenceArray<Entry> ENTRIES = new AtomicReferenceArray<>(SETS * WAYS);
     static final int VALUE_SETS = 2048;
     private static final AtomicReferenceArray<Values> VALUES = new AtomicReferenceArray<>(VALUE_SETS * WAYS);
-    static final int BIOME_SETS = 2048;
+    static final int BIOME_SETS = 1024;
     private static final AtomicReferenceArray<Entry> BIOMES = new AtomicReferenceArray<>(BIOME_SETS * WAYS);
 
     /** Containers whose fingerprint was looked up. */
@@ -58,15 +58,81 @@ public final class SectionStore {
      * would leave zeroed. The reader index is unchanged.
      */
     static long fingerprint(ByteBuf input, boolean lengthPrefixed) {
-        return fingerprint(input, 4096, 4, 8, lengthPrefixed);
+        return fingerprint(
+                input,
+                4096,
+                4,
+                8,
+                lengthPrefixed,
+                PalettedSection.BLOCK_STATES,
+                IntUnaryOperator.identity(),
+                PalettedSection.BLOCK_STATES);
+    }
+
+    /**
+     * As {@link #fingerprint(ByteBuf, boolean)}, hashing the canonical bit width and mapped target palette IDs so
+     * different client protocol framings of the same decoded section produce the same fingerprint.
+     */
+    static long fingerprint(
+            ByteBuf input,
+            boolean lengthPrefixed,
+            int sourceRegistrySize,
+            IntUnaryOperator mapper,
+            int targetRegistrySize) {
+        return fingerprint(input, 4096, 4, 8, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize);
     }
 
     static long biomeFingerprint(ByteBuf input, int size, int maximumLocalBits, boolean lengthPrefixed) {
-        return fingerprint(input, size, 1, maximumLocalBits, lengthPrefixed);
+        return fingerprint(
+                input,
+                size,
+                1,
+                maximumLocalBits,
+                lengthPrefixed,
+                Integer.MAX_VALUE,
+                IntUnaryOperator.identity(),
+                Integer.MAX_VALUE);
+    }
+
+    static long biomeFingerprint(
+            ByteBuf input,
+            int size,
+            int maximumLocalBits,
+            boolean lengthPrefixed,
+            int sourceRegistrySize,
+            IntUnaryOperator mapper,
+            int targetRegistrySize) {
+        return fingerprint(
+                input, size, 1, maximumLocalBits, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize);
+    }
+
+    static long sectionFingerprint(int size, int bits, int[] palette, int paletteSize, long[] words) {
+        long header = bits | (long) paletteSize << 16;
+        if (size != 4096) header |= 1L << 9;
+        long hash = mix(header);
+        for (int i = 0; i < paletteSize; i++) hash = mix(hash ^ (palette[i] & 0xFFFFFFFFL));
+        int length = words.length;
+        int samples = Math.min(FINGERPRINT_WORDS, length);
+        if (samples == 1) {
+            hash = mix(hash ^ words[0]);
+        } else {
+            for (int i = 0; i < samples; i++) {
+                int word = i * (length - 1) / (samples - 1);
+                hash = mix(hash ^ words[word]);
+            }
+        }
+        return hash == NOT_STORED ? 1 : hash;
     }
 
     private static long fingerprint(
-            ByteBuf input, int size, int minimumBits, int maximumLocalBits, boolean lengthPrefixed) {
+            ByteBuf input,
+            int size,
+            int minimumBits,
+            int maximumLocalBits,
+            boolean lengthPrefixed,
+            int sourceRegistrySize,
+            IntUnaryOperator mapper,
+            int targetRegistrySize) {
         int start = input.readerIndex();
         if (!input.isReadable()) return NOT_STORED;
         int wireBits = input.getByte(start);
@@ -76,10 +142,16 @@ public final class SectionStore {
             int bits = Math.max(minimumBits, wireBits);
             int entries = Wire.readLength(input, bits <= 4 ? 1 << bits : input.readableBytes());
             if (entries == 0 || entries > 1 << bits) return NOT_STORED;
-            long header = wireBits | (lengthPrefixed ? 1L << 8 : 0) | (long) entries << 16;
+            long header = bits | (long) entries << 16;
             if (size != 4096) header |= 1L << 9;
             long hash = mix(header);
-            for (int i = 0; i < entries; i++) hash = mix(hash ^ (Wire.readVarInt(input) & 0xFFFFFFFFL));
+            for (int i = 0; i < entries; i++) {
+                int id = Wire.readVarInt(input);
+                if (id < 0 || id >= sourceRegistrySize) return NOT_STORED;
+                int mapped = mapper == null ? id : mapper.applyAsInt(id);
+                if (mapped < 0 || mapped >= targetRegistrySize) return NOT_STORED;
+                hash = mix(hash ^ (mapped & 0xFFFFFFFFL));
+            }
             int perWord = 64 / bits, length = (size + perWord - 1) / perWord;
             if (lengthPrefixed && Wire.readLength(input, input.readableBytes() / Long.BYTES) != length)
                 return NOT_STORED;
@@ -151,8 +223,10 @@ public final class SectionStore {
         var twin = read.storeTwin();
         if (twin == null) return;
         int set = set(fingerprint);
-        Entry newest = ENTRIES.get(set);
-        if (newest != null) ENTRIES.set(set + 1, newest);
+        for (int way = WAYS - 1; way > 0; way--) {
+            Entry previous = ENTRIES.get(set + way - 1);
+            if (previous != null) ENTRIES.set(set + way, previous);
+        }
         ENTRIES.set(set, new Entry(fingerprint, twin));
         offerCounter.increment();
     }
@@ -210,8 +284,10 @@ public final class SectionStore {
         var entry = read.biomeStoreEntry();
         if (entry == null) return null;
         int set = biomeSet(fingerprint);
-        Entry newest = BIOMES.get(set);
-        if (newest != null) BIOMES.set(set + 1, newest);
+        for (int way = WAYS - 1; way > 0; way--) {
+            Entry previous = BIOMES.get(set + way - 1);
+            if (previous != null) BIOMES.set(set + way, previous);
+        }
         BIOMES.set(set, new Entry(fingerprint, entry));
         biomeOfferCounter.increment();
         return entry;
@@ -232,8 +308,10 @@ public final class SectionStore {
             }
         }
         int[] values = section.values();
-        Values newest = VALUES.get(set);
-        if (newest != null) VALUES.set(set + 1, newest);
+        for (int way = WAYS - 1; way > 0; way--) {
+            Values previous = VALUES.get(set + way - 1);
+            if (previous != null) VALUES.set(set + way, previous);
+        }
         VALUES.set(set, new Values(fingerprint, values));
         return values;
     }

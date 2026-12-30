@@ -20,13 +20,17 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -72,9 +76,27 @@ class JavaRiptideReleaseTest {
         }
     }
 
+    /** TridentItem#releaseUsing lifts the player before Player#updatePlayerPose, which finds room above the ground. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3", "V_26_4"})
+    void aReleaseOnTheGroundTakesTheSpinsPose(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            charge(f, 10, Hand.MAIN_HAND, trident(3));
+            release(f);
+            selfMetadata(f, WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 4);
+            assertRelease(f, 3, true);
+            assertEquals(Pose.SPIN_ATTACK, f.player.pose);
+        }
+    }
+
     /** LivingEntity#releaseUsingItem reads the used hand, so an offhand use spins at the offhand trident's level. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 2, true", "V_26_3, 3, false"})
+    @CsvSource({
+        "V_1_21_11, 2, true",
+        "V_26_3, 3, false"
+    })
     void anOffhandReleaseSpinsAtTheOffhandTridentsLevel(ClientVersion version, int level, boolean exact)
             throws Exception {
         try (var f = fixture(version)) {
@@ -111,6 +133,63 @@ class JavaRiptideReleaseTest {
             hold(f, 11);
             release(f);
             assertRelease(f, level, exact);
+        }
+    }
+
+    /** LivingEntity#startUsingItem does nothing while the client uses an item, so its charge counts from the start. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, MAIN_HAND, 9, 3, true",
+        "V_1_21_11, OFF_HAND, 9, 3, true",
+        "V_26_3, MAIN_HAND, 9, 3, true",
+        "V_26_3, OFF_HAND, 9, 3, true",
+        "V_26_3, OFF_HAND, 9, 2, false",
+        "V_1_21_11, MAIN_HAND, 8, 3, false",
+        "V_1_21_11, OFF_HAND, 8, 3, false",
+        "V_26_3, MAIN_HAND, 8, 3, false",
+        "V_26_3, OFF_HAND, 8, 3, false",
+        "V_26_3, OFF_HAND, 8, 0, true"
+    })
+    void aUseSentAgainDuringTheUseKeepsItsCharge(
+            ClientVersion version, Hand hand, int ticksBeforeTheLast, int level, boolean exact) throws Exception {
+        try (var f = fixture(version)) {
+            chargeWithRepeatedUses(f, hand, ticksBeforeTheLast);
+            release(f);
+            assertRelease(f, level, exact);
+        }
+    }
+
+    /** The same use_item starts a use where the client no longer held one, so an early release may rest. */
+    @Test
+    void aUseSentAgainMayHaveStartedTheUse() throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            chargeWithRepeatedUses(f, Hand.MAIN_HAND, 9);
+            release(f);
+            assertRelease(f, 0, true);
+        }
+    }
+
+    @Test
+    void aUseSentAgainAFullChargeAgoSpins() throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            chargeWithRepeatedUses(f, Hand.MAIN_HAND, 9);
+            hold(f, 9);
+            release(f);
+            assertRelease(f, 0, false);
+        }
+    }
+
+    /** The server's flags ended the first use, so the next use_item starts a new charge. */
+    @Test
+    void aUseSentAgainAfterTheServerStoppedTheFirstChargesAnew() throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            chargeWithRepeatedUses(f, Hand.OFF_HAND, 5);
+            selfMetadata(f, WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 0);
+            hold(f, 1);
+            sendUse(f, Hand.OFF_HAND);
+            hold(f, 5);
+            release(f);
+            assertRelease(f, 3, false);
         }
     }
 
@@ -197,10 +276,7 @@ class JavaRiptideReleaseTest {
         }
     }
 
-    /**
-     * Entity#rideTick zeroes a passenger's delta, so its spin leaves the vehicle's travel in water unchanged. A ridden
-     * camel deep in water rises by LivingEntity#floatInLiquidWhileRidden from the floor.
-     */
+    /** Entity#rideTick zeroes a passenger's delta, so its spin leaves the vehicle's travel in water unchanged. */
     @Test
     void aPassengersSpinLeavesItsVehicleInWater() throws Exception {
         try (var f = fixture(ClientVersion.V_1_21_11)) {
@@ -212,34 +288,16 @@ class JavaRiptideReleaseTest {
             ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
             f.setPassengers(VEHICLE, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
-            var camel = new FloatingCamel();
-            for (int tick = 0; tick < 2; tick++) camel.rideTick(f);
+            for (int tick = 0; tick < 2; tick++) f.rideTick(SHALLOWS, true);
             use(f, Hand.MAIN_HAND);
-            for (int tick = 0; tick < 10; tick++) camel.rideTick(f);
+            for (int tick = 0; tick < 10; tick++) f.rideTick(SHALLOWS, true);
             release(f);
             assertEquals(20, f.player.riptideSpinAttackTicks);
-            PredictionResult result = camel.rideTick(f);
-            assertTrue(result.getSimulationContext().getWorldData().isInWater(), describe(result));
-        }
-    }
-
-    /**
-     * A ridden camel without input that rises from the floor of deep still water: LivingEntity#travelInWater moves it
-     * by its delta, then slows that by 0.8 and applies the fluid's gravity, and LivingEntity#floatInLiquidWhileRidden
-     * adds 0.04.
-     */
-    private static final class FloatingCamel {
-        private double y = SHALLOWS.y;
-        private double deltaY;
-
-        /** One ridden tick that the camel's move must match exactly. */
-        PredictionResult rideTick(JavaTickFixture f) {
-            y += deltaY;
-            deltaY = deltaY * 0.8F - 0.08 / 16.0 + 0.04F;
-            // The camel mounts with no velocity and then rises: no Entity#move of its attempts a downward Y.
-            PredictionResult result = f.rideTick(new Vec3(SHALLOWS.x, y, SHALLOWS.z), false);
+            PredictionResult result = f.rideTick(SHALLOWS, true);
+            assertTrue(
+                    result.getSimulationContext().getWorldData().getInWater().determinePessimistically(),
+                    describe(result));
             assertTrue(exact(result), describe(result));
-            return result;
         }
     }
 
@@ -282,17 +340,6 @@ class JavaRiptideReleaseTest {
         }
     }
 
-    /** A cancel is no invalid release, whatever the trident it ends could have done. */
-    @Test
-    void aReleaseThatMayBeACancelIsNotRejectedBeforeItsCharge() throws Exception {
-        try (var f = JavaTickFixture.olderHost(ProtocolVersion.V26_3, ClientVersion.V_26_4)) {
-            charge(f, 5, Hand.MAIN_HAND, trident(3));
-            release(f);
-            assertEquals(false, f.player.packetStateData.invalidRiptideRelease);
-            assertRelease(f, ClientVersion.V_26_4, 0, true);
-        }
-    }
-
     /** The 26.4 wire carries the cancel as itself, and a 26.3 client sends none: their release spins. */
     @ParameterizedTest
     @CsvSource({"V_26_4, true, 3, true", "V_26_4, true, 0, false", "V_26_3, false, 3, true", "V_26_3, false, 0, false"})
@@ -315,8 +362,28 @@ class JavaRiptideReleaseTest {
         return trident;
     }
 
+    /** A riptide trident's use sent again every third tick of {@code ticks}, then once more a tick before the release. */
+    private static void chargeWithRepeatedUses(JavaTickFixture f, Hand hand, int ticks) throws Exception {
+        charge(f, 0, hand);
+        int slot = hand == Hand.MAIN_HAND ? Inventory.HOTBAR_OFFSET : Inventory.SLOT_OFFHAND;
+        f.player.getInventory().inventory.getInventoryStorage().setItem(slot, trident(3));
+        for (int tick = 0; tick < ticks; tick++) {
+            if (tick % 3 == 0) sendUse(f, hand);
+            f.tick(SHALLOWS, true);
+        }
+        sendUse(f, hand);
+        hold(f, 1);
+    }
+
+    /** The use_item in the order the listeners take it: the trident's charge first, then the client's item use. */
+    private static void sendUse(JavaTickFixture f, Hand hand) {
+        use(f, hand);
+        f.player.actionManager.useItem(hand);
+    }
+
     private static void use(JavaTickFixture f, Hand hand) {
-        f.useItem(hand, 0, 0.0F);
+        var use = new ServerboundUseItem(hand, 1, 0, 0.0F);
+        new PacketPlayerDigging().onUseItem(f.event(ServerboundPackets.USE_ITEM, use), f.player, use);
     }
 
     /** {@link #assertRelease(JavaTickFixture, int, boolean)} with the Mth table of {@code version}. */
@@ -325,10 +392,7 @@ class JavaRiptideReleaseTest {
         assertEquals(exact, exact(result), describe(result));
     }
 
-    /**
-     * Whether the release tick moves exactly by the spin at {@code level}, or rests on the floor of the shallows without
-     * one: LivingEntity#travelInWater moves before it applies the fluid's gravity, so the floor keeps the player still.
-     */
+    /** Whether the release tick moves exactly by the spin at {@code level}, or resting in the shallows without one. */
     private static void assertRelease(JavaTickFixture f, int level, boolean exact) {
         PredictionResult result = level == 0 ? f.tick(SHALLOWS, true) : f.tick(lifted(level), false);
         assertEquals(exact, exact(result), describe(result));

@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Hand;
@@ -15,7 +14,10 @@ import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A shift-holding player eating at the floor's edge. LocalPlayer#modifyInput scales the keys by the item's 0.2F before
@@ -48,9 +50,24 @@ class JavaSneakEdgeItemUseTest {
             f.input(LEFT);
             PredictionResult release = f.tick(new Vec3(EDGE_X + hidden + EATING_SNEAK_INPUT, FLOOR_Y, 0.5), true);
             assertTrue(exact(release), describe(release));
-            // The deltaMovement the release starts from, before LivingEntity#moveRelative added this tick's input.
-            PredVector start = release.getInitialStartingVel();
-            assertEquals(hidden, start.x - start.getTravelInput().x, 1.0E-12);
+            assertEquals(hidden, release.getInitialStartingVel().x, 1.0E-12);
+        }
+    }
+
+    /**
+     * BrushItem#onUseTick ends a use whose ray misses the block without a packet, so a brush the server shows in use
+     * may slow the keys or not, and the edge backs both inputs off to the same position.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 4, EDGE_TICKS - 1, EDGE_TICKS})
+    void releasingShiftWhileBrushingReleasesTheVelocityTheEdgeHid(int slowedTicks) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double hidden = sneakAtTheEdgeWhileBrushing(f, slowedTicks);
+            f.input(LEFT);
+            double input = slowedTicks == EDGE_TICKS ? EATING_SNEAK_INPUT : SNEAK_INPUT;
+            PredictionResult release = f.tick(new Vec3(EDGE_X + hidden + input, FLOOR_Y, 0.5), true);
+            assertTrue(exact(release), describe(release));
+            if (slowedTicks == EDGE_TICKS) assertEquals(hidden, release.getInitialStartingVel().x, 1.0E-12);
         }
     }
 
@@ -74,9 +91,8 @@ class JavaSneakEdgeItemUseTest {
 
     /**
      * A use the server may have refused leaves LocalPlayer#modifyInput's multiplier at the item's or at 1.0. At the
-     * edge both inputs back off to the same held position with different deltaMovement, so each is carried as the
-     * hidden velocity of its own multiplier and nothing else is, and the release on the item's hidden velocity is
-     * accepted without NoSneakSlow.
+     * edge both inputs back off to the same held position with different deltaMovement, so neither is carried, and the
+     * release on the item's hidden velocity is accepted without NoSneakSlow.
      */
     @Test
     void anEdgeHeldThroughAnUncertainUseCarriesNeitherMultipliersVelocity() throws Exception {
@@ -90,17 +106,12 @@ class JavaSneakEdgeItemUseTest {
 
             f.input(SNEAK_LEFT);
             double velocity = 0.0;
-            double unslowed = 0.0;
             for (int tick = 0; tick < EDGE_TICKS; tick++) {
                 assertExact(tick, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
-                velocity = (velocity + EATING_SNEAK_INPUT) * GROUND_FRICTION;
-                unslowed = (unslowed + SNEAK_INPUT) * GROUND_FRICTION;
-                var carried = f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels();
-                for (Vec3 start : carried) {
-                    assertTrue(
-                            Math.abs(start.x - velocity) < 1.0E-12 || Math.abs(start.x - unslowed) < 1.0E-12,
-                            "tick " + tick + " " + carried + " for " + velocity + " or " + unslowed);
+                for (Vec3 carried : f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels()) {
+                    assertEquals(0.0, carried.x, "tick " + tick + " " + carried);
                 }
+                velocity = (velocity + EATING_SNEAK_INPUT) * GROUND_FRICTION;
             }
 
             f.input(LEFT);
@@ -130,6 +141,28 @@ class JavaSneakEdgeItemUseTest {
         for (int tick = 0; tick < EDGE_TICKS; tick++) {
             assertExact(tick, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
             velocity = (velocity + EATING_SNEAK_INPUT) * GROUND_FRICTION;
+        }
+        return velocity;
+    }
+
+    /**
+     * Holds the player at the edge, brushing and sneaking left; returns the x velocity the edge hid when the use slowed
+     * the first {@code slowedTicks}.
+     */
+    private static double sneakAtTheEdgeWhileBrushing(JavaTickFixture f, int slowedTicks) {
+        var brush = ItemUtil.modelItems().stack("minecraft:brush", 1);
+        var storage = f.player.getInventory().inventory.getInventoryStorage();
+        storage.setItem(Inventory.SLOT_OFFHAND, brush);
+        f.place(new Vec3(EDGE_X, FLOOR_Y, 0.5), new Vec3(0, GROUNDED_Y, 0));
+        f.player.clientItemUse.serverFlags(true, Hand.OFF_HAND, brush, brush, List.of());
+        f.input(SNEAK);
+        assertExact(-1, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
+
+        f.input(SNEAK_LEFT);
+        double velocity = 0.0;
+        for (int tick = 0; tick < EDGE_TICKS; tick++) {
+            assertExact(tick, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
+            velocity = (velocity + (tick < slowedTicks ? EATING_SNEAK_INPUT : SNEAK_INPUT)) * GROUND_FRICTION;
         }
         return velocity;
     }

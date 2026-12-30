@@ -32,7 +32,6 @@ import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -55,7 +54,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     /** How long a dispatch may wait for the server's thread before it is given up unrun, inside the claim's lease. */
     static final Duration DISPATCH_TIMEOUT = Duration.ofSeconds(30);
 
-    static final CommandOutcome BUSY = new CommandOutcome(false, "not run: the server was busy");
+    static final CommandOutcome BUSY = new CommandOutcome(false, "not run: the server was busy", true);
     static final String FAILED = "the command failed";
     /** Why a permanent ban that only {@code temp-command} runs, whose {@code %duration%} fills empty, is refused. */
     static final String PERMANENT_WITHOUT_LENGTH =
@@ -135,6 +134,22 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
                         : tempCommand.contains("%duration%") ? tempCommand : "";
                 case SERVER -> !command.isEmpty() ? command : lengthened(tempCommand) ? "" : tempCommand;
             };
+        }
+
+        /**
+         * The filled command that runs {@code ban}.
+         *
+         * @throws BanCommand.Refused when none here can
+         */
+        String fill(Ban ban) {
+            String template = of(ban.term());
+            if (template.isEmpty()) throw new BanCommand.Refused(unrunnable(ban.term()));
+            if (ban.term() == Term.PERMANENT
+                    && command.isEmpty()
+                    && BanCommand.duration(ban).isEmpty()) {
+                throw new BanCommand.Refused(PERMANENT_WITHOUT_LENGTH);
+            }
+            return BanCommand.fill(template, ban);
         }
 
         /** Whether {@code template} holds {@code %duration%} or {@code %seconds%}. */
@@ -259,11 +274,37 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
                     null,
                     "");
         }
+
+        /** The ban, of a player known here by {@code name}. */
+        public Ban named(String name) {
+            return new Ban(
+                    id,
+                    player,
+                    name,
+                    reason,
+                    cheat,
+                    cheatName,
+                    durationSeconds,
+                    staff,
+                    createdAtMillis,
+                    link,
+                    staffUuid,
+                    evidence,
+                    term,
+                    duration,
+                    reasonLabel,
+                    silentFlag);
+        }
     }
 
     /** Where bans run: whether a player is connected here, and the dispatch of a command as console. */
-    interface Host {
+    public interface Host {
         boolean online(UUID player);
+
+        /** Whether a console can take {@code command} for {@code player} now; a ban waits while none can. */
+        default boolean reaches(String command, UUID player) {
+            return true;
+        }
 
         /** Runs {@code task} on the thread commands run on. */
         void schedule(Runnable task);
@@ -285,6 +326,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     private final Host host;
     private final LongSupplier clock;
     private final Pace<Object> pace;
+    private final BanRunner runner;
 
     StaffBans(
             String base,
@@ -308,6 +350,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
         this.host = host;
         this.clock = clock;
         this.pace = pace;
+        this.runner = new BanRunner(host, after);
     }
 
     /**
@@ -367,7 +410,8 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     @Override
     protected String pendingQuery() {
         return "?terms=" + commands.terms() + "&durations=" + commands.durations() + "&server="
-                + URLEncoder.encode(serverId, StandardCharsets.UTF_8) + "&caps=" + caps + "&vars=" + vars + "&cmds=" + cmds;
+                + URLEncoder.encode(serverId, StandardCharsets.UTF_8) + "&caps=" + caps + "&vars=" + vars + "&cmds="
+                + cmds;
     }
 
     @Override
@@ -381,13 +425,14 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     }
 
     /**
-     * The bans with a command here whose player is online here, or whose grace since the ban was made ran out, at most
-     * {@code cloud.staff-ban.max-per-minute} a minute; the rest wait for a later round.
+     * The bans with a command a console takes now whose player is online here, or whose grace since the ban was made ran
+     * out, at most {@code cloud.staff-ban.max-per-minute} a minute; the rest wait for a later round.
      */
     @Override
     protected Function<Ban, Runnable> due(JsonObject pending) {
         long grace = Math.max(DEFAULT_GRACE_SECONDS, number(pending, "graceSeconds", DEFAULT_GRACE_SECONDS));
         return ban -> !commands.of(ban.term()).isEmpty()
+                        && runner.reaches(commands.of(ban.term()), ban.player())
                         && (host.online(ban.player()) || clock.getAsLong() >= ban.createdAtMillis() + grace * 1000)
                 ? paced()
                 : null;
@@ -403,59 +448,42 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
 
     @Override
     protected CompletableFuture<Void> run(Ban ban) {
-        String command;
-        try {
-            String template = commands.of(ban.term());
-            if (template.isEmpty()) throw new BanCommand.Refused(Commands.unrunnable(ban.term()));
-            if (ban.term() == Term.PERMANENT
-                    && commands.command().isEmpty()
-                    && BanCommand.duration(ban).isEmpty()) throw new BanCommand.Refused(PERMANENT_WITHOUT_LENGTH);
-            command = BanCommand.fill(template, ban);
-        } catch (BanCommand.Refused refused) {
-            if (!latest()) {
+        return ran(ban).thenCompose(ran -> {
+            if (ran == null) {
                 release(ban);
+                LogUtil.info(
+                        "Staff ban " + ban.id() + " from the cloud panel was not run: no server can take its command"
+                                + " now, or CultAC stopped or reloaded; it can be claimed again once"
+                                + " its lease runs out");
                 return CompletableFuture.completedFuture(null);
             }
-            LogUtil.warn("Staff ban " + ban.id() + " from the cloud panel was not run: " + refused.getMessage());
-            return report(ban, false, LogThrottle.oneLine("not run: " + refused.getMessage(), BanCommand.MAX_TEXT));
-        }
-        Dispatch dispatch = new Dispatch();
-        after(DISPATCH_TIMEOUT.toSeconds()).execute(() -> dispatch.abandon(BUSY));
-        if (!latest()) {
-            dispatch.abandon(null);
-        } else {
-            try {
-                host.schedule(() -> {
-                    if (whileLatest(dispatch::start)) {
-                        dispatch.finish(command, ban.player(), host);
-                    } else {
-                        dispatch.abandon(null);
-                    }
-                });
-            } catch (RejectedExecutionException stopped) {
-                dispatch.abandon(null);
-            } catch (RuntimeException failure) {
-                dispatch.fail(failure);
+            if (ran.command() == null) {
+                LogUtil.warn("Staff ban " + ban.id() + " from the cloud panel was not run: " + ran.message());
+                return report(ban, false, LogThrottle.oneLine("not run: " + ran.message(), BanCommand.MAX_TEXT));
             }
+            if (ran.ok()) {
+                LogUtil.info("Ran staff ban " + ban.id() + " from the cloud panel (" + ran.message() + "): "
+                        + ran.command());
+            } else {
+                LogUtil.warn("Staff ban " + ban.id() + " from the cloud panel failed: " + ran.message() + ": "
+                        + ran.command());
+            }
+            String message = LogThrottle.oneLine(ran.message(), BanCommand.MAX_TEXT);
+            if (!ran.again()) return report(ban, ran.ok(), message);
+            CompletableFuture<Void> reported = reportUnrun(ban, message);
+            release(ban);
+            return reported;
+        });
+    }
+
+    private CompletableFuture<BanRunner.@Nullable Ran> ran(Ban ban) {
+        String command;
+        try {
+            command = commands.fill(ban);
+        } catch (BanCommand.Refused refused) {
+            return CompletableFuture.completedFuture(latest() ? BanRunner.Ran.not(refused.getMessage()) : null);
         }
-        return dispatch.outcome
-                .handle((outcome, error) -> {
-                    if (error == null && outcome == null) {
-                        release(ban);
-                        LogUtil.info("Staff ban " + ban.id() + " from the cloud panel was not run: CultAC stopped or"
-                                + " reloaded; it can be claimed again once its lease runs out");
-                        return CompletableFuture.<Void>completedFuture(null);
-                    }
-                    if (error == null && outcome.ok()) {
-                        LogUtil.info("Ran staff ban " + ban.id() + " from the cloud panel (" + outcome.message() + "): "
-                                + command);
-                        return report(ban, true, LogThrottle.oneLine(outcome.message(), BanCommand.MAX_TEXT));
-                    }
-                    String why = error == null ? outcome.message() : why(error, command);
-                    LogUtil.warn("Staff ban " + ban.id() + " from the cloud panel failed: " + why + ": " + command);
-                    return report(ban, false, LogThrottle.oneLine(why, BanCommand.MAX_TEXT));
-                })
-                .thenCompose(Function.identity());
+        return runner.run(command, ban.player(), DISPATCH_TIMEOUT, this::whileLatest);
     }
 
     /**
@@ -486,7 +514,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
      * with the duration: only a timed ban has {@code durationSeconds}. A ban without a term is timed when it has
      * {@code durationSeconds}, else permanent.
      */
-    static @Nullable Ban ban(JsonObject ban) {
+    public static @Nullable Ban ban(JsonObject ban) {
         String id = text(ban, "id");
         String player = text(ban, "player");
         if (id == null
@@ -598,7 +626,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     /**
      * The running platform: a player is online here while this instance holds their connection or the platform lists
      * them online, inspected or not, and a command runs as console on the global scheduler (the main thread on a
-     * server), the player as subject when they are still here.
+     * server).
      */
     static final class PlatformHost implements Host {
         @Override
@@ -609,6 +637,11 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
         }
 
         @Override
+        public boolean reaches(String command, UUID player) {
+            return CultAPI.INSTANCE.getPlatformServer().reaches(command, player);
+        }
+
+        @Override
         public void schedule(Runnable task) {
             CultAPI api = CultAPI.INSTANCE;
             api.getScheduler().getGlobalRegionScheduler().run(api.getGrimPlugin(), task);
@@ -616,12 +649,8 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
 
         @Override
         public CompletableFuture<CommandOutcome> dispatch(String command, UUID player) {
-            CultAPI api = CultAPI.INSTANCE;
-            PlatformServer server = api.getPlatformServer();
-            return server.runCommand(
-                    server.getConsoleSender(),
-                    command,
-                    api.getPlatformPlayerFactory().getFromUUID(player));
+            PlatformServer server = CultAPI.INSTANCE.getPlatformServer();
+            return server.runCommand(server.getConsoleSender(), command, player);
         }
     }
 }

@@ -5,10 +5,13 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -18,10 +21,14 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.CompensatedCooldown;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -31,6 +38,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 /**
@@ -45,10 +53,138 @@ class JavaRespawnKeptStateTest {
     private static final Vec3 GROUNDED = new Vec3(0, -0.0784000015258789, 0);
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput JUMP =
+            new ServerboundPlayerInput(false, false, false, false, true, false, false);
     /** The recorded set_entity_motion. */
     private static final Vec3 KNOCKBACK = new Vec3(0.025941524751266654, 0.36080083012879194, -0.46755783434047493);
     private static final int KEEP_ALL =
             ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS | ClientboundRespawn.KEEP_ENTITY_DATA;
+    // LivingEntity#updateFallFlyingMovement at yaw and pitch zero. The floor clips the descent from rest.
+    private static final Vec3 TOUCHDOWN = START.add(0, 0, 0.08 * 0.25 * 0.1 * 0.9 * 0.99F);
+    // aiStep discards that sub-.003 horizontal carry before jumpFromGround adds the sprint push.
+    private static final Vec3 GLIDE_JUMP = new Vec3(0, (0.42F - 0.08 * 0.25) * 0.98F, 0.2 * 0.99F);
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, KEEP_ALL})
+    void onlyTheRespawnProofClearsTheOldPlayersGround(int keep) throws Exception {
+        try (var f = landedPlayer()) {
+            var oldSelf = f.player.compensatedEntities.getSelf();
+            DeadPlayerSetbackTest.respawn(
+                    f, keep, f.player.compensatedWorld.getLastClientboundDimension().dimension());
+            int trailing = f.player.lastTransactionSent.get();
+            f.pongThrough(trailing - 1);
+            assertSame(oldSelf, f.player.compensatedEntities.getSelf());
+            assertTrue(f.player.onGround);
+            f.pongThrough(trailing);
+            assertNotSame(oldSelf, f.player.compensatedEntities.getSelf());
+            assertFalse(f.player.onGround);
+        }
+    }
+
+    @Test
+    void anOrdinaryTeleportLeavesTheGroundedGlideStartIllegal() throws Exception {
+        try (var f = landedPlayer()) {
+            f.playerPosition(START, Vec3.ZERO, Set.of());
+            equipGlider(f);
+            assertTrue(f.player.onGround);
+            assertTrue(glideCancelled(f));
+            assertFalse(f.player.isGliding);
+        }
+    }
+
+    @Test
+    void aGroundedGlideBeforeTheRespawnProofIsRejected() throws Exception {
+        try (var f = landedPlayer()) {
+            equipGlider(f);
+            DeadPlayerSetbackTest.respawn(
+                    f, KEEP_ALL, f.player.compensatedWorld.getLastClientboundDimension().dimension());
+            assertTrue(glideCancelled(f));
+            assertFalse(f.player.isGliding);
+        }
+    }
+
+    @Test
+    void aFreshPlayerStillNeedsAGlider() throws Exception {
+        try (var f = landedPlayer()) {
+            loadFromGround(f, 0);
+            assertFalse(f.player.onGround);
+            assertTrue(glideCancelled(f));
+            assertFalse(f.player.isGliding);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, KEEP_ALL})
+    void aGlideStartedBeforeFirstTravelTransformsTheNextJump(int keep) throws Exception {
+        try (var f = landedPlayer()) {
+            glideOntoFloor(f, keep);
+            queueSharedFlags(f, (byte) 8);
+            assertTrue(f.player.isGliding);
+            PredictionResult jump = f.tick(TOUCHDOWN.add(GLIDE_JUMP), false);
+            assertTrue(exact(jump), describe(jump));
+
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(f.player.isGliding);
+            f.input(NONE);
+            f.command(PlayerCommandAction.STOP_SPRINTING);
+            PredictionResult carry = f.tick(TOUCHDOWN.add(GLIDE_JUMP).add(GLIDE_JUMP), false);
+            assertTrue(exact(carry), describe(carry));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {-0.0011, 0.0011})
+    void aRiseOutsideTheGlideJumpBoundsIsRejected(double excess) throws Exception {
+        try (var f = landedPlayer()) {
+            glideOntoFloor(f, KEEP_ALL);
+            JavaTickFixture.assertRejected(f.tick(TOUCHDOWN.add(GLIDE_JUMP).add(0, excess, 0), false), "Elytra");
+        }
+    }
+
+    private static JavaTickFixture landedPlayer() throws Exception {
+        var f = fixture(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11));
+        f.input(NONE);
+        f.place(START.add(0, 0.05, 0), GROUNDED);
+        PredictionResult landed = f.tick(START, true);
+        assertTrue(exact(landed), describe(landed));
+        assertTrue(f.player.onGround);
+        return f;
+    }
+
+    private static void loadFromGround(JavaTickFixture f, int keep) {
+        respawn(f, keep);
+        f.playerPosition(START, Vec3.ZERO, Set.of());
+        f.tickEnd();
+        var packet = ServerboundPackets.PLAYER_LOADED.opaqueValue();
+        f.listener.onPlayerLoaded(f.event(ServerboundPackets.PLAYER_LOADED, packet), f.player, packet);
+    }
+
+    private static void equipGlider(JavaTickFixture f) {
+        f.player
+                .getInventory()
+                .inventory
+                .getInventoryStorage()
+                .setItem(Inventory.SLOT_CHESTPLATE, OfflineCultTestBootstrap.item("minecraft:elytra"));
+    }
+
+    private static boolean glideCancelled(JavaTickFixture f) {
+        var packet = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_FLYING_WITH_ELYTRA, 0);
+        var event = f.event(ServerboundPackets.PLAYER_COMMAND, packet);
+        new PacketEntityAction().onPlayerCommand(event, f.player, packet);
+        return event.isCancelled();
+    }
+
+    private static void glideOntoFloor(JavaTickFixture f, int keep) {
+        loadFromGround(f, keep);
+        equipGlider(f);
+        assertFalse(glideCancelled(f));
+        assertTrue(f.player.isGliding);
+        f.input(new ServerboundPlayerInput(true, false, false, false, true, false, true));
+        f.command(PlayerCommandAction.START_SPRINTING);
+        PredictionResult first = f.tick(TOUCHDOWN, true);
+        assertTrue(exact(first), describe(first));
+        assertTrue(f.player.onGround);
+    }
 
     /**
      * A player gliding into a portal keeps the FALL_FLYING pose. Once the server clears fall flying,
@@ -64,7 +200,8 @@ class JavaRespawnKeptStateTest {
 
             respawn(f, KEEP_ALL);
             assertEquals(Pose.FALL_FLYING, f.player.pose);
-            sendSharedFlags(f, (byte) 0);
+            queueSharedFlags(f, (byte) 0);
+            f.pongThrough(f.player.lastTransactionSent.get());
             assertFalse(f.player.isGliding);
             load(f);
 
@@ -201,6 +338,37 @@ class JavaRespawnKeptStateTest {
         }
     }
 
+    /**
+     * The new LocalPlayer takes over lastSentInput with KEEP_ENTITY_DATA, so a jump key held through the respawn is not
+     * reported again and still jumps.
+     */
+    @Test
+    void aJumpKeyHeldThroughAKeptDataRespawnJumps() throws Exception {
+        try (var f = fixture()) {
+            f.input(JUMP);
+            loadAfterRespawn(f, KEEP_ALL);
+
+            PredictionResult landed = f.tick(START, true);
+            assertTrue(exact(landed), describe(landed));
+            PredictionResult jumped = f.tick(START.add(0.0, 0.42F, 0.0), false);
+            assertTrue(exact(jumped), describe(jumped));
+        }
+    }
+
+    /** Without KEEP_ENTITY_DATA lastSentInput starts empty: a held key is reported again before it jumps. */
+    @Test
+    void aJumpNotReportedAfterARespawnWithoutKeptDataFlags() throws Exception {
+        try (var f = fixture()) {
+            f.input(JUMP);
+            loadAfterRespawn(f, 0);
+
+            PredictionResult landed = f.tick(START, true);
+            assertTrue(exact(landed), describe(landed));
+            PredictionResult jumped = f.tick(START.add(0.0, 0.42F, 0.0), false);
+            assertFalse(exact(jumped), describe(jumped));
+        }
+    }
+
     /** A respawn sent right behind the last packets, and the ticks LocalPlayer#tick skips until the level has loaded. */
     private static void loadAfterRespawn(JavaTickFixture f, int dataToKeep) {
         respawn(f, dataToKeep);
@@ -255,7 +423,7 @@ class JavaRespawnKeptStateTest {
         f.player.packetStateData.playerLoadedIntoLevel = true;
     }
 
-    private static void sendSharedFlags(JavaTickFixture f, byte flags) {
+    private static void queueSharedFlags(JavaTickFixture f, byte flags) {
         CultPlayer player = f.player;
         var packet = new EntityMetadata(
                 player.entityID,
@@ -264,7 +432,6 @@ class JavaRespawnKeptStateTest {
         var event = new PacketSendEvent<>(player.user, ConnectionPhase.PLAY, metadataType(), packet, false);
         new PacketSelfMetadataListener().onSetEntityData(event, player, packet);
         event.tasksAfter().forEach(Runnable::run);
-        f.pongThrough(player.lastTransactionSent.get());
     }
 
     @SuppressWarnings("unchecked")

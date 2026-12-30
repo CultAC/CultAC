@@ -16,7 +16,6 @@ import ac.cult.cultac.protocol.WireValueDecoder.RegistryEntry;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
 import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
 import ac.cult.cultac.utils.inventory.ItemUtil;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -31,9 +30,6 @@ import java.util.function.Supplier;
  * Movement and block actions use immutable named tag snapshots.
  */
 public final class ClientComponentRegistries {
-    private static final List<String> TAG_OVERLAY_REGISTRIES =
-            List.of("block", "item", "fluid", "entity_type", "worldgen/biome");
-
     private final Map<String, RegistryTags.Payload> tags = new HashMap<>();
     private Tags geometryTags;
 
@@ -108,19 +104,16 @@ public final class ClientComponentRegistries {
         var states = previous != null && previous.source() == source && previous.client() == client
                 ? previous.states()
                 : ModelBlockStates.project(source, client, ProtocolVersion.MODEL);
-        var enabled = Set.copyOf(features);
-        var simulator = SharedSimulations.SIMULATORS.get(
-                new SharedSimulations.SimulatorInputs(
-                        defaults, enabled, registries.items(), registries.interactions(), tags),
-                () -> BlockSimulator.create(
-                        defaults.withEnabledFeatures(enabled),
-                        registries.items(),
-                        registries.interactions(),
-                        BlockSimulatorWorldView::placementUnobstructed,
-                        // Living-effect listeners have no field in the existing block-action result contract.
-                        new ConsumableBehavior(contextUse -> {}),
-                        tags));
-        simulationActions = new SimulationActions(source, client, enabled, registries, tags, states, simulator);
+        var simulator = BlockSimulator.create(
+                defaults.withEnabledFeatures(features),
+                registries.items(),
+                registries.interactions(),
+                BlockSimulatorWorldView::placementUnobstructed,
+                // Living-effect listeners have no field in the existing block-action result contract.
+                new ConsumableBehavior(contextUse -> {}),
+                tags);
+        simulationActions =
+                new SimulationActions(source, client, Set.copyOf(features), registries, tags, states, simulator);
         return simulationActions;
     }
 
@@ -139,30 +132,16 @@ public final class ClientComponentRegistries {
         // The existing older-model registry producer retains model defaults for these
         // families. Received older NBT stays opaque until its schema is projected.
         if (receivedRegistryVersion == null || !receivedRegistryVersion.isModel()) return bindings;
-        var received = new LinkedHashMap<String, List<SharedSimulations.InteractionEntry>>();
+        var result = bindings;
         for (String registry :
                 List.of("enchantment", "instrument", "jukebox_song", "block_transformer", "block_state_provider")) {
             var entries = receivedRegistries.get("minecraft:" + registry);
             if (entries == null) continue;
-            var definitions = new ArrayList<SharedSimulations.InteractionEntry>(entries.size());
-            for (var entry : entries) {
-                var data = entry.data();
-                definitions.add(new SharedSimulations.InteractionEntry(
-                        entry.name(), data == null ? null : ByteBuffer.wrap(data)));
-            }
-            received.put(registry, definitions);
+            var values = new LinkedHashMap<String, byte[]>();
+            for (var entry : entries) values.put(entry.name(), entry.data());
+            result = result.withEncodedRegistry(registry, values);
         }
-        if (received.isEmpty()) return bindings;
-        return SharedSimulations.INTERACTIONS.get(received, () -> {
-            var result = bindings;
-            for (var registry : received.entrySet()) {
-                var values = new LinkedHashMap<String, byte[]>();
-                for (var entry : registry.getValue())
-                    values.put(entry.name(), entry.data() == null ? null : entry.data().array());
-                result = result.withEncodedRegistry(registry.getKey(), values);
-            }
-            return result;
-        });
+        return result;
     }
 
     /** Immutable received memberships; null means this registry has not received a replacement. */
@@ -387,7 +366,7 @@ public final class ClientComponentRegistries {
         lastSimulatorTags = null;
     }
 
-    static boolean samePayload(RegistryTags.Payload current, RegistryTags.Payload previous) {
+    private static boolean samePayload(RegistryTags.Payload current, RegistryTags.Payload previous) {
         if (previous == null) return false;
         // Reordering the same native map changes the winner of a valid Via tag
         // rename collision, so order participates in this received generation.
@@ -425,48 +404,34 @@ public final class ClientComponentRegistries {
     private HolderSets.Overlay simulatorTags(ProtocolVersion source, ProtocolVersion client, DataTables defaults) {
         var path = new ActionPath(source, client, ProtocolVersion.MODEL);
         return simulatorTags.computeIfAbsent(path, ignored -> {
+            var projected = actionTags(source, client, ProtocolVersion.MODEL);
+            var received = new HashMap<String, Set<String>>();
+            projected.blocks().forEach((key, members) -> received.put("block:" + key, Set.copyOf(members)));
+            if (!client.atLeast(ProtocolVersion.V26_1) && tags.containsKey("minecraft:block"))
+                received.putAll(LegacySupportTags.of(actionTags(source, client, client).blocks(), client));
+            projected.items().forEach((key, members) -> received.put("item:" + key, Set.copyOf(members)));
+            projected.fluids().forEach((key, members) -> received.put("fluid:" + key, Set.copyOf(members)));
+            projected.entities().forEach((key, members) -> received.put("entity_type:" + key, Set.copyOf(members)));
             var biomes =
                     worldRegistries(() -> ClientWorldRegistries.modelDefaults()).snapshot();
             var biomePayload = tags.get("minecraft:worldgen/biome");
-            List<String> biomeNames = biomePayload == null
-                    ? List.of()
-                    : biomes.registries().get("minecraft:worldgen/biome").stream()
-                            .map(ClientWorldRegistries.Definition::key)
-                            .toList();
-            Map<String, List<String>> biomeTags =
-                    biomePayload == null ? biomes.tags().getOrDefault("minecraft:worldgen/biome", Map.of()) : Map.of();
-            var payloads = new ArrayList<RegistryTags.Payload>(TAG_OVERLAY_REGISTRIES.size());
-            for (String registry : TAG_OVERLAY_REGISTRIES) payloads.add(tags.get("minecraft:" + registry));
-            return SharedSimulations.TAGS.get(
-                    new SharedSimulations.TagContent(source, client, defaults, payloads, biomeNames, biomeTags),
-                    () -> overlay(
-                            source,
-                            client,
-                            defaults,
-                            biomePayload == null ? biomeTags : exportTags(biomeNames, biomePayload)));
+            var biomeTags = biomePayload == null
+                    ? biomes.tags().getOrDefault("minecraft:worldgen/biome", Map.of())
+                    : exportTags(
+                            biomes.registries().get("minecraft:worldgen/biome").stream()
+                                    .map(ClientWorldRegistries.Definition::key)
+                                    .toList(),
+                            biomePayload);
+            biomeTags.forEach((key, members) -> received.put("worldgen/biome:" + key, Set.copyOf(members)));
+            // A payload replaces this registry's complete tag set. Missing names have no
+            // membership after MappedRegistry.PendingTags.apply refreshes its holders.
+            for (String registry : List.of("block", "item", "fluid", "entity_type", "worldgen/biome"))
+                if (tags.containsKey("minecraft:" + registry))
+                    defaults.tags().keySet().stream()
+                            .filter(key -> key.startsWith(registry + ":"))
+                            .forEach(key -> received.putIfAbsent(key, Set.of()));
+            return HolderSets.Overlay.differingFrom(defaults, received);
         });
-    }
-
-    /** Reads nothing of this connection beyond the {@link SharedSimulations.TagContent} it is shared by. */
-    private HolderSets.Overlay overlay(
-            ProtocolVersion source, ProtocolVersion client, DataTables defaults, Map<String, List<String>> biomeTags) {
-        var projected = actionTags(source, client, ProtocolVersion.MODEL);
-        var received = new HashMap<String, Set<String>>();
-        projected.blocks().forEach((key, members) -> received.put("block:" + key, Set.copyOf(members)));
-        if (!client.atLeast(ProtocolVersion.V26_1) && tags.containsKey("minecraft:block"))
-            received.putAll(LegacySupportTags.of(actionTags(source, client, client).blocks(), client));
-        projected.items().forEach((key, members) -> received.put("item:" + key, Set.copyOf(members)));
-        projected.fluids().forEach((key, members) -> received.put("fluid:" + key, Set.copyOf(members)));
-        projected.entities().forEach((key, members) -> received.put("entity_type:" + key, Set.copyOf(members)));
-        biomeTags.forEach((key, members) -> received.put("worldgen/biome:" + key, Set.copyOf(members)));
-        // A payload replaces this registry's complete tag set. Missing names have no
-        // membership after MappedRegistry.PendingTags.apply refreshes its holders.
-        for (String registry : TAG_OVERLAY_REGISTRIES)
-            if (tags.containsKey("minecraft:" + registry))
-                defaults.tags().keySet().stream()
-                        .filter(key -> key.startsWith(registry + ":"))
-                        .forEach(key -> received.putIfAbsent(key, Set.of()));
-        return HolderSets.Overlay.differingFrom(defaults, received);
     }
 
     /** Movement membership stays in the original client's domain, without a return trip to the host. */

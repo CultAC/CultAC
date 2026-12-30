@@ -131,10 +131,7 @@ public class GeyserServerSwitchAttributesTest {
         var platform = mock(PlatformConnection.class);
         when(platform.initialWorldData()).thenReturn(ClientWorldRegistries.modelDefaults());
         var connection = new CultConnection(
-                platform,
-                new EmbeddedChannel(),
-                CultAPI.INSTANCE.getNetworkManager().dispatcher(),
-                ignored -> null);
+                platform, new EmbeddedChannel(), CultAPI.INSTANCE.getNetworkManager().dispatcher(), ignored -> null);
         for (var direction : PacketDirection.values()) connection.phase(direction, ConnectionPhase.PLAY);
         User user = new User(new User.Profile(playerId, ".Switch_Test"), connection);
         return new CultPlayer(user, MovementPlatform.BEDROCK, new BedrockPlayerState(playerId));

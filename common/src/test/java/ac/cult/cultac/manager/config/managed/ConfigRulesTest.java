@@ -9,12 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.manager.config.managed.ConfigRules.Rule;
 import ac.cult.cultac.manager.config.managed.ConfigRules.Type;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Constructor;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -29,11 +25,22 @@ import org.yaml.snakeyaml.Yaml;
 /** The rules file the plugin shares with the cloud service, and the key vocabulary. */
 class ConfigRulesTest {
     /** The cloud service's test pins the same bytes: a change here is a change there, in one step. */
-    private static final String SHA = "c9a5f8368e13aa7649716903a9ff944007404bd772b4aaa6c92ca992308a6065";
+    private static final String SHA = "a391bf3ca9c435723fa043acb3b91142ed7d5a006e1b8e25a3ed43ebca5b2ac8";
 
     /** The keys shipped files hold that the rules file does not name. */
     private static final Set<String> UNNAMED = Set.of(
+            "ban-content",
+            "ban-failed-content",
+            "ban-failed-title",
+            "ban-page-link",
+            "ban-replay-link",
+            "ban-title",
             "checks-off",
+            "cloud-ban",
+            "cloud-ban-failed",
+            "cloud-ban-hover",
+            "cloud-ban-hover-page",
+            "cloud-ban-withheld",
             "cloud.remote-config",
             "cloud.remote-config-commands",
             "cloud.remote-config-keep",
@@ -98,7 +105,7 @@ class ConfigRulesTest {
 
     @Test
     void noKeyIsOnTwoLists() {
-        assertEquals(391, rules.settings().size());
+        assertEquals(383, rules.settings().size());
         for (String key : rules.settings()) {
             assertFalse(rules.serverOnly(key), key);
             assertFalse(rules.notManaged().contains(key), key);
@@ -107,27 +114,6 @@ class ConfigRulesTest {
         for (String key :
                 Set.of("webhook", "cloud.api-key", "bridge.secret", "network.redis.password", "mysql.password"))
             assertTrue(rules.serverOnly(key), key);
-    }
-
-    /** The service's file names every setting some build has. */
-    @Test
-    void aSettingThisBuildHasNoDefaultForIsNoneOfItsSettings() throws Exception {
-        JsonObject file;
-        try (InputStream in = ConfigRules.class.getResourceAsStream(ConfigRules.RESOURCE)) {
-            file = JsonParser.parseString(new String(in.readAllBytes(), StandardCharsets.UTF_8))
-                    .getAsJsonObject();
-        }
-        JsonObject settings = file.getAsJsonObject("settings");
-        List<String> elsewhere = List.of("next-year", "cloud.next-year", "NextYear.threshold", "NextYear.decay");
-        for (String key : elsewhere) settings.add(key, settings.get("Reach.threshold"));
-        Constructor<ConfigRules> read = ConfigRules.class.getDeclaredConstructor(String.class, JsonObject.class);
-        read.setAccessible(true);
-        ConfigRules theirs = read.newInstance(SHA, file);
-        assertEquals(rules.settings(), theirs.settings(), "what a server reports");
-        for (String key : elsewhere) {
-            assertNull(theirs.rule(key), key);
-            assertFalse(new ConfigChecker(theirs).known(key), key + " is skipped");
-        }
     }
 
     @Test

@@ -13,7 +13,12 @@ import ac.cult.cultac.manager.ManagedPunishments.CloudText;
 import ac.cult.cultac.manager.PunishmentLedger.GroupState;
 import ac.cult.cultac.manager.PunishmentLedger.NamedGroup;
 import ac.cult.cultac.manager.ViolationWindow.Toward;
+import ac.cult.cultac.manager.alerts.AlertSubject;
 import ac.cult.cultac.manager.config.EnglishDefaults;
+import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.network.routing.NetSettings;
+import ac.cult.cultac.network.routing.NetworkModule;
+import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
@@ -23,11 +28,16 @@ import ac.grim.grimac.api.AbstractCheck;
 import ac.grim.grimac.api.config.ConfigManager;
 import ac.grim.grimac.api.config.ConfigReloadable;
 import ac.grim.grimac.api.event.events.CommandExecuteEvent;
+import io.netty.channel.Channel;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongSupplier;
 import java.util.function.ObjIntConsumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.Nullable;
 
@@ -36,6 +46,28 @@ public class PunishmentManager implements ConfigReloadable {
             CultAPI.INSTANCE.getEventBus().get(CommandExecuteEvent.class);
     /** The most categories an alert line shows. */
     private static final int SHOWN_CATEGORIES = 4;
+
+    private static final Pattern PLACEHOLDER = Pattern.compile("%[a-zA-Z0-9_]+%");
+    /** The placeholders of a ban command that are known of a player who left. */
+    private static final Set<String> AWAY = Set.of(
+            "%player%",
+            "%uuid%",
+            "%group_flags%",
+            "%check_name%",
+            "%experimental%",
+            "%vl%",
+            "%description%",
+            "%stable_key%",
+            "%categories%",
+            "%verbose%");
+    /** How often a ban of a player who left is tried, {@link #BAN_AGAIN_TICKS} apart. */
+    static final int BAN_ATTEMPTS = 10;
+
+    private static final long BAN_AGAIN_TICKS = 30 * 20;
+    /** The bans that wait for another try. */
+    private static final Set<Ban> AGAIN = ConcurrentHashMap.newKeySet();
+    /** How many configs this instance loaded. */
+    private static final AtomicInteger CONFIGS = new AtomicInteger();
 
     private final CultPlayer player;
     private final LongSupplier clock;
@@ -155,6 +187,10 @@ public class PunishmentManager implements ConfigReloadable {
     public void release() {
         if (released) return;
         released = true;
+        if (left()) {
+            CloudModule.left(player);
+            deliverWaiting();
+        }
         if (ledgerId != null) ledger.detach(ledgerId, this, clock.getAsLong());
     }
 
@@ -450,6 +486,40 @@ public class PunishmentManager implements ConfigReloadable {
         return replaced.replace("%verbose%", asText ? MessageUtil.plainText(text) : MessageUtil.miniMessageSafe(text));
     }
 
+    /**
+     * {@code template}, the server's ban command, for a ban the cloud service sends for {@code group}, its name for the
+     * checks behind it: filled as in a punishment group whose one flag is of a check of that name.
+     */
+    public String cloudBan(String template, String group, Check check) {
+        return MessageUtil.replacePlaceholders(
+                player, cloudBan(template, group, check.getDescription(), check.getStableKey()));
+    }
+
+    private static String cloudBan(String template, String group, String description, String stableKey) {
+        String name = MessageUtil.miniMessageSafe(group.replace("%", ""));
+        return template.replace("%group_flags%", name + " x1")
+                .replace("%check_name%", name)
+                .replace("%experimental%", "")
+                .replace("%vl%", "1")
+                .replace("%description%", description)
+                .replace("%stable_key%", stableKey)
+                .replace("%categories%", "")
+                .replace("%verbose%", "");
+    }
+
+    /** {@link #cloudBan(String, String, Check)} for a player who left; {@code template} {@link #runsAway}. */
+    public static String cloudBan(
+            String template, String group, String description, String stableKey, String name, UUID player) {
+        return cloudBan(template, group, description, stableKey)
+                .replace("%uuid%", player.toString())
+                .replace("%player%", name);
+    }
+
+    /** Whether the ban command {@code template} asks no more of its player than their name and id. */
+    public static boolean runsAway(String template) {
+        return PLACEHOLDER.matcher(template).results().allMatch(found -> AWAY.contains(found.group()));
+    }
+
     /** What a managed config calls {@code cloudCheck}, an exact cloud check or null. */
     private CloudText named(@Nullable String cloudCheck) {
         return cloudCheck == null || cloudTexts.isEmpty()
@@ -699,7 +769,8 @@ public class PunishmentManager implements ConfigReloadable {
 
     /**
      * Runs the one-time console commands that wait for a server able to run them, such as a backend whose companion
-     * was not ready yet, while the flags in the window still reach them. On the player's packet owner.
+     * was not ready yet, while the flags in the window still reach them. The bans of a player who left run on any
+     * server that has their command. On the player's packet owner.
      */
     public void deliverWaiting() {
         for (PunishGroup listed : groups) {
@@ -765,7 +836,7 @@ public class PunishmentManager implements ConfigReloadable {
 
     /** Whether punishments.yml commands other than the built-in actions are withheld for {@code player}. */
     private static boolean withheld(CultPlayer player, ParsedCommand command) {
-        return (player.isObserveOnly() || player.isPunishmentsPaused() || player.isImmune()) && !command.builtin();
+        return (player.isPunishmentsPaused() || player.isImmune()) && !command.builtin();
     }
 
     /**
@@ -784,18 +855,21 @@ public class PunishmentManager implements ConfigReloadable {
                 if (withheld(player, command)) holdBack(group, command);
                 return false;
             }
-            long reached = group.reached(command, violationCount);
-            if (reached < command.threshold) {
+            if (violationCount < command.threshold) {
                 // Interval commands re-arm after the active rolling count
                 // cools below their threshold.
                 command.nextBoundary = command.threshold;
                 return false;
             }
+            if (group.fellBack(command, violationCount)) {
+                command.nextBoundary = command.threshold
+                        + Math.ceilDiv(violationCount - command.threshold, command.interval) * command.interval;
+            }
             command.executeCount++;
-            if (reached < command.nextBoundary) return false;
+            if (violationCount < command.nextBoundary) return false;
             boolean enough = fromEnoughChecks(group, command, null);
             if (!enough && !withheld(player, command)) return false;
-            group.passed(command, reached);
+            advanceBoundary(command, violationCount);
             return enough;
         }
     }
@@ -844,6 +918,10 @@ public class PunishmentManager implements ConfigReloadable {
                 boolean delivered = true;
                 try {
                     PlatformServer server = CultAPI.INSTANCE.getPlatformServer();
+                    if (command.bans && server.routes(delivery.command())) {
+                        ban(new Ban(group, command, delivery, check, causes, CONFIGS.get()), 1);
+                        return;
+                    }
                     delivered = server.dispatchCommand(
                             server.getConsoleSender(),
                             delivery.command(),
@@ -863,6 +941,120 @@ public class PunishmentManager implements ConfigReloadable {
             settle(group, command, delivery, true);
             logDeliveryFailure(command, check, e);
         }
+    }
+
+    /** A ban on its way to a server, and how many configs had been loaded when it became due. */
+    private record Ban(
+            PunishGroup group,
+            ParsedCommand command,
+            Delivery delivery,
+            Check check,
+            List<BanCause> causes,
+            int configs) {}
+
+    /**
+     * Runs a ban on the server the platform picks. One that no server ran waits as any command while the player is
+     * here; once they left it is tried again for a while. On the thread commands run on.
+     */
+    private void ban(Ban ban, int attempt) {
+        try {
+            route(ban, attempt);
+        } catch (RuntimeException | LinkageError e) {
+            settle(ban.group, ban.command, ban.delivery, true);
+            logDeliveryFailure(ban.command, ban.check, e);
+        }
+    }
+
+    private void route(Ban ban, int attempt) {
+        String line = ban.delivery.command();
+        PlatformServer server = CultAPI.INSTANCE.getPlatformServer();
+        if (!server.reaches(line, player.getUniqueId())) {
+            banAgain(ban, attempt, "no server can take the command now");
+            return;
+        }
+        CompletableFuture<CommandOutcome> ran = server.runCommand(
+                server.getConsoleSender(),
+                line,
+                player.getUniqueId(),
+                left() ? null : player.platformPlayer,
+                ban.check,
+                ban.delivery.violations(),
+                ban.delivery.verbose());
+        ran.whenComplete((outcome, failure) -> {
+            if (failure != null) {
+                logDeliveryFailure(ban.command, ban.check, failure);
+            } else if (outcome.ok()) {
+                LogUtil.info("Ran a ban (" + outcome.message() + "): " + line);
+                CloudModule.banRan(
+                        player, ban.check.getCheckName(), ban.delivery.checkKey(), ban.group.name, ban.causes);
+            } else if (outcome.again()) {
+                banAgain(ban, attempt, outcome.message());
+                return;
+            } else {
+                LogUtil.warn("A ban did not run: " + outcome.message() + ": " + line);
+            }
+            settle(ban.group, ban.command, ban.delivery, true);
+        });
+    }
+
+    private void banAgain(Ban ban, int attempt, String why) {
+        if (!left() || attempt == BAN_ATTEMPTS) {
+            if (left()) LogUtil.warn("A ban did not run: " + why + ": " + ban.delivery.command());
+            settle(ban.group, ban.command, ban.delivery, false);
+            return;
+        }
+        if (attempt == 1) {
+            LogUtil.warn(
+                    "A ban of a player who left is tried again for a while: " + why + ": " + ban.delivery.command());
+        }
+        AGAIN.add(ban);
+        CultAPI.INSTANCE
+                .getScheduler()
+                .getGlobalRegionScheduler()
+                .runDelayed(
+                        CultAPI.INSTANCE.getGrimPlugin(),
+                        () -> {
+                            if (!AGAIN.remove(ban)) return;
+                            String held = heldBack(ban);
+                            if (held == null) {
+                                ban(ban, attempt + 1);
+                                return;
+                            }
+                            LogUtil.warn(
+                                    "A ban of a player who left did not run: " + held + ": " + ban.delivery.command());
+                            settle(ban.group, ban.command, ban.delivery, false);
+                        },
+                        BAN_AGAIN_TICKS);
+    }
+
+    /** Why {@code ban}, of a player who left, must not be tried again; null when it may. */
+    private @Nullable String heldBack(Ban ban) {
+        if (ban.configs != CONFIGS.get()) return "the config changed";
+        CultPlayer now = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(player.getUniqueId());
+        if (now != null && now != player) return withheld(now, ban.command) ? "it is withheld now" : null;
+        AlertSubject last = AlertSubject.of(player);
+        NetSettings.Value punish = NetworkModule.playerSetting(NetSettings.PUNISH, last.server());
+        return punish == null || !punish.on() || player.isImmune() ? "it is withheld now" : null;
+    }
+
+    /** A new config is loaded: a ban the one before made due is not tried again. */
+    public static void configChanged() {
+        CONFIGS.incrementAndGet();
+    }
+
+    /** CultAC stops here: names the bans that still waited for another try, which nothing runs any more. */
+    public static void dropWaitingBans() {
+        for (Ban ban : AGAIN) {
+            if (AGAIN.remove(ban))
+                LogUtil.warn("A ban of a player who left did not run: CultAC stopped or was updated: "
+                        + ban.delivery.command());
+        }
+    }
+
+    /** Whether the player's connection closed; one a plugin update takes over stays open. */
+    private boolean left() {
+        User user = player.user;
+        return user != null && user.getChannel() instanceof Channel channel && !channel.isActive();
     }
 
     /**
@@ -907,13 +1099,11 @@ public class PunishmentManager implements ConfigReloadable {
     public boolean mayRenderVerbose(Check check, @Nullable CloudCause cloud, int pending) {
         String cloudCheck = CloudCause.check(cloud);
         boolean verboseListeners = CultAPI.INSTANCE.getAlertManager().hasVerboseListeners(player);
-        long now = clock.getAsLong();
         for (PunishGroup listed : groups) {
             Toward toward = listed.toward(check, cloud);
             if (toward == null) continue;
             PunishGroup group = listed.counting(check, cloudCheck);
             synchronized (group.violations) {
-                group.expire(now);
                 String key = key(group, check, cloudCheck);
                 for (ParsedCommand command : group.commands) {
                     if (command.command.equals("[log]") || !toward.counts(!command.builtin())) continue;
@@ -921,10 +1111,12 @@ public class PunishmentManager implements ConfigReloadable {
                     int violationCount =
                             group.violations.countAfter(command.withheldThrough, !command.builtin()) + pending;
                     if ((command.interval == 0
-                                    ? (command.executeCount == 0 || group.rearms(command, now))
+                                    ? (command.executeCount == 0 || group.rearms(command, clock.getAsLong()))
                                             && !command.claimed
                                             && violationCount >= command.threshold
-                                    : group.mayReach(command, violationCount, pending))
+                                    : violationCount >= command.threshold
+                                            && (violationCount >= command.nextBoundary
+                                                    || group.fellBack(command, violationCount)))
                             && fromEnoughChecks(group, command, key)) return true;
                 }
             }
@@ -943,6 +1135,10 @@ public class PunishmentManager implements ConfigReloadable {
         } catch (RuntimeException ignored) {
             return "";
         }
+    }
+
+    private static void advanceBoundary(ParsedCommand command, int violationCount) {
+        command.nextBoundary += ((violationCount - command.nextBoundary) / command.interval + 1) * command.interval;
     }
 
     public void handleViolation(Check check) {
@@ -1000,6 +1196,12 @@ public class PunishmentManager implements ConfigReloadable {
     /** Whether a managed config turns the cloud check {@code name} off. */
     public boolean isCloudCheckOff(String name) {
         return !cloudOff.isEmpty() && cloudOff.contains(ManagedPunishments.cloudKey(name));
+    }
+
+    /** {@link #isCloudCheckOff(String)} by the config as it is now, for a player who left. */
+    public static boolean isCloudCheckOffNow(String name) {
+        ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
+        return ManagedPunishments.cloudOff(config).contains(ManagedPunishments.cloudKey(name));
     }
 
     /** What a flag counts as in {@code group}'s window, whose lock the caller holds. */
@@ -1148,54 +1350,17 @@ class PunishGroup {
     }
 
     /**
-     * The count that the recurring {@code command} goes by for the flag that brought it to {@code violationCount} in the
-     * window. In a group of punishments.yml it is that one, except for a [log]. In a managed group, and for that [log],
-     * it starts there and goes up with every flag, however many leave the window, until a flag finds the window empty or
-     * the count under the threshold.
+     * Whether flags left the window since the recurring {@code command} ran and took the group back to {@code
+     * violationCount}, at or under a count it already ran at: in a managed group it runs again from there. In one of
+     * punishments.yml it waits for its old high.
      */
-    long reached(ParsedCommand command, int violationCount) {
-        if (!managed && !command.command.equals("[log]")) return violationCount;
-        boolean emptied = violations.countAfter(command.countedThrough, !command.builtin())
-                == violations.size(!command.builtin());
-        if (emptied) command.nextBoundary = command.threshold;
-        command.counted = emptied || violationCount < command.threshold ? violationCount : countedOn(command);
-        command.countedThrough = violations.added(!command.builtin());
-        return command.counted;
+    boolean fellBack(ParsedCommand command, int violationCount) {
+        return managed && violationCount <= command.nextBoundary - command.interval;
     }
 
     /**
-     * Has the recurring {@code command}, which runs at {@code reached}, wait for its next boundary: in a managed group a
-     * whole interval from here, also where it ran late for want of different checks.
-     */
-    void passed(ParsedCommand command, long reached) {
-        long over = managed ? 0 : (reached - command.nextBoundary) % command.interval;
-        command.nextBoundary = reached - over + command.interval;
-    }
-
-    /** The count of a recurring {@code command} that counts every flag, with the flags added since {@link #reached} had it. */
-    private long countedOn(ParsedCommand command) {
-        return command.counted + violations.added(!command.builtin()) - command.countedThrough;
-    }
-
-    /**
-     * Whether the recurring {@code command}, no [log], may run by the {@code pending} flags that take it to {@code
-     * violationCount}.
-     */
-    boolean mayReach(ParsedCommand command, int violationCount, int pending) {
-        if (violationCount < command.threshold) return false;
-        if (!managed) return violationCount >= command.nextBoundary;
-        int held = violationCount - pending;
-        return held == 0 || held + 1 < command.threshold || countedOn(command) + pending >= command.nextBoundary;
-    }
-
-    /** Drops what is older than the window of a managed group; the caller holds the window's lock. */
-    void expire(long now) {
-        if (managed) violations.expire(now, removeViolationsAfter);
-    }
-
-    /**
-     * Lets each one-time command that ran a window ago run again for the flags from here on, as it does for a player who
-     * leaves and joins again; the caller holds the window's lock.
+     * Lets each one-time command of a managed group that ran a window ago run again for the flags from here on, as it
+     * does for a player who leaves and joins again; the caller holds the window's lock.
      */
     void rearm(long now) {
         if (!managed) return;
@@ -1277,11 +1442,8 @@ class ParsedCommand {
     public long withheldThrough;
     // For M=0, the run that waits for a server able to run it.
     public @Nullable Delivery waiting;
-    // For M>0, the next count, as PunishGroup#reached has it, that should run this command.
-    public long nextBoundary;
-    // For M>0 in a managed group or of a [log], the last such count, and the flags added to the window by then.
-    long counted;
-    long countedThrough;
+    // For M>0, the next active violation count that should run this command.
+    public int nextBoundary;
     private final boolean builtin;
 
     public ParsedCommand(int threshold, int interval, String command) {
@@ -1308,8 +1470,6 @@ class ParsedCommand {
         runAgain(mark);
         waiting = null;
         nextBoundary = threshold;
-        counted = 0;
-        countedThrough = mark;
     }
 
     /** Lets a one-time command that ran run once more, for the flags after the window mark {@code mark}. */

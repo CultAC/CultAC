@@ -53,6 +53,8 @@ import org.jetbrains.annotations.Nullable;
  */
 @UtilityClass
 public final class CultConfigSpecs {
+    /** The first version of config.yml whose {@code observe-only} says nothing about punishments. */
+    public static final int APART = 28;
 
     /**
      * Spec for the main {@code config.yml}.
@@ -103,11 +105,19 @@ public final class CultConfigSpecs {
      * <p>v24 → v25: adds {@code cloud.remote-config} and local overrides. Allow the panel by default and keep
      * an explicit opt-out. The network must also turn it on in the panel.
      *
+     * <p>v25 → v26: adds {@code track-display-entities}; default rewriting adds the key.
+     *
+     * <p>v26 → v27: {@code cloud.remote-config-commands} is {@code ["*"]} where it was as shipped; a list of the
+     * operator's own stays.
+     *
+     * <p>v27 → v28: {@code observe-only} no longer withholds punishments, so {@code pause-punishments} becomes true where
+     * it was on.
+     *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
-        return ConfigUpdater.Spec.builder("/config/", 25, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/config/", APART, ConfigUpdater.ConfigFlavor.V2)
                 .keepOperatorKeys()
                 .retires(10, "history")
                 .retires(
@@ -134,9 +144,6 @@ public final class CultConfigSpecs {
                         for (String cat : new String[] {"violation", "session", "player-identity", "setting"}) {
                             ctx.otherFile("database.yml").put("database.routing." + cat, backendId);
                         }
-                    }
-                    if (ctx.input().get("history.enabled") instanceof Boolean enabled) {
-                        ctx.otherFile("database.yml").put("database.enabled", enabled);
                     }
                     // Carry the rendering settings over — these moved out of
                     // history: into database.* with the same names.
@@ -165,6 +172,14 @@ public final class CultConfigSpecs {
                     }
                 })
                 .migration(17, CultConfigSpecs::networkBlocks)
+                .migration(APART, ctx -> {
+                    if (Boolean.TRUE.equals(ctx.input().get("observe-only")))
+                        ctx.output().put("pause-punishments", true);
+                })
+                .migration(27, ctx -> {
+                    if (List.of("warn", "mute", "tempmute").equals(ctx.input().get("cloud.remote-config-commands")))
+                        ctx.output().put("cloud.remote-config-commands", List.of("*"));
+                })
                 .build();
     }
 
@@ -327,7 +342,7 @@ public final class CultConfigSpecs {
     public static @NotNull ConfigUpdater.Spec cultConfig(String resourceDirectory) {
         ConfigUpdater.Spec.Builder builder = ConfigUpdater.Spec.builder(
                         resourceDirectory,
-                        resourceDirectory.equals("/punishments/") ? 7 : 0,
+                        resourceDirectory.equals("/punishments/") ? 6 : 0,
                         ConfigUpdater.ConfigFlavor.V2)
                 .cultVersioning();
         if (resourceDirectory.equals("/punishments/")) {
@@ -336,33 +351,9 @@ public final class CultConfigSpecs {
                     .migration(3, CultConfigSpecs::addNoSneakSlowPunishment)
                     .migration(4, CultConfigSpecs::addSkinBlinkerAndCloudPunishments)
                     .migration(5, CultConfigSpecs::excludeCloudFromDefaultMisc)
-                    .migration(6, CultConfigSpecs::addCrystalPunishment)
-                    .migration(7, CultConfigSpecs::addPhasePunishment);
+                    .migration(6, CultConfigSpecs::addCrystalPunishment);
         }
         return builder.build();
-    }
-
-    /**
-     * Phase flags and sets back with no punishment group of its own; it alerts with the movement checks. A group that
-     * already selects it keeps it alone.
-     */
-    private static void addPhasePunishment(MigrationContext ctx) {
-        Map<String, Object> groups = ctx.input().getMap("Punishments");
-        if (groups != null) {
-            for (Object value : groups.values()) {
-                if (!(value instanceof Map<?, ?> group) || !(group.get("checks") instanceof List<?> checks)) continue;
-                for (Object selector : checks) {
-                    if (selector instanceof String text && !text.startsWith("!") && selects(text, "Phase")) return;
-                }
-            }
-        }
-        addPunishmentChecks(
-                ctx,
-                "Simulation",
-                List.of("Simulation"),
-                List.of("Phase"),
-                List.of("100:40 [alert]", "1:1 [log]", "100:100 [webhook]", "100:100 [proxy]"),
-                "NoFall");
     }
 
     /** {@code Misc}'s selectors as revision 4 shipped them. */

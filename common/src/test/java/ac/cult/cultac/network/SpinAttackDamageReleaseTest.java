@@ -12,6 +12,7 @@ import static ac.cult.cultac.network.SpinAttackDamageTest.livingFlags;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
@@ -92,7 +93,7 @@ class SpinAttackDamageReleaseTest {
         f.input(NONE);
         f.useItem(Hand.MAIN_HAND, 0, -10.0F);
         hold(f, 11);
-        assertTrue(RiptideUtil.inWaterOrRain(f.player), "the release is not in rain");
+        assertEquals(DesyncStatus.TRUE, RiptideUtil.inWaterOrRain(f.player), "the release is not in rain");
     }
 
     /**

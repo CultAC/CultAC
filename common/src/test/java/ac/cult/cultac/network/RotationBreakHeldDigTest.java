@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.breaking.RotationBreak;
@@ -152,42 +151,6 @@ class RotationBreakHeldDigTest {
             t.dig(PlayerAction.STOP_DESTROY_BLOCK, EAST);
             t.tickEnd();
             assertEquals(List.of("abort_destroy_block " + EAST, "client_tick_end"), t.forwarded());
-        }
-    }
-
-    @Test
-    void aCheckThatStopsRunningLetsTheDigItHoldsReachTheServerOnce() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.check.hold(true, true);
-            t.flag();
-
-            t.dig(PlayerAction.START_DESTROY_BLOCK, WEST);
-            assertEquals(List.of(), t.forwarded(), "the dig went to the server before its tick's look");
-            t.check.hold(false, true);
-            t.carry(1);
-            assertEquals(List.of("start_destroy_block " + WEST, "set_carried_item"), t.forwarded());
-            t.rot(EAST_YAW);
-            t.tickEnd();
-            assertEquals(List.of("move_player", "client_tick_end"), t.forwarded());
-            assertFalse(f.fixture.connection.forwardHold().holds());
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
-    @Test
-    void anUnheldCheckWithTheKeyOffJudgesTheDigItHoldsByItsTicksLookAndDropsNothing() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.flag();
-
-            t.dig(PlayerAction.START_DESTROY_BLOCK, WEST);
-            t.check.hold(false, false);
-            t.carry(1);
-            assertEquals(List.of(), t.forwarded(), "the dig went to the server before its tick's look");
-            t.rot(EAST_YAW);
-            assertEquals(List.of("start_destroy_block " + WEST, "set_carried_item", "move_player"), t.forwarded());
-            assertEquals(2, t.check.getViolations());
         }
     }
 

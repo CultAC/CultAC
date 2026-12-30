@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.combat;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 
@@ -24,6 +25,19 @@ public final class PlayerReach extends ReachCheck {
 
     @Override
     protected boolean judgesBedrock() {
+        return false;
+    }
+
+    @Override
+    protected boolean picksAlongHead() {
+        // Through 26.2 LocalPlayer#getViewYRot delegates to LivingEntity while mounted. At pick(1)
+        // that is the head yaw copied by the preceding Player#aiStep, with the current mouse pitch.
+        // AbstractBoat#onPassengerTurned also turns the head when the mouse turns the player.
+        ClientVersion version = player.getClientVersion();
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_21_11) && version.isOlderThan(ClientVersion.V_26_3)) {
+            var vehicle = player.compensatedEntities.getSelf().getRiding();
+            return vehicle != null && !vehicle.isBoat();
+        }
         return false;
     }
 

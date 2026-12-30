@@ -6,7 +6,6 @@ import ac.cult.shaded.vialib.api.minecraft.item.data.*;
 import ac.cult.shaded.vialib.api.type.types.misc.HolderSetType;
 import ac.cult.shaded.vialib.codec.nbt.NbtOps;
 import ac.cult.shaded.vialib.nbt.tag.*;
-import ac.cult.shaded.vialib.util.Key;
 import java.util.ArrayList;
 
 /** Adventure predicates retain holder tags, state ranges, NBT and component predicates. */
@@ -23,7 +22,10 @@ final class PredicateValues {
                 var components = new ArrayList<CompoundTag>();
                 for (var component : matchers.exactPredicates()) {
                     var entry = new CompoundTag();
-                    entry.putString("type", Key.namespaced(component.key().identifier()));
+                    entry.putString(
+                            "type",
+                            ac.cult.shaded.vialib.util.Key.namespaced(
+                                    component.key().identifier()));
                     var encoding = ComponentValues.component(component, context);
                     entry.put("value", encoding);
                     var details = ComponentValues.valueLayout(component, encoding, context);
@@ -86,7 +88,9 @@ final class PredicateValues {
             if (matchers != null) {
                 var exact = new CompoundTag();
                 for (var data : matchers.exactPredicates())
-                    exact.put(Key.namespaced(data.key().identifier()), ComponentValues.component(data, context));
+                    exact.put(
+                            ac.cult.shaded.vialib.util.Key.namespaced(data.key().identifier()),
+                            ComponentValues.component(data, context));
                 if (!exact.isEmpty()) entry.put("components", exact);
                 var partial = new CompoundTag();
                 for (var data : matchers.predicates()) {

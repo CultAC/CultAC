@@ -1,7 +1,6 @@
 package ac.cult.blocksim.engine;
 
 import ac.cult.blocksim.engine.shapes.Shapes;
-import ac.cult.blocksim.engine.shapes.VoxelShape;
 import ac.cult.blocksim.interaction.BlockHit;
 import java.util.function.Function;
 
@@ -10,7 +9,7 @@ public final class BlockRaycast {
     public enum Fluid { NONE, SOURCE_ONLY, ANY }
     @FunctionalInterface
     public interface ShapeQuery {
-        VoxelShape get(int state, BlockPos pos);
+        ac.cult.blocksim.engine.shapes.VoxelShape get(int state, BlockPos pos);
     }
     public record Pick(BlockHit hit, boolean miss) { }
     private BlockRaycast() { }
@@ -28,6 +27,9 @@ public final class BlockRaycast {
         return player.sight().eyePosition().addScaled(viewVector(player, level.clientVersion()), player.sight().blockInteractionRange());
     }
 
+    public static Vec3 viewVector(SimPlayer player) {
+        return viewVector(player, BlockSimClientVersion.V26_3);
+    }
     public static Vec3 viewVector(SimPlayer player, BlockSimClientVersion version) {
         float pitch = player.state().pitch() * (float) (Math.PI / 180.0);
         float yaw = -player.yaw() * (float) (Math.PI / 180.0);
@@ -60,7 +62,7 @@ public final class BlockRaycast {
             (state, pos) -> {
                 var fluid = level.fluidAt(pos);
                 if (fluids == Fluid.NONE || fluid.isEmpty() || fluids == Fluid.SOURCE_ONLY && !fluid.isSource()) return Shapes.empty();
-                return FluidQueries.shape(fluid, () -> level.fluidAt(pos.relative(Direction.UP)));
+                return FluidQueries.shape(fluid, player.sight().wholeBlockFluids().test(fluid));
             });
     }
 

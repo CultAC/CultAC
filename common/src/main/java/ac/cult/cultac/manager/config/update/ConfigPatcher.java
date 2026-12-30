@@ -31,19 +31,15 @@ public final class ConfigPatcher {
     // Block-style keys whose value is an alias of a mapping, by their literal keys, with the anchor each names.
     private final Map<List<String>, String> mappingAliases = new HashMap<>();
 
+    // ... (formatValue and YAML_KEYWORDS/SPECIAL_CHARS constants are unchanged) ...
     private static final Set<String> YAML_KEYWORDS_TO_QUOTE = new HashSet<>(Arrays.asList(
             "y", "Y", "yes", "Yes", "YES", "n", "N", "no", "No", "NO", "true", "True", "TRUE", "false", "False",
             "FALSE", "on", "On", "ON", "off", "Off", "OFF", "null", "Null", "NULL", "~"));
     private static final String YAML_SPECIAL_CHARS = ":{}[]#|>&*!%@`'\",-?!^$";
 
     public ConfigPatcher(File configFile) throws IOException {
-        this(configFile, Files.readAllLines(configFile.toPath(), StandardCharsets.UTF_8));
-    }
-
-    /** Patches {@code text}; {@link #save} writes the result over {@code configFile}. */
-    public ConfigPatcher(File configFile, List<String> text) {
         this.file = configFile;
-        this.lines = new ArrayList<>(text);
+        this.lines = Files.readAllLines(configFile.toPath(), StandardCharsets.UTF_8);
         this.locationMap = new HashMap<>();
         mapFile();
     }
@@ -78,9 +74,9 @@ public final class ConfigPatcher {
         for (int i = path.size() - 1; i >= parentDepth; i--) {
             nested = Collections.singletonMap(path.get(i), nested);
         }
-        DumperOptions options = new DumperOptions();
-        options.setDefaultFlowStyle(DumperOptions.FlowStyle.BLOCK);
-        String yaml = new Yaml(options).dump(nested);
+        org.yaml.snakeyaml.DumperOptions options = new org.yaml.snakeyaml.DumperOptions();
+        options.setDefaultFlowStyle(org.yaml.snakeyaml.DumperOptions.FlowStyle.BLOCK);
+        String yaml = new org.yaml.snakeyaml.Yaml(options).dump(nested);
         String indent = " ".repeat(parent == null ? 0 : childIndent(path.subList(0, parentDepth), parent));
         List<String> inserted = new ArrayList<>();
         // A merge is one level deep: a setting further down would replace the anchor's map it lies in.
@@ -88,7 +84,7 @@ public final class ConfigPatcher {
                 ? null
                 : mappingAliases.get(path.subList(0, parentDepth));
         if (alias != null) {
-            scrubValueFromKeyLine(parent.lineIndex());
+            scrubInlineListFromKeyLine(parent.lineIndex());
             inserted.add(indent + "<<: *" + alias);
         }
         yaml.lines().map(line -> indent + line).forEach(inserted::add);
@@ -147,6 +143,17 @@ public final class ConfigPatcher {
         return null;
     }
 
+    /** The indent of {@code parentPath}'s existing children, or two past the parent's when it has none. */
+    private int childIndent(List<String> parentPath, NodePosition parent) {
+        for (Map.Entry<List<String>, NodePosition> entry : locationMap.entrySet()) {
+            List<String> path = entry.getKey();
+            if (path.size() == parentPath.size() + 1
+                    && path.subList(0, parentPath.size()).equals(parentPath)
+                    && entry.getValue().indent() > parent.indent()) return entry.getValue().indent();
+        }
+        return parent.indent() + 2;
+    }
+
     /** {@code collection} with the value at keys set, the way {@link YamlMap#put} nests missing maps. */
     @SuppressWarnings("unchecked")
     private static Object withValue(Object collection, List<String> keys, Object value) {
@@ -160,17 +167,6 @@ public final class ConfigPatcher {
 
     /** A flow collection's node, and its text as code point indexes into the lines joined by {@code \n}. */
     private record FlowSpan(Node node, int startIndex, int endIndex) {}
-
-    /** The indent of {@code parentPath}'s existing children, or two past the parent's when it has none. */
-    private int childIndent(List<String> parentPath, NodePosition parent) {
-        for (Map.Entry<List<String>, NodePosition> entry : locationMap.entrySet()) {
-            List<String> path = entry.getKey();
-            if (path.size() == parentPath.size() + 1
-                    && path.subList(0, parentPath.size()).equals(parentPath)
-                    && entry.getValue().indent() > parent.indent()) return entry.getValue().indent();
-        }
-        return parent.indent() + 2;
-    }
 
     /**
      * One pending YAML value-replacement, sortable by descending line index
@@ -289,36 +285,17 @@ public final class ConfigPatcher {
         Pattern linePattern = Pattern.compile("^(\\s*[^:]+:\\s*)(.*?)(\\s*#.*)?$");
         Matcher matcher = linePattern.matcher(line);
         if (matcher.matches()) {
-            String key = matcher.group(1);
-            String comment = matcher.group(3) != null ? matcher.group(3) : "";
-            // YAML needs a space after the colon and another before a comment.
-            if (key.endsWith(":")) key += " ";
-            if (comment.startsWith("#")) comment = " " + comment;
-            // A map has no scalar form: over a block it fails to parse, which leaves the operator's file alone.
-            if (!(value instanceof Map)) removeValueBlock(position, matcher.group(2).isEmpty());
-            lines.set(position.lineIndex, key + valueStr + comment);
+            lines.set(
+                    position.lineIndex,
+                    matcher.group(1) + valueStr + (matcher.group(3) != null ? matcher.group(3) : ""));
         }
-    }
-
-    /** Removes the lines below a key that belong to its value; comments after the last of them stay. */
-    private void removeValueBlock(NodePosition key, boolean emptyKeyLine) {
-        int end = key.lineIndex + 1;
-        for (int i = end; i < lines.size(); i++) {
-            String trimmed = lines.get(i).trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-            int indent = getIndentation(lines.get(i));
-            boolean item = emptyKeyLine && indent == key.indent && (trimmed.equals("-") || trimmed.startsWith("- "));
-            if (indent <= key.indent && !item) break;
-            end = i + 1;
-        }
-        lines.subList(key.lineIndex + 1, end).clear();
     }
 
     private void replaceListBlock(NodePosition keyPosition, List<?> newList) {
-        // If the key has a value on its own line (e.g. `chain: [a, b]` or `chain: null`),
-        // strip it off the line first so it doesn't co-exist with the block-list
-        // items we're about to insert below, which YAML would read as its next lines.
-        scrubValueFromKeyLine(keyPosition.lineIndex);
+        // If the key has an inline list on its own line (e.g. `chain: [a, b]`),
+        // strip the inline value off the line first so it doesn't co-exist with
+        // the block-list items we're about to insert below.
+        scrubInlineListFromKeyLine(keyPosition.lineIndex);
 
         // The block runs from its first item to the last line of its last item. Comments and blank lines between items
         // go with it; those after the last item belong to whatever follows. Items may sit at the key's own indent.
@@ -339,7 +316,6 @@ public final class ConfigPatcher {
             blockEndLine = i + 1;
         }
         if (blockStartLine == -1) {
-            removeValueBlock(keyPosition, false);
             blockStartLine = keyPosition.lineIndex + 1;
             blockEndLine = blockStartLine;
             listIndent = keyPosition.indent + 2;
@@ -353,6 +329,8 @@ public final class ConfigPatcher {
         }
     }
 
+    // ... (generateListBlock, formatValue, getIndentation, save, NodePosition are unchanged from previous correct
+    // version) ...
     private String generateListBlock(List<?> list, int indentation) {
         if (list.isEmpty()) return "";
         StringBuilder block = new StringBuilder();
@@ -386,7 +364,6 @@ public final class ConfigPatcher {
             } catch (NumberFormatException e) {
                 /* Good */
             }
-            needsQuotes |= !readsBackPlain(s);
         }
         if (!needsQuotes) {
             for (char c : YAML_SPECIAL_CHARS.toCharArray()) {
@@ -413,31 +390,19 @@ public final class ConfigPatcher {
         return s;
     }
 
-    /** Whether YAML reads {@code s} without quotes as the same text, and not as a number, a date or a boolean. */
-    private static boolean readsBackPlain(String s) {
-        try {
-            return s.equals(new Yaml().load(s));
-        } catch (RuntimeException unparseable) {
-            return false;
-        }
-    }
-
     private int getIndentation(String line) {
         for (int i = 0; i < line.length(); i++) if (line.charAt(i) != ' ') return i;
         return 0;
     }
 
-    /** An anchor or a tag with no value on its line: both belong to the block below it. */
-    private static final Pattern PROPERTIES = Pattern.compile("[&!]\\S*(\\s+[&!]\\S*)?");
-
     /**
-     * If the key on {@code lineIndex} has a value on its line, such as an
-     * inline list ({@code key: [a, b, c]}), an alias ({@code key: *name}) or
-     * a scalar ({@code key: null}), rewrite the line to {@code key:} so the
-     * block-list rewrite below the key is its only value. Trailing comments
-     * and an anchor of the block below are preserved.
+     * If the key on {@code lineIndex} has an inline list value
+     * ({@code key: [a, b, c]}) or an alias ({@code key: *name}), rewrite the
+     * line to {@code key:} so the block-list rewrite below the key is its
+     * only value. Trailing comments are preserved. Lines without either
+     * shape are left untouched.
      */
-    private void scrubValueFromKeyLine(int lineIndex) {
+    private void scrubInlineListFromKeyLine(int lineIndex) {
         String line = lines.get(lineIndex);
         int colonIdx = line.indexOf(':');
         if (colonIdx < 0) return;
@@ -454,7 +419,7 @@ public final class ConfigPatcher {
             } else if (c == '"' || c == '\'') {
                 inString = true;
                 quote = c;
-            } else if (c == '#' && (i == 0 || Character.isWhitespace(afterColon.charAt(i - 1)))) {
+            } else if (c == '#') {
                 hashIdx = i;
                 break;
             }
@@ -462,7 +427,8 @@ public final class ConfigPatcher {
         String valuePart = (hashIdx >= 0 ? afterColon.substring(0, hashIdx) : afterColon).trim();
         String trailingComment =
                 hashIdx >= 0 ? "  " + afterColon.substring(hashIdx).trim() : "";
-        if (!valuePart.isEmpty() && !PROPERTIES.matcher(valuePart).matches()) {
+        // A plain scalar cannot start with '*', so this is an alias.
+        if (valuePart.startsWith("*") || (valuePart.startsWith("[") && valuePart.endsWith("]"))) {
             // Keep "key:" + any trailing comment; let the block-list
             // rewrite happen below.
             lines.set(lineIndex, line.substring(0, colonIdx + 1) + trailingComment);
@@ -471,7 +437,12 @@ public final class ConfigPatcher {
 
     /** Writes the patched text, unless it no longer parses; then the file, and its version, stay as they were. */
     public void save() throws IOException {
-        requireParseable();
+        try {
+            new Yaml().load(String.join("\n", lines));
+        } catch (RuntimeException broken) {
+            throw new IOException(
+                    "patching " + file.getName() + " would leave it unparseable; left it unchanged", broken);
+        }
         Path target = file.toPath().toAbsolutePath();
         Path temporary = Files.createTempFile(target.getParent(), ".cult-config-", ".tmp");
         try {
@@ -483,15 +454,6 @@ public final class ConfigPatcher {
             }
         } finally {
             Files.deleteIfExists(temporary);
-        }
-    }
-
-    void requireParseable() throws IOException {
-        try {
-            new Yaml().load(String.join("\n", lines));
-        } catch (RuntimeException broken) {
-            throw new IOException(
-                    "patching " + file.getName() + " would leave it unparseable; left it unchanged", broken);
         }
     }
 

@@ -14,15 +14,12 @@ import ac.cult.cultac.protocol.WireValueDecoder;
 import ac.cult.cultac.protocol.data.ModelIdMappings;
 import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.wire.Wire;
-import ac.cult.cultac.utils.inventory.ClaimedItem;
 import io.netty.buffer.ByteBuf;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Supplier;
 
 /** Owned item values for every supported wire schema, including the native model version. */
@@ -91,32 +88,8 @@ public final class ModelItemValues {
         return decoder.item(version, input, registries, ModelNbtFactory.INSTANCE, later);
     }
 
-    /**
-     * As {@link #sentLater} for a reader of the item and count alone: the stack has no components, and those sent are
-     * stepped over without being decoded. Its held stacks are the cache's {@link ItemStackCache#itemsOnly}.
-     */
-    Supplier<SimItemStack> sentItemOnly(ByteBuf input) {
-        if (empty(input)) return new Pending(items.empty());
-        var itemsOnly = cache.itemsOnly();
-        itemsOnly.bind(decoder, version, items, generation.get());
-        int slot = held(itemsOnly, input);
-        if (slot >= 0) return new Pending(itemsOnly.stack(slot).copyWithCount(count));
-        int start = input.readerIndex();
-        var value = decoder.itemOnly(version, input);
-        if (value.count() <= 0) return new Pending(items.empty());
-        var stack = items.stack(key(value.id()), value.count(), ComponentPatch.EMPTY);
-        if (!stack.isEmpty()) {
-            int index = keyStart(input, start), end = input.readerIndex();
-            itemsOnly.put(input, index, end, stack.copy(), ItemStackCache.retained(end - index, null, null));
-        }
-        return new Pending(stack);
-    }
-
-    /**
-     * The slot of the stack held in {@code stacks} that {@code input} continues with, consumed, its count in {@code
-     * count}; -1 if none.
-     */
-    private int held(ItemStackCache stacks, ByteBuf input) {
+    /** The slot of the held stack {@code input} continues with, consumed, its count in {@code count}; -1 if none. */
+    private int held(ByteBuf input) {
         int start = input.readerIndex(), count = 0, index = start, next;
         do {
             if (index == input.writerIndex() || index - start == 5) return -1;
@@ -124,9 +97,9 @@ public final class ModelItemValues {
             count |= (next & 0x7f) << ((index++ - start) * 7);
         } while ((next & 0x80) != 0);
         if (count <= 0) return -1;
-        int slot = stacks.find(input, index);
+        int slot = cache.find(input, index);
         if (slot < 0) return -1;
-        input.readerIndex(index + stacks.length(slot));
+        input.readerIndex(index + cache.length(slot));
         this.count = count;
         return slot;
     }
@@ -155,7 +128,7 @@ public final class ModelItemValues {
         @Override
         public SimItemStack reuse(ByteBuf input) {
             if (empty(input)) return items.empty();
-            int slot = held(cache, input);
+            int slot = held(input);
             return slot < 0 ? null : cache.stack(slot).copyWithCount(count);
         }
 
@@ -183,7 +156,7 @@ public final class ModelItemValues {
         @Override
         public Supplier<SimItemStack> reuse(ByteBuf input) {
             if (empty(input)) return new Pending(items.empty());
-            int slot = held(cache, input);
+            int slot = held(input);
             if (slot < 0) return null;
             Object held = cache.held(slot);
             return new Counted(
@@ -369,18 +342,9 @@ public final class ModelItemValues {
         return item(decoder.itemCost(version, input, optional, registries, ModelNbtFactory.INSTANCE));
     }
 
-    /** A click claim's item and count, and its patch's component types; hashes cannot reconstruct values. */
-    public ClaimedItem hashedItem(ByteBuf input) {
-        var value = decoder.hashedItem(version, input);
-        var stack = item(new WireValueDecoder.ItemValue(value.id(), value.count(), null));
-        if (stack.isEmpty()) return new ClaimedItem(stack, Set.of(), Set.of());
-        return new ClaimedItem(stack, componentTypes(value.addedTypes()), componentTypes(value.removedTypes()));
-    }
-
-    private Set<String> componentTypes(Set<Integer> ids) {
-        var names = new HashSet<String>(ids.size());
-        for (int id : ids) names.add(registries.name("minecraft:data_component_type", id));
-        return names;
+    /** Click claims expose item/count only; hashes cannot reconstruct component values. */
+    public SimItemStack hashedItem(ByteBuf input) {
+        return item(decoder.hashedItem(version, input));
     }
 
     /** Writes owned stacks without decoding untouched component payloads again. */

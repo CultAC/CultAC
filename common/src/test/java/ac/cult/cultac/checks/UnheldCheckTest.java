@@ -23,6 +23,7 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.bedrock.replay.offline.OfflinePlayers;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsA;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsZ;
 import ac.cult.cultac.checks.impl.prediction.checks.Phase;
 import ac.cult.cultac.checks.type.BlockBreakListener;
@@ -162,6 +163,16 @@ class UnheldCheckTest {
             assertFalse(flagged.contains(check));
             carry(player, 2);
             assertEquals(2, check.carriedIndex());
+        });
+    }
+
+    @Test
+    void theCheckThatPrunesPistonsByTransactionRunsUnheld() {
+        withJavaPlayer(player -> {
+            skipUnheld(player);
+            BadPacketsR check = player.checkManager.getCheck(BadPacketsR.class);
+            check.setEnabled(false);
+            assertTrue(check.runs());
         });
     }
 

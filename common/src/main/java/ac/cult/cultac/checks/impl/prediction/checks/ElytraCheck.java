@@ -14,13 +14,14 @@ public class ElytraCheck implements EngineCheck {
             return;
         }
         if (!result.getSimulationContext().usesFallFlyingMovement()
-                || result.getSimulationContext().getWorldData().isInLiquid()) {
+                || result.getSimulationContext().getWorldData().mustBeInLiquid()) {
             return;
         }
 
         Vec3 closest = result.getAcceptedClosestToTarget();
         double offset = closest.distanceTo(result.getTarget());
 
+        // TODO: Make configurable threshold
         if (offset > 0.001) {
             final ElytraPseudo elytraPseudo = player.checkManager.getListener(ElytraPseudo.class);
             result.addFlag(elytraPseudo, () -> NumFormatter.formatNumberStandard(offset), offset);

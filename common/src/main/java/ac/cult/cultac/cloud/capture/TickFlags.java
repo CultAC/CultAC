@@ -1,5 +1,6 @@
 package ac.cult.cultac.cloud.capture;
 
+import ac.cult.cultac.checks.impl.prediction.RecordedInput;
 import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,9 +10,9 @@ import java.util.List;
  * flags, {@link IntakeWire#MAX_VERBOSE_FLAGS} of them with a verbose, and {@link IntakeWire#MAX_SETBACKS} setbacks.
  * Safe to use from any thread, since a flag may come from another one.
  *
- * <p>A verbose equal to one the tick already carries is dropped. Movement verbose takes at most
- * {@link #MAX_MOVEMENT_VERBOSE} slots, and a packet check's verbose takes the slot of the latest movement verbose when
- * the tick has no other.
+ * <p>A verbose equal to one the tick already carries is dropped, a packet check's only when the same check wrote it.
+ * Movement verbose takes at most {@link #MAX_MOVEMENT_VERBOSE} slots, and a packet check's verbose takes the slot of
+ * the latest movement verbose when the tick has no other.
  */
 public final class TickFlags {
     public static final int MAX_MOVEMENT_VERBOSE = 2;
@@ -36,7 +37,7 @@ public final class TickFlags {
         synchronized (flags) {
             if (flags.size() >= IntakeWire.MAX_FLAGS) return;
             IntakeWire.Flag flag = IntakeWire.Flag.of(check, violations, verbose);
-            if (flag.verbose() != null && (carries(flag.verbose()) || !makeRoom(movingCheck))) {
+            if (flag.verbose() != null && (carries(check, flag.verbose(), movingCheck) || !makeRoom(movingCheck))) {
                 flag = new IntakeWire.Flag(flag.check(), flag.hundredths());
             }
             if (flag.verbose() != null) {
@@ -78,9 +79,11 @@ public final class TickFlags {
         return false;
     }
 
-    private boolean carries(String verbose) {
+    private boolean carries(String check, String verbose, boolean movingCheck) {
         for (IntakeWire.Flag flag : flags) {
-            if (verbose.equals(flag.verbose())) return true;
+            if (verbose.equals(flag.verbose()) && (movingCheck || check.equals(flag.check()))) return true;
+            if ("InputKeys".equals(check) && check.equals(flag.check()) && flag.verbose() != null
+                    && RecordedInput.samePrefix(verbose, flag.verbose())) return true;
         }
         return false;
     }

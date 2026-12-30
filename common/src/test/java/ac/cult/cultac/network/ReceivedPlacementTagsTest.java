@@ -2,9 +2,7 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.data.StateFacts;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.packet.RegistryTags;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -16,7 +14,6 @@ import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
-import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +45,9 @@ class ReceivedPlacementTagsTest {
                     "minecraft:block",
                     new RegistryTags.Payload(Map.of(
                             "minecraft:supports_vegetation",
-                            List.of(DataTables.defaults().registry().blockIndex(BlockIds.STONE.defaultState())))))));
+                            java.util.List.of(DataTables.defaults()
+                                    .registry()
+                                    .blockIndex(ac.cult.blocksim.data.BlockIds.STONE.defaultState())))))));
 
             place(fixture, support);
             assertEquals(
@@ -76,11 +75,11 @@ class ReceivedPlacementTagsTest {
             assertTrue(DataTables.defaults()
                     .registry()
                     .facts(world.getBlockStateIdAt(placed))
-                    .has(StateFacts.AIR));
+                    .has(ac.cult.blocksim.data.StateFacts.AIR));
             assertTrue(DataTables.defaults()
                     .registry()
                     .facts(world.getBlockStateIdAt(placed.above()))
-                    .has(StateFacts.AIR));
+                    .has(ac.cult.blocksim.data.StateFacts.AIR));
             assertEquals(1, player.getInventory().getHeldItem().getCount());
 
             player.registryState = null;
@@ -89,7 +88,7 @@ class ReceivedPlacementTagsTest {
                     DataTables.defaults()
                             .registry()
                             .facts(world.getBlockStateIdAt(placed))
-                            .has(StateFacts.AIR),
+                            .has(ac.cult.blocksim.data.StateFacts.AIR),
                     "Received tags must not leak to the default client view");
             assertEquals(1, player.getInventory().getHeldItem().getCount());
         }
@@ -99,7 +98,8 @@ class ReceivedPlacementTagsTest {
         var player = fixture.player;
         var stack = OfflineCultTestBootstrap.item("minecraft:sunflower");
         player.getInventory().inventory.setHeldItem(stack);
-        var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, stack, new Vec3(.5, 1, .5));
+        var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, stack, null);
+        place.setCursor(new Vec3(.5, 1, .5));
         ClientBlockActions.useOn(player, place);
     }
 }

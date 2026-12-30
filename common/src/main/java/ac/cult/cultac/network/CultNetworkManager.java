@@ -58,21 +58,11 @@ public final class CultNetworkManager {
 
     public synchronized void configureTransport(
             ProtocolRuntime runtime, Runnable install, Runnable start, Supplier<CompletionStage<Void>> remove) {
-        requireUnconfigured();
-        configureTransport(new PacketDispatcher(runtime), install, start, remove);
-    }
-
-    synchronized void configureTransport(
-            PacketDispatcher routes, Runnable install, Runnable start, Supplier<CompletionStage<Void>> remove) {
-        requireUnconfigured();
-        dispatcher = routes;
+        if (dispatcher != null) throw new IllegalStateException("Transport already configured");
+        dispatcher = new PacketDispatcher(runtime);
         installChannels = Objects.requireNonNull(install);
         startPlatform = Objects.requireNonNull(start);
         removeChannels = Objects.requireNonNull(remove);
-    }
-
-    private void requireUnconfigured() {
-        if (dispatcher != null) throw new IllegalStateException("Transport already configured");
     }
 
     public CultConnection createConnection(PlatformConnection platform, Channel channel) {
@@ -219,14 +209,6 @@ public final class CultNetworkManager {
             } catch (Throwable ignored) {
             }
         }
-    }
-
-    /**
-     * A frame from a client that starts with none of its phase's packet IDs. The host disconnects that client itself,
-     * so this is not a CultAC failure and does not share one's throttle.
-     */
-    public static void reportUnknownPacket(String described) {
-        failures.warn("unknown inbound packet", described, null);
     }
 
     static void failureThrottle(LogThrottle throttle) {

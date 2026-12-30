@@ -1,7 +1,9 @@
 package ac.cult.cultac.utils.collisions.datatypes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import ac.cult.blocksim.data.Box;
@@ -245,6 +247,32 @@ class VoxelShapeCollisionBoxParityTest {
         assertSameBits(
                 1.0 - 0.8,
                 Collisions.collideAxis(0.5, actor, mixed, Collisions.Axis.X, SimpleCollisionBox.AxisEpsilon.JAVA));
+    }
+
+    @Test
+    void copyFromUpdatesFastUnitCubeAcrossFullAndSlabTransitions() {
+        VoxelShape slab = Shapes.create(0.0, 0.0, 0.0, 1.0, 0.5, 1.0);
+        VoxelShapeCollisionBox full = new VoxelShapeCollisionBox(Shapes.block(), true).offset(1, 2, 3);
+        VoxelShapeCollisionBox nonFull = new VoxelShapeCollisionBox(slab, false).offset(1, 2, 3);
+        VoxelShapeCollisionBox slot = new VoxelShapeCollisionBox(Shapes.block(), true).offset(0, 0, 0);
+
+        SimpleCollisionBox upperActor = SimpleCollisionBox.between(0.2, 2.6, 3.1, 0.8, 2.9, 3.9);
+        SimpleCollisionBox overlapActor = SimpleCollisionBox.between(1.2, 2.6, 3.1, 1.8, 2.9, 3.9);
+
+        slot.copyFrom(full);
+        assertSameBits(
+                1.0 - 0.8, slot.collideX(upperActor, 0.5, SimpleCollisionBox.AxisEpsilon.JAVA));
+        assertTrue(slot.isIntersected(overlapActor));
+
+        slot.copyFrom(nonFull);
+        assertSameBits(
+                0.5, slot.collideX(upperActor, 0.5, SimpleCollisionBox.AxisEpsilon.JAVA));
+        assertFalse(slot.isIntersected(overlapActor));
+
+        slot.copyFrom(full);
+        assertSameBits(
+                1.0 - 0.8, slot.collideX(upperActor, 0.5, SimpleCollisionBox.AxisEpsilon.JAVA));
+        assertTrue(slot.isIntersected(overlapActor));
     }
 
     private static void assertSameBits(double expected, double actual) {

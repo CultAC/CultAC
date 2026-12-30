@@ -63,17 +63,16 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
         final float yaw = packet.yaw();
         final float pitch = packet.pitch();
 
-        // Entity#turn ends a boat rider's mouse turn with AbstractBoat#clampRotation against the boat's yaw, which only
-        // the client tick after this use_item changes; without a mouse turn the yaw is the one the client last sent.
-        PacketEntity boat = riddenBoat();
-        // The client last sent its rotation in the tick its ServerboundClientTickEndPacket closed, where the path to the
-        // next tick's rotation starts; AutoclickerThrow judges such a use of a client off a boat.
-        if (boat == null
-                && framesUses()
+        // The client last sent its rotation in the tick its ServerboundClientTickEndPacket closed; AutoclickerThrow
+        // judges such a use for the clients whose frame order this check reads
+        if (framesUses()
                 && player.clientTickOrder.firstAfterTickEnd()
                 && sameYaw(yaw, player.packetStateData.lastSentTickYaw)
                 && pitch == player.packetStateData.lastSentTickPitch) return;
 
+        // Entity#turn ends a boat rider's mouse turn with AbstractBoat#clampRotation against the boat's yaw, which only
+        // the client tick after this use_item changes; without a mouse turn the yaw is the one the client last sent.
+        PacketEntity boat = riddenBoat();
         if (boat != null
                 && !sameYaw(yaw, player.xRot)
                 && (drives(boat) || boat.clientPhysicalYawCurrent)

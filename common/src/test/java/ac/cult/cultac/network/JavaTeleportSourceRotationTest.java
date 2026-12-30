@@ -8,7 +8,6 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -58,8 +57,8 @@ class JavaTeleportSourceRotationTest {
             f.pongThrough(second);
             accept(f, 102, 40.0F);
 
-            Vec3 turned = VELOCITY.yRot(ClientVersion.V_26_3, (float) Math.toRadians(0.0F - 20.0F))
-                    .yRot(ClientVersion.V_26_3, (float) Math.toRadians(20.0F - 40.0F));
+            Vec3 turned = VELOCITY.yRot((float) Math.toRadians(0.0F - 20.0F))
+                    .yRot((float) Math.toRadians(20.0F - 40.0F));
             var carry = (JavaPredictionCarry)
                     f.player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
             Vec3 velocity = carry.states().getFirst().velocity();

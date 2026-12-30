@@ -37,6 +37,17 @@ class CheckInfoLinesTest {
         OfflineCultTestBootstrap.installConfig();
     }
 
+    /** The default templates without the placeholders that need the platform. */
+    private static ConfigManager plainConfig() {
+        ConfigManager config = mock(ConfigManager.class);
+        when(config.getStringElse(anyString(), anyString()))
+                .thenAnswer(invocation -> invocation
+                        .<String>getArgument(1)
+                        .replace("%prefix% ", "")
+                        .replace("%command%", "cult"));
+        return config;
+    }
+
     @Test
     void punishmentsAreListedByFlagCount() {
         assertEquals(
@@ -116,14 +127,16 @@ class CheckInfoLinesTest {
 
     /** Until name version 5 the check for an arm swing was one of those named InventoryD. */
     @ParameterizedTest
-    @CsvSource({"3, 17, 1, 0", "4, 17, 1, 0", "5, 18, 1, 1"})
+    @CsvSource({"3, 11, 1, 0", "4, 11, 1, 0", "5, 12, 1, 1"})
     void aCheckSplitOffLaterIsListedWithTheOthersUntilTheFileTakesItsName(int version, int count, int d, int l) {
         ConfigManager config = plainConfig();
         when(config.<Object>getElse(CheckNames.CONFIG_KEY, null)).thenReturn(version);
         CheckInfoLines.View view = view(config);
         assertEquals(count, view.count(CheckCatalog.byCategory(CheckCategory.INVENTORY)));
-        List<String> lines = plain(CheckInfoLines.group(mock(Sender.class), view, CheckCategory.INVENTORY));
-        assertEquals("Inventory checks (" + count + ") - click one for info", lines.getFirst());
+        List<String> lines = CheckInfoLines.group(mock(Sender.class), view, CheckCategory.INVENTORY).stream()
+                .map(PlainTextComponentSerializer.plainText()::serialize)
+                .toList();
+        assertEquals("Inventory & Items checks (" + count + ") - click one for info", lines.getFirst());
         String listed = String.join("\n", lines);
         assertEquals(d, listed.split("InventoryD", -1).length - 1, listed);
         assertEquals(l, listed.split("InventoryL", -1).length - 1, listed);
@@ -172,107 +185,6 @@ class CheckInfoLinesTest {
                         "Formerly MultiActionsE (check names 1-2)",
                         "MultiActionsC (check names 1-2) is InventoryA here"),
                 nameLines(view, entry, "MultiActionsC"));
-    }
-
-    @Test
-    void theGroupsAreTheNewCategoriesAndTheFormerOnesStillName() {
-        assertEquals(
-                List.of(
-                        "aim",
-                        "reach",
-                        "clicking",
-                        "knockback",
-                        "explosives",
-                        "automation",
-                        "movement",
-                        "building",
-                        "inventory",
-                        "packets",
-                        "client",
-                        "cloud"),
-                CultInfo.groupIds());
-        assertEquals(List.of(CheckCategory.MOVEMENT), CheckCategory.group("Elytra"));
-        assertEquals(List.of(CheckCategory.MOVEMENT), CheckCategory.group("vehicles"));
-        assertEquals(List.of(CheckCategory.PACKETS), CheckCategory.group("crash"));
-        assertEquals(List.of(CheckCategory.CLIENT, CheckCategory.INVENTORY), CheckCategory.group("chat"));
-        assertEquals(List.of(CheckCategory.REACH), CheckCategory.group("REACH"));
-        assertEquals(
-                List.of(
-                        CheckCategory.AIM,
-                        CheckCategory.REACH,
-                        CheckCategory.CLICKING,
-                        CheckCategory.KNOCKBACK,
-                        CheckCategory.EXPLOSIVES,
-                        CheckCategory.AUTOMATION),
-                CheckCategory.group("combat"));
-        assertEquals(List.of(), CheckCategory.group("speed"));
-    }
-
-    @Test
-    void combatListsTheFightingGroups() {
-        List<String> lines =
-                plain(CheckInfoLines.overview(mock(Sender.class), view(plainConfig()), CheckCategory.FIGHTING));
-        assertEquals(
-                List.of(
-                        "Check groups - click one to see its checks",
-                        "» Aim (2)",
-                        "» Reach & Hitboxes (15)",
-                        "» Clicking & Attacks (9)",
-                        "» Knockback (2)",
-                        "» Crystals & Explosives (6)",
-                        "» PvP Automation (0)"),
-                lines);
-    }
-
-    @Test
-    void knockbackOpensTheCheckUnderCheckAndTheGroupUnderChecks() {
-        ConfigManager config = plainConfig();
-        when(config.getStringList("info-check")).thenReturn(List.of("%check% - %category%"));
-        CheckInfoLines.View view = view(config);
-        assertEquals(
-                List.of("AntiKB - Knockback"), plain(CultInfo.lines(mock(Sender.class), view, "check", "knockback")));
-        assertEquals(
-                plain(CheckInfoLines.group(mock(Sender.class), view, CheckCategory.KNOCKBACK)),
-                plain(CultInfo.lines(mock(Sender.class), view, "group", "knockback")));
-    }
-
-    @Test
-    void combatAndChatOpenOverviewsOfTheirGroups() {
-        CheckInfoLines.View view = view(plainConfig());
-        assertEquals(
-                plain(CheckInfoLines.overview(mock(Sender.class), view, CheckCategory.FIGHTING)),
-                plain(CultInfo.lines(mock(Sender.class), view, "group", "combat")));
-        assertEquals(
-                List.of(
-                        "Check groups - click one to see its checks",
-                        "\u00bb Modified Client (6)",
-                        "\u00bb Inventory (21)"),
-                plain(CultInfo.lines(mock(Sender.class), view, "group", "chat")));
-    }
-
-    @Test
-    void aGroupWithoutChecksSaysSo() {
-        assertEquals(
-                List.of("PvP Automation - no checks in this group yet"),
-                plain(CheckInfoLines.group(mock(Sender.class), view(plainConfig()), CheckCategory.AUTOMATION)));
-    }
-
-    private static List<String> plain(List<Component> lines) {
-        List<String> plain = new ArrayList<>();
-        for (Component line : lines)
-            plain.add(PlainTextComponentSerializer.plainText().serialize(line));
-        return plain;
-    }
-
-    /** The default templates without the placeholders that need the platform. */
-    private static ConfigManager plainConfig() {
-        ConfigManager config = mock(ConfigManager.class);
-        when(config.getStringElse(anyString(), anyString()))
-                .thenAnswer(invocation -> invocation
-                        .<String>getArgument(1)
-                        .replace("%prefix% ", "")
-                        .replace("%command%", "cult"));
-        return config;
     }
 
     private static List<String> nameLines(CheckInfoLines.View view, CheckCatalog.Entry entry, String query) {

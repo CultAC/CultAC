@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.vehicle;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.player.CultPlayer;
@@ -18,6 +19,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         description = "Reported an impossible vehicle ground state",
         setback = 10,
         decay = 0.01)
+@ReadsRide
 public final class VehicleGround extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("reported={bool}, predicted=[true|false]");
 

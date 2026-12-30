@@ -8,16 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
-import ac.cult.cultac.protocol.value.PositionPath;
-import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -38,9 +31,10 @@ class JavaSeatedShulkerCollisionTest {
     // Past the box of a shulker standing where the packets spawned this one, and inside the seated one's.
     private static final double Z = -0.8D;
 
-    @Test
-    void thePlayerLandsAndStaysOnAShulkerRidingADisplay() throws Exception {
-        try (var f = seatedShulker()) {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void thePlayerLandsAndStaysOnAShulkerRidingADisplay(boolean tracked) throws Exception {
+        try (var f = seatedShulker(ClientVersion.V_1_21_11, tracked)) {
             assertBox(f);
             double fall = JavaTickFixture.RESTING_Y;
             f.place(at(TOP + 0.05D), new Vec3(0.0D, fall, 0.0D));
@@ -70,78 +64,14 @@ class JavaSeatedShulkerCollisionTest {
         }
     }
 
-    /** A passenger list without it leaves it there as well. */
-    @Test
-    void theShulkerKeepsItsSeatWhenItIsDismounted() throws Exception {
-        try (var f = seatedShulker()) {
-            f.setPassengers(DISPLAY, List.of());
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertBox(f);
-            f.tick(new Vec3(5.5D, FLOOR_Y, 5.5D), true);
-            assertBox(f);
-        }
-    }
-
-    /** The next Shulker#setPos, of a position packet or of Shulker#onPeekAmountChange, puts it on its block. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void theDismountedShulkerMovesToItsBlockWithTheNextSetPos(boolean peek) throws Exception {
-        try (var f = seatedShulker()) {
-            f.player.compensatedEntities.removeEntity(DISPLAY);
-            if (peek) {
-                ((PacketEntityShulker) f.player.compensatedEntities.getEntity(SHULKER)).onShapeData(null, (byte) 30);
-                assertBox(f);
-                f.tick(new Vec3(5.5D, FLOOR_Y, 5.5D), true);
-            } else {
-                sync(f);
-                f.pongThrough(f.player.sendTrailingTransaction());
-            }
-            assertEquals(FLOOR_Y, box(f).minY, 1.0E-6D);
-            assertEquals(0.5D - SCALE / 2.0D, box(f).minZ, 1.0E-6D);
-        }
-    }
-
-    /** A move sent 200 ms after the dismount holds from its own pong, not from an earlier one or from its write. */
-    @Test
-    void theShulkerKeepsItsSeatUntilTheClientHasTheNextMove() throws Exception {
-        try (var f = seatedShulker()) {
-            f.place(at(TOP), new Vec3(0.0D, JavaTickFixture.RESTING_Y, 0.0D));
-            f.setPassengers(DISPLAY, List.of());
-            int dismount = f.player.lastTransactionSent.get();
-            for (int tick = 0; tick < 4; tick++) {
-                PredictionResult stood = f.tick(at(TOP), true);
-                assertTrue(exact(stood), "before the pongs, tick " + tick + " " + describe(stood));
-            }
-            sync(f);
-            int move = f.player.lastTransactionSent.get();
-            assertTrue(move > dismount, "the move has a ping of its own");
-            f.pongThrough(dismount);
-            for (int tick = 0; tick < 4; tick++) {
-                assertBox(f);
-                PredictionResult stood = f.tick(at(TOP), true);
-                assertTrue(exact(stood), "before the move, tick " + tick + " " + describe(stood));
-            }
-            f.pongThrough(move);
-            assertEquals(0.5D - SCALE / 2.0D, box(f).minZ, 1.0E-6D);
-        }
-    }
-
-    private static void sync(JavaTickFixture f) {
-        var sync = new ClientboundEntityPositionSync(
-                SHULKER, new PositionPath.Linear(new Vec3d(SEAT.x, SEAT.y, SEAT.z)), 0.0F, 0.0F, false);
-        var event = new PacketSendEvent<>(
-                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, sync, false);
-        f.player.packetEntityReplication.onEntityPositionSync(event, f.player, sync);
-        event.tasksAfter().forEach(Runnable::run);
-    }
-
-    @Test
-    void standingAboveOrBesideThatShulkerFlags() throws Exception {
-        try (var f = seatedShulker()) {
+    void standingAboveOrBesideThatShulkerFlags(boolean tracked) throws Exception {
+        try (var f = seatedShulker(ClientVersion.V_1_21_11, tracked)) {
             f.place(at(TOP + 0.3D), new Vec3(0.0D, JavaTickFixture.RESTING_Y, 0.0D));
             assertRejected(f.tick(at(TOP + 0.3D), true), "GroundSpoof");
         }
-        try (var f = seatedShulker()) {
+        try (var f = seatedShulker(ClientVersion.V_1_21_11, tracked)) {
             Vec3 beside = new Vec3(0.5D, TOP, SEAT.z - SCALE / 2.0D - 0.31D);
             f.place(beside, new Vec3(0.0D, JavaTickFixture.RESTING_Y, 0.0D));
             assertRejected(f.tick(beside, true), "GroundSpoof");
@@ -184,14 +114,18 @@ class JavaSeatedShulkerCollisionTest {
     }
 
     private static JavaTickFixture seatedShulker(ClientVersion version) throws Exception {
+        return seatedShulker(version, false);
+    }
+
+    private static JavaTickFixture seatedShulker(ClientVersion version, boolean tracked) throws Exception {
         var f = new JavaTickFixture(
                 version == ClientVersion.V_26_3 ? ProtocolVersion.V26_3 : ProtocolVersion.V1_21_11, version);
+        f.trackDisplays(tracked);
         f.addEntity(DISPLAY, "minecraft:block_display", SEAT);
         f.addEntity(SHULKER, "minecraft:shulker", new Vec3(0.5D, FLOOR_Y, 0.5D));
         f.pongThrough(f.player.lastTransactionSent.get());
         var shulker = f.player.compensatedEntities.getEntity(SHULKER);
-        shulker.onScale(SCALE, 0);
-        shulker.onSizeHandled(0);
+        shulker.onScale(SCALE);
         shulker.refreshDimensions(f.player);
         f.setPassengers(DISPLAY, List.of(SHULKER));
         f.pongThrough(f.player.lastTransactionSent.get());

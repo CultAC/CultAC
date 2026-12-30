@@ -10,7 +10,6 @@ import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Join;
 import ac.cult.cultac.cloud.intake.v3.Leave;
 import ac.cult.cultac.cloud.intake.v3.Meta;
-import ac.cult.cultac.cloud.intake.v3.ModProbe;
 import ac.cult.cultac.cloud.intake.v3.PortalRole;
 import ac.cult.cultac.cloud.intake.v3.Profile;
 import ac.cult.cultac.cloud.intake.v3.Registry;
@@ -338,13 +337,6 @@ public final class IntakeWire {
         if (profile.fastMath() != null) built.setFastMath(profile.fastMath());
         built.addAllChannels(profileNames(profile.channels()));
         built.addAllMods(profileNames(profile.mods()));
-        built.addAllProbedMods(profileNames(profile.probedMods()));
-        built.setModProbe(
-                switch (profile.modProbe()) {
-                    case UNKNOWN -> ModProbe.MOD_PROBE_UNKNOWN;
-                    case ANSWERED -> ModProbe.MOD_PROBE_ANSWERED;
-                    case UNRELIABLE -> ModProbe.MOD_PROBE_UNRELIABLE;
-                });
         return entry(IntakeMessage.newBuilder().setProfile(built).build());
     }
 
@@ -1142,19 +1134,25 @@ public final class IntakeWire {
     }
 
     /**
-     * The id of a probe whose body is a 4-byte id alone, {@code id} being its packet id and the packet the
-     * {@code length} bytes from {@code offset}; {@code absent} for any other packet. Only such a probe goes out as a
-     * marker.
+     * The id of a probe whose body is a 4-byte id alone, {@code id} being its packet id; {@code absent} for any other
+     * packet. Only such a probe goes out as a marker.
      */
+    public static long bareId(byte[] packet, int id, long absent) {
+        return bareId(packet, 0, packet.length, id, absent);
+    }
+
+    /** As {@link #bareId(byte[], int, long)}, for the packet the {@code length} bytes from {@code offset}. */
     public static long bareId(byte[] packet, int offset, int length, int id, long absent) {
         if (!bare(length, id)) return absent;
         return pingId(packet, offset, length, id, absent);
     }
 
-    /**
-     * Whether a probe's packet of {@code length} bytes is as long as its id and a 4-byte body, {@code id} being its
-     * packet id.
-     */
+    /** Whether a probe's packet is as long as its id and a 4-byte body, {@code id} being its packet id. */
+    public static boolean bare(byte[] packet, int id) {
+        return bare(packet.length, id);
+    }
+
+    /** As {@link #bare(byte[], int)}, for a packet of {@code length} bytes. */
     public static boolean bare(int length, int id) {
         return id >= 0 && length == varLongBytes(id) + 4;
     }
@@ -1212,16 +1210,18 @@ public final class IntakeWire {
         /** The most record slots kept between frames, about 160 KiB of arrays. */
         static final int MAX_KEPT_RECORDS = 4096;
 
+        private static final int INITIAL_RECORDS = 64;
+
         private int count;
-        private int[] kinds = new int[32];
-        private long[] sinceLast = new long[32];
-        private byte[][] payloads = new byte[32][];
-        private int[] offsets = new int[32];
-        private int[] lengths = new int[32];
-        private int[] tickDeltas = new int[32];
-        private int[] pingKinds = new int[32];
-        private int[] skips = new int[32];
-        private int[] sizes = new int[32];
+        private int[] kinds = new int[INITIAL_RECORDS];
+        private long[] sinceLast = new long[INITIAL_RECORDS];
+        private byte[][] payloads = new byte[INITIAL_RECORDS][];
+        private int[] offsets = new int[INITIAL_RECORDS];
+        private int[] lengths = new int[INITIAL_RECORDS];
+        private int[] tickDeltas = new int[INITIAL_RECORDS];
+        private int[] pingKinds = new int[INITIAL_RECORDS];
+        private int[] skips = new int[INITIAL_RECORDS];
+        private int[] sizes = new int[INITIAL_RECORDS];
         private long serverTick = -1;
         private long bytes;
 

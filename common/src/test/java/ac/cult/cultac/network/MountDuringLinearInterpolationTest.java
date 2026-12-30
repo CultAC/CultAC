@@ -7,16 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
-import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -29,6 +30,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
@@ -37,6 +39,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 /**
@@ -78,19 +82,6 @@ class MountDuringLinearInterpolationTest {
         }
     }
 
-    @Test
-    void anAirborneRiderMountTickReportsTheTargetOfTheMoveItIsFollowing() throws Exception {
-        try (var f = fixture()) {
-            Check offset = enabled(f, VehicleOffset.class);
-            Check simulation = enabled(f, OffsetHandler.class);
-            PredictionResult result = mountAndReport(f, true, TARGET);
-
-            assertEquals(0, offset.violations, describe(result));
-            assertEquals(0, simulation.violations, describe(result));
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-        }
-    }
-
     /**
      * The next interpolate carries the mount tick's travel into the target and leaves one step, so fromEntity reports
      * the carried target; the last step lands on it, and the report after it is where the horse travels to.
@@ -121,19 +112,6 @@ class MountDuringLinearInterpolationTest {
         }
     }
 
-    /** A report past the target along the move is beyond what the step and the ridden input allow: it flags. */
-    @Test
-    void aReportPastTheTargetFlags() throws Exception {
-        try (var f = fixture()) {
-            Check offset = enabled(f, VehicleOffset.class);
-            Vec3 past = TARGET.add(STEP_X / 4096.0, 0, STEP_Z / 4096.0);
-            PredictionResult result = mountAndReport(f, true, past);
-
-            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
-            assertEquals(1, offset.violations, describe(result));
-        }
-    }
-
     /** A report off the target by 0.05 across the move is neither the target nor the horse's position: it flags. */
     @Test
     void aReportBesideTheTargetFlags() throws Exception {
@@ -161,17 +139,94 @@ class MountDuringLinearInterpolationTest {
         }
     }
 
-    /** Observe-only sends no mount resync, whose nudge would snap the horse and cancel its interpolation. */
+    /**
+     * A recorded mount of a horse the server moves up a block: the horse holds no delta movement, so its first travel
+     * leaves it where the step put it inside the block, though its move reports the target a third or two thirds of a
+     * block higher. It then falls until a step ends on the block. {@code stepsBefore}: the steps it took before the
+     * client handled the mount.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void aHorseSteppedUpABlockTravelsFromItsOwnPosition(int stepsBefore) throws Exception {
+        try (var f = fixture()) {
+            Check offset = enabled(f, VehicleOffset.class);
+            Check simulation = enabled(f, OffsetHandler.class);
+            Check ground = enabled(f, VehicleGround.class);
+            Vec3 onBlock = mountMovedUp(f, stepsBefore);
+            PredictionResult result = null;
+            for (int tick = stepsBefore; tick < 2; tick++) {
+                result = f.rideTick(onBlock, false);
+                assertFalse(result.hasFlag(VehicleOffset.class), "step " + tick + " " + describe(result));
+                assertEquals(0, ground.violations, "step " + tick);
+            }
+            for (int tick = 0; tick < 2; tick++) {
+                result = f.rideTick(onBlock, true);
+                assertTrue(result.getOffset() < 1.0E-5, "landed " + tick + " " + describe(result));
+            }
+            assertEquals(0, ground.violations);
+            assertEquals(0, offset.violations);
+            assertEquals(0, simulation.violations);
+        }
+    }
+
+    /** On the block and out of steps, the horse stands: a report a third of a block higher is not where it is. */
+    @Test
+    void aHorseAboveTheBlockAfterItsStepsFlags() throws Exception {
+        try (var f = fixture()) {
+            enabled(f, VehicleOffset.class);
+            Vec3 onBlock = mountMovedUp(f, 1);
+            f.rideTick(onBlock, false);
+            PredictionResult result = f.rideTick(onBlock.add(0, 1.0 / 3, 0), false);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /** Seats the rider, no key held, on a horse whose move onto the block ahead has run {@code stepsBefore} steps. */
+    private static Vec3 mountMovedUp(JavaTickFixture f, int stepsBefore) {
+        f.player.platformPlayer = inWorld();
+        for (int x = -3; x <= 3; x++) {
+            for (int z = 1; z <= 3; z++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), BlockIds.STONE.defaultState());
+            }
+        }
+        Vec3 beside = new Vec3(-2.5, FLOOR_Y, -1.5);
+        // The move ends with a hundredth of the horse over the block, which no step before the last reaches.
+        Vec3 onBlock = new Vec3(TARGET.x, FLOOR_Y + 1, Math.round((1.01 - 1.3964844F / 2) * 4096) / 4096.0);
+        Vec3 step = new Vec3(26 / 4096.0, 1, 427 / 4096.0);
+        f.playerPosition(beside, Vec3.ZERO, Set.of());
+        f.place(beside, new Vec3(0, -0.0784000015258789, 0));
+        f.player.xRot = YAW;
+        send(
+                f,
+                ClientboundPackets.ADD_ENTITY,
+                new ClientboundAddEntity(HORSE, "minecraft:horse", vec3d(onBlock.subtract(step)), YAW, 0F, 0));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        PacketEntityHorse horse = (PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE);
+        horse.hasSaddle = true;
+        horse.isTame = true;
+        horse.onGround = true;
+        f.tick(beside, true);
+        // The mount leaves before the move's proof, so its resync holds no nudge and the client's horse steps on.
+        moveHorse(f, 26, 4096, 427);
+        f.player.sendTransaction();
+        int moved = f.player.lastTransactionSent.get();
+        f.setPassengers(HORSE, List.of(f.player.entityID));
+        f.pongThrough(moved);
+        for (int tick = 0; tick < stepsBefore; tick++) f.tick(beside, true);
+
+        f.entityMotion(HORSE, Vec3.ZERO);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        return onBlock;
+    }
+
     private static JavaTickFixture fixture() throws Exception {
-        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
-        JavaTickFixture.setField(CultPlayer.class, f.player, "observeOnlySet", true);
-        return f;
+        return new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
     }
 
     /**
      * Holds forward while the horse takes one move, then sends the horse's next move, the seat teleport, the
      * set_passengers and the horse's zero motion in one frame, and plays the mount tick: the acceptance and its PosRot,
-     * the Rot and the ticked root move at {@code report}.
+     * the root's answer to the mount's MoveVehicle, the Rot and the ticked root move at {@code report}.
      */
     private static PredictionResult mountAndReport(JavaTickFixture f, boolean airborne, Vec3 report) {
         f.player.platformPlayer = inWorld();
@@ -231,6 +286,7 @@ class MountDuringLinearInterpolationTest {
         var posRot = new ServerboundMovePlayer(SEAT.x, SEAT.y, SEAT.z, RIDER_YAW, 0F, false, false, true, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, posRot), f.player, posRot);
         f.pongThrough(f.player.lastTransactionSent.get());
+        f.moveVehicle(TARGET, YAW, 0F, true);
         var rot = new ServerboundMovePlayer(0, 0, 0, RIDER_YAW, 0F, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
         f.moveVehicle(report, YAW, 0F, false);
@@ -239,12 +295,16 @@ class MountDuringLinearInterpolationTest {
     }
 
     private static void moveHorse(JavaTickFixture f) {
+        moveHorse(f, STEP_X, 0, STEP_Z);
+    }
+
+    private static void moveHorse(JavaTickFixture f, int x, int y, int z) {
         send(
                 f,
                 ClientboundPackets.MOVE_ENTITY,
                 new ClientboundMoveEntity(
                         HORSE,
-                        new EntityDelta.Linear((short) STEP_X, (short) 0, (short) STEP_Z),
+                        new EntityDelta.Linear((short) x, (short) y, (short) z),
                         YAW,
                         0F,
                         true,
@@ -267,7 +327,7 @@ class MountDuringLinearInterpolationTest {
         return new Vec3(-forward * sin, 0, forward * cos);
     }
 
-    private static PlatformPlayer inWorld() {
+    static PlatformPlayer inWorld() {
         PlatformWorld world = Mockito.mock(PlatformWorld.class);
         Mockito.when(world.getName()).thenReturn("world");
         PlatformPlayer player = Mockito.mock(PlatformPlayer.class);
