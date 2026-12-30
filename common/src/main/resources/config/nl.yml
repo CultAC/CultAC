@@ -41,6 +41,10 @@ spectators:
 # Hoe lang moeten spelers hebben voordat we ze schoppen voor timing-out? Standaard = 60 seconden
 max-transaction-time: 60
 
+# Zet een Java-speler één keer terug, zonder melding, als zijn beweging meer dan zoveel milliseconden na een ping aankomt
+# die hij nog niet heeft beantwoord. 0 of minder schakelt dit uit.
+max-pending-ping-ms: 0
+
 # Als CultAC zelf faalt (het kan zich niet aan een speler koppelen of de clientversie wordt niet ondersteund),
 # speelt de speler ongecontroleerd verder in plaats van verbroken te worden. Kicks voor pakketfloods,
 # crash-exploits en pings die niet binnen max-transaction-time worden beantwoord blijven gelden.

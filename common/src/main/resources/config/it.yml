@@ -41,6 +41,10 @@ spectators:
 
 max-transaction-time: 60
 
+# Riporta indietro una volta un giocatore Java, senza segnalarlo, quando il suo movimento arriva più di questi millisecondi
+# dopo un ping a cui non ha risposto. 0 o meno disattiva questa opzione.
+max-pending-ping-ms: 0
+
 # Se CultAC stesso fallisce (non riesce ad agganciarsi a un giocatore o la versione del client non è
 # supportata), il giocatore continua senza ispezione invece di essere disconnesso. I kick per flood di
 # pacchetti, exploit di crash e ping senza risposta oltre max-transaction-time restano attivi.

@@ -44,6 +44,10 @@ spectators:
 # 玩家超时踢出时间（单位：秒）（默认 = 60）
 max-transaction-time: 60
 
+# 当 Java 玩家的移动在其尚未回应的 ping 之后超过此毫秒数才到达时，将该玩家拉回一次，且不触发检测。
+# 0 或更小的值将关闭此功能。
+max-pending-ping-ms: 0
+
 # 当 CultAC 自身出错时（无法附加到玩家或客户端版本不受支持），让玩家在不受检查的情况下继续游戏，而不是断开连接。
 # 针对数据包洪水、崩溃漏洞以及在 max-transaction-time 内未回应 ping 的踢出仍然有效。
 launch-safety:

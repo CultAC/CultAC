@@ -41,6 +41,10 @@ spectators:
 # Oyuncuların zaman aşımından dolayı sunucudan atılmadan önce ne kadar süreleri olmalı? Varsayılan = 60 saniye
 max-transaction-time: 60
 
+# Bir Java oyuncusunun hareketi, yanıtlamadığı bir pingden bu kadar milisaniyeden daha sonra ulaşırsa oyuncuyu işaretlemeden
+# bir kez geri alır. 0 veya daha azı bunu kapatır.
+max-pending-ping-ms: 0
+
 # CultAC'ın kendisi başarısız olduğunda (bir oyuncuya bağlanamaz veya istemci sürümü desteklenmezse), oyuncu
 # bağlantısı kesilmek yerine denetlenmeden oynamaya devam eder. Paket seli, çökertme açıkları ve
 # max-transaction-time içinde yanıtlanmayan pingler için atmalar yine uygulanır.

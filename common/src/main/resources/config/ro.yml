@@ -41,6 +41,10 @@ spectators:
 # Cât timp au jucătorii până să fie deconectați pentru timeout? Implicit = 60 secunde
 max-transaction-time: 60
 
+# Aduce înapoi o dată un jucător Java, fără a-l semnala, când mișcarea lui sosește la mai mult de atâtea milisecunde după
+# un ping la care nu a răspuns. 0 sau mai puțin dezactivează această opțiune.
+max-pending-ping-ms: 0
+
 # Când CultAC însuși eșuează (nu se poate atașa la un jucător sau versiunea clientului nu este suportată),
 # jucătorul joacă mai departe neinspectat în loc să fie deconectat. Kick-urile pentru flood de pachete,
 # exploit-uri de crash și ping-uri fără răspuns după max-transaction-time se aplică în continuare.

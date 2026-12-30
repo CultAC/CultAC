@@ -41,6 +41,10 @@ spectators:
 # Au bout de combien de temps les joueurs doivent-ils être expulsés en cas de perte de connexion ? Défault = 60 secondes
 max-transaction-time: 60
 
+# Replace une fois un joueur Java, sans signalement, quand son mouvement arrive plus de ce nombre de millisecondes après
+# un ping auquel il n'a pas répondu. 0 ou moins désactive cette option.
+max-pending-ping-ms: 0
+
 # Si CultAC échoue lui-même (impossible de s'attacher à un joueur ou version du client non prise en charge),
 # le joueur continue sans inspection au lieu d'être déconnecté. Les expulsions pour flood de paquets, exploits
 # de crash et pings sans réponse au-delà de max-transaction-time s'appliquent toujours.
