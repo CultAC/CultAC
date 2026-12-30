@@ -44,6 +44,7 @@ public final class ReportedKeyInput {
         private final float[] slows = new float[2];
         private final float[] itemUses = new float[4];
         private double[] inputs = new double[24];
+        private int standingFrom;
         private boolean[] endedInputs = new boolean[12];
         private double nearest;
         private final SimpleCollisionBox standing = new SimpleCollisionBox();
@@ -134,7 +135,8 @@ public final class ReportedKeyInput {
         double ended = Double.MAX_VALUE;
         for (int i = 0; i < inputs; i++) {
             double offset =
-                    offset(player, result, extents, scratch.inputs[2 * i], scratch.inputs[2 * i + 1], scratch);
+                    offset(player, result, extents, scratch.inputs[2 * i], scratch.inputs[2 * i + 1],
+                            i >= scratch.standingFrom, scratch);
             if (scratch.endedInputs[i]) {
                 ended = Math.min(ended, offset);
             } else {
@@ -413,8 +415,14 @@ public final class ReportedKeyInput {
             scratch.endedInputs = new boolean[slowCount * speedCount * itemUses.length];
         }
         int count = 0;
+        scratch.standingFrom = Integer.MAX_VALUE;
         for (int l = 0; l < slowCount; l++) {
             float slow = slows[l];
+            // slows() lists crawling first. The full input belongs to the pose installed at
+            // the previous tick end by Player#updatePlayerPose if swimming ended.
+            if (l == 1 && context.getPose() == Pose.SWIMMING && context.getOtherPose() == Pose.STANDING) {
+                scratch.standingFrom = count;
+            }
             for (int s = 0; s < speedCount; s++) {
                 float speed = speeds[s];
                 if (repeats(speeds, s)) continue;
@@ -498,6 +506,7 @@ public final class ReportedKeyInput {
             SimpleCollisionBox extents,
             double inputX,
             double inputZ,
+            boolean standing,
             Scratch scratch) {
         // From 26.3 the shulker box block shoves move the player after the travel the keys drive.
         ShulkerBoxShoveResult shove = JavaMovementEngine.shulkerBoxShoveAfterTravel(result);
@@ -514,6 +523,7 @@ public final class ReportedKeyInput {
         SimulationContext context = result.getSimulationContext();
         PredVector start = result.getInitialStartingVel();
         SimpleCollisionBox box = context.getFromActualPose(scratch.pose);
+        if (standing) box.maxY = box.minY + Pose.STANDING.height * context.getScale();
         // Entity#collide steps from Entity#onGround, which appliesTo requires at the tick's start.
         Vec3 movement = Collisions.collide(player, box, deltaX, start.y, deltaZ, true);
         offset = Math.min(offset, Math.hypot(movement.x - target.x, movement.z - target.z));

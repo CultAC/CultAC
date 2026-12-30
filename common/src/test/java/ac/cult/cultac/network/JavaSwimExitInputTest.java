@@ -41,6 +41,37 @@ class JavaSwimExitInputTest {
     private static final double SPRINT = (double) 0.98F * (double) 0.13F;
 
     @Test
+    void standingAfterSwimClipsForwardInputAgainstAnUpperBlock() throws Exception {
+        PredictionResult result = upperWall(true, 0);
+        assertEquals(Pose.STANDING, result.getSimulationContext().getOtherPose());
+        assertFalse(result.hasFlag(InputKeys.class), describe(result));
+    }
+
+    @Test
+    void aCertainSwimCannotUseTheUpperWall() throws Exception {
+        PredictionResult result = upperWall(false, 0);
+        assertTrue(result.hasFlag(InputKeys.class), describe(result));
+    }
+
+    @Test
+    void stoppingBeforeTheUpperWallIsNotACollision() throws Exception {
+        PredictionResult result = upperWall(true, -0.02);
+        assertTrue(result.hasFlag(InputKeys.class), describe(result));
+    }
+
+    private static PredictionResult upperWall(boolean mayHaveEnded, double extra) throws Exception {
+        try (var f = leftWater(mayHaveEnded)) {
+            var world = f.player.compensatedWorld;
+            world.updateBlock(new BlockPos(0, FLOOR_Y + 1, 1), BlockIds.STONE.defaultState());
+            for (int i = 0; i < 3; i++) world.removeInvalidPistonLikeStuff(0);
+            if (mayHaveEnded) f.player.swimState.onPoseUpdated(Pose.STANDING);
+            f.place(new Vec3(0.5, FLOOR_Y, 0.64), GROUNDED);
+            f.player.xRot = -45;
+            return f.tick(new Vec3(0.5 + SPRINT / Math.sqrt(2), FLOOR_Y, 1 - (double) 0.3F + extra), true);
+        }
+    }
+
+    @Test
     void aSwimThatMayHaveEndedMovesAtTheFullInput() throws Exception {
         try (var f = leftWater(true)) {
             PredictionResult result = sprint(f, 1.0D);
