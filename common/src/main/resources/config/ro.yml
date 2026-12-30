@@ -1,7 +1,7 @@
 # Configurația principală CultAC
-# Cod sursă: https://github.com/CultAC/CultAC
+# Cod sursă: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Drepturi de autor 2025 DefineOutside și colaboratorii, licențiat sub GPLv3.
-# Binarele modificate sau pluginurile cu cod Cult copiat trebuie să fie private,
+# Binarele modificate sau pluginurile cu cod Grim copiat trebuie să fie private,
 # sau cu întregul cod sursă disponibil cumpărătorilor fără costuri suplimentare.
 
 alerts:
@@ -40,6 +40,10 @@ spectators:
 
 # Cât timp au jucătorii până să fie deconectați pentru timeout? Implicit = 60 secunde
 max-transaction-time: 60
+
+# Aduce înapoi o dată un jucător Java, fără a-l semnala, când mișcarea lui sosește la mai mult de atâtea milisecunde după
+# un ping la care nu a răspuns. 0 sau mai puțin dezactivează această opțiune.
+max-pending-ping-ms: 0
 
 # Când CultAC însuși eșuează (nu se poate atașa la un jucător sau versiunea clientului nu este suportată),
 # jucătorul joacă mai departe neinspectat în loc să fie deconectat. Kick-urile pentru flood de pachete,

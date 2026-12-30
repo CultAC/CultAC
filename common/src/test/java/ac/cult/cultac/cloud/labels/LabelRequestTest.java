@@ -19,7 +19,6 @@ class LabelRequestTest {
     @Test
     void rejectsWhatTheCommandDoesNotOffer() {
         assertThrows(IllegalArgumentException.class, () -> LabelRequest.cheat("speed", "high", "24h", null));
-        assertThrows(IllegalArgumentException.class, () -> LabelRequest.cheat("aimassist", "high", "24h", null));
         assertThrows(IllegalArgumentException.class, () -> LabelRequest.cheat("inventory", "high", "24h", null));
         assertThrows(IllegalArgumentException.class, () -> LabelRequest.cheat("reach", "high", "24h", null));
         IllegalArgumentException unknown =

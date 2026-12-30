@@ -21,6 +21,7 @@ import github.scarsz.configuralize.Source;
 import github.scarsz.configuralize.Provider;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -132,14 +133,20 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
                     + " config.yml: " + e);
         }
         try {
-            updater.updateAll(batch, langCode);
+            Map<File, ConfigUpdater.Result> results = updater.updateAll(batch, langCode);
+            // The Cult steps patch the current layout, which a file that failed its upgrade does not have.
             Map<File, ConfigUpdater.Spec> cultBatch = new LinkedHashMap<>();
-            batch.forEach((file, spec) -> cultBatch.put(file, CultConfigSpecs.cultConfig(spec.resourceDirectory)));
+            batch.forEach((file, spec) -> {
+                if (results.get(file).failure == null) {
+                    cultBatch.put(file, CultConfigSpecs.cultConfig(spec.resourceDirectory));
+                }
+            });
             cultBatch.put(getConfigFile("punishments.yml"), CultConfigSpecs.cultConfig("/punishments/"));
             updater.updateAll(cultBatch, langCode);
         } catch (Exception e) {
             LogUtil.warn("ConfigUpdater batch failed — loading on-disk files as-is: " + e);
         }
+        if (snapshotDirectory != null) publishUpgradeBackups();
     }
 
     @Override
@@ -238,10 +245,15 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         else revisions().forget();
         boolean observed = older && getBooleanElse(BaseConfigManager.OBSERVE_ONLY_KEY, false);
         // Where the website made this server observe-only, config.yml did not turn its punishments off yet.
-        if (observed
-                && !getBooleanElse(BaseConfigManager.PAUSE_PUNISHMENTS_KEY, false)
-                && version() >= CultConfigSpecs.APART
-                && pausePunishments()) reload();
+        if (observed && !getBooleanElse(BaseConfigManager.PAUSE_PUNISHMENTS_KEY, false)) {
+            if (version() >= CultConfigSpecs.APART && pausePunishments()) {
+                reload();
+            } else {
+                // The file cannot say it: observe-only still means there that nobody is punished.
+                put(BaseConfigManager.PAUSE_PUNISHMENTS_KEY, true);
+                lookups = new Lookups();
+            }
+        }
         raised = older;
     }
 
@@ -392,14 +404,29 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         return false;
     }
 
-    private void publishMergeBackup() {
-        var backup = getConfigFile(ConfigUpdater.CULT_MERGE_BACKUP).toPath();
-        var published = canonicalDirectory.resolve(ConfigUpdater.CULT_MERGE_BACKUP);
+    /** Copies the backups the updater wrote beside the snapshot, which is deleted with its generation. */
+    private void publishUpgradeBackups() {
+        for (var name : configurationNames()) {
+            var file = snapshotDirectory.toPath().resolve(name);
+            try (var backups = Files.newDirectoryStream(file.getParent(), file.getFileName() + ".{v,cult-v}*.bak")) {
+                for (var backup : backups) {
+                    publishBackup(snapshotDirectory.toPath().relativize(backup).toString());
+                }
+            } catch (IOException | DirectoryIteratorException failure) {
+                LogUtil.warn("Cannot list the backups of " + name + ": " + failure);
+            }
+        }
+    }
+
+    private void publishBackup(String name) {
+        var backup = getConfigFile(name).toPath();
+        var published = canonicalDirectory.resolve(name);
         try {
-            if (Files.exists(backup) && !Files.exists(published)) Files.copy(backup, published);
+            if (!Files.exists(backup) || Files.exists(published)) return;
+            Files.createDirectories(published.getParent());
+            Files.copy(backup, published);
         } catch (IOException failure) {
-            LogUtil.warn("Cannot copy " + ConfigUpdater.CULT_MERGE_BACKUP + " to " + canonicalDirectory + ": "
-                    + failure);
+            LogUtil.warn("Cannot copy " + name + " to " + canonicalDirectory + ": " + failure);
         }
     }
 
@@ -428,7 +455,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             files.put(name, file);
         }
         // Where it exists, the next load leaves cult.yml out: it must not come without the merged config.yml.
-        publishMergeBackup();
+        publishBackup(ConfigUpdater.CULT_MERGE_BACKUP);
         return files;
     }
 

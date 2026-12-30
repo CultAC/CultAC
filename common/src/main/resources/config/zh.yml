@@ -1,7 +1,7 @@
 # config.yml - CultAC 主要配置
-# 源代码链接: https://github.com/CultAC/CultAC
+# 源代码链接: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # 版权所有 © 2025 DefineOutside 及贡献者 / 遵循 GPLv3 开源协议
-# 修改过的二进制文件，或带有复制的Cult代码的插件，必须是私有仓库，不得公开售卖此插件。
+# 修改过的二进制文件，或带有复制的Grim代码的插件，必须是私有仓库，不得公开售卖此插件。
 # 中文翻译提供 Regotly / nuym / Dg32z_ / tjshtqwq , 如有错误请提交 Issues 并@我们
 
 alerts:
@@ -43,6 +43,10 @@ spectators:
 # 默认踢出原因为: disconnect.timeout
 # 玩家超时踢出时间（单位：秒）（默认 = 60）
 max-transaction-time: 60
+
+# 当 Java 玩家的移动在其尚未回应的 ping 之后超过此毫秒数才到达时，将该玩家拉回一次，且不触发检测。
+# 0 或更小的值将关闭此功能。
+max-pending-ping-ms: 0
 
 # 当 CultAC 自身出错时（无法附加到玩家或客户端版本不受支持），让玩家在不受检查的情况下继续游戏，而不是断开连接。
 # 针对数据包洪水、崩溃漏洞以及在 max-transaction-time 内未回应 ping 的踢出仍然有效。

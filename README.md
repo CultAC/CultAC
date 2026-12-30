@@ -8,6 +8,8 @@ with a custom bytebuffer-based networking pipeline, replaces the 2.0 prediction 
 with the 3.0 simulation engine written by DefineOutside in early 2023, and adds a dedicated Bedrock simulation engine bridged
 through Geyser.
 
+This is a modified version of Grim (https://github.com/GrimAnticheat/Grim), changed by CultAC since September 1, 2026.
+
 Discord: https://discord.gg/nyeVp7UFau
 
 ## Compatibility
