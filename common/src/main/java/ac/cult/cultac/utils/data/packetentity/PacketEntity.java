@@ -857,6 +857,7 @@ public class PacketEntity {
 
     private boolean hasExactActiveInterpolationTarget() {
         return newPacketLocation != null
+                && !holdsSpawnLocation()
                 && newPacketLocation.hasActiveInterpolationTarget()
                 && newPacketLocation.getExactInterpolationStep() >= 0;
     }
