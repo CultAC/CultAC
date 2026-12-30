@@ -86,6 +86,7 @@ dependencies {
 
     implementation(project(":common"))
     implementation(project(":protocol-netty"))
+    implementation(project(":paper-bridge"))
     compileOnly(project(":reload-host"))
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")

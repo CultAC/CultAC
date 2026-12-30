@@ -24,14 +24,14 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.ConsoleExec;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Result;
 import ac.cult.cultac.bridge.protocol.ListenerKind;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeFrames;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
+import ac.cult.cultac.bridge.proxy.ProxyBridge;
+import ac.cult.cultac.bridge.proxy.api.BridgeApiService;
 import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.sender.Sender;
-import ac.cult.cultac.platform.velocity.bridge.BridgeFrames;
-import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
-import ac.cult.cultac.platform.velocity.bridge.VelocityBridge;
-import ac.cult.cultac.platform.velocity.bridge.api.BridgeApiService;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.grim.grimac.api.AbstractCheck;
 import com.velocitypowered.api.proxy.Player;
@@ -83,7 +83,7 @@ class VelocityServerTest {
         when(proxy.getCommandManager().hasCommand(anyString())).thenReturn(false);
         when(proxy.getCommandManager().executeAsync(any(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(false));
-        VelocityBridge.install(new BridgeSessions() {
+        ProxyBridge.install(new BridgeSessions() {
             @Override
             public @Nullable BridgeSession current(UUID player) {
                 return id.equals(player) ? session : null;
@@ -114,7 +114,7 @@ class VelocityServerTest {
 
     @AfterEach
     void reset() {
-        VelocityBridge.install(BridgeSessions.NONE);
+        ProxyBridge.install(BridgeSessions.NONE);
     }
 
     private void reply(@Nullable BridgeMessage message) {
@@ -184,7 +184,7 @@ class VelocityServerTest {
 
     @Test
     void punishmentsForAnUnbridgedPlayerDispatchSilentlyOnTheProxy() {
-        VelocityBridge.install(BridgeSessions.NONE);
+        ProxyBridge.install(BridgeSessions.NONE);
 
         try (MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
             server.dispatchCommand(console, "ban Notch one", subject);
@@ -211,7 +211,7 @@ class VelocityServerTest {
 
     @Test
     void aProxyCommandReportsWhetherVelocityKnewIt() throws Exception {
-        VelocityBridge.install(BridgeSessions.NONE);
+        ProxyBridge.install(BridgeSessions.NONE);
 
         assertEquals(
                 CommandOutcome.UNKNOWN, server.runCommand(console, BAN, player).get());
@@ -222,7 +222,7 @@ class VelocityServerTest {
 
     @Test
     void aProxyCommandThatThrowsFailsTheOutcomeWithWhatItThrew() {
-        VelocityBridge.install(BridgeSessions.NONE);
+        ProxyBridge.install(BridgeSessions.NONE);
         IllegalStateException thrown = new IllegalStateException("the punishment was not stored");
         when(proxy.getCommandManager().executeAsync(any(), anyString()))
                 .thenReturn(CompletableFuture.failedFuture(
@@ -237,7 +237,7 @@ class VelocityServerTest {
 
     @Test
     void aProxyCommandIsReportedOnlyOnceVelocityRanIt() {
-        VelocityBridge.install(BridgeSessions.NONE);
+        ProxyBridge.install(BridgeSessions.NONE);
         CompletableFuture<Boolean> ran = new CompletableFuture<>();
         when(proxy.getCommandManager().executeAsync(any(), anyString())).thenReturn(ran);
 

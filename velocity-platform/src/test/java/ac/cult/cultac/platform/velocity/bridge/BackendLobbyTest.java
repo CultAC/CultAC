@@ -8,6 +8,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
+import ac.cult.cultac.bridge.proxy.FakeBridgeSession;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.LobbyMode;
 import java.util.ArrayDeque;

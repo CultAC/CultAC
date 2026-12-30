@@ -7,10 +7,10 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Marker;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerFacts;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
 import ac.cult.cultac.platform.api.ServerFacts;
-import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
 import ac.cult.cultac.player.CultPlayer;
 import com.velocitypowered.api.event.EventManager;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -254,7 +254,7 @@ class CloudBackendsTest {
     void aBindToABackendWithoutACompanionDoesNotWait() {
         BridgeSession handshake = session("a", "");
         backends.start(sessions(handshake));
-        backends.onClosed(handshake);
+        backends.onNoCompanion(handshake);
         current = a;
         inPlay.add(a);
         long started = now;
