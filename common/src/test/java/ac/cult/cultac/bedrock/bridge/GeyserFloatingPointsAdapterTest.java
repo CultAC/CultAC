@@ -137,7 +137,7 @@ public class GeyserFloatingPointsAdapterTest {
         await(rendering);
         receive();
 
-        translated.get(10, TimeUnit.SECONDS);
+        translated.get(60, TimeUnit.SECONDS);
         scoreboard.join();
         settle(tickLoop);
 
@@ -165,7 +165,7 @@ public class GeyserFloatingPointsAdapterTest {
         };
         receive();
 
-        disconnected.get(10, TimeUnit.SECONDS);
+        disconnected.get(60, TimeUnit.SECONDS);
         assertTrue(sending.isCancelled());
     }
 

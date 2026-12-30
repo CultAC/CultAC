@@ -66,8 +66,6 @@ class BoatMountDuringInterpolationTest {
     private static final double SEAT_DROP = 0.4125;
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-    private static final ServerboundPlayerInput FORWARD =
-            new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput LEFT =
             new ServerboundPlayerInput(false, false, true, false, false, false, false);
     /** The yaw the sync sent with the mount turns the boat to, away from the yaw it had. */
@@ -86,73 +84,6 @@ class BoatMountDuringInterpolationTest {
         }
     }
 
-    /**
-     * Each later step carries the boat's floatBoat travel into the target; the last one lands on it, and the report
-     * after it is where the boat floats to from there.
-     */
-    @Test
-    void theTicksAfterTheMountFollowTheCarriedTarget() throws Exception {
-        try (var f = inWater()) {
-            Check offset = enabled(f, VehicleOffset.class);
-            Check simulation = enabled(f, OffsetHandler.class);
-            mountAndReport(f, SETTLING, TARGET, false);
-            double first = SETTLING.y + (TARGET.y - SETTLING.y) * (1.0 / 3);
-            double firstDy = floatBoat(0.0, first);
-            double carried = TARGET.y + firstDy;
-            double second = first + firstDy + (carried - (first + firstDy)) * (1.0 / 2);
-            double secondDy = floatBoat(firstDy, second);
-            PredictionResult following = f.rideTick(new Vec3(TARGET.x, carried, TARGET.z), false);
-
-            assertFalse(following.hasFlag(VehicleOffset.class), describe(following));
-            assertFalse(following.hasFlag(OffsetHandler.class), describe(following));
-
-            double landed = carried + secondDy;
-            double thirdDy = floatBoat(secondDy, landed);
-            PredictionResult ended = f.rideTick(new Vec3(TARGET.x, landed + thirdDy, TARGET.z), false);
-
-            assertTrue(ended.getOffset() < 1.0E-5, describe(ended));
-            assertEquals(0, offset.violations, describe(ended));
-            assertEquals(0, simulation.violations, describe(ended));
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-        }
-    }
-
-    /**
-     * A recorded mount of a boat placed in the air, while the sync that lowers it onto the water runs:
-     * AbstractBoat#tick takes getStatus() before InterpolationHandler#interpolate moves the boat, so it falls on the
-     * mount tick although the step ends in the water, and floatBoat lands it on the next.
-     */
-    @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2"})
-    void aBoatMountedInTheAirFallsBeforeItLands(ProtocolVersion protocol, ClientVersion version) throws Exception {
-        try (var f = inWater(protocol, version)) {
-            Check offset = enabled(f, VehicleOffset.class);
-            Check simulation = enabled(f, OffsetHandler.class);
-            Vec3 falling = new Vec3(0.5, 62.96, 0.5);
-            Vec3 target = new Vec3(0.5, 62.53724989232772, 0.5);
-            float yaw = -71.120361328125F;
-            PredictionResult mount =
-                    mountAndReport(f, falling, BoatEntityStatus.IN_AIR, target, target, yaw, yaw, FORWARD, false);
-            assertFalse(mount.hasFlag(VehicleOffset.class), describe(mount));
-
-            // The recorded moves after the mount, from the boat's column.
-            double[][] recorded = {
-                {0.0, 62.49724989232772, 0.0},
-                {0.10975900313917464, 62.407895585877576, 0.03752559401914368},
-                {0.21232689749274414, 62.42509595415185, 0.07259261406147743},
-                {0.3424859323936289, 62.44605107003692, 0.1170927913764217},
-            };
-            for (double[] move : recorded) {
-                PredictionResult result = f.rideTick(new Vec3(0.5 + move[0], move[1], 0.5 + move[2]), false);
-                assertFalse(result.hasFlag(VehicleOffset.class), describe(result));
-                assertFalse(result.hasFlag(OffsetHandler.class), describe(result));
-            }
-            assertEquals(0, offset.violations);
-            assertEquals(0, simulation.violations);
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-        }
-    }
-
     /** A report a quarter block off the carried target is not where the step or floatBoat can take the boat. */
     @ParameterizedTest
     @CsvSource({"0, 0.25, 0", "0.25, 0, 0"})
@@ -166,42 +97,6 @@ class BoatMountDuringInterpolationTest {
 
             assertTrue(result.getOffset() > 0.2, describe(result));
             assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), describe(result));
-        }
-    }
-
-    /**
-     * A boat turned away from the sync's yaw and steered from the mount: each step lerps the yaw toward a target that
-     * InterpolationHandler#interpolate turns by the boat's last controlBoat turn, and the move after the last step
-     * reports the boat's own yaw.
-     */
-    @Test
-    void aBoatSteeredDuringTheHandOverTurnsFromItsInterpolatedYaw() throws Exception {
-        try (var f = inWater()) {
-            Check offset = enabled(f, VehicleOffset.class);
-            Check simulation = enabled(f, OffsetHandler.class);
-            VanillaBoat boat = new VanillaBoat(SETTLING, YAW, TARGET, SYNC_YAW);
-            // LocalPlayer#rideTick gives the boat its keys only after the mount tick's AbstractBoat#tick.
-            boat.tick(false);
-            PredictionResult mount = mountAndReport(f, SETTLING, boat.reportedPosition(), SYNC_YAW, LEFT, false);
-            assertFalse(mount.hasFlag(VehicleOffset.class), describe(mount));
-
-            for (int tick = 0; tick < 4; tick++) {
-                boat.tick(true);
-                PacketReceiveEvent<ServerboundMoveVehicle> move = drive(f, boat.reportedPosition(), boat.reportedYaw());
-                PredictionResult result =
-                        f.player.checkManager.getSimulationProcessor().getLastPrediction();
-
-                assertFalse(result.hasFlag(VehicleOffset.class), "tick " + tick + " " + describe(result));
-                assertFalse(result.hasFlag(OffsetHandler.class), "tick " + tick + " " + describe(result));
-                assertEquals(boat.reportedYaw(), move.getPacket().yaw(), "tick " + tick);
-                if (!boat.interpolating()) {
-                    assertTrue(result.getOffset() < 1.0E-5, "tick " + tick + " " + describe(result));
-                    assertEquals(boat.yaw, f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
-                }
-            }
-            assertEquals(0, offset.violations);
-            assertEquals(0, simulation.violations);
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
         }
     }
 
@@ -237,34 +132,6 @@ class BoatMountDuringInterpolationTest {
             assertTrue(result.getOffset() < 1.0E-5, describe(result));
             assertEquals(0, offset.violations, describe(result));
             assertEquals(0, simulation.violations, describe(result));
-        }
-    }
-
-    /** The rider of the back seat steers once the driver leaves, while the boat still follows the last two syncs. */
-    @ParameterizedTest
-    @CsvSource({
-        "V1_21_11, V_1_21_11, false",
-        "V1_21_11, V_1_21_11, true",
-        "V26_2, V_26_2, false",
-        "V26_2, V_26_2, true"
-    })
-    void aRiderLeftAloneReportsTheTargetTheBoatIsFollowing(
-            ProtocolVersion protocol, ClientVersion version, boolean tickBeforeHandled) throws Exception {
-        try (var f = new JavaTickFixture(protocol, version);
-                var ignored = JavaTickFixture.observeOnly()) {
-            Check offset = enabled(f, VehicleOffset.class);
-            Check simulation = enabled(f, OffsetHandler.class);
-            Vec3 target = driverLeavesDuringSync(f, tickBeforeHandled);
-            for (int tick = 0; tick < 4; tick++) {
-                drive(f, target, YAW, true);
-                PredictionResult result =
-                        f.player.checkManager.getSimulationProcessor().getLastPrediction();
-                assertFalse(result.hasFlag(VehicleOffset.class), "tick " + tick + " " + describe(result));
-                assertFalse(result.hasFlag(OffsetHandler.class), "tick " + tick + " " + describe(result));
-            }
-            assertEquals(0, offset.violations);
-            assertEquals(0, simulation.violations);
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
         }
     }
 

@@ -176,10 +176,10 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         boolean resync = false;
         for (Hand hand : HANDS) {
             if (storageSlot != storageSlot(hand)) continue;
-            if (item.isEmpty())
-                // The client handles the slot before it answers the next ping.
-                view.serverEmptiedHand(hand == Hand.OFF_HAND, player.lastTransactionSent.get() + 1);
-            else view.serverFilledHand(hand == Hand.OFF_HAND);
+            // The client handles the slot, and the flags behind it, before it answers the next ping.
+            int proof = player.lastTransactionSent.get() + 1;
+            if (item.isEmpty()) view.serverEmptiedHand(hand == Hand.OFF_HAND, proof, now.getAsLong());
+            else resync |= view.serverFilledHand(hand == Hand.OFF_HAND, item.itemKey(), proof, now.getAsLong());
             view.serverSentHand(hand == Hand.OFF_HAND, item.itemKey());
             String used = view.activeItem(hand == Hand.OFF_HAND);
             if (used == null) continue;

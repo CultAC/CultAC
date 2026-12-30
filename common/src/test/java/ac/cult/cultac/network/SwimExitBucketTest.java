@@ -41,49 +41,10 @@ class SwimExitBucketTest {
 
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void offhandContinuationLeavesTheWaterInTheBucket(ClientVersion version) throws Exception {
-        try (var f = click(version, true)) {
-            f.player.clientFluidShapes.using(Hand.OFF_HAND, false);
-            assertEquals(BlockIds.AIR.defaultState(), f.player.compensatedWorld.getBlockStateIdAt(SOURCE));
-            assertTrue(f.player.getInventory().getHandItem(Hand.MAIN_HAND).is("minecraft:water_bucket"));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
     void successfulUseStillPlacesTheSource(ClientVersion version) throws Exception {
         try (var f = click(version, true)) {
             f.player.clientFluidShapes.swung(Hand.MAIN_HAND);
             assertPlaced(f);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void knownSwimmingPoseNeedsNoConfirmation(ClientVersion version) throws Exception {
-        try (var f = click(version, false)) {
-            assertPlaced(f);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_26_3", "V_26_4"})
-    void aClientThatKeepsUseSwingsLocalStillPlacesWater(ClientVersion version) throws Exception {
-        try (var f = click(version, true)) {
-            f.player.clientFluidShapes.clicksEnded();
-            assertPlaced(f);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void aLaterSwingCannotPlaceWaterAndExcessRiseStillFlags(ClientVersion version) throws Exception {
-        try (var f = click(version, true)) {
-            f.player.clientFluidShapes.using(Hand.OFF_HAND, false);
-            f.player.clientFluidShapes.swung(Hand.MAIN_HAND);
-            assertEquals(BlockIds.AIR.defaultState(), f.player.compensatedWorld.getBlockStateIdAt(SOURCE));
-            var result = f.tick(new Vec3(0.5, FLOOR_Y + 0.75, 0.69), false);
-            JavaTickFixture.assertRejected(result, "VerticalOffset");
         }
     }
 

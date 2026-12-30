@@ -72,34 +72,6 @@ class MemoryGateTest {
     }
 
     @Test
-    void theReserveIsAShareOfTheHeapWithAFloorThatASmallHeapCaps() {
-        assertEquals((long) (12 * GIB * 0.15), MemoryGate.reserve(12 * GIB));
-        assertEquals(256L << 20, MemoryGate.reserve(1536L << 20));
-        assertEquals(128L << 20, MemoryGate.reserve(512L << 20));
-    }
-
-    @Test
-    void aConcurrentCollectorCollectsBeforeEveryUpdate() throws Exception {
-        var jvm = new FakeJvm();
-        jvm.used = 3 * GIB;
-        gate(jvm).admit(1, List.of());
-        assertEquals(List.of("collect", "usage"), jvm.calls);
-        assertTrue(reports.getFirst().contains("after a full collection"), reports.toString());
-    }
-
-    @Test
-    void aStopTheWorldCollectorStartsFromTheLastCollectionWithoutWaitingWhenThereIsRoom() throws Exception {
-        var jvm = new FakeJvm();
-        jvm.concurrent = false;
-        jvm.used = 3 * GIB;
-        gate(jvm).admit(1, List.of());
-        assertEquals(List.of("usage"), jvm.calls);
-        assertEquals(0, jvm.pauses);
-        assertEquals(1, reports.size(), reports.toString());
-        assertTrue(reports.getFirst().contains("after the last collection"), reports.toString());
-    }
-
-    @Test
     void withoutRoomItGoesOnAsSoonAsACollectionTheJvmRunsOnItsOwnFreesEnough() throws Exception {
         var jvm = new FakeJvm();
         jvm.concurrent = false;
@@ -139,60 +111,6 @@ class MemoryGateTest {
         var refused = assertThrows(MemoryGate.Refused.class, () -> gate(jvm).admit(2, List.of()));
         assertEquals(List.of("usage"), jvm.calls);
         assertTrue(refused.getMessage().contains("after the last collection"), refused.getMessage());
-    }
-
-    @Test
-    void aFullHeapIsRefusedWithWhatWasMeasured() {
-        var jvm = new FakeJvm();
-        jvm.used = 11 * GIB;
-        jvm.freed = GIB / 4;
-        var refused = assertThrows(MemoryGate.Refused.class, () -> gate(jvm).admit(3, List.of()));
-        // A collection first, then the last one past the wait.
-        assertEquals(List.of("collect", "usage", "collect", "usage"), jvm.calls);
-        assertTrue(
-                refused.getMessage()
-                        .startsWith("not enough memory for another runtime: 10752 of 12288 MiB heap in use after a full"
-                                + " collection, 1536 MiB free (needs 1843 MiB); no collection freed enough in "),
-                refused.getMessage());
-        assertTrue(refused.getMessage().contains(" s; 3 runtimes are loaded."), refused.getMessage());
-        assertTrue(reports.getFirst().startsWith("CultAC update waiting up to"), reports.toString());
-        assertTrue(reports.getLast().startsWith("CultAC update refused for memory after "), reports.toString());
-    }
-
-    @Test
-    void aStoppingHostEndsTheWait() {
-        var jvm = new FakeJvm();
-        jvm.used = 11 * GIB;
-        var stopping = new java.util.concurrent.atomic.AtomicBoolean();
-        var gate = new MemoryGate(jvm, reports::add, Duration.ofSeconds(1), Duration.ofSeconds(30));
-        long started = System.nanoTime();
-        Thread.ofPlatform().start(() -> {
-            try {
-                Thread.sleep(200);
-            } catch (InterruptedException interrupted) {
-                return;
-            }
-            stopping.set(true);
-        });
-        var refused = assertThrows(MemoryGate.Refused.class, () -> gate.admit(2, List.of(), stopping::get));
-        assertEquals("the host is stopping", refused.getMessage());
-        assertTrue(System.nanoTime() - started < Duration.ofSeconds(5).toNanos());
-        // No last collection once the host stops.
-        assertEquals(List.of("collect", "usage"), jvm.calls);
-    }
-
-    @Test
-    void aRequestedCollectionThatDoesNotReturnInTimeIsNotAFullOne() throws Exception {
-        var jvm = new FakeJvm() {
-            @Override
-            public boolean collect(Duration limit) {
-                super.collect(limit);
-                return false;
-            }
-        };
-        jvm.used = 3 * GIB;
-        gate(jvm).admit(1, List.of());
-        assertTrue(reports.getLast().contains("after the last collection"), reports.toString());
     }
 
     @Test

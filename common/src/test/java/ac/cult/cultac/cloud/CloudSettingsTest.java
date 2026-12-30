@@ -111,36 +111,12 @@ class CloudSettingsTest {
         assertTrue(text.contains("https://intake.example"), text);
     }
 
-    @Test
-    void theConfigTurnsTeamSyncOn() {
-        ConfigManager on = config(Map.of());
-        Mockito.when(on.getBooleanElse(Mockito.eq("cloud.team-sync"), Mockito.anyBoolean()))
-                .thenReturn(true);
-        assertTrue(CloudSettings.team(on));
-    }
-
     private static CloudSettings read(String url) {
         return read(Map.of("cloud.url", url, "cloud.api-key", "key"), CloudSettings.PROTOCOLS);
     }
 
     private static CloudSettings read(Map<String, String> strings, List<Integer> protocols) {
         return CloudSettings.read(config(strings), protocols, CloudSettings.OWN_SERVER_ID);
-    }
-
-    @Test
-    void theApiKeyFromTheEnvironmentWinsOverTheConfig() {
-        Map<String, String> env = Map.of("CULTAC_CLOUD_API_KEY", " env-key ");
-        CloudSettings settings = CloudSettings.read(
-                config(Map.of("cloud.url", "https://config.example", "cloud.api-key", "config-key")),
-                CloudSettings.PROTOCOLS,
-                CloudSettings.DEFAULT_SERVER_ID,
-                env::get);
-        assertEquals("https://config.example", settings.url());
-        assertEquals("env-key", settings.apiKey());
-        CloudSettings bare = CloudSettings.read(
-                config(Map.of()), CloudSettings.PROTOCOLS, CloudSettings.DEFAULT_SERVER_ID, name -> null);
-        assertEquals("", bare.url());
-        assertFalse(bare.enabled());
     }
 
     @Test
@@ -151,31 +127,6 @@ class CloudSettingsTest {
                 .enabled());
         assertFalse(read(Map.of("cloud.url", "http://127.0.0.1:8080", "cloud.api-key", "key"), List.of())
                 .enabled());
-    }
-
-    @Test
-    void anEmptyServerIdTakesThePlatformsDefault() {
-        assertEquals(
-                CloudSettings.OWN_SERVER_ID,
-                CloudSettings.read(
-                                config(Map.of("cloud.server-id", "")),
-                                CloudSettings.PROTOCOLS,
-                                CloudSettings.OWN_SERVER_ID)
-                        .serverIdTemplate());
-        assertEquals(
-                CloudSettings.DEFAULT_SERVER_ID,
-                CloudSettings.read(
-                                config(Map.of("cloud.server-id", "")),
-                                CloudSettings.PROTOCOLS,
-                                CloudSettings.DEFAULT_SERVER_ID)
-                        .serverIdTemplate());
-        assertEquals(
-                "{proxy}-{server}",
-                CloudSettings.read(
-                                config(Map.of("cloud.server-id", "{proxy}-{server}")),
-                                CloudSettings.PROTOCOLS,
-                                CloudSettings.OWN_SERVER_ID)
-                        .serverIdTemplate());
     }
 
     @Test

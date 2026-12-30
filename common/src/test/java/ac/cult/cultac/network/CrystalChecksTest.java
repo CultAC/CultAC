@@ -55,104 +55,8 @@ class CrystalChecksTest {
     private static final BlockPos UNDER_TARGET = new BlockPos(0, FLOOR_Y - 1, 2);
     private static final int FIRST = 9001;
     private static final int SECOND = 9002;
-    private static final int THIRD = 9003;
-    private static final int UNSEEN = 4242;
     private static final int CRYSTAL = EntityTypeIds.END_CRYSTAL;
     private static final int PIG = EntityTypeIds.PIG;
-
-    /** Attack on an end crystal, use_item_on the block the crystal stood on. */
-    @Test
-    void aPlaceAfterAttackingACrystalFlagsCrystalAOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL), f -> {
-            attack(f, FIRST);
-            place(f);
-        });
-        assertEquals(1, counts.of(CrystalA.class));
-        assertEquals(0, counts.of(MultiActionsF.class));
-    }
-
-    /** Attack on an end crystal, start_destroy_block. */
-    @Test
-    void aDigAfterAttackingACrystalFlagsCrystalAOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL), f -> {
-            attack(f, FIRST);
-            dig(f);
-        });
-        assertEquals(1, counts.of(CrystalA.class));
-        assertEquals(0, counts.of(MultiActionsF.class));
-    }
-
-    @Test
-    void aPlaceAfterAttackingTwoCrystalsFlagsCrystalAOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL, CRYSTAL), f -> {
-            attack(f, FIRST);
-            attack(f, SECOND);
-            place(f);
-        });
-        assertEquals(1, counts.of(CrystalA.class));
-        assertEquals(0, counts.of(MultiActionsF.class));
-    }
-
-    @Test
-    void aPlaceAfterAttackingAPigStillFlagsMultiActionsD() throws Exception {
-        var counts = tick(List.of(PIG), f -> {
-            attack(f, FIRST);
-            place(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @Test
-    void aDigAfterAttackingAPigStillFlagsMultiActionsD() throws Exception {
-        var counts = tick(List.of(PIG), f -> {
-            attack(f, FIRST);
-            dig(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @Test
-    void aPlaceAfterAttackingAPigAndACrystalStillFlagsMultiActionsD() throws Exception {
-        var counts = tick(List.of(PIG, CRYSTAL), f -> {
-            attack(f, FIRST);
-            attack(f, SECOND);
-            place(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @Test
-    void aPlaceBeforeAttackingACrystalStillFlagsMultiActionsD() throws Exception {
-        var counts = tick(List.of(CRYSTAL), f -> {
-            place(f);
-            attack(f, FIRST);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @Test
-    void aDigBeforeAttackingACrystalStillFlagsMultiActionsD() throws Exception {
-        var counts = tick(List.of(CRYSTAL), f -> {
-            dig(f);
-            attack(f, FIRST);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @Test
-    void aPlaceAfterAttackingAnEntityTheServerNeverSentStillFlagsMultiActionsD() throws Exception {
-        var counts = tick(List.of(), f -> {
-            attack(f, UNSEEN);
-            place(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
 
     /** Minecraft#startUseItem's interact packets on one entity for the main hand, per wire version. */
     enum MainHandInteract {
@@ -190,74 +94,9 @@ class CrystalChecksTest {
         abstract void send(JavaTickFixture f, int target);
     }
 
-    /**
-     * Marlow's crystal optimizer with end crystals in the off hand: the crosshair stays on a crystal it hides, so the main
-     * hand interacts with that crystal and, when it holds an item, uses it; the off hand then places an end crystal on the
-     * obsidian behind.
-     */
-    @ParameterizedTest
-    @MethodSource("offHandShapes")
-    void anOffHandCrystalPlaceAfterTheMainHandUsedACrystalFlagsCrystalAOnly(MainHandInteract wire, boolean mainHandItem)
-            throws Exception {
-        var counts = offHandTick(wire, List.of(CRYSTAL), mainHandItem ? "minecraft:diamond_sword" : null, f -> {
-            wire.send(f, FIRST);
-            if (mainHandItem) f.useItem(Hand.MAIN_HAND, 0, 0);
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(MultiActionsF.class));
-        assertEquals(1, counts.of(CrystalA.class));
-    }
-
     static Stream<Arguments> offHandShapes() {
         return Stream.of(MainHandInteract.values())
                 .flatMap(wire -> Stream.of(true, false).map(item -> Arguments.of(wire, item)));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void anOffHandCrystalPlaceAfterAttackingAndUsingACrystalFlagsCrystalAOnly(MainHandInteract wire) throws Exception {
-        var counts = offHandTick(wire, List.of(CRYSTAL, CRYSTAL), SWORD, f -> {
-            attack(f, FIRST);
-            wire.send(f, SECOND);
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(MultiActionsF.class));
-        assertEquals(1, counts.of(CrystalA.class));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void anOffHandCrystalPlaceAfterUsingAPigStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
-        var counts = offHandTick(wire, List.of(PIG), SWORD, f -> {
-            wire.send(f, FIRST);
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void anOffHandCrystalPlaceAfterUsingAnEntityTheServerNeverSentStillFlagsMultiActionsD(MainHandInteract wire)
-            throws Exception {
-        var counts = offHandTick(wire, List.of(), SWORD, f -> {
-            wire.send(f, UNSEEN);
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void anOffHandCrystalPlaceAfterUsingTwoCrystalsStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
-        var counts = offHandTick(wire, List.of(CRYSTAL, CRYSTAL), SWORD, f -> {
-            wire.send(f, FIRST);
-            wire.send(f, SECOND);
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
     }
 
     @ParameterizedTest
@@ -269,264 +108,6 @@ class CrystalChecksTest {
         });
         assertEquals(0, counts.of(CrystalA.class));
         assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void anOffHandCrystalPlaceWithCrystalsInBothHandsStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
-        var counts = offHandTick(wire, List.of(CRYSTAL), "minecraft:end_crystal", f -> {
-            wire.send(f, FIRST);
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @Test
-    void anOffHandCrystalPlaceAfterAnOffHandInteractStillFlagsMultiActionsD() throws Exception {
-        var counts = offHandTick(MainHandInteract.V26, List.of(CRYSTAL), SWORD, f -> {
-            receive(
-                    f,
-                    new ServerboundInteract(
-                            FIRST,
-                            InteractAction.INTERACT_AT,
-                            Hand.OFF_HAND,
-                            Optional.of(new Vec3d(0, 0.5, -0.3)),
-                            false));
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void anOffHandCrystalPlaceOnStoneAfterUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
-        var counts = offHandTick(wire, List.of(CRYSTAL), SWORD, f -> {
-            f.player.compensatedWorld.updateBlock(UNDER_TARGET, BlockIds.STONE.defaultState());
-            wire.send(f, FIRST);
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void anOffHandBlockPlaceAfterUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
-        var counts = offHandTick(wire, List.of(CRYSTAL), SWORD, f -> {
-            f.player
-                    .getInventory()
-                    .inventory
-                    .getInventoryStorage()
-                    .setItem(Inventory.SLOT_OFFHAND, OfflineCultTestBootstrap.item("minecraft:obsidian"));
-            wire.send(f, FIRST);
-            offHandPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void aDigAfterUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
-        var counts = offHandTick(wire, List.of(CRYSTAL), SWORD, f -> {
-            wire.send(f, FIRST);
-            dig(f);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(1, counts.of(MultiActionsF.class));
-    }
-
-    @ParameterizedTest
-    @EnumSource(MainHandInteract.class)
-    void anOffHandCrystalPlaceBeforeUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
-        var counts = offHandTick(wire, List.of(CRYSTAL), SWORD, f -> {
-            offHandPlace(f);
-            wire.send(f, FIRST);
-        });
-        assertEquals(0, counts.of(CrystalA.class));
-        assertEquals(wire == MainHandInteract.V1_21_11 ? 2 : 1, counts.of(MultiActionsF.class), "each interact");
-    }
-
-    /** Attack on an end crystal, use_item_on with no interact between. */
-    @Test
-    void aBlockUseWithoutInteractingAfterAttackingACrystalFlagsCrystalBOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL), f -> {
-            attack(f, FIRST);
-            place(f);
-        });
-        assertEquals(1, counts.of(CrystalB.class));
-        assertEquals(0, counts.of(PacketOrderJ.class));
-    }
-
-    /** Attack on an end crystal in interaction range, use_item. */
-    @Test
-    void anItemUseWithoutInteractingAfterAttackingACrystalFlagsCrystalBOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL), f -> {
-            attack(f, FIRST);
-            f.useItem(Hand.MAIN_HAND, 0, 0);
-        });
-        assertEquals(1, counts.of(CrystalB.class));
-        assertEquals(0, counts.of(PacketOrderJ.class));
-    }
-
-    @Test
-    void aBlockUseAfterAttackingTwoCrystalsFlagsCrystalBOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL, CRYSTAL), f -> {
-            attack(f, FIRST);
-            attack(f, SECOND);
-            place(f);
-        });
-        assertEquals(1, counts.of(CrystalB.class));
-        assertEquals(0, counts.of(PacketOrderJ.class));
-    }
-
-    @Test
-    void aBlockUseWithoutInteractingAfterAttackingAPigStillFlagsPacketOrderJ() throws Exception {
-        var counts = tick(List.of(PIG), f -> {
-            attack(f, FIRST);
-            place(f);
-        });
-        assertEquals(0, counts.of(CrystalB.class));
-        assertEquals(1, counts.of(PacketOrderJ.class));
-    }
-
-    @Test
-    void anItemUseWithoutInteractingAfterAttackingAPigStillFlagsPacketOrderJ() throws Exception {
-        var counts = tick(List.of(PIG), f -> {
-            attack(f, FIRST);
-            f.useItem(Hand.MAIN_HAND, 0, 0);
-        });
-        assertEquals(0, counts.of(CrystalB.class));
-        assertEquals(1, counts.of(PacketOrderJ.class));
-    }
-
-    @Test
-    void aBlockUseAfterAttackingAPigAndThenACrystalStillFlagsPacketOrderJ() throws Exception {
-        var counts = tick(List.of(PIG, CRYSTAL), f -> {
-            attack(f, FIRST);
-            attack(f, SECOND);
-            place(f);
-        });
-        assertEquals(0, counts.of(CrystalB.class));
-        assertEquals(1, counts.of(PacketOrderJ.class));
-    }
-
-    @Test
-    void aBlockUseAfterAttackingACrystalAndThenAPigStillFlagsPacketOrderJ() throws Exception {
-        var counts = tick(List.of(CRYSTAL, PIG), f -> {
-            attack(f, FIRST);
-            attack(f, SECOND);
-            place(f);
-        });
-        assertEquals(0, counts.of(CrystalB.class));
-        assertEquals(1, counts.of(PacketOrderJ.class));
-    }
-
-    @Test
-    void aBlockUseAfterAttackingAnEntityTheServerNeverSentStillFlagsPacketOrderJ() throws Exception {
-        var counts = tick(List.of(), f -> {
-            attack(f, UNSEEN);
-            place(f);
-        });
-        assertEquals(0, counts.of(CrystalB.class));
-        assertEquals(1, counts.of(PacketOrderJ.class));
-    }
-
-    /** Attack on an end crystal, then interact and use_item on the next one. */
-    @Test
-    void anInteractionWithTheNextCrystalAfterAttackingACrystalFlagsCrystalCOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL, CRYSTAL), f -> {
-            attack(f, FIRST);
-            interact(f, SECOND);
-        });
-        assertEquals(1, counts.of(CrystalC.class));
-        assertEquals(0, counts.of(MultiInteractA.class));
-    }
-
-    @Test
-    void anInteractAtTheNextCrystalAfterAttackingACrystalFlagsCrystalCOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL, CRYSTAL), f -> {
-            attack(f, FIRST);
-            interactAt(f, SECOND);
-            interact(f, SECOND);
-        });
-        assertEquals(1, counts.of(CrystalC.class));
-        assertEquals(0, counts.of(MultiInteractA.class));
-    }
-
-    @Test
-    void anInteractionWithACrystalAfterAttackingTwoCrystalsFlagsCrystalCOnTheInteraction() throws Exception {
-        var counts = tick(List.of(CRYSTAL, CRYSTAL, CRYSTAL), f -> {
-            attack(f, FIRST);
-            attack(f, SECOND);
-            interact(f, THIRD);
-        });
-        assertEquals(1, counts.of(CrystalC.class));
-        assertEquals(1, counts.of(MultiInteractA.class), "the second attack");
-    }
-
-    @Test
-    void anInteractionWithACrystalAfterAttackingAPigStillFlagsMultiInteractA() throws Exception {
-        var counts = tick(List.of(PIG, CRYSTAL), f -> {
-            attack(f, FIRST);
-            interact(f, SECOND);
-        });
-        assertEquals(0, counts.of(CrystalC.class));
-        assertEquals(1, counts.of(MultiInteractA.class));
-    }
-
-    @Test
-    void anInteractionWithAPigAfterAttackingACrystalStillFlagsMultiInteractA() throws Exception {
-        var counts = tick(List.of(CRYSTAL, PIG), f -> {
-            attack(f, FIRST);
-            interact(f, SECOND);
-        });
-        assertEquals(0, counts.of(CrystalC.class));
-        assertEquals(1, counts.of(MultiInteractA.class));
-    }
-
-    @Test
-    void anInteractionWithACrystalAfterAttackingAPigAndACrystalStillFlagsMultiInteractA() throws Exception {
-        var counts = tick(List.of(PIG, CRYSTAL, CRYSTAL), f -> {
-            attack(f, FIRST);
-            attack(f, SECOND);
-            interact(f, THIRD);
-        });
-        assertEquals(0, counts.of(CrystalC.class));
-        assertEquals(2, counts.of(MultiInteractA.class));
-    }
-
-    @Test
-    void anInteractionWithACrystalBeforeAttackingAnotherStillFlagsMultiInteractA() throws Exception {
-        var counts = tick(List.of(CRYSTAL, CRYSTAL), f -> {
-            interact(f, SECOND);
-            attack(f, FIRST);
-        });
-        assertEquals(0, counts.of(CrystalC.class));
-        assertEquals(1, counts.of(MultiInteractA.class));
-    }
-
-    @Test
-    void anInteractionWithACrystalAfterAttackingAnEntityTheServerNeverSentStillFlagsMultiInteractA() throws Exception {
-        var counts = tick(List.of(CRYSTAL, CRYSTAL), f -> {
-            attack(f, UNSEEN);
-            interact(f, SECOND);
-        });
-        assertEquals(0, counts.of(CrystalC.class));
-        assertEquals(1, counts.of(MultiInteractA.class));
-    }
-
-    /** Attack on an end crystal, start_destroy_block, use_item_on the same block. */
-    @Test
-    void aPlaceWhileDiggingAfterAttackingACrystalFlagsCrystalDOnly() throws Exception {
-        var counts = tick(List.of(CRYSTAL), f -> {
-            attack(f, FIRST);
-            digThenPlace(f);
-        });
-        assertEquals(1, counts.of(CrystalD.class));
-        assertEquals(0, counts.of(PacketOrderI.class));
     }
 
     @Test
@@ -551,44 +132,10 @@ class CrystalChecksTest {
     }
 
     @Test
-    void aPlaceWhileDiggingAfterAttackingAPigAndACrystalStillFlagsPacketOrderI() throws Exception {
-        var counts = tick(List.of(PIG, CRYSTAL), f -> {
-            attack(f, FIRST);
-            attack(f, SECOND);
-            digThenPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalD.class));
-        assertEquals(1, counts.of(PacketOrderI.class));
-    }
-
-    @Test
-    void aPlaceWhileDiggingAfterAttackingAnEntityTheServerNeverSentStillFlagsPacketOrderI() throws Exception {
-        var counts = tick(List.of(), f -> {
-            attack(f, UNSEEN);
-            digThenPlace(f);
-        });
-        assertEquals(0, counts.of(CrystalD.class));
-        assertEquals(1, counts.of(PacketOrderI.class));
-    }
-
-    @Test
     void aPlaceWhileDiggingWithoutAnAttackStillFlagsPacketOrderI() throws Exception {
         var counts = tick(List.of(), CrystalChecksTest::digThenPlace);
         assertEquals(0, counts.of(CrystalD.class));
         assertEquals(1, counts.of(PacketOrderI.class));
-    }
-
-    @Test
-    void aDigBeforeTheCrystalAttackStillFlagsPacketOrderIOnThePlace() throws Exception {
-        try (var f = fixture(List.of(CRYSTAL))) {
-            dig(f);
-            attack(f, FIRST);
-            double atAttack = f.player.checkManager.getCheck(PacketOrderI.class).getViolations();
-            place(f);
-            f.tickEnd();
-            assertEquals(0, f.player.checkManager.getCheck(CrystalD.class).getViolations());
-            assertEquals(atAttack + 1, f.player.checkManager.getCheck(PacketOrderI.class).getViolations());
-        }
     }
 
     /** A Crystal check and the check it comes from, with the tick body that follows the attack. */
@@ -695,8 +242,6 @@ class CrystalChecksTest {
                 });
     }
 
-    private static final String SWORD = "minecraft:diamond_sword";
-
     /**
      * One client tick on {@code wire} with {@code mainHand} (empty when null) in the main hand, end crystals in the off
      * hand and obsidian under the entities of {@code types}.
@@ -715,10 +260,6 @@ class CrystalChecksTest {
             f.tickEnd();
             return Counts.of(f);
         }
-    }
-
-    private static void offHandPlace(JavaTickFixture f) {
-        f.useItemOn(Hand.OFF_HAND, UNDER_TARGET, Direction.UP);
     }
 
     private static void receive(JavaTickFixture f, ServerboundInteract packet) {

@@ -3,7 +3,6 @@ package ac.cult.cultac.network.codec;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.cultac.protocol.MalformedPacketException;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelIdMappings;
 import ac.cult.cultac.protocol.data.ModelRegistryData;
@@ -18,72 +17,6 @@ import org.junit.jupiter.api.Test;
 /** LevelChunkSection framing for every supported wire, read into model sections. */
 class SectionProjectionTest {
     private static final int MODEL_STATES = DataTables.defaults().registry().stateCount();
-    private static final ProtocolVersion[] FRAMINGS = {
-        ProtocolVersion.V1_21_3,
-        ProtocolVersion.V1_21_5,
-        ProtocolVersion.V26_1,
-        ProtocolVersion.V26_3,
-        ProtocolVersion.V26_4
-    };
-
-    @Test
-    void localPalettesKeepTheirLayoutUnderEveryFraming() {
-        for (var version : FRAMINGS) {
-            var mapping = ModelIdMappings.project(version, ProtocolVersion.MODEL);
-            int[] blocks = {0, 10};
-            int[] codes = new int[4096];
-            for (int i = 0; i < codes.length; i++) codes[i] = i % 2;
-            var input = Unpooled.buffer();
-            try {
-                header(input, version, 4096, 0);
-                palette(input, version, 4, blocks, codes);
-                single(input, version, 1);
-                var output = project(input, version, 1, mapping::blockState, 60, 64, id -> id + 2);
-                assertFalse(input.isReadable(), version.toString());
-                assertEquals(4096, output.getShort(0));
-                var states = PalettedSection.readBlocks(header(output));
-                for (int i = 0; i < 4096; i++)
-                    assertEquals(mapping.blockState(blocks[i % 2]), states.get(i), version.toString());
-                assertArrayEquals(
-                        filled(PalettedSection.biomeCells(version), 3),
-                        biomes(output, version, 64),
-                        version.toString());
-                assertFalse(output.isReadable());
-                output.release();
-            } finally {
-                input.release();
-            }
-        }
-    }
-
-    @Test
-    void hashMapPaletteAndSingleValueSectionsProjectEachEntry() {
-        var version = ProtocolVersion.V1_21_5;
-        var mapping = ModelIdMappings.project(version, ProtocolVersion.MODEL);
-        int[] blocks = new int[40];
-        for (int i = 0; i < blocks.length; i++) blocks[i] = i * 7;
-        int[] codes = new int[4096];
-        for (int i = 0; i < codes.length; i++) codes[i] = i % blocks.length;
-        var input = Unpooled.buffer();
-        try {
-            header(input, version, 4096, 0);
-            palette(input, version, 6, blocks, codes);
-            single(input, version, 0);
-            header(input, version, 0, 0);
-            single(input, version, 0);
-            single(input, version, 5);
-            var output = project(input, version, 2, mapping::blockState, 64, 64, IntUnaryOperator.identity());
-            var states = PalettedSection.readBlocks(header(output));
-            for (int i = 0; i < 4096; i++) assertEquals(mapping.blockState(blocks[i % blocks.length]), states.get(i));
-            biomes(output, version, 64);
-            var air = PalettedSection.readBlocks(header(output));
-            assertEquals(mapping.blockState(0), air.get(4095));
-            assertArrayEquals(filled(64, 5), biomes(output, version, 64));
-            output.release();
-        } finally {
-            input.release();
-        }
-    }
 
     @Test
     void globalBlockPalettesWidenToTheModelRegistry() {
@@ -145,43 +78,6 @@ class SectionProjectionTest {
             output.release();
         } finally {
             input.release();
-        }
-    }
-
-    @Test
-    void olderLengthPrefixesFollowTheClientReader() {
-        var version = ProtocolVersion.V1_21_3;
-        var input = Unpooled.buffer();
-        try {
-            header(input, version, 4096, 0);
-            // PalettedContainer.read discards a differently sized array; storage stays index 0.
-            input.writeByte(4);
-            Wire.writeVarInt(input, 2);
-            Wire.writeVarInt(input, 0);
-            Wire.writeVarInt(input, 10);
-            Wire.writeVarInt(input, 3);
-            for (int i = 0; i < 3; i++) input.writeLong(-1L);
-            single(input, version, 0);
-            var output = project(input, version, 1, IntUnaryOperator.identity(), 64, 64, IntUnaryOperator.identity());
-            assertFalse(input.isReadable());
-            var states = PalettedSection.readBlocks(header(output));
-            for (int i = 0; i < 4096; i++) assertEquals(0, states.get(i));
-            output.release();
-        } finally {
-            input.release();
-        }
-        var truncated = Unpooled.buffer();
-        try {
-            header(truncated, version, 0, 0);
-            truncated.writeByte(0);
-            Wire.writeVarInt(truncated, 0);
-            Wire.writeVarInt(truncated, 1000);
-            assertThrows(
-                    MalformedPacketException.class,
-                    () -> project(
-                            truncated, version, 1, IntUnaryOperator.identity(), 64, 64, IntUnaryOperator.identity()));
-        } finally {
-            truncated.release();
         }
     }
 

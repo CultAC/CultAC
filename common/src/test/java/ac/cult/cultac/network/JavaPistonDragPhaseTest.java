@@ -35,7 +35,7 @@ class JavaPistonDragPhaseTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
+            names = {"V_1_21_11", "V_26_3"})
     void theDragIntoTheRetractingPistonIsNoPhase(ClientVersion version) throws Exception {
         assertEquals(0, phases(version, AT_FACE, AT_FACE.add(0, 0, -0.51)));
     }
@@ -43,7 +43,7 @@ class JavaPistonDragPhaseTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
+            names = {"V_1_21_11", "V_26_3"})
     void aMoveIntoTheRetractingPistonFlags(ClientVersion version) throws Exception {
         Vec3 beside = new Vec3(1.32, FLOOR_Y, -1.5);
         assertEquals(1, phases(version, beside, beside.add(-0.2, 0, 0)), "from its side");

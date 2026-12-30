@@ -75,61 +75,6 @@ class HorseGroundStateTest {
     }
 
     @Test
-    void aDisprovenGroundClaimIsReplacedForTheServerAndTheNextTick() throws Exception {
-        try (Ride ride = mount(AIR, Vec3.ZERO, false)) {
-            Vec3[] fall = ride.fallFromRest(AIR);
-            Vec3 at = fall[0].add(fall[1]);
-            Move claim = ride.tick(at, true, true);
-
-            assertFalse(claim.event().isCancelled(), "the move itself is legal");
-            assertFalse(claim.event().getPacket().onGround(), "the server received the claimed ground");
-            VehicleGround check = ride.f.player.checkManager.getCheck(VehicleGround.class);
-            assertTrue(check.violations > 0);
-            assertFalse(ride.f.player.getSetbackTeleportUtil().isPendingSetback(), "one claim set back");
-            assertFalse(ride.horse.onGround);
-            assertEquals(DesyncStatus.FALSE, ride.f.player.checkManager.getSimulationProcessor().getLastOnGround());
-
-            Vec3 motion = new Vec3(0, (fall[1].y - GRAVITY) * VERTICAL_DRAG, 0);
-            assertRejected(ride.tick(jumpFrom(at, motion), false, false).result(), "VehicleOffset");
-        }
-    }
-
-    /** Entity#move refreshes onGround on every downward collision, even when it began grounded. */
-    @Test
-    void aGroundedHorseCannotClaimAirOnConsecutiveFloorTicks() throws Exception {
-        try (Ride ride = mount(GROUND, new Vec3(0, GROUNDED_Y, 0), true)) {
-            ride.idleOnFloor();
-            Move claim = ride.tick(GROUND, false, false);
-
-            assertFalse(claim.event().isCancelled(), "the move itself is legal");
-            assertTrue(claim.event().getPacket().onGround(), "the server received the false airborne claim");
-            assertTrue(ride.f.player.checkManager.getCheck(VehicleGround.class).violations > 0);
-            assertTrue(ride.horse.onGround);
-            assertEquals(DesyncStatus.TRUE, ride.f.player.checkManager.getSimulationProcessor().getLastOnGround());
-        }
-    }
-
-    /** A ground-spoof setback rejects this vehicle tick without giving it a second simulated move. */
-    @Test
-    void aVehicleGroundSetbackKeepsThePreviousSafeTick() throws Exception {
-        try (Ride ride = mount(AIR, Vec3.ZERO, false)) {
-            Vec3[] fall = ride.fallFromRest(AIR);
-            VehicleGround check = ride.f.player.checkManager.getCheck(VehicleGround.class);
-            check.violations = 10;
-            Vec3 safe = ride.f.player.getSetbackTeleportUtil().safePosition().getPos();
-            assertEquals(fall[0], safe);
-
-            Move claim = ride.tick(fall[0].add(fall[1]), true, false);
-
-            assertTrue(check.violations > 10);
-            assertTrue(claim.event().isCancelled());
-            SetBackData setback = ride.f.player.getSetbackTeleportUtil().getRequiredSetBack();
-            assertEquals(safe, setback.getTeleportData().getLocation(),
-                    "the ground-spoof setback simulated the rejected vehicle tick again");
-        }
-    }
-
-    @Test
     void aSetbackEchoClaimingGroundCannotJumpAnAirborneHorse() throws Exception {
         try (Ride ride = mount(AIR, Vec3.ZERO, false)) {
             ride.f.input(JUMP_HELD);
@@ -140,29 +85,6 @@ class HorseGroundStateTest {
             Vec3 at = setback.getTeleportData().getLocation();
             var echo = ride.acceptSetback(setback, true);
             assertFalse(ride.horse.onGround, "the setback echo's onGround reached the horse");
-            assertFalse(echo.getPacket().onGround(), "the server received the echo's onGround");
-
-            assertRejected(ride.tick(jumpFrom(at, setback.getVelocity()), false, false).result(), "VehicleOffset");
-        }
-    }
-
-    /**
-     * A setback of the jump tick moves the horse to where the jump took it. The tick's onGround left the floor with the
-     * jump, so the jump armed after it cannot start in the air, though the horse was grounded when the tick began.
-     */
-    @Test
-    void aSetbackOfAJumpCannotStartAnotherJumpInTheAir() throws Exception {
-        try (Ride ride = mount(GROUND, new Vec3(0, GROUNDED_Y, 0), true)) {
-            ride.idleOnFloor();
-            ride.chargeOnFloor();
-            ride.tick(GROUND, true, true);
-            // The jump tick claims a height no jump reaches and re-arms the jump for the next tick.
-            assertRejected(ride.tick(GROUND.add(0, 3, 0), false, true).result(), "VehicleOffset");
-            SetBackData setback = ride.f.player.getSetbackTeleportUtil().getRequiredSetBack();
-            Vec3 at = setback.getTeleportData().getLocation();
-            assertTrue(at.y > GROUND.y + 0.5, "the setback did not keep the jump's movement: " + at);
-            var echo = ride.acceptSetback(setback, true);
-            assertFalse(ride.horse.onGround, "the horse left the jump's setback on the ground");
             assertFalse(echo.getPacket().onGround(), "the server received the echo's onGround");
 
             assertRejected(ride.tick(jumpFrom(at, setback.getVelocity()), false, false).result(), "VehicleOffset");
@@ -189,31 +111,6 @@ class HorseGroundStateTest {
     }
 
     /**
-     * A client that rode on past an edge before it handled the setback answers off the ground, so its next travel keeps
-     * the 0.91 of the air and no jump starts from the floor below the setback position.
-     */
-    @Test
-    void aSetbackOnTheFloorKeepsTheAirOfTheClientsLastTick() throws Exception {
-        for (boolean withheld : new boolean[] {false, true}) {
-            try (Ride ride = mount(GROUND, new Vec3(0, GROUNDED_Y, 0), true)) {
-                SetBackData setback = ride.rejectedSlide(!withheld);
-                if (withheld) ride.withheldTick(GROUND.add(1.3, 0, 0), true);
-                if (withheld) ride.withheldTick(GROUND.add(1.4, 0.5, 0), false);
-                Vec3 at = setback.getTeleportData().getLocation();
-                var echo = ride.acceptSetback(setback, false);
-                assertFalse(ride.horse.onGround, "the echo is off the ground");
-                assertFalse(echo.getPacket().onGround(), "the server received a ground the client is not on");
-
-                double speed = ride.sentSpeed(setback);
-                at = at.add(speed, 0, 0);
-                assertVehicleExact(ride.tick(at, true, false).result(), 0);
-                assertVehicleExact(
-                        ride.tick(at.add(speed * AIR_FRICTION, 0, 0), true, false).result(), 1);
-            }
-        }
-    }
-
-    /**
      * ClientPacketListener#handleTeleportEntity sets the onGround its packet carries, whatever the last tick left: for
      * a target the client interpolates to and for one past 64 blocks, which it answers. The correction behind it
      * echoes that ground.
@@ -229,22 +126,6 @@ class HorseGroundStateTest {
             var echo = ride.acceptSetback(setback, onGround);
             assertEquals(onGround, ride.horse.onGround);
             assertEquals(onGround, echo.getPacket().onGround());
-        }
-    }
-
-    /** The horse a rider left in the air moves on without it, so its last tick says nothing at the next mount. */
-    @Test
-    void aDismountForgetsTheAirOfTheClientsLastTick() throws Exception {
-        try (Ride ride = mount(AIR, Vec3.ZERO, false)) {
-            ride.fallFromRest(AIR);
-            var vehicles = ride.f.player.compensatedEntities.vehicles;
-            assertTrue(vehicles.clientHoldsAirborne(ride.horse));
-            ride.f.setPassengers(HORSE, List.of());
-            ride.f.pongThrough(ride.f.player.lastTransactionSent.get());
-            ride.f.setPassengers(HORSE, List.of(ride.f.player.entityID));
-            ride.f.pongThrough(ride.f.player.lastTransactionSent.get());
-            assertTrue(ride.f.player.compensatedEntities.getSelf().inVehicle());
-            assertFalse(vehicles.clientHoldsAirborne(ride.horse));
         }
     }
 

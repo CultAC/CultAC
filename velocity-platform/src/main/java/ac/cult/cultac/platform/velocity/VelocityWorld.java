@@ -1,9 +1,9 @@
 package ac.cult.cultac.platform.velocity;
 
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import com.velocitypowered.api.proxy.ServerConnection;

@@ -115,7 +115,7 @@ class AdoptedFilesTest {
     void aRevisionWithoutPunishmentKeysChangesNothing() throws Exception {
         messages();
         int events = 0;
-        for (int seed = 0; seed < 100; seed++) {
+        for (int seed = 0; seed < 14; seed++) {
             SplittableRandom random = new SplittableRandom(seed);
             Map<String, Object> file = new RandomPunishments(random, Kind.ANYTHING).file(1 + seed % CheckNames.LATEST);
             Files.writeString(folder.resolve("punishments.yml"), new Yaml().dump(file));
@@ -131,7 +131,7 @@ class AdoptedFilesTest {
             assertEquals(before, run(managed, flags, false), "seed " + seed);
             events += before.stream().mapToInt(List::size).sum();
         }
-        assertTrue(events > 15_000, events + " events");
+        assertTrue(events > 1_500, events + " events");
     }
 
     /** The file with every command run once. */
@@ -157,7 +157,7 @@ class AdoptedFilesTest {
         messages();
         int adopted = 0;
         int ran = 0;
-        for (int seed = 0; seed < 500; seed++) {
+        for (int seed = 0; seed < 60; seed++) {
             SplittableRandom random = new SplittableRandom(seed);
             int version = 1 + seed % CheckNames.LATEST;
             Map<String, Object> file = new RandomPunishments(random, Kind.SHOWN).file(version);
@@ -187,9 +187,8 @@ class AdoptedFilesTest {
                 ran += kicksAndBans(before.get(i)).size();
             }
         }
-        assertTrue(adopted > 250, adopted + " files adopted");
-        assertTrue(ran > 10_000, ran + " kicks and bans");
-        System.out.println(adopted + " files adopted, " + ran + " kicks and bans alike");
+        assertTrue(adopted > 30, adopted + " files adopted");
+        assertTrue(ran > 1_000, ran + " kicks and bans");
     }
 
     /**

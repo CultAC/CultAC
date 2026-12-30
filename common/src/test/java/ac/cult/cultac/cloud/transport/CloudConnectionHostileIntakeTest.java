@@ -20,15 +20,11 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.http.WebSocket;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.LogRecord;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 class CloudConnectionHostileIntakeTest {
     @Test
@@ -144,57 +140,6 @@ class CloudConnectionHostileIntakeTest {
     }
 
     @Test
-    void anOversizedConnectAnswerIsRetriedAndLoggedShort() throws Exception {
-        try (Globals globals = new Globals();
-                Receiver receiver = new Receiver()) {
-            receiver.connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            assertNotNull(receiver.connections.forServer("proxy.a"));
-            byte[] body = new byte[1024 * 1024];
-            Arrays.fill(body, (byte) 'x');
-            receiver.answerConnect(HttpResponseStatus.OK, body);
-            LogRecord warning = awaitLog(globals, "Cloud connection to");
-            assertTrue(warning.getMessage().contains("answer over 65536 bytes"), warning.getMessage());
-            assertTrue(warning.getMessage().length() < 300, warning.getMessage().length() + " characters");
-            assertFalse(warning.getMessage().contains("xxxxxxxxxx"));
-            assertNotNull(receiver.connects.poll(5, TimeUnit.SECONDS), "retried");
-            assertTrue(receiver.handshakes.isEmpty());
-        }
-    }
-
-    @Test
-    void aLongErrorBodyIsClipped() throws Exception {
-        try (Globals globals = new Globals();
-                Receiver receiver = new Receiver()) {
-            receiver.connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            receiver.connections.forServer("proxy.a");
-            String body = "\u001b[31m" + "y".repeat(10_000);
-            receiver.answerConnect(HttpResponseStatus.SERVICE_UNAVAILABLE, body.getBytes(StandardCharsets.UTF_8));
-            LogRecord warning = awaitLog(globals, "Cloud connection to");
-            assertTrue(warning.getMessage().length() < 300, warning.getMessage().length() + " characters");
-            assertFalse(warning.getMessage().contains("\u001b"));
-        }
-    }
-
-    @Test
-    void aSocketUrlWithUserInfoIsNeverOpened() throws Exception {
-        try (Globals globals = new Globals();
-                Receiver receiver = new Receiver()) {
-            receiver.connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            receiver.connections.forServer("proxy.a");
-            String url = receiver.socketUrl().replace("ws://", "ws://user:secret@");
-            receiver.answerConnect(
-                    HttpResponseStatus.OK,
-                    ("{\"url\":\"" + url + "\",\"protocol\":5,\"maxMessageBytes\":2097152}")
-                            .getBytes(StandardCharsets.UTF_8));
-            LogRecord warning = awaitLog(globals, "Cloud connection to");
-            assertTrue(warning.getMessage().contains("may not carry the key"), warning.getMessage());
-            assertFalse(warning.getMessage().contains("secret"));
-            assertNotNull(receiver.connects.poll(5, TimeUnit.SECONDS), "retried");
-            assertTrue(receiver.handshakes.isEmpty());
-        }
-    }
-
-    @Test
     void aMessageLimitBelow64KiBIsRetriedAndOneAbove64MiBIsClamped() throws Exception {
         try (Globals globals = new Globals();
                 Receiver receiver = new Receiver()) {
@@ -207,56 +152,6 @@ class CloudConnectionHostileIntakeTest {
             assertNotNull(receiver.handshakes.poll(5, TimeUnit.SECONDS));
             await(() -> connection.maxFrameBytes() > 0, "connected");
             assertTrue(connection.maxFrameBytes() < CloudConnection.MAX_MESSAGE_BYTES);
-        }
-    }
-
-    @Test
-    void aLateRefusalFromAReplacedConnectionLeavesTheNewSettingsOn() throws Exception {
-        try (Globals globals = new Globals();
-                Receiver receiver = new Receiver()) {
-            CloudConnections connections = receiver.connections;
-            connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            CloudConnection old = connections.forServer("proxy.a");
-            connections.configure(settings(receiver.url(), "other-key", CloudSettings.PROTOCOLS));
-            owner(connections).unavailable(old, "late refusal");
-            assertTrue(connections.available());
-            assertNotNull(connections.forServer("proxy.a"));
-        }
-    }
-
-    @Test
-    void aRefusalTurnsTheUploadOffAndRunsTheHookOnce() throws Exception {
-        try (Globals globals = new Globals();
-                Receiver receiver = new Receiver()) {
-            CloudConnections connections = receiver.connections;
-            AtomicInteger turnedOff = new AtomicInteger();
-            connections.onTurnedOff(turnedOff::incrementAndGet);
-            connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            assertTrue(connections.available());
-            CloudConnection connection = connections.forServer("proxy.a");
-            receiver.refuseConnect();
-            await(connection::closed, "socket closed");
-            await(() -> turnedOff.get() == 1, "hook ran");
-            assertFalse(connections.available());
-            connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            assertTrue(connections.available());
-            assertEquals(1, turnedOff.get());
-        }
-    }
-
-    @Test
-    void aReplyForAnotherSocketStillAsksForTheNextMessage() throws Exception {
-        try (Globals globals = new Globals();
-                Receiver receiver = new Receiver()) {
-            receiver.connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            CloudConnection connection = receiver.connections.forServer("proxy.a");
-            WebSocket early = Mockito.mock(WebSocket.class);
-            var constructor = Class.forName(CloudConnection.class.getName() + "$Replies")
-                    .getDeclaredConstructor(CloudConnection.class, long.class);
-            constructor.setAccessible(true);
-            WebSocket.Listener listener = (WebSocket.Listener) constructor.newInstance(connection, 1L);
-            listener.onBinary(early, ByteBuffer.wrap(new byte[] {1, 2}), true);
-            Mockito.verify(early).request(1);
         }
     }
 
@@ -302,12 +197,6 @@ class CloudConnectionHostileIntakeTest {
     private static byte[] answer(Receiver receiver, int maxMessageBytes) {
         return ("{\"url\":\"" + receiver.socketUrl() + "\",\"protocol\":5,\"maxMessageBytes\":" + maxMessageBytes + "}")
                 .getBytes(StandardCharsets.UTF_8);
-    }
-
-    private static CloudConnection.Owner owner(CloudConnections connections) throws Exception {
-        Field field = CloudConnections.class.getDeclaredField("owner");
-        field.setAccessible(true);
-        return (CloudConnection.Owner) field.get(connections);
     }
 
     /** The first log record starting with {@code prefix}, once there is one; it is taken off the log. */

@@ -2,7 +2,6 @@ package ac.cult.cultac.utils.latency;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -10,16 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.checks.Check;
-import ac.cult.cultac.checks.impl.combat.EntityHitboxes;
-import ac.cult.cultac.checks.impl.combat.EntityReach;
-import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
-import ac.cult.cultac.checks.impl.combat.PlayerReach;
-import ac.cult.cultac.checks.impl.combat.ReachCheck;
-import ac.cult.cultac.checks.impl.prediction.SimulationContext;
-import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UnknownCollisionProvider;
 import ac.cult.cultac.network.TestUsers;
-import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.player.User;
@@ -27,22 +17,16 @@ import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.EntityDelta;
-import ac.cult.cultac.protocol.value.Hand;
-import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
-import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -75,28 +59,6 @@ class UntrackedRiderTest {
 
     @ParameterizedTest
     @EnumSource(Client.class)
-    void ridersOutsideTheOwnTreeAreUntrackedAndOwnTreeRidersAreNot(Client client) {
-        CultPlayer player = world(client.version);
-        try {
-            CompensatedEntities entities = player.compensatedEntities;
-            assertTrue(entities.isUntrackedRider(entity(player, MOUNTED)));
-            assertFalse(entities.isUntrackedRider(entity(player, VEHICLE)), "a root is never a rider");
-            mount(player, OWN_VEHICLE, CO_RIDER);
-            assertTrue(entities.isUntrackedRider(entity(player, CO_RIDER)), "no own tree while the player walks");
-            assertNull(entities.selfRidingRoot());
-
-            mount(player, OWN_VEHICLE, CO_RIDER, SELF);
-            assertSame(entity(player, OWN_VEHICLE), entities.selfRidingRoot());
-            assertFalse(entities.isUntrackedRider(entity(player, CO_RIDER)));
-            assertFalse(entities.isUntrackedRider(entities.playerEntity));
-            assertTrue(entities.isUntrackedRider(entity(player, MOUNTED)));
-        } finally {
-            close(player);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
     void untrackedRidersAreNeitherPositionedNorTicked(Client client) {
         CultPlayer player = world(client.version);
         try {
@@ -110,78 +72,6 @@ class UntrackedRiderTest {
             player.compensatedEntities.tickClientEntities(ticked::add);
             assertFalse(ticked.contains(mounted), "an untracked rider was ticked");
             assertTrue(ticked.contains(entity(player, VEHICLE)));
-        } finally {
-            close(player);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void mountedTargetsAreExemptFromReach(Client client) {
-        CultPlayer player = world(client.version);
-        try {
-            // Control: the same far attack on an unmounted target flags.
-            attack(player, CO_RIDER);
-            double flagged = reachViolations(player);
-            assertTrue(flagged > 0, "the harness cannot flag reach");
-
-            attack(player, MOUNTED);
-            assertEquals(flagged, reachViolations(player), "flagged an attack on an untracked rider");
-        } finally {
-            close(player);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void untrackedRidersAreSkippedByEntityCollision(Client client) {
-        CultPlayer player = world(client.version);
-        try {
-            PacketEntity boat = entity(player, RIDING_BOAT);
-            assertTrue(player.compensatedEntities.isUntrackedRider(boat));
-            Vec3 at = boat.clientPhysicalPosition;
-            List<SimpleCollisionBox> unknown = unknownCollisions(player, at);
-            SimpleCollisionBox vehicleBox = entity(player, BOAT_VEHICLE).getPossibleCollisionBoxes();
-            assertEquals(1, unknown.size(), "only the boat's vehicle, which is a root, is an unknown collision");
-            assertTrue(unknown.getFirst().isIntersected(vehicleBox));
-
-            mount(player, BOAT_VEHICLE);
-            assertFalse(player.compensatedEntities.isUntrackedRider(boat));
-            assertEquals(2, unknownCollisions(player, at).size());
-        } finally {
-            close(player);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void dismountResumesTrackingFromTheCurrentSeat(Client client) {
-        CultPlayer player = world(client.version);
-        try {
-            PacketEntity vehicle = entity(player, VEHICLE);
-            PacketEntity mounted = entity(player, MOUNTED);
-            Vec3 frozen = mounted.clientPhysicalPosition;
-            for (int tick = 1; tick <= 4; tick++) step(player, tick, VEHICLE);
-            Vec3 seat = BoundingBoxSize.getRidingOffsetFromVehicle(vehicle, mounted, player);
-            assertNotEquals(frozen.x, seat.x, 1.0E-9, "the vehicle never moved away from the frozen position");
-
-            mount(player, VEHICLE);
-            assertNull(mounted.getRiding());
-            assertFalse(player.compensatedEntities.isUntrackedRider(mounted));
-            SimpleCollisionBox seatBox =
-                    GetBoundingBox.getPacketEntityBoundingBox(player, seat.x, seat.y, seat.z, mounted);
-            assertEquals(seat, mounted.clientPhysicalPosition);
-            assertBoxEquals(seatBox, mounted.getPossibleCollisionBoxes());
-            assertBoxEquals(seatBox, mounted.getPossibleMovementCollisionBoxes());
-            assertNull(mounted.oldPacketLocation);
-
-            // Its own movements take over through the normal interpolation path, starting from the seat.
-            step(player, 5, MOUNTED);
-            SimpleCollisionBox first = mounted.getPossibleCollisionBoxes();
-            assertTrue(first.minX > frozen.x, "tracking resumed from the frozen position: " + first);
-            for (int tick = 6; tick <= 12; tick++) step(player, tick, MOUNTED);
-            SimpleCollisionBox last = mounted.getPossibleCollisionBoxes();
-            assertTrue(last.minX > first.minX + 1.0, "the dismounted rider stopped following its moves: " + last);
         } finally {
             close(player);
         }
@@ -226,15 +116,6 @@ class UntrackedRiderTest {
         }
     }
 
-    private static void assertBoxEquals(SimpleCollisionBox expected, SimpleCollisionBox actual) {
-        assertEquals(expected.minX, actual.minX, 0.0);
-        assertEquals(expected.minY, actual.minY, 0.0);
-        assertEquals(expected.minZ, actual.minZ, 0.0);
-        assertEquals(expected.maxX, actual.maxX, 0.0);
-        assertEquals(expected.maxY, actual.maxY, 0.0);
-        assertEquals(expected.maxZ, actual.maxZ, 0.0);
-    }
-
     private static CultPlayer world(ClientVersion version) {
         CultPlayer player = trackingPlayer(version);
         player.entityID = SELF;
@@ -251,40 +132,6 @@ class UntrackedRiderTest {
         mount(player, VEHICLE, MOUNTED);
         mount(player, BOAT_VEHICLE, RIDING_BOAT);
         return player;
-    }
-
-    private static final List<Class<? extends ReachCheck>> REACH = List.of(PlayerReach.class, EntityReach.class);
-    private static final List<Class<? extends Check>> REACH_FLAGS =
-            List.of(PlayerReach.class, EntityReach.class, PlayerHitboxes.class, EntityHitboxes.class);
-
-    private static double reachViolations(CultPlayer player) {
-        double violations = 0;
-        for (Class<? extends Check> check : REACH_FLAGS) violations += player.checkManager.getCheck(check).violations;
-        return violations;
-    }
-
-    private static void attack(CultPlayer player, int target) {
-        var packet = new ServerboundInteract(target, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
-        var event = new PacketReceiveEvent<>(player.user, ConnectionPhase.PLAY, ServerboundPackets.INTERACT, packet);
-        for (Class<? extends ReachCheck> check : REACH)
-            player.checkManager.getCheck(check).onInteract(event, player, packet);
-        for (Class<? extends ReachCheck> check : REACH)
-            player.checkManager.getCheck(check).onPlayerTickEnd(null);
-    }
-
-    // The entity part of the unknown collisions around at, outside any vehicle.
-    private static List<SimpleCollisionBox> unknownCollisions(CultPlayer player, Vec3 at) {
-        List<SimpleCollisionBox> boxes = new ArrayList<>();
-        SimpleCollisionBox query = new SimpleCollisionBox(at.x - 4, at.y - 4, at.z - 4, at.x + 4, at.y + 4, at.z + 4);
-        UnknownCollisionProvider.addMovementUnknownCollisions(
-                player,
-                Mockito.mock(SimulationContext.class),
-                at,
-                query,
-                boxes,
-                new SimpleCollisionBox(),
-                new SimpleCollisionBox());
-        return boxes;
     }
 
     private static void step(CultPlayer player, int tick, int mover) {

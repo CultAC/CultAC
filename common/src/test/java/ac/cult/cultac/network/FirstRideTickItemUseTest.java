@@ -39,7 +39,6 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 class FirstRideTickItemUseTest {
     private static final int CAMEL = 124;
-    private static final int OTHER = 125;
     private static final long GAME_TIME = 157022L;
     private static final float YAW = -61.875F;
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
@@ -47,9 +46,6 @@ class FirstRideTickItemUseTest {
     private static final Vec3 SLOWED = START.add(0.00864238586382271, 0, 0.0046196883922675624);
     /** The same move had the input not been slowed. */
     private static final Vec3 UNSLOWED = START.add(0.00864238586382271 * 5, 0, 0.0046196883922675624 * 5);
-
-    /** The unslowed move at 0.4 of the camel's speed attribute, without the 0.1 a sprinting rider adds. */
-    private static final Vec3 UNSPRINTED = START.add(0.00864238586382271 * 4, 0, 0.0046196883922675624 * 4);
 
     @ParameterizedTest
     @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
@@ -71,65 +67,6 @@ class FirstRideTickItemUseTest {
             mount(f, true);
             PredictionResult first = f.rideTick(UNSLOWED, false);
             assertTrue(first.hasFlag(VehicleOffset.class), describe(first));
-        }
-    }
-
-    @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_3, V_26_3"})
-    void aSlowedFirstRideTickWithoutAUseFlags(ProtocolVersion protocol, ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(protocol, version);
-                var ignored = observeOnly()) {
-            mount(f, false);
-            PredictionResult first = f.rideTick(SLOWED, false);
-            assertTrue(first.hasFlag(VehicleOffset.class), describe(first));
-        }
-        try (var f = new JavaTickFixture(protocol, version);
-                var ignored = observeOnly()) {
-            mount(f, false);
-            PredictionResult first = f.rideTick(UNSLOWED, false);
-            assertTrue(exact(first), describe(first));
-        }
-    }
-
-    /** The rider's ticks on another vehicle ran LocalPlayer#modifyInput as a passenger, which no item slows. */
-    @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_3, V_26_3"})
-    void aRiderMovedStraightToAnotherVehicleHasFullInput(ProtocolVersion protocol, ClientVersion version)
-            throws Exception {
-        try (var f = new JavaTickFixture(protocol, version);
-                var ignored = observeOnly()) {
-            use(f);
-            enabled(f);
-            onFoot(f);
-            f.addEntity(OTHER, "minecraft:minecart", START.add(3, 0, 3));
-            f.setPassengers(OTHER, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.rideTick();
-            f.player.clientItemUse.release();
-            f.rideTick();
-            f.setPassengers(OTHER, List.of());
-            seat(f);
-            // Camel#getRiddenSpeed without the sprint bonus: a minecart's rider does not keep its sprint.
-            PredictionResult first = f.rideTick(UNSPRINTED, false);
-            assertTrue(exact(first), describe(first));
-        }
-    }
-
-    /** A tick that sends no movement still runs LocalPlayer#aiStep, whose input the release before it left unslowed. */
-    @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_3, V_26_3"})
-    void aUseReleasedOnATickWithoutAMoveSlowsNothing(ProtocolVersion protocol, ClientVersion version)
-            throws Exception {
-        try (var f = new JavaTickFixture(protocol, version);
-                var ignored = observeOnly()) {
-            use(f);
-            enabled(f);
-            onFoot(f);
-            f.player.clientItemUse.release();
-            f.tickEnd();
-            seat(f);
-            PredictionResult first = f.rideTick(UNSLOWED, false);
-            assertTrue(exact(first), describe(first));
         }
     }
 

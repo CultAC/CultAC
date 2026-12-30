@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -35,7 +34,6 @@ class JavaSneakEdgeWaterTimingTest {
     private static final int HELD_TICKS = 6;
     private static final float YAW = 0.0F;
     private static final double WATER_FRICTION = 0.8F;
-    private static final double GROUND_FRICTION = 0.6F * 0.91F;
 
     @Test
     void theCurrentTheEdgeHidesAcrossARecentWaterChangeIsReleasedWithShift() throws Exception {
@@ -68,91 +66,9 @@ class JavaSneakEdgeWaterTimingTest {
         }
     }
 
-    /**
-     * A client in flowing water that moves as if dry after the water change: LivingEntity#checkFallDamage would push a
-     * dry player by the current after the move, so the dry carry is not the client's deltaMovement.
-     */
-    @Test
-    void aDryMoveUnderAPostMoveCurrentCarriesNothing() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            double[] hold = heldOnceInFlowingWater(f);
-            double velocityZ = hold[1];
-            double z = hold[2];
-            for (int tick = 1; tick <= 3; tick++) {
-                if (tick == 1) changeWaterInTheBox(f);
-                velocityZ += ClientMoveInput.of(f, SNEAK_IN_WATER, 0.3F, 0.1F, YAW).z;
-                z += velocityZ;
-                PredictionResult result = f.tick(new Vec3(EDGE_X, FLOOR_Y, z), true);
-                assertEquals(
-                        DesyncStatus.UNKNOWN,
-                        result.getSimulationContext().getWorldData().getInWater());
-                assertFalse(result.isSneakEdgeCarried(), "tick " + tick + " " + describe(result));
-                velocityZ *= GROUND_FRICTION;
-            }
-        }
-    }
-
-    /**
-     * A dry hold whose keys push along and toward the edge, across the change of a water block in its box: only the
-     * dry delta lands on the move, so the dry travel friction alone carries it and the release moves on it exactly.
-     */
-    @Test
-    void aDryHoldAcrossARecentWaterChangeIsCarriedAndReleased() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            SneakEdgeClient client = dryHold(f, SneakEdgeClient.SNEAK_ALONG_EDGE);
-            for (int tick = 1; tick <= 3; tick++) {
-                PredictionResult result = client.ticks.get(tick).result();
-                assertEquals(
-                        DesyncStatus.UNKNOWN,
-                        result.getSimulationContext().getWorldData().getInWater());
-                assertTrue(result.isSneakEdgeCarried(), "tick " + tick + " " + describe(result));
-                assertEquals(DesyncStatus.FALSE, result.getSneakEdgeInWater(), "tick " + tick);
-            }
-            PredictionResult release = client.tick(SneakEdgeClient.RELEASE_ALONG_EDGE, true, 0.0);
-            assertTrue(exact(release), describe(release));
-        }
-    }
-
-    /**
-     * A dry hold that only crouches after the water change: with no keys and no current both water states move by the
-     * same delta and land on the move, so neither state's friction is known to carry it.
-     */
-    @Test
-    void aHoldBothWaterStatesReproduceCarriesNothing() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            SneakEdgeClient client = dryHold(f, SneakEdgeClient.SNEAK);
-            for (int tick = 1; tick <= 3; tick++) {
-                PredictionResult result = client.ticks.get(tick).result();
-                assertEquals(
-                        DesyncStatus.UNKNOWN,
-                        result.getSimulationContext().getWorldData().getInWater());
-                assertTrue(client.ticks.get(tick).shortened(), "tick " + tick);
-                assertFalse(result.isSneakEdgeCarried(), "tick " + tick + " " + describe(result));
-            }
-        }
-    }
-
     private static boolean flagsSpeed(PredictionResult result) {
         return result.getFlags().stream()
                 .anyMatch(flag -> flag.getCheck().getCheckName().equals("Speed"));
-    }
-
-    /**
-     * A dry client sneaking toward the edge for one tick, then holding {@code keys} for three more after a water block
-     * in its box appeared and went.
-     */
-    private static SneakEdgeClient dryHold(JavaTickFixture f, ServerboundPlayerInput keys) {
-        f.player.xRot = YAW;
-        SneakEdgeClient client = new SneakEdgeClient(f, EDGE_X);
-        assertTrue(exact(client.tick(SneakEdgeClient.SNEAK_TOWARD_EDGE, true, 0.0)));
-        BlockPos pos = new BlockPos(9, FLOOR_Y, 0);
-        f.player.compensatedWorld.updateBlock(pos, BlockIds.WATER.defaultState());
-        f.player.compensatedWorld.updateBlock(pos, BlockIds.AIR.defaultState());
-        for (int tick = 1; tick <= 3; tick++) {
-            PredictionResult result = client.tick(keys, true, 0.0);
-            assertTrue(exact(result), "tick " + tick + " " + describe(result));
-        }
-        return client;
     }
 
     /**

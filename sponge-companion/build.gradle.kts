@@ -1,0 +1,27 @@
+plugins { java; cult.`format-conventions`; id("com.gradleup.shadow") }
+repositories {
+    maven("https://repo.spongepowered.org/repository/maven-public/") { content { includeGroupByRegex("org\\.spongepowered.*") } }
+    mavenCentral()
+}
+java.toolchain.languageVersion.set(JavaLanguageVersion.of(25))
+tasks.withType<JavaCompile>().configureEach { options.release.set(21) }
+configurations.configureEach {
+    attributes.attribute(org.gradle.api.attributes.java.TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
+}
+dependencies {
+    compileOnly(vanillaServerClasspath(providers.gradleProperty("vanillaHostVersion").get()))
+    compileOnly("org.spongepowered:spongeapi:${providers.gradleProperty("spongeApiVersion").get()}")
+    implementation(project(":vanilla-companion"))
+}
+tasks.processResources {
+    val version = rootProject.version.toString()
+    val spongeApi = providers.gradleProperty("spongeApiRange").get()
+    inputs.property("version", version)
+    inputs.property("spongeApi", spongeApi)
+    filesMatching("META-INF/sponge_plugins.json") { expand("version" to version, "spongeApi" to spongeApi) }
+}
+tasks.shadowJar {
+    archiveFileName.set("CultAC-companion-sponge.jar")
+    exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+}
+tasks.assemble { dependsOn(tasks.shadowJar) }

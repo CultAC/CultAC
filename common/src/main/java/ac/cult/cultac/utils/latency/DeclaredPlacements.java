@@ -1,14 +1,17 @@
 package ac.cult.cultac.utils.latency;
 
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.blocksim.interaction.MiningSpeed;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
+import ac.cult.cultac.utils.nmsutil.ClientMiningState;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import org.jetbrains.annotations.Nullable;
@@ -25,6 +28,10 @@ import org.jetbrains.annotations.Nullable;
  * of the use, a START still open breaks the listed block only where the server's answer put it, never the item's own. A
  * break proved before that is a prediction like any other and lasts until the acknowledgement of its START.
  *
+ * <p>The item that dug may follow the START, as {@link UnsentSlotStart} describes: a START the server's slot leaves the
+ * listed block standing with waits for the next slot, and proves nothing before it. The movement of its own tick comes
+ * ahead of that slot, and shows the break where some hotbar item breaks the listed block.
+ *
  * <p>Owner thread only.
  */
 public final class DeclaredPlacements {
@@ -38,22 +45,35 @@ public final class DeclaredPlacements {
     /** {@code own} is the item's block, {@code sequence} the one the use carried. */
     private record Placed(int own, int listed, int sequence) {}
 
-    /** A START that breaks the listed block of {@code cell} at once. */
+    /** A START that breaks the listed block of {@code cell} at once, or does with the slot it waits for. */
     private static final class Start {
         final BlockPos position;
         final Placed cell;
         final int localSequence;
         final int wireSequence;
+        final MiningSpeed.State mining;
+        /** The slot the server holds leaves the listed block standing, and the client may have yet to send another. */
+        boolean awaitsSlot;
+        /** The client ticks ended since; counted while {@link #awaitsSlot}. */
+        int tickEnds;
         int answeredBy = UnsentSlotStart.NOT_ANSWERED;
         boolean tickEnded;
         /** The client applied the acknowledgement of the use that placed the cell. */
         boolean useAnswered;
 
-        Start(BlockPos position, Placed cell, int localSequence, int wireSequence) {
+        Start(
+                BlockPos position,
+                Placed cell,
+                int localSequence,
+                int wireSequence,
+                MiningSpeed.State mining,
+                boolean awaitsSlot) {
             this.position = position;
             this.cell = cell;
             this.localSequence = localSequence;
             this.wireSequence = wireSequence;
+            this.mining = mining;
+            this.awaitsSlot = awaitsSlot;
         }
     }
 
@@ -98,9 +118,20 @@ public final class DeclaredPlacements {
     public void started(ServerboundPlayerAction packet, int localSequence) {
         start = null;
         Placed cell = open(packet.position());
-        if (cell == null || BlockBreakSpeed.getBlockDamage(player, cell.listed) < 1) return;
-        start = new Start(packet.position(), cell, localSequence, packet.sequence());
+        if (cell == null) return;
+        MiningSpeed.State mining = ClientMiningState.of(player);
+        boolean breaks =
+                BlockBreakSpeed.getBlockDamage(player, player.getInventory().getHeldItem(), cell.listed, mining) >= 1;
+        if (!breaks && !UnsentSlotStart.sendsSlotAfterStart(player.getClientVersion())) return;
+        start = new Start(packet.position(), cell, localSequence, packet.sequence(), mining, !breaks);
         player.packetStateData.startDestroyBlockState = cell.listed;
+    }
+
+    /** The client's next slot after a START, which {@link UnsentSlotStart} explains. */
+    public void carried(SimItemStack item) {
+        if (start == null || !start.awaitsSlot) return;
+        start.awaitsSlot = false;
+        if (BlockBreakSpeed.getBlockDamage(player, item, start.cell.listed, start.mining) < 1) start = null;
     }
 
     /** Any dig action, ahead of every check of it. */
@@ -130,7 +161,20 @@ public final class DeclaredPlacements {
     /** The client moved itself to this position; ahead of the simulation of that movement. */
     public void moved(double x, double y, double z) {
         if (start == null || player.compensatedEntities.getSelf().inVehicle()) return;
-        if (insideStart(x, y, z) && !insideStart(player.x, player.y, player.z)) startBroke();
+        // MultiPlayerGameMode#tick sends the slot ahead of the next tick's movement, not of the START's own.
+        if (start.awaitsSlot && (start.tickEnds > 0 || !someSlotBreaks())) return;
+        if (!insideStart(x, y, z) || insideStart(player.x, player.y, player.z)) return;
+        start.awaitsSlot = false;
+        startBroke();
+    }
+
+    private boolean someSlotBreaks() {
+        var storage = player.getInventory().inventory.getInventoryStorage();
+        for (int slot = 0; slot < 9; slot++) {
+            SimItemStack item = storage.getItem(Inventory.HOTBAR_OFFSET + slot);
+            if (BlockBreakSpeed.getBlockDamage(player, item, start.cell.listed, start.mining) >= 1) return true;
+        }
+        return false;
     }
 
     private boolean insideStart(double x, double y, double z) {
@@ -145,6 +189,7 @@ public final class DeclaredPlacements {
     private void startBroke() {
         Start broke = start;
         start = null;
+        if (broke.awaitsSlot) return;
         var world = player.compensatedWorld;
         int state = world.getBlockStateIdAt(broke.position);
         if (state != broke.cell.listed && (broke.useAnswered || state != broke.cell.own)) return;
@@ -158,7 +203,10 @@ public final class DeclaredPlacements {
     }
 
     public void tickEnded() {
-        if (start != null) start.tickEnded = true;
+        if (start == null) return;
+        start.tickEnded = true;
+        // The START's tick and the next one send its slot.
+        if (start.awaitsSlot && ++start.tickEnds == 2) start = null;
     }
 
     /** An acknowledgement of {@code sequence} written ahead of the ping {@code transaction}. */

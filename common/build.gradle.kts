@@ -234,8 +234,6 @@ tasks.test {
     useJUnitPlatform()
     // The combined transport/replay fixtures share the offline worker heap.
     maxHeapSize = "2g"
-    // One JVM for the whole suite runs out of compressed class space part-way and silently skips the rest.
-    forkEvery = 50
     // Run with -PtestForks=<n> to share the classes among n JVMs, each with a heap of its own.
     maxParallelForks = providers.gradleProperty("testForks").map(String::toInt).getOrElse(1)
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
@@ -244,10 +242,6 @@ tasks.test {
     }
     System.getProperty("cultac.updatePlayerTextGoldens")?.let {
         systemProperty("cultac.updatePlayerTextGoldens", it)
-    }
-    // What ConfigFolderParityTest compares this build with; it says how to use them.
-    for (name in listOf("cultac.earlierBuild", "cultac.configFolders")) {
-        System.getProperty(name)?.let { systemProperty(name, it) }
     }
     include("**/*Test.class")
     exclude("**/*$*")

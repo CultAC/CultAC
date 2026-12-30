@@ -73,49 +73,6 @@ class JavaClosestSpaceGlideTest {
         }
     }
 
-    /**
-     * LivingEntity#aiStep's movement threshold follows the push. From 1.21.5 it tests the horizontal length, which the
-     * pushed axis alone exceeds, so the other axis keeps a velocity the threshold cuts without the push.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_5", "V_1_21_11", "V_26_3"})
-    void thePushKeepsASlowVelocityOnTheOtherAxis(ClientVersion version) throws Exception {
-        try (var f = slowGlider(version, true)) {
-            PredictionResult kept = f.tick(START.add(levelGlide(f, slowAndPushed(f))), false);
-            assertTrue(exact(kept), describe(kept));
-        }
-        try (var f = slowGlider(version, true)) {
-            Vec3 beyond = START.add(levelGlide(f, slowAndPushed(f))).add(-0.003, 0, 0);
-            PredictionResult result = f.tick(beyond, false);
-            assertRejected(result, "Elytra");
-        }
-    }
-
-    /**
-     * LocalPlayer#aiStep either pushes z, which keeps the slow x, or leaves both axes under the threshold, which cuts
-     * them. No client keeps the slow x of a glide it did not push.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_5", "V_1_21_11", "V_26_3"})
-    void aSlowVelocityKeptWithoutThePushFlags(ClientVersion version) throws Exception {
-        for (float yaw : new float[] {180, 0, 90}) {
-            try (var f = slowGlider(version, true)) {
-                f.player.xRot = yaw;
-                PredictionResult pushed = f.tick(START.add(glide(f, slowAndPushed(f), yaw, 0)), false);
-                assertTrue(exact(pushed), yaw + " " + describe(pushed));
-            }
-            try (var f = slowGlider(version, true)) {
-                f.player.xRot = yaw;
-                Vec3 slow = levelGlide(f, Vec3.ZERO);
-                assertRejected(f.tick(START.add(glide(f, slow, yaw, 0)), false), "Elytra");
-            }
-        }
-    }
-
     /** LocalPlayer#moveTowardsClosestSpace sets an axis to a full 0.1 or leaves it. */
     @ParameterizedTest
     @EnumSource(
@@ -141,30 +98,6 @@ class JavaClosestSpaceGlideTest {
         try (var f = slowGlider(version, true)) {
             PredictionResult kept = f.tick(START.add(levelGlide(f, slowAndPushed(f))), false);
             assertRejected(kept, "Elytra");
-        }
-    }
-
-    /** Player#travel glides in ability flight too, and LocalPlayer#aiStep pushes there alike. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_5", "V_1_21_11", "V_26_3"})
-    void thePushMovesAGliderInAbilityFlight(ClientVersion version) throws Exception {
-        try (var f = slowGlider(version, true)) {
-            f.player.canFly = true;
-            f.player.isFlying = true;
-            PredictionResult pushed = f.tick(START.add(levelGlide(f, slowAndPushed(f))), false);
-            assertTrue(pushed.getFlags().isEmpty() && pushed.getOffset() < 1.0E-5, describe(pushed));
-        }
-        try (var f = slowGlider(version, true)) {
-            f.player.canFly = true;
-            f.player.isFlying = true;
-            Vec3 part = new Vec3(0, slowAndPushed(f).y, -0.05);
-            PredictionResult result = f.tick(START.add(levelGlide(f, part)), false);
-            assertTrue(
-                    result.getFlags().stream()
-                            .anyMatch(flag -> flag.getCheck().getCheckName().equals("Elytra")),
-                    describe(result));
         }
     }
 

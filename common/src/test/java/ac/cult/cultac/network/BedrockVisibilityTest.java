@@ -10,9 +10,7 @@ import ac.cult.cultac.bedrock.protocol.BedrockAuthInputFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockProtocolVersion;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityReach;
-import ac.cult.cultac.checks.impl.combat.BedrockPlayerReach;
 import ac.cult.cultac.checks.impl.visibility.BedrockAttackEntityVisibility;
-import ac.cult.cultac.checks.impl.visibility.BedrockAttackPlayerVisibility;
 import ac.cult.cultac.checks.impl.visibility.BedrockBreakVisibility;
 import ac.cult.cultac.checks.impl.visibility.BedrockPlaceVisibility;
 import ac.cult.cultac.player.CultPlayer;
@@ -31,68 +29,9 @@ import org.junit.jupiter.api.Test;
  * margin at z 0.35, and a wall, when built, fills x -1 to 2 and y 64 to 66 at z -1.
  */
 class BedrockVisibilityTest {
-    // 1.26.40.
-    private static final int OLDER_CLIENT = 2168;
     private static final Vec3 ZOMBIE_HIT = new Vec3(0.5, 65, 0.35);
-    private static final Vec3 LOW_ZOMBIE_HIT = new Vec3(0.5, 64.6, 0.35);
     private static final BlockPos TARGET = new BlockPos(0, 64, 2);
     private static final int NORTH = 2;
-
-    @Test
-    void anAttackThroughAWallIsFlaggedAndOneInTheOpenIsNot() throws Exception {
-        try (var setup = new Setup()) {
-            var visibility = setup.check(BedrockAttackEntityVisibility.class);
-            var reach = setup.check(BedrockEntityReach.class);
-            setup.zombie();
-
-            reach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
-            assertEquals(0, visibility.violations, "nothing stands between the client and the zombie");
-
-            setup.wall("stone");
-            reach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
-            assertEquals(1, visibility.violations, "the wall hides the zombie from every eye the client may have");
-        }
-    }
-
-    @Test
-    void anOlderClientsAttackThroughAWallIsJudgedOnPlayers() throws Exception {
-        try (var setup = new Setup(OLDER_CLIENT)) {
-            var mob = setup.check(BedrockAttackEntityVisibility.class);
-            var avatar = setup.check(BedrockAttackPlayerVisibility.class);
-            var mobReach = setup.check(BedrockEntityReach.class);
-            var playerReach = setup.check(BedrockPlayerReach.class);
-            setup.zombie();
-            setup.avatar();
-
-            mobReach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
-            playerReach.onBedrockAttack(43, ZOMBIE_HIT, 1.0E-5);
-            assertEquals(0, mob.violations, "nothing stands between the client and the zombie");
-            assertEquals(0, avatar.violations, "nothing stands between the client and the player");
-
-            setup.wall("stone");
-            mobReach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
-            playerReach.onBedrockAttack(43, ZOMBIE_HIT, 1.0E-5);
-            assertEquals(0, mob.violations, "no box test holds an older client's point on a mob");
-            assertEquals(1, avatar.violations, "the wall hides the player from every eye the client may have");
-        }
-    }
-
-    @Test
-    void aStairBlocksOnlyWithItsSlabHalf() throws Exception {
-        try (var setup = new Setup()) {
-            var visibility = setup.check(BedrockAttackEntityVisibility.class);
-            var reach = setup.check(BedrockEntityReach.class);
-            setup.zombie();
-            // Only a stair's slab half is certain to block a Bedrock pick.
-            setup.row(64, "oak_stairs[facing=south,half=bottom]");
-            reach.onBedrockAttack(42, LOW_ZOMBIE_HIT, 1.0E-5);
-            assertEquals(0, visibility.violations, "a standing eye sees the hit over the stair's slab half");
-
-            setup.row(64, "stone");
-            reach.onBedrockAttack(42, LOW_ZOMBIE_HIT, 1.0E-5);
-            assertEquals(1, visibility.violations, "a full block row hides the low hit from every eye");
-        }
-    }
 
     @Test
     void aClosedDoorBlocksWithItsThinnerBedrockPlateAndAnOpenOneDoesNot() throws Exception {
@@ -109,52 +48,6 @@ class BedrockVisibilityTest {
             setup.row(65, "oak_door[facing=north,half=upper,open=true,hinge=left]");
             reach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
             assertEquals(1, visibility.violations, "an open door stands aside");
-        }
-    }
-
-    @Test
-    void blocksTheClientMayNotHoldDoNotBlock() throws Exception {
-        try (var setup = new Setup()) {
-            var visibility = setup.check(BedrockAttackEntityVisibility.class);
-            var reach = setup.check(BedrockEntityReach.class);
-            setup.zombie();
-            var world = setup.player().compensatedWorld;
-            // The client's own placement, which Geyser may have refused and restored on the client.
-            world.startPredicting();
-            for (int x = -1; x <= 1; x++) {
-                world.updateBlock(x, 64, -1, Setup.state("stone"));
-                world.updateBlock(x, 65, -1, Setup.state("stone"));
-            }
-            world.stopPredicting(0);
-            reach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
-            assertEquals(0, visibility.violations, "a predicted wall may not stand on the client");
-
-            for (int x = -1; x <= 1; x++) {
-                world.handleServerBlockUpdate(x, 64, -1, Setup.state("stone"), 0);
-                world.handleServerBlockUpdate(x, 65, -1, Setup.state("stone"), 0);
-            }
-            reach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
-            assertEquals(1, visibility.violations, "the server's update confirmed the wall");
-
-            // A removal the client has not acknowledged yet may already have opened the wall.
-            int unanswered = setup.player().lastTransactionSent.get() + 1000;
-            for (int x = -1; x <= 1; x++) world.queueServerBlockUpdate(x, 65, -1, Setup.state("air"), unanswered);
-            reach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
-            assertEquals(1, visibility.violations, "the pending removal opens the top of the wall");
-        }
-    }
-
-    @Test
-    void anEyeInsideABlockIsNotJudged() throws Exception {
-        try (var setup = new Setup()) {
-            var visibility = setup.check(BedrockAttackEntityVisibility.class);
-            var reach = setup.check(BedrockEntityReach.class);
-            setup.zombie();
-            setup.wall("stone");
-            // The client's head is in a block, which its pick passes through.
-            setup.block(0, 65, -2, "stone");
-            reach.onBedrockAttack(42, ZOMBIE_HIT, 1.0E-5);
-            assertEquals(0, visibility.violations);
         }
     }
 

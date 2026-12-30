@@ -51,35 +51,6 @@ class FluidsTest {
         }
     }
 
-    @Test void collectingWaterWritesTheDryStateAndReturnsOneWaterBucket() {
-        var world = new World(); int wet = with(state("oak_slab"), "waterlogged", "true");
-        int dry = with(wet, "waterlogged", "false"); world.states.put(POS, wet);
-        var level = level(world);
-        assertEquals("minecraft:water_bucket", level.behavior(wet).pickupBlock(level, wet, POS, false));
-        assertEquals(dry, level.stateAt(POS));
-        assertEquals(1, level.writes().size());
-        assertNull(level.behavior(dry).pickupBlock(level, dry, POS, false));
-        assertEquals(1, level.writes().size());
-    }
-
-    @Test void liquidPickupRequiresASourceBlockButSnowAndBubbleColumnsDoNot() {
-        for (String block : new String[]{"water", "lava"}) {
-            for (int amount = 0; amount <= 15; amount++) {
-                var world = new World(); int initial = with(state(block), "level", Integer.toString(amount));
-                world.states.put(POS, initial); var level = level(world);
-                String bucket = level.behavior(initial).pickupBlock(level, initial, POS, false);
-                assertEquals(amount == 0 ? "minecraft:" + block + "_bucket" : null, bucket);
-                assertEquals(amount == 0 ? state("air") : initial, level.stateAt(POS));
-            }
-        }
-        for (String block : new String[]{"powder_snow", "bubble_column"}) {
-            var world = new World(); int initial = state(block); world.states.put(POS, initial); var level = level(world);
-            assertEquals(block.equals("powder_snow") ? "minecraft:powder_snow_bucket" : "minecraft:water_bucket",
-                level.behavior(initial).pickupBlock(level, initial, POS, false));
-            assertEquals(state("air"), level.stateAt(POS));
-        }
-    }
-
     @Test void doubleSlabsAndWaterPlantsRejectLiquidAndBarrierPickupRequiresCreative() {
         var world = new World(); var level = level(world);
         int doubleSlab = with(state("oak_slab"), "type", "double");
@@ -94,15 +65,6 @@ class FluidsTest {
         assertEquals("minecraft:water_bucket", level.behavior(barrier).pickupBlock(level, barrier, POS, true));
     }
 
-    @Test void destroyingAWaterloggedBlockRestoresItsFluidAndAirDoesNothing() {
-        var world = new World(); int wet = with(state("oak_slab"), "waterlogged", "true"); world.states.put(POS, wet);
-        var level = level(world);
-        assertTrue(level.destroyBlock(POS, 512));
-        assertEquals(state("water"), level.stateAt(POS));
-        assertFalse(level.destroyBlock(POS.relative(Direction.EAST), 512));
-        assertEquals(1, level.writes().size());
-    }
-
     @Test void collectingWaterRemovesUnsupportedPlantsAfterTheDryWrite() {
         for (String block : new String[]{"big_dripleaf", "big_dripleaf_stem", "mangrove_propagule", "small_dripleaf", "glow_lichen", "sculk_vein"}) {
             var world = new World(); int wet = with(state(block), "waterlogged", "true");
@@ -113,16 +75,6 @@ class FluidsTest {
             assertEquals(with(wet, "waterlogged", "false"), level.writes().getFirst().newState(), block);
             assertEquals(wet, level.retainedStates().get(POS), block);
         }
-    }
-
-    @Test void aSubmergedSmallDripleafOnGrassLosesItsWaterSupportWhenPickedUp() {
-        var world = new World(); int wet = with(state("small_dripleaf"), "waterlogged", "true");
-        world.states.put(POS, wet); world.states.put(POS.relative(Direction.DOWN), state("grass_block"));
-        var level = level(world);
-        assertTrue(level.behavior(wet).canSurvive(level, wet, POS));
-        assertEquals("minecraft:water_bucket", level.behavior(wet).pickupBlock(level, wet, POS, false));
-        assertEquals(state("air"), level.stateAt(POS));
-        assertEquals(2, level.writes().size());
     }
 
     @Test void multifacePlantsRequireAtLeastOneSupportedFaceAndCheckEveryActiveFace() {

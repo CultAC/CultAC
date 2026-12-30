@@ -101,7 +101,7 @@ public final class CompanionGrimAPI implements GrimAbstractAPI {
 
     /** Main thread; attaches the session to the player's user, creating it when the session is READY before join. */
     CompanionUser open(CompanionSession session) {
-        CompanionUser user = join(session.player());
+        CompanionUser user = join((Player) session.player());
         user.attach(session);
         return user;
     }

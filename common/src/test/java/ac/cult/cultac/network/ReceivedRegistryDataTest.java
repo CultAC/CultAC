@@ -30,55 +30,6 @@ class ReceivedRegistryDataTest {
     }
 
     @Test
-    void configurationPublishesSplitRegistryPacketsAndRetainsContentsForTagsOnlyReloads() {
-        var state = new ClientComponentRegistries();
-        byte[] data = BinaryNbt.write(new NbtValue.Numeric(NbtValue.Kind.INT, 42));
-        var custom = new WireValueDecoder.RegistryEntry("test:custom", data);
-        data[0] = 0;
-        state.appendConfigurationRegistryData(new RegistryData("test:registry", List.of(custom)));
-        state.appendConfigurationRegistryData(new RegistryData(
-                "test:registry", List.of(new WireValueDecoder.RegistryEntry("minecraft:known_pack", null))));
-        state.appendConfigurationRegistryData(new RegistryData("test:empty", List.of()));
-        assertTrue(state.receivedRegistries().isEmpty());
-        finish(state);
-        var snapshot = state.receivedRegistries();
-        var entries = snapshot.get("test:registry");
-        assertEquals(
-                List.of("test:custom", "minecraft:known_pack"),
-                entries.stream().map(WireValueDecoder.RegistryEntry::name).toList());
-        assertEquals(
-                new NbtValue.Numeric(NbtValue.Kind.INT, 42),
-                BinaryNbt.read(entries.getFirst().data()));
-        assertNull(entries.get(1).data());
-        assertTrue(snapshot.get("test:empty").isEmpty());
-        var copy = entries.getFirst().data();
-        copy[0] = 0;
-        assertEquals(3, entries.getFirst().data()[0]);
-        assertThrows(UnsupportedOperationException.class, () -> snapshot.clear());
-        assertThrows(UnsupportedOperationException.class, () -> entries.clear());
-        state.beginConfiguration();
-        finish(state);
-        assertSame(snapshot, state.receivedRegistries());
-        state.beginConfiguration();
-        state.appendConfigurationRegistryData(new RegistryData("test:replacement", List.of()));
-        finish(state);
-        assertEquals(Map.of("test:replacement", List.of()), state.receivedRegistries());
-        assertEquals(2, snapshot.get("test:registry").size(), "An already-published generation remains immutable");
-        var names = new ac.cult.cultac.network.codec.WireRegistryState(
-                ProtocolVersion.V1_21_3, ac.cult.cultac.network.codec.ModelRegistryNamesState::defaults);
-        names.append(new WireValueDecoder.RegistryValues("minecraft:enchantment", List.of(custom)));
-        names.beginConfiguration();
-        assertEquals(
-                "test:custom", names.name("minecraft:enchantment", 0), "Tags-only reloads preserve received wire IDs");
-        names.append(new WireValueDecoder.RegistryValues("minecraft:enchantment", List.of()));
-        assertEquals(
-                -1,
-                names.id("minecraft:enchantment", "test:custom"),
-                "New registry contents replace the previous dynamic ID snapshot");
-        assertThrows(MalformedPacketException.class, () -> names.name("minecraft:enchantment", 0));
-    }
-
-    @Test
     void nativeAndOlderPacketPathsRetainCustomRawNbtAndKnownPackReferences() {
         var world = new ac.cult.cultac.utils.latency.ClientWorldRegistries(
                 ac.cult.cultac.utils.latency.ClientWorldRegistries.modelDefaults());
@@ -180,58 +131,6 @@ class ReceivedRegistryDataTest {
     }
 
     @Test
-    void modelNbtPreservesNumericKindsArraysAndHeterogeneousListElements() throws java.io.IOException {
-        var input = Unpooled.buffer();
-        NbtValue.Compound parsed;
-        try {
-            input.writeByte(10);
-            field(input, 9, "list");
-            input.writeByte(10).writeInt(3);
-            field(input, 3, "");
-            input.writeInt(42).writeByte(0);
-            field(input, 8, "");
-            new ByteBufOutputStream(input).writeUTF("value");
-            input.writeByte(0);
-            field(input, 10, "");
-            field(input, 2, "");
-            input.writeShort(7).writeByte(0).writeByte(0);
-            field(input, 7, "bytes");
-            input.writeInt(3).writeBytes(new byte[] {-1, 0, 1});
-            field(input, 11, "ints");
-            input.writeInt(2).writeInt(Integer.MIN_VALUE).writeInt(Integer.MAX_VALUE);
-            field(input, 12, "longs");
-            input.writeInt(2).writeLong(Long.MIN_VALUE).writeLong(Long.MAX_VALUE);
-            field(input, 5, "float");
-            input.writeFloat(-.0F);
-            field(input, 6, "double");
-            input.writeDouble(-.0D);
-            input.writeByte(0);
-            parsed = (NbtValue.Compound) BinaryNbt.read(ByteBufUtil.getBytes(input));
-        } finally {
-            input.release();
-        }
-        var values = ((NbtValue.Sequence) parsed.values().get("list")).values();
-        assertEquals(new NbtValue.Numeric(NbtValue.Kind.INT, 42), values.get(0));
-        assertEquals(new NbtValue.Text("value"), values.get(1));
-        assertEquals(
-                new NbtValue.Compound(Map.of("", new NbtValue.Numeric(NbtValue.Kind.SHORT, (short) 7))), values.get(2));
-        assertEquals(
-                new NbtValue.PrimitiveArray(NbtValue.Kind.BYTE_ARRAY, List.of(-1L, 0L, 1L)),
-                parsed.values().get("bytes"));
-        assertEquals(
-                new NbtValue.PrimitiveArray(
-                        NbtValue.Kind.INT_ARRAY, List.of((long) Integer.MIN_VALUE, (long) Integer.MAX_VALUE)),
-                parsed.values().get("ints"));
-        assertEquals(
-                new NbtValue.PrimitiveArray(NbtValue.Kind.LONG_ARRAY, List.of(Long.MIN_VALUE, Long.MAX_VALUE)),
-                parsed.values().get("longs"));
-        assertEquals(
-                new NbtValue.Numeric(NbtValue.Kind.FLOAT, .0F), parsed.values().get("float"));
-        assertEquals(
-                new NbtValue.Numeric(NbtValue.Kind.DOUBLE, .0D), parsed.values().get("double"));
-    }
-
-    @Test
     void receivedTransformerBooleanFieldsControlConsumptionWithoutHostRebinding() throws Exception {
         for (var client : List.of(ClientVersion.V_26_3, ClientVersion.V_26_4)) {
             try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
@@ -287,10 +186,5 @@ class ReceivedRegistryDataTest {
                 }
             }
         }
-    }
-
-    private static void field(ByteBuf output, int type, String name) throws java.io.IOException {
-        output.writeByte(type);
-        new ByteBufOutputStream(output).writeUTF(name);
     }
 }

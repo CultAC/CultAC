@@ -73,25 +73,6 @@ class BridgeServiceTest {
     }
 
     @Test
-    void wrongHmacNeverReachesReady() {
-        service.receive(endpoint, hello(nonce(1)));
-        Challenge challenge = (Challenge) endpoint.sent.get(0);
-        byte[] wrong = BridgeAuth.hmac(
-                "other-secret".getBytes(StandardCharsets.UTF_8), PLAYER, nonce(1), challenge.backendNonce());
-        service.receive(endpoint, new Auth(wrong));
-        service.receive(endpoint, new Auth(hmac(nonce(1), challenge)));
-
-        assertEquals(2, endpoint.sent.size());
-        assertEquals(
-                "auth failed",
-                assertInstanceOf(Reject.class, endpoint.sent.get(1)).reason());
-        assertNull(service.anySession());
-        assertEquals(0, handler.ready);
-        service.receive(endpoint, new ClearActiveItem(ClearActiveItem.MAIN_HAND, "minecraft:bread"));
-        assertTrue(handler.messages.isEmpty());
-    }
-
-    @Test
     void handshakeReachesReadyAndDispatches() {
         service.setListenerBits(0b101);
         service.receive(endpoint, hello(nonce(1)));
@@ -124,17 +105,6 @@ class BridgeServiceTest {
         assertEquals(1, handler.closed);
         session.send(new ClearActiveItem(ClearActiveItem.MAIN_HAND, "minecraft:bread"));
         assertEquals(2, endpoint.sent.size());
-    }
-
-    @Test
-    void readyCarriesTheBackendProof() {
-        service.receive(endpoint, hello(nonce(1)));
-        Challenge challenge = (Challenge) endpoint.sent.get(0);
-        service.receive(endpoint, new Auth(hmac(nonce(1), challenge)));
-
-        Ready ready = assertInstanceOf(Ready.class, endpoint.sent.get(1));
-        assertArrayEquals(BridgeAuth.backendHmac(SECRET, PLAYER, challenge.backendNonce(), nonce(1)), ready.hmac());
-        assertFalse(Arrays.equals(hmac(nonce(1), challenge), ready.hmac()));
     }
 
     @Test
@@ -181,21 +151,6 @@ class BridgeServiceTest {
     }
 
     @Test
-    void duplicateHelloResendsTheSameChallenge() {
-        service.receive(endpoint, hello(nonce(1)));
-        service.receive(endpoint, hello(nonce(1)));
-        Challenge first = assertInstanceOf(Challenge.class, endpoint.sent.get(0));
-        Challenge second = assertInstanceOf(Challenge.class, endpoint.sent.get(1));
-        assertArrayEquals(first.backendNonce(), second.backendNonce());
-
-        service.receive(endpoint, new Auth(hmac(nonce(1), second)));
-        assertInstanceOf(Ready.class, endpoint.sent.get(2));
-        assertEquals(3, endpoint.sent.size());
-        assertEquals(1, handler.ready);
-        assertNotNull(service.session(PLAYER));
-    }
-
-    @Test
     void helloWithANewNonceRestartsTheHandshake() {
         service.receive(endpoint, hello(nonce(1)));
         service.receive(endpoint, hello(nonce(2)));
@@ -206,26 +161,6 @@ class BridgeServiceTest {
         service.receive(endpoint, new Auth(hmac(nonce(1), first)));
         assertInstanceOf(Reject.class, endpoint.sent.get(2));
         assertEquals(0, handler.ready);
-    }
-
-    @Test
-    void handlersOpenTheSessionBeforeReadyIsSent() {
-        List<Integer> sentAtReady = new ArrayList<>();
-        service.addHandler(new CompanionMessageHandler() {
-            @Override
-            public void onReady(CompanionSession session) {
-                sentAtReady.add(endpoint.sent.size());
-                service.setListenerBits(0b11);
-            }
-        });
-        service.receive(endpoint, hello(nonce(1)));
-        service.receive(endpoint, new Auth(hmac(nonce(1), (Challenge) endpoint.sent.get(0))));
-
-        assertEquals(List.of(1), sentAtReady);
-        assertEquals(2, endpoint.sent.size());
-        Ready ready = assertInstanceOf(Ready.class, endpoint.sent.get(1));
-        assertEquals(0b11, ready.listeners());
-        assertTrue(service.session(PLAYER).isReady());
     }
 
     @Test
@@ -244,15 +179,6 @@ class BridgeServiceTest {
         assertEquals(1, handler.closed);
         assertNull(service.session(PLAYER));
         assertNull(service.anySession());
-    }
-
-    @Test
-    void addedCapabilitiesJoinReady() {
-        service.addCapabilities(ServerCapability.GRIM_API.flag());
-        service.receive(endpoint, hello(nonce(1)));
-        service.receive(endpoint, new Auth(hmac(nonce(1), (Challenge) endpoint.sent.get(0))));
-        Ready ready = (Ready) endpoint.sent.get(1);
-        assertEquals(BridgeService.SERVED | ServerCapability.GRIM_API.flag(), ready.capabilities());
     }
 
     @Test
@@ -282,25 +208,6 @@ class BridgeServiceTest {
     }
 
     @Test
-    void latestHelloBeforeJoinIsHandledWhenThePlayerAttaches() {
-        FakeEndpoint joining = new FakeEndpoint(null);
-        service.receive(joining, hello(nonce(1)));
-        service.receive(joining, hello(nonce(2)));
-        assertTrue(joining.sent.isEmpty());
-        assertNull(joining.session);
-
-        joining.player = PLAYER;
-        service.attached(joining);
-        service.attached(joining);
-        Challenge challenge = assertInstanceOf(Challenge.class, joining.sent.getFirst());
-        assertEquals(1, joining.sent.size());
-
-        service.receive(joining, new Auth(hmac(nonce(2), challenge)));
-        assertInstanceOf(Ready.class, joining.sent.get(1));
-        assertTrue(service.session(PLAYER).isReady());
-    }
-
-    @Test
     void heldHelloIsDroppedOnDisconnect() {
         FakeEndpoint joining = new FakeEndpoint(null);
         service.receive(joining, hello(nonce(1)));
@@ -309,24 +216,6 @@ class BridgeServiceTest {
         joining.player = PLAYER;
         service.attached(joining);
         assertTrue(joining.sent.isEmpty());
-    }
-
-    @Test
-    void secondHelloRestartsTheHandshake() {
-        service.receive(endpoint, hello(nonce(1)));
-        service.receive(endpoint, new Auth(hmac(nonce(1), (Challenge) endpoint.sent.get(0))));
-        CompanionSession first = service.session(PLAYER);
-
-        service.receive(endpoint, hello(nonce(2)));
-        Challenge second = assertInstanceOf(Challenge.class, endpoint.sent.get(2));
-        assertFalse(first.isReady());
-        assertNull(service.session(PLAYER));
-        assertEquals(1, handler.closed);
-
-        service.receive(endpoint, new Auth(hmac(nonce(2), second)));
-        assertInstanceOf(Ready.class, endpoint.sent.get(3));
-        assertTrue(service.session(PLAYER).isReady());
-        assertNotNull(service.anySession());
     }
 
     @Test

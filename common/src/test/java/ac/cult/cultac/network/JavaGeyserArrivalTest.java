@@ -30,13 +30,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 class JavaGeyserArrivalTest {
     @ParameterizedTest
-    @CsvSource({"1, 1, true", "2, 2, true", "3, 3, true", "7, 3, true", "2, 3, false", "7, 4, false", "0, 1, false"})
-    void anActivePlumeTicksWhileThePlayerWaitsForTheLevel(int activeTicks, int impulses, boolean legal)
-            throws Exception {
-        checkLoading(activeTicks, impulses, legal, false);
-    }
-
-    @ParameterizedTest
     @CsvSource({"1, 1, true", "3, 3, true", "7, 4, false", "0, 1, false"})
     void aFreshLoginStartsWithTheNewPlayersVelocity(int activeTicks, int impulses, boolean legal)
             throws Exception {

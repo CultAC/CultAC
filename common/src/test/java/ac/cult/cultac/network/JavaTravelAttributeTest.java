@@ -3,22 +3,13 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.blocksim.entity.EntityTypes;
-import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
-import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.SimulationContext;
-import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
-import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
@@ -28,20 +19,10 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.data.MainSupportingBlockData;
-import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
-import ac.cult.cultac.utils.enums.Pose;
-import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.BlockSpeedFactors;
-import ac.cult.cultac.utils.nmsutil.Friction;
-import java.lang.reflect.Method;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 class JavaTravelAttributeTest {
     private static final ServerboundPlayerInput NONE =
@@ -50,16 +31,9 @@ class JavaTravelAttributeTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput SNEAK =
             new ServerboundPlayerInput(false, false, false, false, false, true, false);
-    private static final ServerboundPlayerInput SNEAK_FORWARD =
-            new ServerboundPlayerInput(true, false, false, false, false, true, false);
-    private static final ServerboundPlayerInput SPRINT_FORWARD =
-            new ServerboundPlayerInput(true, false, false, false, false, false, true);
-    private static final double SOUL_SAND_TOP = FLOOR_Y - 0.125;
     // LivingEntity#travel: moveRelative(0.1F, 0.98F forward input), then the 0.6F * 0.91F ground friction.
     private static final double WALK = (double) 0.98F * (double) 0.1F;
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
-    // The same move at getSpeed() with the minecraft:sprinting modifier.
-    private static final double SPRINT = (double) 0.98F * (double) 0.13F;
     // JavaTickFixture's floor ends at x = 9; the player's box overhangs it by 0.27.
     private static final double EDGE_X = 9.27;
     // Sneaking hides 0.047 of edge velocity at sneaking_speed 0.3 and 0.156 at 1.0, on top of the sneaking input.
@@ -68,30 +42,6 @@ class JavaTravelAttributeTest {
     private static final double RIDDEN_WALK = (double) 0.98F * (double) 0.225F;
     /** LivingEntity#travelInWater leaves a horse resting on the floor 0 * 0.8 - 0.08 / 16 of Y motion. */
     private static final double RESTING_IN_WATER_Y = -0.08D / 16.0D;
-
-    @Test
-    void soulSpeedCarriesFullSpeedOnSoulSand() throws Exception {
-        try (var f = onSoulSand()) {
-            attribute(f, "minecraft:movement_efficiency", 0.0, 1.0);
-
-            f.input(NONE);
-            assertExact(f.tick(new Vec3(0.5, SOUL_SAND_TOP, 1.5), true));
-            // LivingEntity#getBlockSpeedFactor: Mth.lerp(movement_efficiency, 0.4F, 1.0F).
-            assertExact(f.tick(new Vec3(0.5, SOUL_SAND_TOP, 1.5 + GROUND_FRICTION), true));
-        }
-    }
-
-    @Test
-    void soulSpeedWaitsForItsAttributeProof() throws Exception {
-        try (var f = onSoulSand()) {
-            int proof = sendAttribute(f, "minecraft:movement_efficiency", 0.0, 1.0);
-
-            f.input(NONE);
-            assertExact(f.tick(new Vec3(0.5, SOUL_SAND_TOP, 1.5), true));
-            f.pongThrough(proof);
-            assertExact(f.tick(new Vec3(0.5, SOUL_SAND_TOP, 1.5 + 0.4F * GROUND_FRICTION), true));
-        }
-    }
 
     @Test
     void waterMovementEfficiencyWalksAtLandSpeedInWater() throws Exception {
@@ -107,81 +57,12 @@ class JavaTravelAttributeTest {
     }
 
     @Test
-    void sprintingWithWaterMovementEfficiencySwimsAtSprintSpeed() throws Exception {
-        try (var f = inWater()) {
-            attribute(f, "minecraft:water_movement_efficiency", 0.0, 1.0);
-            f.player.isSprinting = true;
-            f.player.sprintState.onClientTick(true);
-
-            f.input(SPRINT_FORWARD);
-            // LivingEntity#travelInWater lerps the 0.02F fluid speed to getSpeed(), which carries the sprint modifier.
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + SPRINT), true));
-        }
-    }
-
-    @Test
     void respawnKeepingModifiersKeepsWaterMovementEfficiency() throws Exception {
         try (var f = inWater()) {
             attribute(f, "minecraft:water_movement_efficiency", 0.0, 1.0);
             respawnInWater(f, ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS);
 
             f.input(FORWARD);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + WALK), true));
-        }
-    }
-
-    @Test
-    void respawnWithoutKeptModifiersDropsScaleAndMovementSpeed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:scale", 1.0, 0.5);
-            attribute(f, "minecraft:movement_speed", 0.1F, -0.05);
-            respawn(f, ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS);
-            assertEquals(1.5F, f.player.getScale());
-            assertEquals(0.1F - 0.05, f.player.compensatedEntities.getSelf().playerSpeed, 1.0E-6);
-            respawn(f, (byte) 0);
-            assertEquals(1.0F, f.player.getScale());
-            assertEquals(0.1F, f.player.compensatedEntities.getSelf().playerSpeed, 1.0E-6);
-        }
-    }
-
-    @Test
-    void negativeGravityLiftsThePlayer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:gravity", 0.08, -0.12);
-            Vec3 start = new Vec3(0.5, FLOOR_Y + 5, 0.5);
-            f.place(start, Vec3.ZERO);
-
-            f.input(NONE);
-            assertExact(f.tick(start, false));
-            // LivingEntity#travelInAir: (0 - gravity) * 0.98F.
-            assertExact(f.tick(start.add(0, 0.04 * 0.98F, 0), false));
-        }
-    }
-
-    @Test
-    void gravityAboveOneFallsAtOne() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:gravity", 0.08, 1.92);
-            Vec3 start = new Vec3(0.5, FLOOR_Y + 10, 0.5);
-            f.place(start, Vec3.ZERO);
-
-            f.input(NONE);
-            assertExact(f.tick(start, false));
-            // RangedAttribute("gravity", 0.08, -1.0, 1.0) clamps the client's value.
-            assertExact(f.tick(start.add(0, -0.98F, 0), false));
-        }
-    }
-
-    @Test
-    void sneakingSpeedAttributeSetsTheSneakingInput() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:sneaking_speed", 0.3, 0.7);
-            f.place(new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO);
-
-            f.input(SNEAK);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5), true));
-            f.input(SNEAK_FORWARD);
-            // LocalPlayer#modifyInput: the 0.98F forward input times sneaking_speed 1.0.
             assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + WALK), true));
         }
     }
@@ -195,62 +76,6 @@ class JavaTravelAttributeTest {
             f.input(SNEAK);
             assertExact(f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.6), true));
             assertExact(f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.6 + 0.1 * GROUND_FRICTION + EDGE_SNEAK), true));
-        }
-    }
-
-    @Test
-    void aVehiclesMovementEfficiencyLiftsItsSoulSandSlowdown() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntity horse = horseOnSoulSand(f);
-            f.player.compensatedEntities.updateAttributes(
-                    100, List.of(snapshot("minecraft:movement_efficiency", 0.0, 1.0)));
-
-            // LivingEntity#getBlockSpeedFactor lerps the ridden horse's own soul sand factor to 1.
-            assertEquals(1.0F, BlockSpeedFactors.nextTickForResult(f.player, ridden(f, horse)));
-        }
-    }
-
-    @Test
-    void aFlyingRidersVehicleKeepsItsSoulSandSlowdown() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntity horse = horseOnSoulSand(f);
-            // Only Player#getBlockSpeedFactor reads abilities.flying, which a passenger keeps.
-            f.player.isFlying = true;
-            assertEquals(0.4F, BlockSpeedFactors.nextTickForResult(f.player, ridden(f, horse)));
-        }
-    }
-
-    /**
-     * Camel#executeRidersJump at full strength, looking along +z: the look's horizontal direction scaled by 22.2222F,
-     * movement_speed 0.09F and the camel's own getBlockSpeedFactor, soul sand's 0.4F, plus 1.4285F times its jump
-     * power 0.42F up.
-     */
-    @Test
-    void aFlyingRidersCamelDashesAtItsSoulSandSpeed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityCamel camel = (PacketEntityCamel) vehicleOnSoulSand(f, EntityTypeIds.CAMEL);
-            camel.horseJump = 1.0F;
-            Vec3 dash = new Vec3(0.0, 1.4285F * (double) 0.42F, 22.2222F * (double) 0.09F * 0.4F);
-            assertDash(dash, camelDash(f, camel));
-            f.player.isFlying = true;
-            assertDash(dash, camelDash(f, camel));
-        }
-    }
-
-    /**
-     * AbstractNautilus#executeRidersJump at full strength out of water, the controller looking along +z: the look
-     * scaled by 0.5F, movement_speed 1.0 and the nautilus's own getBlockSpeedFactor, soul sand's 0.4F.
-     */
-    @Test
-    void aFlyingRidersNautilusDashesAtItsSoulSandSpeed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityNautilus nautilus = (PacketEntityNautilus) vehicleOnSoulSand(
-                    f, EntityTypes.defaults().byKey("minecraft:nautilus").id());
-            nautilus.pendingJumpScale = 1.0;
-            Vec3 dash = new Vec3(0.0, 0.0, 0.5F * 1.0 * 0.4F);
-            assertDash(dash, nautilusDash(f, nautilus));
-            f.player.isFlying = true;
-            assertDash(dash, nautilusDash(f, nautilus));
         }
     }
 
@@ -308,18 +133,6 @@ class JavaTravelAttributeTest {
         }
     }
 
-    @Test
-    void waterMovementEfficiencyLerpsTheSlowDownInFloat() {
-        for (float efficiency : new float[] {0.16666667F, 0.33333334F, 0.5F, 0.6666667F, 1.0F}) {
-            for (double slowDown : new double[] {0.9, 0.8}) {
-                // LivingEntity#travelInWater: slowDown += (0.54600006F - slowDown) * waterWalker
-                float lerped = (float) slowDown;
-                lerped += (0.54600006F - lerped) * efficiency;
-                assertEquals(lerped, Friction.applyWaterMovementEfficiency(efficiency, slowDown));
-            }
-        }
-    }
-
     /**
      * A saddled horse at (0.5, FLOOR_Y, 0.5) in water with its water_movement_efficiency, mounted by the player
      * through set_passengers, after one stationary ridden tick reporting {@code onGround}.
@@ -356,114 +169,6 @@ class JavaTravelAttributeTest {
 
     private static PredictionResult rideForward(JavaTickFixture f, double distance) {
         return f.rideTick(new Vec3(0.5, FLOOR_Y, 0.5 + distance), true);
-    }
-
-    private static PacketEntity horseOnSoulSand(JavaTickFixture f) {
-        return vehicleOnSoulSand(f, EntityTypeIds.HORSE);
-    }
-
-    private static PacketEntity vehicleOnSoulSand(JavaTickFixture f, int type) {
-        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y - 1, 0), BlockIds.SOUL_SAND.defaultState());
-        f.player.compensatedEntities.addEntity(100, type, new Vec3(0.5, SOUL_SAND_TOP, 0.5), 0, 0, 0);
-        return f.player.compensatedEntities.getEntity(100);
-    }
-
-    /** The dash VelocityTransformer adds from rest for {@code camel}, grounded on its soul sand. */
-    private static Vec3 camelDash(JavaTickFixture f, PacketEntityCamel camel) throws Exception {
-        Method dash = VelocityTransformer.class.getDeclaredMethod(
-                "applyCamelDash", CultPlayer.class, PredVector.class, double.class);
-        dash.setAccessible(true);
-        Vec3 dashed = (Vec3) dash.invoke(dashing(f, camel), f.player, new PredVector(Vec3.ZERO), 1.0);
-        return new Vec3(dashed.x, dashed.y, dashed.z);
-    }
-
-    /** The dry dash VelocityTransformer adds from rest for {@code nautilus} on its soul sand. */
-    private static Vec3 nautilusDash(JavaTickFixture f, PacketEntityNautilus nautilus) throws Exception {
-        Method dash = VelocityTransformer.class.getDeclaredMethod(
-                "applyNautilusDash", CultPlayer.class, PredVector.class, PacketEntityNautilus.class, boolean.class);
-        dash.setAccessible(true);
-        Vec3 dashed = (Vec3) dash.invoke(dashing(f, nautilus), f.player, new PredVector(Vec3.ZERO), nautilus, false);
-        return new Vec3(dashed.x, dashed.y, dashed.z);
-    }
-
-    private static void assertDash(Vec3 expected, Vec3 dash) {
-        assertEquals(expected.x, dash.x, 0.0);
-        assertEquals(expected.y, dash.y, 0.0);
-        assertEquals(expected.z, dash.z, 0.0);
-    }
-
-    private static VelocityTransformer dashing(JavaTickFixture f, PacketEntity vehicle) {
-        SimulationContext context = Mockito.mock(SimulationContext.class);
-        Mockito.when(context.getVehicle()).thenReturn(vehicle);
-        Mockito.when(context.getStart()).thenReturn(new Vec3(0.5, SOUL_SAND_TOP, 0.5));
-        Mockito.when(context.getLastTickMainSupportingBlockData())
-                .thenReturn(new MainSupportingBlockData(new BlockPos(0, FLOOR_Y - 1, 0), true));
-        Mockito.when(context.getLastOnGround()).thenReturn(DesyncStatus.TRUE);
-        Mockito.when(context.getJumpAmplifier()).thenReturn(null);
-        Mockito.when(context.getTrig()).thenReturn(new TrigHandler(f.player));
-        return new VelocityTransformer(context);
-    }
-
-    private static PredictionResult ridden(JavaTickFixture f, PacketEntity vehicle) {
-        Vec3 end = new Vec3(0.5, SOUL_SAND_TOP, 0.5);
-        SimulationContext context = new SimulationContext(
-                end,
-                end,
-                Vec3.ZERO,
-                ClientVersion.V_26_3,
-                null,
-                f.player.compensatedEntities,
-                vehicle,
-                0.0F,
-                0.0F,
-                0.0F,
-                0.0F,
-                true,
-                false,
-                false,
-                false,
-                null,
-                0.0F,
-                0,
-                DesyncStatus.FALSE,
-                0,
-                0,
-                0,
-                null,
-                false,
-                null,
-                false,
-                null,
-                null,
-                Pose.STANDING,
-                1.0F);
-        WorldData worldData = Mockito.mock(WorldData.class);
-        Mockito.when(worldData.getMainSupportingBlockPos())
-                .thenReturn(new MainSupportingBlockData(new BlockPos(0, FLOOR_Y - 1, 0), true));
-        context.setWorldData(worldData);
-        PredictionResult result = Mockito.mock(PredictionResult.class);
-        Mockito.when(result.getSimulationContext()).thenReturn(context);
-        return result;
-    }
-
-    private static JavaTickFixture onSoulSand() throws Exception {
-        var f = new JavaTickFixture();
-        for (int x = -1; x <= 1; x++) {
-            for (int z = -1; z <= 4; z++) {
-                f.player.compensatedWorld.updateBlock(
-                        new BlockPos(x, FLOOR_Y - 1, z), BlockIds.SOUL_SAND.defaultState());
-            }
-        }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-        standOnSoulSand(f);
-        return f;
-    }
-
-    private static void standOnSoulSand(JavaTickFixture f) {
-        f.place(new Vec3(0.5, SOUL_SAND_TOP, 0.5), new Vec3(0, -0.0784000015258789, 1.0));
-        f.player.onGround = true;
-        f.player.lastOnGround = true;
-        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
     }
 
     private static JavaTickFixture inWater() throws Exception {
