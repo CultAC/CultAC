@@ -1697,6 +1697,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     player.compensatedEntities.fishingRodPulls.add(FishingRodPull.of(
                             player.compensatedEntities.currentMovementBox(owner),
                             hookEntity.pullPositions(player),
+                            hookEntity.attachedFeet(),
                             BoundingBoxSize.getWidth(player, owner),
                             BoundingBoxSize.getHeight(player, owner)));
                 }

@@ -15,6 +15,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -30,6 +31,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHook;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -37,7 +39,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * FishingHook#pullEntity adds 0.1 of the owner's position less the hook's to the hooked player's delta movement. A
- * flying hook moves by its own delta movement every client tick (0.03 gravity first, 0.92 inertia after); one that
+ * flying hook moves by its own delta movement every client tick (0.03 gravity first, 0.92 inertia after) and stops on
+ * the ground and against a wall; one that
  * gains a hooked entity stops, and only its next tick sets it on that entity's Entity#getY(0.8).
  */
 class JavaFishingHookPullTest {
@@ -58,9 +61,12 @@ class JavaFishingHookPullTest {
     private static final Vec3 EDGE_AT = new Vec3(0.5, FLOOR_Y + 2.0, -1.1);
     // Z then X: the axis-wise move passes the corner of the block at (1, -2), which the diagonal ray crosses.
     private static final Vec3 CORNER_AT = new Vec3(0.8, FLOOR_Y + 2.0, -1.4);
-    private static final Vec3 CORNER_VELOCITY = new Vec3(0.5, 0.03, 0.6);
+    private static final Vec3 CORNER_VELOCITY = new Vec3(0.5, 0.05, 0.6);
     // 0.1 of OWNER_AT less the player's Entity#getY(0.8) point, horizontally: the pull of a hook set on the player.
     private static final Vec3 PULL_FROM_THE_PLAYER = new Vec3(0.1 * (3.5 - 0.5), 0.0, 0.0);
+
+    private static final int BYSTANDER = 102;
+    private static final Vec3 TELEPORTED = new Vec3(0.0, 0.0, 4.0);
 
     enum Client {
         V_1_21_11(ProtocolVersion.V26_3, ClientVersion.V_1_21_11),
@@ -117,6 +123,30 @@ class JavaFishingHookPullTest {
             hook(f, OWNER);
             pull(f);
             assertFlags(f.tick(STANDING.add(PULL_FROM_THE_FLOWN_HOOK), true));
+        }
+    }
+
+    /** The hook keeps the place its last tick gave it on the player until its next tick. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aTeleportBetweenTheHooksTickAndThePullPullsBack(Client client) throws Exception {
+        try (var f = onPlayer(client)) {
+            f.teleport(STANDING.add(TELEPORTED), new RelativeFlag(0));
+            pull(f);
+            Vec3 pull = OWNER_AT.subtract(STANDING).scale(0.1);
+            PredictionResult r = f.tick(STANDING.add(TELEPORTED).add(pull), true);
+            assertTrue(exact(r), describe(r));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aPullFromWhereTheTeleportPutThePlayerFlags(Client client) throws Exception {
+        try (var f = onPlayer(client)) {
+            f.teleport(STANDING.add(TELEPORTED), new RelativeFlag(0));
+            pull(f);
+            Vec3 at = STANDING.add(TELEPORTED);
+            assertFlags(f.tick(at.add(OWNER_AT.subtract(at).scale(0.1)), true));
         }
     }
 
@@ -205,35 +235,40 @@ class JavaFishingHookPullTest {
     /** The third step lands the hook on the target, whose move toward the floor checkCollision clips. */
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aHookTheLerpLandsOnAClippedTargetPullsFromThePlayer(Client client) throws Exception {
+    void aHookTheLerpLandsOnTheFloorPullsFromTheFloor(Client client) throws Exception {
         try (var f = flown(client)) {
             ClientHook hook = ClientHook.flown(client);
             Vec3 target = new Vec3(hook.position.x + 0.2, FLOOR_Y + 0.02, hook.position.z + 0.2);
             positionSync(f, target);
-            for (int tick = 0; tick < 3; tick++) assertTrue(exact(f.tick(STANDING, true)));
-            assertFlightUnknown(f);
+            hook.interpolateTo(target);
+            for (int tick = 0; tick < 6; tick++) {
+                assertTrue(exact(f.tick(STANDING, true)));
+                hook.tick();
+                assertHookAt(f, hook);
+            }
+            assertEquals(FLOOR_Y, hook.position.y);
             hook(f, f.player.entityID);
             pull(f);
-            PredictionResult r = f.tick(STANDING.add(PULL_FROM_THE_PLAYER), true);
+            PredictionResult r = f.tick(STANDING.add(hook.pull()), true);
             assertTrue(exact(r), describe(r));
         }
     }
 
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aClippedHookPulledFromWhereItWouldHaveFlownFlags(Client client) throws Exception {
+    void aMoveBeyondThePullFromTheFloorFlags(Client client) throws Exception {
         try (var f = flown(client)) {
             ClientHook hook = ClientHook.flown(client);
             Vec3 target = new Vec3(hook.position.x + 0.2, FLOOR_Y + 0.02, hook.position.z + 0.2);
             positionSync(f, target);
             hook.interpolateTo(target);
-            for (int tick = 0; tick < 3; tick++) {
+            for (int tick = 0; tick < 6; tick++) {
                 assertTrue(exact(f.tick(STANDING, true)));
                 hook.tick();
             }
             hook(f, f.player.entityID);
             pull(f);
-            assertFlags(f.tick(STANDING.add(hook.pull()), true));
+            assertFlags(f.tick(STANDING.add(hook.pull()).add(0.0, 0.0, 0.1), true));
         }
     }
 
@@ -260,14 +295,17 @@ class JavaFishingHookPullTest {
 
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aHookThatMeetsABlockPullsFromThePlayer(Client client) throws Exception {
+    void aHookStoppedByAWallPullsFromTheWall(Client client) throws Exception {
         try (var f = new JavaTickFixture(client.protocol, client.client)) {
-            stone(f, new BlockPos(0, FLOOR_Y + 2, -1));
+            BlockPos wall = new BlockPos(0, FLOOR_Y + 2, -1);
+            stone(f, wall);
             flown(f);
-            assertFlightUnknown(f);
+            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY).beside(wall).afterTick().afterTick();
+            assertEquals(-1.0 - 0.125, hook.position.z, 1.0E-9);
+            assertHookAt(f, hook);
             hook(f, f.player.entityID);
             pull(f);
-            PredictionResult r = f.tick(STANDING.add(PULL_FROM_THE_PLAYER), true);
+            PredictionResult r = f.tick(STANDING.add(hook.pull()), true);
             assertTrue(exact(r), describe(r));
         }
     }
@@ -288,13 +326,15 @@ class JavaFishingHookPullTest {
 
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aFlownHookPullAfterABlockFlags(Client client) throws Exception {
+    void aMoveBeyondThePullFromTheWallFlags(Client client) throws Exception {
         try (var f = new JavaTickFixture(client.protocol, client.client)) {
-            stone(f, new BlockPos(0, FLOOR_Y + 2, -1));
+            BlockPos wall = new BlockPos(0, FLOOR_Y + 2, -1);
+            stone(f, wall);
             flown(f);
+            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY).beside(wall).afterTick().afterTick();
             hook(f, f.player.entityID);
             pull(f);
-            assertFlags(f.tick(STANDING.add(PULL_FROM_THE_FLOWN_HOOK), true));
+            assertFlags(f.tick(STANDING.add(hook.pull()).add(0.0, 0.0, 0.1), true));
         }
     }
 
@@ -335,27 +375,49 @@ class JavaFishingHookPullTest {
     /** The axis-wise move passes the block's corner; only the ray along the delta before gravity meets it. */
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aHookWhoseRayMeetsABlockPullsFromThePlayer(Client client) throws Exception {
+    void aHookWhoseRayMeetsABlockSlowsToTheDistanceSquared(Client client) throws Exception {
         try (var f = new JavaTickFixture(client.protocol, client.client)) {
-            stone(f, new BlockPos(1, FLOOR_Y + 2, -2));
+            BlockPos corner = new BlockPos(1, FLOOR_Y + 2, -2);
+            stone(f, corner);
             flown(f, CORNER_AT, CORNER_VELOCITY);
-            assertFlightUnknown(f);
+            ClientHook hook = new ClientHook(client, CORNER_AT, CORNER_VELOCITY)
+                    .beside(corner)
+                    .afterTick()
+                    .afterTick();
+            assertHookAt(f, hook);
             hook(f, f.player.entityID);
             pull(f);
-            PredictionResult r = f.tick(STANDING.add(PULL_FROM_THE_PLAYER), true);
+            PredictionResult r = f.tick(STANDING.add(hook.pull()), true);
             assertTrue(exact(r), describe(r));
+        }
+    }
+
+    /** ProjectileUtil#getHitResult returns the entity in front of the block, and FishingHook#onHitBlock never runs. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHookThatMeetsAnEntityBeforeTheBlockKeepsItsSpeed(Client client) throws Exception {
+        try (var f = new JavaTickFixture(client.protocol, client.client)) {
+            stone(f, new BlockPos(1, FLOOR_Y + 2, -2));
+            f.addRemotePlayer(BYSTANDER, new Vec3(1.2, FLOOR_Y + 1.0, -1.2), GameMode.SURVIVAL);
+            flown(f, CORNER_AT, CORNER_VELOCITY);
+            assertHookAt(f, ClientHook.flown(client, CORNER_AT, CORNER_VELOCITY));
         }
     }
 
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aRayBlockedPullFromWhereTheHookWouldHaveFlownFlags(Client client) throws Exception {
+    void aMoveBeyondThePullOfASlowedHookFlags(Client client) throws Exception {
         try (var f = new JavaTickFixture(client.protocol, client.client)) {
-            stone(f, new BlockPos(1, FLOOR_Y + 2, -2));
+            BlockPos corner = new BlockPos(1, FLOOR_Y + 2, -2);
+            stone(f, corner);
             flown(f, CORNER_AT, CORNER_VELOCITY);
+            ClientHook hook = new ClientHook(client, CORNER_AT, CORNER_VELOCITY)
+                    .beside(corner)
+                    .afterTick()
+                    .afterTick();
             hook(f, f.player.entityID);
             pull(f);
-            assertFlags(f.tick(STANDING.add(ClientHook.flown(client, CORNER_AT, CORNER_VELOCITY).pull()), true));
+            assertFlags(f.tick(STANDING.add(hook.pull()).add(0.0, 0.0, 0.1), true));
         }
     }
 
@@ -386,35 +448,25 @@ class JavaFishingHookPullTest {
         }
     }
 
-    /** ClientPacketListener sets the hook's onGround from the packet; FishingHook#tick then skips its gravity. */
+    /** ClientPacketListener sets the hook's onGround from the packet; the next FishingHook#tick skips its gravity. */
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aPositionOnGroundInFlightPullsFromThePlayer(Client client) throws Exception {
-        try (var f = flown(client)) {
-            ClientHook hook = ClientHook.flown(client);
-            positionSync(f, hook.position.add(0.3, 0.3, 0.1), true);
-            assertTrue(exact(f.tick(STANDING, true)));
-            assertFlightUnknown(f);
-            hook(f, f.player.entityID);
-            pull(f);
-            PredictionResult r = f.tick(STANDING.add(PULL_FROM_THE_PLAYER), true);
-            assertTrue(exact(r), describe(r));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aPositionOnGroundPulledFromTheGravityFlightFlags(Client client) throws Exception {
+    void aPositionOnGroundInFlightTakesOneTickOfGravityOff(Client client) throws Exception {
         try (var f = flown(client)) {
             ClientHook hook = ClientHook.flown(client);
             Vec3 target = hook.position.add(0.3, 0.3, 0.1);
             positionSync(f, target, true);
             hook.interpolateTo(target);
-            assertTrue(exact(f.tick(STANDING, true)));
-            hook.tick();
+            hook.onGround = true;
+            for (int tick = 0; tick < 3; tick++) {
+                assertTrue(exact(f.tick(STANDING, true)));
+                hook.tick();
+                assertHookAt(f, hook);
+            }
             hook(f, f.player.entityID);
             pull(f);
-            assertFlags(f.tick(STANDING.add(hook.pull()), true));
+            PredictionResult r = f.tick(STANDING.add(hook.pull()), true);
+            assertTrue(exact(r), describe(r));
         }
     }
 
@@ -501,6 +553,14 @@ class JavaFishingHookPullTest {
             pull(f);
             assertFlags(f.tick(STANDING.add(PULL_FROM_THE_FLOWN_HOOK), true));
         }
+    }
+
+    /** A standing client on which the owner's hook sits. */
+    private static JavaTickFixture onPlayer(Client client) throws Exception {
+        JavaTickFixture f = flown(client);
+        hook(f, f.player.entityID);
+        for (int tick = 0; tick < 2; tick++) assertTrue(exact(f.tick(STANDING, true)));
+        return f;
     }
 
     private static Vec3 belowWorld(JavaTickFixture f) {
@@ -637,11 +697,16 @@ class JavaFishingHookPullTest {
 
     /**
      * The client's flying FishingHook: InterpolationHandler#interpolate lerps it 1/steps of the way to its target,
-     * then FishingHook#tick moves it by its delta movement less gravity, and the move joins the target where the
-     * moved target's box stays above the floor. The flights here meet no block.
+     * then FishingHook#tick clips its delta movement to the first block on its ray, moves it by that less gravity up to
+     * the blocks, and stops it on the ground or against a wall. The move joins the target where the moved target's box
+     * stays above the floor.
      */
     private static final class ClientHook {
+        static final double HALF = 0.125;
         final double gravity;
+        final List<double[]> blocks = new ArrayList<>();
+        boolean meetsBlocks = true;
+        boolean onGround;
         Vec3 position;
         Vec3 delta;
         Vec3 target;
@@ -651,6 +716,7 @@ class JavaFishingHookPullTest {
             gravity = client.client.isNewerThanOrEquals(ClientVersion.V_26_3) ? 0.03F : 0.03D;
             position = at;
             delta = velocity;
+            blocks.add(new double[] {-100, FLOOR_Y - 1, -100, 100, FLOOR_Y, 100});
         }
 
         static ClientHook flown(Client client) {
@@ -663,6 +729,11 @@ class JavaFishingHookPullTest {
             hook.tick();
             hook.tick();
             return hook;
+        }
+
+        ClientHook beside(BlockPos at) {
+            blocks.add(new double[] {at.x(), at.y(), at.z(), at.x() + 1, at.y() + 1, at.z() + 1});
+            return this;
         }
 
         void interpolateTo(Vec3 to) {
@@ -684,10 +755,71 @@ class JavaFishingHookPullTest {
                         position.z + alpha * (target.z - position.z));
                 steps--;
             }
-            Vec3 move = delta.add(0.0, -gravity, 0.0);
-            position = position.add(move);
-            if (steps > 0 && target.y + move.y >= FLOOR_Y) target = target.add(move);
-            delta = move.scale(0.92);
+            Vec3 move = delta;
+            double met = meetsBlocks ? rayMeets(move) : 1.0;
+            if (met < 1.0) {
+                double distance = move.length() * met;
+                move = move.scale(distance * distance / move.length());
+            }
+            if (!onGround) move = move.add(0.0, -gravity, 0.0);
+            Vec3 moved = meetsBlocks ? collide(move) : move;
+            if (move.y != 0.0) onGround = move.y < 0.0 && moved.y != move.y;
+            position = position.add(moved);
+            if (steps > 0 && target.y + moved.y >= FLOOR_Y) target = target.add(moved);
+            boolean stopped = onGround || moved.x != move.x || moved.z != move.z;
+            delta = stopped ? Vec3.ZERO : move.scale(0.92);
+        }
+
+        /** The part of the ray along {@code by} in front of the first block, 1 when it meets none. */
+        private double rayMeets(Vec3 by) {
+            double first = 1.0;
+            double[] from = {position.x, position.y, position.z};
+            double[] step = {by.x, by.y, by.z};
+            for (double[] block : blocks) {
+                double enter = 0.0;
+                double leave = 1.0;
+                for (int axis = 0; axis < 3; axis++) {
+                    if (step[axis] == 0.0) {
+                        if (from[axis] <= block[axis] || from[axis] >= block[axis + 3]) enter = 2.0;
+                        continue;
+                    }
+                    double low = (block[axis] - from[axis]) / step[axis];
+                    double high = (block[axis + 3] - from[axis]) / step[axis];
+                    enter = Math.max(enter, Math.min(low, high));
+                    leave = Math.min(leave, Math.max(low, high));
+                }
+                if (enter < leave) first = Math.min(first, enter);
+            }
+            return first;
+        }
+
+        /** Entity#collide: y first, then the longer horizontal axis. */
+        private Vec3 collide(Vec3 by) {
+            double[] at = {position.x, position.y, position.z};
+            double[] step = {by.x, by.y, by.z};
+            int[] order = Math.abs(by.x) < Math.abs(by.z) ? new int[] {1, 2, 0} : new int[] {1, 0, 2};
+            for (int axis : order) {
+                for (double[] block : blocks) {
+                    if (!beside(block, at, axis)) continue;
+                    double low = at[axis] - (axis == 1 ? 0.0 : HALF);
+                    double high = at[axis] + (axis == 1 ? 2 * HALF : HALF);
+                    if (step[axis] > 0.0 && high <= block[axis]) step[axis] = Math.min(step[axis], block[axis] - high);
+                    if (step[axis] < 0.0 && low >= block[axis + 3])
+                        step[axis] = Math.max(step[axis], block[axis + 3] - low);
+                }
+                at[axis] += step[axis];
+            }
+            return new Vec3(step[0], step[1], step[2]);
+        }
+
+        private static boolean beside(double[] block, double[] at, int moving) {
+            for (int axis = 0; axis < 3; axis++) {
+                if (axis == moving) continue;
+                double low = at[axis] - (axis == 1 ? 0.0 : HALF);
+                double high = at[axis] + (axis == 1 ? 2 * HALF : HALF);
+                if (high <= block[axis] || low >= block[axis + 3]) return false;
+            }
+            return true;
         }
 
         /** 0.1 of OWNER_AT less this hook, horizontally: the floor stops its downward part. */

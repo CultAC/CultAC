@@ -1645,7 +1645,10 @@ public class WorldStageBuilder {
         for (FishingRodPull pull : player.compensatedEntities.fishingRodPulls) {
             SimpleCollisionBox pullTo = pull.owner();
             SimpleCollisionBox hook = pull.hookPositions();
-            Vector3dm pullOrigin = new Vector3dm(player.lastX, player.lastY + 0.8 * 1.8, player.lastZ);
+            Vec3 hookedFeet = pull.hookedFeet() != null
+                    ? pull.hookedFeet()
+                    : new Vec3(player.lastX, player.lastY, player.lastZ);
+            Vector3dm pullOrigin = new Vector3dm(hookedFeet.x, hookedFeet.y + 0.8 * 1.8, hookedFeet.z);
 
             Vector3dm diff = new Vector3dm(pullTo.minX, pullTo.minY, pullTo.minZ)
                     .subtract(hook == null ? pullOrigin : new Vector3dm(hook.maxX, hook.maxY, hook.maxZ))

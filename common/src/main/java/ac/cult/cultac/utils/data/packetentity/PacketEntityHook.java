@@ -1,11 +1,13 @@
 package ac.cult.cultac.utils.data.packetentity;
 
 import ac.cult.blocksim.engine.EntityCollisionContext;
+import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ReachInterpolationData;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.Collisions;
@@ -29,6 +31,8 @@ public class PacketEntityHook extends PacketEntity {
     private static final double INERTIA = 0.92D;
     // Entity#checkBelowWorld discards an entity this far below the level's minimum y.
     private static final int BELOW_WORLD = 64;
+    // Entity#move leaves an entity where it is when blocks take more than this off its move and leave less than this.
+    private static final double MIN_MOVE_SQR = 1.0E-7D;
 
     public int owner;
     public int attached = -1;
@@ -36,7 +40,11 @@ public class PacketEntityHook extends PacketEntity {
     private boolean flying = true;
     // A HOOKED_IN_ENTITY tick has set the hook on the hooked entity.
     private boolean onAttached;
-    // The client's flight since the spawn: block contact, fluid, a ground flag and riding leave it unknown.
+    // Where the local player's own tick left it before that tick, on which a teleport handled since has no part.
+    private @Nullable Vec3 attachedFeet;
+    // Entity#tickCount.
+    private int ticks;
+    // The client's flight since the spawn: fluid and riding leave it unknown.
     private boolean flightKnown;
 
     public PacketEntityHook(CultPlayer player, int entityId, int type, double x, double y, double z, int owner) {
@@ -65,18 +73,19 @@ public class PacketEntityHook extends PacketEntity {
 
     /**
      * {@code FishingHook#tick} on the client after the interpolation step: a flying hook with a hooked entity stops
-     * and turns HOOKED_IN_ENTITY; otherwise {@code checkCollision} clips its delta movement, it falls by its gravity,
-     * moves and keeps 0.92 of the delta. {@code InterpolationHandler#interpolate} through 26.2 and
+     * and turns HOOKED_IN_ENTITY; otherwise {@code checkCollision} clips its delta movement, it falls by its gravity
+     * unless it is on the ground, moves, stops on the ground or against a wall and keeps 0.92 of the delta.
+     * {@code InterpolationHandler#interpolate} through 26.2 and
      * {@code AbstractInterpolationHandler#applyPredictedMovement} from 26.3 add the move to the lerp target when the
      * target's box moved by it is free.
      */
     @Override
     public void onMovement(CultPlayer player, boolean tickingReliably) {
         super.onMovement(player, tickingReliably);
-        // A position packet's onGround skips the gravity of FishingHook#tick.
-        if (onGround) flightKnown = false;
+        ticks++;
         if (!flying) {
             if (attached >= 0) onAttached = true;
+            if (attached == player.entityID) attachedFeet = new Vec3(player.x, player.y, player.z);
             return;
         }
         if (attached >= 0) {
@@ -100,28 +109,44 @@ public class PacketEntityHook extends PacketEntity {
             flightKnown = false;
             return;
         }
-        // A block on the ray of checkCollision rescales the delta in onHitBlock; one in the move shortens it.
-        if (clipsBlock(player, from, deltaMovement)) {
-            flightKnown = false;
-            return;
+        // A hook at rest takes no gravity, and a delta of zero keeps it on the ground.
+        if (onGround && deltaMovement.lengthSqr() == 0.0D) return;
+        Vec3 delta = deltaMovement;
+        BlockHit hit = clipBlock(player, from, delta);
+        if (hit != null) {
+            Vec3 met = new Vec3(hit.location().x(), hit.location().y(), hit.location().z());
+            // FishingHook#onHitBlock scales to HitResult#distanceTo, which is the distance squared.
+            if (!meetsEntity(player, from, met)) delta = delta.normalize().scale(from.distanceToSqr(met));
         }
-        Vec3 delta = deltaMovement.add(0.0D, -gravity(player), 0.0D);
-        if (!collide(player, from, delta).equals(delta)) {
-            flightKnown = false;
-            return;
-        }
-        Vec3 to = from.add(delta);
+        if (!onGround) delta = delta.add(0.0D, -gravity(player), 0.0D);
+        Vec3 collided = collide(player, from, delta);
+        boolean againstWall = !CultMath.equal(delta.x, collided.x) || !CultMath.equal(delta.z, collided.z);
+        boolean clippedVertically = delta.y != collided.y;
+        // Entity#move leaves onGround of an entity without authority alone while its delta has no y.
+        if (delta.y != 0.0D) onGround = clippedVertically && delta.y < 0.0D;
+        Vec3 moved = collided.lengthSqr() > MIN_MOVE_SQR || delta.lengthSqr() - collided.lengthSqr() < MIN_MOVE_SQR
+                ? collided
+                : Vec3.ZERO;
+        Vec3 to = from.add(moved);
         if (interpolation.hasActiveInterpolationTarget()) {
-            interpolation.shiftRootVehicleTargetIfCollisionFree(player, this, delta);
+            interpolation.shiftRootVehicleTargetIfCollisionFree(player, this, moved);
             if (interpolation.getExactInterpolationStep() < 0) {
                 flightKnown = false;
                 return;
             }
             interpolation.setExactMovementLocation(box(player, to));
         } else {
-            interpolation.offset(ignored -> delta);
+            interpolation.offset(ignored -> moved);
         }
         clientPhysicalPosition = to;
+        if (onGround || againstWall) {
+            deltaMovement = Vec3.ZERO;
+            return;
+        }
+        // Projectile#getMoveSimulationType lets the client restitute a hook's vertical collision from 26.3.
+        if (clippedVertically && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
+            delta = new Vec3(delta.x, 0.0D, delta.z);
+        }
         deltaMovement = delta.scale(INERTIA);
     }
 
@@ -144,6 +169,11 @@ public class PacketEntityHook extends PacketEntity {
                 Math.max(minX, box.maxX - half),
                 Math.max(box.minY, box.maxY - height),
                 Math.max(minZ, box.maxZ - half));
+    }
+
+    /** The feet of the local player whose {@code Entity#getY(0.8)} the last tick set this hook on. */
+    public @Nullable Vec3 attachedFeet() {
+        return onAttached ? attachedFeet : null;
     }
 
     private static double gravity(CultPlayer player) {
@@ -174,16 +204,32 @@ public class PacketEntityHook extends PacketEntity {
     }
 
     /** {@code ProjectileUtil#getHitResultOnMoveVector}'s block clip: ClipContext.Block.COLLIDER along the delta. */
-    private static boolean clipsBlock(CultPlayer player, Vec3 from, Vec3 delta) {
+    private static @Nullable BlockHit clipBlock(CultPlayer player, Vec3 from, Vec3 delta) {
+        if (delta.lengthSqr() == 0.0D) return null;
         EntityCollisionContext context = EntityCollisionContext.position(from.y);
         return player.compensatedWorld
-                        .geometry()
-                        .clipBlocks(
-                                from,
-                                from.add(delta),
-                                (state, pos) -> NativeBlockCollisionHelper.getCollisionShape(
-                                        player, state, pos, from.y, null, context))
-                != null;
+                .geometry()
+                .clipBlocks(
+                        from,
+                        from.add(delta),
+                        (state, pos) -> NativeBlockCollisionHelper.getCollisionShape(
+                                player, state, pos, from.y, null, context));
+    }
+
+    /**
+     * {@code ProjectileUtil#getHitResult} prefers an entity in front of the block, which leaves the delta alone. A ray
+     * that starts inside an entity meets it nowhere.
+     */
+    private boolean meetsEntity(CultPlayer player, Vec3 from, Vec3 to) {
+        double margin = Math.max(0.0F, Math.min(0.3F, (ticks - 2) / 20.0F));
+        for (PacketEntity entity : player.compensatedEntities.entityMap.values()) {
+            if (entity instanceof PacketEntityHook) continue;
+            SimpleCollisionBox reach = entity == player.compensatedEntities.playerEntity
+                    ? player.boundingBox
+                    : player.compensatedEntities.currentMovementBox(entity);
+            if (reach.copy().expand(margin).clip(from, to).isPresent()) return true;
+        }
+        return false;
     }
 
     /** {@code Entity#collide} without a step height: {@code collideBoundingBox} against blocks. */

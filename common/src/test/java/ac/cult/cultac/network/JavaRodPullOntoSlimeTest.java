@@ -145,7 +145,7 @@ class JavaRodPullOntoSlimeTest {
 
     private static void pull(JavaTickFixture f, Vec3 owner) {
         f.player.compensatedEntities.fishingRodPulls.add(FishingRodPull.of(
-                GetBoundingBox.getBoundingBoxFromPosAndSize(owner.x, owner.y, owner.z, 0.6F, 1.8F), null, 0.6F, 1.8F));
+                GetBoundingBox.getBoundingBoxFromPosAndSize(owner.x, owner.y, owner.z, 0.6F, 1.8F), null, null, 0.6F, 1.8F));
     }
 
     private static JavaTickFixture standing(Client client, double y) throws Exception {
