@@ -50,15 +50,25 @@ class JavaBrushAtBlockEdgeTest {
     })
     void aBrushClickAtTheEdgeMaySlowTheWalk(ClientVersion version, Hand hand, float multiplier) throws Exception {
         try (var f = click(version, hand, "minecraft:brush")) {
-            double velocity = 0;
-            Vec3 position = START;
-            for (int tick = 0; tick < 5; tick++) {
-                velocity += input(f, multiplier);
-                position = position.add(0, 0, velocity);
-                velocity *= FRICTION;
-                PredictionResult result = f.tick(position, true);
-                assertTrue(exact(result), "tick " + tick + " " + describe(result));
-            }
+            walk(f, multiplier);
+        }
+    }
+
+    /** The client brushes on a click the server never receives, as during a setback. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, DOWN, 0.2",
+        "V_1_21_11, NORTH, 0.2",
+        "V_1_21_11, NORTH, 1.0",
+        "V_26_3, NORTH, 0.2",
+        "V_26_3, NORTH, 1.0"
+    })
+    void aWithheldBrushClickMaySlowTheWalk(ClientVersion version, Direction face, float multiplier) throws Exception {
+        try (var f = fixture(version, Hand.MAIN_HAND, "minecraft:brush", BlockIds.STONE.defaultState())) {
+            Vec3d cursor = face == Direction.DOWN ? new Vec3d(0.5, 0.0, 1.0) : new Vec3d(0.5, 0.5, 0.0);
+            f.player.blockActionReconciler.rejectPlace(
+                    new ServerboundUseItemOn(Hand.MAIN_HAND, LONE_BLOCK, face, cursor, false, false, 1));
+            walk(f, multiplier);
         }
     }
 
@@ -110,6 +120,14 @@ class JavaBrushAtBlockEdgeTest {
     }
 
     private static JavaTickFixture click(ClientVersion version, Hand hand, String item, int block) throws Exception {
+        var f = fixture(version, hand, item, block);
+        var click = new ServerboundUseItemOn(
+                hand, LONE_BLOCK, Direction.DOWN, new Vec3d(0.5, 0.0, 1.0), false, false, 1);
+        PlaceHandler.handleQueuedUseItemOn(f.player, click);
+        return f;
+    }
+
+    private static JavaTickFixture fixture(ClientVersion version, Hand hand, String item, int block) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         f.player.compensatedWorld.updateBlock(LONE_BLOCK, block);
         f.place(START, Vec3.ZERO);
@@ -117,11 +135,20 @@ class JavaBrushAtBlockEdgeTest {
         if (hand == Hand.MAIN_HAND) f.player.getInventory().inventory.setHeldItem(stack);
         else ItemUseTestSupport.setOffhand(f.player, stack);
         f.player.compensatedWorld.advanceClientPredictionSequence(1);
-        var click = new ServerboundUseItemOn(
-                hand, LONE_BLOCK, Direction.DOWN, new Vec3d(0.5, 0.0, 1.0), false, false, 1);
-        PlaceHandler.handleQueuedUseItemOn(f.player, click);
         f.input(FORWARD);
         return f;
+    }
+
+    private static void walk(JavaTickFixture f, float multiplier) {
+        double velocity = 0;
+        Vec3 position = START;
+        for (int tick = 0; tick < 5; tick++) {
+            velocity += input(f, multiplier);
+            position = position.add(0, 0, velocity);
+            velocity *= FRICTION;
+            PredictionResult result = f.tick(position, true);
+            assertTrue(exact(result), "tick " + tick + " " + describe(result));
+        }
     }
 
     private static double input(JavaTickFixture f, float multiplier) {

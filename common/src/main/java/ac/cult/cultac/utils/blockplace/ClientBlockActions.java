@@ -71,7 +71,7 @@ public final class ClientBlockActions {
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         int eatingTicks = eatingTicksInDarkness(player, prediction, place);
         apply(player, prediction, place);
-        startPossibleBrush(player, prediction, place);
+        if (prediction.result().player().activeUse() == null) startPossibleBrush(player, prediction, place);
         if (eatingTicks > 0) {
             Hand hand = place.getHand();
             var held = player.getInventory().getHandItem(hand);
@@ -105,8 +105,7 @@ public final class ClientBlockActions {
         if (!player.usesModernJavaItemUse()
                 || !place.getItemStack().is("minecraft:brush")
                 || result.decline() != null
-                || result.interaction().kind() != InteractionKind.CONSUME
-                || result.player().activeUse() != null) return;
+                || result.interaction().kind() != InteractionKind.CONSUME) return;
         Hand hand = place.getHand();
         var held = player.getInventory().getHandItem(hand);
         player.clientItemUse.startUnlessSwung(hand, held, ClientItemUseState.duration(held));
@@ -134,6 +133,13 @@ public final class ClientBlockActions {
         var look = useOnLook(player, place);
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         predictUseOnSwing(player, prediction, place);
+        return prediction;
+    }
+
+    /** {@link #predictUseOn} of a click the server does not receive: the client may still brush with it. */
+    public static Prediction useOnWithheld(CultPlayer player, BlockPlace place) {
+        var prediction = predictUseOn(player, place);
+        startPossibleBrush(player, prediction, place);
         return prediction;
     }
 
