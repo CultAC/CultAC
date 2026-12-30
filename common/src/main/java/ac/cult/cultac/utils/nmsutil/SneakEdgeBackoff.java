@@ -43,7 +43,7 @@ public final class SneakEdgeBackoff {
         UNKNOWN,
         /** Carries, but not one for every reality, or not the only delta that reproduces some reality's move. */
         PARTIAL,
-        /** One carry for every reality. */
+        /** One carry for every reality, and the early slowed one the result may have. */
         EVERY;
 
         boolean found() {
@@ -220,7 +220,8 @@ public final class SneakEdgeBackoff {
      * each damp deltaMovement before LivingEntity#travel. Each other carried start keeps its best carry by candidate
      * order. The result's own start keeps the result's carry, or, when the result carries nothing or no other start
      * carries, its best other carry. Each start keeps at most one carry, and two when only the result's own start
-     * carries, so the carried states never outnumber the larger of two and this tick's starts.
+     * carries. The tick that first reports the shift key adds one more to the result's own start, so the carried
+     * states outnumber the larger of two and this tick's starts by at most that one.
      */
     static Carry addDeltaMovements(
             PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean exactStart, boolean dryCurrent) {
@@ -232,7 +233,7 @@ public final class SneakEdgeBackoff {
         int own = addDeltaMovement(result, accepted, out, dryCurrent);
         int water = own >>> STATE_SHIFT;
         own &= OUTCOME_MASK;
-        if (own == CARRIED) addEarlySlowedDelta(result, accepted, out, dryCurrent);
+        if (own == CARRIED) addEarlySlowedDelta(result, accepted, out, dryCurrent, water);
         counts[own == NOT_REPRODUCED ? UNKNOWN : own]++;
         PredVector initial = result.getInitialStartingVel();
         Vec3 start = initial == null ? null : initial.carriedStart();
@@ -313,10 +314,13 @@ public final class SneakEdgeBackoff {
      * which of the two inputs deltaMovement keeps.
      */
     private static void addEarlySlowedDelta(
-            PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean dryCurrent) {
+            PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean dryCurrent, int water) {
         SimulationContext context = result.getSimulationContext();
         if (context.usesFallFlyingMovement() || context.isLastSneaking() || !context.isSneaking()) return;
-        addDeltaMovement(result.getPlayer(), result, context, accepted, dryCurrent, true, out);
+        Set<Vec3> early = new HashSet<>(2);
+        int outcome = addDeltaMovement(result.getPlayer(), result, context, accepted, dryCurrent, true, early);
+        // Each carry turns into a next-tick velocity by its own water state's travel friction alone.
+        if (outcome >>> STATE_SHIFT == water) out.addAll(early);
     }
 
     // LivingEntity#travelFallFlying stores the glide before Entity#move backs it off. There is
