@@ -50,6 +50,7 @@ class JavaBubbleColumnHopTest {
         SHIFTED_WALL,
         NO_WALL,
         LEVEL_LOOK,
+        CRAMPED,
         WADING,
         JUMP
     }
@@ -191,6 +192,88 @@ class JavaBubbleColumnHopTest {
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
     void surfacePushFollowsTheHopUnderTheRoof(ClientVersion version) throws Exception {
         check(exit(version, Layout.UP, RISE, HOP + SURFACE));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void theSwimmerHopsWhereOnlyTheCrouchingBoxFits(ClientVersion version) throws Exception {
+        check(exit(version, Layout.CRAMPED, RISE, HOP + SURFACE));
+        assertRejected(exit(version, Layout.CRAMPED, RISE, HOP + SURFACE + 0.01), "VerticalOffset");
+        assertRejected(exit(version, Layout.CRAMPED, RISE, RISE * 0.8F + SURFACE), "VerticalOffset");
+    }
+
+    @Test
+    void theCarriedGlideReachesTheSecondWallWithoutAKeyTowardIt() throws Exception {
+        check(glide(true, HOP + SURFACE));
+        assertRejected(glide(true, HOP + SURFACE + 0.01), "VerticalOffset");
+        assertRejected(glide(false, HOP + SURFACE), "VerticalOffset");
+    }
+
+    // The swimmer glides west along the south wall and ends its first move .001 short of the west wall. The
+    // second move passes over the south wall while the west wall cuts the glide. The third leaves the water.
+    private static PredictionResult glide(boolean west, double next) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_2)) {
+            var world = f.player.compensatedWorld;
+            f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
+            int slab = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
+            for (int y = FLOOR_Y; y <= TOP + 2; y++) {
+                if (y <= TOP)
+                    world.updateBlock(
+                            new BlockPos(0, y, 0), BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false));
+                if (y <= TOP)
+                    world.updateBlock(
+                            new BlockPos(0, y, 1), y == TOP ? slab : BlockIds.STONE.defaultState());
+                if (west) world.updateBlock(new BlockPos(-1, y, 0), BlockIds.STONE.defaultState());
+            }
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
+
+            double glide = -0.04;
+            double gap = 0.001;
+            double low = 0.4;
+            float yaw = -20;
+            double keyX = 0.0196 * Math.sin(Math.toRadians(20));
+            double keyZ = 0.0196 * Math.cos(Math.toRadians(20));
+            Vec3 start = new Vec3((double) 0.3F + gap - glide - keyX, TOP + 0.2 - low, 1 - (double) 0.3F);
+            f.player.pose = Pose.SWIMMING;
+            f.place(start, new Vec3(glide, low, 0));
+            f.player.swimState.onClientTick(true, false, false);
+            f.player.isSprinting = true;
+            f.player.sprintState.onClientTick(true);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, true));
+            Vec3 at = start.add(glide + keyX, low, 0);
+            check(move(f, at, true, yaw, -75));
+            double moved = west ? -gap : (glide + keyX) * 0.9F + keyX;
+            at = at.add(moved, low * 0.8F + SURFACE, keyZ);
+            check(move(f, at, west, yaw, -75));
+            return move(f, at.add((west ? 0 : moved * 0.9F) + keyX, next, keyZ * 0.9F + keyZ), false, yaw, -75);
+        }
+    }
+
+    @Test
+    void theMoveAfterTheWallStoppedTheGlideDoesNotHop() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
+            var world = f.player.compensatedWorld;
+            f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
+            world.updateBlock(
+                    new BlockPos(0, TOP, 0), BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false));
+            for (int y = FLOOR_Y; y <= TOP + 3; y++)
+                world.updateBlock(new BlockPos(0, y, 1), BlockIds.STONE.defaultState());
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
+
+            double rise = 0.7;
+            double gap = 0.02;
+            Vec3 at = new Vec3(0.5, TOP - rise, 1 - (double) 0.3F - gap);
+            f.place(at, new Vec3(0, rise, 0.04));
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            // The probe of the first move is under water, that of the second is free.
+            at = at.add(0, rise, gap);
+            check(move(f, at, true, -75));
+            for (int tick = 0; tick < 2; tick++) {
+                rise = rise * 0.8F - 0.005 + SURFACE;
+                at = at.add(0, rise, 0);
+                check(move(f, at, false, -75));
+            }
+        }
     }
 
     @Test
@@ -438,6 +521,11 @@ class JavaBubbleColumnHopTest {
                         f.player.compensatedWorld.updateBlock(new BlockPos(x, y, 1), BlockIds.STONE.defaultState());
                     if (x < columns && y <= TOP) f.player.compensatedWorld.updateBlock(new BlockPos(x, y, 0), bubble);
                 }
+                if (layout == Layout.CRAMPED) {
+                    int slab = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(x, TOP + 2, 0), DataTables.defaults().registry().with(slab, "type", "top"));
+                }
                 if (!wading && layout != Layout.JUMP)
                     f.player.compensatedWorld.updateBlock(new BlockPos(x, TOP + 3, 0), BlockIds.STONE.defaultState());
             }
@@ -466,7 +554,11 @@ class JavaBubbleColumnHopTest {
     }
 
     private static PredictionResult move(JavaTickFixture f, Vec3 to, boolean wall, float pitch) {
-        var packet = new ServerboundMovePlayer(to.x, to.y, to.z, 0, pitch, false, wall, true, true);
+        return move(f, to, wall, 0, pitch);
+    }
+
+    private static PredictionResult move(JavaTickFixture f, Vec3 to, boolean wall, float yaw, float pitch) {
+        var packet = new ServerboundMovePlayer(to.x, to.y, to.z, yaw, pitch, false, wall, true, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
         f.tickEnd();
         return f.player.checkManager.getSimulationProcessor().getLastPrediction();

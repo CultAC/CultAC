@@ -345,7 +345,7 @@ public final class JavaMovementEngine implements MovementEngine {
                 List<JavaInsideBlockEffects.Scan> scans =
                         JavaInsideBlockEffects.scans(player, result, moved.movement(), probeHop);
                 for (JavaInsideBlockEffects.Scan scan : scans) {
-                    // An entity that may or may not block the hop leaves both outcomes, the hop first.
+                    // A wall or an entity that may or may not be met leaves both outcomes, the hop first.
                     var pending = new ArrayDeque<Vec3>(velocities);
                     // LivingEntity#floatInWaterWhileRidden follows jumpOutOfFluid.
                     double hopY = context.getVehicle() != null
@@ -358,12 +358,18 @@ public final class JavaMovementEngine implements MovementEngine {
                         Vec3 velocity = retried ? unhopped : pending.poll();
                         unhopped = null;
                         boolean hopped = false;
-                        if (!retried && JavaBubbleColumnHop.hitsWall(player, result, scan, velocity, probeHop)) {
-                            if (result.getJavaBubbleHops() == null) result.setJavaBubbleHops(new LinkedHashSet<>());
+                        var wall = retried
+                                ? JavaBubbleColumnHop.Wall.MISSED
+                                : JavaBubbleColumnHop.wall(player, result, scan, velocity, probeHop);
+                        if (wall != JavaBubbleColumnHop.Wall.MISSED) {
                             var probe = JavaBubbleColumnHop.probe(player, result, scan, velocity);
-                            if (probe == JavaBubbleColumnHop.Probe.POSSIBLE_ENTITY) unhopped = velocity;
-                            hopped = probe == JavaBubbleColumnHop.Probe.FREE || unhopped != null;
-                            blockedByEntity |= probe == JavaBubbleColumnHop.Probe.ENTITY;
+                            boolean certain = wall == JavaBubbleColumnHop.Wall.HIT;
+                            boolean mayBlock = probe == JavaBubbleColumnHop.Probe.POSSIBLE_ENTITY;
+                            hopped = mayBlock || probe == JavaBubbleColumnHop.Probe.FREE;
+                            if (hopped && (mayBlock || !certain)) unhopped = velocity;
+                            if ((certain || hopped) && result.getJavaBubbleHops() == null)
+                                result.setJavaBubbleHops(new LinkedHashSet<>());
+                            blockedByEntity |= certain && probe == JavaBubbleColumnHop.Probe.ENTITY;
                         }
                         if (hopped) velocity = new Vec3(velocity.x, hopY, velocity.z);
                         Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
