@@ -40,9 +40,13 @@ import org.yaml.snakeyaml.Yaml;
  * by, id}], written:{dormant, observe-only, pause-punishments, checks-off}, writing:{...}}}, {@code written} holding
  * the config.yml values CultAC last wrote and {@code writing}, present only while CultAC writes config.yml, the values
  * it is writing, replaced in one move; and those values in config.yml itself. {@code checks-off} holds stable keys in
- * the file and the names checks have in this build in config.yml, which may name a check by any name.
+ * the file and the names checks have in this build in config.yml, which may name a check by any name. {@code apart} is
+ * true in the file of a build that holds observe-only and punishments apart.
  */
 final class NetStateFile {
+    /** The field that says the file is of a build that holds observe-only and punishments apart. */
+    private static final String APART = "apart";
+
     private NetStateFile() {}
 
     /**
@@ -73,6 +77,23 @@ final class NetStateFile {
         }
     }
 
+    /**
+     * Whether a build whose observe-only withholds the punishments too wrote {@code file} last, on a network that has set
+     * the two apart: such a build keeps the record and drops {@value #APART}.
+     */
+    static boolean leftByOlder(@Nullable Path file) {
+        if (file == null || !Files.isRegularFile(file)) return false;
+        try {
+            JsonObject json = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+            return !json.has(APART)
+                    && NetSettings.records(json.get("records")).stream()
+                            .anyMatch(record -> record.k().equals(NetSettings.APART));
+        } catch (IOException | RuntimeException unreadable) {
+            return false;
+        }
+    }
+
     private static Map<String, Object> values(@Nullable JsonElement json) {
         Map<String, Object> values = new HashMap<>();
         if (json instanceof JsonObject object) {
@@ -97,6 +118,7 @@ final class NetStateFile {
         JsonObject json = new JsonObject();
         json.add("records", NetSettings.json(records));
         json.add("written", json(written));
+        json.addProperty(APART, true);
         if (!writing.isEmpty()) json.add("writing", json(writing));
         Path target = file.toAbsolutePath();
         Path temporary = Files.createTempFile(target.getParent(), ".network-state-", ".tmp");

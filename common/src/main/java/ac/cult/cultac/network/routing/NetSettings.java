@@ -331,7 +331,10 @@ public final class NetSettings {
     /** By key, the time before which a record decides nothing here, as the website set the switch then. */
     private volatile Map<String, Long> since;
 
-    /** Whether config.yml was raised to the version that sets punishments apart, and that is not recorded yet. */
+    /**
+     * Whether a build whose observe-only withholds the punishments too ran here last, as config.yml or the state file
+     * shows, and what that means for the punishments is not recorded yet.
+     */
     private volatile boolean raised;
 
     private volatile long syncedAll = Long.MIN_VALUE;
@@ -345,6 +348,7 @@ public final class NetSettings {
         this.clock = clock;
         this.local = local;
         this.file = quietly(local::stateFile, null);
+        this.raised = quietly(() -> NetStateFile.leftByOlder(file), false);
         this.baseline = quietly(local::baseline, Baseline.DEFAULT);
         this.options = quietly(local::options, NetCommands.Options.DEFAULT);
         this.since = quietly(local::since, Map.of());
@@ -593,16 +597,23 @@ public final class NetSettings {
                 at = Math.max(at, entry.record().at() + 1);
             apart.add(Record.of(APART, ON, NetworkSettings.ALL, at, UPDATE, UUID.randomUUID().toString()));
             long next = at;
-            for (Map.Entry<Entry, String> kept : widestFirst(kept(current)).entrySet())
-                apart.add(kept(kept.getKey().record(), kept.getValue(), ++next));
+            boolean off = false;
+            for (Map.Entry<Entry, String> kept : widestFirst(kept(current)).entrySet()) {
+                off |= kept.getValue().equals(OFF);
+                // Builds that do not know OWN stop punishing for it, so it stands only where it takes back an OFF.
+                if (off || !kept.getValue().equals(OWN))
+                    apart.add(kept(kept.getKey().record(), kept.getValue(), ++next));
+            }
         }
         boolean withheld = baseline.observeOnly();
+        if (withheld) at = Math.max(at, since.getOrDefault(OBSERVE, 0L));
         for (Entry entry : held.isEmpty() ? List.<Entry>of() : current.of(OBSERVE)) {
             if (!entry.record().on() || entry.record().at() <= at || !concerns(entry.target())) continue;
             withheld = true;
             at = entry.record().at();
         }
-        if (raised && withheld)
+        // The second case is a raised config.yml whose instance stopped before it recorded that.
+        if ((raised || held.isEmpty() && baseline.pausePunishments()) && withheld)
             apart.add(Record.of(
                     PUNISH,
                     OFF,
@@ -957,10 +968,18 @@ public final class NetSettings {
 
     private @Nullable Record decides(View current, String key, @Nullable String backend) {
         NetCommands.Options accepted = options;
-        if (!accepted.enabled() || !accepted.accept().contains(command(key))) return null;
+        if (!accepted.enabled()) return null;
+        boolean accepts = accepted.accept().contains(command(key));
+        if (!accepts && !key.equals(PUNISH)) return null;
         String self = service.instanceId();
         boolean proxy = service.proxy();
         for (Entry entry : current.of(key)) {
+            // What an update recorded stands in for observe-only, so it counts where that does.
+            boolean counts = key.equals(PUNISH) && entry.record().by().equals(UPDATE)
+                    ? accepted.accept().contains(OBSERVE)
+                            || entry.record().t().equals(NetCommands.ID_PREFIX + self)
+                    : accepts;
+            if (!counts) continue;
             if (older(entry, key)) return null;
             if (names(entry.target(), self, proxy, backend))
                 return entry.record().v().equals(OWN) ? null : entry.record();
@@ -1121,6 +1140,7 @@ public final class NetSettings {
     private Map<String, Object> desired(View current, Map<String, Object> base) {
         Map<String, Object> desired = new HashMap<>(base);
         for (Map.Entry<String, String> key : CONFIG_KEYS.entrySet()) {
+            if (key.getKey().equals(PUNISH) && raised && baseline.observeOnly()) continue;
             Record record = decides(current, key.getKey(), null);
             if (record != null) desired.put(key.getValue(), configured(key.getKey(), record.on()));
         }

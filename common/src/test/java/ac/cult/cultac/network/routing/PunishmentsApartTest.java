@@ -8,11 +8,14 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.routing.NetSettings.Baseline;
 import ac.cult.cultac.network.routing.NetSettings.Record;
 import ac.cult.cultac.network.routing.TestNetworks.Players;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
@@ -44,6 +47,7 @@ class PunishmentsApartTest {
         private final @Nullable Path state;
         private volatile Baseline baseline;
         private volatile boolean raised;
+        private NetCommands.Options options = NetCommands.Options.DEFAULT;
         private final Map<String, Long> since = new HashMap<>();
 
         Net(@Nullable Path state, boolean observeOnly, boolean paused) {
@@ -73,7 +77,7 @@ class PunishmentsApartTest {
 
         @Override
         public NetCommands.Options options() {
-            return NetCommands.Options.DEFAULT;
+            return options;
         }
 
         @Override
@@ -331,6 +335,90 @@ class PunishmentsApartTest {
         NetSettings again = proxy("p1", new Net(state, true, true)).netSettings();
         assertTrue(again.value(PUNISH).on());
         assertTrue(again.value(OBSERVE).on());
+    }
+
+    /** A list of accepted commands older than the punish command. */
+    @Test
+    void aServerThatTakesNoPunishCommandKeepsWhatObserveOnlyMeantThere() {
+        for (String accepted : new String[] {OBSERVE, PUNISH}) {
+            Net net = new Net(null, false, false);
+            net.options = accepting(accepted);
+            NetSettings settings = proxy("p" + accepted, net).netSettings();
+            settings.merge(List.of(record(OBSERVE, ON, "BRG_1", clock.get() - 9)));
+            boolean before = settings.value(PUNISH, "BRG_1").on();
+            assertEquals(accepted.equals(PUNISH), before);
+            networks.advance(NetSettings.CATCH_UP_MILLIS);
+            settings.setApart();
+            assertEquals(1, of(settings, NetSettings.APART).size());
+            assertEquals(before, settings.value(PUNISH, "BRG_1").on());
+            assertTrue(settings.value(PUNISH, "lobby").on());
+        }
+    }
+
+    @Test
+    void aServerObserveOnlyByItsFileStaysOffWhicheverCommandsItTakes() {
+        Net net = new Net(null, true, true).justRaised();
+        net.options = accepting(NetSettings.TOGGLE);
+        assertFalse(caughtUp(proxy("p1", net)).value(PUNISH).on());
+    }
+
+    /** Builds without the own value stop punishing for it. */
+    @Test
+    void aNetworkThatObservesOneBackendSendsTheOthersNothing() {
+        NetSettings settings = proxy("p1", new Net(null, false, false)).netSettings();
+        settings.merge(List.of(
+                record(OBSERVE, OFF, "all", clock.get() - 9), record(OBSERVE, ON, "lobby", clock.get() - 8)));
+        networks.advance(NetSettings.CATCH_UP_MILLIS);
+        settings.setApart();
+        assertEquals(List.of("lobby"), of(settings, PUNISH).stream().map(Record::t).toList());
+        assertTrue(settings.value(PUNISH).on());
+        assertTrue(settings.value(PUNISH, "BRG_1").on());
+        assertFalse(settings.value(PUNISH, "lobby").on());
+    }
+
+    @Test
+    void aServerThatStoppedBeforeItSetThemApartStaysOff() {
+        Path state = folder.resolve(NetSettings.FILE);
+        NetworkService first = proxy("p1", new Net(state, true, true).justRaised());
+        NetSettings settings = first.netSettings();
+        settings.merge(List.of(record(PUNISH, ON, "all", clock.get() - 9)));
+        settings.configLoaded();
+        assertEquals(List.of(), of(settings, NetSettings.APART));
+        networks.stop(first);
+        NetSettings again = caughtUp(proxy("p1", new Net(state, true, true)));
+        assertFalse(again.value(PUNISH).on());
+    }
+
+    /** The older build keeps the records and writes the file without the field. */
+    @Test
+    void observeOnlyThatAnOlderBuildTurnedOnInBetweenWithholdsOnTheWayBack() throws IOException {
+        Path state = folder.resolve(NetSettings.FILE);
+        NetworkService first = proxy("p1", new Net(state, false, false));
+        NetSettings settings = caughtUp(first);
+        settings.merge(List.of(settings.stamp(new NetSettings.Setting(PUNISH, true), "all", "Mod", id())));
+        networks.advance(1_000);
+        settings.merge(List.of(settings.stamp(new NetSettings.Setting(OBSERVE, true), "all", "Mod", id())));
+        networks.stop(first);
+
+        NetworkService restarted = proxy("p1", new Net(state, true, false));
+        assertTrue(caughtUp(restarted).value(PUNISH).on(), "not left by an older build");
+        networks.stop(restarted);
+        String file = Files.readString(state);
+        assertTrue(file.contains(",\"apart\":true"), file);
+        Files.writeString(state, file.replace(",\"apart\":true", ""));
+
+        NetworkService updated = proxy("p1", new Net(state, true, false));
+        NetSettings again = caughtUp(updated);
+        assertFalse(again.value(PUNISH).on());
+        networks.advance(1_000);
+        again.merge(List.of(again.stamp(new NetSettings.Setting(PUNISH, true), "all", "Mod", id())));
+        assertTrue(again.value(PUNISH).on());
+        networks.stop(updated);
+        assertTrue(caughtUp(proxy("p1", new Net(state, true, false))).value(PUNISH).on(), "only once");
+    }
+
+    private static NetCommands.Options accepting(String command) {
+        return new NetCommands.Options(true, Set.of(command), NetCommands.Options.DEFAULT.webhook());
     }
 
     private static String id() {
