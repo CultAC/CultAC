@@ -44,7 +44,7 @@ import java.util.Set;
 public final class CompensatedWorldPistons {
     private static final int AIR_STATE = BlockIds.AIR.defaultState();
     private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
-    private static final double MAX_PISTON_MOVEMENT_PER_TICK = 0.51D;
+    public static final double MAX_PISTON_MOVEMENT_PER_TICK = 0.51D;
     private static final double PISTON_PROGRESS_PER_CLIENT_TICK = 0.5D;
     private static final double PISTON_ENTITY_PUSH_EPSILON = 0.01D;
 
@@ -453,6 +453,37 @@ public final class CompensatedWorldPistons {
         return context.getFromMaximumExtent().union(context.getToMaxPose());
     }
 
+    /**
+     * The box a moving slime block launches, in the tallest pose the client may hold: from 26.3 where the move ends,
+     * else where the last one did, as Player#updatePlayerPose runs before Level#tickBlockEntities. Null without a
+     * moving slime block.
+     */
+    SimpleCollisionBox createLaunchedBox(SimulationContext context) {
+        boolean slime = false;
+        for (PistonData data : activePistons) slime |= data.hasSlimeBlock;
+        if (!slime) return null;
+        boolean atEnd = reportsAfterBlockEntities();
+        if (context.getVehicle() != null) return atEnd ? context.getToMaxPose() : context.getFromMaximumExtent();
+        Pose tallest = taller(context.getPose(), context.getOtherPose());
+        if (!atEnd) {
+            Vec3 start = context.getStart();
+            return GetBoundingBox.getBoundingBoxFromPosAndSize(
+                    start.x,
+                    start.y,
+                    start.z,
+                    tallest.width * context.getScale(),
+                    tallest.height * context.getScale());
+        }
+        Vec3 end = context.getEnd();
+        tallest = taller(tallest, player.updatedPose(player.swimState.swimming(), end.x, end.y, end.z));
+        if (player.swimState.swimming()) tallest = taller(tallest, player.updatedPose(false, end.x, end.y, end.z));
+        return context.getToPose(new SimpleCollisionBox(), tallest);
+    }
+
+    private static Pose taller(Pose first, Pose second) {
+        return second != null && second.height > first.height ? second : first;
+    }
+
     /** Whether {@link #pushOnLastClientTick} has any active tick-end pistons to test. */
     public boolean hasTickEndPistons() {
         return !activePistons.isEmpty() && usesClientTickEndPistonPhase();
@@ -529,11 +560,11 @@ public final class CompensatedWorldPistons {
 
     /**
      * Whether this pass's PistonMovingBlockEntity#moveCollidedEntities shoves {@code box} along a direction other
-     * than down, and none shoves it down: each shove is an Entity#move with MoverType.PISTON, which sets
-     * Entity#onGround from verticalCollisionBelow, false without a downward move. Only for clients that report after
-     * block entities.
+     * than down, or can have left the reported {@code end} where it is, and none shoves it down: each shove is an
+     * Entity#move with MoverType.PISTON, which sets Entity#onGround from verticalCollisionBelow, false without a
+     * downward move. Only for clients that report after block entities.
      */
-    public boolean shovesWithoutDownwardMove(SimpleCollisionBox box) {
+    public boolean shovesWithoutDownwardMove(SimpleCollisionBox box, SimpleCollisionBox end) {
         if (!reportsAfterBlockEntities() || activePistons.isEmpty()) return false;
         boolean shoved = false;
         for (PistonData data : activePistons) {
@@ -543,9 +574,11 @@ public final class CompensatedWorldPistons {
                     && intersectsAny(box, data.retractingSourceFixBoxes)) {
                 return false;
             }
-            if (!intersectsAny(box, collectCurrentMovingPistonMovementBoxes(data.getMovingPositions()))) continue;
-            if (direction == Direction.DOWN) return false;
-            shoved = true;
+            for (SimpleCollisionBox area : collectCurrentMovingPistonMovementBoxes(data.getMovingPositions())) {
+                boolean reached = box.isIntersected(area);
+                if (reached && direction == Direction.DOWN) return false;
+                shoved |= reached || direction != Direction.DOWN && landedPastSweep(area, direction, end);
+            }
         }
         return shoved;
     }
@@ -554,15 +587,16 @@ public final class CompensatedWorldPistons {
      * This pass's PistonMovingBlockEntity#moveCollidedEntities for the local player whose travel left {@code box} and
      * {@code onGround}: min(getMovement, the progress step) + 0.01 along the moving block's movement, an
      * Entity#move(MoverType.PISTON) that Entity#collide steps from {@code onGround} against the moving blocks' shapes
-     * as PistonMovingBlockEntity#NOCLIP leaves them, and the Entity#onGround its verticalCollisionBelow sets. Null
-     * unless one moving block reaches the box or every first contact gives the same full upward shove, no other
-     * block reaches the shoved box, no honey block moves, and fixEntityWithinPistonBase does not follow. Only
-     * for clients that report after block entities.
+     * as PistonMovingBlockEntity#NOCLIP leaves them, and the Entity#onGround its verticalCollisionBelow sets. A full
+     * shove leaves Entity#limitPistonMovement nothing for the other blocks of its direction, whichever the client
+     * ticks first. Null when a shove that is not full may meet a second block, blocks of two directions reach the box,
+     * a honey block moves, or fixEntityWithinPistonBase follows. Only for clients that report after block entities.
      */
     public Shove shoveAfterTravel(SimpleCollisionBox box, boolean onGround) {
         if (!reportsAfterBlockEntities() || activePistons.isEmpty()) return null;
         MovingPistonState shover = null;
         double movement = 0.0D;
+        boolean several = false;
         for (PistonData data : activePistons) {
             for (BlockPos pos : data.getMovingPositions()) {
                 MovingPistonState state = movingPistonStates.get(pos.asLong());
@@ -575,17 +609,10 @@ public final class CompensatedWorldPistons {
                     if (box.isIntersected(area))
                         needed = Math.max(needed, movementNeededToExit(area, state.movementDirection(), box));
                 }
-                // Across a seam either block can tick first. Both must spend the full Y push, and the
-                // second pass below must find the displaced box clear of the remaining sweeps.
                 if (shover != null && shover != state) {
-                    if (!shover.extending
-                            || !state.extending
-                            || shover.movementDirection() != Direction.UP
-                            || state.movementDirection() != Direction.UP
-                            || shover.movedState != state.movedState
-                            || movement != PISTON_PROGRESS_PER_CLIENT_TICK
-                            || needed != movement) return null;
-                    continue;
+                    if (shover.movementDirection() != state.movementDirection()) return null;
+                    several = true;
+                    if (needed <= movement) continue;
                 }
                 shover = state;
                 movement = needed;
@@ -595,6 +622,8 @@ public final class CompensatedWorldPistons {
 
         Direction direction = shover.movementDirection();
         if (movement <= 0.0D) return null;
+        boolean full = movement >= PISTON_PROGRESS_PER_CLIENT_TICK;
+        if (several && !full) return null;
         double amount = Math.min(movement, PISTON_PROGRESS_PER_CLIENT_TICK) + PISTON_ENTITY_PUSH_EPSILON;
         double dx = amount * direction.getStepX(), dy = amount * direction.getStepY(), dz = amount * direction.getStepZ();
 
@@ -612,6 +641,7 @@ public final class CompensatedWorldPistons {
             for (BlockPos pos : data.getMovingPositions()) {
                 MovingPistonState state = movingPistonStates.get(pos.asLong());
                 if (state == null || state == shover || state.progress() >= 1.0F) continue;
+                if (full && state.movementDirection() == direction) continue;
                 if (intersectsAny(shoved, state.getCurrentMovementCollisionBoxes(world, pos))) return null;
             }
         }
@@ -632,20 +662,39 @@ public final class CompensatedWorldPistons {
      * it there, and Entity#collide leaves none of its shove. Only for clients that report after block entities.
      */
     public boolean endedFallAfterTravel(SimpleCollisionBox end) {
-        Shove rest = shoveAfterTravel(end, false);
-        return rest != null && rest.cutVertically() && rest.movement().y == 0.0D;
+        if (!reportsAfterBlockEntities()) return false;
+        for (PistonData data : activePistons) {
+            Direction direction = data.getMovementDirection();
+            if (direction.getStepY() == 0) continue;
+            for (SimpleCollisionBox area : collectCurrentMovingPistonMovementBoxes(data.getMovingPositions())) {
+                if (!end.isIntersected(area)) continue;
+                double amount =
+                        Math.min(movementNeededToExit(area, direction, end), PISTON_PROGRESS_PER_CLIENT_TICK)
+                                + PISTON_ENTITY_PUSH_EPSILON;
+                noClip = direction;
+                try {
+                    if (Collisions.collide(player, end, 0.0D, amount * direction.getStepY(), 0.0D, false).y == 0.0D) {
+                        return true;
+                    }
+                } finally {
+                    noClip = null;
+                }
+            }
+        }
+        return false;
     }
 
     public PistonPushes tickPlayerInPistonPushingArea(SimpleCollisionBox playerBox) {
-        return tickPlayerInPistonPushingArea(playerBox, null);
+        return tickPlayerInPistonPushingArea(playerBox, null, playerBox.copy());
     }
 
     /**
      * {@code reportedEnd}, for 26.3, is the box the movement packet reports, after this pass's shoves: a shove leaves
      * the travel's end 0.01 past the sweep it intersected, so a reported box whose trailing face sits there may have
-     * been shoved from anywhere up to a full shove behind it.
+     * been shoved from anywhere up to a full shove behind it. A moving slime block launches {@code launchedBox}.
      */
-    public PistonPushes tickPlayerInPistonPushingArea(SimpleCollisionBox playerBox, SimpleCollisionBox reportedEnd) {
+    public PistonPushes tickPlayerInPistonPushingArea(
+            SimpleCollisionBox playerBox, SimpleCollisionBox reportedEnd, SimpleCollisionBox launchedBox) {
         Set<Direction> launches = null;
         SimpleCollisionBox pistonPushes = new SimpleCollisionBox();
         boolean currentPass = reportsAfterBlockEntities();
@@ -676,6 +725,10 @@ public final class CompensatedWorldPistons {
 
             Direction direction = data.getMovementDirection();
             boolean movementIntersects = movementAmount > 0.0D;
+            if (overlapsAny(launchedBox, currentPass ? currentSlimeBoxes(data) : data.slimeBoxes)) {
+                if (launches == null) launches = new HashSet<>();
+                launches.add(direction);
+            }
             boolean sourceFixIntersects = !data.retractingSourceFixBoxes.isEmpty()
                     && (!currentPass || hasCurrentRetractingSource(data))
                     && (currentPass
@@ -854,6 +907,25 @@ public final class CompensatedWorldPistons {
             }
 
             boxes.addAll(movingPiston.getCurrentMovementCollisionBoxes(world, movingPos));
+        }
+        return boxes;
+    }
+
+    /**
+     * PistonMovingBlockEntity#moveCollidedEntities sets the deltaMovement of each entity that intersects a moving slime
+     * block or its movement area, also of one inside the block that the area, and with it the shove, does not reach.
+     */
+    private List<SimpleCollisionBox> currentSlimeBoxes(PistonData data) {
+        if (!data.hasSlimeBlock || player.isBedrockMovement()) return List.of();
+        List<SimpleCollisionBox> boxes = new ArrayList<>();
+        for (BlockPos pos : data.getMovingPositions()) {
+            MovingPistonState state = movingPistonStates.get(pos.asLong());
+            if (state == null || !BlockIds.is(state.movedState, BlockIds.SLIME_BLOCK)) continue;
+            for (SimpleCollisionBox area : state.getCurrentMovementCollisionBoxes(world, pos)) {
+                SimpleCollisionBox block = new SimpleCollisionBox(0, 0, 0, 1, 1, 1);
+                boxes.add(state.moveByPositionAndProgress(pos, block, state.progress())
+                        .union(area));
+            }
         }
         return boxes;
     }
@@ -1260,6 +1332,7 @@ public final class CompensatedWorldPistons {
         for (PistonData data : activePistons) {
             if (data.shouldCaptureMovementOnClientTickEnd()) {
                 data.setBoxes(collectCurrentMovingPistonMovementBoxes(data.getMovingPositions()));
+                data.slimeBoxes = currentSlimeBoxes(data);
             }
         }
     }
@@ -1518,13 +1591,14 @@ public final class CompensatedWorldPistons {
         return movingPiston.getCollisionShape(world, pos, noClip);
     }
 
-    private static final class MovingPistonState {
+    private final class MovingPistonState {
         private final BlockPos pos;
         private int movedState;
         private Direction direction;
         private boolean extending;
         private boolean source;
         private float progress;
+        private float progressBeforeTick;
         private int deathTicks;
 
         private MovingPistonState(
@@ -1541,6 +1615,7 @@ public final class CompensatedWorldPistons {
         }
 
         private boolean tickIfGuaranteedFinished() {
+            progressBeforeTick = progress;
             if (progress >= 1.0F) {
                 // Client piston entities wait five additional ticks.
                 if (deathTicks >= 5) return true;
@@ -1552,8 +1627,9 @@ public final class CompensatedWorldPistons {
             return false;
         }
 
+        /** The progress the pass after the judged travel starts from. */
         private float progress() {
-            return progress;
+            return judgesEndedTravel && reportsAfterBlockEntities() ? progressBeforeTick : progress;
         }
 
         private float extendedProgress(float progress) {

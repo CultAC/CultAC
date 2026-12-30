@@ -20,6 +20,7 @@ import ac.cult.cultac.utils.data.StuckEdgeData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
@@ -316,7 +317,10 @@ public final class VelocityCandidates {
             if (tracesVerticalClip(result, trace) && roundsRise(result, trace) && !meetsCeiling(result, trace))
                 validPlayerStartingVels.removeIf(velocity -> velocity.y == 0.0D);
         }
-        if (player != null) addOtherShoves(validPlayerStartingVels, result, committed, isX, isY, isZ);
+        if (player != null) {
+            addOtherShoves(validPlayerStartingVels, result, committed, isX, isY, isZ);
+            addShovedFall(player, validPlayerStartingVels, result, committed, isX, isZ);
+        }
         if (player != null) addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
         if (player != null && mayMeetUnplacedEntity(result)) {
             addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
@@ -421,9 +425,28 @@ public final class VelocityCandidates {
         for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
             if (reality == result || reality.getFlagSeverity() != 0.0) continue;
+            if (consumedRequiredStuckSpeedThisMove(reality)) continue;
             Vec3 other = reality.getPositionOnlyDelta();
-            if (Math.abs(other.y) >= Math.abs(shoved.y) - 1.0E-7) continue;
+            if (other.distanceToSqr(shoved) <= 1.0E-14) continue;
             addVelocityCandidates(candidates, moved.subtract(other), isX, isY, isZ);
+        }
+    }
+
+    /**
+     * Adds the whole fall where the result clips it to match a shove up that ends the move. A shove ends at the moving
+     * block's top wherever the travel left the player, and leaves deltaMovement alone unless a block above cuts it.
+     */
+    private static void addShovedFall(
+            CultPlayer player, Set<Vec3> candidates, PredictionResult result, Vec3 moved, boolean isX, boolean isZ) {
+        Vec3 shoved = result.getPositionOnlyDelta();
+        if (!(shoved.y > 0.0D)
+                || result.getSimulationContext().getVehicle() != null
+                || consumedRequiredStuckSpeedThisMove(result)
+                || !player.compensatedWorld.pistons.reportsAfterBlockEntities()) return;
+        double fall = preCollisionVelocity(result).y;
+        if (fall < moved.y - shoved.y && moved.y - fall <= CompensatedWorldPistons.MAX_PISTON_MOVEMENT_PER_TICK) {
+            addVelocityCandidates(
+                    candidates, new Vec3(moved.x - shoved.x, fall, moved.z - shoved.z), isX, false, isZ);
         }
     }
 

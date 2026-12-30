@@ -82,6 +82,7 @@ import ac.cult.cultac.utils.data.HeadRotation;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
+import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.StuckSpeedData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -1733,8 +1734,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
             this.validPlayerStartingVels.clear();
             if (this.predictingReportedMove && !this.player.isBedrockMovement()) {
-                result.setFallEndedByPiston(this.player.compensatedWorld.pistons.endedFallAfterTravel(
-                        result.getSimulationContext().getToActualPose()));
+                PistonPushes pushes =
+                        result.getSimulationContext().getWorldData().getPistonPushes();
+                result.setFallEndedByPiston(pushes != null
+                        && !pushes.getPistonPush().isEmpty()
+                        && this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                        && this.player.compensatedWorld.pistons.endedFallAfterTravel(
+                                ExternalMovementUncertainty.reportedBoxAfterTravel(this.player, result)));
             }
             PredictionCommit commit = preparedCommit;
             if (commit == null) {
@@ -1833,17 +1839,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
         if (clientLevel) this.player.compensatedWorld.setClientOnlyView(true);
         try {
-            this.player.refreshPlayerPose();
+            Vec3 at = new Vec3(this.player.x, this.player.y, this.player.z);
+            // From 26.3 the reported position holds the shoves that follow Player#updatePlayerPose.
+            at = at.subtract(ExternalMovementUncertainty.shoveAfterTravel(this.player, result));
+            this.player.refreshPlayerPose(
+                    this.player.updatedPose(this.player.swimState.swimming(), at.x, at.y, at.z));
             // Player#updatePlayerPose changes no pose while not even the swimming box fits.
             boolean keepsPose = heldPoseOutOfSwim != null
-                    && !this.player.canPlayerFitWithinBlocksAndEntitiesWhen(
-                            Pose.SWIMMING, this.player.x, this.player.y, this.player.z);
+                    && !this.player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, at.x, at.y, at.z);
             if (keepsPose) {
                 this.player.swimState.onPoseUpdated(heldPoseOutOfSwim);
             } else {
                 this.player.swimState.onPoseUpdated(
                         this.player.swimState.mayHaveEnded()
-                                ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
+                                ? this.player.updatedPose(false, at.x, at.y, at.z)
                                 : null);
             }
         } finally {

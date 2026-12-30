@@ -383,7 +383,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         // From 26.3 the report follows the piston blocks, and a shove that is not downward clears onGround.
         if (riding != null
                 && nextLastOnGround == DesyncStatus.TRUE
-                && player.compensatedWorld.pistons.shovesWithoutDownwardMove(NoFall.travelEnd(result))) {
+                && NoFall.pistonShoveMayClearGround(player, result)) {
             nextLastOnGround = DesyncStatus.UNKNOWN;
         }
         if (riding != null && vehicleUpdate.isHasOnGround()) {

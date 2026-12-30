@@ -30,6 +30,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -72,6 +73,20 @@ class JavaRiptideReleaseTest {
             charge(f, 10, Hand.MAIN_HAND, trident(3));
             release(f);
             assertRelease(f, level, exact);
+        }
+    }
+
+    /** TridentItem#releaseUsing lifts the player before Player#updatePlayerPose, which finds room above the ground. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3", "V_26_4"})
+    void aReleaseOnTheGroundTakesTheSpinsPose(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            charge(f, 10, Hand.MAIN_HAND, trident(3));
+            release(f);
+            assertRelease(f, 3, true);
+            assertEquals(Pose.SPIN_ATTACK, f.player.pose);
         }
     }
 

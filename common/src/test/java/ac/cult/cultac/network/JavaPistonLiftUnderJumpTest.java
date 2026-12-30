@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
@@ -55,7 +56,25 @@ class JavaPistonLiftUnderJumpTest {
         assertEquals("", bad.toString());
     }
 
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aRiseAboveTheArcFlags(ClientVersion version) throws Exception {
+        for (double extra : new double[] {0.02, 0.1, 0.25}) {
+            StringBuilder bad = new StringBuilder();
+            cross(version, 1, 1.0, extra, bad);
+            assertTrue(bad.toString().contains(" tick 3 "), extra + bad.toString());
+        }
+    }
+
     private static void cross(ClientVersion version, int event, double startX, StringBuilder bad) throws Exception {
+        cross(version, event, startX, 0, bad);
+    }
+
+    /** {@code extra} is what the fourth tick rises above the jump's arc. */
+    private static void cross(ClientVersion version, int event, double startX, double extra, StringBuilder bad)
+            throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             var registry = DataTables.defaults().registry();
             int piston = registry.with(registry.block("minecraft:piston").defaultState(), "facing", "up");
@@ -72,7 +91,7 @@ class JavaPistonLiftUnderJumpTest {
                 if (tick == event) JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, 1, piston);
                 f.input(tick == 0 ? JUMP : NONE);
                 x += velocityX;
-                y += velocityY;
+                y += velocityY + (tick == 3 ? extra : 0);
                 velocityX *= tick == 0 ? 0.6F * 0.91F : 0.91F;
                 velocityY = (velocityY - 0.08) * (double) 0.98F;
                 double top = FLOOR_Y + Math.min(1, 0.5 * Math.max(0, tick - event + 1));
