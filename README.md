@@ -119,7 +119,7 @@ The native plugin stays loaded while each anticheat generation runs in its own c
 
 Three branches publish builds, from most to least proven: `main`, `experimental` and `dev`. Their builds belong to the
 channels `stable`, `experimental` and `dev`: main's channel is called stable. Changes land on `dev`, are promoted to
-`experimental` once a day when every test passes, and later to `main`, by pull request. Every push to one of them is built as build N and published as the
+`experimental` as soon as they are approved and their tests pass, and later to `main`, by pull request. Every push to one of them is built as build N and published as the
 GitHub release `build-N`, with `cultac-velocity.jar`, `cultac-bukkit.jar`, `cultac-fabric.jar`, `cultac-sponge.jar`,
 `cultac-geyser-extension.jar`, the companions (`cultac-companion.jar` for Paper, `cultac-companion-fabric.jar`,
 `cultac-companion-sponge.jar`) and a signed `manifest.json`. The manifest and `/cult update <N>` cover the Velocity

@@ -37,6 +37,7 @@ public final class PacketEntityEnderDragon extends PacketEntity {
     // InterpolationHandler's steps to a target.
     private static final int LERPS = 3;
 
+    private final CultPlayer player;
     // DragonFlightHistory's samples, NaN where unknown.
     private final double[] historyY = new double[HISTORY];
     private final float[] historyYaw = new float[HISTORY];
@@ -52,6 +53,13 @@ public final class PacketEntityEnderDragon extends PacketEntity {
 
     public PacketEntityEnderDragon(CultPlayer player, int entityId, Vec3 position) {
         super(player, entityId, EntityTypeIds.ENDER_DRAGON, position.x, position.y, position.z);
+        this.player = player;
+    }
+
+    /** EnderDragon#sanitizeScale ignores the scale on Java. Geyser sends Bedrock the scale as it is. */
+    @Override
+    protected float sanitizeScale(float scale) {
+        return player.isBedrockMovement() ? scale : 1.0F;
     }
 
     private static double[] unknownParts() {

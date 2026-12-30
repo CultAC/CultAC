@@ -1,10 +1,12 @@
 package ac.cult.cultac.utils.data.packetentity;
 
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 
 public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
+    private final CultPlayer player;
     public boolean hasBodyArmor = false;
     public boolean staysStill = false;
     public float movementSpeedAttribute = 0.05F;
@@ -12,6 +14,18 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
 
     public PacketEntityHappyGhast(CultPlayer player, int entityId, int type, double x, double y, double z, float yaw) {
         super(player, entityId, type, x, y, z, yaw);
+        this.player = player;
+    }
+
+    /**
+     * HappyGhast#sanitizeScale caps the scale at 1. A client older than happy ghasts gets a ghast in its place and
+     * Geyser sends Bedrock the uncapped scale, neither with a cap.
+     */
+    @Override
+    protected float sanitizeScale(float scale) {
+        boolean capped =
+                !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_6);
+        return capped ? Math.min(scale, 1.0F) : scale;
     }
 
     public float getRiddenTickYaw(float controllerYaw) {
