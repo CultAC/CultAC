@@ -121,6 +121,28 @@ class DroppedVehicleSetbackVelocityTest {
         }
     }
 
+    /** A setback of no rejected vehicle move, such as the timer's, starts from the horse's own jump. */
+    @Test
+    void aSetbackAfterTheHorsesRemovalGivesThePlayerNoJumpVelocity() throws Exception {
+        for (boolean answered : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+                seatOnHorse(f);
+                f.input(JUMP_HELD);
+                for (int i = 0; i <= FULL_CHARGE_TICKS; i++) assertVehicleExact(ride(f, GROUND, true, false), i);
+                ride(f, GROUND, true, true);
+                assertVehicleExact(ride(f, GROUND.add(0, JUMP_STRENGTH, 0), false, false), 0);
+                remove(f);
+                if (answered) f.pongThrough(f.player.lastTransactionSent.get());
+                f.player.getSetbackTeleportUtil().executeNonSimulatingSetback();
+
+                SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+                assertNotNull(setback);
+                assertEquals(Vec3.ZERO, setback.getVelocity(), "answered " + answered);
+            }
+        }
+    }
+
     private static void seatOnHorse(JavaTickFixture f) throws Exception {
         f.place(GROUND, Vec3.ZERO);
         f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.HORSE, GROUND, 0, 0, 0);

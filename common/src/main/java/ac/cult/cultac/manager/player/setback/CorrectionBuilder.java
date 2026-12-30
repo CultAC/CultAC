@@ -77,9 +77,10 @@ public final class CorrectionBuilder {
         final PredictionResult flagged = request.flagged();
         final SetbackPosWithVector safe = inputs.safe();
         // Entity#removeVehicle leaves the player none of its vehicle's delta movement.
+        boolean fromVehicle = !safe.getOwner().isPlayer()
+                || flagged != null && flagged.getSimulationContext().getVehicle() != null;
         boolean leftVehicle = !player.isBedrockMovement()
-                && flagged != null
-                && flagged.getSimulationContext().getVehicle() != null
+                && fromVehicle
                 && SetbackEntity.current(player).isPlayer();
         Vec3 clientVel = leftVehicle ? Vec3.ZERO : safe.getVector();
         Vec3 position = safe.getPos();

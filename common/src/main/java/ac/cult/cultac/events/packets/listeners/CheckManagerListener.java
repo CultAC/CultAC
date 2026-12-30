@@ -990,7 +990,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         VehicleTeleportData vehicleTeleportData = teleportData.getVehicleTeleportData();
         if (vehicleTeleportData != null && vehicleTeleportData.getEntityId() == packetRoot.getEntityId()) {
             player.checkManager.getListener(VehiclePredictionRunner.class).dropZeroVerticalCarry();
-            player.packetEntityReplication.teleportAnswered(packetRoot);
+            player.packetEntityReplication.teleportAnswered(packetRoot, vehicleTeleportData.getTransaction());
             Runnable apply = () -> player.compensatedEntities.vehicles.applyAcceptedVehicleTeleportEntityState(
                     vehicleTeleportData.getEntityId(),
                     vehicleTeleportData.getPosition(),

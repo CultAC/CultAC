@@ -121,6 +121,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private final PacketHandlerEntityTransform transformScratch = new PacketHandlerEntityTransform();
     // The vehicle the client answered a teleport of, and where that teleport found it, until its proof.
     private @Nullable PacketEntity answeredRoot;
+    private int answeredTransaction;
     private final PacketHandlerEntityTransform answeredSource = new PacketHandlerEntityTransform();
     // Client ticks ended; a TrackerData handler transform holds only in the tick it was written in.
     private long transformTick;
@@ -2464,7 +2465,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     movement.yaw(),
                     movement.pitch(),
                     movement.onGround,
-                    movement.deltaMovement.movement());
+                    movement.deltaMovement.movement(),
+                    proof);
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()
                     .addVehicleTeleport(movement.entityId, proof, vehicleTarget, vehicleTeleportData);
@@ -2688,7 +2690,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * has steered it on since the packet was sent. PositionMoveRotation#of reads the target of a running path.
      */
     private void resolveAtClient(PacketEntity root, EntityMovement movement) {
-        PacketHandlerEntityTransform source = root == answeredRoot
+        boolean answered = root == answeredRoot && movement.proofTransaction == answeredTransaction;
+        PacketHandlerEntityTransform source = answered
                 ? answeredSource
                 : packetHandlerTransformSource(root, null, transformScratch);
         float sourceYaw = source.yRot;
@@ -2718,10 +2721,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         movement.clientDeltas = deltas;
     }
 
-    /** The client answers a teleport of {@code root}, which this answer places at its target before the proof does. */
-    public void teleportAnswered(PacketEntity root) {
+    /**
+     * The client answers the teleport of {@code root} that {@code transaction} proves, which places the root at its
+     * target before the proof does.
+     */
+    public void teleportAnswered(PacketEntity root, int transaction) {
         packetHandlerTransformSource(root, null, answeredSource);
         answeredRoot = root;
+        answeredTransaction = transaction;
     }
 
     /** ClientPacketListener places an entity directly at a position more than 64 blocks from its own. */
