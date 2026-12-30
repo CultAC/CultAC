@@ -347,7 +347,7 @@ class CloudConfigTest {
 
         assertEquals(
                 "/api/v1/config/pending?server=arena-1&tier=backend&build=631&rules="
-                        + ConfigRules.get().sha() + "&have=&files=",
+                        + ConfigRules.get().sha() + "&commands=*&have=&files=",
                 lastGet().uri());
         assertEquals("Bearer " + KEY, lastGet().authorization());
         assertEquals(1, seen.size());

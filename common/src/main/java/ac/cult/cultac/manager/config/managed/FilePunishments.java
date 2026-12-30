@@ -71,12 +71,15 @@ final class FilePunishments {
     private final Map<String, Integer> alertSharers = new HashMap<>();
     private final Map<String, Integer> discordSharers = new HashMap<>();
 
-    /** @param words the first words {@code cloud.remote-config-commands} allows a step to run */
-    FilePunishments(ServerFiles files, Set<String> words) {
+    /**
+     * @param any whether {@code cloud.remote-config-commands} allows every command
+     * @param words the first words it allows a step to run
+     */
+    FilePunishments(ServerFiles files, boolean any, Set<String> words) {
         List<WrittenGroup> written = files.groups();
         nameVersion = files.punishmentVersion();
         rules = PunishmentRules.parse(written.stream().map(WrittenGroup::group).toList(), nameVersion);
-        commands = commands(words);
+        commands = commands(any, words);
         Set<String> ids = new HashSet<>();
         Set<String> titles = new HashSet<>();
         for (int g = 0; g < rules.groups().size(); g++) {
@@ -92,22 +95,25 @@ final class FilePunishments {
         for (String check : ServerChecks.names()) levels.put(check, level(check));
     }
 
-    private OwnCommands commands(Set<String> words) {
+    private OwnCommands commands(boolean any, Set<String> words) {
         Set<String> kicks = new HashSet<>();
         Set<String> bans = new HashSet<>();
+        Set<String> whole = new HashSet<>();
         for (PunishmentRules.Group rule : rules.groups()) {
             for (PunishmentRules.Command command : rule.commands()) {
                 if (builtin(command.command())) continue;
                 BanCommand ban = BanCommand.parse(command.command());
                 String text = ConfigTexts.bare(ban.command());
-                switch (ConfigTexts.kind(text, ban.ban())) {
+                String kind = ConfigTexts.kind(text, ban.ban());
+                whole.add(kind + " " + text);
+                switch (kind) {
                     case "kick" -> kicks.add(OwnCommands.head(text));
                     case "ban" -> bans.add(OwnCommands.head(text));
                     default -> {}
                 }
             }
         }
-        return new OwnCommands(Set.copyOf(words), Set.copyOf(kicks), Set.copyOf(bans));
+        return new OwnCommands(any, Set.copyOf(words), Set.copyOf(kicks), Set.copyOf(bans), Set.copyOf(whole));
     }
 
     static boolean builtin(String command) {
@@ -231,7 +237,7 @@ final class FilePunishments {
             String text = ConfigTexts.bare(ban.command());
             String kind = ConfigTexts.kind(text, ban.ban());
             boolean shown =
-                    ConfigTexts.command(kind, text, ConfigRules.get().limits().command(), commands) == null;
+                    ConfigTexts.command(kind, text, ConfigRules.get().limits().command(), commands.listed()) == null;
             Every when = FirstAlerts.when(command);
             steps.add(new FileStep(
                     command,

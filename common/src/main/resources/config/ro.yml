@@ -261,8 +261,8 @@ cloud:
   remote-config: true
   # Ce hotărăște acest server: setări (Simulation.threshold, alerts), on:<check> sau punishments.
   remote-config-keep: []
-  # Ce pot executa aici grupurile de pedepse ale portalului în afară de kick și ban.
-  remote-config-commands: [warn, mute, tempmute]
+  # Ce pot executa aici grupurile de pedepse ale portalului în afară de kick și ban ("*": toate, []: niciuna).
+  remote-config-commands: ["*"]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -474,4 +474,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 26
+config-version: 27

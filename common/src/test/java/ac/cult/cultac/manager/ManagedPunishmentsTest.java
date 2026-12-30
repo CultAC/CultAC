@@ -116,6 +116,36 @@ class ManagedPunishmentsTest {
         }
     }
 
+    /** The chosen type says that it bans, not the command. */
+    @Test
+    void aBanWithoutTheWordInItsCommandIsStillABan() throws Exception {
+        Map<String, Object> values = Map.of(
+                "cmd:ban",
+                "/guard force-ban %player% [Shield] Cheating Detected",
+                "g:mine:on",
+                true,
+                "g:mine:name",
+                "Mine",
+                "g:mine:steps",
+                BAN,
+                "g:mine+Timer",
+                true);
+        ConfigManagerFileImpl config = run(true, values);
+        assertTrue(CheckPolicy.of(config)
+                .status(CheckCatalog.find("Timer"))
+                .actions()
+                .contains(new CheckPolicy.Action("/guard", 4, true)));
+        try (FlagServer server = new FlagServer(config)) {
+            PunishGroup mine = groups(server).stream()
+                    .filter(group -> group.name.equals("Mine"))
+                    .findFirst()
+                    .orElseThrow();
+            assertTrue(mine.commands.getFirst().bans);
+            for (int flag = 0; flag < 4; flag++) server.flag(key("Timer"));
+            assertTrue(server.take().contains("ran guard force-ban Flagged [Shield] Cheating Detected"));
+        }
+    }
+
     /** The flags at which the kick ran: five, two more once those are 200 seconds old, and three a while after. */
     private static List<Integer> kicks(FlagServer server) {
         List<Integer> kicks = new ArrayList<>();
@@ -370,7 +400,7 @@ class ManagedPunishmentsTest {
         CheckPolicy.Status timer = policy.status(CheckCatalog.find("Timer"));
         assertEquals(7, timer.alertAt());
         assertFalse(timer.recorded());
-        assertEquals(List.of(new CheckPolicy.Action("/ban", 4)), timer.actions());
+        assertEquals(List.of(new CheckPolicy.Action("/ban", 4, true)), timer.actions());
         CheckPolicy.Status post = policy.status(CheckCatalog.find("Post"));
         assertEquals(2, post.alertAt());
         assertTrue(post.recorded());
@@ -378,7 +408,7 @@ class ManagedPunishmentsTest {
 
         policy = CheckPolicy.of(run(false, values));
         assertEquals(
-                List.of(new CheckPolicy.Action("/ban", 4)),
+                List.of(new CheckPolicy.Action("/ban", 4, true)),
                 policy.status(CheckCatalog.find("Timer")).actions());
         assertEquals(20, policy.status(CheckCatalog.find("Post")).alertAt());
         assertEquals(List.of(), policy.status(CheckCatalog.find("Post")).actions());

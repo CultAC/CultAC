@@ -295,7 +295,8 @@ public final class CloudConfig {
         Revision runs = store.runs();
         String have = runs == null ? memory.nothing : runs.id();
         String query = "?server=" + encoded(serverId) + "&tier=" + tier + "&build=" + encoded(build(host.build()))
-                + "&rules=" + ConfigRules.get().sha() + "&have=" + have + "&files=" + memory.files;
+                + "&rules=" + ConfigRules.get().sha() + "&commands=" + commands() + "&have=" + have + "&files="
+                + memory.files;
         return send(CloudHttp.request(base, "/api/v1/config/pending" + query, apiKey)
                         .GET())
                 .handle((reply, error) -> {
@@ -312,6 +313,13 @@ public final class CloudConfig {
                     return round(reply.body(), have);
                 })
                 .thenCompose(Function.identity());
+    }
+
+    /** What a group of the portal may run here beside the commands of this server's own files. */
+    private String commands() {
+        return host.running() instanceof ConfigManagerFileImpl config
+                ? encoded(config.serverFiles().allowedCommands())
+                : "*";
     }
 
     /** What the service answered; null for anything it does not say, such as a proxy's words in its place. */

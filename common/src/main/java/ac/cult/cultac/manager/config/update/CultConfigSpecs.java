@@ -105,11 +105,14 @@ public final class CultConfigSpecs {
      *
      * <p>v25 → v26: adds {@code track-display-entities}; default rewriting adds the key.
      *
+     * <p>v26 → v27: {@code cloud.remote-config-commands} is {@code ["*"]} where it was as shipped; a list of the
+     * operator's own stays.
+     *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
-        return ConfigUpdater.Spec.builder("/config/", 26, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/config/", 27, ConfigUpdater.ConfigFlavor.V2)
                 .keepOperatorKeys()
                 .retires(10, "history")
                 .retires(
@@ -164,6 +167,10 @@ public final class CultConfigSpecs {
                     }
                 })
                 .migration(17, CultConfigSpecs::networkBlocks)
+                .migration(27, ctx -> {
+                    if (List.of("warn", "mute", "tempmute").equals(ctx.input().get("cloud.remote-config-commands")))
+                        ctx.output().put("cloud.remote-config-commands", List.of("*"));
+                })
                 .build();
     }
 

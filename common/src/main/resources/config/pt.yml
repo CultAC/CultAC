@@ -265,8 +265,8 @@ cloud:
   remote-config: true
   # O que este servidor decide: definições (Simulation.threshold, alerts), on:<check> ou punishments.
   remote-config-keep: []
-  # O que os grupos de punições do portal podem executar aqui além de expulsões e banimentos.
-  remote-config-commands: [warn, mute, tempmute]
+  # O que os grupos de punições do portal podem executar aqui além de expulsões e banimentos ("*": todos, []: nenhum).
+  remote-config-commands: ["*"]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -478,4 +478,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 26
+config-version: 27

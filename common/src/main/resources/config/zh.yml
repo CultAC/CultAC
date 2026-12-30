@@ -271,8 +271,8 @@ cloud:
   remote-config: true
   # 由此服务器自行决定的内容：设置项（Simulation.threshold、alerts）、on:<check> 或 punishments。
   remote-config-keep: []
-  # 云门户的处罚组在此服务器上除踢出和封禁外可以执行的命令。
-  remote-config-commands: [warn, mute, tempmute]
+  # 云门户的处罚组在此服务器上除踢出和封禁外可以执行的命令 ("*": 全部, []: 无).
+  remote-config-commands: ["*"]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -479,4 +479,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 26
+config-version: 27

@@ -848,7 +848,7 @@ class CloudFlagsTest {
                 results().get(0),
                 FLAG,
                 false,
-                "not run: no command here runs timed bans: put %duration% in temp-command or command");
+                "not run: no command here runs timed bans: set temp-command, or put %duration% in command");
 
         commands = BAN;
         handled.remove(FLAG);
@@ -858,7 +858,8 @@ class CloudFlagsTest {
         assertEquals(2, told.size());
         assertTrue(told.get(0)
                 .endsWith(
-                        ": not run: no command here runs timed bans: put %duration% in temp-command or" + " command"));
+                        ": not run: no command here runs timed bans: set temp-command, or put %duration% in"
+                                + " command"));
         assertEquals("failed Aim and Triggerbot: unknown command", told.get(1));
 
         for (String field : List.of("player", "term")) {

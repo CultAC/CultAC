@@ -120,15 +120,16 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
 
         /**
          * The command that runs a {@code term} ban; empty when none can. A timed ban runs {@link #tempCommand} when it
-         * holds {@code %duration%} or {@code %seconds%}, else {@link #command} when it does; a permanent one
+         * holds {@code %duration%} or {@code %seconds%}, else {@link #command} when it does, else {@link #tempCommand},
+         * whose length this server then decides; a permanent one
          * {@link #command}, else {@link #tempCommand} when it holds {@code %duration%}; one whose length the server
          * decides {@link #command}, else {@link #tempCommand} only when it holds neither {@code %duration%} nor
-         * {@code %seconds%}. A command without a length never runs a timed ban, and a command that needs a length
-         * never runs a ban whose length the server decides.
+         * {@code %seconds%}. {@link #command} without a length never runs a timed ban, and a command that needs a
+         * length never runs a ban whose length the server decides.
          */
         String of(Term term) {
             return switch (term) {
-                case TIMED -> lengthened(tempCommand) ? tempCommand : lengthened(command) ? command : "";
+                case TIMED -> lengthened(tempCommand) ? tempCommand : lengthened(command) ? command : tempCommand;
                 case PERMANENT -> !command.isEmpty()
                         ? command
                         : tempCommand.contains("%duration%") ? tempCommand : "";
@@ -194,7 +195,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
         /** Why a {@code term} ban cannot run here, as its result says. */
         static String unrunnable(Term term) {
             return switch (term) {
-                case TIMED -> "no command here runs timed bans: put %duration% in temp-command or command";
+                case TIMED -> "no command here runs timed bans: set temp-command, or put %duration% in command";
                 case PERMANENT -> "no command here runs permanent bans: set command, or put %duration% in temp-command";
                 case SERVER -> "no command here runs bans whose length the server decides: set command";
             };

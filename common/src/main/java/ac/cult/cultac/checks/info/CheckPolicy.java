@@ -17,7 +17,8 @@ import org.jetbrains.annotations.Nullable;
  * punishments.yml}, and what the website set over them.
  */
 public final class CheckPolicy {
-    public record Action(String command, int threshold) {}
+    /** A command by its first word; {@code bans}: it bans, whatever that word is. */
+    public record Action(String command, int threshold, boolean bans) {}
 
     public record Group(
             List<String> selectors,
@@ -106,8 +107,10 @@ public final class CheckPolicy {
                     }
                     case "[log]" -> recorded = true;
                     case "[webhook]" -> webhook = true;
-                    default -> actions.add(new Action(
-                            commandWord(BanCommand.parse(command.command()).command()), threshold));
+                    default -> {
+                        BanCommand read = BanCommand.parse(command.command());
+                        actions.add(new Action(commandWord(read.command()), threshold, read.ban()));
+                    }
                 }
             }
             groups.add(new Group(rule.selectors(), alertAt, recorded, webhook, List.copyOf(actions)));
@@ -163,7 +166,7 @@ public final class CheckPolicy {
     private static List<Action> actions(ManagedPunishments.Group group) {
         List<Action> actions = new ArrayList<>();
         for (ManagedPunishments.Step step : group.rule().steps())
-            actions.add(new Action(commandWord(step.command()), step.at()));
+            actions.add(new Action(commandWord(step.command()), step.at(), step.bans()));
         return actions;
     }
 }

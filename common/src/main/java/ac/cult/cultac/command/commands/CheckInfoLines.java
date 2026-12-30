@@ -340,7 +340,7 @@ final class CheckInfoLines {
         actions.sort(Comparator.comparingInt(CheckPolicy.Action::threshold));
         Set<String> listed = new HashSet<>();
         for (CheckPolicy.Action action : actions) {
-            String name = commandName(view, action.command());
+            String name = commandName(view, action);
             if (listed.add(name))
                 byFlags.computeIfAbsent(action.threshold(), flags -> new ArrayList<>())
                         .add(name);
@@ -356,10 +356,10 @@ final class CheckInfoLines {
         return LabelLines.capitalized(String.join("&7, &f", parts));
     }
 
-    private static String commandName(View view, String command) {
-        if (command.contains("ban")) return view.template("info-punishment-ban");
-        if (command.contains("kick")) return view.template("info-punishment-kick");
-        return command;
+    private static String commandName(View view, CheckPolicy.Action action) {
+        if (action.bans()) return view.template("info-punishment-ban");
+        if (action.command().contains("kick")) return view.template("info-punishment-kick");
+        return action.command();
     }
 
     private static Component checkLinks(

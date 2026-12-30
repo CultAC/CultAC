@@ -250,8 +250,8 @@ cloud:
   remote-config: true
   # Що сервер вирішує сам: налаштування (Simulation.threshold, alerts), on:<check> або punishments.
   remote-config-keep: []
-  # Що групи покарань порталу можуть виконувати тут, крім кіків і банів.
-  remote-config-commands: [warn, mute, tempmute]
+  # Що групи покарань порталу можуть виконувати тут, крім кіків і банів ("*": усі, []: жодна).
+  remote-config-commands: ["*"]
   # Бани з панелі: модератори банять гравця в хмарній панелі, а той один сервер, що забрав бан, виконує його один раз
   # від імені консолі, зокрема й у режимі observe-only. Плейсхолдери: %player% %uuid% %reason% %reason_label% (причина
   # так, як її бачив модератор) %cheat% %cheat_id% %duration% (30m, 12h, 7d; для безстрокового бану — значення, яке ваша
@@ -475,4 +475,4 @@ check-name-version: 5
 #                   конфігурації автоматично мігрують вбудованим оновлювачем
 #                   під час наступного запуску.
 config-flavor: V2
-config-version: 26
+config-version: 27

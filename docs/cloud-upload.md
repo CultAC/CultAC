@@ -147,7 +147,7 @@ The `cloud:` block in `plugins/CultAC/config.yml` (`plugins/cultac/config.yml` o
 | `cloud.team-sync` | `false` | Reports staff portal roles to the intake service, below. |
 | `cloud.remote-config` | `true` | Allow the network to manage this server from the portal. The network switch starts off. |
 | `cloud.remote-config-keep` | `[]` | What this server keeps for itself, below. |
-| `cloud.remote-config-commands` | `[warn, mute, tempmute]` | What punishment groups of the cloud portal may run here besides kicks and bans. |
+| `cloud.remote-config-commands` | `["*"]` | What punishment groups of the cloud portal may run here besides plain kick and ban commands, below. |
 
 Empty means off: the upload stays off while `url` is empty, or while both `api-key` and `CULTAC_CLOUD_API_KEY` are. It
 also stays off, with one warning, while `proxy-id` is empty on Paper, or on Velocity while `server-id` uses `{proxy}`,
@@ -280,12 +280,15 @@ cloud:
     - prefix              # one setting
     - on:Timer            # whether this check runs
     - punishments         # the whole punishments.yml
-  remote-config-commands: [warn, mute, tempmute]
+  remote-config-commands: ["*"]
 ```
 
 - `remote-config-keep` names what the portal never changes here.
-- `remote-config-commands` are the first words a punishment group of the portal may run besides kicks and bans of the
-  flagged player. Add the ban command of your own plugin here if the portal should run it.
+- `remote-config-commands` are the commands the portal may run besides `kick`, `ban`, `tempban` and `banraw` with the
+  flagged player right after them: in a punishment group, as its kick or ban command and for staff bans. `["*"]` allows
+  every command but the ones that control the server or its permissions, such as `stop`, `op` and `lp`. Name their first
+  words to allow only those, such as `[warn, jail]`, and `[]` allows none.
+- The portal may always run the commands of this server's own `punishments.yml` as they are written there.
 - Checks on or off, punishments, observe-only mode and whether the server checks players can be switched by staff too:
   with a [network command](network.md), `/cult observe` or in `config.yml`. The newest change counts. What staff switched
   stays as they set it until somebody sets that switch to something else in the portal, which names what a server keeps.
@@ -309,19 +312,19 @@ shared database) and leave them empty everywhere else.
 | Key | Default | Meaning |
 |---|---|---|
 | `cloud.staff-ban.command` | `""` | Runs every ban when it holds `%duration%`; otherwise permanent bans and bans whose length your server decides. |
-| `cloud.staff-ban.temp-command` | `""` | Optional. Runs timed bans in place of `command` when it holds `%duration%` or `%seconds%`. |
+| `cloud.staff-ban.temp-command` | `""` | Optional. Runs timed bans in place of `command`. |
 
 The panel's ban policy decides what staff fill in, and so which kind of ban reaches your server and which command
 runs it:
 
 | Ban | Command |
 |---|---|
-| Timed: staff picked a length | `temp-command` when it holds `%duration%` or `%seconds%`; else `command` when it does; else this server never takes it |
+| Timed: staff picked a length | `temp-command` when it holds `%duration%` or `%seconds%`; else `command` when it does; else `temp-command`, and your server decides the length; without one this server never takes it |
 | Permanent | `command`; else `temp-command` when it holds `%duration%`, which runs it only when the ban policy sets a permanent length such as `perm` (else the ban is not run); else this server never takes it |
 | Length set by your server: the policy asks staff for no length | `command`; else `temp-command` when it holds neither `%duration%` nor `%seconds%`; else this server never takes it |
 
-A command without a length therefore never turns a timed ban into a permanent one, and a permanent ban never runs as
-a `temp-command` missing its length. One `command` such as
+A `command` without a length therefore never runs a timed ban: set `temp-command` too when your ban plugin decides every
+length. A permanent ban never runs as a `temp-command` missing its length. One `command` such as
 `ban %silent% %uuid% %duration% %reason%` covers every ban for a ban plugin that reads a ban without a length as
 permanent.
 

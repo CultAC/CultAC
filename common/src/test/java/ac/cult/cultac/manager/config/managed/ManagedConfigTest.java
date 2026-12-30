@@ -80,6 +80,8 @@ class ManagedConfigTest {
 
     @Test
     void theServiceAndThisServerRefuseTheSameValuesInTheSameWords() throws Exception {
+        TestConfigFiles.read(folder, "en");
+        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("warn"));
         ServerFiles files = TestConfigFiles.read(folder, "en").serverFiles();
         ConfigChecker checker = new ConfigChecker(ConfigRules.get());
         int refused = 0;
@@ -349,6 +351,8 @@ class ManagedConfigTest {
             punishment-check-name-version: 5
             cult-config-version: 7
             """);
+        TestConfigFiles.read(folder, "en");
+        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("warn"));
         ServerFiles files = TestConfigFiles.read(folder, "en").serverFiles();
         Map<String, Object> values = new LinkedHashMap<>(Map.of(
                 "prefix",
@@ -487,10 +491,16 @@ class ManagedConfigTest {
     }
 
     @Test
-    void theServersFileAllowsMoreCommands() throws Exception {
+    void theServersFileSaysWhichCommandsThePortalRuns() throws Exception {
         Map<String, Object> values = Map.of(
                 "g:mine:on", true, "g:mine:steps", List.of(Map.of("at", 1, "do", "run", "cmd", "jail %player%")));
-        assertThrows(Refused.class, () -> keeping(List.of(), true, values));
+        assertEquals(
+                1, run(revision(true, values)).managed().punishments().groups().size());
+        Map<String, Object> op = Map.of(
+                "g:mine:on", true, "g:mine:steps", List.of(Map.of("at", 1, "do", "run", "cmd", "op %player%")));
+        assertThrows(Refused.class, () -> run(revision(true, op)));
+        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of());
+        assertThrows(Refused.class, () -> run(revision(true, values)));
         FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("jail"));
         assertEquals(
                 1, run(revision(true, values)).managed().punishments().groups().size());
