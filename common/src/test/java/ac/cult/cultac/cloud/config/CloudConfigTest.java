@@ -116,6 +116,8 @@ class CloudConfigTest {
         /** What the server keeps as its switches are in force; null for what its files keep. */
         private @Nullable List<String> kept;
 
+        private Map<String, Boolean> switched = Map.of();
+
         /** Runs in the place of the next reload's own reading. */
         private Runnable instead;
         /** Runs once in the next reload, after it read the files. */
@@ -164,6 +166,11 @@ class CloudConfigTest {
         @Override
         public List<String> kept(ManagedConfig config) {
             return kept == null ? config.kept() : kept;
+        }
+
+        @Override
+        public Map<String, Boolean> switched() {
+            return switched;
         }
 
         @Override
@@ -1198,6 +1205,20 @@ class CloudConfigTest {
         assertEquals("[\"observe-only\"]", results(2).getLast().get("kept").toString());
     }
 
+    @Test
+    void aServerTheWebsiteMadeObserveOnlyIsUpdatedToPunishmentsOff() throws Exception {
+        pending = push(FIRST, 1, Map.of("observe-only", true));
+        poll();
+        edit("config.yml", "config-version: 28", "config-version: 27");
+        startServer();
+        assertTrue(observes());
+        assertTrue(server.running().getBooleanElse("pause-punishments", false));
+        assertTrue(server.files().raised());
+        assertTrue(Files.readString(folder.resolve("config.yml")).contains("\npause-punishments: true"));
+        assertTrue(server.reload().join());
+        assertFalse(server.files().raised());
+    }
+
     private boolean observes() {
         return server.running().getBooleanElse("observe-only", false);
     }
@@ -1210,9 +1231,11 @@ class CloudConfigTest {
         CloudConfig.Host platform = new CloudConfig.PlatformHost();
         try (FlagServer ignored = new FlagServer(server.running())) {
             assertEquals(List.of(), platform.kept(managed));
+            assertEquals(Map.of(), platform.staffSet(managed));
         }
         try (FlagServer ignored = new FlagServer(StampedConfig.of(Map.of("dormant", true)))) {
             assertEquals(Set.of("observe-only", "dormant", "on:Timer"), Set.copyOf(platform.kept(managed)));
+            assertEquals(Map.of("observe-only", false, "dormant", true), platform.staffSet(managed));
         }
     }
 
@@ -1280,6 +1303,24 @@ class CloudConfigTest {
         await(() -> posts("/files").size() == 4);
         List<String> lines = lines();
         assertEquals(1, lines.stream().filter(line -> line.contains("HTTP 400")).count(), lines.toString());
+    }
+
+    @Test
+    void aSwitchStaffSetInTheGameIsToldWithoutAReload() throws Exception {
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"report\":true,\"config\":null}";
+        poll();
+        await(() -> posts("/files").size() == 1);
+        JsonObject before = json(posts("/files").getFirst()).getAsJsonObject("values");
+        assertFalse(before.get("pause-punishments").getAsBoolean());
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"report\":false,\"config\":null}";
+        server.switched = Map.of("pause-punishments", true);
+        poll();
+        await(() -> posts("/files").size() == 2);
+        JsonObject after = json(posts("/files").getLast()).getAsJsonObject("values");
+        assertTrue(after.get("pause-punishments").getAsBoolean());
+        poll();
+        assertEquals(2, posts("/files").size());
+        assertEquals(0, server.reloads);
     }
 
     private String lastGetAfterPoll() {

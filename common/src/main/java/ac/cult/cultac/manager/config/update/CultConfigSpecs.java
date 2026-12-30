@@ -53,6 +53,8 @@ import org.jetbrains.annotations.Nullable;
  */
 @UtilityClass
 public final class CultConfigSpecs {
+    /** The first version of config.yml whose {@code observe-only} says nothing about punishments. */
+    public static final int APART = 28;
 
     /**
      * Spec for the main {@code config.yml}.
@@ -108,11 +110,14 @@ public final class CultConfigSpecs {
      * <p>v26 → v27: {@code cloud.remote-config-commands} is {@code ["*"]} where it was as shipped; a list of the
      * operator's own stays.
      *
+     * <p>v27 → v28: {@code observe-only} no longer withholds punishments, so {@code pause-punishments} becomes true where
+     * it was on.
+     *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
-        return ConfigUpdater.Spec.builder("/config/", 27, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/config/", APART, ConfigUpdater.ConfigFlavor.V2)
                 .keepOperatorKeys()
                 .retires(10, "history")
                 .retires(
@@ -167,6 +172,10 @@ public final class CultConfigSpecs {
                     }
                 })
                 .migration(17, CultConfigSpecs::networkBlocks)
+                .migration(APART, ctx -> {
+                    if (Boolean.TRUE.equals(ctx.input().get("observe-only")))
+                        ctx.output().put("pause-punishments", true);
+                })
                 .migration(27, ctx -> {
                     if (List.of("warn", "mute", "tempmute").equals(ctx.input().get("cloud.remote-config-commands")))
                         ctx.output().put("cloud.remote-config-commands", List.of("*"));

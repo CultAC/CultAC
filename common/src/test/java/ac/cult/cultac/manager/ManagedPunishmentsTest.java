@@ -32,9 +32,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -144,6 +146,40 @@ class ManagedPunishmentsTest {
             for (int flag = 0; flag < 4; flag++) server.flag(key("Timer"));
             assertTrue(server.take().contains("ran guard force-ban Flagged [Shield] Cheating Detected"));
         }
+    }
+
+    /** The website's ban command, else the first ban of punishments.yml, else a plain one, each filled the same way. */
+    @Test
+    void aBanOfTheCloudServiceRunsTheServersBanCommand() throws Exception {
+        Path file = folder.resolve("punishments.yml");
+        Map<String, String> filled = new LinkedHashMap<>();
+        for (String command : List.of(
+                "",
+                "[ban] guard force-ban %player% [Shield] Cheating Detected",
+                "ban %player% %group_flags% %check_name% %vl%x%experimental% %verbose%")) {
+            if (!command.isEmpty())
+                Files.writeString(
+                        file, Files.readString(file).replaceFirst("9:0 [^\"]*", Matcher.quoteReplacement("9:0 " + command)));
+            ConfigManagerFileImpl config = TestConfigFiles.read(folder, "en");
+            try (FlagServer server = new FlagServer(config)) {
+                filled.put(command, cloudBan(server, config));
+            }
+        }
+        ConfigManagerFileImpl website = run(true, Map.of("cmd:ban", "guard ban %player% [Site] %check_name%"));
+        try (FlagServer server = new FlagServer(website)) {
+            filled.put("website", cloudBan(server, website));
+        }
+        assertEquals(
+                List.of(
+                        "ban Flagged Cheating",
+                        "guard force-ban Flagged [Shield] Cheating Detected",
+                        "ban Flagged Aim and Triggerbot x1 Aim and Triggerbot 1x ",
+                        "guard ban Flagged [Site] Aim and Triggerbot"),
+                List.copyOf(filled.values()));
+    }
+
+    private static String cloudBan(FlagServer server, ConfigManagerFileImpl config) {
+        return server.punishments().cloudBan(config.banCommand(), "Aim and Triggerbot", server.checks().get("cult.cloud.combat"));
     }
 
     /** The flags at which the kick ran: five, two more once those are 200 seconds old, and three a while after. */

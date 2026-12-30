@@ -2,6 +2,8 @@ package ac.cult.cultac.command.commands;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.command.BuildableCommand;
+import ac.cult.cultac.network.routing.NetSettings;
+import ac.cult.cultac.network.routing.NetworkModule;
 import ac.cult.cultac.platform.api.manager.cloud.CloudPlatformCommandArguments;
 import ac.cult.cultac.platform.api.sender.Sender;
 import net.kyori.adventure.text.Component;
@@ -19,9 +21,11 @@ public class CultVersion implements BuildableCommand {
                 .append(Component.text(current).color(NamedTextColor.AQUA))
                 .asComponent());
         if (CultAPI.INSTANCE.getConfigManager().isObserveOnly()) {
-            sender.sendMessage(Component.text("Observe-only: checks flag and alert but never act")
+            sender.sendMessage(Component.text("Observe-only: checks flag and alert but change no gameplay")
                     .color(NamedTextColor.YELLOW));
         }
+        if (!NetworkModule.setting(NetSettings.PUNISH).on())
+            sender.sendMessage(Component.text("Punishments are off").color(NamedTextColor.YELLOW));
     }
 
     @Override

@@ -412,10 +412,12 @@ that should not ban. `/cult reload` applies changes.
 ### Cloud bans
 
 Gladiator can ban cheaters by itself. Under Cloud bans in the portal your network picks a level for each group of cloud
-checks, and what the bans say and how long they are; every group is off until then. Each ban reaches the server its
-player is online on and runs the same `cloud.staff-ban` commands as a staff ban, with the same placeholders (`%staff%`
-is `Gladiator`). Nothing else has to be set: no group of `punishments.yml` and no switch of a cloud flag. A cloud ban is
-no flag: it counts no violation, runs no group of `punishments.yml` and is not in `/cult history`.
+checks; every group is off until then. Each ban reaches the server its player is online on and runs your ban command:
+the Ban command of the portal's punishment groups, else the first ban command in `punishments.yml`, else
+`ban %player% Cheating`. Reason and length are what that command says. It takes the placeholders of a punishment
+command; `%check_name%` and `%group_flags%` name the group of cloud checks and never a check in it. Nothing else has to
+be set: no group of `punishments.yml` and no switch of a cloud flag. A cloud ban is no flag: it counts no violation,
+runs no group of `punishments.yml` and is not in `/cult history`.
 
 Once the command ran, staff with alerts on get one line, `FrostyOtter was banned for Aim and Triggerbot`,
 the console gets one with the command that ran, and the webhook of `discord.yml` gets one message with
@@ -425,11 +427,12 @@ neither. The texts are `cloud-ban`, `cloud-ban-failed`,
 `cloud-ban-withheld` and `cloud-ban-hover` in `messages.yml` and `ban-title`, `ban-content`, `ban-failed-title` and
 `ban-failed-content` in `discord.yml`; a file without them uses the shipped ones.
 
-- It never runs in observe-only mode, while punishments are paused, for a player with `cult.immune`, or for one exempt
-  from the check or marked clean in the portal. The service then gets `not banned: ` and why, and in the first three
-  cases staff get a line that the player would have been banned.
+- It never runs while punishments are off, for a player with `cult.immune`, or for one exempt from the check or marked
+  clean in the portal. Observe-only mode does not stop it. The service then gets `not banned: ` and why, and in the
+  first two cases staff get a line that the player would have been banned.
 - It waits for the player: one who left before it came is banned when they next join, within 24 hours.
-- A server with neither command set gets none of these bans. The portal then says why the group is not active.
+- A server that can't run the portal's Ban command gets none of these bans. The portal then says why the group is not
+  active.
 - A network that had cloud flags on before cloud bans came keeps banning through `punishments.yml` until it switches in
   the portal.
 

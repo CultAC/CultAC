@@ -101,8 +101,7 @@ public abstract class CloudFlagCheck extends Check implements CheckListener {
 
     /** Why this server bans the player for no cloud check now; null when it does. */
     public @Nullable String withheld() {
-        if (player.isObserveOnly()) return "observe-only";
-        if (player.isPunishmentsPaused()) return "punishments are paused";
+        if (player.isPunishmentsPaused()) return "punishments are off";
         return player.isImmune() ? "the player has cult.immune" : null;
     }
 

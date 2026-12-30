@@ -162,6 +162,13 @@ class NetSettingsTest {
         return NetSettings.merged(table, incoming, new HashSet<>());
     }
 
+    /** {@code records} without what sets the punishments apart from observe-only. */
+    private static List<Record> commanded(List<Record> records) {
+        return records.stream()
+                .filter(record -> !record.by().equals(NetSettings.UPDATE))
+                .toList();
+    }
+
     private Path directory(String instance) throws IOException {
         return Files.createDirectories(folder.resolve(instance));
     }
@@ -205,7 +212,7 @@ class NetSettingsTest {
         assertTrue(atProxy.value(TOGGLE, "brg_1").on());
         atProxy.merge(List.of(record(TOGGLE, ON, "all", 30, C)));
         assertTrue(atProxy.value(TOGGLE, "lobby").on());
-        assertEquals(1, atProxy.records().size());
+        assertEquals(1, commanded(atProxy.records()).size());
 
         List<Record> scoped = List.of(
                 record(OBSERVE, ON, "proxies", 40, A),
@@ -223,7 +230,7 @@ class NetSettingsTest {
         proxyNet.options = new NetCommands.Options(true, Set.of("status"), NetCommands.Webhook.NONE);
         atProxy.configLoaded();
         assertEquals(new Value(false, Source.CONFIG, null), atProxy.value(OBSERVE));
-        assertTrue(atProxy.records().containsAll(scoped));
+        assertTrue(commanded(atProxy.records()).containsAll(scoped));
     }
 
     @Test
@@ -284,8 +291,8 @@ class NetSettingsTest {
         Record first = record(OBSERVE, ON, "all", clock.get(), A);
         p3.netSettings().merge(List.of(first));
         networks.tick(p3);
-        assertEquals(List.of(first), NetSettings.records(lastRoster()));
-        assertEquals(List.of(first), p7.netSettings().records());
+        assertEquals(List.of(first), commanded(NetSettings.records(lastRoster())));
+        assertEquals(List.of(first), commanded(p7.netSettings().records()));
 
         networks.stop(p7);
         Record second = record(TOGGLE, OFF, "all", clock.get() + 1, B);
@@ -296,19 +303,19 @@ class NetSettingsTest {
         Files.copy(p7Folder.resolve(NetSettings.FILE), restarted.resolve(NetSettings.FILE));
         NetworkService offline =
                 networks.service("p7").net(new Net(restarted)).transport(null).start();
-        assertEquals(List.of(first), offline.netSettings().records());
+        assertEquals(List.of(first), commanded(offline.netSettings().records()));
         networks.stop(offline);
 
         networks.advance(NetSettings.SYNC_INTERVAL_MILLIS);
         NetworkService back = networks.service("p7").net(new Net(restarted)).start();
-        assertEquals(List.of(first, second), back.netSettings().records());
+        assertEquals(List.of(first, second), commanded(back.netSettings().records()));
         assertFalse(back.netSettings().value(TOGGLE).on());
 
         Record third = record(CHECK + "speed", OFF, "BRG_*", clock.get() + 2, C);
         p3.netSettings().merge(List.of(third));
         TestNetworks.sendDelta(p3);
-        assertEquals(List.of(third), NetSettings.records(lastRoster()));
-        assertEquals(p3.netSettings().records(), back.netSettings().records());
+        assertEquals(List.of(third), commanded(NetSettings.records(lastRoster())));
+        assertEquals(commanded(p3.netSettings().records()), commanded(back.netSettings().records()));
     }
 
     @Test
@@ -348,7 +355,7 @@ class NetSettingsTest {
         NetSettings settings =
                 networks.service("p3").net(new Net(directory)).start().netSettings();
         settings.configLoaded();
-        assertEquals(List.of(), settings.records());
+        assertEquals(List.of(), commanded(settings.records()));
 
         Files.writeString(
                 config,
@@ -359,7 +366,7 @@ class NetSettingsTest {
         Files.setLastModifiedTime(config, FileTime.fromMillis(edited));
         settings.configLoaded();
 
-        List<Record> edits = settings.records();
+        List<Record> edits = commanded(settings.records());
         assertEquals(2, edits.size());
         for (Record edit : edits) {
             assertEquals("id:p3", edit.t());
@@ -369,7 +376,7 @@ class NetSettingsTest {
         assertTrue(settings.value(OBSERVE).on());
         assertFalse(settings.value(CHECK + ATTACK_ENTITY_VISIBILITY).on());
         settings.configLoaded();
-        assertEquals(edits, settings.records());
+        assertEquals(edits, commanded(settings.records()));
 
         settings.merge(List.of(record(OBSERVE, OFF, "all", clock.get(), A)));
         assertFalse(settings.value(OBSERVE).on());
@@ -384,7 +391,7 @@ class NetSettingsTest {
                         .get("observe-only"));
 
         settings.configLoaded();
-        assertEquals(2, settings.records().size());
+        assertEquals(2, commanded(settings.records()).size());
         assertFalse(settings.value(OBSERVE).on());
 
         settings.merge(List.of(record(CHECK + ATTACK_ENTITY_VISIBILITY, ON, "all", clock.get() + 1, B)));
@@ -393,7 +400,7 @@ class NetSettingsTest {
         settings.merge(List.of(record(CHECK + SPEED, OFF, "all", clock.get() + 2, C)));
         assertTrue(Files.readString(config).contains("checks-off: [Speed]"), Files.readString(config));
         settings.configLoaded();
-        assertEquals(3, settings.records().size());
+        assertEquals(3, commanded(settings.records()).size());
     }
 
     @Test
@@ -425,12 +432,12 @@ class NetSettingsTest {
                 heard.stream()
                         .anyMatch(line -> line.endsWith("No proxy lists BRG_9; the setting applies when it appears.")),
                 heard.toString());
-        Record unlisted = server.netSettings().records().getFirst();
+        Record unlisted = commanded(server.netSettings().records()).getFirst();
         assertEquals("BRG_9", unlisted.t());
         assertEquals("Mod", unlisted.by());
 
         TestNetworks.sendDelta(server);
-        assertEquals(server.netSettings().records(), proxy.netSettings().records());
+        assertEquals(commanded(server.netSettings().records()), commanded(proxy.netSettings().records()));
         assertFalse(proxy.netSettings().value(TOGGLE, "BRG_9").on());
         assertTrue(proxy.netSettings().value(TOGGLE, "BRG_1").on());
 

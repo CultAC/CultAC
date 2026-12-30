@@ -450,6 +450,24 @@ public class PunishmentManager implements ConfigReloadable {
         return replaced.replace("%verbose%", asText ? MessageUtil.plainText(text) : MessageUtil.miniMessageSafe(text));
     }
 
+    /**
+     * {@code template}, the server's ban command, for a ban the cloud service sends for {@code group}, its name for the
+     * checks behind it: filled as in a punishment group whose one flag is of a check of that name.
+     */
+    public String cloudBan(String template, String group, Check check) {
+        String name = MessageUtil.miniMessageSafe(group.replace("%", ""));
+        return MessageUtil.replacePlaceholders(
+                player,
+                template.replace("%group_flags%", name + " x1")
+                        .replace("%check_name%", name)
+                        .replace("%experimental%", "")
+                        .replace("%vl%", "1")
+                        .replace("%description%", check.getDescription())
+                        .replace("%stable_key%", check.getStableKey())
+                        .replace("%categories%", "")
+                        .replace("%verbose%", ""));
+    }
+
     /** What a managed config calls {@code cloudCheck}, an exact cloud check or null. */
     private CloudText named(@Nullable String cloudCheck) {
         return cloudCheck == null || cloudTexts.isEmpty()
@@ -765,7 +783,7 @@ public class PunishmentManager implements ConfigReloadable {
 
     /** Whether punishments.yml commands other than the built-in actions are withheld for {@code player}. */
     private static boolean withheld(CultPlayer player, ParsedCommand command) {
-        return (player.isObserveOnly() || player.isPunishmentsPaused() || player.isImmune()) && !command.builtin();
+        return (player.isPunishmentsPaused() || player.isImmune()) && !command.builtin();
     }
 
     /**

@@ -137,6 +137,22 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
             };
         }
 
+        /**
+         * The filled command that runs {@code ban}.
+         *
+         * @throws BanCommand.Refused when none here can
+         */
+        String fill(Ban ban) {
+            String template = of(ban.term());
+            if (template.isEmpty()) throw new BanCommand.Refused(unrunnable(ban.term()));
+            if (ban.term() == Term.PERMANENT
+                    && command.isEmpty()
+                    && BanCommand.duration(ban).isEmpty()) {
+                throw new BanCommand.Refused(PERMANENT_WITHOUT_LENGTH);
+            }
+            return BanCommand.fill(template, ban);
+        }
+
         /** Whether {@code template} holds {@code %duration%} or {@code %seconds%}. */
         private static boolean lengthened(String template) {
             return template.contains("%duration%") || template.contains("%seconds%");
@@ -330,7 +346,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
         this.host = host;
         this.clock = clock;
         this.pace = pace;
-        this.runner = new BanRunner(commands, host, after);
+        this.runner = new BanRunner(host, after);
     }
 
     /**
@@ -426,7 +442,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
 
     @Override
     protected CompletableFuture<Void> run(Ban ban) {
-        return runner.run(ban, DISPATCH_TIMEOUT, this::whileLatest).thenCompose(ran -> {
+        return ran(ban).thenCompose(ran -> {
             if (ran == null) {
                 release(ban);
                 LogUtil.info("Staff ban " + ban.id() + " from the cloud panel was not run: CultAC stopped or"
@@ -446,6 +462,16 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
             }
             return report(ban, ran.ok(), LogThrottle.oneLine(ran.message(), BanCommand.MAX_TEXT));
         });
+    }
+
+    private CompletableFuture<BanRunner.@Nullable Ran> ran(Ban ban) {
+        String command;
+        try {
+            command = commands.fill(ban);
+        } catch (BanCommand.Refused refused) {
+            return CompletableFuture.completedFuture(latest() ? BanRunner.Ran.not(refused.getMessage()) : null);
+        }
+        return runner.run(command, ban.player(), DISPATCH_TIMEOUT, this::whileLatest);
     }
 
     /**
