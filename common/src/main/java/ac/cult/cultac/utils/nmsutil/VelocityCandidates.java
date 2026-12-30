@@ -316,6 +316,7 @@ public final class VelocityCandidates {
             if (tracesVerticalClip(result, trace) && roundsRise(result, trace) && !meetsCeiling(result, trace))
                 validPlayerStartingVels.removeIf(velocity -> velocity.y == 0.0D);
         }
+        if (player != null) addOtherShoves(validPlayerStartingVels, result, committed, isX, isY, isZ);
         if (player != null) addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
         if (player != null && mayMeetUnplacedEntity(result)) {
             addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
@@ -405,6 +406,24 @@ public final class VelocityCandidates {
                     || !clipsFall(reality)) continue;
             double landed = afterVerticalCollision(reality, clippedY);
             addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
+        }
+    }
+
+    /**
+     * Adds the carry of each zero-flag reality that explains {@code moved} with another position-only displacement than
+     * the result: what the client's own travel was, and so its deltaMovement, depends on which share a piston shoved.
+     */
+    private static void addOtherShoves(
+            Set<Vec3> candidates, PredictionResult result, Vec3 moved, boolean isX, boolean isY, boolean isZ) {
+        if (result.getSimulationContext().getVehicle() != null) return;
+        Vec3 shoved = result.getPositionOnlyDelta();
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality == result || reality.getFlagSeverity() != 0.0) continue;
+            Vec3 other = reality.getPositionOnlyDelta();
+            if (Math.abs(other.y) >= Math.abs(shoved.y) - 1.0E-7) continue;
+            addVelocityCandidates(candidates, moved.subtract(other), isX, isY, isZ);
         }
     }
 
