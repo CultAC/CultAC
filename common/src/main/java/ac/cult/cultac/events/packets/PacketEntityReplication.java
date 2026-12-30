@@ -1742,7 +1742,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         // ClientPacketListener#handleSetEntityPassengersPacket ignores a vehicle the client does not hold.
         boolean mountsLocalPlayer = packet.passengers().contains(player.entityID)
                 && (player.isBedrockMovement()
-                        || vehicle != null
+                        || vehicle != null && !player.compensatedEntities.vehicles.removalSentOf(vehicle)
                         || player.compensatedEntities.getTrackedEntity(packet.vehicleId()) != null);
         int[] passengers =
                 packet.passengers().stream().mapToInt(Integer::intValue).toArray();

@@ -924,6 +924,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 && !player.isDisabled()
                 && root != null
                 && (serverVehicle == null || serverVehicle != root.getEntityId());
+        if (drivesRemoved) vehicles.removedVehicleMoved();
         if (drivesRemoved || answersFromAnother) {
             event.setCancelled(true);
         }

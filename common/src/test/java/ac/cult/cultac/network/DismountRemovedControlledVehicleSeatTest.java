@@ -7,6 +7,7 @@ import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -168,6 +169,76 @@ class DismountRemovedControlledVehicleSeatTest {
         }
     }
 
+    /** A round trip of 400 ms leaves the client eight ticks of paddling after the removal is sent. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void theRiderOfABoatRemovedAtHighPingStartsWhereItsLastMoveTookIt(ClientVersion version, boolean observing)
+            throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            f.player.rawTransactionPing = 400_000_000L;
+            remove(f);
+            Vec3 at = paddle(f, 8);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            Vec3 start = new Vec3(f.player.x, f.player.y, f.player.z);
+            assertTrue(start.distanceTo(seat(at)) < 1.0E-9, start + " from " + at);
+            if (!observing) assertTrue(exact(f.tick(seat(at), false)));
+            assertEquals(0, f.player.checkManager.getCheck(BadPacketsVehicle.class).violations);
+        }
+    }
+
+    /** Driving on for far longer than the ping explains moves the rider no further than that ping's ticks. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void aWithheldAnswerDrivesTheRemovedBoatNoFurther(ClientVersion version, boolean observing) throws Exception {
+        for (long ping : new long[] {100_000_000L, 5_000_000_000L}) {
+            try (var f = new JavaTickFixture();
+                    var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+                ride(f, version);
+                for (int z = 2; z <= 12; z++)
+                    f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y, z), BlockIds.STONE.defaultState());
+                f.player.rawTransactionPing = ping;
+                remove(f);
+                int judged = ping == 100_000_000L ? 7 : 20;
+                Vec3 at = paddle(f, judged);
+                var simulation = f.player.checkManager.getSimulationProcessor();
+                PredictionResult last = simulation.getLastPrediction();
+                Vec3 far = at;
+                for (int tick = 0; tick < 40; tick++) {
+                    far = far.add(0, 0, 0.1);
+                    assertTrue(moveBoat(f, far).isCancelled());
+                }
+                assertTrue(last == simulation.getLastPrediction(), "a move past the limit was judged");
+                f.pongThrough(f.player.lastTransactionSent.get());
+
+                Vec3 start = new Vec3(f.player.x, f.player.y, f.player.z);
+                assertTrue(start.distanceTo(seat(at)) < 1.0E-9, start + " from " + at);
+                assertFalse(exact(f.tick(seat(far), false)));
+            }
+        }
+    }
+
+    /** ClientPacketListener#handleSetEntityPassengersPacket ignores the vehicle the client removed before. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void aSeatOnTheRemovedBoatIsIgnored(ClientVersion version, boolean observing) throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            remove(f);
+            f.setPassengers(BOAT, List.of(f.player.entityID));
+            assertNull(f.player.compensatedEntities.vehicles.serverPlayerVehicle);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            assertNull(f.player.compensatedEntities.vehicles.serverPlayerVehicle);
+            Vec3 seat = seat(BOAT_AT);
+            PredictionResult free = f.tick(observing ? seat.add(0, FALL, 0) : seat, false);
+            assertTrue(exact(free), describe(free));
+        }
+    }
+
     /** A move past the boat's thrust is no start for the rider. */
     @ParameterizedTest(name = "{0}, observe-only {1}")
     @MethodSource("cases")
@@ -181,13 +252,17 @@ class DismountRemovedControlledVehicleSeatTest {
         }
     }
 
-    /** Four ticks forward: AbstractBoat#controlBoat reads the keys the tick before set. Returns the boat's place. */
     private static Vec3 paddle(JavaTickFixture f) {
+        return paddle(f, 4);
+    }
+
+    /** Ticks forward: AbstractBoat#controlBoat reads the keys the tick before set. Returns the boat's place. */
+    private static Vec3 paddle(JavaTickFixture f, int ticks) {
         f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
         double friction = 0.6F;
         double z = 0;
         Vec3 at = BOAT_AT;
-        for (int tick = 0; tick < 4; tick++) {
+        for (int tick = 0; tick < ticks; tick++) {
             z = z * friction + (tick > 0 ? 0.04F : 0);
             at = at.add(0, 0, z);
             PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
