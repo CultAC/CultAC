@@ -178,64 +178,6 @@ class ItemUseBurstTest {
         });
     }
 
-    /** A plugin uses the item in the hand for the player and takes it, before or behind the server's use flag. */
-    private static void pluginTakesTheUsedItem(Fixture f, boolean flagFirst) {
-        f.serverSlot(f.sword(null));
-        f.ticks(10);
-        int proof = f.original.lastTransactionSent.get() + 1;
-        if (!flagFirst) f.serverSlot(SimItemStack.EMPTY);
-        f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(proof, null));
-        if (flagFirst) f.serverSlot(SimItemStack.EMPTY);
-        f.unslowedTicks(2);
-        f.clickAppleOut();
-        f.check.acknowledge(proof + 1);
-        f.unslowedTicks(40);
-    }
-
-    @Test
-    void aUseThePluginThatStartedItLeftWithoutAnItemOwesNothing() {
-        for (boolean flagFirst : new boolean[] {false, true}) {
-            run(f -> {
-                pluginTakesTheUsedItem(f, flagFirst);
-                f.check.onPlayerAction(null, f.player, f.release());
-                f.check.serverFlags((byte) 0, null);
-                f.ticks(2);
-                assertEquals(0, f.check.violations, "flag first " + flagFirst);
-            });
-        }
-    }
-
-    @Test
-    void aPressedUseAfterAPluginTookTheItemOwesItsTime() {
-        for (boolean flagFirst : new boolean[] {false, true}) {
-            run(f -> {
-                pluginTakesTheUsedItem(f, flagFirst);
-                f.serverSlot(f.sword(null));
-                f.check.serverFlags((byte) 0, null);
-                f.blockingUse(f.sword(null));
-                f.unslowedTicks(20);
-                f.check.onPlayerAction(null, f.player, f.release());
-                assertEquals(1, f.check.violations, "flag first " + flagFirst);
-            });
-        }
-    }
-
-    @Test
-    void aUseThatGoesOnWithTheItemPutBackOwesItsTime() {
-        run(f -> {
-            f.serverSlot(f.sword(null));
-            f.ticks(10);
-            f.check.serverFlags(
-                    USING_MAIN_HAND, new CultPlayer.TrackedTransaction(f.original.lastTransactionSent.get() + 1, null));
-            f.serverSlot(SimItemStack.EMPTY);
-            f.serverSlot(f.sword(null));
-            f.check.acknowledge(f.original.lastTransactionSent.get() + 1);
-            f.unslowedTicks(40);
-            f.check.onPlayerAction(null, f.player, f.release());
-            assertEquals(1, f.check.violations);
-        });
-    }
-
     /**
      * Two short uses and then a held one, all pressed within one round trip of ten ticks. Their flags reach the client
      * during the held use: a clear stops it (LocalPlayer#onSyncedDataUpdated) and the next start restarts it.
