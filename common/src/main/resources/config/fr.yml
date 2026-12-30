@@ -1,7 +1,7 @@
 # Configuration principale de CultAC
-# Code source : https://github.com/CultAC/CultAC
+# Code source : https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside et contributeurs, sous licence GPLv3.
-# Les binaires modifiés, ou les plugins contenant du code cult copié, doivent être privés,
+# Les binaires modifiés, ou les plugins contenant du code grim copié, doivent être privés,
 # ou avec le code source complet disponible pour les acheteurs sans frais supplémentaires.
 
 alerts:

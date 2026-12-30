@@ -57,5 +57,6 @@ tasks.shadowJar {
     mergeServiceFiles()
     exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
     exclude("META-INF/services/javax.annotation.processing.Processor")
+    bundleLicenseTexts()
 }
 tasks.assemble { dependsOn(tasks.shadowJar) }

@@ -78,6 +78,14 @@ jobs:
                   add fabric-companion CultAC-companion-fabric.jar cultac-companion-fabric.jar
                   add sponge-companion CultAC-companion-sponge.jar cultac-companion-sponge.jar
 
+            - name: Check that every jar carries LICENSE and NOTICE
+              run: |
+                  for jar in dist/*.jar; do
+                    for text in LICENSE NOTICE; do
+                      unzip -p "$jar" "$text" | cmp - "$text" || { echo "::error::$jar lacks the repository's $text"; exit 1; }
+                    done
+                  done
+
             - name: Upload the jars
               uses: actions/upload-artifact@v6
               with:

@@ -1,7 +1,7 @@
 # CultAC configuratie
-# Broncode: https://github.com/CultAC/CultAC
+# Broncode: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside en bijdragers, gelicentieerd onder GPLv3.
-# Gewijzigde binaire bestanden, of plugins met gekopieerde Cult code, moeten privé zijn,
+# Gewijzigde binaire bestanden, of plugins met gekopieerde Grim code, moeten privé zijn,
 # of met volledige broncode beschikbaar voor kopers zonder extra kosten.
 
 alerts:
