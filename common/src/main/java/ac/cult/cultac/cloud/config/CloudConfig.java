@@ -507,6 +507,19 @@ public final class CloudConfig {
         return config.revision() == null ? null : config.revision().id();
     }
 
+    /**
+     * Whether {@code revision} says of the switch {@code key} what staff here set in the game and the service was told:
+     * then it stays theirs, and what they set since stands.
+     */
+    private boolean staffTold(String key, Revision revision) {
+        JsonObject told = memory.reported;
+        return told != null
+                && told.get("switched") instanceof JsonObject switched
+                && switched.get(key) instanceof JsonPrimitive value
+                && value.isBoolean()
+                && Boolean.valueOf(value.getAsBoolean()).equals(revision.values().get(key));
+    }
+
     /** Names what the service sent: a revision and its number, or no revision. */
     private static String pushed(@Nullable JsonElement wanted) {
         return wanted instanceof JsonObject config ? config.get("revision") + " " + config.get("number") : "";
@@ -537,7 +550,7 @@ public final class CloudConfig {
         }
         Map<String, Object> before = values(applying(JOIN), files);
         Revision over = candidate == null || candidate.setsNothing() ? null : candidate;
-        store.attempt(over, host::now);
+        store.attempt(over, key -> staffTold(key, over) ? 0 : host.now(key));
         return host.reload()
                 .handleAsync(
                         (reloaded, error) -> {

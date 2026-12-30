@@ -117,6 +117,7 @@ class CloudConfigTest {
         private @Nullable List<String> kept;
 
         private Map<String, Boolean> switched = Map.of();
+        private Map<String, Boolean> staffSet = Map.of();
 
         /** Runs in the place of the next reload's own reading. */
         private Runnable instead;
@@ -171,6 +172,11 @@ class CloudConfigTest {
         @Override
         public Map<String, Boolean> switched() {
             return switched;
+        }
+
+        @Override
+        public Map<String, Boolean> staffSet(ManagedConfig config) {
+            return staffSet;
         }
 
         @Override
@@ -1321,6 +1327,23 @@ class CloudConfigTest {
         poll();
         assertEquals(2, posts("/files").size());
         assertEquals(0, server.reloads);
+    }
+
+    /** The service makes a switch that staff set in the game the network's: what staff set after that still stands. */
+    @Test
+    void aSwitchTheServiceTookFromStaffStaysTheirs() throws Exception {
+        pending = push(FIRST, 1, Map.of("pause-punishments", true, "observe-only", true));
+        poll();
+        assertTrue(server.files().managed().switches().get("pause-punishments") > 0);
+        server.staffSet = Map.of("pause-punishments", false);
+        await(() -> {
+            lastGetAfterPoll();
+            return posts("/result").getLast().body().contains("\"switched\":{\"pause-punishments\":false}");
+        });
+        pending = push(SECOND, 2, Map.of("pause-punishments", false, "observe-only", false));
+        poll();
+        assertEquals(0, server.files().managed().switches().get("pause-punishments"));
+        assertTrue(server.files().managed().switches().get("observe-only") > 0, "the website's word");
     }
 
     private String lastGetAfterPoll() {
