@@ -54,7 +54,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     /** How long a dispatch may wait for the server's thread before it is given up unrun, inside the claim's lease. */
     static final Duration DISPATCH_TIMEOUT = Duration.ofSeconds(30);
 
-    static final CommandOutcome BUSY = new CommandOutcome(false, "not run: the server was busy");
+    static final CommandOutcome BUSY = new CommandOutcome(false, "not run: the server was busy", true);
     static final String FAILED = "the command failed";
     /** Why a permanent ban that only {@code temp-command} runs, whose {@code %duration%} fills empty, is refused. */
     static final String PERMANENT_WITHOUT_LENGTH =
@@ -302,6 +302,11 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     public interface Host {
         boolean online(UUID player);
 
+        /** Whether a console can take {@code command} for {@code player} now; a ban waits while none can. */
+        default boolean reaches(String command, UUID player) {
+            return true;
+        }
+
         /** Runs {@code task} on the thread commands run on. */
         void schedule(Runnable task);
 
@@ -406,7 +411,8 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     @Override
     protected String pendingQuery() {
         return "?terms=" + commands.terms() + "&durations=" + commands.durations() + "&server="
-                + URLEncoder.encode(serverId, StandardCharsets.UTF_8) + "&caps=" + caps + "&vars=" + vars + "&cmds=" + cmds;
+                + URLEncoder.encode(serverId, StandardCharsets.UTF_8) + "&caps=" + caps + "&vars=" + vars + "&cmds="
+                + cmds;
     }
 
     @Override
@@ -420,13 +426,14 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     }
 
     /**
-     * The bans with a command here whose player is online here, or whose grace since the ban was made ran out, at most
-     * {@code cloud.staff-ban.max-per-minute} a minute; the rest wait for a later round.
+     * The bans with a command a console takes now whose player is online here, or whose grace since the ban was made ran
+     * out, at most {@code cloud.staff-ban.max-per-minute} a minute; the rest wait for a later round.
      */
     @Override
     protected Function<Ban, Runnable> due(JsonObject pending) {
         long grace = Math.max(DEFAULT_GRACE_SECONDS, number(pending, "graceSeconds", DEFAULT_GRACE_SECONDS));
         return ban -> !commands.of(ban.term()).isEmpty()
+                        && runner.reaches(commands.of(ban.term()), ban.player())
                         && (host.online(ban.player()) || clock.getAsLong() >= ban.createdAtMillis() + grace * 1000)
                 ? paced()
                 : null;
@@ -445,8 +452,10 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
         return ran(ban).thenCompose(ran -> {
             if (ran == null) {
                 release(ban);
-                LogUtil.info("Staff ban " + ban.id() + " from the cloud panel was not run: CultAC stopped or"
-                        + " reloaded; it can be claimed again once its lease runs out");
+                LogUtil.info(
+                        "Staff ban " + ban.id() + " from the cloud panel was not run: no server can take its command"
+                                + " now, or CultAC stopped or reloaded; it can be claimed again once"
+                                + " its lease runs out");
                 return CompletableFuture.completedFuture(null);
             }
             if (ran.command() == null) {
@@ -457,10 +466,14 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
                 LogUtil.info("Ran staff ban " + ban.id() + " from the cloud panel (" + ran.message() + "): "
                         + ran.command());
             } else {
-                LogUtil.warn(
-                        "Staff ban " + ban.id() + " from the cloud panel failed: " + ran.message() + ": " + ran.command());
+                LogUtil.warn("Staff ban " + ban.id() + " from the cloud panel failed: " + ran.message() + ": "
+                        + ran.command());
             }
-            return report(ban, ran.ok(), LogThrottle.oneLine(ran.message(), BanCommand.MAX_TEXT));
+            String message = LogThrottle.oneLine(ran.message(), BanCommand.MAX_TEXT);
+            if (!ran.again()) return report(ban, ran.ok(), message);
+            CompletableFuture<Void> reported = reportUnrun(ban, message);
+            release(ban);
+            return reported;
         });
     }
 
@@ -614,7 +627,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     /**
      * The running platform: a player is online here while this instance holds their connection or the platform lists
      * them online, inspected or not, and a command runs as console on the global scheduler (the main thread on a
-     * server), the player as subject when they are still here.
+     * server).
      */
     static final class PlatformHost implements Host {
         @Override
@@ -625,6 +638,11 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
         }
 
         @Override
+        public boolean reaches(String command, UUID player) {
+            return CultAPI.INSTANCE.getPlatformServer().reaches(command, player);
+        }
+
+        @Override
         public void schedule(Runnable task) {
             CultAPI api = CultAPI.INSTANCE;
             api.getScheduler().getGlobalRegionScheduler().run(api.getGrimPlugin(), task);
@@ -632,12 +650,8 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
 
         @Override
         public CompletableFuture<CommandOutcome> dispatch(String command, UUID player) {
-            CultAPI api = CultAPI.INSTANCE;
-            PlatformServer server = api.getPlatformServer();
-            return server.runCommand(
-                    server.getConsoleSender(),
-                    command,
-                    api.getPlatformPlayerFactory().getFromUUID(player));
+            PlatformServer server = CultAPI.INSTANCE.getPlatformServer();
+            return server.runCommand(server.getConsoleSender(), command, player);
         }
     }
 }

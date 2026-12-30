@@ -8,6 +8,7 @@ import ac.cult.cultac.manager.ManagedPunishments;
 import ac.cult.cultac.player.CultPlayer;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
 
@@ -93,16 +94,25 @@ public abstract class CloudFlagCheck extends Check implements CheckListener {
 
     /** Whether the server has turned off the exact check {@code told} names. */
     private boolean isOff(CloudCause told) {
+        return isOff(told, player.punishmentManager::isCloudCheckOff);
+    }
+
+    /** Whether the server has turned off the exact check {@code told} names, going by {@code off}. */
+    public static boolean isOff(CloudCause told, Predicate<String> off) {
         String check = named(told.check());
         if (check == null) return false;
         ManagedPunishments.tellCloudKey(check, told.key());
-        return player.punishmentManager.isCloudCheckOff(check);
+        return off.test(check);
     }
 
     /** Why this server bans the player for no cloud check now; null when it does. */
     public @Nullable String withheld() {
-        if (player.isPunishmentsPaused()) return "punishments are off";
-        return player.isImmune() ? "the player has cult.immune" : null;
+        return withheld(player.isPunishmentsPaused(), player.isImmune());
+    }
+
+    public static @Nullable String withheld(boolean paused, boolean immune) {
+        if (paused) return "punishments are off";
+        return immune ? "the player has cult.immune" : null;
     }
 
     private static @Nullable String named(@Nullable String cloudCheck) {

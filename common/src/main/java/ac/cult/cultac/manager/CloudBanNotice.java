@@ -27,7 +27,11 @@ import org.jetbrains.annotations.Nullable;
  * the ban ended.
  */
 public final class CloudBanNotice {
-    private final CultPlayer player;
+    private static final String UNKNOWN = "n/a";
+
+    /** Null once they left, when all that is known of them is {@link #subject}. */
+    private final @Nullable CultPlayer player;
+
     private final AlertSubject subject;
     private final String name;
     private final BanReason why;
@@ -43,12 +47,21 @@ public final class CloudBanNotice {
 
     CloudBanNotice(
             CultPlayer player, BanReason why, BiConsumer<AlertSubject, Component> staff, DiscordManager discord) {
+        this(player, AlertSubject.of(player), why, staff, discord);
+    }
+
+    CloudBanNotice(
+            @Nullable CultPlayer player,
+            AlertSubject subject,
+            BanReason why,
+            BiConsumer<AlertSubject, Component> staff,
+            DiscordManager discord) {
         this.staff = staff;
         this.discord = discord;
         this.player = player;
         this.why = why;
-        subject = AlertSubject.of(player);
-        name = player.getName();
+        this.subject = subject;
+        name = subject.name();
         banned = line("cloud-ban", "was banned for ", null);
         failed = line("cloud-ban-failed", "could not be banned for ", null);
         embed = embed();
@@ -57,7 +70,7 @@ public final class CloudBanNotice {
     private @Nullable Function<@Nullable String, Embed> embed() {
         if (discord.isDisabled()) return null;
         try {
-            return discord.banEmbed(player, why);
+            return discord.banEmbed(player, subject, why);
         } catch (RuntimeException | LinkageError failure) {
             LogUtil.error("Could not write the Discord message of a cloud ban", failure);
             return null;
@@ -67,6 +80,26 @@ public final class CloudBanNotice {
     /** Of the ban of {@code player} for {@code why}, on the player's packet thread. */
     public static CloudBanNotice of(CultPlayer player, BanReason why) {
         return new CloudBanNotice(player, why, CloudBanNotice::tell, CultAPI.INSTANCE.getDiscordManager());
+    }
+
+    /** Of the ban of {@code subject}, who left, for {@code why}. */
+    public static CloudBanNotice left(AlertSubject subject, BanReason why) {
+        return new CloudBanNotice(null, subject, why, CloudBanNotice::tell, CultAPI.INSTANCE.getDiscordManager());
+    }
+
+    /**
+     * The placeholders of a player with what a message says of {@code subject}, who left: {@value #UNKNOWN} for all but
+     * their name, id and server.
+     */
+    static Map<String, String> known(AlertSubject subject) {
+        Map<String, String> values = new HashMap<>();
+        for (String placeholder :
+                CultAPI.INSTANCE.getExternalAPI().getVariableReplacements().keySet()) values.put(placeholder, UNKNOWN);
+        values.put("%world%", UNKNOWN);
+        values.put("%player%", subject.name());
+        values.put("%uuid%", String.valueOf(subject.uuid()));
+        if (subject.server() != null) values.put("%server%", subject.server());
+        return values;
     }
 
     /** The ban ran as {@code command}. */
@@ -141,6 +174,11 @@ public final class CloudBanNotice {
         for (Map.Entry<String, String> value : values.entrySet()) {
             if (value.getValue() != null) {
                 template = template.replace("%" + value.getKey() + "%", MessageUtil.plainText(value.getValue()));
+            }
+        }
+        if (player == null) {
+            for (Map.Entry<String, String> value : known(subject).entrySet()) {
+                template = template.replace(value.getKey(), MessageUtil.plainText(value.getValue()));
             }
         }
         return MessageUtil.miniMessage(MessageUtil.replacePlaceholdersForMiniMessage(player, template));

@@ -12,6 +12,7 @@ import ac.cult.cultac.platform.api.sender.Sender;
 import java.io.File;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
@@ -35,8 +36,7 @@ public class BukkitPlatformServer implements PlatformServer {
 
     /** On the main thread; {@code false} from Bukkit is an unknown command, and what the command threw fails it. */
     @Override
-    public CompletableFuture<CommandOutcome> runCommand(
-            Sender sender, String command, @Nullable PlatformPlayer subject) {
+    public CompletableFuture<CommandOutcome> runCommand(Sender sender, String command, UUID player) {
         CommandSender commandSender =
                 CultACBukkitLoaderPlugin.INSTANCE.getBukkitSenderFactory().reverse(sender);
         try {

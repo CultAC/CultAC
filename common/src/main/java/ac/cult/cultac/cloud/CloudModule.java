@@ -3,6 +3,7 @@ package ac.cult.cultac.cloud;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.cloud.bans.PunishmentBans;
 import ac.cult.cultac.cloud.diag.PredictionDiagnostics;
+import ac.cult.cultac.cloud.flags.CloudFlags;
 import ac.cult.cultac.cloud.settings.CloudStaffSettings;
 import ac.cult.cultac.manager.BanCause;
 import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
@@ -51,7 +52,8 @@ public final class CloudModule {
      * do not have the option, but not where its value is no yes or no.
      */
     public static boolean remoteConfig(ConfigManager config) {
-        boolean absent = !(config instanceof ConfigManagerFileImpl files) || files.written("cloud.remote-config") == null;
+        boolean absent =
+                !(config instanceof ConfigManagerFileImpl files) || files.written("cloud.remote-config") == null;
         return config.getBooleanElse("cloud.remote-config", absent);
     }
 
@@ -162,6 +164,11 @@ public final class CloudModule {
     public static void superseded(String drainSuffix) {
         superseded = true;
         if (loaded) CloudService.superseded(drainSuffix);
+    }
+
+    /** {@code player} left this instance; a ban the cloud service sends for them later goes by what they were now. */
+    public static void left(CultPlayer player) {
+        if (loaded && CloudService.enabled()) CloudFlags.left(player);
     }
 
     /**

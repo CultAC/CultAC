@@ -50,6 +50,13 @@ public interface BridgeSession {
     CompletableFuture<@Nullable BridgeMessage> exchange(IntFunction<BridgeMessage> withRequestId, long timeoutMillis);
 
     /**
+     * Like {@link #exchange}, for a request another session can carry too: fails when it cannot be written at once, so
+     * null means that the backend may have it.
+     */
+    CompletableFuture<@Nullable BridgeMessage> exchangeNow(
+            IntFunction<BridgeMessage> withRequestId, long timeoutMillis);
+
+    /**
      * Takes one of this session's tokens for a COMMAND, SUGGEST or ALERT_TOGGLE frame from the backend; the console
      * and the players have separate budgets. False when the budget is spent and the frame must be refused. Call on the
      * session's loop, after the cheap refusals, which cost no token.

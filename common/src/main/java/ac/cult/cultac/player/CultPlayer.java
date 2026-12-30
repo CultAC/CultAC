@@ -1899,6 +1899,9 @@ public class CultPlayer implements GrimUser {
     public boolean noModifyPacketPermission = false;
     public boolean noSetbackPermission = false;
     public volatile boolean immunePermission = false;
+    /** Whether the permissions were read, so that a false one means the player lacks it. */
+    public volatile boolean permissionsRead = false;
+
     public boolean chatBypass = false;
     public boolean healthPermission = false;
 
@@ -1926,6 +1929,7 @@ public class CultPlayer implements GrimUser {
             this.healthPermission = showHealth;
             this.chatBypass = bypassChat;
             this.disabled = cultDisabled;
+            this.permissionsRead = true;
         } catch (Exception e) {
             LogUtil.error("Failed to update permissions for " + getName() + "!", e);
         }

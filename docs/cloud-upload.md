@@ -385,14 +385,20 @@ While the upload is configured and either command is set, CultAC asks the servic
 can run (timed, permanent, or of a length your server decides) every 10 seconds, or as often as the service says (5 to
 60 seconds). A server where the player is online claims the ban at once; the others wait 15 seconds, or the service's
 grace, so the player's own server can take it. The claimed ban runs as console on the main thread (on Velocity from
-the proxy console, or on the player's backend through the CultAC Companion when the proxy has no such command), and
-the outcome goes back to the service:
+the proxy console; when the proxy has no such command, on a backend through the CultAC Companion), and the outcome goes
+back to the service. The player may be offline: the command must take a player who is not on the server, as ban plugins
+do. The proxy asks the backend the player is on, then the one they were last on, then the one that last ran the
+command, then the others, the one with the most players first, until one has the command. It reaches a backend only
+through a player on it, so a proxy without players on such a backend leaves the ban to the others. A ban nothing ran
+goes back to the service, which hands it out again for a while. The results:
 
 | Result | Meaning |
 |---|---|
 | `dispatched` | The server or proxy found the command and ran it. |
-| `ran on <backend>` / `did not run on <backend>` | The player's backend ran the command, or did not know it or failed. |
-| `sent to backend` | The command went to the player's backend, which did not answer within 2 seconds; it may still run there. |
+| `ran on <backend>` | That backend ran the command. |
+| `did not run on <backend>, …` | None of these backends knows the command. |
+| `could not reach <backend>` | The connection to it closed before the command was sent. |
+| `sent to <backend>, no answer` | The command went to that backend, which did not answer within 2 seconds or whose command threw; it may have run there, so no other server gets it. |
 | `unknown command` | The server or proxy has no such command. |
 | `not run: the server was busy` | The main thread did not take the command within 30 seconds; it never runs later. |
 | `not run: no command here runs timed bans: …` | Neither command can run this kind of ban (see the table above); the same for permanent bans. |
@@ -430,7 +436,10 @@ neither. The texts are `cloud-ban`, `cloud-ban-failed`,
 - It never runs while punishments are off, for a player with `cult.immune`, or for one exempt from the check or marked
   clean in the portal. Observe-only mode does not stop it. The service then gets `not banned: ` and why, and in the
   first two cases staff get a line that the player would have been banned.
-- It waits for the player: one who left before it came is banned when they next join, within 24 hours.
+- A player who left is banned too, a minute after they left, by the server they were last on. It goes by what they
+  were when they left: `cult.immune` and the checks they were exempt from. A server that knows nothing of them any more,
+  as after an update of CultAC, leaves the ban until they next join, within 24 hours. So does one whose Ban command has a
+  placeholder that needs the player, such as `%brand%`.
 - A server that can't run the portal's Ban command gets none of these bans. The portal then says why the group is not
   active.
 - A network that had cloud flags on before cloud bans came keeps banning through `punishments.yml` until it switches in

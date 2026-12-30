@@ -27,7 +27,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Performs the proxy's server actions on the thread that owns what they touch: the player's, a block's region, or the
- * global region for console commands. Every request is answered with a RESULT.
+ * global region for console commands. Every request is answered with a RESULT, except a console command that threw: it
+ * may have done part of its work, and a refusal would have the proxy run it on another backend.
  */
 final class ServerActions implements CompanionMessageHandler {
     private final BridgeScheduler scheduler;
@@ -151,7 +152,7 @@ final class ServerActions implements CompanionMessageHandler {
                 success = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), exec.command());
             } catch (Throwable failure) {
                 service.logger().log(Level.WARNING, "Proxy console command failed: " + exec.command(), failure);
-                success = false;
+                return;
             }
             session.send(new Result(exec.requestId(), success));
         });

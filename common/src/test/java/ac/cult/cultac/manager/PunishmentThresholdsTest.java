@@ -10,12 +10,16 @@ import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.impl.cloud.CloudCombat;
 import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
 import ac.cult.cultac.checks.impl.cloud.CloudFlagCheckTest;
+import ac.cult.cultac.network.CultConnection;
+import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.scheduler.GlobalRegionScheduler;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.player.CultPlayer;
 import ac.grim.grimac.api.config.ConfigManager;
+import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -23,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -39,6 +44,9 @@ class PunishmentThresholdsTest {
     private long now = 1_000_000L;
     // Global tasks held back until the test runs them; null runs them at once.
     private List<Runnable> deferred;
+    /** Delayed global tasks. */
+    private final List<Runnable> later = new ArrayList<>();
+
     private PlatformServer server;
 
     PunishmentThresholdsTest() {
@@ -66,20 +74,20 @@ class PunishmentThresholdsTest {
     @SuppressWarnings({"rawtypes", "unchecked"})
     void existingCloudRulesKeepAlertsSeparateFromConsoleCommandsAcrossConnections() throws Exception {
         Map<String, Object> rules = new Yaml().load("""
-                Punishments:
-                  Cloud:
-                    checks: [Cloud, ThresholdProbe]
-                    remove-violations-after: 300
-                    commands:
-                      - "1:1 [alert]"
-                      - "5:0 [alert]"
-                      - "1:1 kick probe"
-                      - "2:0 ban probe"
-                  Custom:
-                    checks: [Experimental]
-                    commands:
-                      - "1:1 alias probe"
-                """);
+            Punishments:
+              Cloud:
+                checks: [Cloud, ThresholdProbe]
+                remove-violations-after: 300
+                commands:
+                  - "1:1 [alert]"
+                  - "5:0 [alert]"
+                  - "1:1 kick probe"
+                  - "2:0 ban probe"
+              Custom:
+                checks: [Experimental]
+                commands:
+                  - "1:1 alias probe"
+            """);
         Map<String, Object> groups = (Map<String, Object>) rules.get("Punishments");
         when(config.getStringListElse(eq("Punishments"), any())).thenReturn((List) new ArrayList<>(groups.values()));
         when(player.getUniqueId()).thenReturn(UUID.randomUUID());
@@ -198,6 +206,135 @@ class PunishmentThresholdsTest {
 
             assertEquals(List.of(), ran);
         }
+    }
+
+    @Test
+    void aBanGoesToTheServerThePlatformPicksAndAnyOtherCommandToThePlayersOwn() throws Exception {
+        List<String> ran = new ArrayList<>();
+        UUID id = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(id);
+        try (var ignored = platform(ran, new AtomicBoolean(true))) {
+            routed(true, new CommandOutcome(true, "ran on arena-1"));
+            connected(true);
+            PunishmentManager punishments = punishments("2:0 ban probe", "2:0 kick probe");
+            for (int i = 0; i < 4; i++) flag(punishments);
+
+            verify(server, times(1)).runCommand(any(), eq("ban probe"), eq(id));
+            verify(server, times(1)).runCommand(any(), anyString(), any());
+            assertEquals(List.of("kick probe"), ran);
+        }
+    }
+
+    @Test
+    void aWaitingBanRunsOnceWhenThePlayerLeaves() throws Exception {
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(false, new CommandOutcome(true, "ran on arena-1"));
+            connected(true);
+            PunishmentManager first = punishments("2:0 ban probe", "2:0 lightning probe");
+            for (int i = 0; i < 3; i++) flag(first);
+            verify(server, never()).runCommand(any(), anyString(), any());
+
+            routed(true, new CommandOutcome(true, "ran on arena-1"));
+            connected(false);
+            first.release();
+            verify(server, times(1)).runCommand(any(), eq("ban probe"), any());
+
+            connected(true);
+            PunishmentManager second = punishments("2:0 ban probe", "2:0 lightning probe");
+            flag(second);
+            verify(server, times(1)).runCommand(any(), anyString(), any());
+        }
+    }
+
+    @Test
+    void aBanOfAPlayerWhoLeftIsTriedAgainForAWhileUntilAServerRanIt() throws Exception {
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(true, new CommandOutcome(false, "did not run on arena-1", true));
+            connected(true);
+            PunishmentManager punishments = punishments("2:0 ban probe");
+            flag(punishments);
+            connected(false);
+            flag(punishments);
+            punishments.release();
+            verify(server, times(1)).runCommand(any(), anyString(), any());
+
+            later.removeFirst().run();
+            verify(server, times(2)).runCommand(any(), anyString(), any());
+            routed(true, new CommandOutcome(true, "ran on arena-2"));
+            later.removeFirst().run();
+            verify(server, times(3)).runCommand(any(), anyString(), any());
+            assertEquals(0, later.size());
+        }
+    }
+
+    @Test
+    void aBanNoServerRunsIsGivenUpAfterAWhileAndWhilePunishmentsAreWithheld() throws Exception {
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(true, new CommandOutcome(false, "did not run on arena-1", true));
+            connected(false);
+            flag(punishments("1:0 ban probe"));
+            int attempts = 1;
+            for (; !later.isEmpty(); attempts++) later.removeFirst().run();
+            assertEquals(PunishmentManager.BAN_ATTEMPTS, attempts);
+            verify(server, times(attempts)).runCommand(any(), anyString(), any());
+
+            flag(punishments("1:0 ban probe"));
+            when(player.isImmune()).thenReturn(true);
+            later.removeFirst().run();
+            assertEquals(0, later.size());
+            verify(server, times(attempts + 1)).runCommand(any(), anyString(), any());
+
+            when(player.isImmune()).thenReturn(false);
+            flag(punishments("1:0 ban probe"));
+            PunishmentManager.configChanged();
+            later.removeFirst().run();
+            assertEquals(0, later.size());
+            verify(server, times(attempts + 2)).runCommand(any(), anyString(), any());
+
+            flag(punishments("1:0 ban probe"));
+            PunishmentManager.dropWaitingBans();
+            later.removeFirst().run();
+            assertEquals(0, later.size());
+            verify(server, times(attempts + 3)).runCommand(any(), anyString(), any());
+        }
+    }
+
+    @Test
+    void aWaitingBanStaysWhenAPluginUpdateTakesTheConnectionOver() throws Exception {
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(false, new CommandOutcome(true, "ran on arena-1"));
+            connected(true);
+            PunishmentManager first = punishments("1:0 ban probe");
+            flag(first);
+            routed(true, new CommandOutcome(true, "ran on arena-1"));
+            first.release();
+
+            verify(server, never()).runCommand(any(), anyString(), any());
+        }
+    }
+
+    /** A proxy without the commands, whose servers take one now when {@code reaches}. */
+    private void routed(boolean reaches, CommandOutcome outcome) {
+        when(server.routes(anyString())).thenReturn(true);
+        when(server.reaches(anyString(), any())).thenReturn(reaches);
+        when(server.runCommand(any(), anyString(), any())).thenReturn(CompletableFuture.completedFuture(outcome));
+        when(server.runCommand(any(), anyString(), any(), any(), any(), anyDouble(), anyString()))
+                .thenAnswer(asked ->
+                        server.runCommand(asked.getArgument(0), asked.getArgument(1), asked.<UUID>getArgument(2)));
+    }
+
+    private void connected(boolean open) throws ReflectiveOperationException {
+        EmbeddedChannel channel = new EmbeddedChannel();
+        if (!open) channel.close();
+        CultConnection connection =
+                new CultConnection(channel, CultAPI.INSTANCE.getNetworkManager().dispatcher(), ignored -> null);
+        Field field = CultPlayer.class.getField("user");
+        field.setAccessible(true);
+        field.set(player, new User(new User.Profile(UUID.randomUUID(), "Probe"), connection));
     }
 
     @Test
@@ -452,6 +589,10 @@ class PunishmentThresholdsTest {
             } else {
                 invocation.<Runnable>getArgument(1).run();
             }
+            return null;
+        });
+        when(global.runDelayed(any(), any(), anyLong())).thenAnswer(invocation -> {
+            later.add(invocation.getArgument(1));
             return null;
         });
         PlatformScheduler scheduler = mock(PlatformScheduler.class);
