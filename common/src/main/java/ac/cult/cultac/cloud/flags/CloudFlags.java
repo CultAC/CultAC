@@ -53,8 +53,8 @@ import org.jetbrains.annotations.Nullable;
  * on the player's packet thread and reports the result. The key goes only into the {@code Authorization} header.
  *
  * <p>A flag that carries the ban the service made of it raises no violation and reaches no punishment group: this server
- * bans the player with its own {@code cloud.staff-ban} commands, once, and tells staff, unless it is observe-only,
- * punishments are paused or the player is exempt. A player who left is banned by what they were when they did.
+ * bans the player with the ban command of its punishments, once, and tells staff, unless punishments are off or the
+ * player is exempt; observe-only holds no ban back. A player who left is banned by what they were when they did.
  */
 public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     /** How long a claimed flag may wait for the player's packet thread before it is let go unraised. */
@@ -102,6 +102,8 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
 
     /** Tells the service that this server asks for the bans of players who left, too. */
     private static final String AWAY = "&away=1";
+    /** Tells the service with each poll whether this server's punishments are on: {@code on}, {@code off} or {@code some}. */
+    private static final String PUNISHES = "&punish=";
 
     /** No ban: the ban command is missing. */
     private static final String NONE = "none";
@@ -163,6 +165,10 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         /** Who the ban of {@code flag} is of, on their packet thread; null when they left. */
         @Nullable
         Subject subject(Flag flag, Class<? extends CloudFlagCheck> type);
+
+        /** Whether the punishments of the players here are on; null where that depends on their backend server. */
+        @Nullable
+        Boolean punishes();
 
         /** Whether {@code player}, who is not here, was, and this instance bans on the server they were on. */
         default boolean left(UUID player) {
@@ -263,7 +269,9 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
 
     @Override
     protected String pendingQuery() {
-        return "?server=" + URLEncoder.encode(serverId, StandardCharsets.UTF_8) + "&" + takes;
+        Boolean punishes = host.punishes();
+        return "?server=" + URLEncoder.encode(serverId, StandardCharsets.UTF_8) + "&" + takes + PUNISHES
+                + (punishes == null ? "some" : punishes ? NetSettings.ON : NetSettings.OFF);
     }
 
     @Override
@@ -500,6 +508,11 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
 
     /** The running platform: a player is online here while CultAC tracks them on a connection this instance holds. */
     static final class PlatformHost implements Host {
+        @Override
+        public @Nullable Boolean punishes() {
+            return NetworkModule.punishes();
+        }
+
         @Override
         public boolean online(UUID player) {
             CultPlayer cult = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(player);

@@ -195,6 +195,34 @@ class NetSettingsTest {
     }
 
     @Test
+    void punishmentsAreOnOffOrDependOnTheBackendAsTheyAreInForce() {
+        NetSettings atProxy = networks.service("p3")
+                .platform(new Players().proxy(null).backends("BRG_1", "lobby"))
+                .net(new Net(null))
+                .start()
+                .netSettings();
+        NetSettings atServer =
+                networks.service("p7").net(new Net(null)).start().netSettings();
+        long at = clock.get();
+        assertEquals(true, atProxy.punishes());
+
+        List<Record> one = List.of(record(PUNISH, OFF, "BRG_1", at + 1, A));
+        atProxy.merge(one);
+        atServer.merge(one);
+        assertEquals(null, atProxy.punishes());
+        assertEquals(true, atServer.punishes(), "no player of it is on a backend server");
+        atProxy.merge(List.of(record(PUNISH, ON, "BRG_1", at + 2, B)));
+        assertEquals(true, atProxy.punishes(), "back on by name");
+
+        atProxy.merge(List.of(record(PUNISH, OFF, "BRG_1", at + 3, A), record(PUNISH, OFF, "lobby", at + 3, B)));
+        assertEquals(false, atProxy.punishes(), "off one by one");
+        atProxy.merge(List.of(record(PUNISH, ON, "all", at + 4, C)));
+        assertEquals(true, atProxy.punishes());
+        atServer.merge(List.of(record(PUNISH, OFF, "all", at + 4, C)));
+        assertEquals(false, atServer.punishes());
+    }
+
+    @Test
     void aRecordNamesInstancesByRoleIdAndPatternAndPlayersByTheirBackend() {
         Net proxyNet = new Net(null);
         NetworkService proxy = networks.service("p3")

@@ -161,6 +161,18 @@ public final class NetworkModule {
     }
 
     /**
+     * Whether the punishments of the players here are on; null where that depends on the backend server they are on. Any
+     * thread.
+     */
+    public static @Nullable Boolean punishes() {
+        NetSettings settings = settings();
+        return settings != null
+                ? settings.punishes()
+                : Boolean.valueOf(
+                        NetSettings.value(baseline(), NetSettings.PUNISH, null).on());
+    }
+
+    /**
      * The stable keys of the checks switched off for a player on {@code backend}, the backend server their proxy sent
      * them to; null, for a player whose backend is not known, gives the instance's. Any thread.
      */

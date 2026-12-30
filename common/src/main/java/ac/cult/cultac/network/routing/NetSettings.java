@@ -452,6 +452,22 @@ public final class NetSettings {
     }
 
     /**
+     * Whether the punishments of the players here are on; null where some of the proxy's backend servers have them on and
+     * others off.
+     */
+    @Nullable
+    Boolean punishes() {
+        View current = view();
+        List<String> backends = service.proxy() ? service.backends() : List.of();
+        boolean first = value(current, PUNISH, backends.isEmpty() ? null : backends.getFirst())
+                .on();
+        for (String backend : backends) {
+            if (value(current, PUNISH, backend).on() != first) return null;
+        }
+        return first;
+    }
+
+    /**
      * Whether {@code key}'s value for a player can differ from the instance's by the backend server they are on: a
      * record of it naming a backend server is newer than every record naming this instance as a whole.
      */
