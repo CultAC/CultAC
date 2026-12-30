@@ -47,6 +47,7 @@ public class CollisionModifier implements UncertaintyHandler {
     // The player pose boxes by height (Entity#getDimensions): swimming, gliding and spinning share the lowest.
     private static final Pose[] CEILING_POSES = {Pose.SWIMMING, Pose.CROUCHING, Pose.STANDING};
     private static final int ALL_CEILING_POSES = (1 << CEILING_POSES.length) - 1;
+    private static final int SWIMMING_CEILING_POSE = 1;
     private static final ProbeDimensions DEFAULT_PROBE_DIMENSIONS =
             new ProbeDimensions(0.6F, 0.6F, 1.8F, SimpleCollisionBox.AxisEpsilon.JAVA);
 
@@ -1583,6 +1584,14 @@ public class CollisionModifier implements UncertaintyHandler {
     }
 
     private int modelledPose(CultPlayer player, SimulationContext context, Vec3 playerPos, float scale) {
+        // Player#updatePlayerPose keeps the pose of a swim the last tick certainly kept.
+        if (context.getPose() == Pose.SWIMMING
+                && context.getOtherPose() == null
+                && player.swimState.swimming()
+                && !player.swimState.mayHaveEnded()
+                && !player.swimState.swumByServer()) {
+            return SWIMMING_CEILING_POSE;
+        }
         if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
                 || player.isInBed
                 || player.gamemode == GameMode.SPECTATOR

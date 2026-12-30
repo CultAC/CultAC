@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
@@ -89,6 +90,54 @@ class JavaWithheldSwimTest {
             // Turn down away from a real ceiling so it cannot hide an incorrect carry on the following tick.
             f.player.yRot = attempted > gap ? 60.0F : pitch;
             assertExact(f.tick(hidden.add(carry.x + x, rise(carry.y, f.player.yRot), carry.z + z), false));
+        }
+    }
+
+    /**
+     * A falling column pushes the swim down by 0.014 before its jump and pull. The rise ends below the ceiling a standing
+     * box would meet, but the client swims, so nothing stops it.
+     */
+    @Test
+    void aSwimInAFallingColumnRisesPastAStandingCeiling() throws Exception {
+        assertExact(swimUpAFallingColumn(-6.2F));
+    }
+
+    @Test
+    void aRiseBeyondTheOneInAFallingColumnFlags() throws Exception {
+        assertRejected(swimUpAFallingColumn(-30.0F), "VerticalOffset");
+    }
+
+    private static PredictionResult swimUpAFallingColumn(float pitch) throws Exception {
+        try (var f = JavaTickFixture.olderHost(ProtocolVersion.V26_2, ClientVersion.V_26_2)) {
+            for (int y = FLOOR_Y; y <= ROOF; y++) {
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = -1; z <= 1; z++) {
+                        f.player.compensatedWorld.updateBlock(new BlockPos(x, y, z), BlockIds.STONE.defaultState());
+                    }
+                }
+            }
+            f.water(new BlockPos(0, FLOOR_Y, 0), new BlockPos(0, ROOF - 1, 0));
+            int falling = DataTables.defaults().registry().with(BlockIds.WATER.defaultState(), "level", "8");
+            for (int y = FLOOR_Y; y < ROOF; y++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(0, y, 0), falling);
+            }
+            for (int i = 0; i < 3; i++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            Vec3 start = new Vec3(0.5, ROOF - (double) 1.8F - 0.021, 0.5);
+            f.player.pose = Pose.SWIMMING;
+            f.place(start, Vec3.ZERO);
+            f.player.swimState.onClientTick(true, false, false);
+            f.player.isSprinting = true;
+            f.player.sprintState.onClientTick(true);
+            f.input(new ServerboundPlayerInput(true, false, false, false, true, false, true));
+
+            reset(f, start, 1);
+            f.player.yRot = -6.2F;
+            assertExact(f.tick(start.add(0, rise(-0.014, -6.2F), FORWARD), false));
+            reset(f, start, 2);
+            var rot = new ServerboundMovePlayer(0, 0, 0, 0, pitch, false, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            f.tickEnd();
+            return f.player.checkManager.getSimulationProcessor().getLastPrediction();
         }
     }
 
