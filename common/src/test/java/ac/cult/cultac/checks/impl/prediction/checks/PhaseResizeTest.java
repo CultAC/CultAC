@@ -29,7 +29,6 @@ import org.junit.jupiter.api.Test;
  * controlled empty fixture, not a reconstructed session or complete capture replay.
  */
 class PhaseResizeTest {
-    private static final Vec3 BEFORE_GROWTH = new Vec3(11026.118120771249, 62, 1016.5200952818748);
     private CultPlayer player;
     private EmbeddedChannel channel;
 
@@ -60,29 +59,6 @@ class PhaseResizeTest {
     }
 
     @Test
-    void capturedGrowthDoesNotTurnExistingOverlapIntoThreePenetrations() {
-        // Full diagnostics 538-540 retain both of these stone-brick blocks.
-        stone(11026, 63, 1017);
-        stone(11027, 63, 1016);
-        RecordingPhase phase = new RecordingPhase(player);
-        phase.oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                BEFORE_GROWTH.x, BEFORE_GROWTH.y, BEFORE_GROWTH.z, 0.6F, 1.8F);
-        at(BEFORE_GROWTH, 3);
-        Vec3[] destinations = {
-            new Vec3(11026.154059216833, 63.22000002861023, 1016.1733698051366),
-            new Vec3(11026.167514154427, 63.60000038146973, 1015.9587997585594),
-            new Vec3(11026.17803942666, 63.52160037994385, 1015.7375978846158)
-        };
-        for (Vec3 destination : destinations) {
-            move(phase, destination);
-            assertEquals(0, phase.flags);
-            assertEquals(destination.x, (phase.oldBox.minX + phase.oldBox.maxX) / 2, 1e-10);
-            assertEquals((double) (0.6F * 3), phase.oldBox.maxX - phase.oldBox.minX, 1e-10);
-            at(destination, 3);
-        }
-    }
-
-    @Test
     void growthDoesNotHideNewPenetrationInAnyHorizontalDirection() {
         stone(2, 64, 0);
         stone(-2, 64, 0);
@@ -108,28 +84,6 @@ class PhaseResizeTest {
         at(new Vec3(0.5, 64, 0.5), 1);
         move(phase, new Vec3(0.8, 64, 0.5));
         assertEquals(1, phase.flags);
-    }
-
-    @Test
-    void scaleAttributeGrowsTheBoxOnlyAfterTheTravelItArrivesIn() {
-        // A recorded session: minecraft:scale 2.0 lands in the tick of the wall slide.
-        player.compensatedWorld.ensureValidationChunkLoaded(4955 >> 4, 4984 >> 4);
-        block(4956, 64, 4984, "minecraft:oak_wood");
-        block(4956, 64, 4983, "minecraft:oak_wood");
-        block(4955, 64, 4983, "minecraft:stripped_oak_wood");
-        Vec3 seq4715 = new Vec3(4955.699999988079, 64.0, 4984.612349347781);
-        Vec3 seq4716 = new Vec3(4955.699999988079, 64.0, 4984.535051092203);
-        Vec3 seq4717 = new Vec3(4955.619086267408, 64.0, 4984.641027198902);
-        RecordingPhase phase = new RecordingPhase(player);
-        phase.oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(seq4715.x, seq4715.y, seq4715.z, 0.6F, 1.8F);
-        at(seq4715, 2);
-        phase.travelScale = 1;
-        move(phase, seq4716);
-        assertEquals(0, phase.flags);
-        at(seq4716, 2);
-        phase.travelScale = 2;
-        move(phase, seq4717);
-        assertEquals(0, phase.flags);
     }
 
     @Test

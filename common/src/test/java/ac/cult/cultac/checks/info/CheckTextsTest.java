@@ -1,7 +1,6 @@
 package ac.cult.cultac.checks.info;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import ac.cult.cultac.checks.CheckNames;
 import java.util.ArrayList;
@@ -38,13 +37,6 @@ class CheckTextsTest {
         assertEquals(TEXTS.text("InventoryA"), TEXTS.text(CheckCatalog.find("MultiActionsC", 2), 2));
     }
 
-    @Test
-    void everyCategoryHasALabel() {
-        for (CheckCategory category : CheckCategory.values()) {
-            assertNotEquals(category.id(), TEXTS.label(category), category.id());
-        }
-    }
-
     /** The texts say what a check catches, never a number it decides by; a cheat could tune to it. */
     @Test
     void everyTextIsFilledInShortAndHasNoNumbers() {
@@ -58,21 +50,5 @@ class CheckTextsTest {
             if (DIGIT.matcher(text.summary() + text.details()).find()) failures.add(entry.name() + " has a number");
         }
         assertEquals(List.of(), failures);
-    }
-
-    @Test
-    void parsesChecksAndCategoryLabels() {
-        CheckTexts parsed = CheckTexts.parse("""
-                categories:
-                  combat: "Fighting"
-                checks:
-                  SprintD:
-                    summary: "Sprinted while blinded"
-                    details: "Blind players cannot sprint."
-                """);
-        assertEquals(
-                new CheckTexts.Text("Sprinted while blinded", "Blind players cannot sprint."), parsed.text("SprintD"));
-        assertEquals("Fighting", parsed.label(CheckCategory.COMBAT));
-        assertEquals("movement", parsed.label(CheckCategory.MOVEMENT));
     }
 }

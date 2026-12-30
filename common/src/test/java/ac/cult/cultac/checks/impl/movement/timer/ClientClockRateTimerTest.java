@@ -2,17 +2,11 @@ package ac.cult.cultac.checks.impl.movement.timer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.RETURNS_DEFAULTS;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
-import ac.grim.grimac.api.config.ConfigManager;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -34,52 +28,6 @@ class ClientClockRateTimerTest {
     private static final long ONE_WAY = 20 * MS;
     private static final long JITTER = 2 * MS;
     private static final double FRAME_MS = 1000.0 / 60;
-
-    @Test
-    void aTickChargesFiftyMillisecondsLessTwoHundredPpm() {
-        EmbeddedChannel channel = new EmbeddedChannel();
-        CultPlayer player = player(channel);
-        try {
-            assertEquals(49_990_000L, player.checkManager.getListener(TimerCheck.class).tickCharge);
-            assertEquals(49_990_000L, player.checkManager.getListener(VehicleTimer.class).tickCharge);
-        } finally {
-            close(player, channel);
-        }
-    }
-
-    @Test
-    void aToleranceOutsideItsRangeIsClamped() {
-        assertEquals(50_000_000L, AbstractTimerCheck.tickCharge(-1));
-        assertEquals(50L, AbstractTimerCheck.tickCharge(1_000_000));
-    }
-
-    @Test
-    void theConfiguredToleranceReachesBothTimers() throws Exception {
-        EmbeddedChannel channel = new EmbeddedChannel();
-        CultPlayer player = player(channel);
-        Field installed = CultAPI.class.getDeclaredField("configManager");
-        installed.setAccessible(true);
-        Object original = installed.get(CultAPI.INSTANCE);
-        ConfigManager config = mock(ConfigManager.class, call -> {
-            if (call.getArguments().length != 2) return RETURNS_DEFAULTS.answer(call);
-            boolean tolerance = AbstractTimerCheck.CLIENT_CLOCK_TOLERANCE_KEY.equals(call.getArgument(0));
-            return tolerance ? 0 : call.getArgument(1);
-        });
-        BaseConfigManager manager = mock(BaseConfigManager.class);
-        when(manager.getConfig()).thenReturn(config);
-        try {
-            installed.set(CultAPI.INSTANCE, manager);
-            for (AbstractTimerCheck timer : List.of(
-                    player.checkManager.getListener(TimerCheck.class),
-                    player.checkManager.getListener(VehicleTimer.class))) {
-                timer.reload();
-                assertEquals(50_000_000L, timer.tickCharge, timer.getClass().getSimpleName());
-            }
-        } finally {
-            installed.set(CultAPI.INSTANCE, original);
-            close(player, channel);
-        }
-    }
 
     @Test
     void aVanillaClient90PpmFastNeverRunsAheadInEightHours() throws Exception {

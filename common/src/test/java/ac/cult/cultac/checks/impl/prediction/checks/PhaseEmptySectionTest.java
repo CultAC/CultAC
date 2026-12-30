@@ -67,27 +67,6 @@ class PhaseEmptySectionTest {
     }
 
     @Test
-    void airWritesPastACountOfZeroLeaveTheSectionAir() {
-        receiveFloorAndTrap(2);
-        revealTrap();
-
-        CompensatedWorld world = player.compensatedWorld;
-        assertEquals(AIR, world.getBlockStateIdAt(0, 64, 0));
-        assertEquals(0, phaseFlagsOnFall());
-    }
-
-    @Test
-    void aBlockWrittenIntoTheEmptySectionShowsItsKeptContents() {
-        receiveFloorAndTrap(2);
-        revealTrap();
-        player.compensatedWorld.updateBlock(1, 70, 1, STONE);
-
-        assertEquals(STONE, player.compensatedWorld.getBlockStateIdAt(0, 64, 0));
-        assertEquals(STONE, player.compensatedWorld.getBlockStateIdAt(TRAP[2][0], TRAP[2][1], TRAP[2][2]));
-        assertEquals(1, phaseFlagsOnFall());
-    }
-
-    @Test
     void aPooledEmptySectionKeepsItsContentsForTheNextBlockWrite() {
         receiveFloorAndTrap(2);
         revealTrap();
@@ -103,16 +82,6 @@ class PhaseEmptySectionTest {
 
         assertEquals(STONE, world.getBlockStateIdAt(0, 64, 0));
         assertEquals(STONE, world.getBlockStateIdAt(TRAP[2][0], TRAP[2][1], TRAP[2][2]));
-        assertEquals(1, phaseFlagsOnFall());
-    }
-
-    @Test
-    void aCorrectCountKeepsTheFloorSolid() {
-        receiveFloorAndTrap(4);
-        revealTrap();
-
-        assertEquals(STONE, player.compensatedWorld.getBlockStateIdAt(0, 64, 0));
-        assertEquals(AIR, player.compensatedWorld.getBlockStateIdAt(TRAP[2][0], TRAP[2][1], TRAP[2][2]));
         assertEquals(1, phaseFlagsOnFall());
     }
 

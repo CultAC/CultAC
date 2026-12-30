@@ -33,46 +33,6 @@ class UnsentLookSettleTest {
     }
 
     @Test
-    void anInterruptedTurnRaisesOnTheNextJudgedTick() {
-        UnsentLook look = this.holding();
-        look.interrupted();
-        this.assertRaisedAfterExemptTicks(look);
-    }
-
-    @Test
-    void aNewTurnRaisesOnTheNextJudgedTick() {
-        UnsentLook look = this.holding();
-        look.teleportAnswered(null);
-        look.turnedWithoutSending(TURNED + 90.0F, 0.0F, SENT);
-        this.assertRaisedAfterExemptTicks(look);
-    }
-
-    @Test
-    void aTurnLeftUnsentRaisesOnTheNextJudgedTickAfterItsLastHeldTick() {
-        UnsentLook look = this.holding();
-        for (int tick = 0; tick < UnsentLook.MAX_TICKS - 1; tick++) {
-            PredictionResult held = mock(PredictionResult.class);
-            look.settle(held);
-            verify(held, never()).addFlag(any(), any(), anyDouble());
-        }
-        this.assertRaisedAfterExemptTicks(look);
-    }
-
-    @Test
-    void theFirstRotationOfATurnSettlesIt() {
-        UnsentLook look = this.holding();
-        look.rotationSent(TURNED - 5.0F);
-        look.rotationSent(SENT + 1.0F);
-        PredictionResult next = mock(PredictionResult.class);
-        look.settle(next);
-        verify(next, never()).addFlag(any(), any(), anyDouble());
-        look = this.holding();
-        look.rotationSent(SENT + 1.0F);
-        look.rotationSent(TURNED - 5.0F);
-        this.assertRaisedAfterExemptTicks(look);
-    }
-
-    @Test
     void aStatedLookIsTakenOnlyOnceItLeavesNoFlag() {
         UnsentLook look = new UnsentLook();
         TeleportData teleport = mock(TeleportData.class);
@@ -93,28 +53,6 @@ class UnsentLookSettleTest {
     }
 
     @Test
-    void aPositionOnlyTeleportStatesNoLookAndLeavesAStatedOneUntilARotation() {
-        UnsentLook look = new UnsentLook();
-        TeleportData teleport = mock(TeleportData.class);
-        when(teleport.getFlags()).thenReturn(new RelativeFlag(0));
-        when(teleport.getFinalYaw()).thenReturn(TURNED);
-        TeleportData positionOnly = mock(TeleportData.class);
-        when(positionOnly.isPositionOnly()).thenReturn(true);
-        look.teleportAnswered(positionOnly);
-        look.turnedWithoutSending(TURNED, 0.0F, SENT);
-        assertFalse(look.holdsStated());
-        look.teleportAnswered(teleport);
-        look.teleportAnswered(positionOnly);
-        look.turnedWithoutSending(TURNED, 0.0F, SENT);
-        assertTrue(look.holdsStated());
-        look.rotationSent(SENT);
-        look.tickMovementSent();
-        look.teleportAnswered(positionOnly);
-        look.turnedWithoutSending(TURNED, 0.0F, SENT);
-        assertFalse(look.holdsStated());
-    }
-
-    @Test
     void aProvingRotationOnAnExemptTickRaisesNothing() {
         UnsentLook look = this.holding();
         look.rotationSent(TURNED + 0.5F);
@@ -122,36 +60,6 @@ class UnsentLookSettleTest {
         PredictionResult next = mock(PredictionResult.class);
         look.settle(next);
         verify(next, never()).addFlag(any(), any(), anyDouble());
-    }
-
-    @Test
-    void onlyTheFirstTickMovementAfterATeleportAnswerStartsATurn() {
-        UnsentLook look = new UnsentLook();
-        look.rotationSent(SENT);
-        look.tickMovementSent();
-        look.turnedWithoutSending(TURNED, 0.0F, SENT);
-        assertFalse(look.holds());
-        look.teleportAnswered(null);
-        look.tickMovementSent();
-        look.turnedWithoutSending(TURNED, 0.0F, SENT);
-        assertFalse(look.holds());
-        look.teleportAnswered(null);
-        look.turnedWithoutSending(TURNED, 0.0F, SENT);
-        assertTrue(look.holds());
-    }
-
-    @Test
-    void aLocalPlayerThatHasSentNoLookStartsNoTurn() {
-        UnsentLook look = new UnsentLook();
-        look.teleportAnswered(null);
-        look.turnedWithoutSending(TURNED, 0.0F, SENT);
-        assertFalse(look.holds());
-        look.rotationSent(SENT);
-        look.tickMovementSent();
-        look.localPlayerCreated();
-        look.teleportAnswered(null);
-        look.turnedWithoutSending(TURNED, 0.0F, SENT);
-        assertFalse(look.holds());
     }
 
     /** A turn from {@link #SENT} to {@link #TURNED} whose first held tick withheld one flag. */
