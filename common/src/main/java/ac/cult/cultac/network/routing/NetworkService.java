@@ -448,7 +448,7 @@ public final class NetworkService implements NetworkRouting {
         try {
             roster.expire(clock.getAsLong());
             if (!running) return;
-            netSettings.setApart();
+            netSettings.tick();
             publishRoster();
         } catch (RuntimeException failure) {
             LogUtil.warn("Network roster update failed", failure);

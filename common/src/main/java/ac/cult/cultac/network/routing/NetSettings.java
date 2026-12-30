@@ -341,6 +341,9 @@ public final class NetSettings {
      */
     private volatile boolean raised;
 
+    /** Whether config.yml lacks values because it still has an older version. */
+    private volatile boolean unwritten;
+
     private volatile long syncedAll = Long.MIN_VALUE;
     /** Whether a peer sent its table in a {@value #STATE}. */
     private volatile boolean stateHeard;
@@ -568,6 +571,12 @@ public final class NetSettings {
         if (quietly(local::raised, false)) raised = true;
         serially(this::takeHandEdits);
         setApart();
+    }
+
+    /** Does what had to wait: setting the punishments apart, and values config.yml could not take yet. */
+    void tick() {
+        setApart();
+        if (unwritten) serially(this::persist);
     }
 
     /**
@@ -1125,7 +1134,8 @@ public final class NetSettings {
     /**
      * Writes each value a record decides for this instance into config.yml, then {@code written} and the file. The file
      * names the values being written before config.yml changes, and {@code written} takes them once config.yml holds
-     * them: a config.yml left before or after an interrupted or failed write never reads as edited by hand.
+     * them: a config.yml left before or after an interrupted or failed write never reads as edited by hand. One that
+     * still waits for its new version stays as it is until {@link #tick}, since a write would keep that version out.
      */
     private void persist() {
         Path config = quietly(local::configFile, null);
@@ -1139,7 +1149,10 @@ public final class NetSettings {
                 if (!value.getValue().equals(base.get(value.getKey()))) differing.put(value.getKey(), value.getValue());
             }
             Map<String, Object> written = desired;
-            if (config != null && !differing.isEmpty() && Files.isRegularFile(config)) {
+            boolean waits = config != null && !differing.isEmpty() && NetStateFile.outdated(config);
+            unwritten = waits;
+            if (waits) written = current.written();
+            else if (config != null && !differing.isEmpty() && Files.isRegularFile(config)) {
                 save(current.records(), current.written(), differing);
                 try {
                     NetStateFile.writeConfig(config, differing, configLock);

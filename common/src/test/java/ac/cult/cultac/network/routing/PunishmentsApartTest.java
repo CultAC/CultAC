@@ -47,6 +47,7 @@ class PunishmentsApartTest {
         private final @Nullable Path state;
         private volatile Baseline baseline;
         private volatile boolean raised;
+        private @Nullable Path config;
         private NetCommands.Options options = NetCommands.Options.DEFAULT;
         private final Map<String, Long> since = new HashMap<>();
 
@@ -95,6 +96,11 @@ class PunishmentsApartTest {
             boolean now = raised;
             raised = false;
             return now;
+        }
+
+        @Override
+        public @Nullable Path configFile() {
+            return config;
         }
 
         @Override
@@ -472,6 +478,26 @@ class PunishmentsApartTest {
         assertTrue(again.value(PUNISH).on());
         networks.stop(updated);
         assertTrue(caughtUp(proxy("p1", new Net(state, true, false))).value(PUNISH).on(), "only once");
+    }
+
+    /** The new version is written over the file only as the start found it. */
+    @Test
+    void aConfigThatWaitsForItsNewVersionIsLeftAloneUntilItHasIt() throws IOException {
+        Path config = folder.resolve("config.yml");
+        String before = "observe-only: false\npause-punishments: false\nconfig-version: 27\n";
+        Files.writeString(config, before);
+        Net net = new Net(folder.resolve(NetSettings.FILE), false, false).justRaised();
+        net.config = config;
+        NetworkService service = proxy("p1", net);
+        NetSettings settings = caughtUp(service);
+        settings.merge(List.of(settings.stamp(new NetSettings.Setting(PUNISH, false), "all", "Mod", id())));
+        assertEquals(before, Files.readString(config));
+        assertFalse(settings.value(PUNISH).on());
+
+        Files.writeString(config, before.replace("27", "28"));
+        networks.tick(service);
+        assertEquals(before.replace("27", "28").replace("punishments: false", "punishments: true"),
+                Files.readString(config));
     }
 
     private static NetCommands.Options accepting(String command) {

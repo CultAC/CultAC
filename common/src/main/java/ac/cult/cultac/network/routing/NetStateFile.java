@@ -7,6 +7,7 @@ import static ac.cult.cultac.manager.config.BaseConfigManager.PAUSE_PUNISHMENTS_
 
 import ac.cult.cultac.checks.info.CheckCatalog;
 import ac.cult.cultac.manager.config.BaseConfigManager;
+import ac.cult.cultac.manager.config.update.CultConfigSpecs;
 import ac.cult.cultac.manager.config.update.ConfigPatcher;
 import ac.cult.cultac.manager.config.update.ConfigPatcher.NodePosition;
 import ac.cult.cultac.manager.config.update.ConfigPatcher.PendingChange;
@@ -167,6 +168,17 @@ final class NetStateFile {
                 values.get(CHECKS_OFF_KEY) instanceof List<?> listed
                         ? BaseConfigManager.checkKeys(listed, CHECKS_OFF_KEY)
                         : List.of());
+    }
+
+    /** Whether {@code config} names a version older than the one that holds observe-only and punishments apart. */
+    static boolean outdated(Path config) {
+        try {
+            return new Yaml().load(Files.readString(config, StandardCharsets.UTF_8)) instanceof Map<?, ?> values
+                    && values.get("config-version") instanceof Integer version
+                    && version < CultConfigSpecs.APART;
+        } catch (IOException | RuntimeException unreadable) {
+            return false;
+        }
     }
 
     /**
