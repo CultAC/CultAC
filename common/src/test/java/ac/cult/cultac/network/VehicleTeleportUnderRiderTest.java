@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.crash.CrashF;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -16,9 +18,12 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
@@ -63,6 +68,51 @@ class VehicleTeleportUnderRiderTest {
                 PredictionResult result = f.rideTick(TARGET, tick > 0 || !type.equals("horse"));
                 assertClean(result, offset, tick);
             }
+        }
+    }
+
+    /** Up to 64 blocks the client interpolates, and its first move after the packet names the whole way. */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, horse",
+        "V26_4, V_26_3, horse",
+        "V1_21_11, V_1_21_11, oak_boat",
+        "V26_4, V_26_3, oak_boat"
+    })
+    void aFarTargetWithinThePathsReachIsNoCrashMove(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, type);
+            Vec3 far = START.add(30, 0, 50);
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    int blockX = (int) far.x + x, blockZ = (int) far.z + z;
+                    f.player.compensatedWorld.ensureValidationChunkLoaded(blockX >> 4, blockZ >> 4);
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(blockX, FLOOR_Y - 1, blockZ), BlockIds.STONE.defaultState());
+                }
+            }
+            teleport(f, far);
+            for (int tick = 0; tick < 6; tick++) {
+                assertClean(f.rideTick(far, tick > 2), offset, tick);
+            }
+            assertEquals(0, f.player.checkManager.getCheck(CrashF.class).violations);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_3"})
+    void aFarMovePastTheTargetIsACrashMove(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, "oak_boat");
+            teleport(f, START.add(30, 0, 50));
+            Vec3 past = START.add(30, 0, 50.05);
+            var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            f.moveVehicle(past, 0, 0, true);
+            assertTrue(f.player.checkManager.getCheck(CrashF.class).violations > 0);
         }
     }
 

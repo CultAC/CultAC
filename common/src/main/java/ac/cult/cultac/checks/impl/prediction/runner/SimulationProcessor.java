@@ -1535,7 +1535,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             crashCheck.debug(() -> "length=" + length);
         }
 
-        if (length > 400.0 && length - this.maxKnownDeltaMovementSqr() > 400.0) {
+        if (length > 400.0
+                && length - this.maxKnownDeltaMovementSqr() > 400.0
+                && !this.player.compensatedEntities.vehicles.reportsHandOverTarget(
+                        this.currentPredictionVehicle(), to)) {
             Check crashCheck = (Check) this.player.checkManager.getListener(CrashF.class);
             if (this.player.getSetbackTeleportUtil().hasFullyLoaded()) {
                 crashCheck.flag("len " + diff.length());
