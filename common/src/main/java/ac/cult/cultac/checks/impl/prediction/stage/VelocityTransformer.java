@@ -118,18 +118,39 @@ public class VelocityTransformer {
      */
     private List<PredVector> applyLiquidJump(CultPlayer player, List<PredVector> velocities) {
         boolean jumps = jumpsInLiquid(player, simulationContext);
-        if (!jumps && !poseJumpsInLava(player, simulationContext)) return velocities;
-        List<PredVector> outputs = new ArrayList<>(jumps ? velocities.size() : 2 * velocities.size());
-        if (!jumps) outputs.addAll(velocities);
+        var world = simulationContext.getWorldData();
+        // LivingEntity#aiStep still jumps in deep water on the floor. A swimmer carrying a
+        // column hop needs the whole impulse before Player#travel pulls toward the look.
+        boolean groundedHop = world.isAboveWaterJumpThreshold()
+                && world.getLastOnGround() == DesyncStatus.TRUE
+                && world.getInLava() == DesyncStatus.FALSE
+                && world.isSwimming()
+                && !world.isSwimMayHaveEnded()
+                && !simulationContext.isSneaking()
+                && reportsJumping(player, simulationContext)
+                && player.packetStateData.knownInput.jump()
+                && hasFluidHop(velocities);
+        if (!jumps && !groundedHop && !poseJumpsInLava(player, simulationContext)) return velocities;
+        List<PredVector> outputs = new ArrayList<>(jumps || groundedHop ? velocities.size() : 2 * velocities.size());
+        if (!jumps && !groundedHop) outputs.addAll(velocities);
         for (int i = 0, size = velocities.size(); i < size; i++) {
             PredVector velocity = velocities.get(i);
-            if (!Riptide.pushed(simulationContext, velocity)) {
+            if (groundedHop && !velocity.hasReason(MovementModifiers.FLUID_HOP_REASON)) {
+                outputs.add(velocity);
+            } else if (!Riptide.pushed(simulationContext, velocity)) {
                 outputs.add(velocity.add(0, 0.04F, 0, LIQUID_JUMP_REASON));
-            } else if (jumps) {
+            } else if (jumps || groundedHop) {
                 outputs.add(velocity);
             }
         }
         return outputs;
+    }
+
+    private static boolean hasFluidHop(List<PredVector> velocities) {
+        for (int i = 0; i < velocities.size(); i++) {
+            if (velocities.get(i).hasReason(MovementModifiers.FLUID_HOP_REASON)) return true;
+        }
+        return false;
     }
 
     /**
