@@ -85,6 +85,7 @@ class JavaRiptideReleaseTest {
         try (var f = fixture(version)) {
             charge(f, 10, Hand.MAIN_HAND, trident(3));
             release(f);
+            selfMetadata(f, WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 4);
             assertRelease(f, 3, true);
             assertEquals(Pose.SPIN_ATTACK, f.player.pose);
         }

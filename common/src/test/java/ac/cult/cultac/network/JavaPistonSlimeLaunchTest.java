@@ -191,11 +191,14 @@ class JavaPistonSlimeLaunchTest {
         }
     }
 
-    /** A slime block pulled up off a crawling player's head launches no one: the crawling box ends below it. */
+    /**
+     * A slime block pulled up off a crawling player's head launches no one: the crawling box ends below it. From 26.3
+     * a shove off the block's face could reach the same height.
+     */
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+            names = {"V_1_21_11", "V_26_2"})
     void aSlimeBlockPulledOffACrawlingPlayerDoesNotLaunchIt(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, -0.08 * 0.98F, 0));
