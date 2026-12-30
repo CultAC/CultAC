@@ -67,6 +67,12 @@ public final class NetworkModule {
         return running == null ? NO_ROUTING : running;
     }
 
+    /** Whether another live instance lists {@code player} online, as far as this one hears of others. */
+    public static boolean onlineElsewhere(UUID player) {
+        NetworkService running = service;
+        return running != null && running.onlineElsewhere(player);
+    }
+
     /** Whether this instance is a proxy, whose players are on backend servers. */
     public static boolean proxy() {
         NetworkPlatform hooks = platform;

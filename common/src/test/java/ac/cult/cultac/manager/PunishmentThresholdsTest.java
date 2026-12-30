@@ -12,6 +12,9 @@ import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
 import ac.cult.cultac.checks.impl.cloud.CloudFlagCheckTest;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.network.routing.NetworkModule;
+import ac.cult.cultac.network.routing.NetworkService;
+import ac.cult.cultac.network.routing.TestNetworks;
 import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.PlatformServer;
@@ -257,15 +260,119 @@ class PunishmentThresholdsTest {
             flag(punishments);
             connected(false);
             flag(punishments);
-            punishments.release();
             verify(server, times(1)).runCommand(any(), anyString(), any());
+            punishments.release();
+            verify(server, times(2)).runCommand(any(), anyString(), any());
 
             later.removeFirst().run();
             verify(server, times(2)).runCommand(any(), anyString(), any());
-            routed(true, new CommandOutcome(true, "ran on arena-2"));
             later.removeFirst().run();
             verify(server, times(3)).runCommand(any(), anyString(), any());
+            routed(true, new CommandOutcome(true, "ran on arena-2"));
+            later.removeFirst().run();
+            verify(server, times(4)).runCommand(any(), anyString(), any());
             assertEquals(0, later.size());
+        }
+    }
+
+    @Test
+    void aBanWaitsForAnOnlinePlayersServerPastTheWindowOfTheirFlags() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(id);
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(false, new CommandOutcome(true, "ran on arena-1"));
+            connected(true);
+            PunishmentManager punishments = punishments("2:1 ban probe");
+            for (int i = 0; i < 5; i++) flag(punishments);
+            now += 900_000;
+            for (int i = 0; i < 3 * PunishmentManager.BAN_ATTEMPTS; i++)
+                later.removeFirst().run();
+            verify(server, never()).runCommand(any(), anyString(), any());
+
+            routed(true, new CommandOutcome(true, "ran on arena-1"));
+            connected(false);
+            punishments.release();
+            verify(server, times(1)).runCommand(any(), eq("ban probe"), eq(id));
+            later.removeFirst().run();
+            assertEquals(0, later.size());
+            verify(server, times(1)).runCommand(any(), anyString(), any());
+        }
+    }
+
+    @Test
+    void aWaitingBanOutlivesAReloadThatKeepsTheCounts() throws Exception {
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(false, new CommandOutcome(true, "ran on arena-1"));
+            connected(true);
+            PunishmentManager punishments = punishments("2:0 ban probe");
+            for (int i = 0; i < 3; i++) flag(punishments);
+            PunishmentManager.configChanged();
+            punishments.reloadKeepingCounts(config);
+            later.removeFirst().run();
+            now += 900_000;
+            connected(false);
+            routed(true, new CommandOutcome(true, "ran on arena-1"));
+            punishments.release();
+            verify(server, times(1)).runCommand(any(), eq("ban probe"), any());
+        }
+    }
+
+    @Test
+    void aWaitingBanEndsWithAReloadThatStartsOver() throws Exception {
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(false, new CommandOutcome(true, "ran on arena-1"));
+            connected(true);
+            PunishmentManager startedOver = punishments("2:0 ban probe");
+            for (int i = 0; i < 3; i++) flag(startedOver);
+            PunishmentManager.configChanged();
+            startedOver.reload(config);
+            later.removeFirst().run();
+            assertEquals(0, later.size());
+        }
+    }
+
+    @Test
+    void aRecurringBanThatWaitsIsNotQueuedAgain() throws Exception {
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(true, null);
+            CompletableFuture<CommandOutcome> answer = new CompletableFuture<>();
+            when(server.runCommand(any(), anyString(), any())).thenReturn(answer);
+            connected(true);
+            PunishmentManager punishments = punishments("2:1 ban probe");
+            for (int i = 0; i < 6; i++) flag(punishments);
+
+            answer.complete(new CommandOutcome(false, "did not run on arena-1", true));
+            assertEquals(1, later.size());
+            verify(server, times(1)).runCommand(any(), anyString(), any());
+        }
+    }
+
+    @Test
+    void aBanOfAPlayerWhoLeftWaitsAsLongAsTheyAreOnAnotherInstance() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(id);
+        TestNetworks networks = new TestNetworks();
+        TestNetworks.install(networks.started("p3"));
+        NetworkService theirs = networks.service("p7")
+                .platform(new TestNetworks.Players().with(id, "Probe", "lobby"))
+                .start();
+        try (var ignored = platform(new ArrayList<>(), new AtomicBoolean())) {
+            routed(true, new CommandOutcome(true, "ran on arena-1"));
+            connected(false);
+            flag(punishments("1:0 ban probe"));
+            for (int i = 0; i < 3 * PunishmentManager.BAN_ATTEMPTS; i++)
+                later.removeFirst().run();
+            verify(server, never()).runCommand(any(), anyString(), any());
+
+            networks.stop(theirs);
+            later.removeFirst().run();
+            verify(server, times(1)).runCommand(any(), eq("ban probe"), eq(id));
+            assertEquals(0, later.size());
+        } finally {
+            NetworkModule.stop();
         }
     }
 

@@ -9,6 +9,9 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.cloud.CloudSettings;
 import ac.cult.cultac.cloud.Generation;
 import ac.cult.cultac.cloud.Pace;
+import ac.cult.cultac.network.routing.NetworkModule;
+import ac.cult.cultac.network.routing.NetworkService;
+import ac.cult.cultac.network.routing.TestNetworks;
 import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.player.FakePlatformPlayers;
 import com.google.gson.JsonArray;
@@ -93,6 +96,11 @@ class StaffBansTest {
         public boolean online(UUID player) {
             StaffBans.Host listed = presence;
             return listed != null ? listed.online(player) : online.contains(player);
+        }
+
+        @Override
+        public boolean elsewhere(UUID player) {
+            return presence != null && presence.elsewhere(player);
         }
 
         @Override
@@ -337,6 +345,30 @@ class StaffBansTest {
     }
 
     @Test
+    void aBanIsLeftToTheInstanceThatHasItsPlayerHoweverOldItIs() throws Exception {
+        TestNetworks networks = new TestNetworks();
+        TestNetworks.install(networks.started("p3"));
+        NetworkService theirs = networks.service("p7")
+                .platform(new TestNetworks.Players().with(PLAYER, "Notch", "lobby"))
+                .start();
+        try (var players = new FakePlatformPlayers()) {
+            presence = new StaffBans.PlatformHost();
+            pending(ban(BAN, PLAYER, null, NOW), ban(TIMED, OTHER, 3600L, NOW));
+            StaffBans bans = bans();
+
+            clock.set(NOW + 3_600_000);
+            bans.pollOnce().get(5, TimeUnit.SECONDS);
+            assertEquals(List.of("tempban Other 1h fly hacks"), dispatched);
+
+            networks.stop(theirs);
+            bans.pollOnce().get(5, TimeUnit.SECONDS);
+            assertEquals(List.of("tempban Other 1h fly hacks", "ban Notch fly hacks"), dispatched);
+        } finally {
+            NetworkModule.stop();
+        }
+    }
+
+    @Test
     void aBanIsNotClaimedWhileNoConsoleCanTakeItsCommand() throws Exception {
         online.add(PLAYER);
         reachable = false;
@@ -525,6 +557,30 @@ class StaffBansTest {
 
         assertEquals(2, dispatched.size());
         assertResult(results().get(1), true, "ran on arena-2");
+    }
+
+    @Test
+    void aBanThePlayersOwnServerRefusesIsLetGoWithoutAReportUntilTheyLeave() throws Exception {
+        online.add(PLAYER);
+        CompletableFuture<CommandOutcome> refusal = new CompletableFuture<>();
+        outcome = refusal;
+        pending(ban(BAN, PLAYER, null, NOW - 60_000));
+        StaffBans bans = bans();
+        CompletableFuture<Long> round = bans.pollOnce();
+        waitFor(() -> dispatched.size() == 1);
+        reachable = false;
+        refusal.complete(new CommandOutcome(false, "did not run on arena-1", true));
+        round.get(5, TimeUnit.SECONDS);
+        assertTrue(results().isEmpty());
+
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
+        assertEquals(1, dispatched.size());
+
+        online.clear();
+        reachable = true;
+        outcome = CompletableFuture.completedFuture(new CommandOutcome(true, "ran on arena-2"));
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(results().get(0), true, "ran on arena-2");
     }
 
     @Test

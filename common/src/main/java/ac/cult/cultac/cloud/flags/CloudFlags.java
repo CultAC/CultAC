@@ -427,7 +427,9 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                     if (ran.again()) {
                         LogUtil.warn(
                                 "The cloud ban of " + subject.name() + " did not run and is tried again: " + message);
-                        CompletableFuture<Void> reported = reportUnrun(flag, message);
+                        CompletableFuture<Void> reported = bans.waits(ran.command(), flag.player())
+                                ? CompletableFuture.completedFuture(null)
+                                : reportUnrun(flag, message);
                         release(flag);
                         return reported;
                     }

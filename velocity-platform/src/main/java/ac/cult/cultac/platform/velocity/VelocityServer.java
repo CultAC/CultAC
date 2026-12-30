@@ -20,6 +20,7 @@ import ac.cult.cultac.platform.velocity.bridge.api.BridgeApiService;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.grim.grimac.api.AbstractCheck;
+import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.ToDoubleFunction;
 import org.jetbrains.annotations.Nullable;
@@ -39,12 +41,18 @@ final class VelocityServer implements PlatformServer {
     private static final long REQUEST_TIMEOUT_MILLIS = 2000;
     /** The most refusing backends a failed command names. */
     private static final int SHOWN_REFUSALS = 3;
+    /** How long a backend that refused a command is not asked again about a player who is on it. */
+    private static final long REFUSED_NANOS = TimeUnit.MINUTES.toNanos(10);
 
     private final ProxyServer proxy;
     private final VelocitySenders senders;
     private final ToDoubleFunction<UUID> backendTps;
     /** The backend that last ran a command, by the command's first word. */
     private final Map<String, String> lastRan = new ConcurrentHashMap<>();
+    /** When a backend last refused a command, in {@link System#nanoTime}, by the backend and the command's first word. */
+    private final Map<Refused, Long> refused = new ConcurrentHashMap<>();
+
+    private record Refused(String server, String root) {}
 
     /** @param backendTps the tick rate of a player's backend, or NaN when it is not bridged */
     VelocityServer(ProxyServer proxy, VelocitySenders senders, ToDoubleFunction<UUID> backendTps) {
@@ -106,9 +114,10 @@ final class VelocityServer implements PlatformServer {
     @Override
     public boolean reaches(String command, UUID player) {
         if (!routes(command)) return true;
-        var session = VelocityBridge.sessions().current(player);
-        return (session == null || session.isReady())
-                && !backends(root(command), player).isEmpty();
+        String root = root(command);
+        List<BridgeSession> backends = backends(root, player);
+        return !backends.isEmpty()
+                && !(here(player) && refusedLately(backends.getFirst().serverName(), root));
     }
 
     /**
@@ -119,21 +128,28 @@ final class VelocityServer implements PlatformServer {
     public CompletableFuture<CommandOutcome> runCommand(Sender sender, String command, UUID player) {
         String root = root(command);
         List<BridgeSession> backends = proxy.getCommandManager().hasCommand(root) ? List.of() : backends(root, player);
+        if (backends.isEmpty() && routes(command) && here(player)) {
+            return CompletableFuture.completedFuture(
+                    new CommandOutcome(false, "the server they are on takes no commands now", true));
+        }
         if (backends.isEmpty()) {
             return proxy.getCommandManager()
                     .executeAsync(senders.unwrap(sender), command)
                     .thenApply(CommandOutcome::of);
         }
-        return runOnFirst(backends.iterator(), root, command, new ArrayList<>());
+        return runOnFirst(backends.iterator(), root, command, player, here(player), new ArrayList<>());
     }
 
     /**
-     * A session to each backend that takes console commands: the one {@code player} is on, the last one they were on,
-     * the one that last ran a {@code /root}, then the others, the one with the most players first. Frames travel on a
-     * player's connection, so a backend without players here has no session.
+     * A session to each backend that may run a {@code /root} about {@code player} and takes console commands. While
+     * they are on this proxy that is the one they are on alone; else the last one they were on, the one that last ran
+     * a {@code /root}, then the others, the one with the most players first. Frames travel on a player's connection, any
+     * player's, so a backend without players here has no session.
      */
     private List<BridgeSession> backends(String root, UUID player) {
         BridgeSessions sessions = VelocityBridge.sessions();
+        BridgeSession own = sessions.current(player);
+        if (own != null && own.isReady() && own.has(ServerCapability.CONSOLE_EXEC)) return List.of(own);
         Map<String, List<BridgeSession>> byServer = new HashMap<>();
         for (BridgeSession session : sessions.ready()) {
             if (session.has(ServerCapability.CONSOLE_EXEC)) {
@@ -141,12 +157,11 @@ final class VelocityServer implements PlatformServer {
                         .add(session);
             }
         }
-        List<BridgeSession> ordered = new ArrayList<>();
-        BridgeSession own = sessions.current(player);
-        if (own != null && own.isReady() && own.has(ServerCapability.CONSOLE_EXEC)) {
-            ordered.add(own);
-            byServer.remove(own.serverName());
+        if (here(player)) {
+            List<BridgeSession> theirs = byServer.get(serverOf(player));
+            return theirs == null ? List.of() : List.of(theirs.getFirst());
         }
+        List<BridgeSession> ordered = new ArrayList<>();
         for (String server : new String[] {sessions.lastServer(player), lastRan.get(root)}) {
             List<BridgeSession> known = server == null ? null : byServer.remove(server);
             if (known != null) ordered.add(known.getFirst());
@@ -158,16 +173,45 @@ final class VelocityServer implements PlatformServer {
         return ordered;
     }
 
-    /** Asks one backend after the other until one ran {@code command} or may have. */
+    private boolean here(UUID player) {
+        return VelocityBridge.sessions().current(player) != null
+                || proxy.getPlayer(player).isPresent();
+    }
+
+    /** The backend {@code player} is on; empty while they are on none. */
+    private String serverOf(UUID player) {
+        return proxy.getPlayer(player)
+                .flatMap(Player::getCurrentServer)
+                .map(server -> server.getServerInfo().getName())
+                .orElse("");
+    }
+
+    private boolean refusedLately(String server, String root) {
+        Long at = refused.get(new Refused(server, root));
+        return at != null && System.nanoTime() - at < REFUSED_NANOS;
+    }
+
+    /**
+     * Asks one backend after the other until one ran {@code command} or may have. One found for a player who was not
+     * {@code here} asks no further once they are.
+     */
     private CompletableFuture<CommandOutcome> runOnFirst(
-            Iterator<BridgeSession> backends, String root, String command, List<String> refusals) {
+            Iterator<BridgeSession> backends,
+            String root,
+            String command,
+            UUID player,
+            boolean here,
+            List<String> refusals) {
         BridgeSession session = backends.next();
-        return runOn(session, command).thenCompose(outcome -> {
-            if (outcome.ok()) lastRan.put(root, session.serverName());
+        return runOn(session, root, command).thenCompose(outcome -> {
+            if (outcome.ok()) {
+                lastRan.put(root, session.serverName());
+                refused.remove(new Refused(session.serverName(), root));
+            }
             if (outcome.ok() || !outcome.again()) return CompletableFuture.completedFuture(outcome);
             refusals.add(outcome.message());
-            return backends.hasNext()
-                    ? runOnFirst(backends, root, command, refusals)
+            return backends.hasNext() && (here || !here(player))
+                    ? runOnFirst(backends, root, command, player, here, refusals)
                     : CompletableFuture.completedFuture(new CommandOutcome(false, refused(refusals), true));
         });
     }
@@ -178,15 +222,21 @@ final class VelocityServer implements PlatformServer {
                 + (more > 0 ? " and " + more + " more" : "");
     }
 
-    private static CompletableFuture<CommandOutcome> runOn(BridgeSession session, String command) {
+    private CompletableFuture<CommandOutcome> runOn(BridgeSession session, String root, String command) {
         String server = session.serverName();
         if (!BridgeFrames.fits(new ConsoleExec(BridgeFrames.WORST_CASE_REQUEST_ID, command))) {
             return CompletableFuture.completedFuture(new CommandOutcome(false, "too long to forward to " + server));
         }
         return session.exchangeNow(requestId -> new ConsoleExec(requestId, command), REQUEST_TIMEOUT_MILLIS)
-                .handle((answer, notSent) -> notSent != null
-                        ? new CommandOutcome(false, "could not reach " + server, true)
-                        : answered(answer, server));
+                .handle((answer, notSent) -> {
+                    if (notSent != null) return new CommandOutcome(false, "could not reach " + server, true);
+                    if (answer instanceof Result result && !result.success()) {
+                        long now = System.nanoTime();
+                        refused.values().removeIf(at -> now - at >= REFUSED_NANOS);
+                        refused.put(new Refused(server, root), now);
+                    }
+                    return answered(answer, server);
+                });
     }
 
     private static CommandOutcome answered(@Nullable BridgeMessage answer, String server) {

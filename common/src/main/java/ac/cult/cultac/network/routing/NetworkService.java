@@ -792,6 +792,10 @@ public final class NetworkService implements NetworkRouting {
         return Optional.ofNullable(found);
     }
 
+    boolean onlineElsewhere(UUID player) {
+        return roster.lists(player, clock.getAsLong());
+    }
+
     @Override
     public Collection<NetworkPlayer> roster() {
         long now = clock.getAsLong();
