@@ -4326,6 +4326,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 : (player.packetStateData.vehicleMovementOnGroundPresent
                         ? DesyncStatus.fromBoolean(player.packetStateData.vehicleMovementStartOnGround)
                         : this.lastOnGround);
+        if (riding != null && !player.isBedrockMovement()) {
+            ExternalMovementUncertainty.startTravelAfterShoveUp(player, context, this.validPlayerStartingVels);
+        }
         if (riding == null) {
             context.setMovementEfficiency((float) player.compensatedEntities.getSelf().movementEfficiency);
         }

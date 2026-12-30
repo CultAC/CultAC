@@ -101,6 +101,30 @@ public final class ExternalMovementUncertainty {
     }
 
     /**
+     * Starts the travel of the vehicle a Java client controls where the piston pass before it left it, when that pass
+     * shoved it straight up and the travel ends the move from there.
+     */
+    public static void startTravelAfterShoveUp(
+            CultPlayer player, SimulationContext context, Collection<Vec3> velocities) {
+        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        if (pistons.reportsAfterBlockEntities() || !pistons.hasTickEndPistons()) return;
+        SimpleCollisionBox push = pistons.pushOnLastClientTick(context.getFromActualPose());
+        if (push.maxY <= 0.0D
+                || push.minY != 0.0D
+                || push.minX != 0.0D
+                || push.maxX != 0.0D
+                || push.minZ != 0.0D
+                || push.maxZ != 0.0D) return;
+        Vec3 shove = new Vec3(0.0D, push.maxY, 0.0D);
+        for (Vec3 velocity : velocities) {
+            if (holdsShoveUp(player, context, shove, velocity.y, context.getPacketMovement())) {
+                context.setPistonShoveBeforeTravel(shove);
+                return;
+            }
+        }
+    }
+
+    /**
      * Whether the last piston pass may have met an entity and the move is as high as the pass, or as an entity below
      * the box where the pass or the travel after it ends. The pass collides with blocks alone, and Entity#collide steps
      * a client on the ground up onto either.
