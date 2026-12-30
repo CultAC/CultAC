@@ -1,8 +1,9 @@
 CultAC
+This is a modified version of Grim (https://github.com/GrimAnticheat/Grim), changed by CultAC since September 1, 2026.
 Licensed under the GNU General Public License v3.0; see LICENSE.
 
-The Paper and Velocity runtime jars bundle the following third-party software for the cloud upload
-(docs/cloud-upload.md), each under its own license, reproduced below.
+The Paper, Velocity, Fabric, Sponge and Geyser extension jars bundle the following third-party
+software for the cloud upload (docs/cloud-upload.md), each under its own license, reproduced below.
 
 ================================================================================
 Protocol Buffers Java Lite runtime (com.google.protobuf:protobuf-javalite)

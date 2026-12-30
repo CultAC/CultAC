@@ -23,5 +23,6 @@ tasks.processResources {
 tasks.shadowJar {
     archiveFileName.set("CultAC-companion-sponge.jar")
     exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+    bundleLicenseTexts()
 }
 tasks.assemble { dependsOn(tasks.shadowJar) }

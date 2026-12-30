@@ -154,6 +154,7 @@ info-groups-header: "%prefix% &bГрупи перевірок &7- натисні
 info-group: "&8» &f%category% &7(%count%)"
 info-group-hover: "&7Натисніть, щоб побачити перевірки %category%"
 info-group-header: "%prefix% &bПеревірки %category% &7(%count%) - натисніть на перевірку, щоб дізнатися більше"
+info-group-empty: "%prefix% &b%category% &7- у цій групі ще немає перевірок"
 # Група перелічує свої перевірки залежно від того, до чого тут призводять їхні спрацювання. %checks%
 info-handling-automatic: "&bАвтопокарання: &f%checks%"
 info-handling-alerts: "&bЛише сповіщення: &f%checks%"

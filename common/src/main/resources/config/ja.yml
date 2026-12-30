@@ -1,7 +1,7 @@
 # CultACのメイン設定
-# ソースコード: https://github.com/CultAC/CultAC
+# ソースコード: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside and contributors, Licensed under GPLv3.
-# 改変されたバイナリやCultのコードをコピーしたプラグインは、私的なものとするか、
+# 改変されたバイナリやGrimのコードをコピーしたプラグインは、私的なものとするか、
 # 購入者に追加料金なしで完全なソースコードを公開する必要があります
 
 # "セットバック"は、Cultによってプレイヤーの違反が検知された際、プレイヤーを元の位置/状態に戻すことを意味します。
@@ -42,6 +42,10 @@ spectators:
 
 # プレイヤーがタイムアウトでKickされるまでの時間を設定します。 | デフォルト= 60(秒)
 max-transaction-time: 60
+
+# Javaプレイヤーの移動が、未応答のpingからこのミリ秒数を超えて届いた場合、検知せずに一度だけ位置を戻します。
+# 0以下で無効になります。
+max-pending-ping-ms: 0
 
 # CultAC自体が失敗した場合（プレイヤーに接続できない、クライアントバージョンが非対応）、切断せずに検査なしで
 # プレイを続けさせます。パケットフラッド、クラッシュエクスプロイト、max-transaction-time内にpingの応答がない
