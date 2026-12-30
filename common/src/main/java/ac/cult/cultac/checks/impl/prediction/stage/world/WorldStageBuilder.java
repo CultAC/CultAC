@@ -274,12 +274,13 @@ public class WorldStageBuilder {
         // LocalPlayer#isUnderWater is the eye Player#updateIsUnderwater read before this tick's Entity#baseTick, as the
         // last tick left it.
         boolean underwater = player.checkManager.getSimulationProcessor().lastTickLeftEyeInWater(lastPrediction);
+        boolean eyeOpen = eyeOpenOutOfSwim(player, simulationContext, eyeInWater);
+        boolean underwaterOpen = player.checkManager.getSimulationProcessor().lastTickLeftEyeOpen(lastPrediction);
         // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
         // isUnderWater is the eye the previous one left.
-        boolean swimStartEye =
-                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
-                        ? eyeInWater
-                        : underwater;
+        boolean startsOnSampledEye =
+                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
+        boolean swimStartEye = startsOnSampledEye ? eyeInWater || eyeOpen : underwater;
         boolean swimHeld = player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR;
         DesyncStatus waterAtRelease =
                 swimHeld && !player.isBedrockMovement() && player.packetStateData.riptideLevel > 0
@@ -296,9 +297,11 @@ public class WorldStageBuilder {
                         ? swimInWater(player, simulationContext, swimWater, poseBandOnly)
                         : swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
         // A swim kept only on an open Entity#isInWater, or on a sprint flag this tick's Player#causeExtraKnockback may
-        // have cleared, may have ended in the client's Entity#updateSwimming.
+        // have cleared, may have ended in the client's Entity#updateSwimming. An eye that only one of two poses holds
+        // in water may start none.
         boolean swimMayHaveEnded = swimming
                 && (!player.sprintState.flagBeforeAiStepKnown()
+                        || !swimHeld && (startsOnSampledEye ? eyeOpen : underwaterOpen)
                         || swimHeld
                                 && swimWater == DesyncStatus.UNKNOWN
                                 && (!poseBoxDecidesSwim(player, simulationContext, poseBandOnly)
@@ -398,7 +401,8 @@ public class WorldStageBuilder {
                 pushesWhileLoadingLevel(player, simulationContext),
                 lastOnGround,
                 eyeInWater,
-                eyeInWater,
+                eyeInWater || eyeOpen,
+                eyeOpen,
                 underwater,
                 swimming,
                 swimMayHaveEnded,
@@ -590,6 +594,17 @@ public class WorldStageBuilder {
                 || !context.getVersion().isOlderThanOrEquals(ClientVersion.V_26_3)
                 || bodyFluid(player, context.getTravelStart(), context.getPose()).isInWater()) return world.isEyeInWater();
         return eyeInWater(player, end, context.getPose(), extentBox);
+    }
+
+    /**
+     * Whether Entity#baseTick found another eye fluid in the pose the client may hold since its swim may have ended than
+     * {@code tracked}, the one of the tracked pose.
+     */
+    private boolean eyeOpenOutOfSwim(CultPlayer player, SimulationContext context, boolean tracked) {
+        Pose outOfSwim = context.getPoseOutOfSwim();
+        return outOfSwim != null
+                && context.getVehicle() == null
+                && eyeInWater(player, context.getTravelStart(), outOfSwim, extentBox) != tracked;
     }
 
     private static boolean eyeInWater(CultPlayer player, Vec3 from, Pose pose, SimpleCollisionBox body) {

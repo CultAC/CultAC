@@ -117,6 +117,9 @@ public class WorldData implements DebugText.Recordable {
     @Setter
     boolean eyeLeftInWater;
 
+    /** Whether the eye of the pose a swim that may have ended left is in the other fluid, so the client's is open. */
+    boolean eyeOpen;
+
     /** LocalPlayer#isUnderWater during this tick: the previous tick's {@link #eyeLeftInWater}. */
     boolean underwater;
 
@@ -201,6 +204,7 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", carriedOnGround=").append(carriedOnGround);
         sb.append(", eyeInWater=").append(eyeInWater);
         sb.append(", eyeLeftInWater=").append(eyeLeftInWater);
+        sb.append(", eyeOpen=").append(eyeOpen);
         sb.append(", underwater=").append(underwater);
         sb.append(", swimming=").append(swimming);
         sb.append(", swimMayHaveEnded=").append(swimMayHaveEnded);
@@ -260,6 +264,7 @@ public class WorldData implements DebugText.Recordable {
                 carriedOnGround,
                 eyeInWater,
                 eyeLeftInWater,
+                eyeOpen,
                 underwater,
                 swimming,
                 swimMayHaveEnded,

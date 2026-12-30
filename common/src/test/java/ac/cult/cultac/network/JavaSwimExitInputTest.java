@@ -160,6 +160,32 @@ class JavaSwimExitInputTest {
         }
     }
 
+    /**
+     * Water at the standing eye alone. The next Entity#updateSwimming starts a swim on the eye this tick found, which is
+     * in water only for a client that already left the swimming pose.
+     */
+    @Test
+    void theEyeOutOfTheSwimMayStartTheNextOne() throws Exception {
+        for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3)) {
+            for (boolean open : new boolean[] {true, false}) {
+                String name = version + (open ? " open" : " held");
+                try (var f = swimming(version, FLOOR_Y + 1, FLOOR_Y + 1)) {
+                    f.water(new BlockPos(6, FLOOR_Y, -2), new BlockPos(10, FLOOR_Y + 2, 2));
+                    if (open) f.player.swimState.onPoseUpdated(Pose.STANDING);
+                    PredictionResult ended = f.tick(SWIM_AT, true);
+                    assertFalse(f.player.swimState.swimming(), name + " " + describe(ended));
+
+                    f.place(DRY_AT, GROUNDED);
+                    PredictionResult next = f.tick(DRY_AT, true);
+                    var world = next.getSimulationContext().getWorldData();
+                    assertEquals(open, world.isUnderwater(), name + " " + describe(next));
+                    assertEquals(open, world.isSwimming(), name + " " + describe(next));
+                    assertEquals(open, world.isSwimMayHaveEnded(), name + " " + describe(next));
+                }
+            }
+        }
+    }
+
     /** TridentItem#releaseUsing only pushes a client off the ground, so its next Entity#baseTick finds the water. */
     @Test
     void aRiptideReleaseOffTheGroundKeepsTheSwim() throws Exception {

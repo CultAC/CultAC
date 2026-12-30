@@ -1759,7 +1759,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     if (!this.player.isBedrockMovement()) {
                         this.lastWorldEyeInWater = this.worldStageBuilder.eyeInWaterAfterTravel(
                                 this.player, result.getSimulationContext(), to);
-                        result.getSimulationContext().getWorldData().setEyeLeftInWater(this.lastWorldEyeInWater);
+                        WorldData endedWorld = result.getSimulationContext().getWorldData();
+                        endedWorld.setEyeLeftInWater(this.lastWorldEyeInWater || endedWorld.isEyeOpen());
                     }
                 } finally {
                     this.player.compensatedWorld.hideKeptFloor();
@@ -4181,6 +4182,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return lastPrediction != null
                 && !this.lastPredictionOfReplacedPlayer
                 && lastPrediction.getSimulationContext().getWorldData().isEyeLeftInWater();
+    }
+
+    /** Whether the eye {@link #lastTickLeftEyeInWater} finds in water may have been out of it. */
+    public boolean lastTickLeftEyeOpen(@Nullable PredictionResult lastPrediction) {
+        return lastPrediction != null
+                && !this.rideTicksSinceLastPrediction
+                && !this.lastPredictionOfReplacedPlayer
+                && lastPrediction.getSimulationContext().getWorldData().isEyeOpen();
     }
 
     private boolean shouldCarryLastRequiredStuckSpeed(PredictionResult lastPrediction) {
