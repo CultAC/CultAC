@@ -128,10 +128,7 @@ public final class GeyserBedrockBridgeRuntime {
     }
 
     private static String geyserVersion() {
-        var manager = CultAPI.INSTANCE.getPluginManager();
-        var plugin = manager.getPlugin("Geyser-Spigot");
-        if (plugin == null) plugin = manager.getPlugin("Geyser-Velocity");
-        return plugin == null ? "unknown" : plugin.getVersion();
+        return ac.cult.cultac.utils.floodgate.GeyserPresence.version();
     }
 
     private static void initializeBridge() {
@@ -2538,6 +2535,10 @@ public final class GeyserBedrockBridgeRuntime {
     }
 
     static boolean sameJavaConnection(io.netty.channel.Channel geyserDownstreamChannel, Object userChannel) {
+        // A Geyser extension sees the connection through a server-side view whose parent is the downstream channel.
+        if (geyserDownstreamChannel != null
+                && userChannel instanceof io.netty.channel.Channel view
+                && view.parent() == geyserDownstreamChannel) return true;
         return geyserDownstreamChannel != null
                 && userChannel instanceof io.netty.channel.Channel javaServerChannel
                 && geyserDownstreamChannel.localAddress() != null
