@@ -499,7 +499,8 @@ public final class VelocityCandidates {
 
     /** Whether the reality needs Entity#collide's step up to rise by {@code movedY}. */
     private static boolean steppedUp(PredictionResult reality, double movedY) {
-        return reality.getValidMovements().isCanStep() && movedY > preCollisionVelocity(reality).y;
+        return reality.getValidMovements().isCanStep()
+                && movedY > preCollisionVelocity(reality).y + SimpleCollisionBox.COLLISION_EPSILON;
     }
 
     /** Whether Entity#collide clipped the reality's fall onto a collider's top. */
