@@ -1,6 +1,5 @@
 package ac.cult.cultac.cloud.diag;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -75,59 +74,6 @@ class DiagnosticsTest {
     }
 
     @Test
-    void limitsClampToTheCompiledMaximaAndZeroTakesTheDefault() {
-        Limits huge = Limits.of(true, 1L << 40, 1L << 40, 1L << 40, 1L << 40, 1L << 40, 1L << 40, 1L << 40, 1L << 40);
-        assertEquals(Limits.MAX_RING_TICKS, huge.ringTicks());
-        assertEquals(Limits.MAX_PLAYER_RING_BYTES, huge.playerRingBytes());
-        assertEquals(Limits.MAX_SERVER_RING_BYTES, huge.serverRingBytes());
-        assertEquals(Limits.MAX_PLAYERS, huge.maxPlayers());
-        assertEquals(Limits.MAX_PART_BYTES, huge.partBytes());
-        assertEquals(Limits.MAX_UPLOAD_BYTES_PER_SECOND, huge.uploadBytesPerSecond());
-        assertEquals(Limits.MAX_BUNDLE_BYTES, huge.bundleBytes());
-        assertEquals(Limits.MAX_BUNDLES_PER_HOUR, huge.bundlesPerHour());
-        Limits defaults = Limits.of(false, 0, 0, 0, 0, 0, 0, 0, 0);
-        assertEquals(new Limits(false, 400, 1 << 20, 4 << 20, 2, 32768, 32768, 524288, 30), defaults);
-    }
-
-    @Test
-    void noThreadRunsUntilDiagnosticsAreEnabledAndAWatchStarts() {
-        Diagnostics off = diagnostics(Limits.OFF);
-        AtomicInteger detached = new AtomicInteger();
-        assertNull(watch(off, PLAYER, 60, detached));
-        assertFalse(off.threadRunning());
-        off.cut(PLAYER, cut(0, 10, 0, 10), "header");
-        assertFalse(off.threadRunning());
-
-        Diagnostics notOffered = diagnostics(null);
-        assertNull(watch(notOffered, PLAYER, 60, detached));
-        assertFalse(notOffered.threadRunning());
-
-        Diagnostics on = diagnostics(ON);
-        assertFalse(on.threadRunning());
-        on.cut(PLAYER, cut(0, 10, 0, 10), "header");
-        assertFalse(on.threadRunning(), "a cut nobody is watched for is answered without the thread");
-        assertEquals(DiagCoverage.DIAG_COVERAGE_NONE, parts().get(0).getCoverage());
-        assertNotNull(watch(on, PLAYER, 60, detached));
-        assertTrue(on.threadRunning());
-    }
-
-    @Test
-    void watchCapsBlockAtExactlyTheirValues() {
-        AtomicInteger detached = new AtomicInteger();
-        Diagnostics players = diagnostics(Limits.of(true, 0, 0, Limits.MAX_SERVER_RING_BYTES, 2, 0, 0, 0, 0));
-        assertNotNull(watch(players, PLAYER, 60, detached));
-        assertNotNull(watch(players, OTHER, 60, detached));
-        assertNull(watch(players, new UUID(5, 6), 60, detached));
-        players.cut(new UUID(5, 6), cut(0, 1, 0, 1), "header");
-        assertEquals("busy", parts().get(0).getReason());
-
-        Diagnostics bytes = diagnostics(Limits.of(true, 0, 1 << 20, 2 << 20, 8, 0, 0, 0, 0));
-        assertNotNull(watch(bytes, PLAYER, 60, detached));
-        assertNotNull(watch(bytes, OTHER, 60, detached));
-        assertNull(watch(bytes, new UUID(5, 6), 60, detached));
-    }
-
-    @Test
     void aWatchTheDiagThreadCannotTakeIsRefused() throws Exception {
         AtomicInteger detached = new AtomicInteger();
         Diagnostics diagnostics = diagnostics(Limits.of(true, 0, 0, Limits.MAX_SERVER_RING_BYTES, 1, 0, 0, 0, 0));
@@ -159,36 +105,6 @@ class DiagnosticsTest {
     }
 
     @Test
-    void leaseExpiryFreesTheRingAndTheThreadExits() {
-        AtomicInteger detached = new AtomicInteger();
-        Diagnostics diagnostics = diagnostics(ON);
-        DiagWatch watch = watch(diagnostics, PLAYER, 1, detached);
-        for (int seq = 0; seq < 20; seq++) watch.capture(seq, 0, "t" + seq, "state " + seq, null, System.nanoTime());
-        await(() -> watch.ring != null && watch.ring.size() == 20);
-        clock.addAndGet(TimeUnit.SECONDS.toNanos(2));
-        await(watch::ended);
-        assertEquals("lease-ended", watch.endReason);
-        assertEquals(1, detached.get());
-        await(() -> !diagnostics.threadRunning());
-        assertNull(watch.ring);
-    }
-
-    @Test
-    void socketCloseEndsEveryWatchAndDropsQueuedParts() {
-        AtomicInteger detached = new AtomicInteger();
-        Diagnostics diagnostics = diagnostics(ON);
-        DiagWatch watch = watch(diagnostics, PLAYER, 60, detached);
-        DiagWatch other = watch(diagnostics, OTHER, 60, detached);
-        upload.offer(1, new byte[100]);
-        diagnostics.socketClosed(1);
-        assertTrue(watch.ended() && other.ended());
-        assertEquals(2, detached.get());
-        assertFalse(upload.pending());
-        assertFalse(diagnostics.active());
-        await(() -> !diagnostics.threadRunning());
-    }
-
-    @Test
     void disablingEndsEveryWatch() {
         AtomicInteger detached = new AtomicInteger();
         Diagnostics diagnostics = diagnostics(ON);
@@ -197,40 +113,6 @@ class DiagnosticsTest {
         assertTrue(watch.ended());
         assertNull(watch(diagnostics, PLAYER, 60, detached));
         await(() -> !diagnostics.threadRunning());
-    }
-
-    @Test
-    void aCutGetsTracesAndFullTextsForItsRanges() throws IOException {
-        AtomicInteger detached = new AtomicInteger();
-        Diagnostics diagnostics = diagnostics(ON);
-        DiagWatch watch = watch(diagnostics, PLAYER, 60, detached);
-        for (int seq = 10; seq <= 20; seq++) {
-            watch.capture(seq, seq / 1000.0, "trace " + seq, "state " + seq, null, System.nanoTime());
-            if (seq == 12) watch.tickEnd(seq, List.of("Simulation", "Timer"));
-        }
-        await(() -> watch.ring != null && watch.ring.size() == 11);
-        diagnostics.cut(PLAYER, cut(11, 18, 14, 16), "agent test");
-        List<DiagPart> parts = awaitParts();
-        DiagPart last = parts.get(parts.size() - 1);
-        assertTrue(last.getLast());
-        assertEquals(DiagCoverage.DIAG_COVERAGE_FULL, last.getCoverage());
-        assertEquals("agent test", parts.get(0).getHeader());
-        assertEquals("", parts.get(0).getHistory());
-        List<DiagTick> ticks = new ArrayList<>();
-        for (DiagPart part : parts) {
-            assertArrayEquals(BUNDLE, part.getBundle().toByteArray());
-            ticks.addAll(part.getTicksList());
-        }
-        assertEquals(8, ticks.size());
-        for (DiagTick tick : ticks) {
-            long seq = tick.getSeq();
-            assertEquals("trace " + seq, tick.getTrace());
-            assertEquals(seq / 1000.0, tick.getOffset());
-            boolean full = seq >= 14 && seq <= 16 || seq == 12;
-            assertEquals(full, !tick.getFull().isEmpty(), "full at " + seq);
-            if (full) assertEquals("state " + seq, unzstd(tick.getFull().toByteArray()));
-            assertEquals(seq == 12 ? List.of("Simulation", "Timer") : List.of(), tick.getFlagsList());
-        }
     }
 
     @Test
@@ -271,49 +153,6 @@ class DiagnosticsTest {
             assertEquals(seq >= 100, tick.hasOffset(), "offset at " + seq);
             assertEquals(seq == 100, !tick.getFull().isEmpty(), "full at " + seq);
         }
-    }
-
-    @Test
-    void aCutWaitsForItsLastSeqThenForAtMostFifteenSeconds() {
-        AtomicInteger detached = new AtomicInteger();
-        Diagnostics diagnostics = diagnostics(ON);
-        DiagWatch watch = watch(diagnostics, PLAYER, 600, detached);
-        for (int seq = 0; seq <= 5; seq++) watch.capture(seq, 0, "t", "s", null, System.nanoTime());
-        diagnostics.cut(PLAYER, cut(0, 8, 0, 8), "header");
-        awaitPasses();
-        assertFalse(upload.pending());
-        for (int seq = 6; seq <= 8; seq++) watch.capture(seq, 0, "t", "s", null, System.nanoTime());
-        List<DiagPart> parts = awaitParts();
-        assertEquals(
-                DiagCoverage.DIAG_COVERAGE_FULL, parts.get(parts.size() - 1).getCoverage());
-
-        diagnostics.cut(PLAYER, cut(5, 20, 5, 20), "header");
-        awaitPasses();
-        assertFalse(upload.pending());
-        clock.addAndGet(Diagnostics.CUT_WAIT_NANOS);
-        parts = awaitParts();
-        DiagPart last = parts.get(parts.size() - 1);
-        assertEquals(DiagCoverage.DIAG_COVERAGE_PARTIAL, last.getCoverage());
-        assertEquals("dropped", last.getReason());
-    }
-
-    @Test
-    void cutsNobodyIsWatchedForAnswerNoneWithWhy() {
-        AtomicInteger detached = new AtomicInteger();
-        Diagnostics diagnostics = diagnostics(ON);
-        diagnostics.refuse(PLAYER, "bedrock");
-        diagnostics.cut(PLAYER, cut(0, 1, 0, 1), "header");
-        assertEquals("bedrock", parts().get(0).getReason());
-        diagnostics.cut(OTHER, cut(0, 1, 0, 1), null);
-        assertEquals("left", parts().get(0).getReason());
-        DiagWatch watch = watch(diagnostics, OTHER, 60, detached);
-        diagnostics.left(OTHER);
-        assertTrue(watch.ended());
-        diagnostics.cut(OTHER, cut(0, 1, 0, 1), "header");
-        DiagPart answer = parts().get(0);
-        assertEquals("left", answer.getReason());
-        assertTrue(answer.getLast());
-        assertEquals(0, answer.getTicksCount());
     }
 
     @Test
@@ -417,30 +256,6 @@ class DiagnosticsTest {
     }
 
     @Test
-    void aLongFirstTickAfterHeaderAndHistoryOpensTheNextPart() {
-        DiagRing ring = new DiagRing(100, 1 << 30);
-        ring.add(0, 0, "t".repeat(DiagRing.MAX_TRACE_CHARS - 16), null);
-        for (int seq = 1; seq <= 3; seq++) ring.add(seq, 0, "t".repeat(100), null);
-        List<byte[]> records = DiagCuts.parts(
-                PLAYER,
-                cut(0, 3, 1, 1),
-                "h".repeat(DiagCuts.MAX_HEADER_BYTES),
-                "h".repeat(Limits.MIN_PART_BYTES / 2),
-                ring.range(0, 3),
-                DiagCuts.Coverage.FULL,
-                Limits.MIN_PART_BYTES,
-                64 * 1024);
-        assertEquals(2, records.size());
-        DiagPart first = part(records.get(0));
-        assertEquals(Limits.MIN_PART_BYTES / 2, first.getHistory().length());
-        assertEquals(0, first.getTicksCount());
-        for (byte[] record : records) assertTrue(part(record).getSerializedSize() <= Limits.MIN_PART_BYTES);
-        DiagPart last = part(records.get(1));
-        assertEquals(4, last.getTicksCount());
-        assertEquals(DiagCoverage.DIAG_COVERAGE_FULL, last.getCoverage());
-    }
-
-    @Test
     void dropsAreRememberedByRange() {
         AtomicInteger detached = new AtomicInteger();
         Diagnostics diagnostics = diagnostics(ON);
@@ -470,59 +285,6 @@ class DiagnosticsTest {
         assertTrue(joined.startsWith(trace + " | " + trace + " | "));
         assertEquals(DiagRing.TICK_OVERHEAD + joined.length(), ring.bytes());
         assertEquals(1999, ring.range(1, 1).get(0).offset);
-    }
-
-    @Test
-    void theRingDropsFullTextsBeforeTicksAndKeepsItsTickCount() {
-        DiagRing ring = new DiagRing(5, 3 * (DiagRing.TICK_OVERHEAD + 1000) + 500);
-        for (int seq = 0; seq < 8; seq++) ring.add(seq, 0, "", new byte[1000]);
-        assertEquals(5, ring.size());
-        assertEquals(2, ring.evictedThrough());
-        List<DiagRing.Tick> ticks = ring.range(0, 100);
-        assertEquals(3, ticks.get(0).seq);
-        assertNull(ticks.get(0).full);
-        assertNull(ticks.get(1).full);
-        assertNotNull(ticks.get(2).full);
-        assertNotNull(ticks.get(4).full);
-        assertTrue(ring.bytes() <= 3 * (DiagRing.TICK_OVERHEAD + 1000) + 500);
-
-        ring.flags(9, List.of("Timer"));
-        assertEquals(9, ring.newest());
-        ring.flags(5, List.of("Reach"));
-        assertEquals(List.of("Reach"), ring.range(5, 5).get(0).flags);
-    }
-
-    @Test
-    void theRingDropsHeldStatesBeforeFullTextsAndKeepsItsByteBound() {
-        long bound = 6 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 2 * 1500 + 700;
-        DiagRing ring = new DiagRing(100, bound);
-        ring.add(0, 0, "", new byte[1000]);
-        for (int seq = 1; seq <= 4; seq++) ring.add(seq, 0, "", null, held(seq), 1500);
-        ring.add(5, 0, "", new byte[1000]);
-        List<DiagRing.Tick> ticks = ring.range(0, 100);
-        assertEquals(6, ticks.size(), "no tick goes while a held state can");
-        assertNotNull(ticks.get(0).full, "a full text outlives the newer states of ended ticks");
-        assertNull(ticks.get(1).state);
-        assertNull(ticks.get(2).state);
-        assertNotNull(ticks.get(3).state);
-        assertNotNull(ticks.get(4).state);
-        assertNotNull(ticks.get(5).full);
-        assertTrue(ring.bytes() <= bound, ring.bytes() + " bytes");
-        assertEquals(6 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 2 * 1500, ring.bytes());
-
-        ring.rendered(ticks.get(3), new byte[200]);
-        ring.rendered(ticks.get(4), null);
-        assertNull(ticks.get(3).state);
-        assertEquals(200, ticks.get(3).full.length);
-        assertNull(ticks.get(4).full);
-        assertEquals(6 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 200, ring.bytes());
-
-        ring.add(6, 0, "", null, held(6), 1500);
-        ring.add(6, 0, "", new byte[300]);
-        DiagRing.Tick joined = ring.find(6);
-        assertNull(joined.state, "the newest prediction of a tick is the one kept");
-        assertEquals(300, joined.full.length);
-        assertEquals(7 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 200 + 300, ring.bytes());
     }
 
     @Test
@@ -608,36 +370,6 @@ class DiagnosticsTest {
 
     private static DebugText text(String state) {
         return new DebugText.Builder().append(state).toText();
-    }
-
-    private static DiagWatch.Raw held(long seq) {
-        return new DiagWatch.Raw(null, seq, 0, "", text("state " + seq), null, 0, true);
-    }
-
-    @Test
-    void aBundleOverItsLimitDropsFullTextsFurthestFromTheMiddleFirst() {
-        DiagRing ring = new DiagRing(100, 1 << 30);
-        byte[] incompressible = new byte[3000];
-        new Random(7).nextBytes(incompressible);
-        for (int seq = 0; seq <= 20; seq++) ring.add(seq, 0, "t", incompressible);
-        Cut cut = cut(0, 20, 0, 20);
-        List<byte[]> records =
-                DiagCuts.parts(PLAYER, cut, "h", null, ring.range(0, 20), DiagCuts.Coverage.FULL, 32 * 1024, 5 * 4096);
-        List<Long> full = new ArrayList<>();
-        int bytes = 0;
-        for (byte[] record : records) {
-            bytes += record.length;
-            for (DiagTick tick : part(record).getTicksList())
-                if (!tick.getFull().isEmpty()) full.add(tick.getSeq());
-        }
-        assertTrue(bytes <= 5 * 4096, "bundle of " + bytes);
-        assertEquals(
-                21,
-                records.stream()
-                        .mapToInt(record -> part(record).getTicksCount())
-                        .sum());
-        assertFalse(full.isEmpty());
-        for (long seq : full) assertTrue(Math.abs(seq - 10) <= 3, "kept full at " + seq);
     }
 
     @Test

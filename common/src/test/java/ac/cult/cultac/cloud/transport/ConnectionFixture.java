@@ -72,12 +72,6 @@ public final class ConnectionFixture {
 
     private ConnectionFixture() {}
 
-    public static long compressThreads() {
-        return Thread.getAllStackTraces().keySet().stream()
-                .filter(thread -> thread.isAlive() && thread.getName().startsWith("cult-cloud-compress-"))
-                .count();
-    }
-
     public static CloudSettings settings(String url, String key, List<Integer> protocols) {
         return new CloudSettings(url, key, CloudSettings.DEFAULT_SERVER_ID, "proxy", protocols, false);
     }

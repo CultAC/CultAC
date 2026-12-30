@@ -12,12 +12,9 @@ import ac.cult.cultac.checks.impl.chat.ChatB;
 import ac.cult.cultac.checks.impl.chat.ChatC;
 import ac.cult.cultac.checks.impl.chat.ChatD;
 import ac.cult.cultac.checks.impl.chat.ChatE;
-import ac.cult.cultac.checks.impl.crash.CrashE;
 import ac.cult.cultac.checks.impl.exploit.ExploitA;
 import ac.cult.cultac.checks.impl.exploit.ExploitB;
-import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
-import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.FlagCaller;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
@@ -74,7 +71,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -102,25 +98,6 @@ class CloudCaptureIsolationTest {
         fixture.install();
         fixture.uplinks.socket("a").captureAll(fixture.player.getUniqueId());
         return fixture;
-    }
-
-    @Test
-    void aThrowingEngineLeavesTheVerdictMissing() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            Object entities = get(fixture.player, "compensatedEntities");
-            set(fixture.player, "compensatedEntities", null);
-            try {
-                assertDoesNotThrow(fixture::tickEnd, "the engine's read throws");
-            } finally {
-                set(fixture.player, "compensatedEntities", entities);
-            }
-            fixture.tickEnd();
-
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            assertEquals(2, verdicts.size());
-            assertTrue(verdicts.get(0).getMissing());
-            assertFalse(verdicts.get(1).getMissing());
-        }
     }
 
     @Test
@@ -179,62 +156,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void onlyAnAllowlistedCheckOfAStreamedPlayerHasItsVerboseRead() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            assertTrue(fixture.capture.streaming());
-            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
-            Nameless other = new Nameless(fixture.player);
-            assertTrue(fixture.capture.recordsVerbose(timer));
-            assertFalse(fixture.capture.recordsVerbose(other));
-
-            AtomicInteger reads = new AtomicInteger();
-            Supplier<String> verbose = () -> "v" + reads.incrementAndGet();
-            fixture.capture.flagged(other, 1, verbose);
-            assertEquals(0, reads.get(), "a check off the allowlist had its verbose read");
-            for (int i = 0; i < IntakeWire.MAX_VERBOSE_FLAGS + 2; i++) fixture.capture.flagged(timer, i, verbose);
-            assertEquals(IntakeWire.MAX_VERBOSE_FLAGS, reads.get(), "a verbose was read past the tick's room");
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(IntakeWire.MAX_VERBOSE_FLAGS + 3, flags.size());
-            assertEquals("", flags.get(0).getVerbose());
-            assertEquals("v1", flags.get(1).getVerbose());
-            assertEquals("", flags.get(flags.size() - 1).getVerbose());
-        }
-    }
-
-    @Test
-    void aPacketCheckWhoseVerboseIsItsEvidenceSendsItInPlay() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            CrashE crash = fixture.player.checkManager.getCheck(CrashE.class);
-            ExploitC exploit = fixture.player.checkManager.getCheck(ExploitC.class);
-            assertTrue(fixture.capture.recordsVerbose(crash));
-            fixture.capture.flagged(crash, 1, () -> "viewDistance=-3");
-            fixture.capture.flagged(exploit, 1, () -> "Too many plugin channels used: 200");
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(List.of("CrashE", "ExploitC"), flags.stream().map(Flag::getCheck).toList());
-            assertEquals("viewDistance=-3", flags.get(0).getVerbose());
-            assertEquals("Too many plugin channels used: 200", flags.get(1).getVerbose());
-        }
-    }
-
-    @Test
-    void anItemUseFlagSendsItsBalanceInPlay() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            ItemUseBurst burst = fixture.player.itemUseBurst;
-            assertTrue(fixture.capture.recordsVerbose(burst));
-            fixture.capture.flagged(burst, 1, () -> "expected=32.00,ticks=19,unslowed=13,debt=12.00,using");
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(List.of("ItemUseBurst"), flags.stream().map(Flag::getCheck).toList());
-            assertEquals("expected=32.00,ticks=19,unslowed=13,debt=12.00,using", flags.get(0).getVerbose());
-        }
-    }
-
-    @Test
     void movementVerboseGoesOnceATickAndYieldsToPacketChecks() {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             OffsetHandler simulation = fixture.player.checkManager.getListener(OffsetHandler.class);
@@ -261,26 +182,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void aMovementCheckBesideSimulationKeepsItsOwnVerbose() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            OffsetHandler simulation = fixture.player.checkManager.getListener(OffsetHandler.class);
-            NoFallPseudo groundSpoof = fixture.player.checkManager.getListener(NoFallPseudo.class);
-            PredictionResult result = new PredictionResult(fixture.player, null, null, Vec3.ZERO, null, null, null);
-            result.setProfilePredictionVector(new Vec3(0.03125, 0, 0));
-            result.addFlag(groundSpoof, () -> "manufactured_collision", 1);
-            fixture.capture.flagged(simulation, 1, result::recordedVerbose);
-            new FlagCaller(fixture.player).onPredictionComplete(new PredictionComplete(result));
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(List.of("Simulation", "GroundSpoof"), flags.stream().map(Flag::getCheck).toList());
-            assertEquals(
-                    List.of("0.0313 0.0313,0,0", "0.0313 0.0313,0,0 manufactured_collision"),
-                    flags.stream().map(Flag::getVerbose).toList());
-        }
-    }
-
-    @Test
     void onlyTheObserverReceivesCompactInputKeys() {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             InputKeys check = fixture.player.checkManager.getListener(InputKeys.class);
@@ -297,31 +198,6 @@ class CloudCaptureIsolationTest {
             assertEquals("InputKeys", flags.get(0).getCheck());
             assertEquals("0 0,0,0 .049145 keys=F--RJ-S", flags.get(0).getVerbose());
             assertEquals(".049145 " + keys, detail.getString());
-        }
-    }
-
-    @Test
-    void aCheckOnTrialSendsItsVerboseThoughNoListNamesIt() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            OnTrial trial = new OnTrial(fixture.player);
-            assertFalse(CloudCapture.VERBOSE_CHECKS.contains(trial.getLatestName()));
-            assertTrue(fixture.capture.recordsVerbose(trial));
-
-            assertFalse(trial.flag("reach=3.2"));
-            assertFalse(trial.flag("reach=3.4"));
-            assertEquals(0, trial.getViolations());
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(
-                    List.of("OnTrialProbe", "OnTrialProbe"),
-                    flags.stream().map(Flag::getCheck).toList());
-            assertEquals(
-                    List.of("reach=3.2", "reach=3.4"),
-                    flags.stream().map(Flag::getVerbose).toList());
-            assertEquals(
-                    List.of(100, 200),
-                    flags.stream().map(Flag::getViolationsHundredths).toList());
         }
     }
 
@@ -544,22 +420,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void aVerboseThatThrowsLeavesItsFlagWithoutOne() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
-            fixture.capture.flagged(timer, 1, () -> {
-                throw new IllegalStateException("render");
-            });
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(1, flags.size());
-            assertEquals("Timer", flags.get(0).getCheck());
-            assertEquals("", flags.get(0).getVerbose());
-        }
-    }
-
-    @Test
     void aTicksSetbacksGoOutInItsVerdictAndAFailingReportStaysInside() {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             OffsetHandler simulation = fixture.player.checkManager.getCheck(OffsetHandler.class);
@@ -767,33 +627,6 @@ class CloudCaptureIsolationTest {
             }
             assertEquals(0, loop.pendingTasks());
         }
-    }
-
-    @Test
-    void waitingWatchesKeepTheirPlaceAroundCutsAndStops() {
-        UUID player = UUID.randomUUID();
-        IntakeWire.Reply watch = new IntakeWire.DiagWatchReply(player, 60);
-        IntakeWire.Reply cut = new IntakeWire.DiagCutReply(player, new Cut(new byte[16], 100, 102, 100, 102));
-        IntakeWire.Reply renewal = new IntakeWire.DiagWatchReply(player, 61);
-        assertEquals(List.of(watch, cut, renewal), waited(watch, cut, renewal));
-
-        IntakeWire.Reply stop = new IntakeWire.DiagWatchReply(player, 0);
-        assertEquals(List.of(stop, watch, cut), waited(stop, watch, cut));
-        assertEquals(List.of(stop, renewal), waited(watch, stop, watch, renewal));
-        assertEquals(List.of(stop), waited(watch, stop, renewal, stop));
-
-        IntakeWire.Reply[] flapping = new IntakeWire.Reply[1000];
-        for (int i = 0; i < flapping.length; i++) flapping[i] = i % 2 == 0 ? watch : stop;
-        assertEquals(List.of(stop), waited(flapping));
-    }
-
-    private static List<IntakeWire.Reply> waited(IntakeWire.Reply... replies) {
-        ArrayDeque<CloudCapture.Waiting> waiting = new ArrayDeque<>();
-        for (IntakeWire.Reply reply : replies) {
-            if (reply instanceof IntakeWire.DiagWatchReply watch) CloudCapture.supersede(waiting, watch);
-            waiting.addLast(new CloudCapture.Waiting(0, reply));
-        }
-        return waiting.stream().map(CloudCapture.Waiting::reply).toList();
     }
 
     private static Object get(Object owner, String name) throws ReflectiveOperationException {

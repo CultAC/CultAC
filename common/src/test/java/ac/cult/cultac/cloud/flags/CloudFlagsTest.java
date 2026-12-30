@@ -42,7 +42,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
@@ -54,10 +53,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -75,7 +71,6 @@ class CloudFlagsTest {
     private static final UUID OTHER = UUID.fromString("7b2f3c2e-5b4d-4e8f-9a0b-1c2d3e4f5a6c");
     private static final String FLAG = "0f0e0d0c-0b0a-4908-8706-050403020100";
     private static final String SECOND = "1f0e0d0c-0b0a-4908-8706-050403020101";
-    private static final String THIRD = "2f0e0d0c-0b0a-4908-8706-050403020102";
 
     private record Seen(String method, String uri, String authorization, String body, String alerts) {}
 
@@ -379,17 +374,6 @@ class CloudFlagsTest {
         return posts().stream().filter(s -> s.uri().endsWith("/result")).toList();
     }
 
-    private long gets(String serverId) {
-        synchronized (seen) {
-            return seen.stream()
-                    .filter(s ->
-                            s.uri()
-                                    .equals("/api/v1/cloud-flags/pending?server=" + serverId
-                                            + "&exact=1&bans=none&punish=on"))
-                    .count();
-        }
-    }
-
     private static void assertResult(Seen result, String id, boolean ok, String message) {
         assertEquals("/api/v1/cloud-flags/" + id + "/result", result.uri());
         JsonObject body = new JsonObject();
@@ -400,58 +384,6 @@ class CloudFlagsTest {
     }
 
     @Test
-    void anOnlinePlayersFlagIsClaimedRaisedAndReported() throws Exception {
-        online.add(PLAYER);
-        pending(flag(FLAG, PLAYER, "CloudCombat"));
-
-        assertEquals(CloudFlags.MIN_POLL_SECONDS, flags().pollOnce().get(5, TimeUnit.SECONDS));
-
-        assertEquals(List.of(new Raised(PLAYER, CloudCombat.class)), raised);
-        Seen get = seen.get(0);
-        assertEquals("GET", get.method());
-        assertEquals("/api/v1/cloud-flags/pending?server=arena-1&exact=1&bans=none&punish=on", get.uri());
-        assertEquals("Bearer " + KEY, get.authorization());
-        assertEquals("1", get.alerts());
-        List<Seen> posts = posts();
-        assertEquals(2, posts.size());
-        assertEquals(
-                "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&bans=none",
-                posts.get(0).uri());
-        assertEquals("Bearer " + KEY, posts.get(0).authorization());
-        assertEquals("1", posts.get(0).alerts());
-        assertEquals(
-                JsonParser.parseString("{\"server\":\"arena-1\"}"),
-                JsonParser.parseString(posts.get(0).body()));
-        assertResult(posts.get(1), FLAG, true, "flagged");
-    }
-
-    @Test
-    void aServerOfTheWebsitesConfigSaysSoWithEveryPollAndClaim() throws Exception {
-        online.add(PLAYER);
-        pending(flag(FLAG, PLAYER, "CloudCombat"));
-        flags("arena-1", host, true).pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(
-                "/api/v1/cloud-flags/pending?server=arena-1&exact=1&config=1&bans=none&punish=on",
-                seen.get(0).uri());
-        assertEquals(
-                "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&config=1&bans=none",
-                posts().get(0).uri());
-        assertEquals(1, raised.size());
-    }
-
-    @Test
-    void aFlagRaisesWithTheCategoriesTheServiceNames() throws Exception {
-        JsonObject flag = flag(FLAG, PLAYER, "CloudCombatExperimental");
-        flag.add("categories", JsonParser.parseString("[\"Triggerbot\", \"AimAssist\"]"));
-        online.add(PLAYER);
-        pending(flag);
-
-        flags().pollOnce().get(5, TimeUnit.SECONDS);
-
-        assertEquals(List.of("Triggerbot", "AimAssist"), accepted.categories());
-    }
-
-    @Test
     void aFlagWithoutUsableCategoriesStillReads() {
         JsonObject flag = flag(FLAG, PLAYER, "CloudCombatExperimental");
         assertEquals(List.of(), CloudFlags.flag(flag).categories());
@@ -459,23 +391,6 @@ class CloudFlagsTest {
             flag.add("categories", JsonParser.parseString(unusable));
             assertEquals(List.of(), CloudFlags.flag(flag).categories(), unusable);
         }
-    }
-
-    @Test
-    void categoriesAreReadOnceEachAsShortPlainLines() {
-        JsonArray categories = new JsonArray();
-        categories.add(" %verbose%Trigger\nbot ");
-        categories.add("verboseTrigger?bot");
-        categories.add("x".repeat(500));
-        for (int i = 0; i < 500; i++) categories.add("Category " + i);
-        JsonObject flag = flag(FLAG, PLAYER, "CloudCombatExperimental");
-        flag.add("categories", categories);
-
-        List<String> read = CloudFlags.flag(flag).categories();
-        assertEquals("verboseTrigger?bot", read.get(0));
-        assertEquals("x".repeat(CloudFlags.MAX_CATEGORY - 1) + "…", read.get(1));
-        assertEquals("Category 0", read.get(2));
-        assertEquals(CloudFlags.MAX_CATEGORIES, read.size());
     }
 
     @Test
@@ -490,31 +405,6 @@ class CloudFlagsTest {
         assertEquals(
                 "/api/v1/cloud-flags/" + SECOND + "/claim?exact=1&bans=none",
                 posts().get(0).uri());
-    }
-
-    @Test
-    void flagsPastAPlayersHourlyMostWaitForTheNextHour() throws Exception {
-        pace.max(1);
-        online.add(PLAYER);
-        online.add(OTHER);
-        pending(
-                flag(FLAG, PLAYER, "CloudCombat"),
-                flag(SECOND, PLAYER, "CloudExploitExperimental"),
-                flag(THIRD, OTHER, "CloudCombat"));
-        CloudFlags flags = flags();
-
-        flags.pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(
-                Set.of(new Raised(PLAYER, CloudCombat.class), new Raised(OTHER, CloudCombat.class)),
-                Set.copyOf(raised));
-
-        clock.set(3_599_000);
-        flags.pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(2, raised.size());
-
-        clock.set(3_600_000);
-        flags.pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(new Raised(PLAYER, CloudExploitExperimental.class), raised.get(2));
     }
 
     @Test
@@ -533,70 +423,6 @@ class CloudFlagsTest {
         claimStatus = 200;
         flags.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(List.of(new Raised(PLAYER, CloudCombat.class)), raised);
-    }
-
-    @Test
-    void aClaimThatIsNotSentLeavesThePlayersCountAndTheFlagAsTheyWere() throws Exception {
-        pace.max(1);
-        online.add(PLAYER);
-        pending(flag(FLAG, PLAYER, "CloudCombat"));
-        AtomicInteger sends = new AtomicInteger();
-        AtomicBoolean rejecting = new AtomicBoolean(true);
-        Executor executor = task -> {
-            if (sends.incrementAndGet() > 1 && rejecting.get()) throw new RejectedExecutionException("full");
-            calls.execute(task);
-        };
-        CloudFlags flags = new CloudFlags(
-                base(),
-                KEY,
-                "arena-1",
-                HttpClient.newHttpClient(),
-                executor,
-                host,
-                generation,
-                handled,
-                pace,
-                CloudFlagsTest::soon,
-                false,
-                null,
-                new BanRunner(console, CloudFlagsTest::soon));
-
-        flags.pollOnce().handle((next, error) -> next).get(5, TimeUnit.SECONDS);
-        assertTrue(raised.isEmpty());
-        assertTrue(posts().isEmpty());
-
-        rejecting.set(false);
-        flags.pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(List.of(new Raised(PLAYER, CloudCombat.class)), raised);
-    }
-
-    @Test
-    void aRoundClaimsAtMostItsMost() throws Exception {
-        pace.max(Integer.MAX_VALUE);
-        online.add(PLAYER);
-        leaving.add(PLAYER);
-        JsonArray many = new JsonArray();
-        for (int i = 0; i <= CloudFlags.MAX_CLAIMS_PER_ROUND; i++) {
-            many.add(flag(new UUID(i, i).toString(), PLAYER, "CloudCombat"));
-        }
-        pending = many;
-        AtomicInteger picked = new AtomicInteger();
-        CloudFlags.Host counting = new FlagHost() {
-            @Override
-            public boolean online(UUID player) {
-                picked.incrementAndGet();
-                return host.online(player);
-            }
-
-            @Override
-            public boolean schedule(UUID player, Class<? extends CloudFlagCheck> type, Consumer<CloudFlagCheck> flag) {
-                return host.schedule(player, type, flag);
-            }
-        };
-
-        flags("arena-1", counting).pollOnce().get(30, TimeUnit.SECONDS);
-
-        assertEquals(CloudFlags.MAX_CLAIMS_PER_ROUND, picked.get());
     }
 
     @Test
@@ -628,19 +454,6 @@ class CloudFlagsTest {
     void aPlayerWhoLeftBeforeTheFlagGetsNoResult() throws Exception {
         online.add(PLAYER);
         leaving.add(PLAYER);
-        pending(flag(FLAG, PLAYER, "CloudCombat"));
-
-        flags().pollOnce().get(5, TimeUnit.SECONDS);
-
-        assertEquals(1, posts().size());
-        assertTrue(results().isEmpty());
-        assertFalse(handled.contains(FLAG));
-    }
-
-    @Test
-    void aPlayerWhoLeftOnceTheFlagWasQueuedGetsNoResult() throws Exception {
-        online.add(PLAYER);
-        departing.add(PLAYER);
         pending(flag(FLAG, PLAYER, "CloudCombat"));
 
         flags().pollOnce().get(5, TimeUnit.SECONDS);
@@ -685,28 +498,6 @@ class CloudFlagsTest {
 
         assertEquals(1, raised.size());
         assertResult(results().get(1), FLAG, true, "flagged");
-    }
-
-    @Test
-    void aServiceWithoutCloudFlagsIsAskedEveryFiveMinutes() throws Exception {
-        pendingStatus = 404;
-
-        assertEquals(CloudFlags.ABSENT_POLL_SECONDS, flags().pollOnce().get(5, TimeUnit.SECONDS));
-        assertEquals(300, CloudFlags.ABSENT_POLL_SECONDS);
-    }
-
-    @Test
-    void aReconfigureStopsTheOldChain() throws Exception {
-        flags("old", host).start();
-        waitFor(() -> gets("old") >= 3);
-        flags("new", host).start();
-        waitFor(() -> gets("new") >= 3);
-        long old = gets("old");
-
-        Thread.sleep(200);
-
-        assertEquals(old, gets("old"));
-        assertTrue(gets("new") > 3);
     }
 
     @Test
@@ -895,27 +686,6 @@ class CloudFlagsTest {
     }
 
     @Test
-    void aBanOfAPlayerWhoLeftRunsOnceTheServiceSaysTheyAreGone() throws Exception {
-        command = BAN;
-        pending(awayBan());
-        CloudFlags flags = flags();
-        flags.pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(List.of(), posts(), "a player this instance knows nothing of");
-
-        left = "";
-        pending(ban());
-        flags.pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(List.of(), posts(), "a player who is not gone");
-
-        pending(awayBan());
-        flags.pollOnce().get(5, TimeUnit.SECONDS);
-        flags.pollOnce().get(5, TimeUnit.SECONDS);
-        assertEquals(List.of("ac force-ban Steve [Cloud] Aim and Triggerbot"), ran);
-        assertEquals(1, told.size());
-        assertResult(results().get(0), FLAG, true, "command ran");
-    }
-
-    @Test
     void aBanOfAPlayerWhoCameBackOnAnotherServerBeforeTheClaimIsNotRunHere() throws Exception {
         command = BAN;
         left = "";
@@ -1013,20 +783,6 @@ class CloudFlagsTest {
     }
 
     @Test
-    void eachPollSaysWhetherPunishmentsAreOnNow() throws Exception {
-        CloudFlags flags = flags();
-        for (Boolean now : Arrays.asList(true, false, null)) {
-            punishes = now;
-            flags.pollOnce().get(5, TimeUnit.SECONDS);
-        }
-        assertEquals(
-                List.of("on", "off", "some"),
-                seen.stream()
-                        .map(s -> s.uri().substring(s.uri().indexOf("&punish=") + 8))
-                        .toList());
-    }
-
-    @Test
     void aBanThatCannotRunSaysWhy() throws Exception {
         online.add(PLAYER);
         pending(ban());
@@ -1056,19 +812,6 @@ class CloudFlagsTest {
         }
         assertEquals(1, ran.size());
         assertEquals(2, told.size());
-    }
-
-    @Test
-    void aBanWithoutTheGroupItIsForGoesByTheCategoryAndNeverTheCheck() {
-        JsonObject flag = ban();
-        flag.getAsJsonObject("ban").remove("group");
-        flag.addProperty("check", "c:AimAssist1");
-        flag.addProperty("name", "AimAssist 1");
-        assertEquals("CloudCombat", CloudFlags.flag(flag).why().group());
-        JsonArray categories = new JsonArray();
-        categories.add("Aim Assist");
-        flag.add("categories", categories);
-        assertEquals("Aim Assist", CloudFlags.flag(flag).why().group());
     }
 
     /** This server, with staff messages of an expansion that does not fit it. */

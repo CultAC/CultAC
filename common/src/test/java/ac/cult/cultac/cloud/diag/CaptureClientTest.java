@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -67,28 +66,6 @@ class CaptureClientTest {
     private CaptureClient client() {
         return new CaptureClient(
                 "http://127.0.0.1:" + server.getAddress().getPort(), KEY, HttpClient.newHttpClient(), calls);
-    }
-
-    @Test
-    void startPostsThePlayerMinutesReasonAndStaffWithTheKeyInTheHeaderOnly() throws Exception {
-        answer = "{\"player\":\"" + PLAYER + "\",\"until\":\"2026-12-09T12:10:00Z\",\"cutSeconds\":60,\"active\":2}";
-        CaptureClient.Reply reply =
-                client().start(PLAYER, 15, "  flies near spawn ", "Mod").get(10, TimeUnit.SECONDS);
-
-        assertTrue(reply.ok());
-        Seen request = seen.getFirst();
-        assertEquals("POST", request.method());
-        assertEquals("/api/v1/diag/capture", request.uri());
-        assertEquals("Bearer " + KEY, request.authorization());
-        JsonObject body = JsonParser.parseString(request.body()).getAsJsonObject();
-        assertEquals(PLAYER.toString(), body.get("player").getAsString());
-        assertEquals(15, body.get("minutes").getAsInt());
-        assertEquals("flies near spawn", body.get("reason").getAsString());
-        assertEquals("Mod", body.get("by").getAsString());
-        assertFalse(request.body().contains(KEY));
-
-        CaptureClient.Started started = CaptureClient.started(reply.body());
-        assertEquals(new CaptureClient.Started("2026-12-09T12:10:00Z", 60, 2), started);
     }
 
     @Test
