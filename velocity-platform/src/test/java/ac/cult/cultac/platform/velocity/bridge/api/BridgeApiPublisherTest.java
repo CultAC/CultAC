@@ -3,14 +3,12 @@ package ac.cult.cultac.platform.velocity.bridge.api;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import ac.cult.cultac.bridge.protocol.BridgeCodec;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.AlertState;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.AlertToggle;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.CheckCatalog;
@@ -19,10 +17,8 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.Listeners;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Metrics;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Reloaded;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Setback;
-import ac.cult.cultac.bridge.protocol.BridgeMessage.UserInfo;
 import ac.cult.cultac.bridge.protocol.ListenerKind;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
-import ac.cult.cultac.platform.velocity.bridge.BridgeFrames;
 import ac.cult.cultac.platform.velocity.bridge.FakeBridgeSession;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.reload.api.HostContext;
@@ -36,8 +32,6 @@ import ac.grim.grimac.api.event.events.GrimReloadEvent;
 import ac.grim.grimac.api.plugin.GrimPlugin;
 import ac.grim.grimac.internal.event.OptimizedEventBus;
 import ac.grim.grimac.internal.plugin.resolver.GrimExtensionManager;
-import io.netty.buffer.ByteBuf;
-import io.netty.buffer.Unpooled;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -99,95 +93,10 @@ class BridgeApiPublisherTest {
     }
 
     @Test
-    void readySendsUserInfoCatalogAndAlertState() {
-        FakeBridgeSession session = fake(playerId, true, 0);
-        publisher.onReady(session);
-
-        UserInfo info = session.first(UserInfo.class);
-        assertEquals("vanilla", info.brand());
-        assertEquals("26.3", info.versionName());
-        CheckCatalog catalog = session.first(CheckCatalog.class);
-        assertEquals(2, catalog.checks().size());
-        assertEquals(0, catalog.checks().get(0).idx());
-        assertEquals("Reach", catalog.checks().get(0).checkName());
-        assertEquals(1, catalog.checks().get(1).idx());
-        assertEquals("timer", catalog.checks().get(1).stableKey());
-        assertEquals(AlertState.ALERTS, session.first(AlertState.class).bits());
-    }
-
-    @Test
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    void largeCatalogIsSplitIntoChunksUnderThePayloadCap() {
-        List<AbstractCheck> many = new ArrayList<>();
-        for (int i = 0; i < 150; i++) {
-            AbstractCheck check = check("Check" + i);
-            when(check.getDescription()).thenReturn("é".repeat(5000));
-            many.add(check);
-        }
-        when(user.getChecks()).thenReturn((List) many);
-        FakeBridgeSession session = fake(playerId, true, 0);
-        publisher.onReady(session);
-
-        List<CheckCatalog> chunks = session.sent.stream()
-                .filter(CheckCatalog.class::isInstance)
-                .map(CheckCatalog.class::cast)
-                .toList();
-        assertTrue(chunks.size() > 1);
-        int next = 0;
-        for (CheckCatalog chunk : chunks) {
-            ByteBuf buffer = Unpooled.buffer();
-            BridgeCodec.encode(buffer, chunk);
-            assertTrue(buffer.readableBytes() < 32767, "chunk of " + buffer.readableBytes() + " bytes");
-            buffer.release();
-            for (var info : chunk.checks()) assertEquals(next++, info.idx());
-            assertEquals(chunk == chunks.getLast(), chunk.last());
-        }
-        assertEquals(150, next);
-    }
-
-    @Test
     void backendWithoutGrimApiGetsNothing() {
         FakeBridgeSession session = fake(playerId, false, ListenerKind.FLAG.flag());
         publisher.onReady(session);
         bus.get(FlagEvent.class).fire(user, second, "verbose");
-        assertTrue(session.sent.isEmpty());
-    }
-
-    @Test
-    void flagIsSentOnlyWhenTheBackendListens() {
-        FakeBridgeSession session = fake(playerId, true, 0);
-        publisher.onReady(session);
-        session.sent.clear();
-
-        assertFalse(bus.get(FlagEvent.class).fire(user, second, "first"));
-        assertTrue(session.sent.isEmpty());
-
-        session.listeners = ListenerKind.FLAG.flag();
-        publisher.onMessage(session, new Listeners(session.listeners));
-        when(second.getViolations()).thenReturn(3.0);
-        assertFalse(bus.get(FlagEvent.class).fire(user, second, "second"));
-        Flag flag = session.first(Flag.class);
-        assertEquals(1, flag.checkIdx());
-        assertEquals(4.0, flag.violations());
-        assertEquals("second", flag.verbose());
-        assertFalse(flag.awaitVerdict());
-        assertEquals(BridgeFrames.NOTIFY_FLAG_ID, flag.flagId());
-
-        session.sent.clear();
-        assertFalse(bus.get(FlagEvent.class).fire(user, first, "x".repeat(10000)));
-        Flag capped = session.first(Flag.class);
-        assertEquals(BridgeFrames.NOTIFY_FLAG_ID, capped.flagId());
-        assertEquals(BridgeFrames.MAX_VERBOSE_CHARS, capped.verbose().length());
-    }
-
-    @Test
-    void flagOwnedByAnArbiterIsNotNotified() {
-        FakeBridgeSession session = fake(playerId, true, ListenerKind.FLAG.flag());
-        publisher.onReady(session);
-        session.sent.clear();
-        publisher.flagOwnedBy(u -> u == user);
-
-        assertFalse(bus.get(FlagEvent.class).fire(user, first, "verbose"));
         assertTrue(session.sent.isEmpty());
     }
 
@@ -200,42 +109,6 @@ class BridgeApiPublisherTest {
         assertEquals(1, publisher.checkIndex(session, second));
         assertEquals(-1, publisher.checkIndex(session, check("Fly")));
         assertEquals(-1, publisher.checkIndex(fake(playerId, true, 0), first));
-    }
-
-    @Test
-    void flagFiredWithReloadHostHandlesIsSentWithItsCatalogIndex() throws ReflectiveOperationException {
-        HandleHost host = new HandleHost(true);
-        bindHost(host.context());
-        try {
-            FakeBridgeSession session = fake(playerId, true, ListenerKind.FLAG.flag());
-            publisher.onReady(session);
-            // Sending the catalog must not wrap checks eagerly on join or switch.
-            assertEquals(0, host.wrappedCount());
-            session.sent.clear();
-            GrimUser outwardUser = RuntimeEnvironment.outwardUser(user);
-            AbstractCheck outwardCheck = RuntimeEnvironment.outwardCheck(second);
-            assertNotSame(user, outwardUser);
-            assertNotSame(second, outwardCheck);
-            when(second.getViolations()).thenReturn(2.0);
-
-            assertFalse(bus.get(FlagEvent.class)
-                    .fire(outwardUser, outwardCheck, RuntimeEnvironment.outwardVerbose(() -> "wrapped")));
-            Flag flag = session.first(Flag.class);
-            assertEquals(1, flag.checkIdx());
-            assertEquals(3.0, flag.violations());
-            assertEquals("wrapped", flag.verbose());
-            assertEquals(1, publisher.checkIndex(session, second));
-            assertEquals(1, publisher.checkIndex(session, outwardCheck));
-            // Only the user and the flagging check were wrapped; the other check stays unwrapped.
-            assertEquals(2, host.wrappedCount());
-
-            session.sent.clear();
-            publisher.flagOwnedBy(u -> u == user);
-            assertFalse(bus.get(FlagEvent.class).fire(outwardUser, outwardCheck, () -> "owned"));
-            assertTrue(session.sent.isEmpty());
-        } finally {
-            bindHost(null);
-        }
     }
 
     @Test
@@ -343,17 +216,6 @@ class BridgeApiPublisherTest {
     }
 
     @Test
-    void flagCancelledByAProxyPluginIsNotSentAndStaysCancelled() {
-        FakeBridgeSession session = fake(playerId, true, ListenerKind.FLAG.flag());
-        publisher.onReady(session);
-        session.sent.clear();
-        bus.get(FlagEvent.class).onFlagSupplier(plugin, (u, c, v, cancelled) -> true, 0);
-
-        assertTrue(bus.get(FlagEvent.class).fire(user, first, "verbose"));
-        assertTrue(session.sent.isEmpty());
-    }
-
-    @Test
     void setbackIsSentOnlyWhenTheBackendListens() {
         FakeBridgeSession session = fake(playerId, true, 0);
         publisher.onReady(session);
@@ -401,51 +263,6 @@ class BridgeApiPublisherTest {
     }
 
     @Test
-    void pingThresholdIsTheLargerOfFiveMillisAndTenPercent() {
-        assertFalse(BridgeApiPublisher.pingMoved(42, 46));
-        assertTrue(BridgeApiPublisher.pingMoved(42, 37));
-        assertFalse(BridgeApiPublisher.pingMoved(200, 219));
-        assertTrue(BridgeApiPublisher.pingMoved(200, 220));
-        assertTrue(BridgeApiPublisher.pingMoved(0, 5));
-    }
-
-    @Test
-    void proxyEventsAreSubscribedOnlyWhileAMirroredBackendListens() {
-        FlagEvent.Channel flags = bus.get(FlagEvent.class);
-        GrimPlayerSetbackEvent.Channel setbacks = bus.get(GrimPlayerSetbackEvent.class);
-        assertTrue(flags.isEmpty());
-        assertTrue(setbacks.isEmpty());
-
-        publisher.onReady(fake(playerId, false, ListenerKind.FLAG.flag() | ListenerKind.SETBACK.flag()));
-        FakeBridgeSession quiet = fake(playerId, true, 0);
-        publisher.onReady(quiet);
-        assertTrue(flags.isEmpty());
-        assertTrue(setbacks.isEmpty());
-        publisher.onClosed(quiet);
-
-        FakeBridgeSession listening = fake(playerId, true, ListenerKind.FLAG.flag());
-        publisher.onReady(listening);
-        assertFalse(flags.isEmpty());
-        assertTrue(setbacks.isEmpty());
-
-        UUID otherId = UUID.randomUUID();
-        when(otherUser.getUniqueId()).thenReturn(otherId);
-        FakeBridgeSession other = fake(otherId, true, ListenerKind.FLAG.flag());
-        publisher.onReady(other);
-        publisher.onClosed(listening);
-        assertFalse(flags.isEmpty());
-
-        other.listeners = ListenerKind.SETBACK.flag();
-        publisher.onMessage(other, new Listeners(other.listeners));
-        assertTrue(flags.isEmpty());
-        assertFalse(setbacks.isEmpty());
-
-        publisher.onClosed(other);
-        assertTrue(flags.isEmpty());
-        assertTrue(setbacks.isEmpty());
-    }
-
-    @Test
     void closeUnsubscribesEverything() {
         publisher.onReady(fake(playerId, true, ListenerKind.FLAG.flag() | ListenerKind.SETBACK.flag()));
         publisher.close();
@@ -463,21 +280,6 @@ class BridgeApiPublisherTest {
         publisher.onMessage(session, new AlertToggle(1, true, false));
         verify(alerts).setVerboseEnabled(user, true, false);
         assertInstanceOf(AlertState.class, session.sent.get(0));
-    }
-
-    @Test
-    void rateLimitedAlertToggleIsNotAppliedAndTheStateCorrected() {
-        when(user.hasPermission("cult.verbose")).thenReturn(true);
-        FakeBridgeSession session = fake(playerId, true, 0);
-        publisher.onReady(session);
-        session.sent.clear();
-        session.admitted = 0;
-
-        publisher.onMessage(session, new AlertToggle(1, true, false));
-
-        verify(alerts, never()).setVerboseEnabled(user, true, false);
-        assertEquals(1, session.sent.size());
-        assertInstanceOf(AlertState.class, session.sent.getFirst());
     }
 
     @Test

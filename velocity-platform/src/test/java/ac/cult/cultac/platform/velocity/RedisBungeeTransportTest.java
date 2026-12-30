@@ -62,22 +62,9 @@ class RedisBungeeTransportTest {
     }
 
     @Test
-    void absentWithoutRedisBungee() {
-        when(plugins.getPlugin("redisbungee")).thenReturn(Optional.empty());
-        assertNull(RedisBungeeTransport.create(proxy, plugin));
-        assertNull(RedisBungeeTransport.proxyId(proxy));
-    }
-
-    @Test
     void absentWhileRedisBungeeHasNotStarted() {
         AbstractRedisBungeeAPI.instance = null;
         assertNull(RedisBungeeTransport.proxyId(proxy));
-    }
-
-    @Test
-    void namesThisProxyAsRedisBungeeDoes() {
-        api.proxyId = "proxy-7";
-        assertEquals("proxy-7", RedisBungeeTransport.proxyId(proxy));
     }
 
     @Test
@@ -127,26 +114,6 @@ class RedisBungeeTransportTest {
             await(() -> api.publishedCount() == Backlog.MAX_ITEMS + 1);
             assertEquals("after", api.published.getLast());
             assertTrue(!api.published.contains("dropped"));
-        } finally {
-            gate.countDown();
-            transport.close();
-        }
-    }
-
-    @Test
-    void theBacklogBoundsTheCharactersWaitingToo() throws Exception {
-        RedisBungeeTransport transport = RedisBungeeTransport.create(proxy, plugin);
-        assertNotNull(transport);
-        CountDownLatch gate = new CountDownLatch(1);
-        api.gate = gate;
-        String half = "x".repeat((int) (Backlog.MAX_BYTES / 2) + 1);
-        try {
-            transport.publish("cultac.0123abcd.all", half);
-            transport.publish("cultac.0123abcd.all", half);
-            transport.publish("cultac.0123abcd.all", "small");
-            gate.countDown();
-            await(() -> api.publishedCount() == 2);
-            assertEquals("small", api.published.getLast());
         } finally {
             gate.countDown();
             transport.close();

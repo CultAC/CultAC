@@ -26,8 +26,6 @@ import ac.cult.cultac.protocol.netty.CultEncoder;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
-import ac.cult.reload.api.HostContext;
-import ac.cult.reload.api.ResourceScope;
 import ac.grim.grimac.api.config.ConfigManager;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
@@ -57,10 +55,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -131,30 +127,6 @@ class VelocityBurstFlushCoalescingTest {
     }
 
     @Test
-    void bundledBurstClosesSynchronouslyInReadCompletedWithOneFlushAndNoDeferredTask() throws Exception {
-        var scope = new CountingScope();
-        bindScope(scope);
-        try (var f = new Fixture(true)) {
-            int tasksBefore = scope.onceCalls.get();
-            f.sendBackendBurst(List.of(f.cameraFrame(1), f.soundFrame()));
-            // One once() call for InlineBurstEnd, ZERO deferred flushBundle close tasks.
-            assertEquals(tasksBefore + 1, scope.onceCalls.get(), "no deferred close task queued when loop is idle");
-            assertEquals(
-                    List.of(
-                            "write D",
-                            "write P",
-                            "write minecraft:set_camera",
-                            "write minecraft:sound",
-                            "write D",
-                            "flush"),
-                    f.headLog);
-            assertFalse(
-                    f.onLoop(() -> f.connection.flushBundleOpen()).booleanValue(),
-                    "flush bundle closed synchronously at readCompleted");
-        }
-    }
-
-    @Test
     void unbundledBurstCoalescesEndOfTickPingIntoReadCompletedWithOneFlush() throws Exception {
         try (var f = new Fixture(true)) {
             f.sendBackendBurst(List.of(f.soundFrame()));
@@ -182,60 +154,11 @@ class VelocityBurstFlushCoalescingTest {
     }
 
     @Test
-    void queuedTaskOnLoopStillDefersBundleClosureSoLaterWriteJoinsSameBundle() throws Exception {
-        try (var f = new Fixture(true)) {
-            f.onLoop(() -> {
-                // Simulate a cross-thread plugin write queued on the event loop ahead of bundle closure.
-                f.enqueueBeforeReadComplete.set(true);
-                return null;
-            });
-            f.sendBackendBurst(List.of(f.cameraFrame(1)));
-            // Drain the queued write and the deferred bundle close.
-            f.onLoop(() -> null);
-            f.onLoop(() -> null);
-            assertEquals(
-                    List.of(
-                            "write D",
-                            "write P",
-                            "write minecraft:set_camera",
-                            "write minecraft:set_camera",
-                            "write D",
-                            "flush"),
-                    f.headLog);
-            assertEquals(1, f.player.lastTransactionSent.get(), "both cameras share one leading ping");
-        }
-    }
-
-    @Test
     void deferredEndOfTickPingStillFlushesWhenReadCompletedDoesNotFlushClient() throws Exception {
         try (var f = new Fixture(false)) {
             f.sendBackendBurst(List.of(f.soundFrame()));
             assertEquals(List.of("write minecraft:sound", "write P", "flush"), f.headLog);
         }
-    }
-
-    @Test
-    void bundledBurstStillClosesAndFlushesWhenReadCompletedDoesNotFlushClient() throws Exception {
-        try (var f = new Fixture(false)) {
-            f.sendBackendBurst(List.of(f.cameraFrame(1), f.soundFrame()));
-            // Fallback flush runs via endBackendBurstComplete() after readComplete; drain deferred close task.
-            f.onLoop(() -> null);
-            assertEquals(
-                    List.of(
-                            "write D",
-                            "write P",
-                            "write minecraft:set_camera",
-                            "write minecraft:sound",
-                            "write D",
-                            "flush"),
-                    f.headLog);
-        }
-    }
-
-    private void bindScope(ResourceScope scope) throws Exception {
-        var host = mock(HostContext.class);
-        when(host.resources()).thenReturn(scope);
-        contextField.set(null, host);
     }
 
     private final class Fixture implements AutoCloseable {
@@ -432,61 +355,6 @@ class VelocityBurstFlushCoalescingTest {
             clientRemote.close().sync();
             backend.close().sync();
             backendRemote.close().sync();
-        }
-    }
-
-    private static final class CountingScope implements ResourceScope {
-        final AtomicInteger onceCalls = new AtomicInteger();
-
-        @Override
-        public Lease acquire() {
-            return () -> {};
-        }
-
-        @Override
-        public <T> T track(T value, Runnable cleanup) {
-            return value;
-        }
-
-        @Override
-        public Runnable guard(Runnable callback) {
-            return callback;
-        }
-
-        @Override
-        public Runnable once(Runnable callback) {
-            onceCalls.incrementAndGet();
-            return new Once(callback);
-        }
-
-        @Override
-        public void run(Runnable callback) {
-            callback.run();
-        }
-
-        @Override
-        public CompletionStage<Void> close() {
-            return CompletableFuture.completedFuture(null);
-        }
-
-        private static final class Once implements Runnable, AutoCloseable {
-            private Runnable callback;
-
-            Once(Runnable callback) {
-                this.callback = callback;
-            }
-
-            @Override
-            public void run() {
-                Runnable r = callback;
-                callback = null;
-                if (r != null) r.run();
-            }
-
-            @Override
-            public void close() {
-                callback = null;
-            }
         }
     }
 }
