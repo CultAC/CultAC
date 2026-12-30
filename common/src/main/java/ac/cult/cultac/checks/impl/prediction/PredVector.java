@@ -11,6 +11,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -203,6 +204,14 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
             if (reason.equals(current.reason)) return current;
         }
         return null;
+    }
+
+    /** Whether every step of this lineage that changed Y has one of {@code reasons}. */
+    public boolean movedYOnlyFor(Set<String> reasons) {
+        for (PredVector current = this; current.lastVector != null; current = current.lastVector) {
+            if (current.y != current.lastVector.y && !reasons.contains(current.reason)) return false;
+        }
+        return true;
     }
 
     /** What the latest step with {@code reason} in this lineage added to the vector before it; zero when none. */

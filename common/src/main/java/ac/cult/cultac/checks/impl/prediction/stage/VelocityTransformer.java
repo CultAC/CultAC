@@ -42,6 +42,8 @@ public class VelocityTransformer {
     public static final String SPRINT_JUMP_REASON = "Jumping sprinting";
     /** A ridden living root's travel input from the keys its rider holds. */
     public static final String RIDEABLE_INPUT_REASON = "rideable input";
+    /** The reason of the step that sets Y to LivingEntity#jumpFromGround's. */
+    public static final String JUMP_REASON = "Jumping set Y";
     public static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
 
     public List<PredVector> generateMovementVectors(CultPlayer player, List<PredVector> input) {
@@ -1023,7 +1025,7 @@ public class VelocityTransformer {
                 // LivingEntity#jumpFromGround does nothing at or below 1.0E-5F.
                 if (jumpPower <= 1.0E-5F) continue;
 
-                modified = vector.withY(groundJumpVelocityY(vector.y, jumpPower), "Jumping set Y");
+                modified = vector.withY(groundJumpVelocityY(vector.y, jumpPower), JUMP_REASON);
                 modified.setJump();
 
                 if (isSprinting) {

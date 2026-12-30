@@ -90,6 +90,29 @@ class JavaMixedStepLandingTest {
         }
     }
 
+    /** A hop of the height of the step itself fits the move without it, and keeps its rise. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aHopOfTheHeightOfTheStepKeepsItsRise(ClientVersion version) throws Exception {
+        try (var f = stepped(version, BlockIds.STONE.defaultState(), LEDGE - START.y)) {
+            PredictionResult rise = f.tick(STEPPED.add(0.0, inWater(LEDGE - START.y), NEXT_Z), false);
+            assertTrue(exact(rise), describe(rise));
+        }
+    }
+
+    /** LivingEntity#jumpInLiquid adds nothing without the jump key, so a lower hop needs the step. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aLowerHopThatNeedsTheStepLeavesNoRise(ClientVersion version) throws Exception {
+        try (var f = stepped(version, BlockIds.STONE.defaultState(), LEDGE - START.y - 0.02)) {
+            assertRejected(f.tick(STEPPED.add(0.0, inWater(LEDGE - START.y), NEXT_Z), false), "VerticalOffset");
+        }
+    }
+
     /** Entity#collide also steps a player that rises off the ground, and the step stops that rise. */
     @ParameterizedTest
     @EnumSource(
@@ -135,6 +158,10 @@ class JavaMixedStepLandingTest {
     }
 
     private static JavaTickFixture stepped(ClientVersion version, int ledge) throws Exception {
+        return stepped(version, ledge, HOP);
+    }
+
+    private static JavaTickFixture stepped(ClientVersion version, int ledge, double hop) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         f.water(new BlockPos(-3, FLOOR_Y, -3), new BlockPos(3, FLOOR_Y + 1, 3));
         var registry = DataTables.defaults().registry();
@@ -142,7 +169,7 @@ class JavaMixedStepLandingTest {
         f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), snow);
         f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 1), ledge);
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-        f.place(START, new Vec3(0.0, HOP, 0.0));
+        f.place(START, new Vec3(0.0, hop, 0.0));
         f.input(FORWARD);
         f.pongThrough(f.velocity(new Vec3(0.0, FALL, 0.0)));
         PredictionResult step = f.tick(STEPPED, true);
