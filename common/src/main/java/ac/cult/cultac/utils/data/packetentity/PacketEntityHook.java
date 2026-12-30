@@ -1,16 +1,21 @@
 package ac.cult.cultac.utils.data.packetentity;
 
 import ac.cult.blocksim.engine.EntityCollisionContext;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
@@ -40,12 +45,14 @@ public class PacketEntityHook extends PacketEntity {
     private boolean flying = true;
     // A HOOKED_IN_ENTITY tick has set the hook on the hooked entity.
     private boolean onAttached;
-    // Where the local player's own tick left it before that tick, on which a teleport handled since has no part.
+    // Where the local player's own tick left the player before that tick, on which a teleport handled since has no part.
     private @Nullable Vec3 attachedFeet;
     // Entity#tickCount.
     private int ticks;
-    // The client's flight since the spawn: fluid and riding leave it unknown.
+    // Whether the client's whole flight since the spawn is followed.
     private boolean flightKnown;
+    // Entity#stuckSpeedMultiplier.
+    private @Nullable Vec3 stuckSpeed;
 
     public PacketEntityHook(CultPlayer player, int entityId, int type, double x, double y, double z, int owner) {
         super(player, entityId, type, x, y, z);
@@ -119,6 +126,11 @@ public class PacketEntityHook extends PacketEntity {
             if (!meetsEntity(player, from, met)) delta = delta.normalize().scale(from.distanceToSqr(met));
         }
         if (!onGround) delta = delta.add(0.0D, -gravity(player), 0.0D);
+        boolean stuck = stuckSpeed != null;
+        if (stuck) {
+            delta = delta.multiply(stuckSpeed.x, stuckSpeed.y, stuckSpeed.z);
+            stuckSpeed = null;
+        }
         Vec3 collided = collide(player, from, delta);
         boolean againstWall = !CultMath.equal(delta.x, collided.x) || !CultMath.equal(delta.z, collided.z);
         boolean clippedVertically = delta.y != collided.y;
@@ -139,7 +151,9 @@ public class PacketEntityHook extends PacketEntity {
             interpolation.offset(ignored -> moved);
         }
         clientPhysicalPosition = to;
-        if (onGround || againstWall) {
+        stuckSpeed = Collisions.checkNonLivingStuckSpeedAlongMovement(
+                player, box(player, from), box(player, to), moved == collided ? delta : null);
+        if (stuck || onGround || againstWall) {
             deltaMovement = Vec3.ZERO;
             return;
         }
@@ -147,7 +161,9 @@ public class PacketEntityHook extends PacketEntity {
         if (clippedVertically && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
             delta = new Vec3(delta.x, 0.0D, delta.z);
         }
-        deltaMovement = delta.scale(INERTIA);
+        float speedFactor =
+                BlockProperties.getEntityBlockSpeedFactor(player, new MainSupportingBlockData(null, onGround), to);
+        deltaMovement = delta.multiply(speedFactor, 1.0D, speedFactor).scale(INERTIA);
     }
 
     /**
@@ -223,13 +239,25 @@ public class PacketEntityHook extends PacketEntity {
     private boolean meetsEntity(CultPlayer player, Vec3 from, Vec3 to) {
         double margin = Math.max(0.0F, Math.min(0.3F, (ticks - 2) / 20.0F));
         for (PacketEntity entity : player.compensatedEntities.entityMap.values()) {
-            if (entity instanceof PacketEntityHook) continue;
+            if (!canHit(player, entity)) continue;
             SimpleCollisionBox reach = entity == player.compensatedEntities.playerEntity
                     ? player.boundingBox
                     : player.compensatedEntities.currentMovementBox(entity);
             if (reach.copy().expand(margin).clip(from, to).isPresent()) return true;
         }
         return false;
+    }
+
+    /** {@code FishingHook#canHitEntity}: {@code Entity#canBeHitByProjectile}, or an item. */
+    private static boolean canHit(CultPlayer player, PacketEntity entity) {
+        if (!entity.actionAlive) return false;
+        if (entity == player.compensatedEntities.playerEntity) return player.gamemode != GameMode.SPECTATOR;
+        if (entity instanceof PacketEntityArmorStand stand) return !stand.actionMarker();
+        if (entity instanceof PacketEntityPlayer remote) {
+            return remote.profile == null || !remote.actionSpectator(player.compensatedEntities.clientPlayerModes);
+        }
+        return entity.type == EntityTypeIds.ITEM
+                || entity.type != EntityTypeIds.INTERACTION && EntityTypeUtil.isPickable(entity.type);
     }
 
     /** {@code Entity#collide} without a step height: {@code collideBoundingBox} against blocks. */

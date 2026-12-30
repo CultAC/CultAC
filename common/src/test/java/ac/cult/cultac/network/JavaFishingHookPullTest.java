@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -40,8 +41,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 /**
  * FishingHook#pullEntity adds 0.1 of the owner's position less the hook's to the hooked player's delta movement. A
  * flying hook moves by its own delta movement every client tick (0.03 gravity first, 0.92 inertia after) and stops on
- * the ground and against a wall; one that
- * gains a hooked entity stops, and only its next tick sets it on that entity's Entity#getY(0.8).
+ * the ground and against a wall; one that gains a hooked entity stops, and only its next tick sets it on that entity's
+ * Entity#getY(0.8).
  */
 class JavaFishingHookPullTest {
     private static final ServerboundPlayerInput NONE =
@@ -404,6 +405,78 @@ class JavaFishingHookPullTest {
         }
     }
 
+    /** Entity#canBeHitByProjectile leaves out spectators and entities that are not pickable. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHookPassesASpectatorAndAnArrowBeforeTheBlock(Client client) throws Exception {
+        try (var f = new JavaTickFixture(client.protocol, client.client)) {
+            BlockPos corner = new BlockPos(1, FLOOR_Y + 2, -2);
+            stone(f, corner);
+            f.addRemotePlayer(BYSTANDER, new Vec3(1.2, FLOOR_Y + 1.0, -1.2), GameMode.SPECTATOR);
+            spawn(f, BYSTANDER + 1, "minecraft:arrow", new Vec3(0.9, FLOOR_Y + 1.9, -1.25), Vec3.ZERO, 0);
+            flown(f, CORNER_AT, CORNER_VELOCITY);
+            assertHookAt(
+                    f,
+                    new ClientHook(client, CORNER_AT, CORNER_VELOCITY)
+                            .beside(corner)
+                            .afterTick()
+                            .afterTick());
+        }
+    }
+
+    /** Entity#move ends with Entity#getBlockSpeedFactor: soul sand below the hook keeps 0.4 of its x and z. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHookOverSoulSandPullsFromWhereItSlowed(Client client) throws Exception {
+        try (var f = new JavaTickFixture(client.protocol, client.client)) {
+            block(f, new BlockPos(0, FLOOR_Y + 1, -2), BlockIds.SOUL_SAND);
+            flown(f);
+            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY);
+            hook.speedFactor = 0.4F;
+            hook.afterTick().afterTick();
+            assertHookAt(f, hook);
+            hook(f, f.player.entityID);
+            pull(f);
+            PredictionResult r = f.tick(STANDING.add(hook.pull()), true);
+            assertTrue(exact(r), describe(r));
+        }
+    }
+
+    /** Entity#makeStuckInBlock scales the next move by a web's 0.25, 0.05 and 0.25 and ends the delta movement. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHookInAWebPullsFromTheWeb(Client client) throws Exception {
+        try (var f = new JavaTickFixture(client.protocol, client.client)) {
+            block(f, new BlockPos(0, FLOOR_Y + 2, -2), BlockIds.COBWEB);
+            flown(f);
+            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY);
+            hook.inWeb = true;
+            hook.afterTick().afterTick();
+            assertHookAt(f, hook);
+            assertTrue(exact(f.tick(STANDING, true)));
+            assertHookAt(f, hook.afterTick());
+            hook(f, f.player.entityID);
+            pull(f);
+            PredictionResult r = f.tick(STANDING.add(hook.pull()), true);
+            assertTrue(exact(r), describe(r));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aMoveBeyondThePullFromTheWebFlags(Client client) throws Exception {
+        try (var f = new JavaTickFixture(client.protocol, client.client)) {
+            block(f, new BlockPos(0, FLOOR_Y + 2, -2), BlockIds.COBWEB);
+            flown(f);
+            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY);
+            hook.inWeb = true;
+            hook.afterTick().afterTick();
+            hook(f, f.player.entityID);
+            pull(f);
+            assertFlags(f.tick(STANDING.add(hook.pull()).add(0.0, 0.0, 0.1), true));
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(Client.class)
     void aMoveBeyondThePullOfASlowedHookFlags(Client client) throws Exception {
@@ -568,7 +641,11 @@ class JavaFishingHookPullTest {
     }
 
     private static void stone(JavaTickFixture f, BlockPos at) {
-        f.player.compensatedWorld.updateBlock(at, BlockIds.STONE.defaultState());
+        block(f, at, BlockIds.STONE);
+    }
+
+    private static void block(JavaTickFixture f, BlockPos at, BlockDefinition block) {
+        f.player.compensatedWorld.updateBlock(at, block.defaultState());
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
@@ -648,14 +725,17 @@ class JavaFishingHookPullTest {
         f.input(NONE);
         assertTrue(exact(f.tick(STANDING, true)));
         f.addRemotePlayer(OWNER, OWNER_AT, GameMode.SURVIVAL);
-        var add = new ClientboundAddEntity(
-                HOOK, "minecraft:fishing_bobber", vec3d(at), 0, 0, OWNER, new UUID(0, 1), vec3d(velocity));
+        spawn(f, HOOK, "minecraft:fishing_bobber", at, velocity, OWNER);
+        for (int tick = 0; tick < 2; tick++) assertTrue(exact(f.tick(STANDING, true)));
+        return f;
+    }
+
+    private static void spawn(JavaTickFixture f, int id, String type, Vec3 at, Vec3 velocity, int data) {
+        var add = new ClientboundAddEntity(id, type, vec3d(at), 0, 0, data, new UUID(0, id), vec3d(velocity));
         var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, add, false);
         f.player.packetEntityReplication.onAddEntity(event, f.player, add);
         event.tasksAfter().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());
-        for (int tick = 0; tick < 2; tick++) assertTrue(exact(f.tick(STANDING, true)));
-        return f;
     }
 
     /** FishingHook#setHookedEntity's DATA_HOOKED_ENTITY, the hooked entity's id plus 1, answered through its ping. */
@@ -705,7 +785,9 @@ class JavaFishingHookPullTest {
         static final double HALF = 0.125;
         final double gravity;
         final List<double[]> blocks = new ArrayList<>();
-        boolean meetsBlocks = true;
+        float speedFactor = 1.0F;
+        boolean inWeb;
+        boolean stuck;
         boolean onGround;
         Vec3 position;
         Vec3 delta;
@@ -756,18 +838,21 @@ class JavaFishingHookPullTest {
                 steps--;
             }
             Vec3 move = delta;
-            double met = meetsBlocks ? rayMeets(move) : 1.0;
+            double met = rayMeets(move);
             if (met < 1.0) {
                 double distance = move.length() * met;
                 move = move.scale(distance * distance / move.length());
             }
             if (!onGround) move = move.add(0.0, -gravity, 0.0);
-            Vec3 moved = meetsBlocks ? collide(move) : move;
+            boolean slowed = stuck;
+            if (slowed) move = move.multiply(0.25, 0.05F, 0.25);
+            stuck = inWeb;
+            Vec3 moved = collide(move);
             if (move.y != 0.0) onGround = move.y < 0.0 && moved.y != move.y;
             position = position.add(moved);
             if (steps > 0 && target.y + moved.y >= FLOOR_Y) target = target.add(moved);
-            boolean stopped = onGround || moved.x != move.x || moved.z != move.z;
-            delta = stopped ? Vec3.ZERO : move.scale(0.92);
+            boolean stopped = slowed || onGround || moved.x != move.x || moved.z != move.z;
+            delta = stopped ? Vec3.ZERO : move.multiply(speedFactor, 1.0, speedFactor).scale(0.92);
         }
 
         /** The part of the ray along {@code by} in front of the first block, 1 when it meets none. */
