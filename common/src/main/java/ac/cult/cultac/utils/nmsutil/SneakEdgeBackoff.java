@@ -640,7 +640,8 @@ public final class SneakEdgeBackoff {
     private static boolean jumpsInWaterFromGround(CultPlayer player, SimulationContext context) {
         ClientVersion version = context.getVersion();
         WorldData world = context.getWorldData();
-        return (version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_3)
+        return version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && version.isOlderThanOrEquals(ClientVersion.V_26_4)
                 && context.getVehicle() == null
                 // Player#isAffectedByFluids is false in flight.
                 && !player.isFlying

@@ -39,7 +39,8 @@ public interface UncertaintyHandler {
      * Replaces the start in {@code xyz} with the position {@link #handleUncertainty} returns for it, with the same
      * side effects, for a start whose flags are {@code carrier}'s and whose lineage since {@code carrier} holds only
      * steps of handlers that implement the form below with the end's coordinates. A handler that does not override that
-     * form has no such form.
+     * form has no such form; one that overrides {@link #handleMovementTrace} too gives the same position there for
+     * every end {@link ValidMovements#isTestingMaxStartingVelExtents} holds for.
      */
     default void positionInto(
             double[] xyz,

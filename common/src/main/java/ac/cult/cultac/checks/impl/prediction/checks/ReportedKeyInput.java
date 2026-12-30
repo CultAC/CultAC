@@ -174,11 +174,20 @@ public final class ReportedKeyInput {
 
     /** LocalPlayer#modifyInput never applies the crawl slowdown to a player swimming in water. */
     public static List<Vec3> swimmingTravelInputs(CultPlayer player, PredictionResult result) {
+        return waterTravelInputs(player, result, InputMode.SWIMMING);
+    }
+
+    /** {@link #swimmingTravelInputs} for a player in water that Entity#updateSwimming left not swimming. */
+    public static List<Vec3> wadingTravelInputs(CultPlayer player, PredictionResult result) {
+        return waterTravelInputs(player, result, InputMode.WADING);
+    }
+
+    private static List<Vec3> waterTravelInputs(CultPlayer player, PredictionResult result, InputMode mode) {
         SimulationContext context = result.getSimulationContext();
         if (!keysDecideLiquidTravel(player, context)) return null;
         float[] speeds = context.getWaterMoveRelativeSpeeds(
                 player, context.getSprintOutcome(player, result.getInitialStartingVel()));
-        return travelInputs(player, context, speeds, InputMode.SWIMMING, null);
+        return travelInputs(player, context, speeds, mode, null);
     }
 
     /**
@@ -315,7 +324,8 @@ public final class ReportedKeyInput {
     private enum InputMode {
         DEFAULT,
         ON_FOOT,
-        SWIMMING
+        SWIMMING,
+        WADING
     }
 
     private static List<Vec3> travelInputs(
@@ -323,7 +333,15 @@ public final class ReportedKeyInput {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = new float[2];
-        int slowCount = mode == InputMode.SWIMMING ? slows(slows, 1.0F) : slows(player, context, slows);
+        int slowCount = switch (mode) {
+            case SWIMMING -> slows(slows, 1.0F);
+            // Entity#isVisuallyCrawling is false in water, whatever pose the ended swim left.
+            case WADING -> {
+                float sneaking = (float) player.compensatedEntities.getSelf().sneakingSpeed.value();
+                yield landSlows(player, context, context.getStart(), sneaking, slows);
+            }
+            case ON_FOOT, DEFAULT -> slows(player, context, slows);
+        };
         // LocalPlayer#modifyInput's item multiplier is the legal one, the required one of a use the client owes, or
         // that of a use it may have started: Minecraft#tick runs handleKeybinds, whose startUseItem precedes the
         // tick's LocalPlayer#aiStep, so a use slows the tick that sends its USE_ITEM.
@@ -340,6 +358,7 @@ public final class ReportedKeyInput {
                     if (repeats(itemUses, u)) continue;
                     Vec3 input = switch (mode) {
                         case SWIMMING -> ClientKeyInput.swimmingTravelInput(player, context, keys, itemUse, speed);
+                        case WADING -> ClientKeyInput.wadingTravelInput(player, context, keys, itemUse, slow, speed);
                         case ON_FOOT -> ClientKeyInput.onFootTravelInput(player, context, keys, itemUse, slow, speed);
                         case DEFAULT -> ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
                     };

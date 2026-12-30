@@ -53,7 +53,7 @@ public class Phase extends Check implements PostPredictionListener {
         oldBox = bedrock ? null : boxAt(new Vec3(player.x, player.y, player.z), 1.8f, false);
         travelScale = Float.NaN;
         travelActor = null;
-        if (!bedrock) seatTaken = player.compensatedEntities.lastRideTickSeat();
+        if (!bedrock) seatTaken = player.compensatedEntities.currentSeat();
     }
 
     SimpleCollisionBox oldBox = null;
@@ -71,9 +71,9 @@ public class Phase extends Check implements PostPredictionListener {
         // Geyser projections must neither check movement nor replace auth-input history.
         if (player.isBedrockMovement()) return;
         // Entity#positionRider seats a rider with setPos and client-side stopRiding leaves it there, so the first
-        // move off a vehicle starts on the seat the last ride tick gave it, whatever blocks that seat overlaps.
+        // move off a vehicle starts on the seat it was last given, whatever blocks that seat overlaps.
         // An accepted teleport moves the client off that seat.
-        Vec3 seat = player.compensatedEntities.lastRideTickSeat();
+        Vec3 seat = player.compensatedEntities.currentSeat();
         boolean riding = player.inVehicle();
         if (seat != null && seat != seatTaken && !teleport && !riding) oldBox = boxAt(seat, 1.8f, false);
         if (teleport || !riding) seatTaken = seat;

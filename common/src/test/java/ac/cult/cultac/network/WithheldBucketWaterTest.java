@@ -164,7 +164,7 @@ class WithheldBucketWaterTest {
     }
 
     /** The overworld's plains in the chunk, which BucketItem#emptyContents reads for WATER_EVAPORATES. */
-    private static void plains(JavaTickFixture f, int chunkX, int chunkZ) throws Exception {
+    static void plains(JavaTickFixture f, int chunkX, int chunkZ) throws Exception {
         var world = f.player.compensatedWorld;
         int[][] palettes = new int[world.getLastClientboundSectionCount()][64];
         int plains = ModelRegistryNamesState.defaults().id("minecraft:worldgen/biome", "minecraft:plains");

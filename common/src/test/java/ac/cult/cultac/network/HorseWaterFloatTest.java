@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -41,6 +42,8 @@ class HorseWaterFloatTest {
     private static final double FLUID_DRAG = 0.8F;
     private static final double FLUID_GRAVITY = 0.08D / 16.0D;
     private static final double FLOAT = 0.04F;
+    /** A hop from here clears the walls and the water. */
+    private static final double WALL_TOP = 2.45;
     /** The sink the horse lands from, and how far above the floor it starts. */
     private static final double SINK = -0.38256221753731146;
     private static final double ABOVE_FLOOR = 0.05568513103004591;
@@ -94,6 +97,79 @@ class HorseWaterFloatTest {
                 var ignored = observeOnly()) {
             PredictionResult landing = f.rideTick(CORNER, false);
             assertTrue(f.player.checkManager.getCheck(VehicleGround.class).violations > 0, describe(landing));
+        }
+    }
+
+    /**
+     * LivingEntity#jumpOutOfFluid and #floatInWaterWhileRidden set the rise at a wall's top, and
+     * Entity#applyEffectsFromBlocks then takes the 0.03 of a magma column from it.
+     */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11, true", "V26_4, V_26_3, true", "V26_4, V_26_3, false", "V26_4, V_26_4, true"})
+    void aRiddenHorseHopsOutOfAColumnAtAWall(ProtocolVersion protocol, ClientVersion client, boolean column)
+            throws Exception {
+        double hop = (double) 0.3F + FLOAT - (column ? 0.03D : 0.0D);
+        for (boolean vanilla : new boolean[] {true, false}) {
+            try (JavaTickFixture f = mount(new JavaTickFixture(protocol, client), CORNER.add(0, WALL_TOP, 0))) {
+                for (int x = -3; x <= 3; x++) {
+                    for (int z = -3; z <= 3; z++)
+                        f.player.compensatedWorld.updateBlock(
+                                new BlockPos(x, FLOOR_Y + 3, z), BlockIds.AIR.defaultState());
+                }
+                if (column) {
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(0, FLOOR_Y + 2, -1),
+                            BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), true));
+                }
+                for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, FLOAT, 0));
+                Vec3 at = CORNER.add(0, WALL_TOP + FLOAT, 0);
+                assertVehicleExact(f.rideTick(at, false), 0);
+                PredictionResult rise = f.rideTick(at.add(0, vanilla ? hop : hop + 0.01, 0), false);
+                if (vanilla) assertVehicleExact(rise, 1);
+                else assertEquals(0.01, rise.getOffset(), 1.0E-5, describe(rise));
+            }
+        }
+    }
+
+    /**
+     * LivingEntity#jumpOutOfFluid tests the space above the wall before #floatInWaterWhileRidden raises the motion: a
+     * horse whose float alone would clear the wall's top rises on and hops a tick later.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, true",
+        "V1_21_11, V_1_21_11, false",
+        "V26_4, V_26_3, true",
+        "V26_4, V_26_3, false",
+        "V26_4, V_26_4, true",
+        "V26_4, V_26_4, false"
+    })
+    void aRiddenHorseHopsOnceItsMotionWithoutTheFloatClearsTheWall(
+            ProtocolVersion protocol, ClientVersion client, boolean column) throws Exception {
+        double pull = column ? 0.03D : 0.0D;
+        double rise = 0.022316;
+        // The probe's box starts .6 and the unfloated motion above the horse.
+        double start = 3.0 - 0.6F - (rise * FLUID_DRAG - FLUID_GRAVITY) - 0.01;
+        try (JavaTickFixture f = mount(new JavaTickFixture(protocol, client), CORNER.add(0, start, 0))) {
+            for (int x = -3; x <= 3; x++) {
+                for (int z = -3; z <= 3; z++)
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(x, FLOOR_Y + 3, z), BlockIds.AIR.defaultState());
+            }
+            if (column) {
+                f.player.compensatedWorld.updateBlock(
+                        new BlockPos(0, FLOOR_Y + 2, -1),
+                        BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), true));
+            }
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, rise, 0));
+            Vec3 at = CORNER.add(0, start + rise, 0);
+            assertVehicleExact(f.rideTick(at, false), 0);
+            rise = rise * FLUID_DRAG - FLUID_GRAVITY + FLOAT - pull;
+            at = at.add(0, rise, 0);
+            assertVehicleExact(f.rideTick(at, false), 1);
+            assertVehicleExact(f.rideTick(at.add(0, (double) 0.3F + FLOAT - pull, 0), false), 2);
         }
     }
 

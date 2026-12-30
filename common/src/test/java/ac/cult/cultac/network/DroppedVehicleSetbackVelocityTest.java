@@ -65,22 +65,7 @@ class DroppedVehicleSetbackVelocityTest {
                         moves.add(packet);
                         new PacketServerTeleport().onMoveVehicle(event, player, packet);
                     }));
-            f.place(GROUND, Vec3.ZERO);
-            f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.HORSE, GROUND, 0, 0, 0);
-            PacketEntityHorse horse = (PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE);
-            horse.hasSaddle = true;
-            horse.isTame = true;
-            horse.jumpStrength = JUMP_STRENGTH;
-            horse.onGround = true;
-            f.setPassengers(HORSE, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.pongThrough(f.player.sendTrailingTransaction());
-            f.tickEnd();
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, GROUNDED_Y, 0));
-            f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
-            horse.onGround = true;
-
-            for (int i = 0; i < VEHICLE_SWITCH_TICKS; i++) assertVehicleExact(ride(f, GROUND, true, false), i);
+            seatOnHorse(f);
             f.input(JUMP_HELD);
             for (int i = 0; i <= FULL_CHARGE_TICKS; i++) assertVehicleExact(ride(f, GROUND, true, false), i);
             ride(f, GROUND, true, true);
@@ -93,11 +78,7 @@ class DroppedVehicleSetbackVelocityTest {
                     "the vehicle setback carries the jump: " + vehicleSetback.getVelocity());
 
             // The horse is removed before the client answers the vehicle correction.
-            var removal = new ClientboundRemoveEntities(List.of(HORSE));
-            var event = new PacketSendEvent<>(
-                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_ENTITIES, removal, false);
-            f.player.packetEntityReplication.onRemoveEntities(event, f.player, removal);
-            event.tasksAfter().forEach(Runnable::run);
+            remove(f);
             f.pongThrough(f.player.lastTransactionSent.get());
             assertFalse(f.player.inVehicle());
 
@@ -115,6 +96,78 @@ class DroppedVehicleSetbackVelocityTest {
             assertEquals(0.0, velocity.x, 1.0E-9);
             assertEquals(0.0, velocity.z, 1.0E-9);
         }
+    }
+
+    @Test
+    void aJumpRejectedAfterTheHorsesRemovalGivesThePlayerNoJumpVelocity() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            seatOnHorse(f);
+            f.input(JUMP_HELD);
+            for (int i = 0; i <= FULL_CHARGE_TICKS; i++) assertVehicleExact(ride(f, GROUND, true, false), i);
+            ride(f, GROUND, true, true);
+            remove(f);
+            assertRejected(ride(f, GROUND.add(0, 3, 0), false, false), "VehicleOffset");
+
+            SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+            assertNotNull(setback);
+            assertEquals(Vec3.ZERO, setback.getVelocity());
+            assertTrue(
+                    f.player.getSetbackTeleportUtil().pendingTeleports.stream()
+                            .anyMatch(teleport -> teleport.getTransaction()
+                                            == setback.getTeleportData().getTransaction()
+                                    && Vec3.ZERO.equals(teleport.getDeltaMovement())),
+                    "no player_position without a delta movement was sent");
+        }
+    }
+
+    /** A setback of no rejected vehicle move, such as the timer's, starts from the horse's own jump. */
+    @Test
+    void aSetbackAfterTheHorsesRemovalGivesThePlayerNoJumpVelocity() throws Exception {
+        for (boolean answered : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture()) {
+                Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+                seatOnHorse(f);
+                f.input(JUMP_HELD);
+                for (int i = 0; i <= FULL_CHARGE_TICKS; i++) assertVehicleExact(ride(f, GROUND, true, false), i);
+                ride(f, GROUND, true, true);
+                assertVehicleExact(ride(f, GROUND.add(0, JUMP_STRENGTH, 0), false, false), 0);
+                remove(f);
+                if (answered) f.pongThrough(f.player.lastTransactionSent.get());
+                f.player.getSetbackTeleportUtil().executeNonSimulatingSetback();
+
+                SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+                assertNotNull(setback);
+                assertEquals(Vec3.ZERO, setback.getVelocity(), "answered " + answered);
+            }
+        }
+    }
+
+    private static void seatOnHorse(JavaTickFixture f) throws Exception {
+        f.place(GROUND, Vec3.ZERO);
+        f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.HORSE, GROUND, 0, 0, 0);
+        PacketEntityHorse horse = (PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE);
+        horse.hasSaddle = true;
+        horse.isTame = true;
+        horse.jumpStrength = JUMP_STRENGTH;
+        horse.onGround = true;
+        f.setPassengers(HORSE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.pongThrough(f.player.sendTrailingTransaction());
+        f.tickEnd();
+        f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, GROUNDED_Y, 0));
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+        horse.onGround = true;
+
+        for (int i = 0; i < VEHICLE_SWITCH_TICKS; i++) assertVehicleExact(ride(f, GROUND, true, false), i);
+    }
+
+    private static void remove(JavaTickFixture f) {
+        var removal = new ClientboundRemoveEntities(List.of(HORSE));
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_ENTITIES, removal, false);
+        f.player.packetEntityReplication.onRemoveEntities(event, f.player, removal);
+        event.tasksAfter().forEach(Runnable::run);
     }
 
     /** LocalPlayer#aiStep may release the jump, then LocalPlayer#tick sends the rider's Rot, the move and the tick end. */

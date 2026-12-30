@@ -18,10 +18,11 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * A 1.21.11 sprint-swimmer on the floor of a deep pool, held by shift at the floor's x = 9 edge, who presses jump while
+ * A sprint-swimmer on the floor of a deep pool, held by shift at the floor's x = 9 edge, who presses jump while
  * looking a little up. On the ground in water deeper than Entity#getFluidJumpThreshold, LivingEntity#aiStep runs
  * jumpInLiquid after goDownInWater, so the swim pull leaves the delta's y above 0 and Player#maybeBackOffFromEdge
  * moves the whole delta. The same look without jump leaves the y below 0 and keeps the back-off.
@@ -38,25 +39,28 @@ class JavaSneakEdgeWaterJumpTest {
     private static final float LOOK_DOWN = 30.0F;
     private static final int JUMP_TICK = 14;
 
-    @Test
-    void aJumpAtAnEdgeInDeepWaterRisesOffItWithTheWholeDelta() throws Exception {
-        PredictionResult jump = holdThenJump(SWIM_SHIFT_JUMP, 0.0);
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
+    void aJumpAtAnEdgeInDeepWaterRisesOffItWithTheWholeDelta(ClientVersion version) throws Exception {
+        PredictionResult jump = holdThenJump(version, SWIM_SHIFT_JUMP, 0.0);
         assertTrue(exact(jump), describe(jump));
     }
 
     /** The same jump moving 0.01 further along x than the whole delta. */
-    @Test
-    void aJumpBeyondTheWholeDeltaFlagsSpeed() throws Exception {
-        PredictionResult jump = holdThenJump(SWIM_SHIFT_JUMP, 0.01);
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
+    void aJumpBeyondTheWholeDeltaFlagsSpeed(ClientVersion version) throws Exception {
+        PredictionResult jump = holdThenJump(version, SWIM_SHIFT_JUMP, 0.01);
         assertTrue(
                 jump.getFlags().stream().anyMatch(flag -> flag.getCheck().getCheckName().equals("Speed")),
                 describe(jump));
     }
 
     /** The jump's rise and whole delta without the jump key that leaves the delta whole. */
-    @Test
-    void theWholeDeltaWithoutJumpFlags() throws Exception {
-        PredictionResult rise = holdThenJump(SWIM_SHIFT, 0.0);
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
+    void theWholeDeltaWithoutJumpFlags(ClientVersion version) throws Exception {
+        PredictionResult rise = holdThenJump(version, SWIM_SHIFT, 0.0);
         assertFalse(rise.getFlags().isEmpty(), describe(rise));
     }
 
@@ -64,9 +68,10 @@ class JavaSneakEdgeWaterJumpTest {
      * A jump looking down: the swim pull leaves the delta's y below 0, so the edge keeps the back-off, and a rise with
      * the whole delta flags.
      */
-    @Test
-    void aJumpLookingDownKeepsTheBackOff() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
+    void aJumpLookingDownKeepsTheBackOff(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
             double[] held = holdAtEdge(f);
             f.player.yRot = LOOK_DOWN;
             f.input(SWIM_SHIFT_JUMP);
@@ -80,8 +85,15 @@ class JavaSneakEdgeWaterJumpTest {
         }
     }
 
-    private static PredictionResult holdThenJump(ServerboundPlayerInput last, double extraX) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+    private static JavaTickFixture fixture(ClientVersion version) throws Exception {
+        return version == ClientVersion.V_26_3
+                ? new JavaTickFixture()
+                : new JavaTickFixture(ProtocolVersion.of(version.getProtocolVersion()), version);
+    }
+
+    private static PredictionResult holdThenJump(
+            ClientVersion version, ServerboundPlayerInput last, double extraX) throws Exception {
+        try (var f = fixture(version)) {
             double[] held = holdAtEdge(f);
             double x = held[0];
             double z = held[1];

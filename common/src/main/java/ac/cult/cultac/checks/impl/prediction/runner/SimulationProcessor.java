@@ -82,6 +82,7 @@ import ac.cult.cultac.utils.data.HeadRotation;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
+import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.StuckSpeedData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -105,6 +106,7 @@ import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.GeyserVelocity;
 import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.PassengerRideTick;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
@@ -496,6 +498,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** The other pushers have taken their interpolation step. No travel or friction separates the pushes. */
     public void finishLoadingLevelTick() {
         this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, false);
+        var caps = GeyserVelocity.loadingCaps(this.player);
+        if (caps.isEmpty()) return;
+        // Before the first prediction the set can still be empty. Entity starts with deltaMovement = Vec3.ZERO.
+        Set<Vec3> starts = this.validPlayerStartingVels.isEmpty() ? Set.of(Vec3.ZERO) : this.validPlayerStartingVels;
+        this.validPlayerStartingVels = GeyserVelocity.applyLaunchCaps(starts, caps);
+        if (this.profileCarry instanceof JavaPredictionCarry carry
+                && carry.actor() == this.player.compensatedEntities.getSelf()) {
+            this.profileCarry = carry.afterGeysers(caps);
+        }
     }
 
     public void onPlayerTickEnd(PacketReceiveEvent event) {
@@ -1525,7 +1536,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             crashCheck.debug(() -> "length=" + length);
         }
 
-        if (length > 400.0 && length - this.maxKnownDeltaMovementSqr() > 400.0) {
+        if (length > 400.0
+                && length - this.maxKnownDeltaMovementSqr() > 400.0
+                && !this.player.compensatedEntities.vehicles.reportsHandOverTarget(
+                        this.currentPredictionVehicle(), to)) {
             Check crashCheck = (Check) this.player.checkManager.getListener(CrashF.class);
             if (this.player.getSetbackTeleportUtil().hasFullyLoaded()) {
                 crashCheck.flag("len " + diff.length());
@@ -1720,8 +1734,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
             this.validPlayerStartingVels.clear();
             if (this.predictingReportedMove && !this.player.isBedrockMovement()) {
-                result.setFallEndedByPiston(this.player.compensatedWorld.pistons.endedFallAfterTravel(
-                        result.getSimulationContext().getToActualPose()));
+                PistonPushes pushes =
+                        result.getSimulationContext().getWorldData().getPistonPushes();
+                result.setFallEndedByPiston(pushes != null
+                        && !pushes.getPistonPush().isEmpty()
+                        && this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                        && this.player.compensatedWorld.pistons.endedFallAfterTravel(
+                                ExternalMovementUncertainty.reportedBoxAfterTravel(this.player, result)));
             }
             PredictionCommit commit = preparedCommit;
             if (commit == null) {
@@ -1820,17 +1839,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
         if (clientLevel) this.player.compensatedWorld.setClientOnlyView(true);
         try {
-            this.player.refreshPlayerPose();
+            Vec3 at = new Vec3(this.player.x, this.player.y, this.player.z);
+            // From 26.3 the reported position holds the shoves that follow Player#updatePlayerPose.
+            at = at.subtract(ExternalMovementUncertainty.shoveAfterTravel(this.player, result));
+            this.player.refreshPlayerPose(
+                    this.player.updatedPose(this.player.swimState.swimming(), at.x, at.y, at.z));
             // Player#updatePlayerPose changes no pose while not even the swimming box fits.
             boolean keepsPose = heldPoseOutOfSwim != null
-                    && !this.player.canPlayerFitWithinBlocksAndEntitiesWhen(
-                            Pose.SWIMMING, this.player.x, this.player.y, this.player.z);
+                    && !this.player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, at.x, at.y, at.z);
             if (keepsPose) {
                 this.player.swimState.onPoseUpdated(heldPoseOutOfSwim);
             } else {
                 this.player.swimState.onPoseUpdated(
                         this.player.swimState.mayHaveEnded()
-                                ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
+                                ? this.player.updatedPose(false, at.x, at.y, at.z)
                                 : null);
             }
         } finally {
@@ -2012,10 +2034,37 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (this.profileCarry instanceof JavaPredictionCarry carry) this.profileCarry = carry.withVelocitiesY(speeds);
     }
 
+    /**
+     * Adds the starts the last tick's moving slime blocks gave the vehicle in {@code box}, which Entity#absSnapTo
+     * leaves it. From 26.3 the move before the snap already carried them.
+     */
+    public void keepSlimeLaunches(SimpleCollisionBox box) {
+        CompensatedWorldPistons pistons = this.player.compensatedWorld.pistons;
+        if (pistons.reportsAfterBlockEntities()) return;
+        for (Direction launch :
+                pistons.tickPlayerInPistonPushingArea(box).getSlimeBlockLaunches()) {
+            // PistonMovingBlockEntity#moveCollidedEntities sets the axis to the direction's step.
+            int step = launch.getModX() + launch.getModY() + launch.getModZ();
+            Set<Vec3> starts = new HashSet<>(this.validPlayerStartingVels);
+            for (Vec3 start : this.validPlayerStartingVels) starts.add(start.with(launch.getAxis(), step));
+            this.validPlayerStartingVels = starts;
+            if (this.profileCarry instanceof JavaPredictionCarry carry) {
+                this.profileCarry = carry.withVelocities(launch.getAxis(), step);
+            }
+        }
+    }
+
     public void seedStartingVelocities(Collection<Vec3> velocities) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
         this.keptVelocityTurn = null;
         if (this.lastPrediction != null) this.lastPrediction.setSneakEdgeDelta(null);
+    }
+
+    /** Gives each state {@code vehicle} carries every one of {@code velocities} as its deltaMovement. */
+    public void replaceCarriedVelocities(PacketEntity vehicle, Collection<Vec3> velocities) {
+        if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == vehicle) {
+            this.profileCarry = carry.replacingVelocities(velocities);
+        }
     }
 
     /** A rider sends each move of the mount it steers, so its own unsent positions on foot leave the mount's exact. */
@@ -2074,6 +2123,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** A set_entity_motion of the local passenger after its last Entity#rideTick sets the delta a dismount keeps. */
     public void replaceRideTickVelocity(Vec3 velocity) {
         if (this.rideTicked) this.passengerRideTick.setMotion(velocity);
+    }
+
+    /** The delta movements the passenger can hold: what its last Entity#rideTick left, else its own from foot. */
+    public Collection<Vec3> riderVelocities() {
+        List<Vec3> velocities = this.rideTicked ? this.passengerRideTick.velocities() : List.of();
+        if (!velocities.isEmpty()) return velocities;
+        if (this.startingVelsBeforeRide != null && !this.startingVelsBeforeRide.isEmpty()) {
+            return this.startingVelsBeforeRide;
+        }
+        return List.of(this.player.compensatedEntities.playerEntity.deltaMovement);
     }
 
     /** Seeds the delta movements the last Entity#rideTick can have left, which a dismount with no velocity resync keeps. */

@@ -460,7 +460,7 @@ public class CollisionModifier implements UncertaintyHandler {
                 && start.y < 0
                 && start.y < collide.getYNeg().getResult()
                 // VoxelShape#collideX keeps a floor up to 1e-7 above the feet, so a fall can clip slightly upward.
-                && end.y <= Math.max(0.0D, collide.getYNeg().getResult())) {
+                && end.y <= Math.max(SimpleCollisionBox.COLLISION_EPSILON, collide.getYNeg().getResult())) {
             // Entity#collide moves along Y first, so a fall that meets a face in every probe stops on one of them.
             double face = collide.getFloorFace();
             double farthest = Double.isNaN(face) ? start.y : Math.max(start.y, Math.min(0.0D, face));

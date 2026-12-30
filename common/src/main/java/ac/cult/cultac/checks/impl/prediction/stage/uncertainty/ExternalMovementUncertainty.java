@@ -35,6 +35,31 @@ public final class ExternalMovementUncertainty {
                 && !pushes.isShulkerBoxShoveBeforeTravel();
     }
 
+    /** The part of the position-only move that follows the travel and Player#updatePlayerPose, from 26.3. */
+    public static Vec3 shoveAfterTravel(CultPlayer player, PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        PistonPushes pushes =
+                context.getWorldData() == null ? null : context.getWorldData().getPistonPushes();
+        if (pushes == null || !pushesFollowTravel(player, pushes)) return Vec3.ZERO;
+        Vec3 delta = result.getPositionOnlyDelta();
+        MovementTrace trace = result.getValidMovements() == null
+                ? null
+                : result.getValidMovements().getClosestTrace();
+        return trace != null && Riptide.lifted(context, trace.position())
+                ? delta.subtract(0.0D, context.getRiptideGroundLift(), 0.0D)
+                : delta;
+    }
+
+    /** The reported box in the pose Player#updatePlayerPose left at the travel's end, before the shoves. */
+    public static SimpleCollisionBox reportedBoxAfterTravel(CultPlayer player, PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        if (context.getVehicle() != null) return context.getToActualPose();
+        Vec3 end = context.getEnd().subtract(shoveAfterTravel(player, result));
+        return context.getToPose(
+                new SimpleCollisionBox(),
+                player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z));
+    }
+
     /**
      * Entity#onGround as the travel starts after the shoves within {@code push}: false when it was false already and
      * none goes down, as Entity#move leaves it false without a downward move, else open.

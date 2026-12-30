@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.crash.CrashF;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -16,14 +18,18 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -40,6 +46,9 @@ class VehicleTeleportUnderRiderTest {
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final Vec3 TARGET = START.add(0, 0, 4);
     private static final double SPEED = 0.225F;
+    private static final double FAR = 70;
+    /** What a rider's own travel leaves of the forward key: Player#getFlyingSpeed times the input, then air friction. */
+    private static final double RIDER_STEP = 0.02F * 0.98F * 0.91F;
 
     @ParameterizedTest
     @CsvSource({
@@ -63,6 +72,51 @@ class VehicleTeleportUnderRiderTest {
                 PredictionResult result = f.rideTick(TARGET, tick > 0 || !type.equals("horse"));
                 assertClean(result, offset, tick);
             }
+        }
+    }
+
+    /** Up to 64 blocks the client interpolates, and its first move after the packet names the whole way. */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, horse",
+        "V26_4, V_26_3, horse",
+        "V1_21_11, V_1_21_11, oak_boat",
+        "V26_4, V_26_3, oak_boat"
+    })
+    void aFarTargetWithinThePathsReachIsNoCrashMove(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, type);
+            Vec3 far = START.add(30, 0, 50);
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    int blockX = (int) far.x + x, blockZ = (int) far.z + z;
+                    f.player.compensatedWorld.ensureValidationChunkLoaded(blockX >> 4, blockZ >> 4);
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(blockX, FLOOR_Y - 1, blockZ), BlockIds.STONE.defaultState());
+                }
+            }
+            teleport(f, far);
+            for (int tick = 0; tick < 6; tick++) {
+                assertClean(f.rideTick(far, tick > 2), offset, tick);
+            }
+            assertEquals(0, f.player.checkManager.getCheck(CrashF.class).violations);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_3"})
+    void aFarMovePastTheTargetIsACrashMove(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, "oak_boat");
+            teleport(f, START.add(30, 0, 50));
+            Vec3 past = START.add(30, 0, 50.05);
+            var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            f.moveVehicle(past, 0, 0, true);
+            assertTrue(f.player.checkManager.getCheck(CrashF.class).violations > 0);
         }
     }
 
@@ -204,6 +258,131 @@ class VehicleTeleportUnderRiderTest {
         }
     }
 
+    /** The place an earlier teleport's answer found the horse at is no start for the next teleport. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_4"})
+    void aRelativeTeleportTakesNoOtherAnswersStart(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "horse");
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.rideTick(START, true);
+            f.player.packetEntityReplication.teleportAnswered(
+                    f.player.compensatedEntities.getEntity(VEHICLE), f.player.lastTransactionSent.get());
+            send(f, new Vec3(0, 0, 4), Set.of(Relative.X, Relative.Y, Relative.Z));
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            double walked = START.z + 0.98F * SPEED;
+            assertClean(f.rideTick(new Vec3(START.x, FLOOR_Y, walked), true), offset, -1);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 2; tick++) {
+                assertClean(f.rideTick(new Vec3(START.x, FLOOR_Y, walked + 4), tick > 0), offset, tick);
+            }
+        }
+    }
+
+    /**
+     * PositionMoveRotation#of reads Entity#getKnownMovement, the rider's own deltaMovement, for a relative delta: the
+     * boat at rest starts its fall with the gravity of its rider's last ride tick.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, true",
+        "V26_2, V_26_2, true",
+        "V26_4, V_26_4, true",
+        "V1_21_11, V_1_21_11, false",
+        "V26_4, V_26_4, false"
+    })
+    void aRelativeDeltaStartsFromTheRidersOwn(ProtocolVersion protocol, ClientVersion version, boolean relative)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "oak_boat");
+            Vec3 air = TARGET.add(0, 6, 0);
+            send(f, air, relative ? Set.of(Relative.DELTA_X, Relative.DELTA_Y, Relative.DELTA_Z) : Set.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            double velocity = relative ? 0.98F * -0.08 : 0;
+            double hidden = 0;
+            double y = air.y;
+            for (int tick = 0; tick < 6; tick++) {
+                velocity -= 0.04;
+                y += hidden;
+                hidden = tick < 2 ? velocity : 0;
+                if (tick >= 2) y += velocity;
+                assertClean(f.rideTick(new Vec3(air.x, y, air.z), false), offset, tick);
+            }
+        }
+    }
+
+    /**
+     * The client answers a teleport past 64 blocks from its handler, before the ping behind it: the answer already
+     * holds the relative position once.
+     */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_3", "V26_4, V_26_4"})
+    void aFarRelativeTeleportMovesTheVehicleOnce(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "oak_boat");
+            Vec3 far = START.add(0, 0, FAR);
+            sendFar(f, far, new Vec3(0, 0, FAR), 0, Set.of(Relative.X, Relative.Y, Relative.Z));
+            for (int tick = 0; tick < 4; tick++) assertClean(f.rideTick(far, true), offset, tick);
+        }
+    }
+
+    /** PositionMoveRotation#calculateAbsolute turns the rider's own deltaMovement by the yaw the teleport turns it. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11, true", "V26_4, V_26_4, true", "V1_21_11, V_1_21_11, false", "V26_4, V_26_4, false"})
+    void aFarTeleportTurnsTheRidersDelta(ProtocolVersion protocol, ClientVersion version, boolean turned)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "oak_boat");
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            assertClean(f.rideTick(START, true), offset, -1);
+            Vec3 far = START.add(0, 0, FAR);
+            var relatives =
+                    EnumSet.of(Relative.DELTA_X, Relative.DELTA_Y, Relative.DELTA_Z, Relative.ROTATE_DELTA);
+            sendFar(f, far, far, 90, relatives);
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            double carried = RIDER_STEP * 0.6F;
+            Vec3 start = turned ? new Vec3(-carried, 0, 0) : new Vec3(0, 0, carried);
+            PredictionResult result = drive(f, far.add(start).add(thrust(90, 0.04F)), 90);
+            if (turned) assertClean(result, offset, 0);
+            else assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /** The horse at rest takes the forward key its rider's last ride tick turned into deltaMovement. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_4"})
+    void aHorseAtRestTakesItsRidersStep(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "horse");
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            assertClean(f.rideTick(START, true), offset, -1);
+            Vec3 far = START.add(0, 0, FAR);
+            sendFar(f, far, far, 0, Set.of(Relative.DELTA_X, Relative.DELTA_Y, Relative.DELTA_Z));
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            assertClean(f.rideTick(far.add(0, 0, RIDER_STEP + 0.98F * SPEED), true), offset, 0);
+        }
+    }
+
+    /** An absolute delta replaces the rider's own. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_4"})
+    void theRidersFallAfterAnAbsoluteDeltaFlags(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, "oak_boat");
+            Vec3 air = TARGET.add(0, 6, 0);
+            teleport(f, air);
+            f.rideTick(air, false);
+            PredictionResult result = f.rideTick(air.add(0, 0.98F * -0.08 - 0.04, 0), false);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
     /**
      * TeleportCommand#getRelatives makes the rotation of a plain "/tp vehicle x y z" relative, and the client adds it to
      * the yaw the boat has when it handles the packet. The boat turned left while the packet was in flight.
@@ -338,8 +517,28 @@ class VehicleTeleportUnderRiderTest {
         f.pongThrough(f.player.lastTransactionSent.get());
     }
 
+    /** A teleport onto a floor at {@code target}, past the interpolation reach, and the client's answer ahead of its ping. */
+    private static void sendFar(JavaTickFixture f, Vec3 target, Vec3 sent, float yaw, Set<Relative> relatives) {
+        f.player.compensatedWorld.ensureValidationChunkLoaded((int) target.x >> 4, (int) target.z >> 4);
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                BlockPos floor = BlockPos.containing(target.x + x, FLOOR_Y - 1, target.z + z);
+                f.player.compensatedWorld.updateBlock(floor, BlockIds.STONE.defaultState());
+            }
+        }
+        int before = f.player.lastTransactionSent.get();
+        send(f, sent, yaw, relatives);
+        f.pongThrough(before);
+        f.moveVehicle(target, yaw, 0, true);
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
     private static void send(JavaTickFixture f, Vec3 to, Set<Relative> relatives) {
-        var packet = new ClientboundTeleportEntity(VEHICLE, vec3d(to), new Vec3d(0, 0, 0), 0F, 0F, relatives, true);
+        send(f, to, 0F, relatives);
+    }
+
+    private static void send(JavaTickFixture f, Vec3 to, float yaw, Set<Relative> relatives) {
+        var packet = new ClientboundTeleportEntity(VEHICLE, vec3d(to), new Vec3d(0, 0, 0), yaw, 0F, relatives, true);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
         f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);

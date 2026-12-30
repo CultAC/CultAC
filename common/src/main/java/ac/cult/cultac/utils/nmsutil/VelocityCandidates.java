@@ -20,6 +20,7 @@ import ac.cult.cultac.utils.data.StuckEdgeData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
@@ -28,6 +29,8 @@ import java.util.OptionalDouble;
 import java.util.Set;
 
 public final class VelocityCandidates {
+    /** The vertical drag of an entity that is not living: AbstractBoat#floatBoat only adds gravity to its y. */
+    private static final double BOAT_AIR_DRAG = 1.0D;
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
     /** How far past the end of a move the box is tested for a block it was stopped against. */
     private static final double CLIENT_ONLY_CONTACT = 1.0E-7D;
@@ -314,6 +317,10 @@ public final class VelocityCandidates {
             if (tracesVerticalClip(result, trace) && roundsRise(result, trace) && !meetsCeiling(result, trace))
                 validPlayerStartingVels.removeIf(velocity -> velocity.y == 0.0D);
         }
+        if (player != null) {
+            addOtherShoves(validPlayerStartingVels, result, committed, isX, isY, isZ);
+            addShovedFall(player, validPlayerStartingVels, result, committed, isX, isZ);
+        }
         if (player != null) addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
         if (player != null && mayMeetUnplacedEntity(result)) {
             addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
@@ -403,6 +410,43 @@ public final class VelocityCandidates {
                     || !clipsFall(reality)) continue;
             double landed = afterVerticalCollision(reality, clippedY);
             addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
+        }
+    }
+
+    /**
+     * Adds the carry of each zero-flag reality that explains {@code moved} with another position-only displacement than
+     * the result: what the client's own travel was, and so its deltaMovement, depends on which share a piston shoved.
+     */
+    private static void addOtherShoves(
+            Set<Vec3> candidates, PredictionResult result, Vec3 moved, boolean isX, boolean isY, boolean isZ) {
+        if (result.getSimulationContext().getVehicle() != null) return;
+        Vec3 shoved = result.getPositionOnlyDelta();
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality == result || reality.getFlagSeverity() != 0.0) continue;
+            if (consumedRequiredStuckSpeedThisMove(reality)) continue;
+            Vec3 other = reality.getPositionOnlyDelta();
+            if (other.distanceToSqr(shoved) <= 1.0E-14) continue;
+            addVelocityCandidates(candidates, moved.subtract(other), isX, isY, isZ);
+        }
+    }
+
+    /**
+     * Adds the whole fall where the result clips it to match a shove up that ends the move. A shove ends at the moving
+     * block's top wherever the travel left the player, and leaves deltaMovement alone unless a block above cuts it.
+     */
+    private static void addShovedFall(
+            CultPlayer player, Set<Vec3> candidates, PredictionResult result, Vec3 moved, boolean isX, boolean isZ) {
+        Vec3 shoved = result.getPositionOnlyDelta();
+        if (!(shoved.y > 0.0D)
+                || result.getSimulationContext().getVehicle() != null
+                || consumedRequiredStuckSpeedThisMove(result)
+                || !player.compensatedWorld.pistons.reportsAfterBlockEntities()) return;
+        double fall = preCollisionVelocity(result).y;
+        if (fall < moved.y - shoved.y && moved.y - fall <= CompensatedWorldPistons.MAX_PISTON_MOVEMENT_PER_TICK) {
+            addVelocityCandidates(
+                    candidates, new Vec3(moved.x - shoved.x, fall, moved.z - shoved.z), isX, false, isZ);
         }
     }
 
@@ -854,6 +898,11 @@ public final class VelocityCandidates {
         return version.isNewerThanOrEquals(ClientVersion.V_26_3) ? -deltaY <= gravity : -deltaY < gravity;
     }
 
+    /** Entity#getGravity of the boat the player drives, whose AbstractBoat#getDefaultGravity is 0.04. */
+    private static double boatGravity(CultPlayer player) {
+        return player.compensatedEntities.getEntityInControl().hasGravity ? 0.04D : 0.0D;
+    }
+
     private static double effectiveGravity(CultPlayer player) {
         // MCP-Reborn LivingEntity#getEffectiveGravity: slow falling while falling
         // caps gravity at 0.01; the base value is the gravity attribute (0.08).
@@ -1089,7 +1138,7 @@ public final class VelocityCandidates {
                 return 0.0D;
             }
 
-            double gravity = effectiveGravity(player);
+            double gravity = living ? effectiveGravity(player) : boatGravity(player);
             double bounciness = player.compensatedEntities.getEntityInControl().bounciness;
             double restitution = bounciness;
             if (below) {
@@ -1105,7 +1154,9 @@ public final class VelocityCandidates {
             if (restitution <= 0.0D) {
                 return 0.0D;
             }
-            return restitutedBounceY(player, deltaY, clippedY, gravity, restitution);
+            return living
+                    ? restitutedBounceY(player, deltaY, clippedY, gravity, restitution)
+                    : restitutedBounceY(deltaY, clippedY, gravity, BOAT_AIR_DRAG, restitution);
         }
 
         if (suppressingBounce) {

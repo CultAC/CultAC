@@ -636,6 +636,9 @@ class InventoryWindowChecksTest {
             }
             var cursor = ItemUtil.of(ItemTypes.HONEY_BLOCK, 1);
             checkHoney(f, claims, cursor, 2, true);
+            checkThrow(f, claims, 0, 3, true);
+            checkThrow(f, claims, 0, 2, false);
+            checkThrow(f, claims, 0, 4, false);
             checkHoney(f, claims, cursor, 3, false);
             slots.get(45).set(SimItemStack.EMPTY);
             claims.put(45, cursor);
@@ -705,9 +708,80 @@ class InventoryWindowChecksTest {
         try (var f = client(ClientVersion.V_26_3)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             var claims = honeyRecipe(f, true);
+            checkThrow(f, claims, 0, 5, false);
             claims.put(25, ItemUtil.of(ItemTypes.HONEY_BLOCK, 64));
             checkHoney(f, claims, SimItemStack.EMPTY, 4, false);
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void throwingSugarDropsBottleBeforeWholeResult(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, false);
+            checkThrow(f, claims, 0, 2, true);
+            checkThrow(f, claims, 1, 2, true);
+            checkThrow(f, claims, 0, 1, false);
+            checkThrow(f, claims, 0, 3, false);
+            checkThrow(f, claims, 2, 2, false);
+            claims.put(0, ItemUtil.of(ItemTypes.SUGAR, 2));
+            checkThrow(f, claims, 0, 2, false);
+            claims.put(0, SimItemStack.EMPTY);
+            f.player.canInstabuild = true;
+            checkThrow(f, claims, 0, 1, true);
+            checkThrow(f, claims, 0, 2, false);
+            f.player.canInstabuild = false;
+            var slots = f.player.getInventory().menu.getSlots();
+            slots.get(25).set(SimItemStack.EMPTY);
+            checkThrow(f, claims, 0, 2, false);
+            claims.put(25, ItemUtil.of(ItemTypes.GLASS_BOTTLE, 1));
+            checkThrow(f, claims, 0, 1, true);
+            slots.get(25).set(ItemUtil.of(ItemTypes.END_CRYSTAL, 64));
+            claims.remove(25);
+            var cane = modelItem("minecraft:sugar_cane");
+            slots.get(0).set(ItemUtil.of(ItemTypes.SUGAR, 1));
+            slots.get(1).set(ItemUtil.of(cane, 3));
+            claims.put(1, ItemUtil.of(cane, 2));
+            checkThrow(f, claims, 0, 1, true);
+            checkThrow(f, claims, 0, 2, false);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_1", "V_26_2"})
+    void throwingHoneyBlockDropsAtMostFiveStacks(ClientVersion version) throws Exception {
+        try (var f = client(version)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var claims = honeyRecipe(f, true);
+            checkThrow(f, claims, 0, 5, true);
+            checkThrow(f, claims, 1, 5, true);
+            checkThrow(f, claims, 0, 4, false);
+            checkThrow(f, claims, 0, 6, false);
+            claims.put(4, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 1));
+            checkThrow(f, claims, 0, 5, false);
+            claims.put(4, ItemUtil.of(ItemTypes.HONEY_BOTTLE, 2));
+            // An extra group of four must still flag even if the suffix matches a legal throw.
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            for (int i = 0; i < 9; i++) check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(0, 0, 0, 0,
+                    WindowClickType.THROW, claims, SimItemStack.EMPTY)));
+            verify(check, times(8)).flag();
+            f.player.canInstabuild = true;
+            checkThrow(f, claims, 0, 5, false);
+            checkThrow(f, claims, 0, 1, true);
+        }
+    }
+
+    private static void checkThrow(RecordReceiveFixture f, Map<Integer, SimItemStack> claims,
+            int button, int swings, boolean valid) {
+        var check = spy(new MultiActionsS(f.player));
+        doReturn(true).when(check).flag();
+        for (int i = 0; i < swings; i++) check.onDecodedPacketReceive(swing(f));
+        check.onDecodedPacketReceive(clickEvent(f, new InventoryClick(f.player.getInventory().openWindowID,
+                0, 0, button, WindowClickType.THROW, claims, SimItemStack.EMPTY)));
+        verify(check, valid ? never() : atLeastOnce()).flag();
     }
 
     private static Map<Integer, SimItemStack> honeyRecipe(RecordReceiveFixture f, boolean block) {
