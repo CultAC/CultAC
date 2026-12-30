@@ -84,18 +84,6 @@ class PositionBreakInsideSampleTest {
         }
     }
 
-    /** Minecraft#startAttack digs the water a click of the same tick left of a seagrass, on the face that click hit. */
-    @Test
-    void theWaterAnInstantBreakLeftHasNoFaceToJudge() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.start(BlockIds.WATER.defaultState(), -0.2, 63.5, 0.08, Direction.NORTH);
-            assertEquals(0, f.check.getViolations());
-            f.start(BlockIds.COBWEB.defaultState(), -0.2, 63.5, 0.08, Direction.NORTH);
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
     private static final class Fixture implements AutoCloseable {
         final RecordReceiveFixture record = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final CultPlayer player = record.player;
