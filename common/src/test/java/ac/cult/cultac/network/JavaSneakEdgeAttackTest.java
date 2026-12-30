@@ -90,9 +90,15 @@ class JavaSneakEdgeAttackTest {
             double walk = s.nextStartX(0.1F, 0.6D);
             assertTrue(Math.abs(s.nextStartX(0.13F, 0.6D) - walk) > 1.0E-3);
             assertTrue(Math.abs(s.nextStartX(0.1F, 1.0D) - walk) > 1.0E-3);
+            // A client that slows by the shift key on the tick that presses it keeps less of that tick's input.
+            double slowedAtPress = walk - s.pressInputGap * 0.6D * STONE_FRICTION * 0.91F;
             for (PredictionResult reality : release.getRealities()) {
                 double x = reality.getInitialStartingVel().x;
-                assertEquals(walk, x, 1.0E-7, describe(release));
+                assertEquals(
+                        Math.abs(x - walk) < Math.abs(x - slowedAtPress) ? walk : slowedAtPress,
+                        x,
+                        1.0E-7,
+                        describe(release));
             }
         }
     }
@@ -103,6 +109,8 @@ class JavaSneakEdgeAttackTest {
         private PredictionResult attackTick;
         // The ground scene's deltaMovement before the attack tick's damping.
         private double beforeAttackX;
+        // What the pressing tick's unslowed input keeps over a slowed one until the attack tick.
+        private double pressInputGap;
 
         Scene() throws Exception {
             f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
@@ -192,6 +200,8 @@ class JavaSneakEdgeAttackTest {
                         tick(new Vec3(EDGE_X + backedOff(EDGE_X, velocityX + input.x), FLOOR_Y, 0.5), true);
                 assertTrue(exact(result), "tick " + tick + " " + describe(result));
                 if (tick == 2) attackTick = result;
+                if (tick == 0) pressInputGap = input.x * (1.0F - 0.3F);
+                if (tick < 2) pressInputGap *= STONE_FRICTION * 0.91F;
                 velocityX = (velocityX + input.x) * STONE_FRICTION * 0.91F;
             }
             f.input(NONE);

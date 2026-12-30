@@ -67,6 +67,7 @@ public class CompensatedWorld {
     private static final int RECENT_CHANGE_TRIM_PEAK = 64;
     private static final int MAX_PENDING_PREDICTIONS = 1024;
     private static final int MAX_ANSWERS = 16;
+    private static final double UNVOUCHED_STEP = 0.28;
     private static final int MAX_REINTERN_CONTENT_COMPARISONS_PER_TICK = 10;
     private static final int MAX_REINTERN_HASH_CALCULATIONS_PER_TICK = 50;
     private static final int MAX_REINTERN_ATTEMPTED_COMPARISONS_PER_TICK = 100;
@@ -1158,7 +1159,7 @@ public class CompensatedWorld {
     }
 
     private static SimpleCollisionBox movementBox(Vec3 from, Vec3 to) {
-        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to).sort();
         movement.expandMax(0.33, 1.83, 0.33);
         movement.expandMin(-0.33, -0.03, -0.33);
         return movement;
@@ -1169,10 +1170,37 @@ public class CompensatedWorld {
         if (player.isBedrockMovement()) return;
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             player.getGhostBlockMitigator().onClientAck(prediction);
-            clientOnly.endUpTo(prediction);
+            boolean snapsBack = !tracksTeleportSequence() || lastTeleportPredictionSequence < prediction;
+            for (var ended : clientOnly.endUpTo(prediction)) clientEndedHold(ended, snapsBack);
             declaredPlacements.endUpTo(prediction);
             unlitCrops.values().removeIf(sequence -> sequence <= prediction);
         });
+    }
+
+    /**
+     * ClientLevel#syncBlockState for a state only the client held; the world kept the server's. Entity#rideTick seats a
+     * rider again in the same tick.
+     */
+    private void clientEndedHold(ClientOnlyBlocks.Ended ended, boolean snapsBack) {
+        BlockPos pos = BlockPos.of(ended.position());
+        int state = getBlockStateIdAt(pos);
+        if (!snapsBack || player.inVehicle() || state == ended.state() || !clientIsInside(pos, state)) return;
+        clientSyncedBlock(pos, state, ended.origin(), true);
+    }
+
+    /**
+     * The position a prediction made now keeps. While a correction is in flight nothing vouches for where the client
+     * went, so only a free position less than one tick's sprint from the correction's, and no higher, is kept.
+     */
+    private @Nullable Vec3 predictionOrigin() {
+        Vec3 at = player.pickPosition();
+        var setbacks = player.getSetbackTeleportUtil();
+        if (!setbacks.shouldBlockMovement() && !setbacks.isPendingSetback()) return at;
+        SetBackData required = setbacks.getRequiredSetBack();
+        if (required == null) return null;
+        Vec3 target = required.getTeleportData().getLocation();
+        boolean near = at.y <= target.y && at.distanceToSqr(target) < UNVOUCHED_STEP * UNVOUCHED_STEP;
+        return near && Collisions.isEmpty(player, pickBox().expand(-SimpleCollisionBox.COLLISION_EPSILON)) ? at : null;
     }
 
     /**
@@ -1189,11 +1217,13 @@ public class CompensatedWorld {
             if (!selectionOriginalBlockEntities.containsKey(position))
                 selectionOriginalBlockEntities.put(position, clientBlockEntities.stored(pos));
         }
+        BlockPrediction pending = originalServerBlocks.get(position);
         clientOnly.hold(
-                pos.asLong(),
+                position,
                 ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)),
                 sequence,
-                false);
+                false,
+                pending == null ? predictionOrigin() : pending.getPlayerPosition());
     }
 
     /** Ends the hold {@link #holdClientOnly} made at {@code pos} with {@code sequence}, unless a later one replaced it. */
@@ -1275,7 +1305,7 @@ public class CompensatedWorld {
     public long[] placedBlocksMeeting(Vec3 from, Vec3 to) {
         LongSet placed = clientOnly.placed();
         if (placed.isEmpty() || rests && !placed.contains(restsOn)) return NO_POSITIONS;
-        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to).sort();
         movement.expandMax(0.33, 1.83, 0.33);
         movement.expandMin(-0.33, -0.03, -0.33);
         if (rests) {
@@ -1447,7 +1477,8 @@ public class CompensatedWorld {
             if (predicted == server) continue;
             applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), server, pos);
             geysers.updateBlock(pos, predicted, server);
-            clientOnly.hold(pos.asLong(), predicted, withheld.wireSequence(), false);
+            clientOnly.hold(
+                    pos.asLong(), predicted, withheld.wireSequence(), false, prediction.getPlayerPosition());
             changed = true;
         }
         if (met && changed) {
@@ -1593,7 +1624,8 @@ public class CompensatedWorld {
         int state = stateIdOrAir(originalBlockId);
         if (getBlockStateIdAt(vector3i) != state) {
             updateBlock(vector3i.getX(), vector3i.getY(), vector3i.getZ(), state);
-            clientSyncedBlock(vector3i, state, playerPosition, snapsBack);
+            // A later use the server did not receive keeps the client's one pending entry for the position.
+            clientSyncedBlock(vector3i, state, playerPosition, snapsBack && !clientOnly.holds(vector3i.asLong()));
         }
     }
 
@@ -1604,6 +1636,12 @@ public class CompensatedWorld {
         return player.boundingBox.copy().offset(at.x - player.x, at.y - player.y, at.z - player.z);
     }
 
+    /** Entity#isColliding of the client with {@code state} at {@code pos}. */
+    private boolean clientIsInside(BlockPos pos, int state) {
+        return ClientBlockShapes.movement(player, state, pos.getX(), pos.getY(), pos.getZ())
+                .isIntersected(pickBox());
+    }
+
     /** ClientLevel#syncBlockState left {@code state} at {@code vector3i} in place of the client's prediction. */
     private void clientSyncedBlock(BlockPos vector3i, int state, Vec3 playerPosition, boolean snapsBack) {
         if (playerPosition == null) {
@@ -1611,9 +1649,7 @@ public class CompensatedWorld {
             // your illegal teleport.
             final ac.cult.cultac.manager.player.SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
             setbackUtil.executeForceResync("block ack");
-        } else if (snapsBack
-                && ClientBlockShapes.movement(player, state, vector3i.getX(), vector3i.getY(), vector3i.getZ())
-                        .isIntersected(pickBox())) {
+        } else if (snapsBack && clientIsInside(vector3i, state)) {
             // The player will teleport themselves if they get stuck in the reverted block
             player.lastX = player.x;
             player.lastY = player.y;
@@ -1662,7 +1698,9 @@ public class CompensatedWorld {
             if (block.earlier() == null) originalServerBlocks.remove(pos.asLong());
             else originalServerBlocks.put(pos.asLong(), block.earlier());
             ClientOnlyBlocks.Held held = block.clientOnly();
-            if (held != null) clientOnly.hold(pos.asLong(), held.state(), held.sequence(), held.placed());
+            if (held != null) {
+                clientOnly.hold(pos.asLong(), held.state(), held.sequence(), held.placed(), held.origin());
+            }
             int predicted = getBlockStateIdAt(pos);
             player.getGhostBlockMitigator().handleNewBlock(pos);
             if (predicted == block.state()) continue;
@@ -2376,8 +2414,6 @@ public class CompensatedWorld {
                                         prediction.getSequence())));
             }
             if (prediction == null) {
-                boolean isPlayerTryingToDisableCult =
-                        player.getSetbackTeleportUtil().shouldBlockMovement();
                 originalServerBlocks.put(
                         asVector.asLong(),
                         new BlockPrediction(
@@ -2385,7 +2421,9 @@ public class CompensatedWorld {
                                 asVector,
                                 serverState,
                                 newState,
-                                isPlayerTryingToDisableCult ? null : player.pickPosition(),
+                                clientOnly.holds(asVector.asLong())
+                                        ? clientOnly.origin(asVector.asLong())
+                                        : predictionOrigin(),
                                 clientWireSequence)); // Remember server controlled block type
             } else {
                 prediction.setForBlockUpdate(

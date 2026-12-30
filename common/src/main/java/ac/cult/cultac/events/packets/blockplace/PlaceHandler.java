@@ -67,7 +67,7 @@ public class PlaceHandler {
                         false,
                         0,
                         0,
-                        () -> ClientBlockActions.predictUseOn(
+                        () -> ClientBlockActions.useOnWithheld(
                                 player,
                                 createUseItemOnBlockPlace(
                                         player, place, player.getInventory().getHandItem(place.hand())))));

@@ -116,6 +116,7 @@ import ac.cult.cultac.utils.nmsutil.SprintKeyStart;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -220,6 +221,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean rideTicksSinceLastPrediction;
     /** The multipliers the first move after that dismount can take, as RideTickStuckContact bits. */
     private int dismountStuckSpeeds = RideTickStuckContact.ANY;
+    /** The last vehicle the client moved before leaving it. */
+    @Nullable
+    private PacketEntity leftVehicle;
+    /**
+     * The multipliers the blocks of its last move can have given {@link #leftVehicle}: only an entity's own move
+     * consumes them, and the client moves no vehicle it does not control.
+     */
+    private Set<Vec3> leftVehicleStuckSpeeds = Set.of();
     /** Whether the last prediction was a Java LocalPlayer that a login or respawn has since replaced. */
     private boolean lastPredictionOfReplacedPlayer;
     /** Whether the last unpredicted tick under another camera since the last prediction left no stuck multiplier. */
@@ -1759,7 +1768,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     if (!this.player.isBedrockMovement()) {
                         this.lastWorldEyeInWater = this.worldStageBuilder.eyeInWaterAfterTravel(
                                 this.player, result.getSimulationContext(), to);
-                        result.getSimulationContext().getWorldData().setEyeLeftInWater(this.lastWorldEyeInWater);
+                        WorldData endedWorld = result.getSimulationContext().getWorldData();
+                        endedWorld.setEyeLeftInWater(this.lastWorldEyeInWater || endedWorld.isEyeOpen());
                     }
                 } finally {
                     this.player.compensatedWorld.hideKeptFloor();
@@ -1823,6 +1833,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
                 heldPoseOutOfSwim = this.player.swimState.poseOutOfSwim();
                 this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
+                this.player.swimState.onWater(worldData.getInWater() == DesyncStatus.FALSE);
             }
             this.updatePoseAfterTravel(result, heldPoseOutOfSwim);
         } else {
@@ -2151,6 +2162,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void endRide() {
         this.startingVelsBeforeRide = null;
         if (!this.rideTicked) return;
+        this.recordLeftVehicle();
         this.rideTicked = false;
         this.rideTicksSinceLastPrediction = true;
         this.dismountStuckSpeeds = this.rideTickStuckSpeeds;
@@ -2170,6 +2182,30 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.profileCarry = new JavaPredictionCarry(this.player.compensatedEntities.getSelf(), 0.0D, states);
             this.carryWithChangedStuckBlock = null;
         }
+    }
+
+    private void recordLeftVehicle() {
+        SimulationContext last = this.lastPrediction == null ? null : this.lastPrediction.getSimulationContext();
+        if (this.player.isBedrockMovement() || last == null || last.getVehicle() == null) return;
+        this.leftVehicle = last.getVehicle();
+        this.leftVehicleStuckSpeeds = new HashSet<>();
+        if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == this.leftVehicle) {
+            for (JavaPredictionCarry.State state : carry.states()) {
+                if (state.stuckSpeed() != null) this.leftVehicleStuckSpeeds.add(state.stuckSpeed());
+            }
+        } else {
+            Vec3 stuckSpeed = this.lastRequiredStuckSpeed();
+            if (stuckSpeed != null) this.leftVehicleStuckSpeeds.add(stuckSpeed);
+        }
+    }
+
+    /** The multipliers the first move of {@code vehicle} after a mount can take besides none. */
+    private Set<Vec3> stuckSpeedsBeforeMount(@Nullable PacketEntity vehicle, @Nullable PredictionResult lastPrediction) {
+        if (vehicle == null || vehicle != this.leftVehicle) return Set.of();
+        SimulationContext last = lastPrediction == null ? null : lastPrediction.getSimulationContext();
+        return last != null && last.getVehicle() == vehicle && !this.rideTicksSinceLastPrediction
+                ? Set.of()
+                : this.leftVehicleStuckSpeeds;
     }
 
     public static int nextDebugIdentifier() {
@@ -4081,15 +4117,20 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 authoredMovementFrame,
                 movementProfile,
                 carryLastRequiredStuckSpeed);
-        if (!this.rideTicksSinceLastPrediction || !movementProfile.usesJavaEntityMoveStuckSpeed(player))
-            return List.of(primary);
-        // The first move after a dismount consumes no multiplier or one the last ride tick's blocks can have given.
-        List<SimulationContext> contexts = new ArrayList<>(1 + Collisions.PLAYER_STUCK_SPEEDS.size());
+        if (!movementProfile.usesJavaEntityMoveStuckSpeed(player)) return List.of(primary);
+        Set<Vec3> stuckSpeeds = this.stuckSpeedsBeforeMount(this.currentPredictionVehicle(), lastPrediction);
+        if (this.rideTicksSinceLastPrediction) {
+            // The first move after a dismount consumes no multiplier or one the last ride tick's blocks can have given.
+            stuckSpeeds = new LinkedHashSet<>(stuckSpeeds);
+            for (int i = 0; i < Collisions.PLAYER_STUCK_SPEEDS.size(); i++) {
+                if ((this.dismountStuckSpeeds & (1 << i)) != 0) stuckSpeeds.add(Collisions.PLAYER_STUCK_SPEEDS.get(i));
+            }
+        }
+        if (stuckSpeeds.isEmpty()) return List.of(primary);
+        List<SimulationContext> contexts = new ArrayList<>(1 + stuckSpeeds.size());
         contexts.add(primary);
         CarryWorld world = CarryWorld.of(primary);
-        for (int i = 0; i < Collisions.PLAYER_STUCK_SPEEDS.size(); i++) {
-            if ((this.dismountStuckSpeeds & (1 << i)) == 0) continue;
-            Vec3 stuckSpeed = Collisions.PLAYER_STUCK_SPEEDS.get(i);
+        for (Vec3 stuckSpeed : stuckSpeeds) {
             SimulationContext context = this.createSimulationContext(
                     player,
                     lastPrediction,
@@ -4181,6 +4222,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return lastPrediction != null
                 && !this.lastPredictionOfReplacedPlayer
                 && lastPrediction.getSimulationContext().getWorldData().isEyeLeftInWater();
+    }
+
+    /** Whether the eye {@link #lastTickLeftEyeInWater} finds in water may have been out of it. */
+    public boolean lastTickLeftEyeOpen(@Nullable PredictionResult lastPrediction) {
+        return lastPrediction != null
+                && !this.rideTicksSinceLastPrediction
+                && !this.lastPredictionOfReplacedPlayer
+                && lastPrediction.getSimulationContext().getWorldData().isEyeOpen();
     }
 
     private boolean shouldCarryLastRequiredStuckSpeed(PredictionResult lastPrediction) {
@@ -4309,12 +4358,17 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             context.setStriderInLavaBeforeTick(
                     strider.inLavaBeforeTick(player.packetStateData.acceptedClientTick));
         context.setLevitationAmplifier(player.compensatedEntities.getLevitationAmplifier());
+        PacketEntity travelling = player.compensatedEntities.getEntityInControl();
+        context.setGravity(travelling.hasGravity ? travelling.gravity : 0.0D);
         DesyncStatus contextLastOnGround = riding == null
                 ? ExternalMovementUncertainty.groundAfterShove(
                         player, context, this.lastOnGround, this.groundBeforePistonPass, this.validPlayerStartingVels)
                 : (player.packetStateData.vehicleMovementOnGroundPresent
                         ? DesyncStatus.fromBoolean(player.packetStateData.vehicleMovementStartOnGround)
                         : this.lastOnGround);
+        if (riding != null && !player.isBedrockMovement()) {
+            ExternalMovementUncertainty.startTravelAfterShoveUp(player, context, this.validPlayerStartingVels);
+        }
         if (riding == null) {
             context.setMovementEfficiency((float) player.compensatedEntities.getSelf().movementEfficiency);
         }

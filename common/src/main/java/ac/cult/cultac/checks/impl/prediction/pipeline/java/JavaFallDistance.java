@@ -221,8 +221,7 @@ public final class JavaFallDistance {
         double distance =
                 beforeMove(player, context, result.getInitialStartingVel()).fallDistance();
         Vec3 movement = movement(result, acceptedDiff);
-        var down = result.getCollideAxisData().getYNeg();
-        boolean landed = landsOnClip(down, movement.y, context.getLastStuckSpeed().y);
+        boolean landed = landed(result, movement.y, context.getLastStuckSpeed().y);
         // From 26.4 Entity#move leaves the distance and the fluids as Entity#baseTick found them.
         if (fallsInBlockPass(context.getVersion()))
             return new Moved(distance, movement, landed, context.getWorldData().getInWater());
@@ -311,8 +310,7 @@ public final class JavaFallDistance {
         Vec3 movement = movement(result, acceptedDiff);
         var world = context.getWorldData();
         boolean water = world.getInWater().determinePessimistically();
-        var down = result.getCollideAxisData().getYNeg();
-        boolean landed = landsOnClip(down, movement.y, context.getLastStuckSpeed().y);
+        boolean landed = landed(result, movement.y, context.getLastStuckSpeed().y);
         // Entity#move's fall-damage-reset ray is after collision, before checkFallDamage.
         if (distance != 0.0 && movement.lengthSqr() >= 1.0 && crossesResetBlock(player, context, movement))
             distance = 0.0;
@@ -334,6 +332,20 @@ public final class JavaFallDistance {
         // 26.2 Entity#checkFallDamage promotes the FLOAT delta into its double accumulator.
         if (!water && resolvedY < 0.0) distance -= (float) resolvedY;
         return landed ? 0.0 : distance;
+    }
+
+    private static boolean landed(PredictionResult result, double movementY, double stuckY) {
+        var down = result.getCollideAxisData().getYNeg();
+        if (landsOnClip(down, movementY, stuckY)) return true;
+        // Entity#collide can land on a lower shape and step over a corner in the same move.
+        // Entity#move compares the requested fall with the final Y, even beyond the corner.
+        if (down == null || !down.isLikelyCollide() || !Boolean.TRUE.equals(result.getSourceProvenStep())) return false;
+        var trace = result.getValidMovements().getClosestTrace();
+        return trace != null
+                && trace.preCollisionMovement().y < 0.0D
+                && trace.position().hasReason("step")
+                && movementY > down.inMovementSpace(stuckY)
+                && sameMoveY(movementY, trace.position().y * stuckY);
     }
 
     /**

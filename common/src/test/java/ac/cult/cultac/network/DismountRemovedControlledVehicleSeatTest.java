@@ -7,6 +7,7 @@ import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -189,7 +190,7 @@ class DismountRemovedControlledVehicleSeatTest {
         }
     }
 
-    /** Driving on for far longer than the ping explains moves the rider no further than that ping's ticks. */
+    /** A client that never answers the removal gets twenty more moves of the boat. */
     @ParameterizedTest(name = "{0}, observe-only {1}")
     @MethodSource("cases")
     void aWithheldAnswerDrivesTheRemovedBoatNoFurther(ClientVersion version, boolean observing) throws Exception {
@@ -201,8 +202,7 @@ class DismountRemovedControlledVehicleSeatTest {
                     f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y, z), BlockIds.STONE.defaultState());
                 f.player.rawTransactionPing = ping;
                 remove(f);
-                int judged = ping == 100_000_000L ? 7 : 20;
-                Vec3 at = paddle(f, judged);
+                Vec3 at = paddle(f, 20);
                 var simulation = f.player.checkManager.getSimulationProcessor();
                 PredictionResult last = simulation.getLastPrediction();
                 Vec3 far = at;
@@ -236,6 +236,28 @@ class DismountRemovedControlledVehicleSeatTest {
             Vec3 seat = seat(BOAT_AT);
             PredictionResult free = f.tick(observing ? seat.add(0, FALL, 0) : seat, false);
             assertTrue(exact(free), describe(free));
+        }
+    }
+
+    /** The client handles the seat, the removal and the ignored second seat in one batch, and stays on foot. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void aSeatOnABoatRemovedBeforeTheFirstSeatWasAnsweredIsIgnored(ClientVersion version, boolean observing)
+            throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.place(BOAT_AT, Vec3.ZERO);
+            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, BOAT_AT, 0, 0, 0);
+            f.setPassengers(BOAT, List.of(f.player.entityID));
+            assertNotNull(f.player.compensatedEntities.vehicles.serverPlayerVehicle);
+            remove(f);
+            f.setPassengers(BOAT, List.of(f.player.entityID));
+            assertNull(f.player.compensatedEntities.vehicles.serverPlayerVehicle);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            assertNull(f.player.compensatedEntities.vehicles.serverPlayerVehicle);
+            assertNull(f.player.compensatedEntities.playerEntity.getRiding());
         }
     }
 

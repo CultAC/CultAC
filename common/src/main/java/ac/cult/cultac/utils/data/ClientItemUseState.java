@@ -128,6 +128,8 @@ public final class ClientItemUseState {
     private boolean openUntilSwing;
     private @Nullable LastCrop lastCrop;
     private boolean mealFromUncertainFood;
+    // The crossbow the client shot since its last proven use, as the inventory held it.
+    private @Nullable SimItemStack shotCrossbow;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
@@ -155,11 +157,22 @@ public final class ClientItemUseState {
         if (!certain) return;
         obligation = use;
         stopped = null;
+        shotCrossbow = null;
         session++;
     }
 
     /**
-     * An uncertain start by a click that otherwise placed a block: Minecraft#startUseItem swings for the placement
+     * A click that shoots a charged crossbow. The server may load it again with no charge of the client's, and some
+     * clients keep the crossbow they shot empty and charge it at the next click. That moves slower than vanilla.
+     */
+    public void shotCrossbow(Hand hand, SimItemStack crossbow) {
+        // Clicks before the server answers the shot hold the same stack.
+        if (shotCrossbow != null && shotCrossbow != crossbow) startUnlessSwung(hand, crossbow, duration(crossbow));
+        shotCrossbow = crossbow;
+    }
+
+    /**
+     * An uncertain start by a click that may have done something else: Minecraft#startUseItem swings for a placement
      * alone, and while the client uses an item its attack key swings for nothing.
      */
     public void startUnlessSwung(Hand hand, SimItemStack stack, int remainingTicks) {
@@ -313,6 +326,9 @@ public final class ClientItemUseState {
     public void startedSprinting(ClientVersion version) {
         if (!restarts.isEmpty())
             restarts.removeIf(restart -> !effects(restart.stack(), version).canSprint());
+        if (openUntilSwing && candidates.stream().allMatch(use ->
+                use.stack().is("minecraft:crossbow") && !effects(use.stack(), version).canSprint()))
+            discardUnconfirmedCrop();
     }
 
     /** A ClientboundEntityEvent(9) for the local player is sent; Player#handleEntityEvent completes the use on it. */
@@ -390,6 +406,8 @@ public final class ClientItemUseState {
                     SimItemStack held = lastCrop.stack();
                     merge(next, new Use(use.hand(), held.copy(), nextRemaining(use.remaining()), held));
                 }
+                // BrushItem#onUseTick releases once no ticks remain, so a possible brush use ends without a packet.
+                if (openUntilSwing && use.remaining() < 0 && use.stack().is("minecraft:brush")) continue;
                 // Minecraft.tick syncs the selected slot BEFORE handleKeybinds. Selection
                 // during keybinds can therefore be unreported for this tick (and scroll
                 // can restore it before the next sync). Only inventory-proven stacks apply.
@@ -626,6 +644,7 @@ public final class ClientItemUseState {
     public void reset() {
         release();
         restarts.clear();
+        shotCrossbow = null;
         ended = List.of();
         endedPending = false;
         lastPreparedTick = Integer.MIN_VALUE;

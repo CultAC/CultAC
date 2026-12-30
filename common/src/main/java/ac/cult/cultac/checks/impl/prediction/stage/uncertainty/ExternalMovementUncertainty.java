@@ -45,9 +45,22 @@ public final class ExternalMovementUncertainty {
         MovementTrace trace = result.getValidMovements() == null
                 ? null
                 : result.getValidMovements().getClosestTrace();
-        return trace != null && Riptide.lifted(context, trace.position())
+        if (trace == null) return delta;
+        return Riptide.lifted(context, trace.position())
                 ? delta.subtract(0.0D, context.getRiptideGroundLift(), 0.0D)
-                : delta;
+                : liftFromFloor(player, context, trace, delta);
+    }
+
+    /**
+     * {@code delta} with its lift measured from the floor that stopped the travel's fall. A lift a ceiling cuts is
+     * shorter than the pass's, and its envelope alone puts the travel's end inside that floor.
+     */
+    private static Vec3 liftFromFloor(CultPlayer player, SimulationContext context, MovementTrace trace, Vec3 delta) {
+        Vec3 movement = trace.preCollisionMovement();
+        if (delta.y <= 0.0D || movement == null || movement.y >= 0.0D) return delta;
+        Vec3 travel = Collisions.collide(player, context.getFromActualPose(), 0.0D, movement.y, 0.0D, false);
+        double lift = context.getPacketMovement().y - travel.y;
+        return lift >= 0.0D && lift < delta.y ? new Vec3(delta.x, lift, delta.z) : delta;
     }
 
     /** The reported box in the pose Player#updatePlayerPose left at the travel's end, before the shoves. */
@@ -98,6 +111,34 @@ public final class ExternalMovementUncertainty {
         return sideways && player.compensatedWorld.pistons.clearedGround()
                 ? DesyncStatus.FALSE
                 : groundAfterShoveUp(player, context, ground, before, velocities);
+    }
+
+    /**
+     * Starts the travel of the vehicle a Java client controls where the piston pass before it left it, when that pass
+     * shoved it straight up and the travel ends the move from there.
+     */
+    public static void startTravelAfterShoveUp(
+            CultPlayer player, SimulationContext context, Collection<Vec3> velocities) {
+        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
+        if (pistons.reportsAfterBlockEntities() || !pistons.hasTickEndPistons()) return;
+        SimpleCollisionBox push = pistons.pushOnLastClientTick(context.getFromActualPose());
+        if (push.maxY <= 0.0D
+                || push.minY != 0.0D
+                || push.minX != 0.0D
+                || push.maxX != 0.0D
+                || push.minZ != 0.0D
+                || push.maxZ != 0.0D) return;
+        Vec3 shove = new Vec3(0.0D, push.maxY, 0.0D);
+        // PistonMovingBlockEntity#moveEntityByPiston is an Entity#move, which a block above the vehicle cuts.
+        if (Collisions.collide(player, context.getFromActualPose(), 0.0D, shove.y, 0.0D, false).y != shove.y) return;
+        // AbstractBoat#floatBoat takes gravity before Entity#move, LivingEntity#travel after it.
+        double gravity = context.getVehicle().isBoat() ? context.getGravity() : 0.0D;
+        for (Vec3 velocity : velocities) {
+            if (holdsShoveUp(player, context, shove, velocity.y - gravity, context.getPacketMovement())) {
+                context.setPistonShoveBeforeTravel(shove);
+                return;
+            }
+        }
     }
 
     /**

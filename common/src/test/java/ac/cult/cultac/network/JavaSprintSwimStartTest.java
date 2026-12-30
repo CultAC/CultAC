@@ -781,7 +781,7 @@ class JavaSprintSwimStartTest {
     }
 
     /** Self entity data carrying the shared flags, applied by its trailing proof between client ticks. */
-    private static void sharedFlags(JavaTickFixture f, byte flags) {
+    static void sharedFlags(JavaTickFixture f, byte flags) {
         var packet = new EntityMetadata(
                 f.player.entityID,
                 List.of(new EntityMetadata.Entry(

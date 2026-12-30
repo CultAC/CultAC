@@ -37,7 +37,6 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.debug.Debuggable;
-import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
@@ -61,7 +60,6 @@ public final class CompensatedVehicleState implements Debuggable {
     private static final double SADDLE_HAND_OVER_REPORT_EPSILON = 1.0E-6D;
     /** One second of moves, whatever latency the client's answers claim. */
     private static final int MAX_REMOVED_VEHICLE_MOVES = 20;
-    private static final int REMOVED_VEHICLE_JITTER_MOVES = 5;
 
     private final CultPlayer player;
     private final CompensatedEntities entities;
@@ -956,9 +954,7 @@ public final class CompensatedVehicleState implements Debuggable {
     public void serverVehicleRemovalSent(int vehicleId, int transaction) {
         removedVehicleId = vehicleId;
         removedVehicleTransaction = transaction;
-        removedVehicleMovesLeft = Math.min(
-                MAX_REMOVED_VEHICLE_MOVES,
-                CultMath.ceil(player.getTransactionPing() / 50.0D) + REMOVED_VEHICLE_JITTER_MOVES);
+        removedVehicleMovesLeft = MAX_REMOVED_VEHICLE_MOVES;
         if (hasPendingServerDismount()) return;
         if (player.isBedrockMovement()) clearServerVehicle();
         else forgetServerVehicle();
@@ -974,9 +970,15 @@ public final class CompensatedVehicleState implements Debuggable {
         }
     }
 
-    /** Whether the server has sent the removal of {@code vehicle}, the player's ride until the client handles it. */
+    /**
+     * Whether the server has sent the removal of {@code vehicle}, on which it last seated the player, and the client
+     * has not answered it. The seat itself may still be unanswered.
+     */
     public boolean removalSentOf(PacketEntity vehicle) {
-        return ridesRemovedVehicle(vehicle);
+        return !player.isBedrockMovement()
+                && removedVehicleId != null
+                && removedVehicleId == vehicle.getEntityId()
+                && player.lastTransactionReceived.get() < removedVehicleTransaction;
     }
 
     /** Whether the client still moves {@code vehicle}, whose removal and the player's next seat the server has sent. */
@@ -986,7 +988,7 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /**
      * Whether the client steers {@code vehicle}, whose removal the server has sent, until it handles that removal. A
-     * client that withholds its answer gets no more moves than its latency explains.
+     * client that withholds its answer gets {@link #MAX_REMOVED_VEHICLE_MOVES} moves.
      */
     public boolean drivesRemovedVehicle(@Nullable PacketEntity vehicle) {
         return removedVehicleMovesLeft > 0
@@ -1001,12 +1003,7 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     private boolean ridesRemovedVehicle(@Nullable PacketEntity vehicle) {
-        return !player.isBedrockMovement()
-                && vehicle != null
-                && removedVehicleId != null
-                && removedVehicleId == vehicle.getEntityId()
-                && player.lastTransactionReceived.get() < removedVehicleTransaction
-                && vehicle == entities.playerEntity.getRiding();
+        return vehicle != null && removalSentOf(vehicle) && vehicle == entities.playerEntity.getRiding();
     }
 
     private void forgetServerVehicle() {

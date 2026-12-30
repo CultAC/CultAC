@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
@@ -18,8 +19,12 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -143,6 +148,42 @@ class TeleportSkippedZeroMoveTest {
             Vec3 at = ABOVE_FLOOR.add(0, RESTING_Y * COBWEB_Y, 0);
             assertClean(move(f, at, false), "late multiplier");
             assertFlags(move(f, at.add(0, RESTING_Y * COBWEB_Y, 0), false), "second late multiplier");
+        }
+    }
+
+    /** The teleport sets no velocity, but moveRelative still adds input before Entity#move. */
+    @Test
+    void walkingOutOfAWebConsumesItsMultiplierOnTheAcceptTick() throws Exception {
+        try (var f = inCobweb(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
+            var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);
+            f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, food);
+            f.player.clientItemUse.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
+            Vec3 to = new Vec3(2.5, FLOOR_Y + 0.00275, 2.5);
+            f.teleport(to, new RelativeFlag(0));
+            f.input(FORWARD);
+            Vec3 accept = to.add(0, 0, GROUND_WALK * 0.2F * 0.25);
+            assertClean(move(f, accept, false), "web on accept");
+            var carry = (JavaPredictionCarry)
+                    f.player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
+            assertFalse(carry.states().isEmpty());
+            assertTrue(carry.states().stream().allMatch(state -> state.stuckSpeed() == null), carry::toString);
+            double air = AIR_WALK * 0.2F;
+            Vec3 landed = new Vec3(accept.x, FLOOR_Y, accept.z + air);
+            PredictionResult fall = move(f, landed, true);
+            assertClean(fall, "free fall");
+            assertClean(move(f, landed.add(0, 0, air * 0.91F + GROUND_WALK * 0.2F), true), "walk");
+        }
+    }
+
+    @Test
+    void walkingOnAcceptCannotDelayTheWebUntilTheFall() throws Exception {
+        try (var f = inCobweb()) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            f.input(FORWARD);
+            Vec3 at = ABOVE_FLOOR.add(0, 0, GROUND_WALK * 0.25);
+            assertClean(move(f, at, false), "web on accept");
+            f.input(NO_KEYS);
+            assertFlags(move(f, at.add(0, RESTING_Y * COBWEB_Y, 0), false), "second web");
         }
     }
 

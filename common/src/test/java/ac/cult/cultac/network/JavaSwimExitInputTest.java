@@ -41,6 +41,37 @@ class JavaSwimExitInputTest {
     private static final double SPRINT = (double) 0.98F * (double) 0.13F;
 
     @Test
+    void standingAfterSwimClipsForwardInputAgainstAnUpperBlock() throws Exception {
+        PredictionResult result = upperWall(true, 0);
+        assertEquals(Pose.STANDING, result.getSimulationContext().getOtherPose());
+        assertFalse(result.hasFlag(InputKeys.class), describe(result));
+    }
+
+    @Test
+    void aCertainSwimCannotUseTheUpperWall() throws Exception {
+        PredictionResult result = upperWall(false, 0);
+        assertTrue(result.hasFlag(InputKeys.class), describe(result));
+    }
+
+    @Test
+    void stoppingBeforeTheUpperWallIsNotACollision() throws Exception {
+        PredictionResult result = upperWall(true, -0.02);
+        assertTrue(result.hasFlag(InputKeys.class), describe(result));
+    }
+
+    private static PredictionResult upperWall(boolean mayHaveEnded, double extra) throws Exception {
+        try (var f = leftWater(mayHaveEnded)) {
+            var world = f.player.compensatedWorld;
+            world.updateBlock(new BlockPos(0, FLOOR_Y + 1, 1), BlockIds.STONE.defaultState());
+            for (int i = 0; i < 3; i++) world.removeInvalidPistonLikeStuff(0);
+            if (mayHaveEnded) f.player.swimState.onPoseUpdated(Pose.STANDING);
+            f.place(new Vec3(0.5, FLOOR_Y, 0.64), GROUNDED);
+            f.player.xRot = -45;
+            return f.tick(new Vec3(0.5 + SPRINT / Math.sqrt(2), FLOOR_Y, 1 - (double) 0.3F + extra), true);
+        }
+    }
+
+    @Test
     void aSwimThatMayHaveEndedMovesAtTheFullInput() throws Exception {
         try (var f = leftWater(true)) {
             PredictionResult result = sprint(f, 1.0D);
@@ -125,6 +156,32 @@ class JavaSwimExitInputTest {
                 boolean settled = version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_3;
                 assertEquals(!settled, f.player.swimState.mayHaveEnded(), version + " " + describe(result));
                 assertEquals(!settled, f.player.swimState.swimming(), version + " " + describe(result));
+            }
+        }
+    }
+
+    /**
+     * Water at the standing eye alone. The next Entity#updateSwimming starts a swim on the eye this tick found, which is
+     * in water only for a client that already left the swimming pose.
+     */
+    @Test
+    void theEyeOutOfTheSwimMayStartTheNextOne() throws Exception {
+        for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3)) {
+            for (boolean open : new boolean[] {true, false}) {
+                String name = version + (open ? " open" : " held");
+                try (var f = swimming(version, FLOOR_Y + 1, FLOOR_Y + 1)) {
+                    f.water(new BlockPos(6, FLOOR_Y, -2), new BlockPos(10, FLOOR_Y + 2, 2));
+                    if (open) f.player.swimState.onPoseUpdated(Pose.STANDING);
+                    PredictionResult ended = f.tick(SWIM_AT, true);
+                    assertFalse(f.player.swimState.swimming(), name + " " + describe(ended));
+
+                    f.place(DRY_AT, GROUNDED);
+                    PredictionResult next = f.tick(DRY_AT, true);
+                    var world = next.getSimulationContext().getWorldData();
+                    assertEquals(open, world.isUnderwater(), name + " " + describe(next));
+                    assertEquals(open, world.isSwimming(), name + " " + describe(next));
+                    assertEquals(open, world.isSwimMayHaveEnded(), name + " " + describe(next));
+                }
             }
         }
     }

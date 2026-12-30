@@ -37,6 +37,7 @@ class JavaClimbCarryLevitationTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final double SLIDE = -0.15F;
     private static final double GRAVITY_CLIMB = (0.2 - 0.08) * 0.98F;
+    private static final double FLOATING_CLIMB = 0.2 * 0.98F;
     // LivingEntity#travelInWater: the climbing 0.2, its 0.8F and a sixteenth of gravity, whatever the effects.
     private static final double WATER_CLIMB = 0.2 * 0.8F - 0.08 / 16.0;
     // Against the north-facing ladder's plate at z = 13/16, well above the floor.
@@ -112,6 +113,26 @@ class JavaClimbCarryLevitationTest {
             slide(f);
             f.pongThrough(add(f, LEVITATION, 1));
             assertRejected(rise(f, climb(1)), "VerticalOffset");
+        }
+    }
+
+    /** LivingEntity#travelInAir takes the gravity of its own tick off the 0.2. */
+    @Test
+    void newGravityStartsWithTheTickThatHandlesIt() throws Exception {
+        try (var f = onALadder()) {
+            var self = f.player.compensatedEntities.getSelf();
+            slide(f);
+            self.gravity = 0.0;
+            assertExact(rise(f, GRAVITY_CLIMB));
+            assertExact(rise(f, FLOATING_CLIMB));
+            self.gravity = 0.08;
+            assertExact(rise(f, FLOATING_CLIMB));
+            assertExact(rise(f, GRAVITY_CLIMB));
+        }
+        try (var f = onALadder()) {
+            slide(f);
+            f.player.compensatedEntities.getSelf().gravity = 0.0;
+            assertRejected(rise(f, FLOATING_CLIMB), "VerticalOffset");
         }
     }
 
