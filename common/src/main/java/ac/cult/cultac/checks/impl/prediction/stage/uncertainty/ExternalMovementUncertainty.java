@@ -45,9 +45,22 @@ public final class ExternalMovementUncertainty {
         MovementTrace trace = result.getValidMovements() == null
                 ? null
                 : result.getValidMovements().getClosestTrace();
-        return trace != null && Riptide.lifted(context, trace.position())
+        if (trace == null) return delta;
+        return Riptide.lifted(context, trace.position())
                 ? delta.subtract(0.0D, context.getRiptideGroundLift(), 0.0D)
-                : delta;
+                : liftFromFloor(player, context, trace, delta);
+    }
+
+    /**
+     * {@code delta} with its lift measured from the floor that stopped the travel's fall. A lift a ceiling cuts is
+     * shorter than the pass's, and its envelope alone puts the travel's end inside that floor.
+     */
+    private static Vec3 liftFromFloor(CultPlayer player, SimulationContext context, MovementTrace trace, Vec3 delta) {
+        Vec3 movement = trace.preCollisionMovement();
+        if (delta.y <= 0.0D || movement == null || movement.y >= 0.0D) return delta;
+        Vec3 travel = Collisions.collide(player, context.getFromActualPose(), 0.0D, movement.y, 0.0D, false);
+        double lift = context.getPacketMovement().y - travel.y;
+        return lift >= 0.0D && lift < delta.y ? new Vec3(delta.x, lift, delta.z) : delta;
     }
 
     /** The reported box in the pose Player#updatePlayerPose left at the travel's end, before the shoves. */
