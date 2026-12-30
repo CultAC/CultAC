@@ -4318,6 +4318,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             context.setStriderInLavaBeforeTick(
                     strider.inLavaBeforeTick(player.packetStateData.acceptedClientTick));
         context.setLevitationAmplifier(player.compensatedEntities.getLevitationAmplifier());
+        PacketEntity travelling = player.compensatedEntities.getEntityInControl();
+        context.setGravity(travelling.hasGravity ? travelling.gravity : 0.0D);
         DesyncStatus contextLastOnGround = riding == null
                 ? ExternalMovementUncertainty.groundAfterShove(
                         player, context, this.lastOnGround, this.groundBeforePistonPass, this.validPlayerStartingVels)
