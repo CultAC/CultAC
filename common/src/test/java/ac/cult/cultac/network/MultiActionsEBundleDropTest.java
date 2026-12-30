@@ -1,12 +1,15 @@
 package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.MutableBundleContents;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -19,6 +22,7 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -39,6 +43,133 @@ class MultiActionsEBundleDropTest {
     }
 
     private static final Vec3 STANDING = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
+    /** Using ticks, counted from the use tick, on which a bundle that still holds a stack drops one. */
+    private static final Set<Integer> DROP_TICKS = Set.of(0, 12, 14);
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void theDropSwingOfTheUseTickIsNotFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.MAIN_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(0, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aDropSwingOnEachDropTickOfAHeldBundleIsNotFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.OFF_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            for (int tick = 1; tick <= 14; tick++) {
+                if (DROP_TICKS.contains(tick)) swing(f, check, Hand.MAIN_HAND);
+                f.tick(STANDING, true);
+            }
+            assertEquals(0, check.violations);
+            assertTrue(bundleItems(f).isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aThirdSwingInTheUseTickIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.MAIN_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwingOnAHeldTickThatDropsNothingIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.OFF_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            for (int tick = 1; tick <= 13; tick++) {
+                if (tick == 10 || tick == 12 || tick == 13) swing(f, check, Hand.MAIN_HAND);
+                f.tick(STANDING, true);
+            }
+            assertEquals(2, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwingAfterTheBundleRanOutIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.OFF_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            for (int tick = 1; tick <= 16; tick++) {
+                if (DROP_TICKS.contains(tick) || tick == 16) swing(f, check, Hand.MAIN_HAND);
+                f.tick(STANDING, true);
+            }
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwingOnTheTickBeforeTheFirstHeldDropIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.OFF_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            holdThrough(f, 1, 10);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+            assertEquals(2, bundleItems(f).size());
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+            assertEquals(1, bundleItems(f).size());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void heldTicksWithoutMovementKeepTheDropSchedule(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.OFF_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tickEnd();
+            for (int tick = 1; tick <= 14; tick++) {
+                if (DROP_TICKS.contains(tick) || tick == 13) swing(f, check, Hand.MAIN_HAND);
+                f.tickEnd();
+                f.resetTimerBalances();
+            }
+            assertEquals(1, check.violations);
+            assertTrue(bundleItems(f).isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHotbarSwitchAwayFromTheBundleStopsItsDrops(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.MAIN_HAND, 3);
+            var storage = f.player.getInventory().inventory.getInventoryStorage();
+            storage.setItem(Inventory.HOTBAR_OFFSET + 1, ItemUtil.modelItems().stack("minecraft:stone", 1));
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            holdThrough(f, 1, 10);
+            f.selectHotbarSlot(1);
+            f.tick(STANDING, true);
+            int flagsIfUsing = f.player.isClientUsingItem() ? 1 : 0;
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(flagsIfUsing, check.violations);
+            assertEquals(2, bundleItems(hotbar(f, 0)).size());
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(Client.class)
@@ -56,6 +187,103 @@ class MultiActionsEBundleDropTest {
             f.tick(STANDING, true);
             assertEquals(2, bundleItems(hotbar(f, 0)).size());
             assertEquals(2, bundleItems(hotbar(f, 1)).size());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwitchToAnotherKindOfBundleStopsTheDrops(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.MAIN_HAND, "minecraft:red_bundle", 3);
+            var storage = f.player.getInventory().inventory.getInventoryStorage();
+            storage.setItem(Inventory.HOTBAR_OFFSET + 1, bundle("minecraft:bundle", 3));
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            holdThrough(f, 1, 10);
+            f.selectHotbarSlot(1);
+            f.tick(STANDING, true);
+            assertFalse(f.player.bundleDrops.takeDropSwing(f.player));
+            f.tick(STANDING, true);
+            assertEquals(2, bundleItems(hotbar(f, 0)).size());
+            assertEquals(3, bundleItems(hotbar(f, 1)).size());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aServerSlotUpdateThatRefillsTheBundleDropsAgain(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.OFF_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            for (int tick = 1; tick <= 15; tick++) {
+                if (DROP_TICKS.contains(tick)) swing(f, check, Hand.MAIN_HAND);
+                f.tick(STANDING, true);
+            }
+            assertTrue(bundleItems(f).isEmpty());
+            f.player.getInventory()
+                    .applySlotCorrection(
+                            new InventoryPackets.Slot(0, 1, Inventory.SLOT_OFFHAND, bundle("minecraft:bundle", 2)),
+                            0);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(0, check.violations);
+            assertEquals(1, bundleItems(f).size());
+            f.tick(STANDING, true);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(0, check.violations);
+            assertTrue(bundleItems(f).isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void theDropSwingsOfADyedBundleAreNotFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.OFF_HAND, "minecraft:red_bundle", 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            for (int tick = 1; tick <= 14; tick++) {
+                if (DROP_TICKS.contains(tick)) swing(f, check, Hand.MAIN_HAND);
+                f.tick(STANDING, true);
+            }
+            assertEquals(0, check.violations);
+            assertTrue(bundleItems(f).isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aRejectedTickEndDoesNotMoveTheNextDrop(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundle(f, Hand.OFF_HAND, 3);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            holdThrough(f, 1, 9);
+            assertTrue(rejectedTickEnd(f));
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+            f.tick(STANDING, true);
+            assertEquals(2, bundleItems(f).size());
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+            assertEquals(1, bundleItems(f).size());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void theDropSwingOfAUseThatStaleServerFlagsRestartAfterAReleaseIsNotFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            releasedThenRestarted(f);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(0, check.violations);
+            assertEquals(1, bundleItems(hotbar(f, 1)).size());
         }
     }
 
@@ -81,6 +309,49 @@ class MultiActionsEBundleDropTest {
             swing(f, check, Hand.MAIN_HAND);
             f.tick(STANDING, true);
             assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwingAfterAServerRestartOfAnotherItemIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            f.releaseUsingItem();
+            f.tick(STANDING, true);
+            f.selectHotbarSlot(4);
+            f.tick(STANDING, true);
+            SpinAttackDamageTest.livingFlags(f, (byte) 1, true);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwingAfterSwitchingAwayFromAServerRestartedBundleIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            releasedThenRestarted(f);
+            f.selectHotbarSlot(0);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void serverFlagsWhileTheClientStillUsesTheBundleRestartNothing(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            holdThrough(f, 1, 3);
+            SpinAttackDamageTest.livingFlags(f, (byte) 1, true);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+            assertEquals(2, bundleItems(hotbar(f, 1)).size());
         }
     }
 
@@ -174,6 +445,19 @@ class MultiActionsEBundleDropTest {
     /** Held ticks {@code first} to {@code last}, counted from the use tick, each with its movement and no swing. */
     private static void holdThrough(JavaTickFixture f, int first, int last) {
         for (int tick = first; tick <= last; tick++) f.tick(STANDING, true);
+    }
+
+    /** A client_tick_end that DumbTimer rejects; whether it was rejected. */
+    private static boolean rejectedTickEnd(JavaTickFixture f) throws Exception {
+        // MovementGate#insideUnloadedChunk: the client has answered a ping sent after its chunk.
+        f.pongThrough(Math.max(1, f.player.lastTransactionSent.get()));
+        DumbTimer timer = f.player.checkManager.getListener(DumbTimer.class);
+        JavaTickFixture.setField(DumbTimer.class, timer, "limitAbuseOverPing", 1_000_000_000L);
+        JavaTickFixture.setField(DumbTimer.class, timer, "balance", (double) System.nanoTime());
+        var event = f.event(ServerboundPackets.CLIENT_TICK_END, ServerboundPackets.CLIENT_TICK_END.opaqueValue());
+        f.listener.processClientTickEndReceive(event, f.player);
+        f.resetTimerBalances();
+        return event.isCancelled();
     }
 
     private static void swing(JavaTickFixture f, MultiActionsE check, Hand hand) {

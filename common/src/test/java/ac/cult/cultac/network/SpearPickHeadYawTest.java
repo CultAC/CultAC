@@ -47,6 +47,19 @@ class SpearPickHeadYawTest {
     @EnumSource(
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aDigPickedWithTheSpearBeforeTheSlotChangeFollowsTheHead(ClientVersion version) throws Exception {
+        try (var t = new Turned(version, SPEAR)) {
+            t.dig(AHEAD);
+            t.select(PICKAXE);
+            t.endTick();
+            assertEquals(0, t.dug.getViolations());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
     void aPlacementPickedWithTheSpearBeforeTheSlotChangeFollowsTheHead(ClientVersion version) throws Exception {
         try (var t = new Turned(version, SPEAR)) {
             t.select(STONE);
@@ -95,6 +108,19 @@ class SpearPickHeadYawTest {
             t.place(ASIDE);
             t.endTick();
             assertEquals(1, t.placed.getViolations());
+        }
+    }
+
+    /** The tick's aiStep turned the head to the look it sent. */
+    @Test
+    void theNextTickPicksAlongTheTurnedHead() throws Exception {
+        try (var t = new Turned(ClientVersion.V_26_3, SPEAR)) {
+            t.endTick();
+            t.endTick();
+            t.dig(AHEAD);
+            t.select(PICKAXE);
+            t.endTick();
+            assertEquals(1, t.dug.getViolations());
         }
     }
 

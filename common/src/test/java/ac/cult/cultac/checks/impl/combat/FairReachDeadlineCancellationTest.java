@@ -39,6 +39,41 @@ class FairReachDeadlineCancellationTest {
     private static final int TARGET = 3000;
 
     @Test
+    void transactionWinCancelsTheDeadlineBeforeItCanEnterTheModel() {
+        try (Fixture f = new Fixture()) {
+            f.fairReach.max_ping_compensation = 0;
+            f.move(1);
+            f.acknowledge();
+            assertEquals(1, f.target().targetX);
+            f.target().lerpTicks = 0;
+            f.platform.modelEntries = 0;
+
+            f.channel.runScheduledPendingTasks();
+
+            assertEquals(0, f.platform.modelEntries, "an acknowledged move leaves no timeout model callback");
+            assertEquals(0, f.target().lerpTicks, "cancelling does not restart interpolation");
+        }
+    }
+
+    @Test
+    void deadlineWinStillAppliesExactlyOnce() {
+        try (Fixture f = new Fixture()) {
+            f.fairReach.max_ping_compensation = 0;
+            f.move(1);
+            f.platform.modelEntries = 0;
+            f.channel.runScheduledPendingTasks();
+            assertEquals(1, f.platform.modelEntries);
+            assertEquals(1, f.target().targetX);
+            assertEquals(3, f.target().lerpTicks);
+
+            f.target().lerpTicks = 0;
+            f.acknowledge();
+            f.channel.runScheduledPendingTasks();
+            assertEquals(0, f.target().lerpTicks, "the later receipt must not restart interpolation");
+        }
+    }
+
+    @Test
     void alreadyAnsweredProofDoesNotScheduleADeadline() {
         try (Fixture f = new Fixture()) {
             CapturedDeadline timer = f.captureDeadline(null);
@@ -47,6 +82,23 @@ class FairReachDeadlineCancellationTest {
 
             assertEquals(1, f.target().targetX);
             verify(timer.executor, never()).schedule(any(Callable.class), anyLong(), eq(TimeUnit.MILLISECONDS));
+        }
+    }
+
+    @Test
+    void aDequeuedDeadlineAfterTheReceiptDoesNotEnterTheModel() throws Exception {
+        try (Fixture f = new Fixture()) {
+            CapturedDeadline timer = f.captureDeadline(null);
+            f.move(1);
+            f.acknowledge();
+            verify(timer.future).cancel(false);
+            f.target().lerpTicks = 0;
+            f.platform.modelEntries = 0;
+
+            timer.callbacks.getFirst().call();
+
+            assertEquals(0, f.platform.modelEntries, "a dequeued callback checks whether its proof already won");
+            assertEquals(0, f.target().lerpTicks);
         }
     }
 
@@ -93,6 +145,26 @@ class FairReachDeadlineCancellationTest {
             assertEquals(0, f.target().targetX);
             f.acknowledge();
             assertEquals(1, f.target().targetX);
+        }
+    }
+
+    @Test
+    void overdueDeadlinesKeepTheirOrderRelativeToAnotherExecutorTask() {
+        try (Fixture f = new Fixture()) {
+            f.fairReach.max_ping_compensation = 10;
+            f.move(1);
+            List<Double> observed = new ArrayList<>();
+            f.channel.eventLoop().schedule(() -> observed.add(f.target().targetX), 15, TimeUnit.MILLISECONDS);
+            f.fairReach.max_ping_compensation = 20;
+            f.move(2);
+            f.channel.advanceTimeBy(30, TimeUnit.MILLISECONDS);
+            f.channel.runScheduledPendingTasks();
+
+            assertEquals(List.of(1.0), observed, "a delayed executor must not batch a later move ahead of a reader");
+            assertEquals(2, f.target().targetX);
+            f.target().lerpTicks = 0;
+            f.acknowledge();
+            assertEquals(0, f.target().lerpTicks);
         }
     }
 

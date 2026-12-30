@@ -47,6 +47,19 @@ class BadPacketsOKeepAliveTest {
     }
 
     @Test
+    void eachRepeatedServerChallengeAllowsOneReply() throws Exception {
+        try (var f = new Fixture()) {
+            f.send(Long.MIN_VALUE);
+            f.send(Long.MIN_VALUE);
+            f.reply(Long.MIN_VALUE);
+            f.reply(Long.MIN_VALUE);
+            assertEquals(0, f.check.getViolations());
+            f.reply(Long.MIN_VALUE);
+            assertEquals(1, f.check.getViolations());
+        }
+    }
+
+    @Test
     void cleanupNeedsBothTheTrailingPongAndAFollowingTickEnd() throws Exception {
         try (var f = new Fixture()) {
             int firstProof = f.send(1);
@@ -66,6 +79,22 @@ class BadPacketsOKeepAliveTest {
     }
 
     @Test
+    void noProofDoesNotInventAnExpiry() throws Exception {
+        try (var f = new Fixture()) {
+            // A transition can prevent KeepAliveProcessor from sending a trailing transaction.
+            var packet = new ClientboundKeepAlive(1);
+            var event = new PacketSendEvent<>(
+                    f.network.user, ConnectionPhase.PLAY, ClientboundPackets.KEEP_ALIVE, packet, false);
+            f.check.onKeepAlive(event, f.network.player, packet);
+            event.tasksAfter().forEach(Runnable::run);
+            f.prove(100);
+            f.tickEnd();
+            f.reply(1);
+            assertEquals(0, f.check.getViolations());
+        }
+    }
+
+    @Test
     void tickProgressRetiresUnansweredIdsInsteadOfAccumulatingThem() throws Exception {
         try (var f = new Fixture()) {
             for (int i = 0; i < 256; i++) {
@@ -77,6 +106,17 @@ class BadPacketsOKeepAliveTest {
                 assertEquals(0, f.pending());
             }
             assertEquals(0, f.check.getViolations());
+        }
+    }
+
+    @Test
+    void noTickProgressDoesNotEvictOlderIdsAtAnArbitrarySize() throws Exception {
+        try (var f = new Fixture()) {
+            for (int i = 0; i < 128; i++) f.send(i);
+            f.prove(f.network.player.lastTransactionSent.get());
+            for (int i = 127; i >= 0; i--) f.reply(i);
+            assertEquals(0, f.check.getViolations());
+            assertEquals(0, f.pending());
         }
     }
 

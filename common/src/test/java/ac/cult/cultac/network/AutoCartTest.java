@@ -20,6 +20,7 @@ import ac.cult.cultac.checks.impl.combat.AutoCartCycle;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ProtocolResolutionException;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -40,6 +41,55 @@ import org.junit.jupiter.api.function.Executable;
  * match, and every hand ends up holding the same stacks, so neither changes a packet.
  */
 class AutoCartTest {
+    /** A real sequence: [slot, use_item_on rail at y 63, slot, use_item_on cart at y 64] in one client tick. */
+    @Test
+    void aRailThenACartFromOneHandInOneTickIsFlagged() throws Exception {
+        var observed = withAndWithout(w -> {
+            railThenCart(w);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cart_and_switch");
+        assertTrue(observed.getFirst().contains("hand=MAIN_HAND"), observed.toString());
+    }
+
+    /** A real sequence: [slot, use_item_on cart, slot, use_item crossbow] in one client tick. */
+    @Test
+    void aCartThenAShotFromOneHandInOneTickIsFlagged() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cart_and_switch");
+    }
+
+    @Test
+    void anOffHandCartThenAnOffHandShotInOneTickIsFlagged() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.holdOffHand(CartTickFixture.item(CART));
+            w.useOn(Hand.OFF_HAND, ON_RAIL, Direction.UP);
+            // The swap a cheat makes without a swap packet.
+            w.holdOffHand(CartTickFixture.chargedCrossbow());
+            w.useItem(Hand.OFF_HAND);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cart_and_switch");
+        assertTrue(observed.getFirst().contains("hand=OFF_HAND"), observed.toString());
+    }
+
+    @Test
+    void aMainHandRailAndAnOffHandCartOnTwoSpotsInOneTickAreFlagged() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.holdOffHand(CartTickFixture.item(CART));
+            w.useOnFloor();
+            w.useOn(Hand.OFF_HAND, ON_RAIL, Direction.UP);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cart_two_spots");
+    }
+
     @Test
     void anotherUseOnAnotherSpotAfterACartIsFlagged() throws Exception {
         var observed = withAndWithout(w -> {
@@ -47,6 +97,18 @@ class AutoCartTest {
             w.select(CART_SLOT);
             w.useOnRail();
             w.useOn(Hand.OFF_HAND, FLOOR.offset(1, 0, 0), Direction.UP);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cart_two_spots");
+    }
+
+    @Test
+    void aCartOnAnotherFaceOfTheSameBlockIsFlagged() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.holdOffHand(CartTickFixture.item(CART));
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.useOn(Hand.OFF_HAND, ON_RAIL, Direction.NORTH);
             w.tickEnd();
         });
         assertShapes(observed, "cart_two_spots");
@@ -63,6 +125,17 @@ class AutoCartTest {
         assertShapes(observed, "cart_and_switch");
     }
 
+    @Test
+    void eachTickIsFlagged() throws Exception {
+        var observed = withAndWithout(w -> {
+            railThenCart(w);
+            w.tickEnd();
+            railThenCart(w);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cart_and_switch", "cart_and_switch");
+    }
+
     /**
      * The fastest vanilla play: a rail, a cart on it the next tick, and the next tick a crossbow fired at the rail,
      * whose use_item_on passes before its use_item. Only the cycle is observed.
@@ -70,6 +143,39 @@ class AutoCartTest {
     @Test
     void aRailACartAndAShotOnThreeTicksAreSilent() throws Exception {
         var observed = withAndWithout(AutoCartTest::vanillaCycle);
+        assertShapes(observed);
+    }
+
+    @Test
+    void turningDuringACycleIsSilent() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.look(0, 0);
+            w.useOnFloor();
+            w.tickEnd();
+            w.select(CART_SLOT);
+            w.look(30, 0);
+            w.useOnRail();
+            w.tickEnd();
+            w.select(CROSSBOW_SLOT);
+            w.look(36, 8);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        });
+        assertShapes(observed);
+    }
+
+    @Test
+    void aShotAfterTwoCartsOnEarlierTicksIsSilent() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.idle(5);
+            w.useOnRail();
+            w.tickEnd();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        });
         assertShapes(observed);
     }
 
@@ -101,6 +207,26 @@ class AutoCartTest {
         }));
     }
 
+    @Test
+    void aPoweredRailIsARail() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.put(RAIL_SLOT, CartTickFixture.item("minecraft:powered_rail"));
+            railThenCart(w);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cart_and_switch");
+    }
+
+    @Test
+    void twoCartClicksOnOneSpotInOneTickAreNotFlagged() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.useOnRail();
+            w.tickEnd();
+        }));
+    }
+
     /** A main hand that passes hands the click to the off hand, against the same hit result. */
     @Test
     void aMainHandUseAndAnOffHandCartOnOneBlockInOneTickAreNotFlagged() throws Exception {
@@ -109,6 +235,16 @@ class AutoCartTest {
             w.useOnRail();
             w.useItem(Hand.MAIN_HAND);
             w.useOn(Hand.OFF_HAND, ON_RAIL, Direction.UP);
+            w.tickEnd();
+        }));
+    }
+
+    @Test
+    void aCrossbowFiredAtABlockIsOneHandsItem() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            w.select(CROSSBOW_SLOT);
+            w.useOnRail();
+            w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         }));
     }
@@ -137,6 +273,18 @@ class AutoCartTest {
     }
 
     @Test
+    void theFirstClientWithTickEndsIsJudged() throws Exception {
+        var observed = withAndWithout(
+                () -> new CartTickFixture(
+                        JavaTickFixture.olderHost(ProtocolVersion.V1_21_3, ClientVersion.V_1_21_2)),
+                w -> {
+                    railThenCart(w);
+                    w.tickEnd();
+                });
+        assertShapes(observed, "cart_and_switch");
+    }
+
+    @Test
     void bedrockMovementIsNotJudged() throws Exception {
         assertShapes(withAndWithout(w -> {
             w.f.player.movementPlatform = MovementPlatform.BEDROCK;
@@ -144,6 +292,62 @@ class AutoCartTest {
             w.select(CROSSBOW_SLOT);
             w.useItem(Hand.MAIN_HAND);
             w.f.player.movementPlatform = MovementPlatform.JAVA;
+            w.tickEnd();
+        }));
+    }
+
+    /** ClientTickEndTimeout's tick end is server time, not a client tick: the packets around it are one client tick. */
+    @Test
+    void theWatchdogsTickEndDoesNotSplitAClientTick() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.useOnFloor();
+            w.watchdogTickEnd();
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.tickEnd();
+        });
+        assertShapes(observed, "cart_and_switch");
+    }
+
+    /** The client sent the tick end the timer rejects at the end of a tick it ran. */
+    @Test
+    void aRailAndACartAcrossARejectedTickEndAreTwoTicks() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.useOnFloor();
+            w.rejectedTickEnd();
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.rejectedTickEnd();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        });
+        assertShapes(observed);
+    }
+
+    @Test
+    void aTeleportEndsTheCycle() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.tickEnd();
+            w.teleport();
+            w.tickEnd();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        }));
+    }
+
+    @Test
+    void aRespawnEndsTheCycle() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.tickEnd();
+            cycle(w).onNewLocalPlayer();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         }));
     }
@@ -161,6 +365,22 @@ class AutoCartTest {
         }));
     }
 
+    /** A rejected tick end leaves the teleport it closed in the packet state; the next tick's cart still counts. */
+    @Test
+    void aTeleportInARejectedTickKeepsTheNextTicksCart() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.teleport();
+            w.rejectedTickEnd();
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.tickEnd();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        });
+        assertShapes(observed);
+    }
+
     @Test
     void aHostWithoutTickEndsIsNotJudged() throws Exception {
         assertShapes(withAndWithout(w -> {
@@ -171,6 +391,58 @@ class AutoCartTest {
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         }));
+    }
+
+    @Test
+    void aPlayerExemptFromBothChecksIsNeitherFlaggedNorObserved() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            JavaTickFixture.setField(Check.class, autoCart(w), "exemptPermission", true);
+            JavaTickFixture.setField(Check.class, cycle(w), "exemptPermission", true);
+            railThenCart(w);
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        }));
+    }
+
+    @Test
+    void anInTickShapeIsNotFlaggedWhileExperimentalChecksAreOff() throws Exception {
+        Scenario railThenCart = w -> {
+            railThenCart(w);
+            w.tickEnd();
+        };
+        Outcome off = run(CartTickFixture::new, true, false, railThenCart);
+        Outcome without = run(CartTickFixture::new, false, false, railThenCart);
+        assertEquals(0, off.violations.get("AutoCart").doubleValue());
+        assertEquals(without.flagEvents, off.flagEvents);
+    }
+
+    /** AutoCart stops while no punishments.yml group holds it under skip-unheld-checks; the feeder still runs. */
+    @Test
+    void anUnheldAutoCartIsSilent() throws Exception {
+        var observed = withAndWithout(w -> {
+            autoCart(w).hold(false, true, false);
+            railThenCart(w);
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        });
+        assertShapes(observed);
+    }
+
+    @Test
+    void aHeldAgainAutoCartJudgesFromTheNextUse() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            autoCart(w).hold(false, true, false);
+            w.select(RAIL_SLOT);
+            w.useOnFloor();
+            autoCart(w).hold(true, true, false);
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.tickEnd();
+            railThenCart(w);
+            w.tickEnd();
+        }), "cart_and_switch");
     }
 
     @Test

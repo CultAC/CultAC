@@ -46,6 +46,65 @@ class AutoclickerLimitStalledConnectionTest {
         }
     }
 
+    /** Clicks that arrive in time while their tick ends are held take the held ticks' time. */
+    @Test
+    void clicksAmongHeldTickEndsTakeTheirTimeOnce() throws Exception {
+        for (int[] live : new int[][] {{0, 1}, {1_000, 21}}) {
+            int liveMillis = live[0], burstStep = live[1];
+            try (var services = new RecordConsumerServices();
+                    var f = fixture()) {
+                AutoclickerLimit check = check(f.player);
+                for (int cycle = 0; cycle < 6; cycle++) {
+                    int held = 0;
+                    for (int click = 0; click < 50; click++) {
+                        swing(f.player, check);
+                        int ticks = pass(f.player, check, click, 41);
+                        if (click * 41 >= liveMillis) held += ticks;
+                        else liveTicks(f.player, check, ticks);
+                    }
+                    swing(f.player, check);
+                    for (int tick = 0; tick < held; tick++) tickEnd(f.player, check);
+                    for (int click = 0; click < 49; click++) {
+                        swing(f.player, check);
+                        liveTicks(f.player, check, pass(f.player, check, click, burstStep));
+                    }
+                }
+                assertTrue(check.violations > 0, "live for " + liveMillis + " ms");
+            }
+        }
+    }
+
+    @Test
+    void steadyClicksBeforeAStallLeaveItsTicksTheirTime() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = fixture()) {
+            AutoclickerLimit check = check(f.player);
+            for (int stall = 0; stall < 4; stall++) {
+                for (int tick = 0; tick < 200; tick++) {
+                    if (tick % 10 != 0) swing(f.player, check);
+                    liveTicks(f.player, check, pass(f.player, check, tick, 50));
+                }
+                shift(f.player, check, STALLED_TICKS * 50L);
+                for (int tick = 0; tick < STALLED_TICKS; tick++) {
+                    if (tick % 10 != 0) swing(f.player, check);
+                    tickEnd(f.player, check);
+                }
+            }
+            assertEquals(0, check.violations);
+        }
+    }
+
+    private static void liveTicks(CultPlayer player, AutoclickerLimit check, int ticks) throws Exception {
+        if (ticks > 0) JavaTickFixture.setField(CultPlayer.class, player, "playerClockAtLeast", System.nanoTime());
+        for (int tick = 0; tick < ticks; tick++) tickEnd(player, check);
+    }
+
+    /** Lets the {@code step}th step of {@code millis} pass and returns the client ticks that end in it. */
+    private static int pass(CultPlayer player, AutoclickerLimit check, int step, int millis) throws Exception {
+        shift(player, check, millis);
+        return (step + 1) * millis / 50 - step * millis / 50;
+    }
+
     /** Moves every time the check and the player remember back, as {@code millis} of real time do. */
     static void shift(CultPlayer player, AutoclickerLimit check, long millis) throws Exception {
         long nanos = TimeUnit.MILLISECONDS.toNanos(millis);

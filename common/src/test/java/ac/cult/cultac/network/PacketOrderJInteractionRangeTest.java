@@ -9,8 +9,10 @@ import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
@@ -32,6 +34,11 @@ class PacketOrderJInteractionRangeTest {
     private static final Vec3 SHULKER = new Vec3(0, -2, 2.5);
 
     @Test
+    void attackingAndUsingOnAFireballOutsideInteractionRangeDoesNotFlag() throws Exception {
+        assertEquals(0, violations(EntityTypeIds.FIREBALL, new Vec3(0, 1.12, 4)));
+    }
+
+    @Test
     void attackingAndUsingOnAPigOutsideInteractionRangeDoesNotFlag() throws Exception {
         assertEquals(0, violations(EntityTypeIds.PIG, new Vec3(0, 0, 4)));
     }
@@ -41,9 +48,27 @@ class PacketOrderJInteractionRangeTest {
         assertEquals(1, violations(EntityTypeIds.PIG, new Vec3(0, 0, 3)));
     }
 
+    /** Shulker#makeBoundingBox opens toward the player; Player#isWithinEntityInteractionRange measures the shell. */
+    @Test
+    void attackingAndUsingWithoutInteractingWithAnOpenShulkerInRangeFlags() throws Exception {
+        assertEquals(1, violations(EntityTypeIds.SHULKER, SHULKER, f -> {
+            f.pongThrough(sendPeek(f, 100));
+            ticks(f, 25);
+        }));
+    }
+
     @Test
     void attackingAndUsingOnAClosedShulkerOutsideInteractionRangeDoesNotFlag() throws Exception {
         assertEquals(0, violations(EntityTypeIds.SHULKER, SHULKER, f -> ticks(f, 25)));
+    }
+
+    /** Until the client answers the ping after DATA_PEEK_ID, its peek may lie anywhere the animation has passed. */
+    @Test
+    void attackingAndUsingOnAShulkerThatMayStillBeClosedDoesNotFlag() throws Exception {
+        assertEquals(0, violations(EntityTypeIds.SHULKER, SHULKER, f -> {
+            sendPeek(f, 100);
+            ticks(f, 25);
+        }));
     }
 
     /** Four steps of an unanswered close from fully open leave every peek the client may hold in range. */
@@ -54,6 +79,19 @@ class PacketOrderJInteractionRangeTest {
             ticks(f, 25);
             sendPeek(f, 0);
             ticks(f, 3);
+        }));
+    }
+
+    /**
+     * A wall-attached shulker opening away from the player: every shell its unanswered opening may leave contains the
+     * closed box, which lies within interaction range.
+     */
+    @Test
+    void attackingAndUsingWithoutInteractingWithAShulkerOpeningAwayInRangeFlags() throws Exception {
+        assertEquals(1, violations(EntityTypeIds.SHULKER, new Vec3(3, 0.5, 0), f -> {
+            ((PacketEntityShulker) f.player.compensatedEntities.getEntity(TARGET)).facing = Direction.WEST;
+            sendPeek(f, 100);
+            ticks(f, 25);
         }));
     }
 

@@ -6,16 +6,22 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -94,6 +100,42 @@ class BadPacketsHSequenceTest {
         assertFalse(useOn(Hand.OFF_HAND, 5));
         assertFalse(use(Hand.MAIN_HAND, 6));
         assertEquals(0, check().violations);
+    }
+
+    @Test
+    void aDimensionRespawnRestartsIdsAtItsTrailingProof() {
+        useThrough(5);
+        int nether = ModelRegistryNamesState.defaults().id("minecraft:dimension_type", "minecraft:the_nether");
+        var respawn = new ClientboundRespawn(
+                new PlayerSpawnInfo(nether, "minecraft:the_nether", GameMode.SURVIVAL), (byte) 0);
+        var event = sendEvent(player, ClientboundPackets.RESPAWN, respawn);
+        int proof = player.lastTransactionSent.get() + 1;
+        new PacketPlayerRespawn().onRespawn(event, player, respawn);
+        // ClientPacketListener#handleRespawn replaces the level and may render a loading frame, so the respawn stays
+        // outside a bundle and its ping follows it.
+        assertFalse(event.isBundleRequested());
+        assertInstanceOf(ClientboundPing.class, event.writesAfter().getLast().packet());
+
+        assertFalse(use(Hand.MAIN_HAND, 6), "handled in the old level");
+        assertTrue(use(Hand.MAIN_HAND, 1), "the new level does not exist before the pong");
+        acknowledge(player, proof);
+        assertFalse(use(Hand.MAIN_HAND, 1));
+        assertFalse(use(Hand.MAIN_HAND, 2));
+        assertEquals(1, check().violations);
+        assertTrue(use(Hand.MAIN_HAND, 4), "a skipped id still cancels");
+    }
+
+    @Test
+    void theIdsSentWhileTheCheckDidNotRunAreNotJudged() {
+        useThrough(5);
+        check().hold(false, true);
+        assertFalse(use(Hand.MAIN_HAND, 6));
+        assertFalse(use(Hand.MAIN_HAND, 7));
+        check().hold(true, true);
+        assertFalse(use(Hand.MAIN_HAND, 9));
+        assertFalse(use(Hand.MAIN_HAND, 10));
+        assertEquals(0, check().violations);
+        assertTrue(use(Hand.MAIN_HAND, 12), "a skipped id still cancels");
     }
 
     /** Holds two stone facing the west side of a stone block at (2, 64, 0); returns its state. */

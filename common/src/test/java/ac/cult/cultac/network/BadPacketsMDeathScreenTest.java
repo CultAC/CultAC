@@ -30,6 +30,15 @@ class BadPacketsMDeathScreenTest {
         }
     }
 
+    @Test
+    void respawnWhileAliveStillFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.pongThrough(metadataHealth(f, 20.0F));
+            respawn(f);
+            assertEquals(1, flags(f));
+        }
+    }
+
     /** The respawn button leaves the screen up; "Title Screen" then "Respawn" sends the one that closes it. */
     @Test
     void aSecondRespawnFromTheSameDeathScreenIsAccepted() throws Exception {

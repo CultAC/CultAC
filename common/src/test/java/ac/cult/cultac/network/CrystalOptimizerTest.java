@@ -15,6 +15,8 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsF;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderJ;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderN;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -54,6 +56,7 @@ class CrystalOptimizerTest {
 
     private static final byte[] KEPT = {2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     private static final byte[] REPICK = {1, 1, 0, 0};
+    private static final byte[] REMOVE_ONLY = {1, 0, 6, 0};
 
     @Test
     void keptPlacesOnTheObsidianBehindTheCrystalItBroke() throws Exception {
@@ -62,6 +65,25 @@ class CrystalOptimizerTest {
             place(f);
         });
         counts.assertNone();
+    }
+
+    @Test
+    void keptStillFlagsACrystalUseOnABlockItCannotPlaceOn() throws Exception {
+        var counts = mainHandTick(KEPT, false, List.of(CRYSTAL), f -> {
+            attack(f, FIRST);
+            place(f);
+        });
+        assertEquals(1, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(CrystalB.class));
+    }
+
+    @Test
+    void keptStillFlagsADigAfterTheAttack() throws Exception {
+        var counts = mainHandTick(KEPT, true, List.of(CRYSTAL), f -> {
+            attack(f, FIRST);
+            dig(f);
+        });
+        assertEquals(1, counts.of(CrystalA.class));
     }
 
     @Test
@@ -92,6 +114,16 @@ class CrystalOptimizerTest {
     }
 
     @Test
+    void repickUsesTheItemWhenNoBlockIsBehindTheCrystalItBroke() throws Exception {
+        var counts = mainHandTick(REPICK, false, List.of(CRYSTAL), f -> {
+            attack(f, FIRST);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            f.useItem(Hand.OFF_HAND, 0, 0);
+        });
+        counts.assertNone();
+    }
+
+    @Test
     void repickStillFlagsAPlaceAfterAttackingAPig() throws Exception {
         var counts = mainHandTick(REPICK, false, List.of(PIG), f -> {
             attack(f, FIRST);
@@ -102,6 +134,18 @@ class CrystalOptimizerTest {
     }
 
     @Test
+    void anOlderVersionOrNoVersionStillFlags() throws Exception {
+        for (byte[] version : new byte[][] {REMOVE_ONLY, null}) {
+            var counts = mainHandTick(version, true, List.of(CRYSTAL), f -> {
+                attack(f, FIRST);
+                place(f);
+            });
+            assertEquals(1, counts.of(CrystalA.class));
+            assertEquals(1, counts.of(CrystalB.class));
+        }
+    }
+
+    @Test
     void anOptOutStillFlags() throws Exception {
         var counts = mainHandTick(KEPT, true, List.of(CRYSTAL), f -> {
             f.player.pluginChannelManager.handle(ClientCrystalOptimizer.OPT_OUT_ACK_CHANNEL, new byte[0], null);
@@ -109,6 +153,61 @@ class CrystalOptimizerTest {
             place(f);
         });
         assertEquals(1, counts.of(CrystalA.class));
+    }
+
+    @Test
+    void keptAttacksTheCrystalBehindTheOneItBroke() throws Exception {
+        var counts = mainHandTick(KEPT, true, List.of(CRYSTAL, CRYSTAL), f -> {
+            attack(f, FIRST);
+            attack(f, SECOND);
+            place(f);
+        });
+        counts.assertNone();
+    }
+
+    @Test
+    void attackingTwoCrystalsStillFlagsWithoutTheOptimizer() throws Exception {
+        var counts = mainHandTick(null, true, List.of(CRYSTAL, CRYSTAL), f -> {
+            attack(f, FIRST);
+            attack(f, SECOND);
+        });
+        assertEquals(1, counts.of(MultiInteractA.class));
+    }
+
+    @Test
+    void keptStillFlagsAPigAttackedAfterACrystal() throws Exception {
+        var counts = mainHandTick(KEPT, true, List.of(CRYSTAL, PIG), f -> {
+            attack(f, FIRST);
+            attack(f, SECOND);
+        });
+        assertEquals(1, counts.of(MultiInteractA.class));
+    }
+
+    /** Off hand end crystals: a sword hit hides the crystal, and a later tick's right click uses it, then places. */
+    @Test
+    void keptPlacesWithTheOffHandBehindTheCrystalTheMainHandUses() throws Exception {
+        try (var f = offHandFixture(KEPT, List.of(CRYSTAL))) {
+            attack(f, FIRST);
+            f.tickEnd();
+            interactAt(f, FIRST);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            offHandPlace(f);
+            f.tickEnd();
+            Counts.of(f).assertNone();
+        }
+    }
+
+    @Test
+    void anOffHandPlaceBehindACrystalNeverAttackedStillFlags() throws Exception {
+        try (var f = offHandFixture(KEPT, List.of(CRYSTAL))) {
+            interactAt(f, FIRST);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            offHandPlace(f);
+            f.tickEnd();
+            var counts = Counts.of(f);
+            assertEquals(1, counts.of(CrystalA.class));
+            assertEquals(1, counts.of(PacketOrderN.class));
+        }
     }
 
     @Test
@@ -139,6 +238,16 @@ class CrystalOptimizerTest {
         }
     }
 
+    @Test
+    void usingACrystalNeverAttackedAfterAttackingAnotherStillFlags() throws Exception {
+        try (var f = offHandFixture(KEPT, List.of(CRYSTAL, CRYSTAL))) {
+            attack(f, SECOND);
+            interactAt(f, FIRST);
+            f.tickEnd();
+            assertEquals(1, Counts.of(f).of(CrystalC.class));
+        }
+    }
+
     /** Minecraft#handleKeybinds runs a tick's attack clicks before its use clicks. */
     @Test
     void anAttackOnAnotherCrystalAfterUsingAHiddenOneStillFlags() throws Exception {
@@ -149,6 +258,39 @@ class CrystalOptimizerTest {
             attack(f, SECOND);
             f.tickEnd();
             assertEquals(1, Counts.of(f).of(MultiInteractA.class));
+        }
+    }
+
+    /** The sword hit, the main hand's use of the hidden crystal and the off hand's place, in one 1.21.11 tick. */
+    @Test
+    void keptPlacesWithTheOffHandInTheTickOfTheHit() throws Exception {
+        try (var f = offHandFixture(
+                JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11), KEPT, List.of(CRYSTAL))) {
+            attack(f, FIRST);
+            interactAt(f, FIRST);
+            CheckManagerListener.receiveGeneric(
+                    f.event(
+                            ServerboundPackets.INTERACT,
+                            new ServerboundInteract(
+                                    FIRST, InteractAction.INTERACT, Hand.MAIN_HAND, Optional.empty(), false)),
+                    f.player);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            offHandPlace(f);
+            f.tickEnd();
+            Counts.of(f).assertNone();
+        }
+    }
+
+    @Test
+    void theCrystalStaysHiddenTwentyNineTicksAfterTheAttack() throws Exception {
+        try (var f = offHandFixture(KEPT, List.of(CRYSTAL))) {
+            attack(f, FIRST);
+            for (int i = 0; i < 29; i++) f.tickEnd();
+            interactAt(f, FIRST);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            offHandPlace(f);
+            f.tickEnd();
+            Counts.of(f).assertNone();
         }
     }
 

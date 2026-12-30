@@ -42,6 +42,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.ClientSideCrystals;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
@@ -61,7 +62,27 @@ class ClientSideCrystalTargetTest {
     private static final BlockPos BASE = new BlockPos(2, 63, 0);
     private static final BlockPos STONE = new BlockPos(3, 63, -1);
     private static final int FIRST = 2611;
+    private static final int SECOND = 2627;
+    private static final int SPAWNS_BETWEEN = 13;
     private static final int SEQUENCE = 1;
+    private static final int OWN_CRYSTAL = FIRST;
+    private static final int LATE_CRYSTAL = FIRST + 1000;
+    private static final int LATER_SPAWNS = FIRST + 5000;
+
+    @Test
+    void attacksOnCrystalsShownForTheClientsOwnPlacementsAreKnownTargets() throws Exception {
+        try (var setup = new Setup()) {
+            setup.place(BASE, 1);
+            setup.attack(FIRST);
+            setup.attack(FIRST);
+            setup.interact(FIRST);
+            setup.acknowledge(1);
+            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(LATER_SPAWNS + i);
+            setup.place(BASE, 2);
+            setup.attack(SECOND);
+            verify(setup.check, never()).flag(anyString());
+        }
+    }
 
     /** A crystal twelve ids on from the first, after eleven server spawns the client handled between the placements. */
     @Test
@@ -79,6 +100,14 @@ class ClientSideCrystalTargetTest {
     }
 
     @Test
+    void anUnknownIdWithoutAnEndCrystalPlacementFlags() throws Exception {
+        try (var setup = new Setup()) {
+            setup.attack(FIRST);
+            verify(setup.check).flag("entityId=" + FIRST);
+        }
+    }
+
+    @Test
     void aPlacementVanillaRefusesShowsNoCrystal() throws Exception {
         try (var setup = new Setup()) {
             setup.place(STONE, 1);
@@ -89,6 +118,43 @@ class ClientSideCrystalTargetTest {
             setup.place(BASE, 2);
             setup.attack(FIRST + 1);
             verify(setup.check).flag("entityId=" + (FIRST + 1));
+        }
+    }
+
+    @Test
+    void theServersAnswerToThePlacementEndsItsCrystalAFixedNumberOfClientTicksLater() throws Exception {
+        try (var setup = new Setup()) {
+            setup.place(BASE, 1);
+            setup.attack(FIRST);
+            setup.acknowledge(1);
+            setup.ticks(ClientSideCrystals.TICKS_AFTER_ANSWER);
+            setup.attack(FIRST);
+            verify(setup.check, never()).flag("entityId=" + FIRST);
+            setup.ticks(1);
+            setup.attack(FIRST);
+            verify(setup.check).flag("entityId=" + FIRST);
+
+            setup.place(BASE, 2);
+            setup.acknowledge(2);
+            setup.ticks(ClientSideCrystals.TICKS_AFTER_ANSWER + 1);
+            setup.attack(FIRST + 1);
+            verify(setup.check).flag("entityId=" + (FIRST + 1));
+        }
+    }
+
+    /** The client right-clicks and attacks its crystal before the server's answer to the placement, then keeps attacking it in the client ticks after handling that answer. */
+    @Test
+    void theClientsCrystalStaysKnownAfterTheServersAnswer() throws Exception {
+        try (var setup = new Setup()) {
+            setup.place(BASE, SEQUENCE);
+            setup.interact(OWN_CRYSTAL);
+            setup.attack(OWN_CRYSTAL);
+            setup.acknowledge(SEQUENCE);
+            for (int i = 0; i < ClientSideCrystals.TICKS_AFTER_ANSWER; i++) {
+                setup.ticks(1);
+                setup.attack(OWN_CRYSTAL);
+            }
+            verify(setup.check, never()).flag(anyString());
         }
     }
 
@@ -115,6 +181,26 @@ class ClientSideCrystalTargetTest {
         }
     }
 
+    /** An id targeted right after the answer to a placement; the next placement's crystal is still measured from the last id claimed before an answer. */
+    @Test
+    void anIdClaimedAfterTheAnswerLeavesTheCounterBoundOfLaterPlacements() throws Exception {
+        try (var setup = new Setup()) {
+            setup.place(BASE, 1);
+            setup.attack(FIRST);
+            setup.acknowledge(1);
+            setup.place(BASE, 2);
+            setup.acknowledge(2);
+            setup.attack(LATE_CRYSTAL);
+            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(LATER_SPAWNS + i);
+            setup.place(BASE, 3);
+            setup.attack(FIRST + SPAWNS_BETWEEN);
+            verify(setup.check, never()).flag("entityId=" + LATE_CRYSTAL);
+            verify(setup.check).flag("entityId=" + (FIRST + SPAWNS_BETWEEN));
+            setup.attack(FIRST + SPAWNS_BETWEEN + 1);
+            verify(setup.check, never()).flag("entityId=" + (FIRST + SPAWNS_BETWEEN + 1));
+        }
+    }
+
     @Test
     void onePlacementShowsOneCrystal() throws Exception {
         try (var setup = new Setup()) {
@@ -122,6 +208,40 @@ class ClientSideCrystalTargetTest {
             setup.attack(FIRST);
             setup.attack(FIRST + 1);
             verify(setup.check).flag("entityId=" + (FIRST + 1));
+        }
+    }
+
+    @Test
+    void aLaterCrystalsIdPassesEveryEntityConstructedSinceTheEarlierOne() throws Exception {
+        try (var setup = new Setup()) {
+            setup.place(BASE, 1);
+            setup.attack(FIRST);
+            setup.acknowledge(1);
+            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(LATER_SPAWNS + i);
+            setup.place(BASE, 2);
+            setup.attack(FIRST + SPAWNS_BETWEEN);
+            verify(setup.check).flag("entityId=" + (FIRST + SPAWNS_BETWEEN));
+            setup.attack(FIRST - 1);
+            verify(setup.check).flag("entityId=" + (FIRST - 1));
+            setup.attack(FIRST + SPAWNS_BETWEEN + 1);
+            verify(setup.check, never()).flag("entityId=" + (FIRST + SPAWNS_BETWEEN + 1));
+        }
+    }
+
+    /** Entity#ENTITY_COUNTER counts up from 0. */
+    @Test
+    void anIdBelowZeroIsNotOneOfTheCounter() throws Exception {
+        try (var setup = new Setup()) {
+            setup.attack(-187);
+            verify(setup.check).flag("entityId=-187");
+            setup.place(BASE, 1);
+            setup.attack(0);
+            verify(setup.check).flag("entityId=0");
+            setup.attack(-188);
+            setup.interact(-188);
+            verify(setup.check, never()).flag("entityId=-188");
+            setup.attack(-189);
+            verify(setup.check).flag("entityId=-189");
         }
     }
 

@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -13,16 +14,20 @@ import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -30,6 +35,30 @@ import org.junit.jupiter.params.provider.EnumSource;
 class ForcedRotationOrderingTest {
     private static final int DISPLAY = 9_000;
     private static final float RIDER_YAW = -587.85114F;
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void relativeRotationUsesThePrecedingOrderedEcho(ProtocolVersion version) {
+        OfflineCultTestBootstrap.installConfig();
+        try (var fixture = new RecordReceiveFixture(version)) {
+            register(fixture);
+            fixture.player.xRot = fixture.player.yRot = 0;
+            send(fixture, new ClientboundPlayerRotation(90, false, 30, false));
+            send(fixture, new ClientboundPlayerRotation(45, true, 80, true));
+            var teleports = fixture.player.getSetbackTeleportUtil();
+            assertTrue(
+                    teleports.javaTeleports().checkRotationTeleportQueue(90, 30).isTeleport());
+            fixture.player.xRot = 90;
+            fixture.player.yRot = 30;
+            var response = teleports.javaTeleports().checkRotationTeleportQueue(135, 90);
+            assertTrue(response.isTeleport(), "Vanilla applies each relative rotation at receipt, then clamps pitch");
+            assertEquals(135, response.getTeleportData().getFinalYaw());
+            assertEquals(90, response.getTeleportData().getFinalPitch());
+            assertTrue(teleports.pendingTeleports.isEmpty());
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(
@@ -53,6 +82,61 @@ class ForcedRotationOrderingTest {
             assertTrue(response.isTeleport());
             assertEquals(30, response.getTeleportData().getSourceYaw());
             assertEquals(20, response.getTeleportData().getSourcePitch());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_3", "V1_21_9", "V26_3"})
+    void absoluteRotationStillRequiresItsExactTarget(ProtocolVersion version) {
+        OfflineCultTestBootstrap.installConfig();
+        try (var fixture = new RecordReceiveFixture(version)) {
+            register(fixture);
+            send(fixture, new ClientboundPlayerRotation(90, false, 30, false));
+            fixture.player.xRot = 45;
+            fixture.player.yRot = 15;
+            var teleports = fixture.player.getSetbackTeleportUtil();
+            assertFalse(teleports
+                    .javaTeleports()
+                    .checkRotationTeleportQueue(135, 45)
+                    .isTeleport());
+            assertEquals(1, teleports.pendingTeleports.size());
+            assertTrue(
+                    teleports.javaTeleports().checkRotationTeleportQueue(90, 30).isTeleport());
+            assertTrue(teleports.pendingTeleports.isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void aRotationInAFlushBundleIsProvenByAPingAfterItsEcho(ProtocolVersion version) {
+        OfflineCultTestBootstrap.installConfig();
+        try (var fixture = new RecordReceiveFixture(version)) {
+            fixture.user.bind(mock(PlatformPlayer.class));
+            register(fixture);
+            var flushProof = new AtomicInteger();
+            fixture.registrar.register(routes -> routes.send(
+                    ClientboundPackets.ENTITY_MOTION,
+                    PacketListenerPriority.LOW,
+                    (event, player, packet) -> flushProof.set(player.appendFlushProofTransaction(event))));
+            // A flush closes the flush bundle; the watchdog's would land between the writes.
+            fixture.player.nettyScheduler.removeScheduler();
+            fixture.channel.runPendingTasks();
+            fixture.channel.write(new CultWrite(new ClientboundEntityMotion(1, new Vec3d(0, 0, 0)), false));
+            fixture.channel.write(new CultWrite(new ClientboundPlayerRotation(90, false, 30, false), false));
+            assertTrue(fixture.connection.flushBundleOpen());
+            var teleports = fixture.player.getSetbackTeleportUtil();
+            assertEquals(1, teleports.pendingTeleports.size(), "The rotation was handled");
+            // ClientPacketListener#handleRotatePlayer sends Rot after the bundle's earlier ping is answered.
+            assertTrue(flushProof.get() > 0, "The motion opens the flush bundle with a ping");
+            int rotationProof = teleports.pendingTeleports.peek().getTransaction();
+            assertTrue(rotationProof > flushProof.get(), "The rotation needs a ping after its echo");
+            assertEquals(fixture.player.lastTransactionSent.get(), rotationProof);
+            fixture.channel.flush();
+            fixture.channel.releaseOutbound();
         }
     }
 
@@ -117,6 +201,31 @@ class ForcedRotationOrderingTest {
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, echo), f.player, echo);
         assertTrue(f.player.getSetbackTeleportUtil().pendingTeleports.isEmpty(), "the Rot is the echo");
         return rotation;
+    }
+
+    /**
+     * A rider sends Rot every tick at the rotation player_rotation (yaw +0, pitch 0) resolves to; the client handles
+     * the rotation, and answers it, only after the pong of the rotation's leading ping.
+     */
+    @Test
+    void aRidersTickRotsBeforeTheRotationsLeadingPongAreNotItsEcho() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var rotation = rotateARider(f);
+            f.rideTick();
+            f.rideTick();
+            assertEquals(1, f.player.getSetbackTeleportUtil().pendingTeleports.size(), "the client has not handled it");
+            pong(f, rotation.getBundleTransaction());
+            var echo = new ServerboundMovePlayer(0, 0, 0, RIDER_YAW, 0, false, false, false, true);
+            var event = f.event(ServerboundPackets.MOVE_PLAYER, echo);
+            f.listener.onMovePlayer(event, f.player, echo);
+            assertTrue(event.answersTeleport(), "handleRotatePlayer's Rot follows the leading pong");
+            pong(f, rotation.getTransaction());
+            f.rideTick();
+            f.rideTick();
+            assertTrue(f.player.getSetbackTeleportUtil().pendingTeleports.isEmpty());
+            assertEquals(0, f.player.checkManager.getCheck(TickTimer.class).violations);
+            assertEquals(0, f.player.checkManager.getCheck(BadPacketsB.class).violations);
+        }
     }
 
     /** A second Rot in a tick before the rotation's leading pong is a movement beyond the client's tick. */

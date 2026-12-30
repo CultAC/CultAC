@@ -5,6 +5,7 @@ import static ac.cult.cultac.network.JavaTickFixture.RESTING_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -36,6 +37,27 @@ class RedstoneOreAttackPredictionTest {
     private static final Vec3 ABOVE = GROUND.add(0.0, 0.2D, 0.0);
 
     @Test
+    void theClientLandsOnTheOreItStartedToDigUntilTheAcknowledgement() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            for (String ore : List.of("redstone_ore", "deepslate_redstone_ore")) {
+                try (var f = fallingOnto(client, ore)) {
+                    f.dig(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+                    f.player.compensatedWorld.updateBlock(UNDER, AIR);
+                    PredictionResult landing = f.tick(GROUND, true);
+                    assertTrue(exact(landing), client + " " + ore + " landing: " + describe(landing));
+                    PredictionResult standing = f.tick(GROUND, true);
+                    assertTrue(exact(standing), client + " " + ore + " standing: " + describe(standing));
+
+                    acknowledge(f, 1);
+                    assertEquals(AIR, under(f));
+                    PredictionResult fall = f.tick(GROUND.add(0.0, RESTING_Y, 0.0), false);
+                    assertTrue(exact(fall), client + " " + ore + " fall: " + describe(fall));
+                }
+            }
+        }
+    }
+
+    @Test
     void standingOnTheRemovedOreAfterTheAcknowledgementFlags() throws Exception {
         for (ClientVersion client : CLIENTS) {
             try (var f = fallingOnto(client, "redstone_ore")) {
@@ -43,6 +65,23 @@ class RedstoneOreAttackPredictionTest {
                 f.player.compensatedWorld.updateBlock(UNDER, AIR);
                 acknowledge(f, 1);
                 assertRejected(f.tick(GROUND, true), "GroundSpoof");
+            }
+        }
+    }
+
+    /** The attack of a lit ore and of any other block writes nothing, so the server's update applies at once. */
+    @Test
+    void landingOnARemovedBlockWhoseAttackWritesNothingFlags() throws Exception {
+        int lit = DataTables.defaults().registry().with(state("redstone_ore"), "lit", "true");
+        for (ClientVersion client : CLIENTS) {
+            for (int block : new int[] {lit, state("stone"), state("note_block"), state("dragon_egg")}) {
+                try (var f = fallingOnto(client, "stone")) {
+                    f.player.compensatedWorld.updateBlock(UNDER, block);
+                    f.dig(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+                    f.player.compensatedWorld.updateBlock(UNDER, AIR);
+                    assertEquals(AIR, under(f));
+                    assertRejected(f.tick(GROUND, true), "GroundSpoof");
+                }
             }
         }
     }
@@ -75,9 +114,48 @@ class RedstoneOreAttackPredictionTest {
         }
     }
 
+    /** The box that stands on the ore's edge has lit it too, with the player's center over the block beside it. */
+    @Test
+    void theOreThePlayerStandsOnTheEdgeOfIsNotHeld() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            try (var f = fallingOnto(client, "redstone_ore")) {
+                Vec3 edge = new Vec3(1.2, FLOOR_Y, 0.5);
+                f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y - 1, 0), AIR);
+                for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                f.place(edge, new Vec3(0.0, RESTING_Y, 0.0));
+                PredictionResult standing = f.tick(edge, true);
+                assertTrue(exact(standing), client + " standing: " + describe(standing));
+                f.dig(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+                assertFalse(f.player.compensatedWorld.hasPendingBlockPrediction(UNDER));
+            }
+        }
+    }
+
+    /** Entity#getOnPos gives the stone under the player's center, so the ore its box also touches is still unlit. */
+    @Test
+    void theOreBesideTheSupportingBlockIsHeldUntilTheAcknowledgement() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            try (var f = fallingOnto(client, "redstone_ore")) {
+                Vec3 beside = new Vec3(1.2, FLOOR_Y, 0.5);
+                f.place(beside, new Vec3(0.0, RESTING_Y, 0.0));
+                PredictionResult standing = f.tick(beside, true);
+                assertTrue(exact(standing), client + " standing: " + describe(standing));
+                f.dig(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+                f.player.compensatedWorld.updateBlock(UNDER, AIR);
+                assertTrue(under(f) != AIR, client + " the ore the client keeps");
+                acknowledge(f, 1);
+                assertEquals(AIR, under(f));
+            }
+        }
+    }
+
     private static void acknowledge(JavaTickFixture f, int sequence) {
         f.player.compensatedWorld.handlePredictionConfirmation(sequence);
         f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    private static int under(JavaTickFixture f) {
+        return f.player.compensatedWorld.getBlockStateIdAt(UNDER);
     }
 
     private static int state(String name) {

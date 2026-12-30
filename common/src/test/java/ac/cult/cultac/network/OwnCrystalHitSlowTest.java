@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.utils.data.ClientSideCrystals;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Optional;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A client can show an end crystal for its own placement before the server's crystal reaches it, under an id of its
@@ -38,6 +40,19 @@ class OwnCrystalHitSlowTest {
     private static final int SEQUENCE = 1;
     private static final int OWN = 70;
     private static final int IN_FLIGHT = 300;
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void aHitOnTheOwnCrystalMayDampTheVelocity(ClientVersion version) throws Exception {
+        try (var a = new Sprinter(version)) {
+            a.f.player.clientSideCrystals.placed(SEQUENCE);
+            a.attack(OWN);
+            assertExact(a.tick(DAMPING));
+            assertExact(a.tick(1.0));
+        }
+    }
 
     @Test
     void aHitOnTheOwnCrystalMayLeaveTheVelocity() throws Exception {
@@ -69,6 +84,25 @@ class OwnCrystalHitSlowTest {
     @CsvSource({
         "V_1_21_11, 70, 2",
         "V_1_21_11, 70, 5",
+        "V_1_21_11, -70, 1",
+        "V_1_21_11, -70, 5",
+        "V_26_3, 70, 2",
+        "V_26_3, -70, 5"
+    })
+    void hitsInOneTickMayDampTheVelocityOnce(ClientVersion version, int id, int hits) throws Exception {
+        for (int dampings = 0; dampings <= 1; dampings++) {
+            try (var a = new Sprinter(version)) {
+                a.attackOwn(id, hits);
+                assertExact(a.tick(Math.pow(DAMPING, dampings)));
+                assertExact(a.tick(1.0));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, 70, 2",
+        "V_1_21_11, 70, 5",
         "V_1_21_11, -70, 5",
         "V_26_3, 70, 2",
         "V_26_3, -70, 5"
@@ -82,6 +116,61 @@ class OwnCrystalHitSlowTest {
         }
     }
 
+    /** The same hits on a player the server has just sent and the client has not yet proven it holds. */
+    @ParameterizedTest
+    @ValueSource(ints = {2, 5})
+    void hitsInOneTickOnAPlayerInFlightDampTheVelocityOnce(int hits) throws Exception {
+        for (int dampings = 0; dampings <= hits; dampings++) {
+            try (var a = new Sprinter()) {
+                a.f.addEntity(IN_FLIGHT, "minecraft:player", new Vec3(0.5, FLOOR_Y, a.z + 2.0));
+                for (int hit = 0; hit < hits; hit++) a.attack(IN_FLIGHT);
+                PredictionResult result = a.tick(Math.pow(DAMPING, dampings));
+                if (dampings <= 1) assertExact(result);
+                else assertRejected(result, "InputKeys");
+            }
+        }
+    }
+
+    /** MultiPlayerGameMode#attack restarts the ticker, which reaches full strength again after a rest. */
+    @Test
+    void aHitAfterTheChargeReturnedMayDampAgain() throws Exception {
+        try (var a = new Sprinter()) {
+            a.attackOwn(OWN, 1);
+            assertExact(a.tick(DAMPING));
+            for (int tick = 0; tick < 20; tick++) assertExact(a.tick(1.0));
+            a.attack(OWN);
+            assertExact(a.tick(DAMPING));
+        }
+    }
+
+    @Test
+    void anExpiredCrystalDampsNothing() throws Exception {
+        try (var a = new Sprinter()) {
+            a.f.player.clientSideCrystals.placed(SEQUENCE);
+            a.f.player.clientSideCrystals.serverAnswered(
+                    SEQUENCE,
+                    a.f.player.packetStateData.acceptedClientTick - ClientSideCrystals.TICKS_AFTER_ANSWER - 1,
+                    true);
+            a.attack(OWN);
+            assertRejected(a.tick(DAMPING), "InputKeys");
+        }
+    }
+
+    /** Player#causeExtraKnockback ends the sprint that made the hit a knockback one. */
+    @ParameterizedTest
+    @EnumSource(Target.class)
+    void aSprintDampsOncePerTick(Target target) throws Exception {
+        for (int dampings = 0; dampings <= 5; dampings++) {
+            try (var a = new Sprinter()) {
+                a.attribute("minecraft:attack_speed", 40.0);
+                target.attack(a, 5);
+                PredictionResult result = a.tick(Math.pow(DAMPING, dampings));
+                if (dampings <= 1) assertExact(result);
+                else assertRejected(result, "InputKeys");
+            }
+        }
+    }
+
     /** With attack_knockback every hit is a knockback one. */
     @ParameterizedTest
     @EnumSource(Target.class)
@@ -91,6 +180,23 @@ class OwnCrystalHitSlowTest {
                 a.attribute("minecraft:attack_knockback", 1.0);
                 target.attack(a, 3);
                 assertExact(a.tick(Math.pow(DAMPING, dampings)));
+            }
+        }
+    }
+
+    /** The next tick's LocalPlayer#aiStep sprints again, so its hit is a knockback one as well. */
+    @ParameterizedTest
+    @EnumSource(Target.class)
+    void aHitInEveryTickDampsEveryTick(Target target) throws Exception {
+        for (double knockback : new double[] {0.0, 1.0}) {
+            try (var a = new Sprinter()) {
+                a.attribute("minecraft:attack_speed", 40.0);
+                a.attribute("minecraft:attack_knockback", knockback);
+                for (int tick = 0; tick < 4; tick++) {
+                    target.attack(a, 1);
+                    assertExact(a.tick(DAMPING));
+                }
+                assertExact(a.tick(1.0));
             }
         }
     }

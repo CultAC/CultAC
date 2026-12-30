@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SplittableRandom;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,6 +68,23 @@ class CloudCheckFlagsTest {
         return List.of("due ALERT " + text, "due " + BAN, "ran " + BAN);
     }
 
+    /** As the four checks that punish today do, and any other one does not. */
+    @Test
+    void aCategoryInAFilesGroupPunishesOnlyForTheChecksThatPunishByThemselves() throws Exception {
+        punishments("[CloudCombat]");
+        try (FlagServer server = server(null)) {
+            assertTrue(server.told("CloudCombat", "AimAssist 4", false));
+            assertEquals(alert("CloudCombat x1 of CloudCombat x1"), server.take());
+            assertTrue(server.told("CloudCombat", "AimAssist 1", true));
+            assertEquals(alertAndBan("CloudCombat x2 of CloudCombat x2"), server.take());
+            assertTrue(server.told("CloudCombat", null, true));
+            assertEquals(alertAndBan("CloudCombat x3 of CloudCombat x3"), server.take());
+            // A service that tells nothing.
+            server.cloud("CloudCombat", null);
+            assertEquals(alertAndBan("CloudCombat x4 of CloudCombat x4"), server.take());
+        }
+    }
+
     @Test
     void anEntryForExactlyThatCheckPunishesForIt() throws Exception {
         punishments("['=cloud:AimAssist 4']");
@@ -86,6 +104,36 @@ class CloudCheckFlagsTest {
             assertFalse(check.applies(new CloudCause("AimAssist 1", "c:AimAssist1", true)));
             assertTrue(check.applies(new CloudCause("AimAssist 4", "c:AimAssist4", true)));
             assertTrue(check.applies(null));
+        }
+    }
+
+    /** Whatever the service tells, a server without a word on exact cloud checks does and says what it did without. */
+    @Test
+    void aServerNobodySetCloudChecksForActsAsWithoutTheirNames() throws Exception {
+        punishments("[Cloud, '!CloudExploit']");
+        String[] names = {"AimAssist 1", "Chest Stealer 1", "KillAura 2"};
+        for (Revision revision : new Revision[] {null, ManagedConfigTest.revision(true, Map.of("al:Timer", 3))}) {
+            List<String> told;
+            List<String> before;
+            try (FlagServer server = server(revision)) {
+                SplittableRandom random = new SplittableRandom(7);
+                for (int i = 0; i < 500; i++) {
+                    String category = CATEGORIES.get(random.nextInt(CATEGORIES.size()));
+                    boolean twin = category.endsWith("Experimental");
+                    server.told(category, names[random.nextInt(names.length)], !twin);
+                }
+                told = server.take();
+            }
+            try (FlagServer server = server(revision)) {
+                SplittableRandom random = new SplittableRandom(7);
+                for (int i = 0; i < 500; i++) {
+                    server.cloud(CATEGORIES.get(random.nextInt(CATEGORIES.size())), null);
+                    random.nextInt(names.length);
+                }
+                before = server.take();
+            }
+            assertEquals(before, told);
+            assertTrue(told.size() > 500);
         }
     }
 

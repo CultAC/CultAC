@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -13,9 +14,11 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveMobEffect;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateMobEffect;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
@@ -63,6 +66,39 @@ class BlindSprintTest {
         }
     }
 
+    /** The client handles the effect before it answers the ping after it, so until then it may still sprint. */
+    @Test
+    void aSprintBeforeTheBlindnessPongIsNotFlagged() throws Exception {
+        try (var f = fixture()) {
+            f.command(PlayerCommandAction.START_SPRINTING);
+            Vec3[] state = sprint(f, new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO, 3);
+            blindness(f);
+            assertFalse(f.player.compensatedEntities.hasPotionEffect(MovementEffect.BLINDNESS));
+            for (int tick = 0; tick < 10; tick++) {
+                PredictionResult result = move(f, state, SPRINT_SPEED);
+                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
+            }
+            assertEquals(0.0, sprintD(f).violations, 0.0);
+        }
+    }
+
+    /** ClientPacketListener#handleRemoveMobEffect runs before the client answers the ping after it and ticks. */
+    @Test
+    void aStartInTheTickAfterTheRemovalPongIsNotFlagged() throws Exception {
+        try (var f = fixture()) {
+            f.pongThrough(blindness(f));
+            Vec3[] state = {new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO};
+            for (int tick = 0; tick < 3; tick++) assertTrue(exact(move(f, state, WALK_SPEED)), "tick " + tick);
+            f.pongThrough(removeBlindness(f));
+            f.command(PlayerCommandAction.START_SPRINTING);
+            for (int tick = 0; tick < 3; tick++) {
+                PredictionResult result = move(f, state, SPRINT_SPEED);
+                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
+            }
+            assertEquals(0.0, sprintD(f).violations, 0.0);
+        }
+    }
+
     /**
      * A horse cannot sprint, so LocalPlayer#aiStep stops a passenger's sprint on the first ride tick and sends the
      * STOP_SPRINTING after the vehicle move; blindness changes nothing a passenger then sends.
@@ -101,6 +137,16 @@ class BlindSprintTest {
         f.moveVehicle(horseAt, f.player.xRot, f.player.yRot, true);
         if (stop) f.command(PlayerCommandAction.STOP_SPRINTING);
         f.tickEnd();
+    }
+
+    /** A blindness removal for the player; the ping the client answers once it has handled it. */
+    private static int removeBlindness(JavaTickFixture f) {
+        var packet = new ClientboundRemoveMobEffect(f.player.entityID, "minecraft:blindness");
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_MOB_EFFECT, packet, false);
+        f.player.packetEntityReplication.onRemoveMobEffect(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        return f.player.lastTransactionSent.get();
     }
 
     private static Vec3[] sprint(JavaTickFixture f, Vec3 position, Vec3 velocity, int ticks) {

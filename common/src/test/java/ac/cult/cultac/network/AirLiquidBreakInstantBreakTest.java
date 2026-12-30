@@ -36,6 +36,17 @@ class AirLiquidBreakInstantBreakTest {
     }
 
     @Test
+    void shearsBreakingWaterloggedLeavesStartDiggingTheWaterLeftBehind() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            var check = digger(f, "minecraft:shears", GameMode.SURVIVAL);
+            start(f.player, check, WATERLOGGED_LEAVES, 2);
+            start(f.player, check, BlockIds.WATER.defaultState(), 3);
+            assertEquals(0, check.getViolations());
+        }
+    }
+
+    @Test
     void theWaterLeftBehindIsDugBeforeTheClientTickEnds() throws Exception {
         try (var services = new RecordConsumerServices();
                 var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
@@ -64,6 +75,17 @@ class AirLiquidBreakInstantBreakTest {
         try (var services = new RecordConsumerServices();
                 var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = digger(f, "minecraft:stick", GameMode.SURVIVAL);
+            start(f.player, check, WATERLOGGED_LEAVES, 2);
+            start(f.player, check, BlockIds.WATER.defaultState(), 3);
+            assertEquals(1, check.getViolations());
+        }
+    }
+
+    @Test
+    void aCreativeBreakDelaysTheNextDigPastTheTick() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            var check = digger(f, "minecraft:shears", GameMode.CREATIVE);
             start(f.player, check, WATERLOGGED_LEAVES, 2);
             start(f.player, check, BlockIds.WATER.defaultState(), 3);
             assertEquals(1, check.getViolations());

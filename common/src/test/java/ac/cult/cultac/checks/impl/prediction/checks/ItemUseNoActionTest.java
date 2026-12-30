@@ -31,6 +31,24 @@ import org.junit.jupiter.api.Test;
 class ItemUseNoActionTest {
     private static final double SPEED = 0.13;
     private static final double WALK = 0.98 * 0.1;
+    private static final double SLOWED = 0.98 * 0.2 * 0.1;
+
+    @Test
+    void cancelledClickStopNeverFlagsNoSlow() {
+        run(rig -> {
+            var shield = stack("minecraft:shield");
+            rig.setOffhand(shield);
+            rig.player.clientItemUse.start(Hand.OFF_HAND, shield, ClientItemUseState.duration(shield), true);
+            rig.move(SLOWED);
+            // The click is predicted locally, then the cancelled server resyncs the same shield.
+            rig.setOffhand(SimItemStack.EMPTY);
+            rig.move(WALK);
+            rig.setOffhand(stack("minecraft:shield"));
+            for (int i = 0; i < 200; i++) rig.move(WALK);
+            assertTrue(rig.player.clientItemUse.hasObligation());
+            assertFalse(rig.player.clientItemUse.definitelyUsing());
+        });
+    }
 
     @Test
     void silentHotbarStopWithoutReleaseNeverFlagsNoSlow() {

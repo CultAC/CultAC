@@ -12,6 +12,7 @@ import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
+import ac.cult.cultac.checks.type.AutoClickCheck;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
@@ -19,6 +20,7 @@ import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -34,6 +36,7 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -45,9 +48,47 @@ class AutoclickerLimitHeldUseKeyRouteTest {
     private static final String REPEAT_USES_PER_TICK =
             "2121212121211221212112121212121212121212121212121212121212121212121212121121212121212121212121212121"
                     + "2121212121211212121212121212121212121212121212112122121121212121212121212121212121212121211212122";
+    /**
+     * The uses in each tick of a recorded 26.2 client with bone meal in both hands: s swings, p passes with both hands
+     * (use_item_on and use_item of the main hand, use_item_on of the off hand).
+     */
+    private static final String RECORDED_USES =
+            "s,s,ss,s,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,"
+                    + "p,ss,p,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,"
+                    + "ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,ss,p,ss,s,ss,p,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,"
+                    + "s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,"
+                    + "ss,s,ss,p";
     private static final Vec3 STANDING = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
     private static final BlockPos CROP = new BlockPos(0, JavaTickFixture.FLOOR_Y, 2);
     private static final BlockPos STONE = new BlockPos(0, JavaTickFixture.FLOOR_Y - 1, -2);
+
+    @Test
+    void aHeldUseKeyOnACropIsNotAnAutoclicker() throws Exception {
+        try (var f = fixture()) {
+            holdUse(f, CROP, false);
+            assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations);
+        }
+    }
+
+    /** Minecraft#startUseItem swings for no hand when each passes, and the held key goes on repeating. */
+    @Test
+    void aHeldUseKeyWhoseUsesPassInSomeTicksIsNotAnAutoclicker() throws Exception {
+        for (ClientVersion client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_2}) {
+            try (var f = fixture(ProtocolVersion.V1_21_11, client)) {
+                for (String uses : RECORDED_USES.split(",")) useTick(f, uses);
+                assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations, client.name());
+            }
+        }
+    }
+
+    /** Ticks without a use lie off every repeat rate, whatever the other ticks hold. */
+    @Test
+    void clicksWithTicksOfNoUseBetweenThemStillCount() throws Exception {
+        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_26_2)) {
+            for (String uses : RECORDED_USES.split(",")) useTick(f, uses.equals("p") ? "" : uses);
+            assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
+        }
+    }
 
     /** Uses that pass count into the repeat rate, so they fill no tick past the fastest key repeat. */
     @Test
@@ -162,6 +203,33 @@ class AutoclickerLimitHeldUseKeyRouteTest {
         }
     }
 
+    @Test
+    void attacksOfAHeldKeyBetweenUsesThatPassStillCount() throws Exception {
+        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_26_2)) {
+            for (String uses : RECORDED_USES.split(",")) {
+                f.resetTimerBalances();
+                for (int i = 0; i < uses.length(); i++) {
+                    passUse(f);
+                    swing(f);
+                }
+                endTick(f);
+            }
+            assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
+        }
+    }
+
+    /**
+     * Before 26.3, ClientPacketListener#handleAnimate swings the local player for a self animate the server sends, at the
+     * start of the client's next tick; those swings are not clicks and leave the run unbroken.
+     */
+    @Test
+    void aHeldUseKeyAnsweringSelfAnimatesIsNotAnAutoclicker() throws Exception {
+        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            holdUse(f, CROP, true);
+            assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations);
+        }
+    }
+
     /** KeyboardHandler#keyPress clicks the key mapping on every repeat in each of these versions. */
     @Test
     void aHeldUseKeyRepeatsOnEveryClientThatSendsTickEnds() throws Exception {
@@ -176,6 +244,23 @@ class AutoclickerLimitHeldUseKeyRouteTest {
                 holdUse(f, STONE, false);
                 assertTrue(
                         f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0, client.name());
+            }
+        }
+    }
+
+    /**
+     * ServerGamePacketListenerImpl#checkLimit leaves uses unhandled at a repeat rate above its own; the engine withholds
+     * them, and the client has swung for each.
+     */
+    @Test
+    void aHeldUseKeyTheServerLimitsIsNotAnAutoclicker() throws Exception {
+        for (BlockPos target : new BlockPos[] {CROP, STONE}) {
+            try (var f = fixture()) {
+                f.player.blockActionReconciler.serverUseThreshold(60_000, true);
+                holdUse(f, target, false);
+                assertTrue(f.player.blockActionReconciler.serverLimitsUse(), "no use was withheld");
+                double violations = f.player.checkManager.getCheck(AutoclickerLimit.class).violations;
+                assertEquals(target == STONE, violations > 0, target + " " + violations);
             }
         }
     }
@@ -201,6 +286,73 @@ class AutoclickerLimitHeldUseKeyRouteTest {
             }
             assertTrue(f.player.blockActionReconciler.serverLimitsUse(), "no use was withheld");
             assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations);
+        }
+    }
+
+    @Test
+    void swingsBesideUsesTheServerLimitsStillCount() throws Exception {
+        try (var f = fixture()) {
+            f.player.blockActionReconciler.serverUseThreshold(60_000, true);
+            var storage = f.player.getInventory().inventory.getInventoryStorage();
+            for (int tick = 0; tick < 200; tick++) {
+                storage.setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:bone_meal", 64));
+                f.resetTimerBalances();
+                f.useItemOn(CROP, Direction.UP);
+                swing(f);
+                swing(f);
+                endTick(f);
+            }
+            assertTrue(f.player.blockActionReconciler.serverLimitsUse(), "no use was withheld");
+            assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
+        }
+    }
+
+    /** The timer cancels a tick end past real time where it may cancel packets, and an observer lets it through. */
+    @Test
+    void clicksAmongTickEndsPastRealTimeStillCount() throws Exception {
+        for (boolean observeOnly : new boolean[] {false, true}) {
+            try (var f = fixture()) {
+                JavaTickFixture.setField(CultPlayer.class, f.player, "observeOnlySet", observeOnly);
+                f.player.checkManager.getCheck(TimerCheck.class).resetTimerWindow();
+                for (int tick = 0; tick < 200; tick++) {
+                    swing(f);
+                    endTick(f);
+                }
+                assertTrue(
+                        f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0,
+                        "observe-only " + observeOnly);
+            }
+        }
+    }
+
+    /** A client that answers every ping late spends the delay once. */
+    @Test
+    void clicksAmongSurplusTickEndsOfALateClientStillCount() throws Exception {
+        for (boolean observeOnly : new boolean[] {false, true}) {
+            try (var f = fixture()) {
+                JavaTickFixture.setField(CultPlayer.class, f.player, "observeOnlySet", observeOnly);
+                f.player.checkManager.getCheck(TimerCheck.class).resetTimerWindow();
+                var check = f.player.checkManager.getCheck(AutoclickerLimit.class);
+                long late = TimeUnit.SECONDS.toNanos(2);
+                for (String clock : new String[] {"clientClock", "clickedUntil"}) {
+                    JavaTickFixture.setField(AutoClickCheck.class, check, clock, System.nanoTime() - late);
+                }
+                for (int tick = 0; tick < 300; tick++) {
+                    JavaTickFixture.setField(
+                            CultPlayer.class, f.player, "playerClockAtLeast", System.nanoTime() - late);
+                    swing(f);
+                    endTick(f);
+                }
+                assertTrue(check.violations > 0, "observe-only " + observeOnly);
+            }
+        }
+    }
+
+    @Test
+    void swingsAfterUsesThatPassStillCount() throws Exception {
+        try (var f = fixture()) {
+            holdUse(f, STONE, false);
+            assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
         }
     }
 

@@ -16,10 +16,32 @@ import org.junit.jupiter.api.Test;
  */
 class AimModulo360Test {
     @Test
+    void aSnapAgainstATurnThatCarriesOnFlags() throws Exception {
+        try (var f = fixture()) {
+            looks(f, 170.0f, 178.0f, -174.0f);
+            assertEquals(0, violations(f));
+            look(f, -166.0f);
+            assertEquals(1, violations(f));
+        }
+    }
+
+    @Test
     void aSnapBackToZeroAgainstATurnThatCarriesOnFlags() throws Exception {
         try (var f = fixture()) {
             looks(f, 340.0f, 350.0f, 359.0f, 1.0f, 9.0f);
             assertEquals(1, violations(f));
+        }
+    }
+
+    /** LocalPlayer#sendPosition sends no rotation on the ticks before the swing, so no turn leads into it. */
+    @Test
+    void aSwingFromRestIsNoSnap() throws Exception {
+        try (var f = fixture()) {
+            look(f, 10.0f);
+            f.tickEnd();
+            f.tickEnd();
+            looks(f, 340.0f, 335.0f);
+            assertEquals(0, violations(f));
         }
     }
 
@@ -31,11 +53,40 @@ class AimModulo360Test {
         }
     }
 
+    /** The turn after the swing goes on with the swing, not with the turn before it. */
+    @Test
+    void aSwingBackThatCarriesOnIsNoSnap() throws Exception {
+        try (var f = fixture()) {
+            looks(f, 100.0f, 105.0f, -230.0f, -235.0f);
+            assertEquals(0, violations(f));
+        }
+    }
+
     /** A mouse shaken left and right: each swing starts on the tick before it and the next starts on the tick after. */
     @Test
     void aShakenMouseIsNoSnap() throws Exception {
         try (var f = fixture()) {
             looks(f, 100.0f, 95.0f, -240.0f, -235.0f, 100.0f, 95.0f, -240.0f, -235.0f, 100.0f, 95.0f);
+            assertEquals(0, violations(f));
+        }
+    }
+
+    @Test
+    void aSnapATickAfterTheTurnEndedIsNoSnap() throws Exception {
+        try (var f = fixture()) {
+            looks(f, 170.0f, 178.0f);
+            f.tickEnd();
+            looks(f, -174.0f, -166.0f);
+            assertEquals(0, violations(f));
+        }
+    }
+
+    @Test
+    void aTurnResumedATickAfterTheSnapIsNoSnap() throws Exception {
+        try (var f = fixture()) {
+            looks(f, 170.0f, 178.0f, -174.0f);
+            f.tickEnd();
+            look(f, -166.0f);
             assertEquals(0, violations(f));
         }
     }

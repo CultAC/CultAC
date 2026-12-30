@@ -70,6 +70,27 @@ class PhaseDismountTest {
     }
 
     @Test
+    void firstMoveOffASeatInsideABlockDoesNotFlag() throws Exception {
+        RecordingPhase phase = mountedBeforeAt(BEFORE_MOUNT);
+        rideTickSeat(SEAT);
+        at(SEAT);
+        move(phase, FIRST_MOVE);
+        assertEquals(0, phase.flags);
+    }
+
+    @Test
+    void rotationTicksAfterTheDismountKeepTheSeat() throws Exception {
+        RecordingPhase phase = mountedBeforeAt(BEFORE_MOUNT);
+        rideTickSeat(SEAT);
+        at(SEAT);
+        var rotation = new ServerboundMovePlayer(0, 0, 0, 66.2F, 58.5F, false, false, false, true);
+        phase.onMovePlayer(moveEvent(rotation, false), player, rotation);
+        rideTickSeat(null);
+        move(phase, FIRST_MOVE);
+        assertEquals(0, phase.flags);
+    }
+
+    @Test
     void movingFromTheSeatIntoAnotherBlockStillFlags() throws Exception {
         planks(4, 109, 1);
         RecordingPhase phase = mountedBeforeAt(BEFORE_MOUNT);
@@ -96,6 +117,29 @@ class PhaseDismountTest {
         teleportTo(phase, new Vec3(3.5, SEAT.y, 2.5));
         move(phase, FIRST_MOVE);
         assertEquals(1, phase.flags);
+    }
+
+    @Test
+    void aDismountTeleportIntoABlockKeepsThatBlockClear() throws Exception {
+        planks(5, 109, 5);
+        RecordingPhase phase = mountedBeforeAt(BEFORE_MOUNT);
+        rideTickSeat(SEAT);
+        at(SEAT);
+        Vec3 destination = new Vec3(5.5, SEAT.y, 5.5);
+        teleportTo(phase, destination);
+        move(phase, new Vec3(5.51, SEAT.y, 5.5));
+        assertEquals(0, phase.flags);
+    }
+
+    @Test
+    void anAcknowledgedTeleportAfterLaterRideTicksMovesTheClientOffTheirSeat() throws Exception {
+        planks(5, 109, 5);
+        RecordingPhase phase = mountedBeforeAt(BEFORE_MOUNT);
+        rideTickSeat(SEAT);
+        Vec3 destination = new Vec3(5.5, SEAT.y, 5.5);
+        acknowledgeTeleport(phase, destination);
+        move(phase, new Vec3(5.5, SEAT.y, 5.5196));
+        assertEquals(0, phase.flags);
     }
 
     @Test

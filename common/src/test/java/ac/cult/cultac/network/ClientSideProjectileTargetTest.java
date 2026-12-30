@@ -65,6 +65,23 @@ class ClientSideProjectileTargetTest {
     private static final int SECOND_SHOWN = 1_500_000_500;
     private static final int LOW_SHOWN = 700;
 
+    @Test
+    void aWindChargeShownForTheClientsOwnThrowIsAKnownTarget() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:ender_pearl");
+            setup.use(145);
+            setup.spawn(PEARL, "minecraft:ender_pearl", SELF);
+            setup.acknowledge(145);
+            setup.hold("minecraft:wind_charge");
+            setup.use(146);
+            setup.spawn(WIND_CHARGE, "minecraft:wind_charge", SELF);
+            setup.acknowledge(146);
+            setup.interact(SHOWN);
+            setup.interact(SHOWN);
+            verify(setup.check, never()).flag(anyString());
+        }
+    }
+
     /**
      * A wind charge throw brings a server projectile and the client interacts with another id; a second throw then
      * shows a further id before the client handles its acknowledgement.
@@ -98,6 +115,65 @@ class ClientSideProjectileTargetTest {
     }
 
     @Test
+    void aUseOfAnItemVanillaThrowsNothingForShowsNoProjectile() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:stone");
+            setup.use(1);
+            setup.interact(SHOWN);
+            verify(setup.check).flag("entityId=" + SHOWN);
+        }
+    }
+
+    @Test
+    void oneThrowShowsOneProjectile() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:wind_charge");
+            setup.use(1);
+            setup.interact(SHOWN);
+            setup.interact(SHOWN + 1);
+            verify(setup.check).flag("entityId=" + (SHOWN + 1));
+        }
+    }
+
+    @Test
+    void theServersAnswerEndsAThrowItSpawnedNothingFor() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:wind_charge");
+            setup.use(1);
+            setup.interact(SHOWN);
+            setup.acknowledge(1);
+            setup.interact(SHOWN);
+            verify(setup.check).flag("entityId=" + SHOWN);
+        }
+    }
+
+    @Test
+    void theRemovalOfTheThrowsProjectileEndsIt() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:wind_charge");
+            setup.use(1);
+            setup.spawn(WIND_CHARGE, "minecraft:wind_charge", SELF);
+            setup.acknowledge(1);
+            setup.interact(SHOWN);
+            setup.remove(WIND_CHARGE);
+            setup.interact(SHOWN);
+            verify(setup.check).flag("entityId=" + SHOWN);
+        }
+    }
+
+    @Test
+    void anotherPlayersProjectileIsNotTheThrowsOwn() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:wind_charge");
+            setup.use(1);
+            setup.spawn(WIND_CHARGE, "minecraft:wind_charge", SELF - 1);
+            setup.acknowledge(1);
+            setup.interact(SHOWN);
+            verify(setup.check).flag("entityId=" + SHOWN);
+        }
+    }
+
+    @Test
     void aProjectileSpawnedAfterTheAnswerIsNotTheThrows() throws Exception {
         try (var setup = new Setup()) {
             setup.hold("minecraft:wind_charge");
@@ -110,6 +186,34 @@ class ClientSideProjectileTargetTest {
     }
 
     @Test
+    void unansweredThrowsBeyondTheHeldOnesShowNothing() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:wind_charge");
+            for (int sequence = 1; sequence <= 9; sequence++) setup.use(sequence);
+            for (int i = 0; i < 9; i++) setup.interact(SHOWN + i);
+            verify(setup.check, never()).flag("entityId=" + (SHOWN + 7));
+            verify(setup.check).flag("entityId=" + (SHOWN + 8));
+        }
+    }
+
+    /**
+     * The client throws a wind charge, the server spawns its projectile, the client handles the acknowledgement, ends
+     * that client tick and attacks an id the server never sent in the next one.
+     */
+    @Test
+    void aThrowShowsItsProjectileInTheClientTickAfterTheOneThatHandlesItsAnswer() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:wind_charge");
+            setup.use(65);
+            setup.spawn(WIND_CHARGE, "minecraft:wind_charge", SELF);
+            setup.acknowledge(65);
+            setup.tickEnd();
+            setup.attack(LOW_SHOWN);
+            verify(setup.check, never()).flag(anyString());
+        }
+    }
+
+    @Test
     void aLiveProjectileStopsShowingSoonAfterTheClientHandlesItsAnswer() throws Exception {
         try (var setup = new Setup()) {
             setup.hold("minecraft:ender_pearl");
@@ -118,6 +222,36 @@ class ClientSideProjectileTargetTest {
             setup.acknowledge(1);
             setup.tickEnd();
             setup.tickEnd();
+            setup.interact(SHOWN);
+            verify(setup.check).flag("entityId=" + SHOWN);
+        }
+    }
+
+    @Test
+    void aTargetedIdStopsShowingSoonAfterTheClientHandlesItsAnswer() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:ender_pearl");
+            setup.use(1);
+            setup.spawn(PEARL, "minecraft:ender_pearl", SELF);
+            setup.acknowledge(1);
+            setup.interact(SHOWN);
+            setup.tickEnd();
+            setup.interact(SHOWN);
+            verify(setup.check, never()).flag(anyString());
+
+            setup.tickEnd();
+            setup.interact(SHOWN);
+            verify(setup.check).flag("entityId=" + SHOWN);
+        }
+    }
+
+    @Test
+    void aNewClientLevelShowsNoProjectileOfAnEarlierThrow() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("minecraft:ender_pearl");
+            setup.use(1);
+            setup.spawn(PEARL, "minecraft:ender_pearl", SELF);
+            setup.player.compensatedEntities.clearEntityMap();
             setup.interact(SHOWN);
             verify(setup.check).flag("entityId=" + SHOWN);
         }

@@ -19,6 +19,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Minecraft#startUseItem facing a block tries the main hand, then the off hand: each hand sends use_item_on, then
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.Test;
 class PacketOrderNOffhandPlaceTest {
     private static final Vec3 STANDING = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
     private static final BlockPos CLICKED = new BlockPos(2, JavaTickFixture.FLOOR_Y, 0);
+    private static final BlockPos PLACED = new BlockPos(1, JavaTickFixture.FLOOR_Y, 0);
 
     private JavaTickFixture fixture;
     private int stone;
@@ -48,6 +51,21 @@ class PacketOrderNOffhandPlaceTest {
     @AfterEach
     void disconnect() throws Exception {
         fixture.close();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"minecraft:diamond_sword", "minecraft:diamond_pickaxe", "minecraft:bread"})
+    void aMainHandItemThatPassesFallsThroughToTheOffhandBlock(String mainHand) {
+        // Item#useOn passes without a block transformer; Item#use passes for a sword or tool and fails for food
+        // when Player#canEat is false. Neither is a Success, so the loop reaches the off hand.
+        hold(mainHand, "minecraft:stone");
+        useOn(Hand.MAIN_HAND);
+        use(Hand.MAIN_HAND);
+        useOn(Hand.OFF_HAND);
+        fixture.tick(STANDING, true);
+
+        assertEquals(stone, fixture.player.compensatedWorld.getBlockStateIdAt(PLACED), "the off hand placed");
+        assertEquals(0, violations());
     }
 
     @Test
@@ -75,6 +93,18 @@ class PacketOrderNOffhandPlaceTest {
         // A use_item without its use_item_on means the hit result was not a block, so no hand can place this tick.
         hold("minecraft:diamond_sword", "minecraft:stone");
         use(Hand.MAIN_HAND);
+        useOn(Hand.OFF_HAND);
+        fixture.tick(STANDING, true);
+
+        assertEquals(1, violations());
+    }
+
+    @Test
+    void theMainHandUseItemOnDoesNotCoverTheOffhandUseItem() {
+        hold("minecraft:diamond_sword", "minecraft:stone");
+        useOn(Hand.MAIN_HAND);
+        use(Hand.MAIN_HAND);
+        use(Hand.OFF_HAND);
         useOn(Hand.OFF_HAND);
         fixture.tick(STANDING, true);
 
