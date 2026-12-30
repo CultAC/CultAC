@@ -116,8 +116,12 @@ public final class ExternalMovementUncertainty {
                 || push.minZ != 0.0D
                 || push.maxZ != 0.0D) return;
         Vec3 shove = new Vec3(0.0D, push.maxY, 0.0D);
+        // PistonMovingBlockEntity#moveEntityByPiston is an Entity#move, which a block above the vehicle cuts.
+        if (Collisions.collide(player, context.getFromActualPose(), 0.0D, shove.y, 0.0D, false).y != shove.y) return;
+        // AbstractBoat#floatBoat takes gravity before Entity#move, LivingEntity#travel after it.
+        double gravity = context.getVehicle().isBoat() ? context.getGravity() : 0.0D;
         for (Vec3 velocity : velocities) {
-            if (holdsShoveUp(player, context, shove, velocity.y, context.getPacketMovement())) {
+            if (holdsShoveUp(player, context, shove, velocity.y - gravity, context.getPacketMovement())) {
                 context.setPistonShoveBeforeTravel(shove);
                 return;
             }

@@ -105,6 +105,42 @@ class BoatShovedByPistonTest {
         }
     }
 
+    /** Pistons lift the boat by half a block a tick; floatBoat's gravity presses it onto the risen block. */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, 0", "V26_2, V_26_2, 0", "V1_21_11, V_1_21_11, 0.05", "V26_2, V_26_2, 0.05"
+    })
+    void aLiftedBoatStandsOnTheBlock(ProtocolVersion protocol, ClientVersion version, double extra) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mount(f);
+            var registry = DataTables.defaults().registry();
+            int up = registry.with(registry.block("minecraft:piston").defaultState(), "facing", "up");
+            for (int x = -1; x <= 1; x++) {
+                for (int z = 0; z <= 2; z++) {
+                    BlockPos base = new BlockPos(x, FLOOR_Y - 2, z);
+                    f.player.compensatedWorld.updateBlock(base, up);
+                    f.player.compensatedWorld.updateBlock(
+                            base.relative(Direction.UP), BlockIds.STONE.defaultState());
+                }
+            }
+            for (int tick = 0; tick < 3; tick++) f.rideTick(AT, true);
+            for (int x = -1; x <= 1; x++) {
+                for (int z = 0; z <= 2; z++) {
+                    JavaPistonSlimeLaunchTest.blockEvent(
+                            f, new BlockPos(x, FLOOR_Y - 2, z), 0, Direction.UP.get3DDataValue(), up);
+                }
+            }
+            assertVehicleExact(f.rideTick(AT, true), 0);
+            assertVehicleExact(f.rideTick(AT.add(0, 0.5, 0), true), 1);
+            PredictionResult result = f.rideTick(AT.add(0, 1 + extra, 0), true);
+            if (extra == 0) {
+                assertVehicleExact(result, 2);
+                assertVehicleExact(f.rideTick(AT.add(0, 1, 0), true), 3);
+            } else assertTrue(!result.getFlags().isEmpty(), describe(result));
+        }
+    }
+
     private static int piston() {
         var registry = DataTables.defaults().registry();
         return registry.with(registry.block("minecraft:piston").defaultState(), "facing", "south");
