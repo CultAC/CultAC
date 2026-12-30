@@ -10,6 +10,7 @@ import ac.cult.cultac.protocol.ProtocolRuntime;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.anticheat.LogThrottle;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
@@ -52,6 +53,7 @@ public final class UpstreamInspection {
     private static final long WINDOW_MILLIS = 30_000;
     private static final int NONCE_BYTES = 12, MAC_BYTES = 16, MAX_HOST = 255;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final LogThrottle INVALID = new LogThrottle();
     private static final Map<String, Long> SEEN = new LinkedHashMap<>();
     private static volatile boolean warnedTooLong;
     private static volatile @Nullable Consumer<CultConnection> inspected;
@@ -103,8 +105,12 @@ public final class UpstreamInspection {
         if (key != null && valid(key, handshake, host, token)) {
             leave(connection);
         } else {
-            LogUtil.warn("Inspecting " + connection.channel().remoteAddress()
-                    + ", whose handshake claims an inspected Bedrock session without a valid mark");
+            // Anyone can send a handshake, before any login.
+            INVALID.warn(
+                    "handshake mark",
+                    "Inspecting " + connection.channel().remoteAddress()
+                            + ", whose handshake claims an inspected Bedrock session without a valid mark",
+                    null);
         }
         return handshake.rewrite(frame, host);
     }
