@@ -232,6 +232,7 @@ public final class SneakEdgeBackoff {
         int own = addDeltaMovement(result, accepted, out, dryCurrent);
         int water = own >>> STATE_SHIFT;
         own &= OUTCOME_MASK;
+        if (own == CARRIED) addEarlySlowedDelta(result, accepted, out, dryCurrent);
         counts[own == NOT_REPRODUCED ? UNKNOWN : own]++;
         PredVector initial = result.getInitialStartingVel();
         Vec3 start = initial == null ? null : initial.carriedStart();
@@ -304,7 +305,18 @@ public final class SneakEdgeBackoff {
         }
         if (!appliesTo(player, result, context)) return UNKNOWN;
 
-        return addDeltaMovement(player, result, context, accepted, dryCurrent, out);
+        return addDeltaMovement(player, result, context, accepted, dryCurrent, false, out);
+    }
+
+    /**
+     * Some clients slow by the shift key on the tick that first reports it. An edge that holds that tick's move hides
+     * which of the two inputs deltaMovement keeps.
+     */
+    private static void addEarlySlowedDelta(
+            PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean dryCurrent) {
+        SimulationContext context = result.getSimulationContext();
+        if (context.usesFallFlyingMovement() || context.isLastSneaking() || !context.isSneaking()) return;
+        addDeltaMovement(result.getPlayer(), result, context, accepted, dryCurrent, true, out);
     }
 
     // LivingEntity#travelFallFlying stores the glide before Entity#move backs it off. There is
@@ -488,6 +500,7 @@ public final class SneakEdgeBackoff {
             SimulationContext context,
             Vec3 accepted,
             boolean dryCurrent,
+            boolean slowsAtPress,
             Set<Vec3> out) {
         ClientItemUseState.Snapshot use = context.getItemUse();
         Vec3 found = null;
@@ -498,7 +511,9 @@ public final class SneakEdgeBackoff {
         int reproduced = 0;
         for (boolean inWater : waterStates(context)) {
             float[] speeds = speeds(player, result.getInitialStartingVel(), context, inWater);
-            float movingSlowlyFactor = movingSlowlyFactor(player, context, inWater);
+            float movingSlowlyFactor = slowsAtPress
+                    ? (float) player.compensatedEntities.getSelf().sneakingSpeed.value()
+                    : movingSlowlyFactor(player, context, inWater);
             for (int u = 0; u < 3; u++) {
                 float itemUse = itemUseMultiplier(use, u);
                 if (u > 0 && itemUse == itemUseMultiplier(use, 0) || u > 1 && itemUse == itemUseMultiplier(use, 1)) {
