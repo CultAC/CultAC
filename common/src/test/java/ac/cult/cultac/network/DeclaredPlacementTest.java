@@ -191,6 +191,61 @@ class DeclaredPlacementTest {
         }
     }
 
+    /** MultiPlayerGameMode#startDestroyBlock sends START ahead of the slot a hotbar key chose in its tick. */
+    @Test
+    void theSlotOfTheDiggingItemMayFollowTheStart() throws Exception {
+        for (boolean nextTick : new boolean[] {false, true}) {
+            for (boolean uses : new boolean[] {false, true}) {
+                try (var s = new Session(LATE)) {
+                    var client = setUp(s, listedItem(), STICK_SLOT);
+                    client.place(BEHIND);
+                    s.endTick();
+                    client.start(AT_EYES);
+                    if (nextTick) s.endTick();
+                    client.select(HOE_SLOT);
+                    if (!nextTick) s.endTick();
+                    if (uses) client.place(BEHIND);
+                    else client.start(BEHIND);
+                    assertTrue(s.flags.isEmpty(), nextTick + " " + uses + " " + s.flags);
+                }
+            }
+        }
+    }
+
+    /** Minecraft#startUseItem sends the slot ahead of a use, which nothing stops once the START broke its block. */
+    @Test
+    void aUseInTheTickOfTheStartIsJudgedWithTheSlotAheadOfIt() throws Exception {
+        for (boolean breaks : new boolean[] {true, false}) {
+            try (var s = new Session(LATE)) {
+                var client = setUp(s, listedItem(), STICK_SLOT);
+                client.place(BEHIND);
+                s.endTick();
+                client.start(AT_EYES);
+                client.select(breaks ? HOE_SLOT : 0);
+                client.place(AT_EYES);
+                assertEquals(breaks ? Map.of() : Map.of("PacketOrderI", 1), s.flags);
+            }
+        }
+    }
+
+    @Test
+    void aSlotThatLeavesTheListedBlockStandingOrComesTwoTicksLaterProvesNoBreak() throws Exception {
+        for (boolean late : new boolean[] {false, true}) {
+            try (var s = new Session(LATE)) {
+                var client = setUp(s, listedItem(), STICK_SLOT);
+                client.place(BEHIND);
+                s.endTick();
+                client.start(AT_EYES);
+                s.endTick();
+                if (late) s.endTick();
+                else client.select(0);
+                client.select(HOE_SLOT);
+                client.start(BEHIND);
+                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), late + " " + s.flags);
+            }
+        }
+    }
+
     @Test
     void aDigBehindAnUntouchedOrAbortedListedBlockFlags() throws Exception {
         for (boolean aborted : new boolean[] {false, true}) {
@@ -382,6 +437,38 @@ class DeclaredPlacementTest {
             assertTrue(s.flags.isEmpty(), s.flags.toString());
             assertEquals(0, s.setbacks);
             assertEquals(AIR, s.world(AT_FEET));
+        }
+    }
+
+    /** A client pressed against the block walks into its cell in the START's own tick, and sends the slot in the next. */
+    @Test
+    void theClientWalksIntoTheCellAheadOfTheSlotThatBrokeIt() throws Exception {
+        for (boolean carriesHoe : new boolean[] {true, false}) {
+            try (var s = new Session(LATE)) {
+                var client = setUp(s, listedItem(), STICK_SLOT);
+                if (!carriesHoe)
+                    s.f.player
+                            .getInventory()
+                            .inventory
+                            .getInventoryStorage()
+                            .setItem(Inventory.HOTBAR_OFFSET + HOE_SLOT, SimItemStack.EMPTY);
+                client.place(AT_FEET.relative(Direction.EAST));
+                s.endTick();
+                client.walkEast(4, true);
+                client.receive(PlayerAction.START_DESTROY_BLOCK, AT_FEET);
+                client.swing();
+                double step = ClientMoveInput.of(s.f, EAST, 1.0F, 0.1F, -90F).x;
+                Vec3 at = new Vec3(AT_FEET.getX() - (double) 0.3F + step, START.y, START.z);
+                s.move(at, true);
+                s.endTick();
+                if (carriesHoe) {
+                    client.select(HOE_SLOT);
+                    s.move(new Vec3(at.x + step * FRICTION + step, at.y, at.z), true);
+                    s.endTick();
+                    assertTrue(s.flags.isEmpty(), s.flags.toString());
+                    assertEquals(0, s.setbacks);
+                } else assertTakenBack(s);
+            }
         }
     }
 
