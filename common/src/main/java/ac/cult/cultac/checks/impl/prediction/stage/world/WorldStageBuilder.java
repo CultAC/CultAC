@@ -21,6 +21,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
@@ -288,6 +289,16 @@ public class WorldStageBuilder {
                         : null;
         DesyncStatus swimWater =
                 waterAtRelease == null ? isInWater : waterAfterRelease(player, from, waterAtRelease, lastOnGround);
+        boolean swimStart =
+                !swimHeld && swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0;
+        boolean loaderSwimStart = swimStart;
+        if (!swimHeld && (swimStartEye || eyeInWater || eyeOpen) && !player.isBedrockMovement()) {
+            // The Entity#updateSwimming of Forge and NeoForge asks canStartSwimming, the eye this Entity#baseTick just
+            // sampled, and no water at the feet. Forge keeps LocalPlayer#isUnderWater beside it.
+            ClientClassification.Type brand = ClientClassification.brandType(player.getBrand());
+            if (brand == ClientClassification.Type.FORGE) loaderSwimStart = true;
+            else if (brand == ClientClassification.Type.NEOFORGE) loaderSwimStart = eyeInWater || eyeOpen;
+        }
         // Entity#updateSwimming runs in Entity#baseTick, before LocalPlayer#aiStep updates the sprint and flying
         // flags; Player#updateSwimming clears it while flying, which only a flight kept since last tick proves.
         boolean swimming = simulationContext.getVehicle() == null
@@ -295,13 +306,14 @@ public class WorldStageBuilder {
                 && player.sprintState.flagBeforeAiStep()
                 && (swimHeld
                         ? swimInWater(player, simulationContext, swimWater, poseBandOnly)
-                        : swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
+                        : swimStart || loaderSwimStart);
         // A swim kept only on an open Entity#isInWater, or on a sprint flag this tick's Player#causeExtraKnockback may
         // have cleared, may have ended in the client's Entity#updateSwimming. An eye that only one of two poses holds
-        // in water may start none.
+        // in water may start none, and a brand proves no mod loader.
         boolean swimMayHaveEnded = swimming
                 && (!player.sprintState.flagBeforeAiStepKnown()
-                        || !swimHeld && (startsOnSampledEye ? eyeOpen : underwaterOpen)
+                        || !swimHeld
+                                && (swimStart != loaderSwimStart || (startsOnSampledEye ? eyeOpen : underwaterOpen))
                         || swimHeld
                                 && swimWater == DesyncStatus.UNKNOWN
                                 && (!poseBoxDecidesSwim(player, simulationContext, poseBandOnly)
