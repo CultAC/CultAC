@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -297,9 +298,37 @@ public final class SneakEdgeBackoff {
     private static int addDeltaMovement(PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean dryCurrent) {
         CultPlayer player = result.getPlayer();
         SimulationContext context = result.getSimulationContext();
-        if (player == null || context == null || !appliesTo(player, result, context)) return UNKNOWN;
+        if (player == null || context == null) return UNKNOWN;
+        if (context.usesFallFlyingMovement()) {
+            return dryCurrent ? UNKNOWN : glideCarry(player, result, context, accepted, out);
+        }
+        if (!appliesTo(player, result, context)) return UNKNOWN;
 
         return addDeltaMovement(player, result, context, accepted, dryCurrent, out);
+    }
+
+    // LivingEntity#travelFallFlying stores the glide before Entity#move backs it off. There is
+    // no moveRelative input or walking friction. Only keep a glide reproducing the actual move.
+    private static int glideCarry(
+            CultPlayer player, PredictionResult result, SimulationContext context, Vec3 accepted, Set<Vec3> out) {
+        WorldData world = context.getWorldData();
+        PredVector start = result.getInitialStartingVel();
+        if (start == null || start.isTickSkip() || !context.isSneaking() || player.isFlying
+                || context.getVehicle() != null || world.getLastOnGround() != DesyncStatus.TRUE
+                || world.maybeInLiquid() || world.getClimbingAtStart() != DesyncStatus.FALSE
+                || world.isMightBeInBlock() || !NO_STUCK_SPEED.equals(context.getLastStuckSpeed())
+                || result.getValidMovements() == null
+                || result.getValidMovements().getPositionOnlyDelta().lengthSqr() > 1.0E-14) return UNKNOWN;
+        Vec3 delta = ElytraTransform.getElytraMovement(
+                player, start, ReachUtils.getLook(player, context.getXRot(), context.getYRot()),
+                context.getYRot(), result.getPossibleGravity(start.y, start.y).get(0));
+        if (delta.y > 0.0D) return UNKNOWN;
+        Vec3 carry = afterBackOff(player, context, accepted, delta, backOff(
+                player, context.getFromActualPose(), delta, player.getMaxUpStep()), false);
+        if (carry == ELSEWHERE) return NOT_REPRODUCED;
+        if (carry == NOT_SHORTENED) return WHOLE | (OUT_OF_WATER << STATE_SHIFT);
+        out.add(carry);
+        return CARRIED | (OUT_OF_WATER << STATE_SHIFT);
     }
 
     /** Entity#isInWater for each state the client may hold this tick: both while the world model allows either. */
@@ -547,6 +576,17 @@ public final class SneakEdgeBackoff {
                 ? delta
                 : backOff(player, box, delta, player.getMaxUpStep());
 
+        return afterBackOff(player, context, accepted, delta, backedOff, !water && dryCurrent);
+    }
+
+    private static Vec3 afterBackOff(
+            CultPlayer player,
+            SimulationContext context,
+            Vec3 accepted,
+            Vec3 delta,
+            Vec3 backedOff,
+            boolean dryCurrent) {
+        SimpleCollisionBox box = context.getFromActualPose();
         // Entity#collide steps from Entity#onGround at the move's start, and Entity#move skips setPos for a collided
         // move shorter than 1e-7 that the backoff left.
         boolean onGround = context.getWorldData().getLastOnGround() == DesyncStatus.TRUE;
@@ -557,7 +597,7 @@ public final class SneakEdgeBackoff {
 
         // LivingEntity#checkFallDamage pushes the original deltaMovement after the move,
         // before Entity#move zeroes collided axes and travel applies ground friction.
-        if (!water && dryCurrent && context.getWorldData().getInWater() == DesyncStatus.FALSE) {
+        if (dryCurrent && context.getWorldData().getInWater() == DesyncStatus.FALSE) {
             delta = VelocityCandidates.addFluidCurrent(player, context, delta, delta);
         }
         // Entity#restituteMovementAfterCollisions zeroes each collided axis of a player suppressing bounce.
