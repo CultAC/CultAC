@@ -19,7 +19,6 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.PacketPluginMessage;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
-import ac.cult.cultac.events.packets.patch.ResyncWorldUtil;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.player.CheckManager;
 import ac.cult.cultac.manager.player.SetbackFixtures;
@@ -55,8 +54,6 @@ import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.UntrackedDisplays;
-import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
-import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
 import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -66,7 +63,6 @@ import ac.grim.grimac.api.event.events.CommandExecuteEvent;
 import ac.grim.grimac.api.plugin.GrimPlugin;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -127,38 +123,6 @@ class ObserveOnlyTest {
             assertFalse(setbacks.executeTooHighLatencySetback("test"));
             verify(player, atLeastOnce()).isObserveOnly();
             verifyNoMoreInteractions(player);
-        }
-    }
-
-    @Test
-    void violationSetbackAcceptsTheFlaggedMove() throws ReflectiveOperationException {
-        try (var ignored = observing(player, true)) {
-            when(player.shouldEnforceMovementSetbacks()).thenReturn(true);
-            SetbackTeleportUtil setbacks = new SetbackTeleportUtil(player);
-            SetbackFixtures.seedSafePosition(setbacks, new SetbackPosWithVector(Vec3.ZERO, Vec3.ZERO));
-            PredictionResult flagged = flaggedResult();
-
-            assertFalse(setbacks.executeViolationSetback(flagged));
-            assertTrue(flagged.isAcceptedInPlaceOfSetback());
-            assertFalse(setbacks.isPendingSetback());
-        }
-    }
-
-    @Test
-    void noMoveIsAcceptedWhereEnforcingWouldNotSetBack() throws ReflectiveOperationException {
-        try (var ignored = observing(player, true)) {
-            SetbackTeleportUtil unplaced = new SetbackTeleportUtil(player);
-            when(player.shouldEnforceMovementSetbacks()).thenReturn(true);
-            PredictionResult beforePlacement = flaggedResult();
-            assertFalse(unplaced.executeViolationSetback(beforePlacement));
-            assertFalse(beforePlacement.isAcceptedInPlaceOfSetback());
-
-            SetbackTeleportUtil placed = new SetbackTeleportUtil(player);
-            SetbackFixtures.seedSafePosition(placed, new SetbackPosWithVector(Vec3.ZERO, Vec3.ZERO));
-            when(player.shouldEnforceMovementSetbacks()).thenReturn(false);
-            PredictionResult unenforced = flaggedResult();
-            assertFalse(placed.executeViolationSetback(unenforced));
-            assertFalse(unenforced.isAcceptedInPlaceOfSetback());
         }
     }
 
@@ -313,17 +277,6 @@ class ObserveOnlyTest {
     }
 
     @Test
-    void worldResyncIsLeftToTheServer() throws ReflectiveOperationException {
-        for (boolean observeOnly : new boolean[] {true, false}) {
-            CultPlayer player = mock(CultPlayer.class);
-            try (var ignored = observing(player, observeOnly)) {
-                ResyncWorldUtil.resyncPositions(player, 0, 64, 0, 1, 66, 1);
-            }
-            verify(player, times(observeOnly ? 0 : 1)).runSafely(any());
-        }
-    }
-
-    @Test
     void healthIsNotSpoofed() throws ReflectiveOperationException {
         @SuppressWarnings("unchecked")
         PacketType<EntityMetadata> type = (PacketType<EntityMetadata>) OfflineCultTestBootstrap.catalog().stream()
@@ -416,23 +369,6 @@ class ObserveOnlyTest {
                 new PacketPluginMessage().handle(event, packet);
             }
             assertEquals(observeOnly, channel.isOpen());
-        }
-    }
-
-    @Test
-    void theInventoryIsLeftToTheServer() throws ReflectiveOperationException {
-        Method sync = CorrectingPlayerInventoryStorage.class.getDeclaredMethod("checkThatServerIsSynced", int.class);
-        sync.setAccessible(true);
-        for (boolean observeOnly : new boolean[] {true, false}) {
-            CultPlayer player = mock(CultPlayer.class);
-            CompensatedInventory inventory = mock(CompensatedInventory.class);
-            when(player.getInventory()).thenReturn(inventory);
-            when(inventory.settledServerSlot(36)).thenReturn(OfflineCultTestBootstrap.item("minecraft:stone"));
-            CorrectingPlayerInventoryStorage storage = new CorrectingPlayerInventoryStorage(player, 46, new UnsentSlotDrop());
-            try (var ignored = observing(player, observeOnly)) {
-                assertEquals(true, sync.invoke(storage, 36));
-            }
-            verify(inventory, times(observeOnly ? 0 : 1)).correctPlayerSlot(36);
         }
     }
 

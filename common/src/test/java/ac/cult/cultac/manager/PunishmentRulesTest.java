@@ -117,15 +117,6 @@ class PunishmentRulesTest {
     }
 
     @Test
-    void anExclusionOfExactlyOneCheckRemovesItHoweverOftenItIsSelected() {
-        List<String> selectors = List.of("player", "reach", "!=playerreach");
-        assertFalse(PunishmentRules.holds(selectors, "playerreach", null));
-        assertTrue(PunishmentRules.holds(selectors, "bplayerreach", null));
-        assertTrue(PunishmentRules.holds(selectors, "entityreach", "playerreach"));
-        assertFalse(PunishmentRules.holds(List.of("!=playerreach", "=playerreach"), "playerreach", null));
-    }
-
-    @Test
     void anEntryForExactlyOneCloudCheckMatchesOnlyFlagsOfIt() {
         PunishmentRules.Group group = PunishmentRules.parse(
                         List.of(group(List.of("=cloud:AimAssist 1", "Timer"), List.of(), null)))

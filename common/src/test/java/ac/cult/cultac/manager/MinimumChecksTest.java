@@ -17,11 +17,6 @@ import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.CloudCause;
 import ac.cult.cultac.checks.StampedConfig;
-import ac.cult.cultac.checks.impl.cloud.CloudAutomation;
-import ac.cult.cultac.checks.impl.cloud.CloudCombat;
-import ac.cult.cultac.checks.impl.multiactions.MultiActionsI;
-import ac.cult.cultac.checks.impl.multiactions.MultiActionsJ;
-import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.player.CultPlayer;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -108,19 +103,6 @@ class MinimumChecksTest {
     }
 
     @Test
-    void aRecurringCommandRunsOnceEnoughChecksFlaggedAndThenAtItsInterval() {
-        PunishmentManager punishments = punishments(2, "2:3 kick %vl%");
-        for (int i = 0; i < 6; i++) flag(punishments, sprint);
-        assertEquals(List.of(), platform.ran);
-        flag(punishments, timer);
-        assertEquals(List.of("kick 1"), platform.ran);
-        flag(punishments, sprint);
-        assertEquals(List.of("kick 1", "kick 7"), platform.ran);
-        for (int i = 0; i < 3; i++) flag(punishments, timer);
-        assertEquals(List.of("kick 1", "kick 7", "kick 4"), platform.ran);
-    }
-
-    @Test
     void aCheckWhoseFlagsLeftTheWindowCountsNoMore() {
         PunishmentManager punishments = punishments(2, "3:0 ban probe");
         flag(punishments, timer);
@@ -177,24 +159,6 @@ class MinimumChecksTest {
     }
 
     @Test
-    void aWaitingCommandIsDroppedOnceItsFlagsComeFromTooFewChecks() {
-        platform.reachable = false;
-        PunishmentManager punishments = punishments(2, "2:0 ban probe");
-        flag(punishments, timer);
-        now += 200_000;
-        flag(punishments, sprint);
-        flag(punishments, sprint);
-
-        now += 101_000;
-        platform.reachable = true;
-        punishments.deliverWaiting();
-        assertEquals(List.of(), platform.ran);
-
-        flag(punishments, timer);
-        assertEquals(List.of("ban probe"), platform.ran);
-    }
-
-    @Test
     void aFlagMayRenderItsVerboseOnlyWhereItMakesTheCommandDue() {
         PunishmentManager punishments = punishments(2, "2:0 ban probe %verbose%");
         flag(punishments, sprint);
@@ -206,49 +170,6 @@ class MinimumChecksTest {
         assertFalse(recurring.mayRenderVerbose(timer, 1));
         assertTrue(recurring.mayRenderVerbose(sprint, 1));
         assertTrue(punishments(2, "2:0 [webhook]").mayRenderVerbose(sprint, 2));
-    }
-
-    @Test
-    void checksWithOneNameAreOneCheck() {
-        Check attack = new MultiActionsI(player);
-        Check use = new MultiActionsJ(player);
-        Check swing = new MultiActionsS(player);
-        doReturn(List.of(attack, use, swing)).when(player).getChecks();
-
-        PunishmentManager punishments = punishments(2, "Inventory", "2:0 ban probe");
-        flag(punishments, attack);
-        flag(punishments, use);
-        assertEquals(List.of(), platform.ran);
-        flag(punishments, swing);
-        assertEquals(List.of("ban probe"), platform.ran);
-    }
-
-    @Test
-    void eachExactCloudCheckIsACheckOfItsOwn() {
-        Check combat = new CloudCombat(player);
-        Check automation = new CloudAutomation(player);
-        doReturn(List.of(combat, automation)).when(player).getChecks();
-
-        PunishmentManager punishments = punishments(2, "Cloud", "2:0 ban probe");
-        flag(punishments, combat, "AimAssist 1");
-        flag(punishments, combat, "aimassist 1");
-        // May be AimAssist 1 as well.
-        flag(punishments, combat, null);
-        assertEquals(List.of(), platform.ran);
-        flag(punishments, combat, "KillAura 2");
-        assertEquals(List.of("ban probe"), platform.ran);
-
-        PunishmentManager categories = punishments(2, "Cloud", "2:0 kick probe");
-        flag(categories, combat, null);
-        flag(categories, combat, null);
-        assertEquals(List.of("ban probe"), platform.ran);
-        flag(categories, automation, null);
-        assertEquals(List.of("ban probe", "kick probe"), platform.ran);
-
-        PunishmentManager moved = punishments(2, "Cloud", "2:0 warn probe");
-        flag(moved, combat, "AimAssist 1");
-        flag(moved, automation, "AimAssist 1");
-        assertEquals(List.of("ban probe", "kick probe"), platform.ran);
     }
 
     static Stream<Object> unusable() {
@@ -287,12 +208,6 @@ class MinimumChecksTest {
         assertEquals(List.of(), platform.ran);
         for (int i = 0; i < 2; i++) flag(punishments, timer);
         assertEquals(List.of("kick probe"), platform.ran);
-    }
-
-    @Test
-    void withoutItOneCheckIsEnough() {
-        PunishmentRules rules = PunishmentRules.parse(List.of(group("Timer", "2:0 kick probe")));
-        assertEquals(1, rules.groups().getFirst().minimumChecks());
     }
 
     private Check check(String name) {

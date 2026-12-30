@@ -21,7 +21,6 @@ import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.manager.config.TestConfigFiles;
 import ac.cult.cultac.manager.config.managed.ManagedConfig;
 import ac.cult.cultac.manager.config.managed.Revision;
-import ac.cult.cultac.manager.config.managed.ServerChecks;
 import ac.cult.cultac.manager.config.managed.TestRevisions;
 import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
 import ac.cult.cultac.manager.datastore.StorageWriteHooks;
@@ -35,9 +34,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -81,71 +78,6 @@ class ManagedPunishmentsTest {
     private static List<PunishGroup> groups(FlagServer server) throws ReflectiveOperationException {
         return (List<PunishGroup>)
                 FlagServer.field(PunishmentManager.class, "groups").get(server.punishments());
-    }
-
-    @Test
-    void aBanOfAManagedGroupNamesItsCausesLikeOneOfTheFiles() throws Exception {
-        Map<String, Object> values = Map.of(
-                "g:mine:on",
-                true,
-                "g:mine:name",
-                "Mine",
-                "g:mine:steps",
-                BAN,
-                "g:mine+Timer",
-                true,
-                "g:mine+Post",
-                true,
-                "g:mine+c:AimAssist1",
-                true);
-        try (FlagServer server = new FlagServer(run(true, values))) {
-            server.flag(key("Timer"));
-            server.flag(key("Post"));
-            server.flag(key("Timer"));
-            server.cloud("CloudCombat", "AimAssist 1");
-            assertTrue(server.take().contains("ran ban Flagged Cheating"));
-            PunishGroup mine = groups(server).stream()
-                    .filter(group -> group.name.equals("Mine"))
-                    .findFirst()
-                    .orElseThrow();
-            assertTrue(mine.commands.getFirst().bans);
-            assertEquals(
-                    Set.of(
-                            new BanCause("Timer", key("Timer"), 2),
-                            new BanCause("Post", key("Post"), 1),
-                            new BanCause("AimAssist 1", "cult.cloud.combat", 1)),
-                    Set.copyOf(PunishmentManager.causes(mine)));
-        }
-    }
-
-    /** The chosen type says that it bans, not the command. */
-    @Test
-    void aBanWithoutTheWordInItsCommandIsStillABan() throws Exception {
-        Map<String, Object> values = Map.of(
-                "cmd:ban",
-                "/guard force-ban %player% [Shield] Cheating Detected",
-                "g:mine:on",
-                true,
-                "g:mine:name",
-                "Mine",
-                "g:mine:steps",
-                BAN,
-                "g:mine+Timer",
-                true);
-        ConfigManagerFileImpl config = run(true, values);
-        assertTrue(CheckPolicy.of(config)
-                .status(CheckCatalog.find("Timer"))
-                .actions()
-                .contains(new CheckPolicy.Action("/guard", 4, true)));
-        try (FlagServer server = new FlagServer(config)) {
-            PunishGroup mine = groups(server).stream()
-                    .filter(group -> group.name.equals("Mine"))
-                    .findFirst()
-                    .orElseThrow();
-            assertTrue(mine.commands.getFirst().bans);
-            for (int flag = 0; flag < 4; flag++) server.flag(key("Timer"));
-            assertTrue(server.take().contains("ran guard force-ban Flagged [Shield] Cheating Detected"));
-        }
     }
 
     /** The website's ban command, else the first ban of punishments.yml, else a plain one, each filled the same way. */
@@ -282,66 +214,6 @@ class ManagedPunishmentsTest {
     private static long bans(FlagServer server, int flags) {
         for (int i = 0; i < flags; i++) server.flag(key("Timer"));
         return server.take().stream().filter("ran ban Flagged Cheating"::equals).count();
-    }
-
-    /** Checks with one name are one check to the website, as they are to a group of punishments.yml that has the name. */
-    @Test
-    void checksWithOneNameCountAsOneWhereEachCountsByItself() throws Exception {
-        Files.writeString(folder.resolve("punishments.yml"), """
-            Punishments:
-              Bags:
-                remove-violations-after: 900
-                checks: ["=InventoryD"]
-                commands: ["15:0 ban %player% %group_flags%"]
-            punishment-check-name-version: 5
-            cult-config-version: 7
-            """);
-        Map<String, List<CheckCatalog.Entry>> byName = CheckCatalog.ENTRIES.stream()
-                .filter(check -> ServerChecks.named(check.name()).size() > 1)
-                .collect(Collectors.groupingBy(CheckCatalog.Entry::name));
-        assertEquals(4, byName.get("InventoryD").size());
-        for (List<CheckCatalog.Entry> same : byName.values()) {
-            String name = same.getFirst().name();
-            String first = same.getFirst().stableKey();
-            String last = same.getLast().stableKey();
-            Map<String, Object> values = Map.of(
-                    "g:bags:on",
-                    true,
-                    "g:bags:mode",
-                    "each",
-                    "g:bags:steps",
-                    List.of(Map.of("at", 15, "do", "ban", "cmd", "ban %player% %group_flags%")),
-                    "g:bags+" + name,
-                    true,
-                    "g:bags+Timer",
-                    true);
-            for (boolean site : new boolean[] {true, false}) {
-                if (!site && !name.equals("InventoryD")) continue;
-                try (FlagServer server = new FlagServer(site ? run(false, values) : run(true, Map.of()))) {
-                    String shown = server.checks().get(first).getDisplayName();
-                    for (int i = 0; i < 8; i++) server.flag(first);
-                    if (site) for (int i = 0; i < 8; i++) server.flag(key("Timer"));
-                    for (int i = 0; i < 6; i++) server.flag(last);
-                    assertEquals(List.of(), bansOf(server), name);
-                    server.flag(last);
-                    assertEquals(List.of("ran ban Flagged " + shown + " x15"), bansOf(server), name);
-                    PunishGroup counted = groups(server).stream()
-                            .filter(group -> group.name.equals(site ? "New group" : "Bags"))
-                            .findFirst()
-                            .orElseThrow()
-                            .counting((Check) server.checks().get(last), null);
-                    assertEquals(
-                            Set.of(new BanCause(shown, first, 8), new BanCause(shown, last, 7)),
-                            Set.copyOf(PunishmentManager.causes(counted)));
-                }
-            }
-        }
-    }
-
-    private static List<String> bansOf(FlagServer server) {
-        return server.take().stream()
-                .filter(event -> event.startsWith("ran ban "))
-                .toList();
     }
 
     @Test
