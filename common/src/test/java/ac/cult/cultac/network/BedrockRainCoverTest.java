@@ -15,7 +15,7 @@ class BedrockRainCoverTest {
     private static final Vec3 FEET = new Vec3(8.5D, 64.0D, 8.5D);
 
     @Test
-    void onlyAFullCubeOverEveryColumnOfThePlayerKeepsRainOff() throws Exception {
+    void aRoofOverEveryColumnOfThePlayerKeepsRainOff() throws Exception {
         OfflineCultTestBootstrap.installConfig();
         try (var services = new RecordConsumerServices();
                 var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
@@ -29,14 +29,28 @@ class BedrockRainCoverTest {
             world.applyClientWeather(GameEventType.RAIN_LEVEL_CHANGE, 1.0F);
             assertTrue(world.bedrockRainReaches(FEET));
 
-            for (String cover : new String[] {"stone", "glass", "oak_leaves"}) {
+            for (String cover : new String[] {
+                "stone",
+                "glass",
+                "oak_leaves",
+                "oak_slab",
+                "cut_copper_stairs",
+                "nether_brick_fence",
+                "oak_fence_gate",
+                "cobblestone_wall",
+                "white_stained_glass_pane",
+                "iron_bars",
+                "iron_trapdoor",
+                "copper_chain",
+                "hopper"
+            }) {
                 roof(world, cover);
                 assertFalse(world.bedrockRainReaches(FEET), cover);
                 assertTrue(world.bedrockRainReaches(new Vec3(8.5D, 71.0D, 8.5D)), cover);
                 // The player reaches out from under the edge.
                 assertTrue(world.bedrockRainReaches(new Vec3(8.8D, 64.0D, 8.5D)), cover);
             }
-            for (String open : new String[] {"barrier", "oak_door", "air"}) {
+            for (String open : new String[] {"barrier", "oak_door", "anvil", "scaffolding", "air"}) {
                 roof(world, open);
                 assertTrue(world.bedrockRainReaches(FEET), open);
             }

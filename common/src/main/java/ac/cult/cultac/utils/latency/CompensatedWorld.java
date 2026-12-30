@@ -7,6 +7,7 @@ import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.engine.SimFluidState;
+import ac.cult.cultac.bedrock.player.BedrockRainCover;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -2073,9 +2074,8 @@ public class CompensatedWorld {
     }
 
     /**
-     * Whether rain can reach a Bedrock player standing at {@code feet}. Only a full cube above the player counts as
-     * cover, over every column the player touches: the client lets rain through some blocks of the MOTION_BLOCKING
-     * heightmap, such as doors and barriers. Biomes are left out, so this may allow rain where the client has none.
+     * Whether rain can reach a Bedrock player standing at {@code feet}: a column the player touches has no
+     * {@link BedrockRainCover} above it. Biomes are left out, so this may allow rain where the client has none.
      */
     public boolean bedrockRainReaches(Vec3 feet) {
         if (!isRaining) return false;
@@ -2089,14 +2089,9 @@ public class CompensatedWorld {
     }
 
     private boolean bedrockCovered(int x, int fromY, int z) {
-        var registry = DataTables.defaults().registry();
-        var barrier = registry.block("minecraft:barrier");
         int top = clientMotionBlockingHeightAt(x, z);
         for (int y = Math.max(fromY, minHeight); y < top; y++) {
-            int state = getBlockStateIdAt(x, y, z);
-            if (registry.facts(state).has(StateFacts.FULL_COLLISION) && registry.block(state) != barrier) {
-                return true;
-            }
+            if (BedrockRainCover.covers(getBlockStateIdAt(x, y, z))) return true;
         }
         return false;
     }
