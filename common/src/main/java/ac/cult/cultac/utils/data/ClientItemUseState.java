@@ -159,7 +159,7 @@ public final class ClientItemUseState {
     }
 
     /**
-     * An uncertain start by a click that otherwise placed a block: Minecraft#startUseItem swings for the placement
+     * An uncertain start by a click that may have done something else: Minecraft#startUseItem swings for a placement
      * alone, and while the client uses an item its attack key swings for nothing.
      */
     public void startUnlessSwung(Hand hand, SimItemStack stack, int remainingTicks) {
@@ -390,6 +390,8 @@ public final class ClientItemUseState {
                     SimItemStack held = lastCrop.stack();
                     merge(next, new Use(use.hand(), held.copy(), nextRemaining(use.remaining()), held));
                 }
+                // BrushItem#onUseTick releases once no ticks remain, so a possible brush use ends without a packet.
+                if (openUntilSwing && use.remaining() < 0 && use.stack().is("minecraft:brush")) continue;
                 // Minecraft.tick syncs the selected slot BEFORE handleKeybinds. Selection
                 // during keybinds can therefore be unreported for this tick (and scroll
                 // can restore it before the next sync). Only inventory-proven stacks apply.

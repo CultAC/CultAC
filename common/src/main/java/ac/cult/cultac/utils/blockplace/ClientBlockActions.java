@@ -15,6 +15,7 @@ import ac.cult.blocksim.engine.SimPlayer;
 import ac.cult.blocksim.engine.Vec3;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.BreakSession;
+import ac.cult.blocksim.interaction.InteractionKind;
 import ac.cult.blocksim.interaction.SimInteraction;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
@@ -70,6 +71,7 @@ public final class ClientBlockActions {
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         int eatingTicks = eatingTicksInDarkness(player, prediction, place);
         apply(player, prediction, place);
+        startPossibleBrush(player, prediction, place);
         if (eatingTicks > 0) {
             Hand hand = place.getHand();
             var held = player.getInventory().getHandItem(hand);
@@ -91,6 +93,23 @@ public final class ClientBlockActions {
         predictUseOnSwing(player, prediction, place);
         placed(player, prediction, place.getItemStack(), place);
         return prediction;
+    }
+
+    /**
+     * BrushItem#useOn starts a use when its own ray along the look of the last client tick meets a block, and consumes
+     * the click without a swing either way. The click names the ray of the frame it was made in, and at a block's edge the
+     * two can differ. A click the block takes never reaches the brush.
+     */
+    private static void startPossibleBrush(CultPlayer player, Prediction prediction, BlockPlace place) {
+        var result = prediction.result();
+        if (!player.usesModernJavaItemUse()
+                || !place.getItemStack().is("minecraft:brush")
+                || result.decline() != null
+                || result.interaction().kind() != InteractionKind.CONSUME
+                || result.player().activeUse() != null) return;
+        Hand hand = place.getHand();
+        var held = player.getInventory().getHandItem(hand);
+        player.clientItemUse.startUnlessSwung(hand, held, ClientItemUseState.duration(held));
     }
 
     /**
