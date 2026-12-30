@@ -1,7 +1,7 @@
 # Configuration principale de CultAC
-# Code source : https://github.com/CultAC/CultAC
+# Code source : https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside et contributeurs, sous licence GPLv3.
-# Les binaires modifiés, ou les plugins contenant du code cult copié, doivent être privés,
+# Les binaires modifiés, ou les plugins contenant du code grim copié, doivent être privés,
 # ou avec le code source complet disponible pour les acheteurs sans frais supplémentaires.
 
 alerts:
@@ -40,6 +40,10 @@ spectators:
 
 # Au bout de combien de temps les joueurs doivent-ils être expulsés en cas de perte de connexion ? Défault = 60 secondes
 max-transaction-time: 60
+
+# Replace une fois un joueur Java, sans signalement, quand son mouvement arrive plus de ce nombre de millisecondes après
+# un ping auquel il n'a pas répondu. 0 ou moins désactive cette option.
+max-pending-ping-ms: 0
 
 # Si CultAC échoue lui-même (impossible de s'attacher à un joueur ou version du client non prise en charge),
 # le joueur continue sans inspection au lieu d'être déconnecté. Les expulsions pour flood de paquets, exploits

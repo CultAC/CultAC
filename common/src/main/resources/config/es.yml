@@ -1,7 +1,7 @@
 # La configuración principal de CultAC
-# Código fuente: https://github.com/CultAC/CultAC
+# Código fuente: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside y contribuyentes, licenciado bajo GPLv3.
-# Binarios modificados o plugins con código de Cult deben ser privados o con
+# Binarios modificados o plugins con código de Grim deben ser privados o con
 # el código fuente disponible para todos los compradores sin costo adicional.
 
 alerts:
@@ -41,6 +41,10 @@ spectators:
 # ¿Cuánto tiempo de espera debería pasar antes de expulsar un jugador por "tiempo de espera agotado"?
 # Por defecto, este valor se encuentra en 60 segundos.
 max-transaction-time: 60
+
+# Devuelve una vez a un jugador de Java a su posición, sin marcarlo, cuando su movimiento llega más de estos milisegundos
+# después de un ping que no ha respondido. 0 o menos lo desactiva.
+max-pending-ping-ms: 0
 
 # Si CultAC falla (no puede vincularse a un jugador o la versión del cliente no es compatible), el jugador
 # sigue jugando sin inspección en lugar de ser desconectado. Las expulsiones por inundación de paquetes,

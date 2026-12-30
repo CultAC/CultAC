@@ -133,8 +133,6 @@ class ConfigUpgradeTest {
 
     private static Map<String, Object> withoutTexts(Map<String, Object> data) {
         Map<String, Object> flat = flat(data);
-        // Only the English file names the first, and only the German one the second.
-        flat.keySet().removeAll(List.of("max-pending-ping-ms", "VehicleC.setbackvl"));
         flat.replaceAll((key, value) -> value instanceof String ? "text" : value);
         return flat;
     }

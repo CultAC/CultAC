@@ -1,7 +1,7 @@
 # CultAC główna konfiguracja
-# Kod źródłowy: https://github.com/CultAC/CultAC
+# Kod źródłowy: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Prawa autorskie 2025 DefineOutside i współautorzy, licencjonowane na podstawie GPLv3.
-# Zmodyfikowane pliki binarne, albo pluginy z skopiowanym kodem cult, muszą być prywatne,
+# Zmodyfikowane pliki binarne, albo pluginy z skopiowanym kodem grim, muszą być prywatne,
 # lub z pełnym kodem źródłowym dostępnym dla kupujących bez dodatkowych kosztów.
 
 alerts:
@@ -40,6 +40,10 @@ spectators:
 
 # Ile czasu powinni mieć gracze, zanim ich wyrzucimy za przekroczenie limitu czasu? Domyślnie = 60 sekund
 max-transaction-time: 60
+
+# Cofa gracza Java jeden raz, bez oflagowania, gdy jego ruch dociera ponad tyle milisekund po pingu, na który jeszcze nie
+# odpowiedział. 0 lub mniej wyłącza tę opcję.
+max-pending-ping-ms: 0
 
 # Gdy sam CultAC zawiedzie (nie może podłączyć się do gracza lub wersja klienta nie jest obsługiwana), gracz
 # gra dalej bez kontroli zamiast zostać rozłączony. Wyrzucenia za zalew pakietów, exploity crashujące i pingi

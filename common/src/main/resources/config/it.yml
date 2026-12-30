@@ -1,7 +1,7 @@
 # CultAC main configuration
-# Source code: https://github.com/CultAC/CultAC
+# Source code: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside and contributors, Licensed under GPLv3.
-# Modified binaries, or plugins with copied cult code, must be private,
+# Modified binaries, or plugins with copied grim code, must be private,
 # or with full source code available to buyers at no additional cost.
 
 alerts:
@@ -40,6 +40,10 @@ spectators:
         - ""
 
 max-transaction-time: 60
+
+# Riporta indietro una volta un giocatore Java, senza segnalarlo, quando il suo movimento arriva più di questi millisecondi
+# dopo un ping a cui non ha risposto. 0 o meno disattiva questa opzione.
+max-pending-ping-ms: 0
 
 # Se CultAC stesso fallisce (non riesce ad agganciarsi a un giocatore o la versione del client non è
 # supportata), il giocatore continua senza ispezione invece di essere disconnesso. I kick per flood di

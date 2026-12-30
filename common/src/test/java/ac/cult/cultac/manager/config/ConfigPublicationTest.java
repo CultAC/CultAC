@@ -85,6 +85,27 @@ class ConfigPublicationTest {
         assertEquals(Set.of(), read("same").publication().keySet());
         Files.writeString(folder.resolve("discord.yml"), "config-flavor: V2\nconfig-version: 4\n");
         assertEquals(Set.of("discord.yml"), read("updated").publication().keySet());
+        assertTrue(Files.exists(folder.resolve("discord.yml.v4.bak")), "the backup outlives the reload");
+    }
+
+    /** Before version 28 observe-only withheld the punishments too. */
+    @Test
+    void anObserveOnlyServerWhoseUpdateFailsKeepsItsFileAndPunishesNobody() throws IOException {
+        String before = """
+                observe-only: true
+                spectators:
+                    allowed-worlds:
+                        world: true
+                config-flavor: V2
+                config-version: 27
+                """;
+        Path file = folder.resolve("config.yml");
+        Files.writeString(file, before);
+        ConfigManagerFileImpl config = read("failed");
+        assertTrue(config.getBooleanElse("observe-only", false));
+        assertTrue(config.getBooleanElse("pause-punishments", false));
+        publish(config.publication());
+        assertEquals(before, Files.readString(file));
     }
 
     @Test

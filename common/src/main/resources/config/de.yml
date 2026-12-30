@@ -1,7 +1,7 @@
 # CultAC Hauptkonfiguration
-# Quellcode: https://github.com/CultAC/CultAC
+# Quellcode: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside und Mitwirkende, lizenziert unter GPLv3.
-# Modifizierte Binärdateien, oder Plugins mit kopiertem Cult-Code, müssen privat sein,
+# Modifizierte Binärdateien, oder Plugins mit kopiertem Grim-Code, müssen privat sein,
 # oder mit vollständigem Quellcode für Käufer ohne zusätzliche Kosten verfügbar sein.
 
 alerts:
@@ -40,6 +40,10 @@ spectators:
 
 # Wie lange sollen Spieler Zeit haben, bis wir sie wegen Zeitüberschreitung rauswerfen? Standard = 60 Sekunden
 max-transaction-time: 60
+
+# Setzt einen Java-Spieler einmal zurück, ohne ihn zu markieren, wenn seine Bewegung mehr als so viele Millisekunden nach
+# einem Ping eintrifft, den er noch nicht beantwortet hat. 0 oder weniger schaltet dies aus.
+max-pending-ping-ms: 0
 
 # Wenn CultAC selbst versagt (es kann sich nicht an einen Spieler anhängen oder die Client-Version wird nicht
 # unterstützt), spielt der Spieler ungeprüft weiter, statt getrennt zu werden. Kicks wegen Paketfluten,
@@ -155,9 +159,6 @@ TimerA:
     # Millionstel (ppm), um die die Uhr des Clients schneller als die des Servers laufen darf (Quarzuhren weichen bis etwa 100 ab).
     # Jeder Tick wird mit 50 ms abzüglich dieses Anteils berechnet, für Client-Uhren, die etwas zu schnell laufen. 0 berechnet volle Ticks.
     client-clock-tolerance-ppm: 200
-
-VehicleC:
-    setbackvl: 25
 
 PacketOrderI:
     # Aktivieren, wenn Spieler markiert werden, weil sie 1.7-Animationsmods verwenden
