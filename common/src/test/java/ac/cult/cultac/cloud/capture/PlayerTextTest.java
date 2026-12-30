@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -82,10 +83,14 @@ class PlayerTextTest {
         IdTable serverbound = data.packets(ConnectionPhase.PLAY, PacketDirection.SERVERBOUND);
         IdTable clientbound = data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND);
         for (String name : List.of("chat", "chat_command", "chat_command_signed", "custom_payload", "sign_update")) {
-            assertTrue(serverbound.id("minecraft:" + name) >= 0, name);
+            int id = serverbound.id("minecraft:" + name);
+            assertTrue(id >= 0, name);
+            assertNull(text.serverbound(id, new byte[] {(byte) id, 1, 2, 3}, true), name);
         }
         for (String name : List.of("player_chat", "system_chat", "custom_payload", "command_suggestions")) {
-            assertTrue(clientbound.id("minecraft:" + name) >= 0, name);
+            int id = clientbound.id("minecraft:" + name);
+            assertTrue(id >= 0, name);
+            assertNull(text.clientbound(id, new byte[] {(byte) id, 1, 2, 3}, true, TEAMS), name);
         }
         for (String name : PlayerText.PRIVATE_SERVERBOUND) {
             int id = serverbound.id("minecraft:" + name);
@@ -146,6 +151,28 @@ class PlayerTextTest {
         assertNull(unknown.clientbound(1, new byte[] {1, 0}, false, TEAMS));
         assertNull(unknown.serverbound(1, new byte[] {1, 0}, false));
         assertTrue(PlayerText.strips());
+    }
+
+    @Test
+    void everyPacketIsClassifiedOnce() {
+        for (ProtocolVersion version : ProtocolVersion.values()) {
+            ProtocolData data = ProtocolData.load(version);
+            assertClassifiedOnce(
+                    version + " clientbound ",
+                    data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND),
+                    List.of(PlayerText.CLIENTBOUND, PlayerText.TEXT_FREE_CLIENTBOUND, PlayerText.WITHHELD_CLIENTBOUND));
+            assertClassifiedOnce(
+                    version + " serverbound ",
+                    data.packets(ConnectionPhase.PLAY, PacketDirection.SERVERBOUND),
+                    List.of(PlayerText.SERVERBOUND, PlayerText.TEXT_FREE_SERVERBOUND, PlayerText.PRIVATE_SERVERBOUND));
+        }
+    }
+
+    private static void assertClassifiedOnce(String where, IdTable packets, List<Set<String>> kinds) {
+        for (int id = 0; id < packets.size(); id++) {
+            String name = packets.name(id).substring("minecraft:".length());
+            assertEquals(1, kinds.stream().filter(kind -> kind.contains(name)).count(), where + name);
+        }
     }
 
     @Test
