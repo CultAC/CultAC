@@ -14,11 +14,13 @@ layout and the build/test commands are adapted to this tree.
   (`bedrock/`), checks, managers, and the platform SPI (`platform/api/`).
   On Paper it links against the server's own Adventure: end a component builder
   with `asComponent()`, never `build()`, which throws `NoSuchMethodError` there.
-- `bukkit/` — the Bukkit/Paper platform module. Bukkit/Paper-only; the Fabric
-  modules were removed in the port. The distributable jar is built here.
+- `bukkit/` — the Bukkit/Paper platform module. Velocity, Fabric, Sponge and Geyser
+  have their own `*-bootstrap`/`*-platform` modules (`settings.gradle.kts`), all on
+  top of `common/`.
 - `placement-api/` — JDK-only inputs and results shared with the isolated runtime.
 - `placement-runtime/` — the isolated original vanilla Java 26.3 action and geometry runtime.
-- Full build: `./gradlew build` (output at `bukkit/build/libs/`)
+- Full build: `./gradlew build`. Each platform's jar lands in its own module's
+  `build/libs/`, for example `velocity-bootstrap/build/libs/CultAC-velocity.jar`.
 - Unit tests: `./gradlew :common:test --tests '*TheClass*'` for the classes your change touches. Every test runs once
   a day on `dev` and on each pull request to `main`; don't run them all for a single change.
 - Branches: start from `dev` and send changes to `dev`. Once a day `dev` is promoted to `experimental` when every test
