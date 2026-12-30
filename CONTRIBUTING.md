@@ -16,7 +16,8 @@ make the process go more smoothly.*
   - Changes that require large dependencies must be justified, i.e. machine learning libraries
 
 - **Pull request formatting**
-  - Create a new branch for your feature or fix when forking the repository.
+  - Create a new branch from `dev` for your feature or fix when forking the repository, and open the pull request
+    against `dev`.
   - Reference related issues in your pull request description if applicable.
   - Write clear and descriptive commit messages.
   - Don't use AI to write a description of your pull request, you must understand the code yourself.
@@ -24,7 +25,8 @@ make the process go more smoothly.*
 - **Code styling**
   - Add code comments for complex logic or significant changes.
   - Try to keep your code clean and avoid duplication.
-  - Thoroughly test your changes before submitting your pull request.
+  - Run the tests of the classes you change and try the change once in a game. Every test runs daily on `dev` and
+    on each pull request to `main`.
 
 ### Development Notes
 

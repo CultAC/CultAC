@@ -969,6 +969,57 @@ class ServerUseLimitTest {
     }
 
     @Test
+    void aHandledPickupOfTheWaterOnlyTheClientHoldsEndsIt() throws Exception {
+        try (var s = new Session(20)) {
+            s.plains();
+            s.settle();
+            s.move(START, true);
+            s.endTick();
+            for (int use = 0; use < 9; use++) s.use();
+            s.endTick();
+            s.f.player
+                    .getInventory()
+                    .inventory
+                    .setHeldItem(ItemUtil.modelItems().stack("minecraft:water_bucket", 1));
+            s.use();
+            for (int tick = 0; tick < 10; tick++) s.endTick();
+            assertEquals(WATER, s.clientLevel(PLACED));
+            s.use();
+
+            assertEquals(10, s.usesHandled);
+            assertEquals(AIR, s.world(PLACED));
+            assertEquals(AIR, s.clientLevel(PLACED));
+            assertEquals("minecraft:water_bucket", s.f.player.getInventory().getHeldItem().itemKey());
+        }
+    }
+
+    @Test
+    void aHandledPickupOfWaterTheClientAlreadyTookFillsNoBucket() throws Exception {
+        try (var s = new Session(20)) {
+            s.plains();
+            s.f.player.compensatedWorld.updateBlock(PLACED, WATER);
+            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            s.settle();
+            s.move(START, true);
+            s.endTick();
+            for (int use = 0; use < 9; use++) s.use();
+            s.endTick();
+            var hand = s.f.player.getInventory().inventory;
+            hand.setHeldItem(ItemUtil.modelItems().stack("minecraft:bucket", 1));
+            s.use();
+            for (int tick = 0; tick < 10; tick++) s.endTick();
+            assertEquals(WATER, s.world(PLACED));
+            assertEquals(AIR, s.clientLevel(PLACED));
+            hand.setHeldItem(ItemUtil.modelItems().stack("minecraft:bucket", 1));
+            s.use();
+
+            assertEquals(10, s.usesHandled);
+            assertEquals(WATER, s.world(PLACED));
+            assertEquals("minecraft:bucket", s.f.player.getInventory().getHeldItem().itemKey());
+        }
+    }
+
+    @Test
     void aHandledBucketIsPredicted() throws Exception {
         try (var s = new Session(2)) {
             s.plains();
