@@ -365,9 +365,7 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         List<String> categories = categories(flag);
         BanReason why = null;
         if (ban != null) {
-            String exact = CloudCause.check(cause);
-            why = BanReason.read(
-                    sent.getAsJsonObject(), exact != null ? exact : categories.isEmpty() ? name : categories.get(0));
+            why = BanReason.read(sent.getAsJsonObject(), categories.isEmpty() ? name : categories.get(0));
         }
         return new Flag(id, whom, name, cause, categories, banned, ban, why);
     }

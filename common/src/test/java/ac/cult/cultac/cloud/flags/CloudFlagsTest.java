@@ -876,14 +876,16 @@ class CloudFlagsTest {
     }
 
     @Test
-    void aBanWithoutTheGroupItIsForGoesByTheFlagsName() {
+    void aBanWithoutTheGroupItIsForGoesByTheCategoryAndNeverTheCheck() {
         JsonObject flag = ban();
         flag.getAsJsonObject("ban").remove("group");
-        CloudFlags.Flag read = CloudFlags.flag(flag);
-        assertEquals("Aim and Triggerbot", read.why().group());
-        flag.remove("check");
-        flag.remove("name");
+        flag.addProperty("check", "c:AimAssist1");
+        flag.addProperty("name", "AimAssist 1");
         assertEquals("CloudCombat", CloudFlags.flag(flag).why().group());
+        JsonArray categories = new JsonArray();
+        categories.add("Aim Assist");
+        flag.add("categories", categories);
+        assertEquals("Aim Assist", CloudFlags.flag(flag).why().group());
     }
 
     /** This server, with staff messages of an expansion that does not fit it. */
