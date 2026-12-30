@@ -36,7 +36,9 @@ import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.grim.grimac.api.AbstractCheck;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.ServerConnection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -272,17 +274,70 @@ class VelocityServerTest {
     }
 
     @Test
-    void aBanThePlayersOwnBackendDoesNotKnowRunsOnAnother() throws Exception {
+    void aBanOfAPlayerWhoIsHereRunsOnNoServerButTheirOwn() throws Exception {
         BridgeSession knows = other("arena-1", new Result(1, true));
         others = List.of(session, knows);
         reply(new Result(1, false));
 
         assertEquals(
-                new CommandOutcome(true, "ran on arena-1"),
+                new CommandOutcome(false, "did not run on survival", true),
                 server.runCommand(console, BAN, player).get());
+        assertFalse(server.reaches(BAN, player));
+        assertTrue(server.reaches("tempban Notch 1d", player));
 
         verify(session, times(1)).exchangeNow(any(), anyLong());
-        verify(knows, times(1)).exchangeNow(any(), anyLong());
+        verify(knows, never()).exchangeNow(any(), anyLong());
+    }
+
+    @Test
+    void aBanReachesThePlayersServerThroughAnotherPlayerOnIt() throws Exception {
+        ServerConnection arena = mock(ServerConnection.class, RETURNS_DEEP_STUBS);
+        when(arena.getServerInfo().getName()).thenReturn("arena-1");
+        when(velocityPlayer.getCurrentServer()).thenReturn(Optional.of(arena));
+        when(proxy.getPlayer(OFFLINE)).thenReturn(Optional.of(velocityPlayer));
+        others = List.of(other("lobby", new Result(1, true)), other("arena-1", new Result(1, true)));
+
+        assertTrue(server.reaches(BAN, OFFLINE));
+        assertEquals(
+                new CommandOutcome(true, "ran on arena-1"),
+                server.runCommand(console, BAN, OFFLINE).get());
+    }
+
+    @Test
+    void aBanOfAPlayerWhoComesBackMeanwhileAsksNoFurtherBackend() throws Exception {
+        BridgeSession next = other("arena-1", new Result(1, true));
+        BridgeSession lobby = other("lobby", null);
+        when(lobby.exchangeNow(any(), anyLong())).thenAnswer(asked -> {
+            when(proxy.getPlayer(OFFLINE)).thenReturn(Optional.of(velocityPlayer));
+            return CompletableFuture.completedFuture(new Result(1, false));
+        });
+        others = List.of(next, lobby);
+        last = "lobby";
+
+        assertEquals(
+                new CommandOutcome(false, "did not run on lobby", true),
+                server.runCommand(console, BAN, OFFLINE).get());
+        verify(next, never()).exchangeNow(any(), anyLong());
+    }
+
+    @Test
+    void aBanOfAPlayerOnAServerWithoutACompanionWaitsUntilTheyMoveOrLeave() throws Exception {
+        BridgeSession lobby = other("lobby", new Result(1, true));
+        others = List.of(lobby);
+        when(proxy.getPlayer(OFFLINE)).thenReturn(Optional.of(velocityPlayer));
+
+        assertFalse(server.reaches(BAN, OFFLINE));
+        assertEquals(
+                new CommandOutcome(false, "the server they are on takes no commands now", true),
+                server.runCommand(console, BAN, OFFLINE).get());
+        verify(lobby, never()).exchangeNow(any(), anyLong());
+        verify(proxy.getCommandManager(), never()).executeAsync(any(), anyString());
+
+        when(proxy.getPlayer(OFFLINE)).thenReturn(Optional.empty());
+        assertTrue(server.reaches(BAN, OFFLINE));
+        assertEquals(
+                new CommandOutcome(true, "ran on lobby"),
+                server.runCommand(console, BAN, OFFLINE).get());
     }
 
     @Test
@@ -403,7 +458,7 @@ class VelocityServerTest {
     }
 
     @Test
-    void aBanAPluginCancelledRunsNowhereAndOneThatWasNotSentGoesToAnotherBackend() throws Exception {
+    void aBanAPluginCancelledRunsNowhereAndOneThatWasNotSentWaitsForTheirBackend() throws Exception {
         listensForCommandExecute();
         others = List.of(other("lobby", new Result(1, true)));
         try (MockedStatic<BridgeApiService> api = mockStatic(BridgeApiService.class)) {
@@ -423,7 +478,7 @@ class VelocityServerTest {
             when(session.exchangeNow(any(), anyLong()))
                     .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("closed")));
             assertEquals(
-                    new CommandOutcome(true, "ran on lobby"),
+                    new CommandOutcome(false, "could not reach survival", true),
                     server.runCommand(console, BAN, player, subject, check, 4.0, "verbose")
                             .get());
         }

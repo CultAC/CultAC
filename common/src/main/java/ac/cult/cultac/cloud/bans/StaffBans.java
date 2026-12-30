@@ -7,6 +7,7 @@ import ac.cult.cultac.cloud.Generation;
 import ac.cult.cultac.cloud.LeasedJobs;
 import ac.cult.cultac.cloud.Pace;
 import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.network.routing.NetworkModule;
 import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.utils.anticheat.LogThrottle;
@@ -301,6 +302,11 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     public interface Host {
         boolean online(UUID player);
 
+        /** Whether another instance of the network has {@code player} online. */
+        default boolean elsewhere(UUID player) {
+            return false;
+        }
+
         /** Whether a console can take {@code command} for {@code player} now; a ban waits while none can. */
         default boolean reaches(String command, UUID player) {
             return true;
@@ -315,7 +321,6 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
          */
         CompletableFuture<CommandOutcome> dispatch(String command, UUID player);
     }
-
     private final Commands commands;
     /** {@link #caps}, worked out once per configure. */
     private final String caps;
@@ -323,6 +328,7 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
     private final String vars;
     /** {@link Commands#cmds}, worked out once per configure. */
     private final String cmds;
+
     private final Host host;
     private final LongSupplier clock;
     private final Pace<Object> pace;
@@ -470,7 +476,9 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
             }
             String message = LogThrottle.oneLine(ran.message(), BanCommand.MAX_TEXT);
             if (!ran.again()) return report(ban, ran.ok(), message);
-            CompletableFuture<Void> reported = reportUnrun(ban, message);
+            CompletableFuture<Void> reported = runner.waits(ran.command(), ban.player())
+                    ? CompletableFuture.completedFuture(null)
+                    : reportUnrun(ban, message);
             release(ban);
             return reported;
         });
@@ -634,6 +642,11 @@ public final class StaffBans extends LeasedJobs<StaffBans.Ban> {
             User user = CultAPI.INSTANCE.getNetworkManager().getUser(player);
             if (user != null && !user.getCultConnection().disconnected()) return true;
             return CultAPI.INSTANCE.getPlatformPlayerFactory().getFromUUID(player) != null;
+        }
+
+        @Override
+        public boolean elsewhere(UUID player) {
+            return NetworkModule.onlineElsewhere(player);
         }
 
         @Override

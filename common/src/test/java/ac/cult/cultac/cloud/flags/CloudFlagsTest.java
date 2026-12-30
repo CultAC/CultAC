@@ -42,6 +42,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
@@ -109,7 +110,13 @@ class CloudFlagsTest {
     private final CloudFlagCheck accepted = mock(CloudFlagCheck.class);
     private final CloudFlagCheck refused = mock(CloudFlagCheck.class);
 
+    private volatile Boolean punishes = true;
     private final CloudFlags.Host host = new CloudFlags.Host() {
+        @Override
+        public Boolean punishes() {
+            return punishes;
+        }
+
         @Override
         public boolean online(UUID player) {
             return online.contains(player);
@@ -151,6 +158,11 @@ class CloudFlagsTest {
 
     /** Where no flag carries a ban. */
     private abstract static class FlagHost implements CloudFlags.Host {
+        @Override
+        public Boolean punishes() {
+            return true;
+        }
+
         @Override
         public CloudFlags.Subject subject(CloudFlags.Flag flag, Class<? extends CloudFlagCheck> type) {
             throw new AssertionError("a flag without a ban");
@@ -371,7 +383,9 @@ class CloudFlagsTest {
         synchronized (seen) {
             return seen.stream()
                     .filter(s ->
-                            s.uri().equals("/api/v1/cloud-flags/pending?server=" + serverId + "&exact=1&bans=none"))
+                            s.uri()
+                                    .equals("/api/v1/cloud-flags/pending?server=" + serverId
+                                            + "&exact=1&bans=none&punish=on"))
                     .count();
         }
     }
@@ -395,7 +409,7 @@ class CloudFlagsTest {
         assertEquals(List.of(new Raised(PLAYER, CloudCombat.class)), raised);
         Seen get = seen.get(0);
         assertEquals("GET", get.method());
-        assertEquals("/api/v1/cloud-flags/pending?server=arena-1&exact=1&bans=none", get.uri());
+        assertEquals("/api/v1/cloud-flags/pending?server=arena-1&exact=1&bans=none&punish=on", get.uri());
         assertEquals("Bearer " + KEY, get.authorization());
         assertEquals("1", get.alerts());
         List<Seen> posts = posts();
@@ -417,7 +431,7 @@ class CloudFlagsTest {
         pending(flag(FLAG, PLAYER, "CloudCombat"));
         flags("arena-1", host, true).pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(
-                "/api/v1/cloud-flags/pending?server=arena-1&exact=1&config=1&bans=none",
+                "/api/v1/cloud-flags/pending?server=arena-1&exact=1&config=1&bans=none&punish=on",
                 seen.get(0).uri());
         assertEquals(
                 "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&config=1&bans=none",
@@ -966,7 +980,7 @@ class CloudFlagsTest {
         flags.pollOnce().get(5, TimeUnit.SECONDS);
 
         assertEquals(
-                "/api/v1/cloud-flags/pending?server=arena-1&exact=1&bans=timed,permanent,server,config&away=1",
+                "/api/v1/cloud-flags/pending?server=arena-1&exact=1&bans=timed,permanent,server,config&away=1&punish=on",
                 seen.get(0).uri());
         assertEquals(
                 "/api/v1/cloud-flags/" + FLAG + "/claim?exact=1&bans=timed,permanent,server,config&away=1",
@@ -999,11 +1013,25 @@ class CloudFlagsTest {
     }
 
     @Test
+    void eachPollSaysWhetherPunishmentsAreOnNow() throws Exception {
+        CloudFlags flags = flags();
+        for (Boolean now : Arrays.asList(true, false, null)) {
+            punishes = now;
+            flags.pollOnce().get(5, TimeUnit.SECONDS);
+        }
+        assertEquals(
+                List.of("on", "off", "some"),
+                seen.stream()
+                        .map(s -> s.uri().substring(s.uri().indexOf("&punish=") + 8))
+                        .toList());
+    }
+
+    @Test
     void aBanThatCannotRunSaysWhy() throws Exception {
         online.add(PLAYER);
         pending(ban());
         flags().pollOnce().get(5, TimeUnit.SECONDS);
-        assertTrue(seen.get(0).uri().endsWith("&bans=none"), seen.get(0).uri());
+        assertTrue(seen.get(0).uri().endsWith("&bans=none&punish=on"), seen.get(0).uri());
         assertResult(results().get(0), FLAG, false, "not run: this server has no ban command it can run");
 
         command = BAN;
@@ -1046,6 +1074,11 @@ class CloudFlagsTest {
     /** This server, with staff messages of an expansion that does not fit it. */
     private CloudFlags.Host silent(boolean beforeTheBan) {
         return new CloudFlags.Host() {
+            @Override
+            public Boolean punishes() {
+                return host.punishes();
+            }
+
             @Override
             public boolean online(UUID player) {
                 return host.online(player);
