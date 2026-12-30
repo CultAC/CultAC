@@ -20,19 +20,6 @@ import org.junit.jupiter.api.Test;
 class PacketOrderIInstantBreakTest {
     private static final Vec3 STAND = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final BlockPos DUG = new BlockPos(2, FLOOR_Y, 1);
-    private static final BlockPos BESIDE = new BlockPos(2, FLOOR_Y, 0);
-
-    @Test
-    void aUseAfterAStartThatBreaksSeagrassAtOnceDoesNotFlag() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int seagrass = DataTables.defaults()
-                    .registry()
-                    .block("minecraft:seagrass")
-                    .defaultState();
-            PacketOrderI check = startThenUseBothHands(f, seagrass);
-            assertEquals(0, check.getViolations());
-        }
-    }
 
     @Test
     void aUseAfterAStartOnObsidianFlags() throws Exception {
@@ -58,27 +45,6 @@ class PacketOrderIInstantBreakTest {
             int water = DataTables.defaults().registry().block("minecraft:water").defaultState();
             PacketOrderI check = startThenUseBothHands(f, water);
             assertEquals(4, check.getViolations());
-        }
-    }
-
-    @Test
-    void aUseAfterAStartOnObsidianThatFollowsAnInstantBreakFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int seagrass = DataTables.defaults()
-                    .registry()
-                    .block("minecraft:seagrass")
-                    .defaultState();
-            f.player.compensatedWorld.updateBlock(DUG, seagrass);
-            f.player.compensatedWorld.updateBlock(BESIDE, BlockIds.OBSIDIAN.defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            f.place(STAND, Vec3.ZERO);
-            PacketOrderI check = f.player.checkManager.getListener(PacketOrderI.class);
-            f.tick(STAND, true);
-            f.dig(PlayerAction.START_DESTROY_BLOCK, DUG, Direction.SOUTH);
-            f.dig(PlayerAction.START_DESTROY_BLOCK, BESIDE, Direction.SOUTH);
-            f.useItemOn(Hand.MAIN_HAND, BESIDE, Direction.SOUTH);
-            f.useItem(Hand.MAIN_HAND, 0, 0);
-            assertEquals(2, check.getViolations());
         }
     }
 

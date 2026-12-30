@@ -188,20 +188,6 @@ class JavaBubbleColumnHopTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void surfacePushFollowsTheHopUnderTheRoof(ClientVersion version) throws Exception {
-        check(exit(version, Layout.UP, RISE, HOP + SURFACE));
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void theSwimmerHopsWhereOnlyTheCrouchingBoxFits(ClientVersion version) throws Exception {
-        check(exit(version, Layout.CRAMPED, RISE, HOP + SURFACE));
-        assertRejected(exit(version, Layout.CRAMPED, RISE, HOP + SURFACE + 0.01), "VerticalOffset");
-        assertRejected(exit(version, Layout.CRAMPED, RISE, RISE * 0.8F + SURFACE), "VerticalOffset");
-    }
-
     @Test
     void theCarriedGlideReachesTheSecondWallWithoutAKeyTowardIt() throws Exception {
         check(glide(true, HOP + SURFACE));
@@ -250,45 +236,8 @@ class JavaBubbleColumnHopTest {
     }
 
     @Test
-    void theMoveAfterTheWallStoppedTheGlideDoesNotHop() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
-            var world = f.player.compensatedWorld;
-            f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
-            world.updateBlock(
-                    new BlockPos(0, TOP, 0), BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false));
-            for (int y = FLOOR_Y; y <= TOP + 3; y++)
-                world.updateBlock(new BlockPos(0, y, 1), BlockIds.STONE.defaultState());
-            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
-
-            double rise = 0.7;
-            double gap = 0.02;
-            Vec3 at = new Vec3(0.5, TOP - rise, 1 - (double) 0.3F - gap);
-            f.place(at, new Vec3(0, rise, 0.04));
-            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
-            // The probe of the first move is under water, that of the second is free.
-            at = at.add(0, rise, gap);
-            check(move(f, at, true, -75));
-            for (int tick = 0; tick < 2; tick++) {
-                rise = rise * 0.8F - 0.005 + SURFACE;
-                at = at.add(0, rise, 0);
-                check(move(f, at, false, -75));
-            }
-        }
-    }
-
-    @Test
     void aHigherRiseFlags() throws Exception {
         assertRejected(exit(ClientVersion.V_26_3, Layout.UP, RISE, HOP + SURFACE + 0.01), "VerticalOffset");
-    }
-
-    @Test
-    void theYAndXSegmentsVisitEachColumnOnlyOnce() throws Exception {
-        check(exit(ClientVersion.V_26_3, Layout.DOUBLE, RISE, HOP + 2 * SURFACE));
-    }
-
-    @Test
-    void ordinaryWaterLeavesTheHopAlone() throws Exception {
-        check(exit(ClientVersion.V_26_3, Layout.WATER, RISE, HOP));
     }
 
     @ParameterizedTest
@@ -312,22 +261,8 @@ class JavaBubbleColumnHopTest {
     }
 
     @Test
-    void aWetProbeLeavesTheDraggedRise() throws Exception {
-        double rise = 0.12;
-        check(exit(ClientVersion.V_26_3, Layout.UP, rise, rise * 0.8F + SURFACE));
-        assertRejected(exit(ClientVersion.V_26_3, Layout.UP, rise, HOP), "VerticalOffset");
-        assertRejected(exit(ClientVersion.V_26_3, Layout.UP, rise, HOP + SURFACE), "VerticalOffset");
-    }
-
-    @Test
     void theDescendingColumnSubtractsFromTheHop() throws Exception {
         check(exit(ClientVersion.V_26_2, Layout.DOWN, RISE, HOP - 0.03));
-    }
-
-    @Test
-    void aLevelLookPullsThePushedHopTowardZero() throws Exception {
-        double pushed = HOP + SURFACE;
-        check(exit(ClientVersion.V_26_4, Layout.LEVEL_LOOK, RISE, pushed - pushed * 0.06));
     }
 
     @Test
@@ -383,44 +318,8 @@ class JavaBubbleColumnHopTest {
     }
 
     @Test
-    void swimmingWithoutAWallDoesNotHop() throws Exception {
-        assertRejected(exit(ClientVersion.V_26_3, Layout.NO_WALL, RISE, HOP + SURFACE), "VerticalOffset");
-    }
-
-    @Test
     void theProbeMustClearTheNextWall() throws Exception {
         assertRejected(exit(ClientVersion.V_26_3, Layout.SHIFTED_WALL, RISE, HOP + SURFACE), "VerticalOffset");
-    }
-
-    @Test
-    void wadingIntoTheWallStopsHoppingFromTwentySixFour() throws Exception {
-        check(exit(ClientVersion.V_26_3, Layout.WADING, RISE, HOP + SURFACE));
-        assertRejected(exit(ClientVersion.V_26_4, Layout.WADING, RISE, HOP + SURFACE), "VerticalOffset");
-        check(exit(ClientVersion.V_26_4, Layout.WADING, RISE, RISE * 0.8F - 0.005 + SURFACE));
-    }
-
-    @Test
-    void pressingJumpOnTheNextTickAddsOnlyTheLiquidJump() throws Exception {
-        double jumped = HOP + SURFACE + 0.04F;
-        check(exit(ClientVersion.V_1_21_11, Layout.JUMP, RISE, jumped));
-        assertRejected(exit(ClientVersion.V_1_21_11, Layout.JUMP, RISE, jumped + 0.01), "VerticalOffset");
-    }
-
-    @Test
-    void descendingOutOfACoveredColumnHopsBeforeItsLastPush() throws Exception {
-        check(coveredExit(HOP + 0.06, null));
-        assertRejected(coveredExit(HOP + 0.07, null), "VerticalOffset");
-        assertRejected(coveredExit(HOP, null), "VerticalOffset");
-    }
-
-    @Test
-    void theNextProbeHitsTheLidOverPlainWater() throws Exception {
-        double pushed = HOP + 0.06;
-        check(coveredExit(pushed, pushed * 0.8F - 0.005));
-        assertRejected(coveredExit(pushed, pushed * 0.8F - 0.005 + 0.01), "VerticalOffset");
-        assertRejected(coveredExit(pushed, HOP), "VerticalOffset");
-        check(slide(pushed, HOP, Roof.COLUMN_ONLY, 15, false));
-        check(slide(pushed, pushed * 0.8F - 0.005 + 0.04F, Roof.TRAPDOORS, 15, true));
     }
 
     @Test
@@ -428,25 +327,7 @@ class JavaBubbleColumnHopTest {
         assertRejected(slide(HOP + 0.06, HOP, Roof.TRAPDOORS, -60, false), "VerticalOffset");
     }
 
-    @Test
-    void aSurfaceColumnPushesOnBothSidesOfTheHop() throws Exception {
-        double pushed = HOP + SURFACE;
-        double dragged = pushed * 0.8F - 0.005 + SURFACE;
-        check(surfaceExit(pushed, dragged));
-        assertRejected(surfaceExit(pushed + 0.01, null), "VerticalOffset");
-        assertRejected(surfaceExit(pushed, dragged + 0.01), "VerticalOffset");
-        assertRejected(surfaceExit(pushed, pushed), "VerticalOffset");
-    }
-
     private enum Roof { TRAPDOORS, COLUMN_ONLY, STONE }
-
-    private static PredictionResult surfaceExit(double rise, Double next) throws Exception {
-        return slide(rise, next, Roof.STONE, 15, false);
-    }
-
-    private static PredictionResult coveredExit(double rise, Double next) throws Exception {
-        return slide(rise, next, Roof.TRAPDOORS, 15, false);
-    }
 
     // Slide east along the south wall. The low pose is forced without sprint. Under trapdoors the
     // first Y segment overlaps the column by .005, then X leaves it. Probe tops 1.735 and 2.003

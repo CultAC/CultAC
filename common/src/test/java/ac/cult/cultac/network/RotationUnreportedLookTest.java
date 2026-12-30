@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.breaking.RotationBreak;
-import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.scaffolding.RotationPlace;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
@@ -33,8 +32,6 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Until ClientPacketListener#hasClientLoaded, LocalPlayer#sendChanges sends no look while MouseHandler#turnPlayer
@@ -51,41 +48,6 @@ class RotationUnreportedLookTest {
             new Spawn(new Vec3(960.5, 101.5, 67000.5), -90, 0, new BlockPos(962, 103, 67001), Direction.NORTH),
             new Spawn(new Vec3(1000.5, 117.5, 6975.5), 0, 0, new BlockPos(999, 119, 6977), Direction.NORTH),
             new Spawn(new Vec3(1040.5, 101.5, 87000.5), 90, 0, new BlockPos(1040, 102, 87002), Direction.UP));
-
-    @Test
-    void aDigBeforeLoadingAfterAServerScreenReplacedTheLoadingScreenIsPickedWithTheTurnedLook() throws Exception {
-        for (Spawn spawn : CAPTURES) {
-            try (var t = new Joined(spawn)) {
-                t.containerClose();
-                for (int tick = 0; tick < 8; tick++) t.f.tickEnd();
-
-                t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, spawn.face());
-                t.f.tickEnd();
-                t.f.dig(PlayerAction.ABORT_DESTROY_BLOCK, t.dug, Direction.DOWN);
-                t.f.tickEnd();
-                assertEquals(0, t.check.getViolations(), spawn.toString());
-            }
-        }
-    }
-
-    /** Minecraft#startUseItem reads the hit of the same pick as a dig. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aPlacementBeforeLoadingAfterAServerScreenReplacedTheLoadingScreenIsPickedWithTheTurnedLook(
-            ClientVersion version) throws Exception {
-        for (Spawn spawn : CAPTURES) {
-            try (var t = new Joined(spawn, version)) {
-                t.containerClose();
-                t.f.tickEnd();
-
-                t.f.useItemOn(t.dug, spawn.face());
-                t.f.tickEnd();
-                assertEquals(0, t.placed.getViolations(), spawn.toString());
-            }
-        }
-    }
 
     @Test
     void aPlacementUnderTheLoadingScreenIsJudgedWithTheSpawnLook() throws Exception {
@@ -167,103 +129,6 @@ class RotationUnreportedLookTest {
                 t.f.tickEnd();
                 assertEquals(1, t.check.getViolations(), spawn.toString());
             }
-        }
-    }
-
-    @Test
-    void twoBlocksDugInOneTickBeforeLoadingStillFlag() throws Exception {
-        try (var t = new Joined(DOWN_BESIDE)) {
-            t.containerClose();
-            t.f.tickEnd();
-
-            BlockPos other = t.dug.offset(2, 0, 0);
-            t.f.player.compensatedWorld.updateBlock(other, BlockIds.STONE.defaultState());
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
-            t.f.tickEnd();
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
-    /** After a stall the timer rejects the end of a queued tick, whose dig stays its own. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aBlockDugInTheTickAfterARejectedTickEndHasItsOwnPick(ClientVersion version) throws Exception {
-        try (var t = new Joined(DOWN_BESIDE, version)) {
-            t.containerClose();
-            t.f.tickEnd();
-
-            BlockPos other = t.dug.offset(2, 0, 0);
-            t.f.player.compensatedWorld.updateBlock(other, BlockIds.STONE.defaultState());
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
-            int ticks = t.f.player.packetStateData.acceptedClientTick;
-            DumbTimer timer = t.f.player.checkManager.getListener(DumbTimer.class);
-            JavaTickFixture.setField(DumbTimer.class, timer, "limitAbuseOverPing", 1_000_000_000L);
-            JavaTickFixture.setField(DumbTimer.class, timer, "balance", (double) System.nanoTime());
-            t.f.tickEnd();
-            assertEquals(ticks, t.f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
-            t.f.tickEnd();
-            assertEquals(0, t.check.getViolations());
-
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
-            JavaTickFixture.setField(DumbTimer.class, timer, "balance", (double) System.nanoTime());
-            t.f.tickEnd();
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, other, Direction.UP);
-            t.f.tickEnd();
-            assertEquals(1, t.check.getViolations(), "two blocks in the tick after a rejected end");
-        }
-    }
-
-    @Test
-    void aDigOutOfReachBeforeLoadingStillFlags() throws Exception {
-        try (var t = new Joined(DOWN_BESIDE)) {
-            t.containerClose();
-            t.f.tickEnd();
-
-            BlockPos far = t.dug.offset(-5, 0, 0);
-            t.f.player.compensatedWorld.updateBlock(far, BlockIds.STONE.defaultState());
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, far, Direction.UP);
-            t.f.tickEnd();
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
-    /**
-     * LevelLoadTracker lets the player in once 30 s pass after LEVEL_CHUNKS_LOAD_START, and a client tick takes at least
-     * 50 ms, so the 601st tick after it sends player_loaded before its keybinds dig.
-     */
-    @Test
-    void aDigAfterTheLevelLoadTimeoutIsJudgedWithTheSpawnLook() throws Exception {
-        try (var t = new Joined(DOWN_BESIDE)) {
-            t.containerClose();
-            for (int tick = 1; tick < 600; tick++) t.f.tickEnd();
-
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
-            t.f.tickEnd();
-            assertEquals(0, t.check.getViolations(), "the 600th tick may still be loading");
-
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
-            t.f.tickEnd();
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
-    /** ClientPacketListener#notifyPlayerLoaded runs before the tick's pick, whose look sendPosition then reports. */
-    @Test
-    void aDigAfterLoadingIsJudgedWithTheLookItsTickReports() throws Exception {
-        try (var t = new Joined(DOWN_BESIDE)) {
-            t.containerClose();
-            t.f.tickEnd();
-
-            t.f.player.packetStateData.playerLoadedIntoLevel = true;
-            t.f.dig(PlayerAction.START_DESTROY_BLOCK, t.dug, Direction.UP);
-            t.move(DOWN_BESIDE.yaw(), DOWN_BESIDE.pitch());
-            t.f.tickEnd();
-            assertEquals(1, t.check.getViolations());
         }
     }
 

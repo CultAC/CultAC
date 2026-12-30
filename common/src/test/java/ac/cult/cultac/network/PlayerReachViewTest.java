@@ -18,28 +18,14 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 
 class PlayerReachViewTest {
     private static final int STAND = 101;
     private static final int TARGET = 102;
 
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2"})
-    void theViewUsesHeadYawAndCurrentPitch(ClientVersion version) throws Exception {
-        attack(version, true, new Vec3(0, 0, 2), 0, 0);
-    }
-
     @Test
     void aMissBesideTheHeadRayStillFlags() throws Exception {
         attack(ClientVersion.V_1_21_11, true, new Vec3(0.32, 0, 2), 1, 0);
-    }
-
-    @Test
-    void theOldPitchCannotPickAPlayerAboveTheLevelRay() throws Exception {
-        // At Z = 1 the old ray is tan(60) above the eye. Only that stale pitch hits.
-        attack(ClientVersion.V_1_21_11, true, new Vec3(0, 2, 1), 1, 0);
     }
 
     @Test

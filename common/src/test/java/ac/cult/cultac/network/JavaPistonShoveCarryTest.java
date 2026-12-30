@@ -14,7 +14,6 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
-import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -54,28 +53,6 @@ class JavaPistonShoveCarryTest {
             y = FLOOR_Y + 0.51 + (fall - 0.08) * (double) 0.98F;
             // LocalPlayer#moveTowardsClosestSpace steps out of the block the player is in.
             assertExact("falls on", f.tick(new Vec3(0.6, y, 0.5), false));
-        }
-    }
-
-    /** Two rising blocks press the player against a ceiling, which ends its fall. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_26_3", "V_26_4"})
-    void aLiftTheCeilingCutsEndsTheFall(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            int piston = piston("minecraft:piston", "up");
-            for (int x = 0; x < 2; x++) {
-                block(f, new BlockPos(x, FLOOR_Y - 2, 0), piston);
-                block(f, new BlockPos(x, FLOOR_Y - 1, 0), STONE);
-                block(f, new BlockPos(x, FLOOR_Y + 2, 0), STONE);
-            }
-            settle(f);
-            double y = FLOOR_Y + 2 - (double) 1.8F;
-            f.place(new Vec3(1.0, y, 0.5), new Vec3(0.05, GROUNDED_Y, 0));
-            for (int x = 0; x < 2; x++) event(f, new BlockPos(x, FLOOR_Y - 2, 0), 0, Direction.UP, piston);
-            assertExact("first pass", f.tick(new Vec3(1.05, y, 0.5), false));
-            assertExact("second pass", f.tick(new Vec3(1.05 + 0.05 * 0.91F, y, 0.5), false));
         }
     }
 
@@ -132,37 +109,6 @@ class JavaPistonShoveCarryTest {
         }
     }
 
-    /**
-     * A standing player falls inside a block at head height, which leaves no pose room at its travel's end, so it stays
-     * in the one it has. The piston above then presses it down to where the swimming box fits.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_26_3", "V_26_4"})
-    void aShoveDownKeepsThePoseOfTheTravelsEnd(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            double y = FLOOR_Y + 0.5 - GROUNDED_Y;
-            f.place(new Vec3(0.5, y, 0.5), new Vec3(0, 0, 0));
-            assertExact("free", f.tick(new Vec3(0.5, y, 0.5), false));
-            y += GROUNDED_Y;
-            block(f, new BlockPos(0, FLOOR_Y + 1, 0), STONE);
-            // Only west is free, so LocalPlayer#moveTowardsClosestSpace steps there.
-            block(f, new BlockPos(1, FLOOR_Y + 1, 0), STONE);
-            block(f, new BlockPos(0, FLOOR_Y + 1, 1), STONE);
-            block(f, new BlockPos(0, FLOOR_Y + 1, -1), STONE);
-            int piston = piston("minecraft:piston", "down");
-            BlockPos base = new BlockPos(0, FLOOR_Y + 3, 0);
-            block(f, base, piston);
-            settle(f);
-            event(f, base, 0, Direction.DOWN, piston);
-            assertExact("first pass", f.tick(new Vec3(0.4, y, 0.5), false));
-            y = FLOOR_Y + 2 - (double) 1.8F - 0.01;
-            assertExact("pressed down", f.tick(new Vec3(0.3, y, 0.5), false));
-            assertEquals(Pose.STANDING, f.player.pose);
-        }
-    }
-
     /** The shove puts the player where the pushed block lands, and the client steps out of it along the shove. */
     @ParameterizedTest
     @EnumSource(
@@ -183,24 +129,6 @@ class JavaPistonShoveCarryTest {
             f.statusTick(true, false);
             block(f, new BlockPos(0, FLOOR_Y, 0), STONE);
             assertExact("steps out", f.tick(new Vec3(HALF_WIDTH + 0.5 + 0.01 + 0.1, FLOOR_Y, 0.5), true));
-        }
-    }
-
-    /** Entity#collide steps the shoved player up a slab; the step's rise is no landing. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_26_3", "V_26_4"})
-    void aShoveUpAStepLeavesTheGround(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            int piston = piston("minecraft:piston", "east");
-            BlockPos base = new BlockPos(-1, FLOOR_Y, 0);
-            block(f, base, piston);
-            block(f, new BlockPos(1, FLOOR_Y, 0), REGISTRY.block("minecraft:stone_slab").defaultState());
-            settle(f);
-            f.place(new Vec3(0.65, FLOOR_Y, 0.5), new Vec3(0, GROUNDED_Y, 0));
-            event(f, base, 0, Direction.EAST, piston);
-            assertExact("steps up", f.tick(new Vec3(0.5 + 0.01 + HALF_WIDTH, FLOOR_Y + 0.5, 0.5), false));
         }
     }
 

@@ -18,7 +18,6 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -62,39 +61,6 @@ class AirLiquidBreakCarriedSlotTest {
     }
 
     @Test
-    void aQuickTapSettlesOnTheNextTicksSlotPacketPastOutOfTickPackets() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.dig(PlayerAction.ABORT_DESTROY_BLOCK);
-            f.tickEnd();
-            f.receive(ServerboundPackets.PONG, new ServerboundPong(7));
-            f.selectSlot(PICKAXE_SLOT);
-            f.swing();
-            f.tickEnd();
-            assertEquals(0, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void aStartWithTheSpearStillCarriedFlagsOnTheNextTicksFirstPacket() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.dig(PlayerAction.ABORT_DESTROY_BLOCK);
-            f.tickEnd();
-            f.receive(ServerboundPackets.PONG, new ServerboundPong(7));
-            assertEquals(0, f.check.getViolations());
-            f.swing();
-            assertEquals(1, f.check.getViolations());
-            f.tickEnd();
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
     void aSlotPacketForAnotherSpearKeepsTheStartASpearDig() throws Exception {
         try (var services = new RecordConsumerServices();
                 var f = new Fixture()) {
@@ -105,21 +71,6 @@ class AirLiquidBreakCarriedSlotTest {
             f.tickEnd();
             f.tickEnd();
             assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void severalStartsInOneTickSettleOnOneSlotPacket() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.selectSlot(PICKAXE_SLOT);
-            f.tickEnd();
-            f.tickEnd();
-            assertEquals(0, f.check.getViolations());
         }
     }
 

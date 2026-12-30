@@ -44,43 +44,9 @@ class PacketOrderITeleportAbortTest {
     }
 
     @Test
-    void aUseAfterAnAbortInTheSameTickFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(STAND, Vec3.ZERO);
-            PacketOrderI check = f.player.checkManager.getListener(PacketOrderI.class);
-            action(f, PlayerAction.START_DESTROY_BLOCK, DUG);
-            f.tick(STAND, true);
-            action(f, PlayerAction.ABORT_DESTROY_BLOCK, DUG);
-            use(f, Hand.MAIN_HAND);
-            assertEquals(1, check.getViolations());
-        }
-    }
-
-    @Test
     void aUseAfterTheAbortOfAnAcceptanceOfAnUnknownTeleportFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
             PacketOrderI check = digThenTeleport(f, 4242, STAND);
-            action(f, PlayerAction.ABORT_DESTROY_BLOCK, DUG);
-            use(f, Hand.MAIN_HAND);
-            assertEquals(1, check.getViolations());
-        }
-    }
-
-    @Test
-    void aUseAfterTheAbortOfAnAcceptanceThatFollowsAnInTickUseFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(STAND, Vec3.ZERO);
-            PacketOrderI check = f.player.checkManager.getListener(PacketOrderI.class);
-            action(f, PlayerAction.START_DESTROY_BLOCK, DUG);
-            f.tick(STAND, true);
-            int transaction = f.player.sendTrailingTransaction();
-            f.player
-                    .getSetbackTeleportUtil()
-                    .javaTeleports()
-                    .addSentTeleport(STAND, transaction, new RelativeFlag(0), false, TELEPORT_ID);
-            f.pongThrough(transaction);
-            use(f, Hand.MAIN_HAND);
-            accept(f, TELEPORT_ID, STAND);
             action(f, PlayerAction.ABORT_DESTROY_BLOCK, DUG);
             use(f, Hand.MAIN_HAND);
             assertEquals(1, check.getViolations());

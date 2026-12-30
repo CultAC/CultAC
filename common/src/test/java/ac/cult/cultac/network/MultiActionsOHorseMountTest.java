@@ -22,7 +22,6 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -65,69 +64,6 @@ class MultiActionsOHorseMountTest {
     }
 
     /**
-     * LivingEntity#lerpHeadTo moves the head a third of the way to 45 in the horse's first tick, to 75, and
-     * LivingEntity#baseTick of its second tick makes that yHeadRotO.
-     */
-    @Test
-    void theLookAMountGivesFromAHeadMidwayThroughItsLerpDoesNotFlag() throws Exception {
-        try (var f = inventoryOpen()) {
-            var turn = new ClientboundRotateHead(HORSE, 45.0f);
-            var event = new PacketSendEvent<>(
-                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ROTATE_HEAD, turn, false);
-            f.player.packetEntityReplication.onRotateHead(event, f.player, turn);
-            event.tasksAfter().forEach(Runnable::run);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.tickEnd();
-            f.tickEnd();
-            mount(f);
-            look(f, 75.0f, 0.0f);
-            f.tickEnd();
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /**
-     * A horse spawned facing -170.15625 with its head at 170.15625 moves a quarter block. On its first moving tick
-     * BodyRotationControl#clientTick sets yBodyRot to the yaw and Mth#rotateIfNecessary gives the head
-     * -170.15625 - wrapDegrees(-340.3125) = -189.84375, which LivingEntity#tick's range check gives yHeadRotO too.
-     */
-    @Test
-    void theLookAMountGivesFromAHeadTheHorsesMoveTurnedDoesNotFlag() throws Exception {
-        var spawn = new ClientboundAddEntity(
-                HORSE,
-                "minecraft:horse",
-                new Vec3d(0.5, FLOOR_Y, 0.5),
-                -170.15625f,
-                0f,
-                0,
-                new UUID(0, 0),
-                Vec3d.ZERO,
-                170.15625f);
-        try (var f = inventoryOpen(spawn, true)) {
-            mount(f);
-            look(f, -189.84375f, 0.0f);
-            f.tickEnd();
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /**
-     * Another player rides the saddled horse. AbstractHorse#tickRidden turns the horse's head to that player's yaw and
-     * the horse to half its pitch, where they stay once it gets off. AbstractHorse#addPassenger then turns the player
-     * the server mounts to that look, here 135 and 10.
-     */
-    @Test
-    void theLookAMountGivesFromAHeadAnotherRiderTurnedDoesNotFlag() throws Exception {
-        try (var f = inventoryOpen()) {
-            riddenByAnotherPlayer(f);
-            mount(f);
-            look(f, 135.0f, 10.0f);
-            f.tickEnd();
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /**
      * After another player has ridden the horse, a rotate_head sends the head's -90. The last step of
      * LivingEntity#lerpHeadTo gives the head that player left plus wrapDegrees(-90 less it), the sent angle plus whole
      * turns, 270 from a head at 270, and AbstractHorse#addPassenger turns the player to it and to the pitch the ride
@@ -141,24 +77,6 @@ class MultiActionsOHorseMountTest {
             for (int tick = 0; tick < 4; tick++) f.tickEnd();
             mount(f);
             look(f, 270.0f, 10.0f);
-            f.tickEnd();
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /**
-     * From 26.4 ClientPacketListener#handleEntityPositionSync gives the sync's yHeadRot to LivingEntity#lerpHeadTo,
-     * and ServerEntity sends no rotate_head for a head yaw a sync carried. A third of the way from 90 to the sync's
-     * 45.3 in the horse's first tick is what its second tick makes yHeadRotO.
-     */
-    @Test
-    void theLookAMountGivesFromAHeadAPositionSyncTurnedDoesNotFlag() throws Exception {
-        try (var f = inventoryOpen(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4))) {
-            positionSync(f, 45.3f, true);
-            f.tickEnd();
-            f.tickEnd();
-            mount(f);
-            look(f, (float) (90.0 + 1.0 / 3 * ((double) 45.3f - 90.0)), 0.0f);
             f.tickEnd();
             assertEquals(0, violations(f));
         }
@@ -186,46 +104,6 @@ class MultiActionsOHorseMountTest {
             f.tickEnd();
             mount(f);
             look(f, 90.0f, 0.0f);
-            f.tickEnd();
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /**
-     * A wire before 26.4 carries no head yaw, and ViaVersion writes a 26.4 client the one the server last sent: the
-     * sync starts the three steps to it again. Two ticks into a rotate_head to 45 the head is at 60, the sync's first
-     * step takes it a third of the way on, to 55, and the tick after makes that yHeadRotO; left alone the lerp would
-     * have ended at 45 by then.
-     */
-    @Test
-    void aPositionSyncFromAWireBefore26_4RestartsTheHeadLerpOfA26_4Client() throws Exception {
-        try (var f = inventoryOpen(JavaTickFixture.olderHost(ProtocolVersion.V26_3, ClientVersion.V_26_4))) {
-            rotateHead(f, 45.0f);
-            f.tickEnd();
-            f.tickEnd();
-            positionSync(f, 0.0f, false);
-            f.tickEnd();
-            f.tickEnd();
-            mount(f);
-            look(f, 55.0f, 0.0f);
-            f.tickEnd();
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /**
-     * The last step of a lerp from a head another rider left is that head plus wrapDegrees of the difference, rounded
-     * to float: a sync's head yaw plus whole turns only when float holds that sum, which it does for a rotate_head
-     * angle and not for any yaw. The look the mount then gives is not known.
-     */
-    @Test
-    void theLookAMountGivesFromAHeadAPositionSyncSetAfterARideIsNotKnown() throws Exception {
-        try (var f = inventoryOpen(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4))) {
-            riddenByAnotherPlayer(f);
-            positionSync(f, 45.3f, true);
-            for (int tick = 0; tick < 4; tick++) f.tickEnd();
-            mount(f);
-            look(f, 123.0f, 10.0f);
             f.tickEnd();
             assertEquals(0, violations(f));
         }

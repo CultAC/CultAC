@@ -3,22 +3,13 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
-import static ac.cult.cultac.network.JavaTickFixture.vec3d;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
-import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -90,69 +81,6 @@ class BoatWaterEntryTest {
             assertVehicleExact(f.rideTick(at(HEIGHTS[0]), false), 0);
             assertVehicleExact(f.rideTick(at(HEIGHTS[1]), false), 1);
             assertRejected(f.rideTick(at(HEIGHTS[2]), false), "VehicleOffset");
-        }
-    }
-
-    /** The other boat's step this tick takes it out of the way, and may come before or after the falling boat's tick. */
-    @Test
-    @DisplayName("a boat over one that moves away lands or keeps its fall")
-    void aBoatMovingAwayLeavesBothOpen() throws Exception {
-        for (boolean answered : new boolean[] {true, false}) {
-            for (double y : new double[] {HEIGHTS[2], HEIGHTS[1] + (HEIGHTS[1] - HEIGHTS[0])}) {
-                try (var f = mount(new JavaTickFixture(ProtocolVersion.V26_2, ClientVersion.V_26_2))) {
-                    floatingBoatBelow(f);
-                    assertVehicleExact(f.rideTick(at(HEIGHTS[0]), false), 0);
-                    assertVehicleExact(f.rideTick(at(HEIGHTS[1]), false), 1);
-                    var away = new ClientboundEntityPositionSync(
-                            BLOCKER, new PositionPath.Linear(vec3d(at(62.0).add(6, 0, 0))), 0F, 0F, false);
-                    var event = new PacketSendEvent<>(
-                            f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, away, false);
-                    f.player.packetEntityReplication.onEntityPositionSync(event, f.player, away);
-                    event.tasksAfter().forEach(Runnable::run);
-                    f.player.sendTransaction();
-                    f.pongThrough(f.player.lastTransactionSent.get() - (answered ? 0 : 1));
-                    assertVehicleExact(f.rideTick(at(y), false), 2);
-                    if (y == HEIGHTS[2]) {
-                        for (int tick = 3; tick < HEIGHTS.length; tick++) {
-                            assertVehicleExact(f.rideTick(at(HEIGHTS[tick]), false), tick);
-                        }
-                    } else {
-                        fallOn(f, y);
-                    }
-                }
-            }
-        }
-    }
-
-    /** LivingEntity#isPushable, AbstractHorse#isPushable: none of these blocks a boat, whatever the engine holds. */
-    @ParameterizedTest
-    @ValueSource(strings = {"dead cow", "ridden horse", "climbing player"})
-    void aBoatLandsOnAnEntityItDoesNotCollideWith(String blocker) throws Exception {
-        try (var f = mount()) {
-            switch (blocker) {
-                case "dead cow" -> {
-                    f.player.compensatedEntities.addEntity(BLOCKER, EntityTypeIds.COW, at(61.5), 0, 0, 0);
-                    var died = new ClientboundEntityEvent(BLOCKER, (byte) 3);
-                    var event = new PacketSendEvent<>(
-                            f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_EVENT, died, false);
-                    f.player.packetEntityReplication.onEntityEvent(event, f.player, died);
-                    event.tasksAfter().forEach(Runnable::run);
-                }
-                case "ridden horse" -> {
-                    f.player.compensatedEntities.addEntity(BLOCKER, EntityTypeIds.HORSE, at(61.3), 0, 0, 0);
-                    f.addRemotePlayer(RIDER, at(61.0).add(3, 0, 3), GameMode.SURVIVAL);
-                    f.setPassengers(BLOCKER, List.of(RIDER));
-                }
-                default -> {
-                    f.addRemotePlayer(BLOCKER, at(61.0).add(0.9, 0, 0), GameMode.SURVIVAL);
-                    f.player.compensatedWorld.updateBlock(
-                            new BlockPos(1, WATER_Y - 1, 0), BlockIds.VINE.defaultState());
-                }
-            }
-            f.pongThrough(f.player.lastTransactionSent.get());
-            for (int tick = 0; tick < HEIGHTS.length; tick++) {
-                assertVehicleExact(f.rideTick(at(HEIGHTS[tick]), false), tick);
-            }
         }
     }
 

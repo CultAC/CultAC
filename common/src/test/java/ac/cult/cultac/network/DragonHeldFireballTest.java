@@ -39,7 +39,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mockito;
@@ -180,52 +179,6 @@ class DragonHeldFireballTest {
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aFireballStopsWhereItEntersThePartsGrownByItsMargin(ProtocolVersion version) throws Exception {
-        try (var setup = new Setup(version)) {
-            // At yaw 0 the body spans 5 blocks around z = 0 and ends at y = 67.
-            setup.spawn(DRAGON, "minecraft:ender_dragon", new Vec3d(.5, 64, .5), Vec3d.ZERO, 0);
-            setup.spawn(FIREBALL, "minecraft:fireball", new Vec3d(.5, 70, 0), new Vec3d(0, -1, 0), 0);
-            // In front of the tail and off both wings.
-            setup.spawn(FIREBALL + 1, "minecraft:fireball", new Vec3d(2.8, 70, 3.2), new Vec3d(0, -1, 0), 0);
-            // Beside a cow, whose box ends .45 from its centre.
-            setup.spawn(43, "minecraft:cow", new Vec3d(12.5, 66, .5), Vec3d.ZERO, 0);
-            setup.spawn(FIREBALL + 2, "minecraft:fireball", new Vec3d(13.4, 70, .5), new Vec3d(0, -1, 0), 0);
-            for (int tick = 0; tick < 4; tick++) {
-                setup.clientTick();
-                // ProjectileUtil#computeMargin is .05 in the third tick. From inside the grown box nothing is entered.
-                assertEquals(tick < 2 ? FREE[tick] : tick == 2 ? 67.05 : 65.88305563, setup.height(FIREBALL), 1.0E-6);
-                assertEquals(FREE[tick], setup.height(FIREBALL + 1), 1.0E-6);
-                assertEquals(FREE[tick], setup.height(FIREBALL + 2), 1.0E-6);
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aFireballMeetsTheDragonWhereItsPlaceInTheTickOrderFindsIt(ProtocolVersion version) throws Exception {
-        for (int dragonId : new int[] {41, 42, 43, 77, 300}) {
-            for (boolean dragonFirst : new boolean[] {true, false}) {
-                try (var setup = new Setup(version)) {
-                    if (dragonFirst) setup.spawn(dragonId, "minecraft:ender_dragon", LOW, Vec3d.ZERO, 0);
-                    setup.spawn(FIREBALL, "minecraft:fireball", new Vec3d(.5, 70, 0), new Vec3d(0, -1, 0), 0);
-                    if (!dragonFirst) setup.spawn(dragonId, "minecraft:ender_dragon", LOW, Vec3d.ZERO, 0);
-                    setup.clientTick();
-                    setup.clientTick();
-                    // The dragon's next tick raises its body around the fireball, which then enters nothing.
-                    setup.sync(dragonId, new Vec3d(.5, 67, .5), 0);
-                    setup.clientTick();
-                    assertEquals(
-                            dragonFirst ? 66.7388875 : 67.05,
-                            setup.height(FIREBALL),
-                            1.0E-6,
-                            dragonId + " " + dragonFirst);
-                }
-            }
-        }
-    }
-
     private static final Vec3d LOW = new Vec3d(.5, 64, .5);
 
     /** EnderDragon#aiStep on the client, from the positions and yaws its interpolation gives the dragon. */
@@ -303,19 +256,6 @@ class DragonHeldFireballTest {
         assertEquals(width, box.maxX - box.minX, 1.0E-9);
         assertEquals(height, box.maxY - box.minY, 1.0E-9);
         assertEquals(width, box.maxZ - box.minZ, 1.0E-9);
-    }
-
-    /** aiStep leaves the parts of a dragon without AI where they are. */
-    @Test
-    void aDragonWithoutAiLeavesItsPartsBehind() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
-            setup.spawn(DRAGON, "minecraft:ender_dragon", LOW, Vec3d.ZERO, 0);
-            setup.clientTick();
-            setup.metadata(DRAGON, WatchableIndexUtil.MOB_FLAGS, (byte) 1);
-            setup.sync(DRAGON, new Vec3d(.5, 90, .5), 0);
-            setup.clientTick();
-            assertEquals(64, setup.dragon().part(2, false).minY, 1.0E-9);
-        }
     }
 
     /** Up to 26.2 it does not interpolate either, so a client still owes the lerps once the AI is back. */

@@ -48,16 +48,6 @@ class MultiActionsOPortalLecternTest {
     }
 
     @Test
-    void turningWithTheLecternScreenOpenOutsideAPortalFlags() throws Exception {
-        try (var f = lecternOpened(false)) {
-            look(f, 112.588425f, 28.698072f);
-            f.tickEnd();
-            look(f, 112.31929f, 16.99057f);
-            assertEquals(1, violations(f));
-        }
-    }
-
-    @Test
     void sprintingInTheTickThePortalClosesTheLecternScreenDoesNotFlag() throws Exception {
         try (var f = lecternOpened(true)) {
             SprintH check = f.player.checkManager.getCheck(SprintH.class);

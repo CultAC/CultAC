@@ -31,7 +31,6 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * A client standing on a stone floor with a rail in hotbar slot 0, TNT minecarts in slot 1 and a charged crossbow in
@@ -145,17 +144,6 @@ final class CartTickFixture implements AutoCloseable {
         CheckManagerListener.processClientTickEndReceive(event, f.player);
         balanceField.setLong(timer, balance);
         if (!event.isCancelled()) throw new IllegalStateException("the timer accepted the tick end");
-    }
-
-    /** ClientTickEndTimeout's synthetic tick end, a minute after the last tick end with none from the client. */
-    void watchdogTickEnd() {
-        f.player.nettyScheduler.removeScheduler();
-        f.player.clientTickEndTimeout.onTickEnd(0);
-        int ticks = f.player.packetStateData.acceptedClientTick;
-        f.player.clientTickEndTimeout.poll(TimeUnit.MINUTES.toNanos(1));
-        if (f.player.packetStateData.acceptedClientTick != ticks + 1) {
-            throw new IllegalStateException("the watchdog closed no tick");
-        }
     }
 
     /** A teleport to where the player stands, answered in the current client tick through both of its listeners. */

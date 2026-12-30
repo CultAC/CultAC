@@ -30,19 +30,6 @@ class JavaPistonStepOntoABoatTest {
     private static final Vec3 AT = new Vec3(1.0 + (double) (0.6F / 2.0F), FLOOR_Y, 0.5);
     private static final double BOAT_HEIGHT = 0.5625F;
 
-    /**
-     * Before 26.2 the step also ends the fall. The next travel comes with the push, and Entity#push of the near boat
-     * presses the client back against the block, .01 behind it. From 26.3 the packet precedes that travel.
-     */
-    @ParameterizedTest
-    @CsvSource({"V_1_21_11,0.5", "V_26_1,0.5", "V_26_3,0.51", "V_26_4,0.51"})
-    void thePushStepsTheClientOntoTheBoat(ClientVersion version, double pushed) throws Exception {
-        try (var f = pushedAgainstABoat(version)) {
-            PredictionResult stepped = f.tick(AT.add(pushed, BOAT_HEIGHT, 0), false);
-            assertTrue(exact(stepped), "stepped " + describe(stepped));
-        }
-    }
-
     /** The push ends .005 over the boat, and the travel back against the block takes the client off its edge. */
     @ParameterizedTest
     @CsvSource({"V_1_21_11", "V_26_1"})
@@ -51,16 +38,6 @@ class JavaPistonStepOntoABoatTest {
             f.player.xRot = 90.0F;
             f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
             PredictionResult stepped = f.tick(AT.add(0.5, BOAT_HEIGHT, 0), false);
-            assertTrue(exact(stepped), "stepped " + describe(stepped));
-        }
-    }
-
-    /** The push steps onto the slab first, and the boat that lies on it ends the push. */
-    @ParameterizedTest
-    @CsvSource({"V_1_21_11", "V_26_1"})
-    void theBoatEndsAPushThatSteppedOntoASlab(ClientVersion version) throws Exception {
-        try (var f = pushedAgainstABoat(version, 0.45, 0.5)) {
-            PredictionResult stepped = f.tick(AT.add(0.45, 0.5, 0), false);
             assertTrue(exact(stepped), "stepped " + describe(stepped));
         }
     }

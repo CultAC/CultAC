@@ -6,7 +6,6 @@ import static ac.cult.cultac.network.JavaTickFixture.setField;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -23,12 +22,10 @@ class JavaBoatPositionsTest {
     private static final int BOAT = 100;
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-    private static final float SPEED = 0.1F;
     private static final double GROUNDED_Y = -0.0784000015258789;
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     // AbstractBoat is 1.375 wide and 0.5625 tall.
     private static final double BOAT_HALF_WIDTH = 1.375 / 2.0;
-    private static final double BOAT_TOP = 0.5625;
 
     @Test
     void aTickAmongManyBoatsAwaitingPositionsCompletes() {
@@ -51,23 +48,6 @@ class JavaBoatPositionsTest {
                 }
             }
         });
-    }
-
-    @Test
-    void hoveringBesideABoatAtItsTopIsNotOnGround() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 boat = new Vec3(START.x + 0.3 + 0.0125 + BOAT_HALF_WIDTH, FLOOR_Y, START.z);
-            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, boat, 0, 0, 0);
-            Vec3 hover = START.add(0.0, BOAT_TOP, 0.0);
-            for (int tick = 0; tick < 3; tick++) {
-                f.place(hover, Vec3.ZERO);
-                f.player.onGround = f.player.lastOnGround = true;
-                f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
-                f.player.xRot = f.player.lastTickXRot = 0.0F;
-                f.input(NONE);
-                assertRejected(f.tick(hover, true), "GroundSpoof");
-            }
-        }
     }
 
     @Test

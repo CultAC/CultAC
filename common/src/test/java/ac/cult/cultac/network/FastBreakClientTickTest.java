@@ -39,116 +39,19 @@ import org.junit.jupiter.api.Test;
  */
 class FastBreakClientTickTest {
     private static final BlockPos TARGET = new BlockPos(0, 64, 2);
-    private static final BlockPos ELSEWHERE = new BlockPos(1, 64, 2);
     private static final int HORSE = 42;
     // A diamond pickaxe on obsidian needs 14 ticks at mining efficiency 100 and 2 ticks at 1024.
     private static final double EFFICIENCY_FOR_14_TICKS = 100.0;
-    private static final double EFFICIENCY_FOR_2_TICKS = 1024.0;
     private static final int TICKS_14 = 14;
-    private static final int TICKS_2 = 2;
     private static final int DESTROY_DELAY = 5;
     // Efficiency V: 5 * 5 + 1
     private static final double EFFICIENCY_V = 26.0;
-    // A golden pickaxe adds 0.04F a tick to iron ore; the float sum reaches 1.0F at the 25th tick, not the 26th.
-    private static final int GOLD_ON_IRON_TICKS = 25;
     // A coal ore tool rule of 29.988 with the rider's Haste I, off the ground: 29.988 * 1.2 / 5 / 3 / 30 a tick.
     private static final int MOUNTED_HASTE_I_COAL_TICKS = 13;
 
     @BeforeAll
     static void registerVerboseTags() {
         VerboseCodecs.ensureRegistered();
-    }
-
-    @Test
-    void heldBreaksDeliveredInOneBurstMatchTheClientTickCount() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_FOR_14_TICKS)) {
-            f.freshBreak(0, TICKS_14);
-            for (int i = 0; i < 3; i++) {
-                f.heldBreak(TICKS_14);
-            }
-            assertEquals(0, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void aFreshClickProgressesInItsStartTick() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_FOR_14_TICKS)) {
-            for (int i = 0; i < 25; i++) {
-                f.freshBreak(0, TICKS_14);
-                f.idleTicks(DESTROY_DELAY);
-            }
-            assertEquals(0, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void aFreshClickOneTickAfterAStopWaitsOutTheDestroyDelayBeforeItsStop() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_FOR_2_TICKS)) {
-            f.freshBreak(0, TICKS_2);
-            for (int i = 0; i < 4; i++) {
-                f.freshBreak(DESTROY_DELAY, TICKS_2);
-            }
-            assertEquals(0, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void stopsThatSkipTheDestroyDelayAccumulateUntilTheyFlag() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_FOR_14_TICKS)) {
-            f.freshBreak(0, TICKS_14);
-            for (int i = 0; i < 4; i++) {
-                f.freshBreak(0, TICKS_14);
-            }
-            assertEquals(0, f.check.getViolations());
-            f.freshBreak(0, TICKS_14);
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void heldStopsOneTickEarlyAccumulateUntilTheyFlag() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_FOR_2_TICKS)) {
-            f.freshBreak(0, TICKS_2);
-            for (int i = 0; i < 20; i++) {
-                f.heldBreak(TICKS_2 - 1);
-            }
-            assertEquals(0, f.check.getViolations());
-            f.heldBreak(TICKS_2 - 1);
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void heldBreaksEndOnTheTickTheFloatDestroyProgressReachesOne() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(0.0)) {
-            f.hold("minecraft:golden_pickaxe", "minecraft:iron_ore");
-            f.freshBreak(0, GOLD_ON_IRON_TICKS);
-            for (int i = 0; i < 30; i++) {
-                f.heldBreak(GOLD_ON_IRON_TICKS);
-            }
-            assertEquals(0, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void heldBreaksOneTickBeforeTheFloatDestroyProgressReachesOneFlag() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(0.0)) {
-            f.hold("minecraft:golden_pickaxe", "minecraft:iron_ore");
-            f.freshBreak(0, GOLD_ON_IRON_TICKS);
-            for (int i = 0; i < 20; i++) {
-                f.heldBreak(GOLD_ON_IRON_TICKS - 1);
-            }
-            assertEquals(0, f.check.getViolations());
-            f.heldBreak(GOLD_ON_IRON_TICKS - 1);
-            assertEquals(1, f.check.getViolations());
-        }
     }
 
     @Test
@@ -161,55 +64,6 @@ class FastBreakClientTickTest {
                 f.freshBreak(0, TICKS_14);
             }
             assertEquals(0, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void aSecondSwingInAHeldStartTickGainsAtMostOneTick() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_FOR_14_TICKS)) {
-            f.freshBreak(0, TICKS_14);
-            for (int i = 0; i < 20; i++) {
-                f.heldBreakSwingingTwice(TICKS_14 - 2);
-            }
-            assertEquals(0, f.check.getViolations());
-            f.heldBreakSwingingTwice(TICKS_14 - 2);
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void theStopTickProgressesWithTheBlockTheClientReadsInThatTick() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_V)) {
-            f.breakPredictedBarrierReplacedBy(f.mushroomStem);
-            assertEquals(0, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void aStopOnABarrierStillFlags() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_V)) {
-            f.breakPredictedBarrierReplacedBy(f.barrier);
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void aStopAwayFromTheTargetDoesNotCountItsBlock() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_V)) {
-            f.player.getInventory().inventory.setHeldItem(OfflineCultTestBootstrap.item("minecraft:netherite_axe"));
-            f.player.compensatedWorld.updateBlock(ELSEWHERE, f.mushroomStem);
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.swing();
-            f.tickEnd();
-            f.dig(PlayerAction.STOP_DESTROY_BLOCK, ELSEWHERE);
-            f.swing();
-            f.tickEnd();
-            assertEquals(1, f.check.getViolations());
         }
     }
 

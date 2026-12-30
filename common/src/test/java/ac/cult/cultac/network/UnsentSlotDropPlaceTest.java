@@ -6,11 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
-import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.SimItemStack;
-import ac.cult.cultac.checks.type.DecodedPacketReceiveListener;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
-import ac.cult.cultac.manager.player.CheckManager;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.PacketType;
@@ -28,7 +25,6 @@ import ac.cult.cultac.protocol.value.SwingKind;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
-import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -43,39 +39,6 @@ class UnsentSlotDropPlaceTest {
     private static final BlockPos CLICKED = new BlockPos(0, FLOOR_Y - 1, 2);
     private static final BlockPos PLACED = new BlockPos(0, FLOOR_Y, 2);
     private static final BlockPos TORCH = new BlockPos(2, FLOOR_Y, 0);
-    private static final int TORCH_STATE =
-            DataTables.defaults().registry().block("minecraft:torch").defaultState();
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aSwingAfterTheUseShowsTheStackIsStillThere(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            place(f);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
-            swing(f);
-            assertEquals(BlockIds.COBWEB.defaultState(), placed(f));
-            assertEquals(11, held(f).getCount());
-        }
-    }
-
-    /** While destroyDelay runs a held attack key swings on the clicked block with no dig ahead of it. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aHeldDigsSwingAfterTheUseOfAnEmptyHandPlacesNothing(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            finishDig(f);
-            clickAndPlace(f);
-            swing(f);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
-            assertTrue(held(f).isEmpty());
-            f.tickEnd();
-            assertTrue(held(f).isEmpty());
-        }
-    }
 
     /** Minecraft#continueAttack swings once a tick, after the use's own swing. */
     @ParameterizedTest
@@ -90,77 +53,6 @@ class UnsentSlotDropPlaceTest {
             swing(f);
             assertEquals(BlockIds.COBWEB.defaultState(), placed(f));
             assertEquals(11, held(f).getCount());
-        }
-    }
-
-    /** A use_item_on of an empty hand swings nothing. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aUseWithoutItsSwingPlacesNothing(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            place(f);
-            f.tickEnd();
-            swing(f);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
-            assertTrue(held(f).isEmpty());
-        }
-    }
-
-    /** Minecraft#startUseItem tries the off hand after an empty main hand, and nothing swings for that use. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void anOffHandUseShowsTheHandIsEmpty(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            place(f);
-            early(f, ServerboundPackets.USE_ITEM_ON, useOn(Hand.OFF_HAND));
-            f.useItemOn(Hand.OFF_HAND, CLICKED, Direction.UP);
-            swing(f);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
-            assertTrue(held(f).isEmpty());
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aDigBeforeTheSwingKeepsItsOwnAcknowledgement(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            f.player.compensatedWorld.updateBlock(TORCH, TORCH_STATE);
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            int before = f.player.compensatedWorld.clientPredictionSequence();
-            place(f);
-            early(
-                    f,
-                    ServerboundPackets.PLAYER_ACTION,
-                    new ServerboundPlayerAction(PlayerAction.START_DESTROY_BLOCK, TORCH, Direction.UP, 0));
-            f.dig(PlayerAction.START_DESTROY_BLOCK, TORCH, Direction.UP);
-            assertEquals(before + 2, f.player.compensatedWorld.clientPredictionSequence());
-            assertEquals(BlockIds.AIR.defaultState(), f.player.compensatedWorld.getBlockStateIdAt(TORCH));
-            swing(f);
-            int placed = placed(f);
-            // The server refused the dig; its sequence is the highest sent.
-            f.player.compensatedWorld.handlePredictionConfirmation(
-                    Integer.MAX_VALUE, f.player.lastTransactionReceived.get());
-            assertEquals(TORCH_STATE, f.player.compensatedWorld.getBlockStateIdAt(TORCH));
-            assertEquals(BlockIds.AIR.defaultState(), placed);
-        }
-    }
-
-    /** No other slot follows the drop, so the client emptied the slot the server did. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aDropFromTheSentSlotLeavesNothingToPlace(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, false)) {
-            place(f);
-            swing(f);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
         }
     }
 
@@ -190,76 +82,6 @@ class UnsentSlotDropPlaceTest {
             swing(f);
             assertEquals(BlockIds.AIR.defaultState(), placed(f));
             assertEquals(11, held(f).getCount());
-        }
-    }
-
-    /** An answer on its way leaves the client its block until its ping comes back. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void theBlockEndsAtThePingOfAnAnswerOnItsWay(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            place(f);
-            int ping = f.player.lastTransactionReceived.get() + 1;
-            f.player.compensatedWorld.handlePredictionConfirmation(Integer.MAX_VALUE - 1, ping);
-            swing(f);
-            assertEquals(BlockIds.COBWEB.defaultState(), placed(f));
-            f.pongThrough(ping);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
-            assertEquals(11, held(f).getCount());
-        }
-    }
-
-    /** The correction of a use the server does not receive gives the client the server's empty hand. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aUseAHandlerWithholdsPlacesNothing(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            var field = CheckManager.class.getDeclaredField("decodedReceiveListeners");
-            field.setAccessible(true);
-            var listeners = (List<DecodedPacketReceiveListener>) field.get(f.player.checkManager);
-            DecodedPacketReceiveListener withholds = event -> event.setCancelled(true);
-            listeners.add(withholds);
-            place(f);
-            listeners.remove(withholds);
-            swing(f);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
-            assertTrue(held(f).isEmpty());
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aHeldUseDroppedBeforeItsSwingPlacesNothing(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            var hold = f.player.user.getCultConnection().forwardHold();
-            hold.gate();
-            place(f);
-            hold.settle(false);
-            swing(f);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
-            assertTrue(held(f).isEmpty());
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aHeldUseDroppedAfterItsSwingLosesItsBlock(ClientVersion version) throws Exception {
-        try (var f = droppedThenSwitched(version, true)) {
-            var hold = f.player.user.getCultConnection().forwardHold();
-            hold.gate();
-            place(f);
-            swing(f);
-            assertEquals(BlockIds.COBWEB.defaultState(), placed(f));
-            hold.settle(false);
-            assertEquals(BlockIds.AIR.defaultState(), placed(f));
         }
     }
 

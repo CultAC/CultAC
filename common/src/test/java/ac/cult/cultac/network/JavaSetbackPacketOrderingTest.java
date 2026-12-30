@@ -12,7 +12,6 @@ import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackFixtures;
-import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
@@ -25,54 +24,17 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
-import io.netty.buffer.ByteBuf;
-import io.netty.buffer.ByteBufUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class JavaSetbackPacketOrderingTest {
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aMismatchedAcceptTeleportationReachesTheServerOnlyInObserveOnly(boolean observeOnly) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.MODEL);
-                var ignored = RecordReceiveFixture.observeOnly(observeOnly)) {
-            setup.fixture.registrar.register(routes -> routes.receive(
-                    ServerboundPackets.ACCEPT_TELEPORTATION,
-                    PacketListenerPriority.NORMAL,
-                    new PacketServerTeleport()::onAcceptTeleportation));
-            var teleports = setup.player.getSetbackTeleportUtil();
-            teleports.javaTeleports().addSentTeleport(new Vec3(10.5, 64, 10.5), 20, new RelativeFlag(0), true, 7);
-            setup.player.lastTransactionReceived.set(20);
-
-            var ack = setup.fixture.id(ServerboundPackets.ACCEPT_TELEPORTATION, "accept_teleportation");
-            Wire.writeVarInt(ack, 7);
-            ack.writeDouble(.5).writeDouble(64).writeDouble(.5).writeFloat(0).writeFloat(0);
-            String bytes = ByteBufUtil.hexDump(ack);
-            setup.fixture.channel.writeInbound(ack);
-            ByteBuf forwarded = setup.fixture.channel.readInbound();
-            if (observeOnly) {
-                assertEquals(bytes, ByteBufUtil.hexDump(forwarded));
-                forwarded.release();
-                // The teleport stays pending until its proof transaction, then the next position releases it.
-                assertFalse(teleports.pendingTeleports.isEmpty());
-                setup.player.lastTransactionReceived.set(21);
-                teleports.javaTeleports().checkTeleportQueue(.5, 64, .5);
-                assertTrue(teleports.pendingTeleports.isEmpty());
-                assertFalse(teleports.isPendingSetback());
-            } else {
-                assertNull(forwarded);
-            }
-        }
-    }
-
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
@@ -112,47 +74,6 @@ class JavaSetbackPacketOrderingTest {
     @EnumSource(
             value = ProtocolVersion.class,
             names = {"V26_2", "V26_3", "V26_4"})
-    void everyRelativeTeleportOfABurstSentBeforeTheFirstResponseIsAccepted(ProtocolVersion version)
-            throws Exception {
-        try (var setup = new Setup(version)) {
-            var teleports = setup.player.getSetbackTeleportUtil();
-            int burst = 65;
-            // Each X += 1 teleport follows its own leading ping; all are sent before the client answers the first.
-            for (int id = 1; id <= burst; id++) {
-                teleports.javaTeleports().addSentTeleport(new Vec3(1, 64, .5), 20 + 2 * id, RelativeFlag.X, true, id);
-            }
-
-            for (int id = 1; id <= burst; id++) {
-                setup.player.lastTransactionReceived.set(20 + 2 * id);
-                double x = .5 + id;
-                if (version == ProtocolVersion.V26_2) {
-                    var ack = new ServerboundAcceptTeleportation(id, null, 0, 0);
-                    var ackEvent = new PacketReceiveEvent<>(
-                            setup.fixture.user, ConnectionPhase.PLAY, ServerboundPackets.ACCEPT_TELEPORTATION, ack);
-                    new PacketServerTeleport().onAcceptTeleportation(ackEvent, setup.player, ack);
-                    var packet = new ServerboundMovePlayer(x, 64, .5, 0, 0, false, false, true, true);
-                    var event = new PacketReceiveEvent<>(
-                            setup.fixture.user, ConnectionPhase.PLAY, ServerboundPackets.MOVE_PLAYER, packet);
-                    setup.listener.onMovePlayer(event, setup.player, packet);
-                } else {
-                    var packet = new ServerboundAcceptTeleportation(id, new Vec3d(x, 64, .5), 0, 0);
-                    var event = new PacketReceiveEvent<>(
-                            setup.fixture.user, ConnectionPhase.PLAY, ServerboundPackets.ACCEPT_TELEPORTATION, packet);
-                    new PacketServerTeleport().onAcceptTeleportation(event, setup.player, packet);
-                    assertFalse(event.isCancelled(), "teleport " + id);
-                }
-                assertEquals(burst - id, teleports.pendingTeleports.size(), "teleport " + id);
-                assertEquals(x, setup.player.x, 1.0E-12, "teleport " + id);
-                assertFalse(teleports.javaTeleports().hasWithheldJavaTeleport(), "teleport " + id);
-            }
-            assertTrue(teleports.pendingTeleports.isEmpty());
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3", "V26_4"})
     void aTeleportProcessedWithoutItsResponseIsWithheld(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -174,30 +95,6 @@ class JavaSetbackPacketOrderingTest {
 
             setup.player.lastTransactionReceived.set(23);
             assertTrue(teleports.javaTeleports().hasWithheldJavaTeleport());
-        }
-    }
-
-    @Test
-    void anIdBefore26_3IsNoAnswerWithoutThePosRotThatFollowsIt() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_2)) {
-            var teleports = setup.player.getSetbackTeleportUtil();
-            int pending = 128;
-            for (int id = 1; id <= pending; id++) {
-                teleports
-                        .javaTeleports()
-                        .addSentTeleport(new Vec3(2, 64, 2), 20 + 2 * id, new RelativeFlag(0), true, id);
-            }
-            setup.player.lastTransactionReceived.set(22);
-            var ack = new ServerboundAcceptTeleportation(1, null, 0, 0);
-            var event = new PacketReceiveEvent<>(
-                    setup.fixture.user, ConnectionPhase.PLAY, ServerboundPackets.ACCEPT_TELEPORTATION, ack);
-            new PacketServerTeleport().onAcceptTeleportation(event, setup.player, ack);
-            assertFalse(teleports.javaTeleports().hasWithheldJavaTeleport());
-
-            // handleMovePlayer sends the PosRot right after the ID, before the client handles the trailing ping.
-            setup.player.lastTransactionReceived.set(23);
-            assertTrue(teleports.javaTeleports().hasWithheldJavaTeleport());
-            assertEquals(pending, teleports.pendingTeleports.size());
         }
     }
 

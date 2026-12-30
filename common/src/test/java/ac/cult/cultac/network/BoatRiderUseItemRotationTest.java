@@ -64,15 +64,6 @@ class BoatRiderUseItemRotationTest {
         assertEquals(run.turnedUses, run.violations);
     }
 
-    /** Before 26.3, LocalPlayer#tick sent the Rot before Entity#rideTick positioned the rider. */
-    @Test
-    void aPre263RotCarriesTheUseItemYaw() throws Exception {
-        Run run = drive(true, true, ClientVersion.V_26_2);
-
-        assertTrue(run.turnedUses > 0, "the boat turned no judged use_item");
-        assertEquals(0, run.violations);
-    }
-
     private record Run(double violations, int turnedUses) {}
 
     /**

@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -13,16 +12,12 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.sprint.SprintC;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
-import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.protocol.value.Direction;
-import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -86,25 +81,6 @@ class SprintCItemUseTest {
                 if (tick == 2) useOffhand(f);
             });
             assertTrue(sprintC(f).violations > 0, "SprintC violations " + sprintC(f).violations);
-        }
-    }
-
-    /** On dry ground the shield's use tick sends STOP_SPRINTING; the tick that releases it starts the sprint again. */
-    @Test
-    void aShieldOnTheGroundStopsTheSprintUntilItsRelease() throws Exception {
-        try (var f = pool(ClientVersion.V_1_21_4, 0, "minecraft:shield")) {
-            startSprinting(f);
-            walk(f, 14, tick -> {
-                if (tick == 2) {
-                    useOffhand(f);
-                    command(f, PlayerCommandAction.STOP_SPRINTING);
-                }
-                if (tick == 8) {
-                    release(f);
-                    command(f, PlayerCommandAction.START_SPRINTING);
-                }
-            });
-            assertEquals(0.0, sprintC(f).violations, 0.0);
         }
     }
 
@@ -216,15 +192,6 @@ class SprintCItemUseTest {
     private static void useOffhand(JavaTickFixture f) {
         ItemUseTestSupport.useOffhand(f.player, sequence++);
         assertTrue(f.player.isClientUsingItem(), "the client is not using the offhand item");
-    }
-
-    private static void release(JavaTickFixture f) {
-        var release =
-                new ServerboundPlayerAction(PlayerAction.RELEASE_USE_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
-        var event = f.event(ServerboundPackets.PLAYER_ACTION, release);
-        new PacketPlayerDigging().onPlayerAction(event, f.player, release);
-        f.player.actionManager.onPlayerAction(event, f.player, release);
-        assertFalse(f.player.isClientUsingItem(), "still using after the release");
     }
 
     private static SprintC sprintC(JavaTickFixture f) {

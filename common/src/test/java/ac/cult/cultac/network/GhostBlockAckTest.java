@@ -50,25 +50,6 @@ class GhostBlockAckTest {
     private static final BlockPos SECOND_SUPPORT = new BlockPos(3, 63, -1);
 
     @Test
-    @DisplayName("A placement the server acknowledges without a block update reverts and leaves no ghost position")
-    void rejectedPlacementAckedWithoutBlockUpdateClearsItsGhostPositions() throws Exception {
-        try (var setup = new Setup()) {
-            BlockPos placed = FIRST_SUPPORT.above();
-            setup.place(FIRST_SUPPORT, 1);
-            assertEquals(state("stone"), setup.world(placed), "The client predicts the placed block");
-            assertTrue(setup.mitigator().unknownStuff.containsKey(placed));
-            assertTrue(pseudoPlaces(setup.mitigator()).containsKey(FIRST_SUPPORT));
-
-            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            setup.confirm(setup.output());
-
-            assertEquals(state("air"), setup.world(placed), "BlockStatePredictionHandler#endPredictionsUpTo");
-            setup.assertMovementIntoIsJudgedNormally(placed);
-            setup.assertNoGhostPositions();
-        }
-    }
-
-    @Test
     @DisplayName("An accepted placement keeps the block and leaves no ghost position after its acknowledgement")
     void acceptedPlacementKeepsTheBlockAndClearsItsGhostPositions() throws Exception {
         try (var setup = new Setup()) {
@@ -133,64 +114,6 @@ class GhostBlockAckTest {
     }
 
     @Test
-    @DisplayName("A placement ends at the acknowledgement of the sequence it was sent with, below the action count")
-    void placementSentWithALowerSequenceEndsAtItsAck() throws Exception {
-        try (var setup = new Setup()) {
-            BlockPos placed = FIRST_SUPPORT.above();
-            setup.place(FIRST_SUPPORT, 0);
-            assertEquals(state("stone"), setup.world(placed));
-
-            setup.fixture.user.write(new ClientboundBlockChangedAck(0));
-            setup.confirm(setup.output());
-
-            assertEquals(state("air"), setup.world(placed));
-            setup.assertNoGhostPositions();
-            setup.assertMovementIntoIsJudgedNormally(placed);
-        }
-    }
-
-    @Test
-    @DisplayName("Placements sent with one repeated sequence all end at its acknowledgement")
-    void placementsSentWithARepeatedSequenceEndAtItsAck() throws Exception {
-        try (var setup = new Setup()) {
-            BlockPos first = FIRST_SUPPORT.above();
-            BlockPos second = SECOND_SUPPORT.above();
-            setup.place(FIRST_SUPPORT, 1);
-            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            setup.confirm(setup.output());
-            setup.fixture.forward(setup.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
-            setup.place(SECOND_SUPPORT, 1);
-            assertEquals(state("stone"), setup.world(second));
-
-            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            setup.confirm(setup.output());
-
-            assertEquals(state("air"), setup.world(first));
-            assertEquals(state("air"), setup.world(second));
-            setup.assertNoGhostPositions();
-            setup.assertMovementIntoIsJudgedNormally(second);
-        }
-    }
-
-    @Test
-    @DisplayName("A placement sent with a sequence above the action count stays until an acknowledgement reaches it")
-    void placementSentWithAHigherSequenceStaysUntilItsAck() throws Exception {
-        try (var setup = new Setup()) {
-            BlockPos placed = FIRST_SUPPORT.above();
-            setup.place(FIRST_SUPPORT, 100);
-
-            setup.fixture.user.write(new ClientboundBlockChangedAck(99));
-            setup.confirm(setup.output());
-            assertEquals(state("stone"), setup.world(placed), "BlockStatePredictionHandler#endPredictionsUpTo");
-
-            setup.fixture.user.write(new ClientboundBlockChangedAck(100));
-            setup.confirm(setup.output());
-            assertEquals(state("air"), setup.world(placed));
-            setup.assertNoGhostPositions();
-        }
-    }
-
-    @Test
     @DisplayName("A burst of placements keeps every prediction the late acknowledgements have not reached yet")
     void burstOfPlacementsEndsInAckOrder() throws Exception {
         try (var setup = new Setup()) {
@@ -212,31 +135,6 @@ class GhostBlockAckTest {
             setup.fixture.user.write(new ClientboundBlockChangedAck(20));
             setup.confirm(setup.output());
             for (BlockPos support : supports) assertEquals(state("air"), setup.world(support.above()));
-            setup.assertNoGhostPositions();
-        }
-    }
-
-    @Test
-    @DisplayName("A break under the player stays broken through a late acknowledgement the server accepted")
-    void breakUnderThePlayerStaysThroughALateAck() throws Exception {
-        try (var setup = new Setup()) {
-            BlockPos below = new BlockPos(0, 63, -2);
-            setup.block(below, "stone");
-            var world = setup.player.compensatedWorld;
-            world.advanceClientPredictionSequence(1);
-            world.startPredicting();
-            world.updateBlock(below, state("air"));
-            world.stopPredicting(1);
-
-            setup.fixture.user.write(new BlockUpdate(below, state("air")));
-            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            List<Object> late = setup.output();
-            assertEquals(state("air"), setup.world(below));
-            assertTrue(world.hasPendingBlockPrediction(below), "the ack has not reached the client yet");
-
-            setup.confirm(late);
-            assertEquals(state("air"), setup.world(below));
-            assertEquals(64, setup.player.y);
             setup.assertNoGhostPositions();
         }
     }

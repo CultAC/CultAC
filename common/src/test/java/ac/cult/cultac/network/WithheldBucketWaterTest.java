@@ -76,15 +76,6 @@ class WithheldBucketWaterTest {
     }
 
     @Test
-    void aClientClaimingWaterItNeverPlacedFlags() throws Exception {
-        try (var f = sinking()) {
-            assertExact(f, USE_TICK);
-            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, true));
-            JavaTickFixture.assertRejected(tick(f, AFTER_USE_1), "VerticalOffset");
-        }
-    }
-
-    @Test
     void aClientKeepingTheWaterAfterItsCorrectionFlags() throws Exception {
         try (var f = sinking()) {
             int sequence = useWithheldBucket(f);

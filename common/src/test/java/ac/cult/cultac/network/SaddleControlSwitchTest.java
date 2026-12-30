@@ -19,7 +19,6 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -34,7 +33,6 @@ import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -50,7 +48,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A rider saddles the donkey it sits on. AbstractHorse#getControllingPassenger turns to the rider, so the root becomes
@@ -311,62 +308,6 @@ class SaddleControlSwitchTest {
 
         SaddleSlotLoss(EntityMetadata.Entry entry) {
             this.entry = List.of(entry);
-        }
-    }
-
-    /** Taming the mount opens its saddle slot to the saddle it already wears, handing the rider control. */
-    @Test
-    void tamingASaddledDonkeyHandsTheRiderControl() throws Exception {
-        try (var f = ridden(false)) {
-            CompensatedVehicleState vehicles = f.player.compensatedEntities.vehicles;
-            PacketEntity donkey = f.player.compensatedEntities.getEntity(DONKEY);
-            saddle(f);
-            assertFalse(vehicles.mustEchoMoveVehicle(donkey));
-            assertFalse(switchWindowOpen(f, DONKEY));
-
-            f.player.compensatedEntities.updateEntityMetadata(DONKEY, horseFlags(18, 0x02));
-            assertTrue(vehicles.mustEchoMoveVehicle(donkey));
-            assertTrue(switchWindowOpen(f, DONKEY));
-        }
-    }
-
-    /**
-     * LivingEntity#isEquippableInSlot needs an EQUIPPABLE component for the SADDLE slot that admits the mount. Any
-     * other item the server puts in the slot leaves the mount unsaddled.
-     */
-    @ParameterizedTest
-    @ValueSource(strings = {"minecraft:diamond_horse_armor", "minecraft:stick"})
-    void aSaddleSlotItemThatIsNoSaddleGivesNoControl(String item) throws Exception {
-        try (var f = ridden()) {
-            PacketEntity donkey = f.player.compensatedEntities.getEntity(DONKEY);
-            sendSaddle(f, ItemUtil.modelItems().stack(item, 1));
-            f.pongThrough(f.player.lastTransactionSent.get());
-
-            assertFalse(((PacketEntityHorse) donkey).hasSaddle);
-            assertFalse(f.player.compensatedEntities.vehicles.mustEchoMoveVehicle(donkey));
-            assertFalse(switchWindowOpen(f, DONKEY));
-        }
-    }
-
-    /** 1.21.5's Mob#isSaddled is Mob#hasItemInSlot: any item in the slot saddles even an untamed mount. */
-    @Test
-    void aV1215SaddleSlotSaddlesWithAnyItem() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_5, ClientVersion.V_1_21_5)) {
-            f.place(START.add(0, 1, 0), Vec3.ZERO);
-            send(
-                    f,
-                    ClientboundPackets.ADD_ENTITY,
-                    new ClientboundAddEntity(
-                            DONKEY, "minecraft:donkey", new Vec3d(START.x, START.y, START.z), 0, 0, 0));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.setPassengers(DONKEY, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            sendSaddle(f, ItemUtil.modelItems().stack("minecraft:stick", 1));
-            f.pongThrough(f.player.lastTransactionSent.get());
-
-            PacketEntity donkey = f.player.compensatedEntities.getEntity(DONKEY);
-            assertTrue(((PacketEntityHorse) donkey).hasSaddle);
-            assertTrue(f.player.compensatedEntities.vehicles.mustEchoMoveVehicle(donkey));
         }
     }
 

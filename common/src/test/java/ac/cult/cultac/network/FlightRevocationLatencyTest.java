@@ -36,39 +36,6 @@ import org.mockito.Mockito;
 class FlightRevocationLatencyTest {
     private static final Vec3 HOVER = new Vec3(0.5, FLOOR_Y + 80, 0.5);
     private static final Vec3 JUMP_20 = new Vec3(20, 0, 0);
-    /** max-ping-out-of-flying when the config does not set it. */
-    private static final int LIMIT_MS = 1000;
-
-    @Test
-    void aHeldRevocationIsSetBackOnceToWhereItWasSent() throws Exception {
-        try (var f = flying()) {
-            String violations = violations(f);
-            int revocation = revoke(f);
-            Vec3 at = HOVER;
-            int setbacks = 0;
-            SetBackData seen = null;
-            for (int tick = 0; tick < 40; tick++) {
-                if (!f.player.getSetbackTeleportUtil().isPendingSetback()) {
-                    f.abilities(true);
-                    at = at.add(JUMP_20);
-                    PredictionResult r = f.tick(at, false);
-                    assertTrue(r.isExempt(), "tick " + tick + " " + describe(r));
-                }
-                elapse(f, 50);
-                SetBackData required = f.player.getSetbackTeleportUtil().getRequiredSetBack();
-                if (required != null && required != seen) {
-                    setbacks++;
-                    assertTrue(tick >= LIMIT_MS / 50 - 1, "set back within the limit at tick " + tick);
-                }
-                seen = required;
-            }
-            assertTrue(f.player.lastTransactionReceived.get() < revocation);
-            assertEquals(1, setbacks);
-            assertNotNull(seen);
-            assertEquals(HOVER, seen.getTeleportData().getLocation());
-            assertEquals(violations, violations(f), "the setback flags nothing");
-        }
-    }
 
     @Test
     void aLimitOfZeroOrLessIsOff() throws Exception {

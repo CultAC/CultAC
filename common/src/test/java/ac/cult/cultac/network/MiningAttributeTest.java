@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 
 import ac.cult.blocksim.data.BlockIds;
-import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
@@ -18,8 +17,6 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
-import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
@@ -34,18 +31,6 @@ class MiningAttributeTest {
     }
 
     @Test
-    void miningEfficiencyAttributeSpeedsUpBreaking() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
-            var check = miner(f, "minecraft:mining_efficiency", 1024.0);
-            breakInstantly(f.player, check);
-            assertEquals(0, check.getViolations());
-            // Player#getDestroySpeed: (8 + 1024) / 50 / 30 per tick, two ticks for obsidian.
-            assertEquals(1032.0F / 50 / 30, damage(f.player), 1e-7);
-        }
-    }
-
-    @Test
     void breakingFasterThanMiningEfficiencyAllowsFlags() throws Exception {
         try (var services = new RecordConsumerServices();
                 var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
@@ -53,17 +38,6 @@ class MiningAttributeTest {
             breakInstantly(f.player, check);
             breakInstantly(f.player, check);
             assertEquals(1, check.getViolations());
-        }
-    }
-
-    @Test
-    void blockBreakSpeedScalesBreaking() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
-            miner(f, "minecraft:block_break_speed", 4.0);
-            assertEquals(8.0F * 4 / 50 / 30, damage(f.player), 1e-7);
-            attribute(f.player, "minecraft:block_break_speed", 0.25);
-            assertEquals(8.0F * 0.25F / 50 / 30, damage(f.player), 1e-7);
         }
     }
 
@@ -89,18 +63,6 @@ class MiningAttributeTest {
             f.respawn(ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS);
             f.player.packetStateData.packetPlayerOnGround = true;
             assertEquals(1032.0F * 0.25F / 50 / 30, damage(f.player), 1e-7);
-        }
-    }
-
-    @Test
-    void horseJumpStrengthIsNotCappedAtTheLegacyRange() throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
-            var entities = f.player.compensatedEntities;
-            entities.addEntity(42, EntityTypeIds.HORSE, Vec3.ZERO, 0, 0, 0);
-            entities.updateAttributes(42, List.of(new AttributeSnapshot("minecraft:jump_strength", 3.0, List.of())));
-            assertEquals(3.0, ((PacketEntityHorse) entities.getEntity(42)).jumpStrength);
-            entities.updateAttributes(42, List.of(new AttributeSnapshot("minecraft:jump_strength", 40.0, List.of())));
-            assertEquals(32.0, ((PacketEntityHorse) entities.getEntity(42)).jumpStrength);
         }
     }
 

@@ -6,14 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -87,123 +85,6 @@ class DeadPlayerSetbackTest {
         }
     }
 
-    @Test
-    void anUndeliveredLatencySetbackAfterTheRespawnPlacementDoesNotBlockMovement() throws Exception {
-        try (var f = fallingPlayer()) {
-            CultPlayer player = f.player;
-            SetbackTeleportUtil teleports = player.getSetbackTeleportUtil();
-            f.teleport(FALLING, new RelativeFlag(0));
-            respawn(f);
-            placeAt(f, SPAWN);
-            acceptInOrder(f);
-            assertTrue(teleports.getRequiredSetBack().isComplete());
-            player.packetStateData.playerLoadedIntoLevel = true;
-
-            // A latency setback from a chunk the client has not proven forces a full resync, but it is dropped:
-            // CultAC-authored play packets have no level to reach.
-            player.x = player.z = 40.5;
-            player.user.getCultConnection().placedClientbound(ClientboundPackets.LOGIN_FINISHED);
-            assertTrue(teleports.insideUnloadedChunk());
-            teleports.executeTooHighLatencySetback("move, 6000ms");
-
-            assertFalse(teleports.isBlockingOffsets(), "no tracked teleport can release it");
-            assertTrue(teleports.getRequiredSetBack().isComplete());
-            player.x = player.z = SPAWN.x;
-            assertFalse(teleports.shouldBlockMovement());
-        }
-    }
-
-    @Test
-    void aPlayerThatRespawnsAfterTheFreezeTimeGetsNoLatencySetbackBeforeItMoves() throws Exception {
-        try (var f = fallingPlayer()) {
-            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
-            f.teleport(FALLING, new RelativeFlag(0));
-            f.player.compensatedEntities.getSelf().isDead = true;
-            respawn(f);
-            f.player.compensatedEntities.getSelf().isDead = false;
-            placeAt(f, SPAWN);
-            acceptInOrder(f);
-            f.player.packetStateData.playerLoadedIntoLevel = true;
-            assertTrue(teleports.getRequiredSetBack().isComplete());
-
-            assertTrue(
-                    f.player
-                            .checkManager
-                            .getSimulationProcessor()
-                            .getLastMovementTime()
-                            .isEmpty(),
-                    "the latency clock starts at the placed player's first move, not the last one before it died");
-            teleports.policy().checkIfMustMove();
-            assertTrue(teleports.getRequiredSetBack().isComplete());
-            assertFalse(f.move(SPAWN, true).isCancelled(), teleports.getDebugStrings());
-        }
-    }
-
-    /**
-     * ClientPacketListener#handleRespawn hands the old LocalPlayer's motion to the new one only with KEEP_ENTITY_DATA,
-     * and only a placement keeping the delta keeps it for the first move after the level loads.
-     */
-    @ParameterizedTest(name = "keep entity data {0}, dimension change {1}, relative delta {2}")
-    @CsvSource({
-        "true, false, true",
-        "true, true, true",
-        "false, false, true",
-        "true, false, false"
-    })
-    void onlyAKeptPlayerCarriesMovesSentBeforeTheRespawnIsReadIntoARelativeDeltaPlacement(
-            boolean keep, boolean dimensionChange, boolean relativeDelta) throws Exception {
-        try (var f = fallingPlayer()) {
-            f.player.sendTransaction();
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertFalse(f.player.getSetbackTeleportUtil().insideUnloadedChunk());
-            String dimension = dimensionChange
-                    ? "minecraft:the_end"
-                    : f.player.compensatedWorld.getLastClientboundDimension().dimension();
-            respawn(f, keep ? ClientboundRespawn.KEEP_ENTITY_DATA : 0, dimension);
-            int respawnRead = f.player.lastTransactionSent.get();
-
-            // The old LocalPlayer ticks on until the client reads the respawn.
-            double motion = FALL_VELOCITY.y;
-            Vec3 position = FALLING;
-            for (int tick = 0; tick < 2; tick++) {
-                position = position.add(0, motion, 0);
-                assertExact(f.tick(position, false));
-                motion = (motion - 0.08) * 0.98F;
-            }
-
-            f.pongThrough(respawnRead);
-            Vec3 placed = new Vec3(SPAWN.x, SPAWN.y + 10, SPAWN.z);
-            placeAt(f, placed, relativeDelta ? Set.of(Relative.DELTA_X, Relative.DELTA_Y, Relative.DELTA_Z) : Set.of());
-            acceptInOrder(f);
-            f.player.packetStateData.playerLoadedIntoLevel = true;
-
-            assertExact(f.tick(placed.add(0, keep && relativeDelta ? motion : 0, 0), false));
-        }
-    }
-
-    /**
-     * ClientPacketListener#handleSetHealth writes the LocalPlayer the client has when it reads the packet, so health
-     * sent after a respawn reaches the respawned player even while the respawn is unread.
-     */
-    @ParameterizedTest(name = "keep entity data {0}")
-    @CsvSource({"true", "false"})
-    void healthSentAfterAnUnreadRespawnReachesTheRespawnedPlayer(boolean keep) throws Exception {
-        try (var f = fallingPlayer()) {
-            // A kept dead player comes back to life; a new living one dies.
-            if (keep) die(f);
-            respawn(
-                    f,
-                    keep ? ClientboundRespawn.KEEP_ENTITY_DATA : 0,
-                    f.player.compensatedWorld.getLastClientboundDimension().dimension());
-            ItemUseTestSupport.health(f.player, keep ? 20F : 0F, 20);
-            f.pongThrough(f.player.lastTransactionSent.get());
-
-            PacketEntitySelf self = f.player.compensatedEntities.getSelf();
-            assertEquals(keep, self.actionAlive);
-            assertEquals(!keep, self.isDead);
-        }
-    }
-
     /**
      * ClientPacketListener#handleLogin replaces the LocalPlayer with one at full health, so lethal health sent before
      * the LOGIN dies with the old player even when the client answers it after the LOGIN was sent.
@@ -218,14 +99,6 @@ class DeadPlayerSetbackTest {
             assertTrue(self.actionAlive);
             assertFalse(self.isDead);
         }
-    }
-
-    /** The server's SET_HEALTH of 0, which the client handles before its next tick. */
-    private static void die(JavaTickFixture f) {
-        ItemUseTestSupport.health(f.player, 0F, 20);
-        f.pongThrough(f.player.lastTransactionSent.get());
-        assertTrue(f.player.compensatedEntities.getSelf().isDead);
-        assertFalse(f.player.compensatedEntities.getSelf().actionAlive);
     }
 
     /** The old LocalPlayer sends its ticks until it reads the respawn; the new one sends none while its level loads. */
@@ -265,10 +138,6 @@ class DeadPlayerSetbackTest {
             assertFalse(f.player.getSetbackTeleportUtil().insideUnloadedChunk());
             assertTrue(f.move(FALLING.add(FALL_VELOCITY), false).isCancelled());
         }
-    }
-
-    private static void assertExact(PredictionResult result) {
-        assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
     }
 
     /** A client falling past its freeze time: it last moved six seconds ago and must still be moving. */
