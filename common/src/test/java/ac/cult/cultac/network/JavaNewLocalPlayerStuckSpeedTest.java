@@ -33,10 +33,10 @@ class JavaNewLocalPlayerStuckSpeedTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final Vec3 IN_WEB = new Vec3(0.5, FLOOR_Y + 1.5, 0.5);
     private static final Vec3 SPAWN = new Vec3(0.5, FLOOR_Y, 0.5);
-    /** 01a213d8 seq 12: the first move after player_loaded, forward at yaw 0 from rest, airborne. */
-    private static final double FIRST_MOVE_Z = 16.519599999943374 - 16.5;
-    /** 01a213d8 seq 13: the second move, landing. */
-    private static final double SECOND_MOVE_Z = 16.557036000349253 - 16.519599999943374;
+    /** The first move after player_loaded: airborne forward input at yaw 0 from rest. */
+    private static final double FIRST_MOVE_Z = (double) 0.98F * (double) 0.02F;
+    /** The second move, landing: the first move's air drag plus the input again. */
+    private static final double SECOND_MOVE_Z = FIRST_MOVE_Z * (double) 0.91F + FIRST_MOVE_Z;
 
     @Test
     void aBackendSwitchOutOfACobwebLeavesTheFirstMoveUnslowed() throws Exception {

@@ -28,6 +28,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.data.ClientBundleDrops;
 import ac.cult.cultac.utils.data.ClientItemUseState;
+import ac.cult.cultac.utils.data.ClientItemUseState.Shrunk;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.latency.BlockSimulatorInventory;
@@ -69,14 +70,23 @@ public final class ClientBlockActions {
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         int eatingTicks = eatingTicksInDarkness(player, prediction, place);
+        SimItemStack held = player.getInventory().getHandItem(place.getHand());
         apply(player, prediction, place);
         useOnSwing(player, place.getHand(), prediction);
         if (eatingTicks > 0) {
-            Hand hand = place.getHand();
-            player.clientItemUse.startUnlessSwung(hand, player.getInventory().getHandItem(hand), eatingTicks);
+            player.clientItemUse.startUnlessSwung(place.getHand(), held, eatingTicks, shrunk(player, prediction, held));
         }
         placed(player, prediction, place.getItemStack(), place);
         return prediction;
+    }
+
+    /** What the applied prediction left of {@code held} in its slot, or null when it took nothing. */
+    private static @Nullable Shrunk shrunk(CultPlayer player, Prediction prediction, SimItemStack held) {
+        if (prediction.inventory().size() != 1) return null;
+        int slot = BlockSimulatorInventory.storageSlot(
+                prediction.inventory().keySet().iterator().next());
+        var storage = player.getInventory().inventory.getInventoryStorage();
+        return new Shrunk(slot, held, storage.getItem(slot));
     }
 
     /**

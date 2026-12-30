@@ -22,27 +22,22 @@ import org.junit.jupiter.api.Test;
  */
 class JavaSneakCornerTest {
     private static final float SPEED = 0.1F;
+    private static final float SNEAK_FACTOR = 0.3F;
+    private static final double FRICTION = 0.6F * 0.91F;
+    private static final double FALL = -0.0784000015258789;
 
-    // Bundle 01a16c03 seq 765: Z moves first, then X stops at the west face of a block whose north face is at z = 1.
-    private static final float EAST_YAW = -444.06342F;
+    // Z moves first, then X stops at the west face of a block whose north face is at z = 1.
+    private static final float EAST_YAW = -60.0F;
     private static final ServerboundPlayerInput SNEAK_FORWARD_RIGHT =
             new ServerboundPlayerInput(true, false, false, true, false, true, true);
-    private static final Vec3 EAST_START = new Vec3(12070.03790361417 - 12069.375, FLOOR_Y, 12000.955773644957 - 12000.3);
-    private static final Vec3 EAST_VELOCITY =
-            new Vec3(0.020878050448551348, -0.0784000015258789, 0.04038846689956531);
-    private static final Vec3 EAST_MOVE = new Vec3(0.03709637390966236, 0.0, 0.0726722682302352);
-    private static final double EAST_FACE_X = 1.0 - 0.3;
+    private static final double EAST_FACE_X = 1.0 - 0.3F;
     private static final double EAST_CORNER_Z = 1.0;
 
-    // Bundle 01a16d93 seq 19229: X moves first, then Z stops at the south face of a block whose east face is at x = 1.
-    private static final float NORTH_YAW = 342.4256F;
+    // X moves first, then Z stops at the south face of a block whose east face is at x = 1.
+    private static final float NORTH_YAW = -25.0F;
     private static final ServerboundPlayerInput SNEAK_BACK_RIGHT =
             new ServerboundPlayerInput(false, true, false, true, false, true, false);
-    private static final Vec3 NORTH_START = new Vec3(131.31212040053745 - 130, FLOOR_Y, -12.66370863945958 + 13);
-    private static final Vec3 NORTH_VELOCITY =
-            new Vec3(-0.043289794420177996, -0.0784000015258789, -0.024964228169235506);
-    private static final Vec3 NORTH_MOVE = new Vec3(-0.0801959704800197, 0.0, -0.036291348619490904);
-    private static final double NORTH_FACE_Z = 0.0 + 0.3;
+    private static final double NORTH_FACE_Z = 0.0 + 0.3F;
     private static final double NORTH_CORNER_X = 1.0;
 
     @Test
@@ -68,18 +63,22 @@ class JavaSneakCornerTest {
         }
     }
 
-    /** The recorded move, or with {@code movingSlowlyFactor} the move the keys make at that factor. */
+    /**
+     * The second tick of a sneak from rest: the first tick's move, slowed by the ground, plus the keys' input. Each
+     * axis starts half its move short of the corner. {@code movingSlowlyFactor} other than the sneak factor is the move
+     * the keys make at that factor.
+     */
     private static PredictionResult east(JavaTickFixture f, Float movingSlowlyFactor) throws Exception {
         for (int z = 1; z <= 8; z++) stone(f, 1, z);
         settle(f);
-        Vec3 move = EAST_MOVE;
-        if (movingSlowlyFactor != null) {
-            Vec3 delta = EAST_VELOCITY.add(
-                    ClientMoveInput.of(f, SNEAK_FORWARD_RIGHT, movingSlowlyFactor, SPEED, EAST_YAW));
-            assertTrue(Math.abs(delta.x) < Math.abs(delta.z) && EAST_START.z + 0.3 + delta.z > EAST_CORNER_Z);
-            move = new Vec3(Math.min(delta.x, EAST_FACE_X - EAST_START.x), 0.0, delta.z);
-        }
-        return tick(f, EAST_START, EAST_VELOCITY, EAST_YAW, SNEAK_FORWARD_RIGHT, move);
+        Vec3 carried = carried(f, SNEAK_FORWARD_RIGHT, EAST_YAW);
+        Vec3 sneak = carried.add(ClientMoveInput.of(f, SNEAK_FORWARD_RIGHT, SNEAK_FACTOR, SPEED, EAST_YAW));
+        Vec3 start = new Vec3(EAST_FACE_X - sneak.x / 2, FLOOR_Y, EAST_CORNER_Z - 0.3 - sneak.z / 2);
+        float factor = movingSlowlyFactor == null ? SNEAK_FACTOR : movingSlowlyFactor;
+        Vec3 delta = carried.add(ClientMoveInput.of(f, SNEAK_FORWARD_RIGHT, factor, SPEED, EAST_YAW));
+        assertTrue(Math.abs(delta.x) < Math.abs(delta.z) && start.z + 0.3 + delta.z > EAST_CORNER_Z);
+        Vec3 move = new Vec3(Math.min(delta.x, EAST_FACE_X - start.x), 0.0, delta.z);
+        return tick(f, start, new Vec3(carried.x, FALL, carried.z), EAST_YAW, SNEAK_FORWARD_RIGHT, move);
     }
 
     private static PredictionResult north(JavaTickFixture f, Float movingSlowlyFactor) throws Exception {
@@ -87,14 +86,18 @@ class JavaSneakCornerTest {
             stone(f, block[0], block[1]);
         }
         settle(f);
-        Vec3 move = NORTH_MOVE;
-        if (movingSlowlyFactor != null) {
-            Vec3 delta = NORTH_VELOCITY.add(
-                    ClientMoveInput.of(f, SNEAK_BACK_RIGHT, movingSlowlyFactor, SPEED, NORTH_YAW));
-            assertTrue(Math.abs(delta.x) >= Math.abs(delta.z) && NORTH_START.x - 0.3 + delta.x < NORTH_CORNER_X);
-            move = new Vec3(delta.x, 0.0, Math.max(delta.z, NORTH_FACE_Z - NORTH_START.z));
-        }
-        return tick(f, NORTH_START, NORTH_VELOCITY, NORTH_YAW, SNEAK_BACK_RIGHT, move);
+        Vec3 carried = carried(f, SNEAK_BACK_RIGHT, NORTH_YAW);
+        Vec3 sneak = carried.add(ClientMoveInput.of(f, SNEAK_BACK_RIGHT, SNEAK_FACTOR, SPEED, NORTH_YAW));
+        Vec3 start = new Vec3(NORTH_CORNER_X + 0.3 - sneak.x / 2, FLOOR_Y, NORTH_FACE_Z - sneak.z / 2);
+        float factor = movingSlowlyFactor == null ? SNEAK_FACTOR : movingSlowlyFactor;
+        Vec3 delta = carried.add(ClientMoveInput.of(f, SNEAK_BACK_RIGHT, factor, SPEED, NORTH_YAW));
+        assertTrue(Math.abs(delta.x) >= Math.abs(delta.z) && start.x - 0.3 + delta.x < NORTH_CORNER_X);
+        Vec3 move = new Vec3(delta.x, 0.0, Math.max(delta.z, NORTH_FACE_Z - start.z));
+        return tick(f, start, new Vec3(carried.x, FALL, carried.z), NORTH_YAW, SNEAK_BACK_RIGHT, move);
+    }
+
+    private static Vec3 carried(JavaTickFixture f, ServerboundPlayerInput keys, float yaw) {
+        return ClientMoveInput.of(f, keys, SNEAK_FACTOR, SPEED, yaw).scale(FRICTION);
     }
 
     private static PredictionResult tick(

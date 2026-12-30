@@ -31,6 +31,11 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
     }
 
     @Override
+    protected boolean isPushedByFluid() {
+        return false;
+    }
+
+    @Override
     public ClientMovementSpeed riddenMovementSpeed() {
         return movementSpeed;
     }

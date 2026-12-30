@@ -44,7 +44,7 @@ class BoatAtWorldBorderTest {
     /** A border of 1600 around 0, 0: its south edge is at z 800. */
     private static final double SIZE = 1600.0;
 
-    private static final double X = -82.58901773473536;
+    private static final double X = -82.5;
     /** The boat's south face touches the border. */
     private static final double Z = 799.3125;
     /** Water at y 62: floatBoat from rest moves by -4.683753385137379E-16. */
@@ -295,15 +295,15 @@ class BoatAtWorldBorderTest {
 
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
-    /** A border around 0, 0 whose edge is 0.0775 short of a boat at rest against it and whose ceiling is z 800. */
-    private static final double LITHIUM_SIZE = 1598.47;
+    /** A border around 0, 0 whose edge is 0.0625 short of a boat at rest against it and whose ceiling is z 600. */
+    private static final double LITHIUM_SIZE = 1198.5;
     /** AbstractBoat#floatBoat's horizontal friction in water. */
     private static final double WATER_FRICTION = 0.9F;
 
     private static final double HALF_WIDTH = 0.6875;
 
     /**
-     * 01a29612 seq 21391-21429, turned to drift along z: the boat stops paddling 2.06 from the border's ceiling at
+     * The boat stops paddling 2.06 from the border's ceiling at
      * 0.398 a tick, drifts into the border, is clipped at z 799.3125 and rests there. Vanilla gathers the border from
      * twice bbMax and sends onGround true; Lithium gathers it only on the tick the movement space crosses the ceiling,
      * and sends true there and false before and after. Both pass, with the boat's moves exact.
@@ -313,9 +313,9 @@ class BoatAtWorldBorderTest {
         for (boolean lithium : new boolean[] {false, true}) {
             try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
                 initializeBorder(f, LITHIUM_SIZE);
-                List<Drift> drift = drift(797.7555938685936, 0.39848, 25);
+                List<Drift> drift = drift(597.75, 0.4, 25);
                 Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, drift.get(0).from()));
-                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 0.0, 0.39848));
+                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 0.0, 0.4));
                 for (int tick = 0; tick < drift.size(); tick++) {
                     Drift move = drift.get(tick);
                     boolean claim = lithium ? move.lithiumGathers() : move.vanillaGathers();
@@ -335,13 +335,13 @@ class BoatAtWorldBorderTest {
      */
     @Test
     void aBoatHittingOrPushingIntoTheBorderCannotDenyGround() throws Exception {
-        List<Drift> drift = drift(797.7555938685936, 0.39848, 8);
+        List<Drift> drift = drift(597.75, 0.4, 8);
         int impact = 0;
         while (!drift.get(impact).lithiumGathers()) impact++;
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             initializeBorder(f, LITHIUM_SIZE);
             Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, drift.get(0).from()));
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 0.0, 0.39848));
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 0.0, 0.4));
             for (int tick = 0; tick < impact; tick++) {
                 f.rideTick(new Vec3(seat.x, seat.y, drift.get(tick).to()), false);
             }
@@ -352,7 +352,7 @@ class BoatAtWorldBorderTest {
         for (int denied : new int[] {0, 2}) {
             try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
                 initializeBorder(f, LITHIUM_SIZE);
-                Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, 800.0 - HALF_WIDTH));
+                Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, 600.0 - HALF_WIDTH));
                 for (int tick = 0; tick < 3; tick++) f.rideTick(seat, false);
                 // AbstractBoat#setInput runs after the boat's tick, which the next tick paddles by.
                 f.input(FORWARD);
@@ -371,7 +371,7 @@ class BoatAtWorldBorderTest {
     }
 
     /**
-     * 01a281f6 seq 20701-20720, turned to push along z: the boat pushes against the ceiling of a shrinking border until
+     * The boat pushes against the ceiling of a shrinking border until
      * the ceiling steps a block inwards. On the tick of that step the client may hold either size, but only the wider
      * one stops the boat where it is, so onGround false is flagged there as on every push before it.
      */
@@ -381,8 +381,8 @@ class BoatAtWorldBorderTest {
         for (int denied = 0; !stepped; denied++) {
             assertTrue(denied < 10, "the ceiling never stepped");
             try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-                initializeBorder(f, 1598.26, 600.0, 24_989L);
-                Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, 800.0 - HALF_WIDTH));
+                initializeBorder(f, 1198.25, 600.0, 25_000L);
+                Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, 600.0 - HALF_WIDTH));
                 f.input(FORWARD);
                 paddle(f, false);
                 f.rideTick(seat, false);
@@ -392,12 +392,12 @@ class BoatAtWorldBorderTest {
                 }
                 assertEquals(0.0, groundViolations(f), "push " + denied);
                 var border = f.player.checkManager.getWorldBorder();
-                assertTrue(border.getCurrentDiameter() > 1598.0);
+                assertTrue(border.getCurrentDiameter() > 1198.0);
                 paddle(f, true);
                 assertGroundSpoof(f.rideTick(seat, false));
                 assertTrue(groundViolations(f) > 0, "push " + denied);
                 // The next tick's size before its last update is this tick's updated one.
-                stepped = border.getCurrentDiameter() <= 1598.0;
+                stepped = border.getCurrentDiameter() <= 1198.0;
             }
         }
     }
@@ -419,133 +419,135 @@ class BoatAtWorldBorderTest {
         }
     }
 
-    /** 01a29612's border around 0, 0 at seq 21389: 1972.47 shrinking to 600 in 29409 ticks. */
-    private static final int BUNDLE_SEQ = 21389;
+    /** A border around 0, 0 shrinking from 1399.5 to 600 over 30000 ticks: its ceiling stays at x 700. */
+    private static final double MOVING_SIZE = 1399.5;
 
-    private static final double BUNDLE_SIZE = 1972.47;
-    private static final double BUNDLE_TARGET = 600.0;
-    private static final long BUNDLE_TICKS = 29_409L;
-    /** 01a29612's boat after seq 21387: its position, the deltaMovement of that move, its yaw and its deltaRotation. */
-    private static final Vec3 BUNDLE_START = new Vec3(983.560181692443, FALLING_Y, 50.9276771683466);
+    private static final double MOVING_TARGET = 600.0;
+    private static final long MOVING_TICKS = 30_000L;
+    private static final double CEILING = 700.0;
+    /** Facing east. */
+    private static final float EAST_YAW = -90.0F;
+    /** AbstractBoat#controlBoat's forward thrust, and the speed it settles at against floatBoat's water friction. */
+    private static final float THRUST = 0.04F;
 
-    private static final Vec3 BUNDLE_START_VELOCITY =
-            new Vec3(983.560181692443 - 983.1617285517053, 0.0, 50.9276771683466 - 50.897480325169234);
-    private static final float BUNDLE_START_YAW = -85.13290405273438F;
-    private static final float BUNDLE_START_TURN = 0.010476055F;
+    private static final double CRUISE = 0.4;
+    private static final Vec3 EAST_START = new Vec3(696.5, FALLING_Y, 30.5);
+    private static final Vec3 EAST_VELOCITY = new Vec3(CRUISE, 0.0, 0.0);
+    /** The ticks the boat paddles before the keys go up, and the ticks of the whole run. */
+    private static final int PADDLED = 3;
+
+    private static final int RUN = 14;
+    private static final Vec3 REST = new Vec3(CEILING - HALF_WIDTH, FALLING_Y, 30.5);
+    private static final int REST_TICK = 26;
+    private static final int REST_TICKS = 15;
+
+    /** One move_vehicle of the eastward run: the boat's x and Lithium's ground claim, true where the ceiling clips. */
+    private record Eastward(double x, boolean clipped) {}
+
     /**
-     * 01a29612 seq 21388-21401: seq, x, z, onGround and yaw of each move_vehicle. The boat paddles until 21390, drifts
-     * east with no keys, is clipped by the border's ceiling at x 987 on 21396 and rests against it. From 21402 the
-     * client answers vehicle setbacks the bundle does not hold.
+     * AbstractBoat#tick from {@link #EAST_START} at cruising speed: floatBoat's friction, controlBoat's thrust while the
+     * forward key is down, then Entity#move, which the ceiling clips and which then zeroes the velocity.
      */
-    private static final double[][] BUNDLE_MOVES = {
-        {21388, 983.9586446321734, 50.95825183012119, 0, -85.12347412109375, 0},
-        {21389, 984.3571157390711, 50.9891741708245, 0, -85.114990234375, 0},
-        {21390, 984.7555938685936, 51.02041324353905, 0, -85.10735321044922, 0},
-        {21391, 985.1142241756634, 51.04852840823735, 0, -85.10047912597656, 0},
-        {21392, 985.4369914434758, 51.073832055795506, 0, -85.09429168701172, 0},
-        {21393, 985.7274819768115, 51.09660533799456, 0, -85.0887222290039, 0},
-        {21394, 985.9889234498879, 51.11710129143075, 0, -85.08370971679688, 0},
-        {21395, 986.2242207694234, 51.135547649034656, 0, -85.0792007446289, 0},
-        {21396, 986.3125, 51.15214937043838, 1, -85.07514190673828, 0},
-        {21397, 986.3125, 51.16709091930591, 0, -85.07148742675781, 0},
-        {21398, 986.3125, 51.18053831293046, 0, -85.06819915771484, 0},
-        {21399, 986.3125, 51.19264096687194, 0, -85.06523895263672, 0},
-        {21400, 986.3125, 51.20353335513072, 0, -85.06257629394531, 0},
-        {21401, 986.3125, 51.21333650430393, 0, -85.0601806640625, 0},
-    };
-    /** 01a29612 seq 21414-21429: at rest past the border's edge and its ceiling, every claim false. */
-    private static final Vec3 BUNDLE_REST = new Vec3(986.3125, FALLING_Y, 51.21538405361609);
-
-    private static final int BUNDLE_REST_SEQ = 21414;
+    private static List<Eastward> eastward() {
+        double x = EAST_START.x;
+        double velocity = CRUISE;
+        List<Eastward> run = new ArrayList<>();
+        for (int tick = 0; tick < RUN; tick++) {
+            velocity *= WATER_FRICTION;
+            if (tick < PADDLED) velocity += THRUST;
+            boolean clipped = x + HALF_WIDTH + velocity > CEILING;
+            x = clipped ? CEILING - HALF_WIDTH : x + velocity;
+            if (clipped) velocity = 0.0;
+            run.add(new Eastward(x, clipped));
+        }
+        return run;
+    }
 
     /**
-     * 01a29612 seq 21388-21401 on its own moving border: a client with Lithium's rule paddles and drifts into the
-     * border with onGround false while vanilla gathers it, claims true on the tick the border's ceiling clips it and
-     * false at rest against it. Every move is the simulated one, and neither
-     * VehicleGround nor GroundSpoof flags a claim.
+     * On its moving border a client with Lithium's rule paddles and drifts into the border with onGround false while
+     * vanilla gathers it, claims true on the tick the border's ceiling clips it and false at rest against it. Every
+     * move is the simulated one, and neither VehicleGround nor GroundSpoof flags a claim.
      */
     @Test
-    void aBoatOf01a29612DriftsIntoItsMovingBorderWithLithiumGround() throws Exception {
+    void aBoatDriftsIntoItsMovingBorderWithLithiumGround() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            bundleBorder(f, 21388);
-            mount(f, 62, BUNDLE_START, BUNDLE_START_YAW, FORWARD);
-            f.player.compensatedEntities.getEntity(BOAT).boatDeltaRotation = BUNDLE_START_TURN;
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(BUNDLE_START_VELOCITY);
+            movingBorder(f, 0);
+            mount(f, 62, EAST_START, EAST_YAW, FORWARD);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(EAST_VELOCITY);
             assertFalse(f.player.checkManager.getWorldBorder().holdsClockLerp());
-            for (double[] move : BUNDLE_MOVES) {
-                int seq = (int) move[0];
-                Vec3 to = new Vec3(move[1], FALLING_Y, move[2]);
-                boolean claim = move[3] != 0.0;
-                float yaw = (float) move[4];
-                paddle(f, seq <= 21390);
-                // LocalPlayer#rideTick sends the released keys on 21390; the boat takes them after its tick.
-                if (seq == 21390) f.input(NONE);
-                f.player.xRot = yaw;
-                PredictionResult result = f.rideTick(to, claim);
-                assertVehicleMove(result, seq);
-                assertEquals(0.0, groundViolations(f), "seq " + seq);
-                assertNoGroundSpoof(result, "seq " + seq);
+            List<Eastward> run = eastward();
+            assertTrue(run.stream().anyMatch(Eastward::clipped), "the ceiling never clipped the boat");
+            for (int tick = 0; tick < run.size(); tick++) {
+                Eastward move = run.get(tick);
+                PredictionResult result = eastwardTick(f, tick, move.x(), move.clipped());
+                assertVehicleMove(result, tick);
+                assertEquals(0.0, groundViolations(f), "tick " + tick);
+                assertNoGroundSpoof(result, "tick " + tick);
             }
         }
     }
 
-    /**
-     * 01a29612 seq 21388-21396 with false on 21396, where the border's ceiling clips the boat: Lithium's rule gathers
-     * the border there too.
-     */
+    /** The same run with false on the tick the border's ceiling clips the boat: Lithium's rule gathers it there too. */
     @Test
-    void aBoatOf01a29612CannotDenyGroundOnTheTickItsBorderClipsIt() throws Exception {
+    void aBoatCannotDenyGroundOnTheTickItsMovingBorderClipsIt() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            bundleBorder(f, 21388);
-            mount(f, 62, BUNDLE_START, BUNDLE_START_YAW, FORWARD);
-            f.player.compensatedEntities.getEntity(BOAT).boatDeltaRotation = BUNDLE_START_TURN;
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(BUNDLE_START_VELOCITY);
-            for (double[] move : BUNDLE_MOVES) {
-                int seq = (int) move[0];
-                paddle(f, seq <= 21390);
-                if (seq == 21390) f.input(NONE);
-                f.player.xRot = (float) move[4];
-                PredictionResult result = f.rideTick(new Vec3(move[1], FALLING_Y, move[2]), false);
-                assertVehicleMove(result, seq);
-                if (seq < 21396) {
-                    assertEquals(0.0, groundViolations(f), "seq " + seq);
+            movingBorder(f, 0);
+            mount(f, 62, EAST_START, EAST_YAW, FORWARD);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(EAST_VELOCITY);
+            List<Eastward> run = eastward();
+            for (int tick = 0; tick < run.size(); tick++) {
+                PredictionResult result = eastwardTick(f, tick, run.get(tick).x(), false);
+                assertVehicleMove(result, tick);
+                if (!run.get(tick).clipped()) {
+                    assertEquals(0.0, groundViolations(f), "tick " + tick);
                     continue;
                 }
-                assertTrue(groundViolations(f) > 0, "seq " + seq);
+                assertTrue(groundViolations(f) > 0, "tick " + tick);
                 return;
             }
+            throw new AssertionError("the ceiling never clipped the boat");
         }
     }
 
+    private static PredictionResult eastwardTick(JavaTickFixture f, int tick, double x, boolean claim) {
+        paddle(f, tick < PADDLED);
+        // LocalPlayer#rideTick sends the released keys; the boat takes them after its tick.
+        if (tick == PADDLED - 1) f.input(NONE);
+        f.player.xRot = EAST_YAW;
+        return f.rideTick(new Vec3(x, FALLING_Y, EAST_START.z), claim);
+    }
+
     /**
-     * 01a29612 seq 21415-21429: at rest past the edge of its moving border, the false of a client with Lithium's rule
-     * is accepted.
+     * At rest past the edge of its moving border and against its ceiling, the false of a client with Lithium's rule is
+     * accepted.
      */
     @Test
-    void aBoatOf01a29612AtRestPastItsMovingBorderMaySendLithiumGround() throws Exception {
+    void aBoatAtRestPastItsMovingBorderMaySendLithiumGround() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            bundleBorder(f, BUNDLE_REST_SEQ);
-            Vec3 seat = mount(f, 62, BUNDLE_REST);
-            for (int seq = BUNDLE_REST_SEQ + 1; seq <= 21429; seq++) {
+            movingBorder(f, REST_TICK);
+            Vec3 seat = mount(f, 62, REST);
+            for (int tick = 0; tick < REST_TICKS; tick++) {
                 PredictionResult result = f.rideTick(seat, false);
-                assertVehicleMove(result, seq);
-                assertEquals(0.0, groundViolations(f), "seq " + seq);
-                assertNoGroundSpoof(result, "seq " + seq);
+                assertVehicleMove(result, tick);
+                assertEquals(0.0, groundViolations(f), "tick " + tick);
+                assertNoGroundSpoof(result, "tick " + tick);
             }
         }
     }
 
     /**
-     * 01a287dc seq 28297-28305: a boat settling on the water near the border moves less than the collision epsilon each
-     * tick, which a client that gathers the border cannot send. Its false is accepted.
+     * A boat settling on the water near the border moves less than the collision epsilon each tick, which a client that
+     * gathers the border cannot send. Its false is accepted.
      */
     @Test
     void aBoatSettlingByTheBorderMaySendLithiumGround() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            bundleBorder(f, BUNDLE_REST_SEQ);
-            mount(f, 62, new Vec3(BUNDLE_REST.x, RECORDED_SETTLING[0], BUNDLE_REST.z));
-            for (int tick = 1; tick < RECORDED_SETTLING.length; tick++) {
-                Vec3 to = new Vec3(BUNDLE_REST.x, RECORDED_SETTLING[tick], BUNDLE_REST.z);
+            movingBorder(f, REST_TICK);
+            double[] heights = settling(FALLING_Y + 5.0E-13, 9);
+            mount(f, 62, new Vec3(REST.x, heights[0], REST.z));
+            for (int tick = 1; tick < heights.length; tick++) {
+                assertTrue(Math.abs(heights[tick] - heights[tick - 1]) < 1.0E-7);
+                Vec3 to = new Vec3(REST.x, heights[tick], REST.z);
                 PredictionResult result = f.rideTick(to, false);
                 assertVehicleMove(result, tick);
                 assertEquals(0.0, groundViolations(f), "tick " + tick);
@@ -554,50 +556,72 @@ class BoatAtWorldBorderTest {
         }
     }
 
-    private static final double[] RECORDED_SETTLING = {
-        62.523264312744644, 62.52326431274461, 62.523264312744544, 62.523264312744466, 62.52326431274438,
-        62.523264312744296, 62.52326431274422, 62.52326431274415, 62.523264312744104,
-    };
+    /** AbstractBoat#floatBoat's gravity and buoyancy from rest at {@code y}, in water at y 62. */
+    private static double[] settling(double y, int ticks) {
+        double[] heights = new double[ticks];
+        double velocity = 0.0;
+        double surface = 62 + 8.0F / 9.0F;
+        for (int tick = 0; tick < ticks; tick++) {
+            heights[tick] = y;
+            velocity += -0.04F;
+            double buoyancy = (surface - y) / 0.5625F;
+            velocity = (velocity + buoyancy * (0.04 / 0.65)) * 0.75;
+            y += velocity;
+        }
+        return heights;
+    }
 
     private static void assertNoGroundSpoof(PredictionResult result, String tick) {
         assertFalse(result.hasFlag(NoFallPseudo.class), tick + " " + JavaTickFixture.describe(result));
     }
 
+    /** The static border's east edge. */
+    private static final double DRIVE_EDGE = 4000.0;
+
+    private static final double DRIVE_Z = 500.5;
+
     /**
-     * A 1.21.11 client with Lithium 0.21.3, recorded: from rest the boat paddles east into a static border whose edge is
-     * at x 6014, is clipped at x 6013.3125, pushes for 13 ticks and rests there. It claims ground on the tick the border
-     * stops it and while it pushes, and no ground on every other tick. Every move is the simulated one and neither
-     * VehicleGround nor GroundSpoof flags.
+     * Under Lithium's rule, from rest the boat paddles east into a static border, is clipped at x 3999.3125, pushes for
+     * 13 ticks and rests there. It claims ground on the tick the border stops it and while it pushes, and no ground on
+     * every other tick. Every move is the simulated one and neither VehicleGround nor GroundSpoof flags.
      */
     @Test
-    void aRecordedLithiumBoatDrivenIntoTheBorderIsNotFlagged() throws Exception {
+    void aLithiumBoatDrivenIntoTheBorderIsNotFlagged() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            initializeBorder(f, 5914.0, 2404.5, 200.0, 200.0, 0L);
-            Vec3 seat = mount(f, 62, new Vec3(6006.0, FALLING_Y, 2408.5), RECORDED_YAW, NONE);
-            for (int x = 6002; x <= 6020; x++) {
-                for (int z = 2404; z <= 2412; z++) {
+            initializeBorder(f, 3900.0, 500.5, 200.0, 200.0, 0L);
+            Vec3 seat = mount(f, 62, new Vec3(3992.0, FALLING_Y, DRIVE_Z), EAST_YAW, NONE);
+            for (int x = 3988; x <= 4006; x++) {
+                for (int z = 496; z <= 504; z++) {
                     f.player.compensatedWorld.updateBlock(new BlockPos(x, 61, z), BlockIds.STONE.defaultState());
                     f.player.compensatedWorld.updateBlock(new BlockPos(x, 62, z), BlockIds.WATER.defaultState());
                     f.player.compensatedWorld.updateBlock(new BlockPos(x, 63, z), BlockIds.AIR.defaultState());
                 }
             }
             for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-            f.player.xRot = RECORDED_YAW;
-            for (int tick = 0; tick < 3; tick++) recordedTick(f, seat.x, false, false, "at rest " + tick);
+            f.player.xRot = EAST_YAW;
+            for (int tick = 0; tick < 3; tick++) driveTick(f, seat.x, false, false, "at rest " + tick);
             f.input(FORWARD);
-            recordedTick(f, seat.x, false, false, "forward pressed");
-            for (double x : RECORDED_DRIVE) recordedTick(f, x, true, false, "x " + x);
+            driveTick(f, seat.x, false, false, "forward pressed");
+            double stop = DRIVE_EDGE - HALF_WIDTH;
+            double x = seat.x;
+            double velocity = 0.0;
+            while (true) {
+                velocity = velocity * WATER_FRICTION + THRUST;
+                if (x + velocity >= stop) break;
+                x += velocity;
+                driveTick(f, x, true, false, "x " + x);
+            }
             for (int tick = 0; tick < 13; tick++) {
                 if (tick == 12) f.input(NONE);
-                recordedTick(f, RECORDED_STOP, true, true, "push " + tick);
+                driveTick(f, stop, true, true, "push " + tick);
             }
-            for (int tick = 0; tick < 26; tick++) recordedTick(f, RECORDED_STOP, false, false, "touching " + tick);
+            for (int tick = 0; tick < 26; tick++) driveTick(f, stop, false, false, "touching " + tick);
         }
     }
 
-    private static void recordedTick(JavaTickFixture f, double x, boolean paddling, boolean claim, String tick) {
+    private static void driveTick(JavaTickFixture f, double x, boolean paddling, boolean claim, String tick) {
         paddle(f, paddling);
-        PredictionResult result = f.rideTick(new Vec3(x, FALLING_Y, 2408.5), claim);
+        PredictionResult result = f.rideTick(new Vec3(x, FALLING_Y, DRIVE_Z), claim);
         double offset =
                 result.getTarget().subtract(result.getAcceptedClosestToTarget()).length();
         assertTrue(offset < 1.0E-5 && !result.isExempt(), tick + " vehicle offset " + offset);
@@ -605,46 +629,47 @@ class BoatAtWorldBorderTest {
         assertNoGroundSpoof(result, tick);
     }
 
-    private static final float RECORDED_YAW = -90.0F;
-    private static final double RECORDED_STOP = 6013.3125;
-    /** The recorded boat's x on each tick from the first paddled one to the last before the border stops it. */
-    private static final double[] RECORDED_DRIVE = {
-        6006.039999999106, 6006.115999996454, 6006.224399991361, 6006.361959983298,
-        6006.525763971868, 6006.713187556782, 6006.921868777842, 6007.1496818709265,
-        6007.394713648377, 6007.655242241346, 6007.929717967912, 6008.2167461143845,
-        6008.515071438472, 6008.823564222143, 6009.141207719199, 6009.4670868580815,
-        6009.800378074412, 6010.140340160269, 6010.486306028542, 6010.837675300844,
-        6011.193907636645, 6011.554516729479, 6011.919064903537, 6012.287158250604,
-        6012.658442253294, 6013.03259784597,
-    };
+    private static final Vec3 ALONG_START = new Vec3(60.0, FALLING_Y, 797.5);
+    private static final float ALONG_YAW = 95.0F;
+    private static final float ALONG_TURN = 0.25F;
 
     /**
-     * 01a281ef seq 19950-19959: paddling along a static border 2.6 from its edge, where vanilla gathers it and
-     * Lithium does not, the client claims onGround false. Every move is the simulated one and every claim passes.
+     * Paddling west along a static border 2.6 from its south edge, still turning by the deltaRotation it carries, where
+     * vanilla gathers the border and Lithium does not, the client claims onGround false. Every move is the simulated one
+     * and every claim passes.
      */
     @Test
-    void aBoatOf01a281efPaddlingAlongItsStaticBorderMaySendLithiumGround() throws Exception {
+    void aBoatPaddlingAlongAStaticBorderMaySendLithiumGround() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             initializeBorder(f, SIZE);
-            double[] first = STATIC_PADDLE[0];
-            Vec3 seat = mount(f, 62, new Vec3(first[0], FALLING_Y, first[1]), STATIC_PADDLE_YAW, FORWARD);
-            f.player.compensatedEntities.getEntity(BOAT).boatDeltaRotation = STATIC_PADDLE_TURN;
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(STATIC_PADDLE_VELOCITY);
-            float yaw = STATIC_PADDLE_YAW;
-            float turn = STATIC_PADDLE_TURN;
-            for (int tick = 1; tick < STATIC_PADDLE.length; tick++) {
-                double[] move = STATIC_PADDLE[tick];
+            Vec3 seat = mount(f, 62, ALONG_START, ALONG_YAW, FORWARD);
+            f.player.compensatedEntities.getEntity(BOAT).boatDeltaRotation = ALONG_TURN;
+            Vec3 velocity = thrust(f, ALONG_YAW).scale(CRUISE / THRUST);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(velocity);
+            float yaw = ALONG_YAW;
+            float turn = ALONG_TURN;
+            Vec3 at = seat;
+            for (int tick = 0; tick < 10; tick++) {
+                // AbstractBoat#floatBoat's friction, then controlBoat turns the boat and thrusts along its yaw.
+                velocity = velocity.scale(WATER_FRICTION);
                 turn *= 0.9F;
                 yaw += turn;
+                velocity = velocity.add(thrust(f, yaw));
+                at = at.add(velocity.x, 0.0, velocity.z);
                 f.player.xRot = yaw;
                 paddle(f, true);
-                PredictionResult result = f.rideTick(new Vec3(move[0], seat.y, move[1]), move[2] != 0.0);
-                String seq = "seq " + (19949 + tick);
-                assertVehicleMove(result, 19949 + tick);
-                assertEquals(0.0, groundViolations(f), seq);
-                assertNoGroundSpoof(result, seq);
+                PredictionResult result = f.rideTick(at, false);
+                assertVehicleMove(result, tick);
+                assertEquals(0.0, groundViolations(f), "tick " + tick);
+                assertNoGroundSpoof(result, "tick " + tick);
             }
         }
+    }
+
+    private static Vec3 thrust(JavaTickFixture f, float yaw) {
+        float radians = yaw * ((float) Math.PI / 180F);
+        return new Vec3(
+                f.player.trigHandler.sin(-radians) * THRUST, 0.0, f.player.trigHandler.cos(radians) * THRUST);
     }
 
     /** Near the border a 1.21.11 boat falling through the air still cannot claim ground. */
@@ -682,31 +707,6 @@ class BoatAtWorldBorderTest {
     private static void assertGroundSpoof(PredictionResult result) {
         assertTrue(result.hasFlag(NoFallPseudo.class), JavaTickFixture.describe(result));
     }
-
-    /**
-     * 01a281ef seq 19949-19959, x, z and onGround of each move_vehicle, all at y 62.523264312744146 by the static border
-     * of 1600 around 0, 0: the boat paddles west with forward held, 2.6 from the south edge, still turning by the
-     * deltaRotation it carries.
-     */
-    private static final double[][] STATIC_PADDLE = {
-        {148.27145830257592, 797.3965953080354, 0},
-        {147.87300386254464, 797.402482488718, 0},
-        {147.47448492462755, 797.4050984995674, 0},
-        {147.0759187903854, 797.4046135998733, 0},
-        {146.67732050223125, 797.4011963635048, 0},
-        {146.27870290543248, 797.3950138379066, 0},
-        {145.8800770317382, 797.3862278641163, 0},
-        {145.48145218014832, 797.3749955904204, 0},
-        {145.08283600450676, 797.3614699355757, 0},
-        {144.6842349350622, 797.3457961847251, 0},
-        {144.28565424494818, 797.3281127492672, 0},
-    };
-    /** 01a281ef's boat yaw at seq 19949, and the deltaRotation that turns it to each later recorded yaw. */
-    private static final float STATIC_PADDLE_YAW = 93.31503295898438F;
-
-    private static final float STATIC_PADDLE_TURN = 0.3102602F;
-    /** AbstractBoat's deltaMovement after 01a281ef seq 19949. */
-    private static final Vec3 STATIC_PADDLE_VELOCITY = new Vec3(-0.39837006005393505, 0.0, 0.009326218330443226);
 
     /**
      * AbstractBoat#floatBoat never gives a higher vertical deltaMovement for a lower one it starts from, in every
@@ -753,11 +753,11 @@ class BoatAtWorldBorderTest {
         return new BoatTransform().handleUncertainty(f.player, null, null, context, null, start, start).y;
     }
 
-    /** 01a29612's border as the client holds it at {@code seq}. */
-    private static void bundleBorder(JavaTickFixture f, int seq) {
-        long remaining = BUNDLE_TICKS - (seq - BUNDLE_SEQ);
-        double size = BUNDLE_TARGET + (BUNDLE_SIZE - BUNDLE_TARGET) * remaining / BUNDLE_TICKS;
-        initializeBorder(f, size, BUNDLE_TARGET, remaining);
+    /** The moving border as the client holds it {@code tick} ticks into its lerp. */
+    private static void movingBorder(JavaTickFixture f, int tick) {
+        long remaining = MOVING_TICKS - tick;
+        double size = MOVING_TARGET + (MOVING_SIZE - MOVING_TARGET) * remaining / MOVING_TICKS;
+        initializeBorder(f, size, MOVING_TARGET, remaining);
     }
 
     /**

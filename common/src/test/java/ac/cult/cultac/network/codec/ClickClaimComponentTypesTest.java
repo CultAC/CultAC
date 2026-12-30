@@ -16,16 +16,16 @@ import org.junit.jupiter.api.Test;
 /** A 1.21.11 container click's HashedStack claims name the component types of each claimed stack's patch. */
 class ClickClaimComponentTypesTest {
     private static final ProtocolVersion VERSION = ProtocolVersion.V1_21_11;
-    // 01a29725 seq 7125, after its packet ID: PICKUP on slot 13 claims a plain golden_apple x4 there and a golden_apple
-    // x2 with seven added components on the cursor.
-    private static final String PICKUP_SWAP = "00cd0c000d000001000d01da0704000001da070207"
-            + "18823e536917bb1858e20662642c7a44da9f343509ebfc436a1a907f484d0a0a4f5c2f00";
+    // PICKUP on slot 13 claims a plain golden_apple x4 there and a golden_apple x2 with seven added components on the
+    // cursor.
+    private static final String PICKUP_SWAP =
+            GoldenAppleWire.click(1, 13, GoldenAppleWire.plain(4), GoldenAppleWire.named());
     // PICKUP on slot 13 that changes no slot, up to the cursor's golden_apple x2 claim.
-    private static final String CURSOR_CLAIM = "00cd0c000d00000001da0702";
+    private static final String CURSOR_CLAIM = GoldenAppleWire.click(1, 13, null, "01da0702");
 
     @Test
     void aClaimWithoutComponentsMatchesOnlyAStackWithoutAPatch() {
-        var click = RecordedInventoryValues.click(VERSION, PICKUP_SWAP);
+        var click = InventoryWireValues.click(VERSION, PICKUP_SWAP);
         assertEquals("minecraft:golden_apple", click.changedSlots().get(13).itemKey());
         assertEquals(4, click.changedSlots().get(13).count());
 
@@ -36,14 +36,14 @@ class ClickClaimComponentTypesTest {
 
     @Test
     void aClaimWithComponentsDoesNotMatchAStackWithoutThem() {
-        var click = RecordedInventoryValues.click(VERSION, PICKUP_SWAP);
+        var click = InventoryWireValues.click(VERSION, PICKUP_SWAP);
         assertEquals(2, click.carriedItem().count());
         assertFalse(click.matches().test(InventoryClick.CARRIED, apple()));
     }
 
     @Test
     void aClaimWithARemovedTypeMatchesOnlyAStackThatRemovedIt() {
-        var click = RecordedInventoryValues.click(VERSION, CURSOR_CLAIM + "00" + "01" + "17"); // removes food
+        var click = InventoryWireValues.click(VERSION, CURSOR_CLAIM + "00" + "01" + "17"); // removes food
         assertTrue(click.matches().test(InventoryClick.CARRIED, withoutFood()));
         assertFalse(click.matches().test(InventoryClick.CARRIED, apple()));
         assertFalse(click.matches().test(InventoryClick.CARRIED, withCooldown()));
@@ -54,10 +54,10 @@ class ClickClaimComponentTypesTest {
         String unknownType = "ffff03"; // 65535
         assertThrows(
                 MalformedPacketException.class,
-                () -> RecordedInventoryValues.click(VERSION, CURSOR_CLAIM + "01" + unknownType + "00000000" + "00"));
+                () -> InventoryWireValues.click(VERSION, CURSOR_CLAIM + "01" + unknownType + "00000000" + "00"));
         assertThrows(
                 MalformedPacketException.class,
-                () -> RecordedInventoryValues.click(VERSION, CURSOR_CLAIM + "00" + "01" + unknownType));
+                () -> InventoryWireValues.click(VERSION, CURSOR_CLAIM + "00" + "01" + unknownType));
     }
 
     private static SimItemStack apple() {

@@ -228,14 +228,20 @@ class ClientSideCrystalTargetTest {
         }
     }
 
+    /** Entity#ENTITY_COUNTER counts up from 0. */
     @Test
-    void anIdTheCounterNeverGivesFlags() throws Exception {
+    void anIdBelowZeroIsNotOneOfTheCounter() throws Exception {
         try (var setup = new Setup()) {
+            setup.attack(-187);
+            verify(setup.check).flag("entityId=-187");
             setup.place(BASE, 1);
-            setup.attack(-188);
             setup.attack(0);
-            verify(setup.check).flag("entityId=-188");
             verify(setup.check).flag("entityId=0");
+            setup.attack(-188);
+            setup.interact(-188);
+            verify(setup.check, never()).flag("entityId=-188");
+            setup.attack(-189);
+            verify(setup.check).flag("entityId=-189");
         }
     }
 

@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -17,6 +18,7 @@ import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
+import ac.cult.cultac.utils.nmsutil.RootVehicleInterpolationCollision;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
@@ -373,7 +375,11 @@ public class BoatTransform implements UncertaintyHandler {
 
     private static boolean waterEntrySnapHasNoCollision(
             CultPlayer player, SimulationContext context, SimpleCollisionBox movedBox) {
-        return findFirstWaterEntryIntersection(player, context, movedBox) == null;
+        if (findFirstWaterEntryIntersection(player, context, movedBox) != null) return false;
+        return player.isBedrockMovement()
+                || RootVehicleInterpolationCollision.noEntityCollision(
+                                player, context.getVehicle(), context.getStart(), movedBox)
+                        == DesyncStatus.TRUE;
     }
 
     private static String debugWaterEntryProbe(CultPlayer player, SimulationContext context, BoatTickState state) {

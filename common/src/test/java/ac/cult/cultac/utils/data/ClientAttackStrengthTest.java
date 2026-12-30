@@ -96,13 +96,13 @@ class ClientAttackStrengthTest {
     void hotbarKeyToTheSameItemAfterTheServerEmptiedTheSlotKeepsTheMaximum() {
         SimItemStack trident = item("minecraft:trident");
         float tridentDelay = ClientAttackStrength.delay(1.1);
-        // 01a29397 seq 1598: attack; 1612: the thrown trident's slot empties; 1615: SetCarriedItem to a second trident.
+        // Attack, the thrown trident's slot empties, then SetCarriedItem to a second trident.
         ClientAttackStrength strength = holding(trident, 15);
         strength.onClientTick(SimItemStack.EMPTY, false);
         strength.onClaimedMainHand(trident);
         strength.onClientTick(trident, true);
         for (int i = 0; i < 14; i++) strength.onClientTick(trident, false);
-        // A hotbar key in seq 1614 runs before Player#tick, which then compares trident with trident: no reset.
+        // A hotbar key in the previous tick runs before Player#tick, which then compares trident with trident: no reset.
         assertTrue(strength.canBeFullStrength(tridentDelay));
         assertFalse(strength.isFullStrength(tridentDelay));
     }

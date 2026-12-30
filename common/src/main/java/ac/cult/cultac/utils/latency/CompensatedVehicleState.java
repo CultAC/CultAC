@@ -256,27 +256,30 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * The same LivingEntity#aiStep damping for a remote living entity outside any riding tree, after its interpolation
-     * step this client tick. Its delta movement is what a later mount inherits until the server sends another. Riders
-     * and vehicles keep their own rules: Entity#rideTick zeroes a rider, and travelRidden zeroes a root a player steers.
+     * The same LivingEntity#aiStep damping, after a mount's fluid currents, for a remote living entity outside any
+     * riding tree, after its interpolation step this client tick. Its delta movement is what a later mount inherits
+     * until the server sends another. Riders and vehicles keep their own rules: Entity#rideTick zeroes a rider, and
+     * travelRidden zeroes a root a player steers.
      */
     public void tickRemoteLivingVelocity(PacketEntity entity) {
-        Vec3 velocity = entity.deltaMovement;
-        if (velocity == Vec3.ZERO
-                || !entity.isLivingEntity()
+        if (!entity.isLivingEntity()
                 || entity.type == EntityTypeIds.PLAYER
                 || player.isBedrockMovement()
-                || velocity.equals(Vec3.ZERO)
                 || entity.getRiding() != null
                 || !entity.passengers.isEmpty()) return;
+        Vec3 before = entity.deltaMovement;
+        boolean buoyed = entity instanceof PacketEntityStrider strider
+                && strider.isInLavaAfterBaseTick(player)
+                && !strider.floatsOnLavaSurface(player);
+        if (!buoyed && entity.withBaseTickCurrents(player, before).equals(Vec3.ZERO)) return;
         boolean interpolating = aiStepInterpolates(entity);
-        entity.deltaMovement = uncontrolledLivingAiStep(velocity, interpolating);
+        entity.deltaMovement = uncontrolledTick(entity, before, interpolating, buoyed);
         Vec3 reported = entity.reportedDeltaMovement;
         if (!reported.equals(Vec3.ZERO))
             entity.reportedDeltaMovement = entity.deltaMovement.equals(Vec3.ZERO)
                     ? Vec3.ZERO
                     : entity.deltaMovement.subtract(
-                            uncontrolledLivingAiStep(velocity.subtract(reported), interpolating));
+                            uncontrolledTick(entity, before.subtract(reported), interpolating, buoyed));
     }
 
     /**
@@ -381,8 +384,7 @@ public final class CompensatedVehicleState implements Debuggable {
 
     private Vec3 uncontrolledTick(PacketEntity root, Vec3 velocity, boolean interpolating, boolean buoyed) {
         // Entity#baseTick pushes the root with the fluid currents before LivingEntity#aiStep.
-        if (root instanceof PacketEntityRideable rideable) velocity = rideable.withBaseTickCurrents(player, velocity);
-        velocity = uncontrolledLivingAiStep(velocity, interpolating);
+        velocity = uncontrolledLivingAiStep(root.withBaseTickCurrents(player, velocity), interpolating);
         return buoyed ? velocity.scale(0.5D).add(0.0D, 0.05D, 0.0D) : velocity;
     }
 

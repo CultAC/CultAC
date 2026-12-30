@@ -4,11 +4,14 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
@@ -16,9 +19,15 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.SwingKind;
+import ac.cult.cultac.utils.data.ItemUseInventory;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * BlockItem#useOn returns Item#use when its placement fails and the item can be eaten. CropBlock#canSurvive fails below
@@ -38,6 +47,42 @@ class JavaCropRefusedInTheDarkTest {
         try (var f = clicked("minecraft:carrot")) {
             assertWalks(f, EATING);
         }
+    }
+
+    /** BlockItem#place shrinks the stack only when it places, so the last crop stays in the hand that eats it. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aClientEatsItsLastCrop(ClientVersion version, Hand hand) throws Exception {
+        for (String item : new String[] {"minecraft:carrot", "minecraft:potato"}) {
+            try (var f = clicked(new JavaTickFixture(ProtocolVersion.MODEL, version), hand, item, 1, 10)) {
+                assertWalks(f, EATING);
+                assertEquals(item, f.player.getInventory().getHandItem(hand).itemKey());
+                ItemUseInventory.metadata(f.player, (byte) (hand == Hand.MAIN_HAND ? 1 : 3));
+                assertTrue(f.player.clientItemUse.hasObligation());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aClientThatPlantedItsLastCropWalksOn(ClientVersion version, Hand hand) throws Exception {
+        try (var f = clicked(new JavaTickFixture(ProtocolVersion.MODEL, version), hand, "minecraft:carrot", 1, 10)) {
+            swing(f, hand);
+            assertWalks(f, 1.0F);
+            assertTrue(f.player.getInventory().getHandItem(hand).isEmpty());
+        }
+        try (var f = clicked(new JavaTickFixture(ProtocolVersion.MODEL, version), hand, "minecraft:carrot", 1, 10)) {
+            swing(f, hand);
+            assertRejected(f.tick(START.add(0, 0, input(f, EATING)), true), "Speed");
+        }
+    }
+
+    static Stream<Arguments> versions() {
+        return Stream.of(Hand.values())
+                .flatMap(hand -> Stream.of(
+                        Arguments.of(ClientVersion.V_1_21_11, hand),
+                        Arguments.of(ClientVersion.V_26_2, hand),
+                        Arguments.of(ClientVersion.V_26_3, hand)));
     }
 
     @Test
@@ -85,20 +130,29 @@ class JavaCropRefusedInTheDarkTest {
     }
 
     private static JavaTickFixture clicked(String item, int food) throws Exception {
-        var f = new JavaTickFixture();
+        return clicked(new JavaTickFixture(), Hand.MAIN_HAND, item, 8, food);
+    }
+
+    private static JavaTickFixture clicked(JavaTickFixture f, Hand hand, String item, int count, int food) {
         f.player.compensatedWorld.updateBlock(
                 FARMLAND,
                 DataTables.defaults().registry().block("minecraft:farmland").defaultState());
         f.place(START, Vec3.ZERO);
         f.player.food = food;
-        f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack(item, 8));
+        var stack = ItemUtil.modelItems().stack(item, count);
+        if (hand == Hand.MAIN_HAND) f.player.getInventory().inventory.setHeldItem(stack);
+        else f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, stack);
         f.input(FORWARD);
-        f.useItemOn(FARMLAND, Direction.UP);
+        f.useItemOn(hand, FARMLAND, Direction.UP);
         return f;
     }
 
     private static void swing(JavaTickFixture f) {
-        var packet = new ServerboundSwing(Hand.MAIN_HAND, SwingKind.SWING);
+        swing(f, Hand.MAIN_HAND);
+    }
+
+    private static void swing(JavaTickFixture f, Hand hand) {
+        var packet = new ServerboundSwing(hand, SwingKind.SWING);
         new PacketPlayerAttack().onSwing(f.event(ServerboundPackets.SWING, packet), f.player, packet);
     }
 
