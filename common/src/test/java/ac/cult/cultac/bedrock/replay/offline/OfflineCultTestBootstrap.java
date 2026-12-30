@@ -64,6 +64,7 @@ public final class OfflineCultTestBootstrap {
                             ac.cult.cultac.protocol.ProtocolVersion.MODEL)),
                     () -> {},
                     () -> java.util.concurrent.CompletableFuture.completedFuture(null));
+            ac.cult.cultac.network.TestProtocolRuntime.share(manager.dispatcher());
         }
     }
 
@@ -85,7 +86,7 @@ public final class OfflineCultTestBootstrap {
         channel.pipeline().addLast("encoder", new io.netty.channel.ChannelOutboundHandlerAdapter());
         // Offline tests invoke consumers directly. Routes are empty so authored
         // packets are encoded without running those consumers a second time.
-        var routes = new ac.cult.cultac.network.PacketDispatcher(runtime);
+        var routes = ac.cult.cultac.network.TestProtocolRuntime.dispatcher(runtime);
         var transport = new ac.cult.cultac.network.CultConnection(
                 channel,
                 routes,
