@@ -19,7 +19,13 @@ layout and the build/test commands are adapted to this tree.
 - `placement-api/` — JDK-only inputs and results shared with the isolated runtime.
 - `placement-runtime/` — the isolated original vanilla Java 26.3 action and geometry runtime.
 - Full build: `./gradlew build` (output at `bukkit/build/libs/`)
-- Unit tests: `./gradlew :common:test`
+- Unit tests: `./gradlew :common:test --tests '*TheClass*'` for the classes your change touches. Every test runs once
+  a day on `dev` and on each pull request to `main`; don't run them all for a single change.
+- Branches: start from `dev` and send changes to `dev`. Once a day `dev` is promoted to `experimental` when every test
+  passes; a failed test is fixed on `dev` the same day. `main` is stable and gets `experimental` in a separate step. An
+  urgent fix that goes to `experimental` directly is merged into `dev` the same day.
+- A change to a check, or to anything that punishes, also gets one review. A text, command or config change needs only a
+  build and one try.
 - Offline Bedrock replay tests: `./gradlew :common:offlineBedrockReplayTest`
 - Live smoketests (real Paper server + real client): `scripts/run-local-all-smoketests.sh`
 
