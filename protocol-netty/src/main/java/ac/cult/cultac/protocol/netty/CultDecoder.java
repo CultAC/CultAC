@@ -5,6 +5,7 @@ import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultNetworkManager;
 import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.PacketDispatcher;
+import ac.cult.cultac.network.UpstreamInspection;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.DroppedPacketException;
@@ -138,6 +139,13 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             forwardUnprocessed(ctx, frame);
             return;
         }
+        if (connection.phase(PacketDirection.SERVERBOUND) == ConnectionPhase.HANDSHAKE) {
+            try {
+                frame = UpstreamInspection.handshake(connection, frame);
+            } catch (Throwable failure) {
+                CultNetworkManager.reportFailure("handshake inspection mark", failure);
+            }
+        }
         ModelRead read = idleRead;
         if (read == null) read = new ModelRead();
         else idleRead = null;
@@ -213,6 +221,16 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             if (reconfiguration && !connection.handoffAtReconfiguration()) {
                 output.release();
                 return;
+            }
+            if (type == ServerboundPackets.FINISH_CONFIGURATION) {
+                // The server this configuration phase belongs to reads the mark before it enters play.
+                ByteBuf mark = null;
+                try {
+                    mark = UpstreamInspection.configurationMark(connection, ctx.alloc());
+                } catch (Throwable failure) {
+                    CultNetworkManager.reportFailure("configuration inspection mark", failure);
+                }
+                if (mark != null) ctx.fireChannelRead(mark);
             }
             ctx.fireChannelRead(output);
             if (!handshake && type != null) forwarded(type, packet);
