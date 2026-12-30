@@ -93,6 +93,69 @@ class JavaModLoaderSwimStartTest {
         }
     }
 
+    /**
+     * A sprinter swims up out of still water with jump held. The Entity#updateSwimming of Forge 26.1 keeps the swim
+     * there, and with it the pull of Player#travel, until the server's flag ends it. NaN sends no flag.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V26_1, V_26_1, forge, 0, true",
+        "V26_1, V_26_1, forge, NaN, false",
+        "V26_1, V_26_1, forge, 0.05, false",
+        "V26_1, V_26_1, neoforge, 0, false",
+        "V26_1, V_26_1, vanilla, 0, false",
+        "V26_2, V_26_2, forge, 0, false"
+    })
+    void aSwimStaysOutOfTheWater(
+            ProtocolVersion protocol, ClientVersion version, String brand, double off, boolean legal) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            for (int x = -4; x <= 4; x++)
+                for (int z = -4; z <= 4; z++)
+                    for (int y = 0; y < 3; y++)
+                        f.player.compensatedWorld.updateBlock(
+                                new BlockPos(x, FLOOR_Y + y, z), BlockIds.WATER.defaultState());
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            f.player.checkManager.getCheck(ClientBrand.class).restore(brand);
+            f.player.xRot = 0.0F;
+            f.player.yRot = -60.0F;
+            double look = -f.player.trigHandler.sin(-60.0F * ((float) Math.PI / 180F));
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 1, 0.5);
+            f.place(position, Vec3.ZERO);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.input(KEYS);
+            double y = 0.04F;
+            double z = ClientMoveInput.of(f, KEYS, 1.0F, 0.02F, 0.0F).z;
+            boolean wet = true;
+            for (int tick = 0; tick < 30; tick++) {
+                position = position.add(0, y, z);
+                exact("tick " + tick, f.tick(position, false));
+                y = wet ? y * 0.8F : (y - 0.08) * 0.98F;
+                z = z * (wet ? 0.9F : 0.91F);
+                wet = position.y + 0.001 < FLOOR_Y + 2 + 8.0F / 9.0F;
+                z += ClientMoveInput.of(f, KEYS, 1.0F, wet ? 0.02F : 0.025999999F, 0.0F).z;
+                if (wet) y += 0.04F;
+                y += (look - y) * 0.06;
+                if (!wet) break;
+            }
+            boolean flagged = !Double.isNaN(off);
+            for (int tick = 0; tick < (flagged ? 3 : 10); tick++) {
+                position = position.add(0, y + (flagged ? off : 0), z);
+                PredictionResult out = f.tick(position, false);
+                if (!legal && flagged) {
+                    assertRejected(out, "VerticalOffset");
+                    return;
+                }
+                exact("out " + tick, out);
+                y = (y - 0.08) * 0.98F;
+                y += (look - y) * 0.06;
+                z = z * 0.91F + ClientMoveInput.of(f, KEYS, 1.0F, 0.025999999F, 0.0F).z;
+            }
+            if (flagged) JavaSprintSwimStartTest.sharedFlags(f, (byte) 0x08);
+            position = position.add(0, y, z);
+            assertRejected(f.tick(position, false), "VerticalOffset");
+        }
+    }
+
     private static double ground(JavaTickFixture f) {
         return ClientMoveInput.of(f, KEYS, 1.0F, 0.13F, 0.0F).z;
     }

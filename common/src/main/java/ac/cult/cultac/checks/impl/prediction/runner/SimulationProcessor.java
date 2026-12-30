@@ -1833,6 +1833,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
                 heldPoseOutOfSwim = this.player.swimState.poseOutOfSwim();
                 this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
+                this.player.swimState.onWater(worldData.getInWater() == DesyncStatus.FALSE);
             }
             this.updatePoseAfterTravel(result, heldPoseOutOfSwim);
         } else {
