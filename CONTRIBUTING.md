@@ -26,7 +26,7 @@ make the process go more smoothly.*
   - Add code comments for complex logic or significant changes.
   - Try to keep your code clean and avoid duplication.
   - Run the tests of the classes you change and try the change once in a game. Every test runs daily on `dev` and
-    on each pull request to `main`.
+    on each pull request to `main`; a finished change doesn't wait for that run.
 
 ### Development Notes
 

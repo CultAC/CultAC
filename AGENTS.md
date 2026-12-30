@@ -23,9 +23,10 @@ layout and the build/test commands are adapted to this tree.
   `build/libs/`, for example `velocity-bootstrap/build/libs/CultAC-velocity.jar`.
 - Unit tests: `./gradlew :common:test --tests '*TheClass*'` for the classes your change touches. Every test runs once
   a day on `dev` and on each pull request to `main`; don't run them all for a single change.
-- Branches: start from `dev` and send changes to `dev`. Once a day `dev` is promoted to `experimental` when every test
-  passes; a failed test is fixed on `dev` the same day. `main` is stable and gets `experimental` in a separate step. An
-  urgent fix that goes to `experimental` directly is merged into `dev` the same day.
+- Branches: start from `dev` and send changes to `dev`. An approved change is promoted to `experimental` as soon as the
+  tests of what it touches are green, several times a day if need be. The daily run of every test is a safety net that
+  picks up leftovers, never a release slot or a reason to wait. `main` is stable and gets `experimental` in a separate
+  step. A fix that goes to `experimental` directly is merged into `dev` at once.
 - A change to a check, or to anything that punishes, also gets one review. A text, command or config change needs only a
   build and one try.
 - Offline Bedrock replay tests: `./gradlew :common:offlineBedrockReplayTest`
