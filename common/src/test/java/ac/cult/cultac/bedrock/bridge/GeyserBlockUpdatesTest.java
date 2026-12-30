@@ -63,7 +63,7 @@ public class GeyserBlockUpdatesTest {
         }
         assertFalse(h.corrections.active());
         assertEquals(1, h.receipts.size());
-        verifyZeroInteractions(h.player.compensatedWorld);
+        verifyNoInteractions(h.player.compensatedWorld);
         h.receipts.removeFirst().accept(h.player);
         verify(h.player.compensatedWorld)
                 .handleServerBlockUpdate(new BlockPos(2, 64, 3), BlockIds.AIR.defaultState(), 0);
