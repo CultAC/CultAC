@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.NoFall;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaStriderFloat;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -378,6 +379,12 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 result.getSimulationContext().getEnd());
         if (floated == DesyncStatus.TRUE || floated.isDesync() && nextLastOnGround == DesyncStatus.FALSE) {
             nextLastOnGround = floated;
+        }
+        // From 26.3 the report follows the piston blocks, and a shove that is not downward clears onGround.
+        if (riding != null
+                && nextLastOnGround == DesyncStatus.TRUE
+                && player.compensatedWorld.pistons.shovesWithoutDownwardMove(NoFall.travelEnd(result))) {
+            nextLastOnGround = DesyncStatus.UNKNOWN;
         }
         if (riding != null && vehicleUpdate.isHasOnGround()) {
             boolean reported = vehicleUpdate.isOnGround();

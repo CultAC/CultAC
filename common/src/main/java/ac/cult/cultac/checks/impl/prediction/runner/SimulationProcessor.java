@@ -2025,6 +2025,26 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (this.profileCarry instanceof JavaPredictionCarry carry) this.profileCarry = carry.withVelocitiesY(speeds);
     }
 
+    /**
+     * Adds the starts the last tick's moving slime blocks gave the vehicle in {@code box}, which Entity#absSnapTo
+     * leaves it. From 26.3 the move before the snap already carried them.
+     */
+    public void keepSlimeLaunches(SimpleCollisionBox box) {
+        CompensatedWorldPistons pistons = this.player.compensatedWorld.pistons;
+        if (pistons.reportsAfterBlockEntities()) return;
+        for (Direction launch :
+                pistons.tickPlayerInPistonPushingArea(box).getSlimeBlockLaunches()) {
+            // PistonMovingBlockEntity#moveCollidedEntities sets the axis to the direction's step.
+            int step = launch.getModX() + launch.getModY() + launch.getModZ();
+            Set<Vec3> starts = new HashSet<>(this.validPlayerStartingVels);
+            for (Vec3 start : this.validPlayerStartingVels) starts.add(start.with(launch.getAxis(), step));
+            this.validPlayerStartingVels = starts;
+            if (this.profileCarry instanceof JavaPredictionCarry carry) {
+                this.profileCarry = carry.withVelocities(launch.getAxis(), step);
+            }
+        }
+    }
+
     public void seedStartingVelocities(Collection<Vec3> velocities) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
         this.keptVelocityTurn = null;

@@ -59,10 +59,15 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
 
     /** These states and the same ones with each of {@code speeds} as their vertical deltaMovement. */
     public JavaPredictionCarry withVelocitiesY(double[] speeds) {
+        return withVelocities(Direction.Axis.Y, speeds);
+    }
+
+    /** Adds a state with each of {@code speeds} on {@code axis} of its velocity. */
+    public JavaPredictionCarry withVelocities(Direction.Axis axis, double... speeds) {
         var next = new ArrayList<State>(states);
         for (var state : states) {
             for (double speed : speeds) {
-                Vec3 velocity = state.velocity().with(Direction.Axis.Y, speed);
+                Vec3 velocity = state.velocity().with(axis, speed);
                 addOnce(next, new State(velocity, state.fallDistance(), state.stuckSpeed()));
             }
         }

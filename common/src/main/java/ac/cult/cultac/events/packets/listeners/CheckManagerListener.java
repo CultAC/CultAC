@@ -1021,6 +1021,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(onGround));
                 }
             }
+            if (!player.isBedrockMovement()) {
+                player.checkManager
+                        .getSimulationProcessor()
+                        .keepSlimeLaunches(packetRoot.getPossibleMovementCollisionBoxes());
+            }
             player.compensatedEntities.vehicles.itemSteeredStates().always(packetRoot, () -> {
                 if (player.compensatedEntities.vehicles.moveVehicleSnaps(packetRoot, position)) {
                     player.compensatedEntities.vehicles.applyVehiclePacketPosition(

@@ -119,7 +119,8 @@ public class NoFall implements EngineCheck {
      * The player's box where the travel ends, the reported end less the position-only shove, inside the movement
      * threshold LocalPlayer#sendPosition withholds.
      */
-    private static SimpleCollisionBox travelEnd(PredictionResult result) {
+    /** The box the travel itself ended in, before the shoves that follow it. */
+    public static SimpleCollisionBox travelEnd(PredictionResult result) {
         Vec3 shoved = result.getPositionOnlyDelta();
         return result.getSimulationContext()
                 .getToActualPose()
