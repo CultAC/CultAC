@@ -258,6 +258,28 @@ class VehicleTeleportUnderRiderTest {
         }
     }
 
+    /** The place an earlier teleport's answer found the horse at is no start for the next teleport. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_4"})
+    void aRelativeTeleportTakesNoOtherAnswersStart(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "horse");
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.rideTick(START, true);
+            f.player.packetEntityReplication.teleportAnswered(
+                    f.player.compensatedEntities.getEntity(VEHICLE), f.player.lastTransactionSent.get());
+            send(f, new Vec3(0, 0, 4), Set.of(Relative.X, Relative.Y, Relative.Z));
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            double walked = START.z + 0.98F * SPEED;
+            assertClean(f.rideTick(new Vec3(START.x, FLOOR_Y, walked), true), offset, -1);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 2; tick++) {
+                assertClean(f.rideTick(new Vec3(START.x, FLOOR_Y, walked + 4), tick > 0), offset, tick);
+            }
+        }
+    }
+
     /**
      * PositionMoveRotation#of reads Entity#getKnownMovement, the rider's own deltaMovement, for a relative delta: the
      * boat at rest starts its fall with the gravity of its rider's last ride tick.
