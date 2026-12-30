@@ -85,8 +85,18 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     private static final String EXACT = "exact=1";
     /** Tells the service that the cloud portal sets this server's config. */
     private static final String MANAGED = "&config=1";
-    /** Tells the service which bans this server's commands can run; none when no command is set. */
+    /** Tells the service whether this server can run its bans. */
     private static final String BANS = "&bans=";
+    /**
+     * Every ban, since the server's ban command says its reason and length: {@code config} by name, and all terms for a
+     * service that knows no other command than that of staff bans.
+     */
+    private static final String EVERY = "timed,permanent,server,config";
+
+    /** No ban: the ban command is missing. */
+    private static final String NONE = "none";
+
+    private static final String NO_COMMAND = "this server has no ban command it can run";
 
     /** The most categories read from a flag, and the most characters of each. */
     static final int MAX_CATEGORIES = 32;
@@ -112,6 +122,9 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     /** A player the service bans, as read while they are here: the ban disconnects them. */
     interface Subject {
         String name();
+
+        /** {@code template}, the server's ban command, filled for this ban; on the player's packet thread. */
+        String fill(String template);
 
         /** Staff are told that this server bans the player for nothing now, for the reason {@code why}. */
         void withheld(String why);
@@ -143,6 +156,7 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     private final Host host;
     private final Pace<UUID> pace;
     private final String takes;
+    private final @Nullable String command;
     private final BanRunner bans;
 
     CloudFlags(
@@ -157,21 +171,23 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
             Pace<UUID> pace,
             LongFunction<Executor> after,
             boolean managed,
+            @Nullable String command,
             BanRunner bans) {
         super(KIND, base, apiKey, serverId, http, executor, generation, handled, after);
         this.host = host;
         this.pace = pace;
-        this.takes = (managed ? EXACT + MANAGED : EXACT) + BANS + bans.terms();
+        this.takes = (managed ? EXACT + MANAGED : EXACT) + BANS + (command == null ? NONE : EVERY);
+        this.command = command;
         this.bans = bans;
     }
 
     /**
      * Applies a configure: polling starts when the upload is configured and this instance has a {@code serverId}; any
      * chain an earlier configure started stops. {@code managed}: whether the cloud portal sets this server's config;
-     * {@code commands}: what runs the bans the service sends.
+     * {@code command}: what runs the bans the service sends, null for none.
      */
     public static void configure(
-            CloudSettings settings, @Nullable String serverId, boolean managed, StaffBans.Commands commands) {
+            CloudSettings settings, @Nullable String serverId, boolean managed, @Nullable String command) {
         if (!settings.enabled() || serverId == null) {
             stop();
             return;
@@ -188,7 +204,8 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                         PACE,
                         seconds -> CompletableFuture.delayedExecutor(seconds, TimeUnit.SECONDS, CloudHttp.CALLS),
                         managed,
-                        BanRunner.platform(commands))
+                        command,
+                        BanRunner.platform())
                 .start();
     }
 
@@ -249,6 +266,7 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         if (flag.banned() && flag.ban() == null) return report(flag, false, UNREADABLE);
         AtomicReference<Subject> banned = new AtomicReference<>();
         AtomicReference<String> withheld = new AtomicReference<>();
+        AtomicReference<String> filled = new AtomicReference<>();
         CompletableFuture<Boolean> raised = new CompletableFuture<>();
         AtomicBoolean started = new AtomicBoolean();
         AtomicBoolean refused = new AtomicBoolean();
@@ -272,6 +290,8 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                                 Subject subject = host.subject(flag, type);
                                 banned.set(subject);
                                 if (subject != null) withheld.set(withheld(check, flag, subject));
+                                if (subject != null && command != null && withheld.get() == null)
+                                    filled.set(subject.fill(command));
                                 raised.complete(subject != null);
                                 return;
                             }
@@ -304,7 +324,7 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                     }
                     if (refused.get()) return report(flag, false, REFUSED);
                     if (!flag.banned()) return report(flag, true, RAISED);
-                    return withheld.get() == null ? ban(flag, banned.get()) : report(flag, true, withheld.get());
+                    return withheld.get() == null ? ban(flag, banned.get(), filled.get()) : report(flag, true, withheld.get());
                 })
                 .thenCompose(Function.identity());
     }
@@ -327,8 +347,10 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
         }
     }
 
-    private CompletableFuture<Void> ban(Flag flag, Subject subject) {
-        return bans.run(flag.ban().named(subject.name()), BAN_TIMEOUT, this::whileLatest)
+    private CompletableFuture<Void> ban(Flag flag, Subject subject, @Nullable String filled) {
+        return (filled == null
+                        ? CompletableFuture.completedFuture(BanRunner.Ran.not(NO_COMMAND))
+                        : bans.run(filled, flag.player(), BAN_TIMEOUT, this::whileLatest))
                 .thenCompose(ran -> {
                     if (ran == null) {
                         release(flag);
@@ -423,6 +445,11 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                 @Override
                 public String name() {
                     return cult.getName();
+                }
+
+                @Override
+                public String fill(String template) {
+                    return cult.punishmentManager.cloudBan(template, flag.why().group(), check);
                 }
 
                 @Override

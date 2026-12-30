@@ -41,7 +41,7 @@ class TrackDisplayEntitiesUpgradeTest {
         try (var source = CultConfigSpecs.class.getResourceAsStream("/config/" + language + ".yml")) {
             assertNotNull(source);
             Map<String, Object> data = new Yaml().load(source);
-            assertEquals(26, data.get("config-version"));
+            assertEquals(28, data.get("config-version"));
             assertEquals(false, data.get("track-display-entities"));
         }
     }
@@ -54,7 +54,7 @@ class TrackDisplayEntitiesUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         String upgraded = Files.readString(file);
-        assertEquals(26, new Yaml().<Map<String, Object>>load(upgraded).get("config-version"));
+        assertEquals(28, new Yaml().<Map<String, Object>>load(upgraded).get("config-version"));
         return upgraded;
     }
 }

@@ -23,7 +23,7 @@ class CloudConfigUpgradeTest {
             "remote-config-keep",
             List.of(),
             "remote-config-commands",
-            List.of("warn", "mute", "tempmute"));
+            List.of("*"));
 
     @TempDir
     Path directory;
@@ -43,6 +43,19 @@ class CloudConfigUpgradeTest {
         assertEquals(false, cloud.get("remote-config"));
         assertEquals(List.of("punishments"), cloud.get("remote-config-keep"));
         assertEquals(SHIPPED.get("remote-config-commands"), cloud.get("remote-config-commands"));
+    }
+
+    @Test
+    void theListAsItWasShippedAllowsEveryCommandAndAnOwnOneStays() throws Exception {
+        assertEquals(
+                List.of("*"),
+                cloud(upgrade("cloud:\n  remote-config-commands: [warn, mute, tempmute]\n", 26))
+                        .get("remote-config-commands"));
+        for (List<String> own : List.of(List.<String>of(), List.of("warn"), List.of("warn", "mute", "tempmute", "jail")))
+            assertEquals(
+                    own,
+                    cloud(upgrade("cloud:\n  remote-config-commands: " + own + "\n", 26))
+                            .get("remote-config-commands"));
     }
 
     @ParameterizedTest
@@ -87,7 +100,7 @@ class CloudConfigUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(26, data.get("config-version"));
+        assertEquals(28, data.get("config-version"));
         return data;
     }
 

@@ -52,8 +52,10 @@ CultAC can upload captured play to an intake service for analysis. The upload is
 On a Velocity proxy, the companion's `lobby: true` turns off checks and simulation for players on its server;
 [Lobby servers](docs/lobby-servers.md) says what stops and what keeps running.
 
-Set `observe-only: true` in `config.yml` to flag and alert without changing gameplay: no punishment commands,
-kicks or setbacks, no cancelled or rewritten packets, no block or inventory resyncs and no health spoofing.
+Set `observe-only: true` in `config.yml` to flag and alert without changing gameplay: no kicks of CultAC's own, no
+setbacks, no cancelled or rewritten packets, no block or inventory resyncs and no health spoofing. The commands of
+`punishments.yml` and cloud bans have a switch of their own, `pause-punishments: true` or `/cult net all punish off`,
+and run in observe-only mode too.
 Teleports the server sends are left to the server, even when the client ends up elsewhere. A player who
 answers no ping within `max-transaction-time` is let go instead of disconnected, and on Velocity a client on
 an unsupported version, a Bedrock client without Geyser, or a player whose connection cannot be attached joins

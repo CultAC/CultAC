@@ -174,6 +174,12 @@ public final class NetworkModule {
         return settings == null ? 0 : settings.lastSet(setting);
     }
 
+    /** The switches as config.yml holds them, by its keys; empty for those CultAC has not read or written yet. */
+    public static Map<String, Boolean> switched() {
+        NetSettings settings = settings();
+        return settings == null ? Map.of() : settings.switched();
+    }
+
     private static @Nullable NetSettings settings() {
         NetworkService running = service;
         return running != null ? running.netSettings() : lastSettings;

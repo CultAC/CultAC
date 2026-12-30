@@ -224,10 +224,10 @@ class PunishmentThresholdsTest {
         List<String> ran = new ArrayList<>();
         try (var ignored = platform(ran, new AtomicBoolean(true))) {
             PunishmentManager punishments = punishments("2:0 ban probe");
-            when(player.isObserveOnly()).thenReturn(true);
+            when(player.isPunishmentsPaused()).thenReturn(true);
             flag(punishments);
             flag(punishments);
-            when(player.isObserveOnly()).thenReturn(false);
+            when(player.isPunishmentsPaused()).thenReturn(false);
             flag(punishments);
             assertEquals(List.of(), ran);
 

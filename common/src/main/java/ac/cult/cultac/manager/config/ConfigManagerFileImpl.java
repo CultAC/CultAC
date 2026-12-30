@@ -6,6 +6,8 @@ import ac.cult.cultac.manager.ManagedPunishments;
 import ac.cult.cultac.manager.config.managed.ManagedConfig;
 import ac.cult.cultac.manager.config.managed.RevisionStore;
 import ac.cult.cultac.manager.config.managed.ServerFiles;
+import ac.cult.cultac.manager.config.update.ConfigPatcher;
+import ac.cult.cultac.manager.config.update.ConfigPatcher.PendingChange;
 import ac.cult.cultac.manager.config.update.ConfigUpdater;
 import ac.cult.cultac.manager.config.update.CultConfigSpecs;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
@@ -34,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.Nullable;
+import org.yaml.snakeyaml.Yaml;
 
 public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
 
@@ -46,6 +49,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
     private @Nullable Source legacyCultSource;
     private volatile ServerFiles serverFiles = new ServerFiles(List.of(), List.of());
     private volatile @Nullable ManagedConfig managed;
+    private volatile boolean raised;
 
     // reload() replaces this; a lookup stores into the cache it read first, so one racing a reload is discarded.
     private volatile Lookups lookups = new Lookups();
@@ -211,6 +215,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         // missing files. Idempotent on already-current configs. Versioned
         // backups (<name>.v<oldVersion>.bak) preserve operator-rollback
         // evidence across stacked migration steps.
+        boolean older = !configFresh && version() < CultConfigSpecs.APART;
         runConfigUpdates(configFresh);
         File legacyCult = getConfigFile(ConfigUpdater.LEGACY_CULT_FILE);
         if (legacyCult.isFile()) {
@@ -231,6 +236,44 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         if (CloudModule.manages(this)) manageAsBefore();
         else if (CloudModule.remoteConfig(this)) revisions().withdraw();
         else revisions().forget();
+        boolean observed = older && getBooleanElse(BaseConfigManager.OBSERVE_ONLY_KEY, false);
+        // Where the website made this server observe-only, config.yml did not turn its punishments off yet.
+        if (observed
+                && !getBooleanElse(BaseConfigManager.PAUSE_PUNISHMENTS_KEY, false)
+                && version() >= CultConfigSpecs.APART
+                && pausePunishments()) reload();
+        raised = older;
+    }
+
+    /** The version of config.yml on disk; 0 where it has none or does not read. */
+    private int version() {
+        try {
+            return new Yaml().load(Files.readString(getConfigFile("config.yml").toPath())) instanceof Map<?, ?> values
+                            && values.get("config-version") instanceof Integer version
+                    ? version
+                    : 0;
+        } catch (IOException | RuntimeException unreadable) {
+            return 0;
+        }
+    }
+
+    /** Turns the punishments off in config.yml; false when it cannot be written. */
+    private boolean pausePunishments() {
+        try {
+            ConfigPatcher patcher = new ConfigPatcher(getConfigFile("config.yml"));
+            patcher.applyChange(new PendingChange(
+                    patcher.getNodePosition(List.of(BaseConfigManager.PAUSE_PUNISHMENTS_KEY)), true));
+            patcher.save();
+            return true;
+        } catch (IOException | RuntimeException failure) {
+            LogUtil.warn("Cannot turn punishments off in config.yml: " + failure);
+            return false;
+        }
+    }
+
+    /** Whether the last reload raised config.yml from a version whose observe-only withheld punishments too. */
+    public boolean raised() {
+        return raised;
     }
 
     private RevisionStore revisions() {
@@ -276,6 +319,15 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
     public @Nullable ManagedPunishments managedPunishments() {
         ManagedConfig config = managed;
         return config == null ? null : config.punishments();
+    }
+
+    /**
+     * The command a ban without one of its own runs: the website's, else the one of punishments.yml; null when this
+     * server has none it can run.
+     */
+    public @Nullable String banCommand() {
+        ManagedConfig config = managed;
+        return config == null ? ManagedConfig.ban(serverFiles) : config.ban();
     }
 
     private void put(String key, Object value) {

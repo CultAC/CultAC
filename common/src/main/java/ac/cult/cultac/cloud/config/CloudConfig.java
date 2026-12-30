@@ -114,6 +114,16 @@ public final class CloudConfig {
             return config.kept();
         }
 
+        /** The settings of those keys that staff switched, as they are in force. */
+        default Map<String, Boolean> staffSet(ManagedConfig config) {
+            return Map.of();
+        }
+
+        /** The switches config.yml holds by their keys, those a command of staff wrote since it was read included. */
+        default Map<String, Boolean> switched() {
+            return Map.of();
+        }
+
         /** This moment, or a later one when a network command of staff on the switch {@code key} bears a later time. */
         default long now(String key) {
             return System.currentTimeMillis();
@@ -152,6 +162,7 @@ public final class CloudConfig {
         /** The files the last report was made of, and its sha. */
         private volatile @Nullable ServerFiles read;
 
+        private volatile Map<String, Boolean> switched = Map.of();
         private volatile String readSha = "";
         /** Whether the log says already that the files are too large to report. */
         private final AtomicBoolean tooLarge = new AtomicBoolean();
@@ -177,6 +188,7 @@ public final class CloudConfig {
             nothing = "";
             files = "";
             read = null;
+            switched = Map.of();
             readSha = "";
             atNextJoin = Map.of();
         }
@@ -295,7 +307,8 @@ public final class CloudConfig {
         Revision runs = store.runs();
         String have = runs == null ? memory.nothing : runs.id();
         String query = "?server=" + encoded(serverId) + "&tier=" + tier + "&build=" + encoded(build(host.build()))
-                + "&rules=" + ConfigRules.get().sha() + "&have=" + have + "&files=" + memory.files;
+                + "&rules=" + ConfigRules.get().sha() + "&commands=" + commands() + "&have=" + have + "&files="
+                + memory.files;
         return send(CloudHttp.request(base, "/api/v1/config/pending" + query, apiKey)
                         .GET())
                 .handle((reply, error) -> {
@@ -312,6 +325,13 @@ public final class CloudConfig {
                     return round(reply.body(), have);
                 })
                 .thenCompose(Function.identity());
+    }
+
+    /** What a group of the portal may run here beside the commands of this server's own files. */
+    private String commands() {
+        return host.running() instanceof ConfigManagerFileImpl config
+                ? encoded(config.serverFiles().allowedCommands())
+                : "*";
     }
 
     /** What the service answered; null for anything it does not say, such as a proxy's words in its place. */
@@ -370,10 +390,15 @@ public final class CloudConfig {
         if (!(host.running() instanceof ConfigManagerFileImpl config)) return;
         if (!asked && memory.files.isEmpty()) return;
         ServerFiles files = config.serverFiles();
-        if (!asked && files == memory.read && memory.readSha.equals(memory.files)) return;
-        FilesReport report = FilesReport.of(files);
+        Map<String, Boolean> switched = host.switched();
+        if (!asked
+                && files == memory.read
+                && switched.equals(memory.switched)
+                && memory.readSha.equals(memory.files)) return;
+        FilesReport report = FilesReport.of(files, switched);
         String sha = report.sha();
         memory.read = files;
+        memory.switched = switched;
         memory.readSha = sha;
         if (!asked && sha.equals(memory.files)) return;
         String body = report.json(serverId, tier, build(host.build()));
@@ -482,6 +507,22 @@ public final class CloudConfig {
         return config.revision() == null ? null : config.revision().id();
     }
 
+    /**
+     * Whether {@code revision} says of the switch {@code key} what staff here set in the game and the service was told:
+     * then it stays theirs, and what they set since stands. Not for punishments off, where the last word may be the
+     * website's too.
+     */
+    private boolean staffTold(String key, Revision revision) {
+        if (key.equals(BaseConfigManager.PAUSE_PUNISHMENTS_KEY)
+                && Boolean.TRUE.equals(revision.values().get(key))) return false;
+        JsonObject told = memory.reported;
+        return told != null
+                && told.get("switched") instanceof JsonObject switched
+                && switched.get(key) instanceof JsonPrimitive value
+                && value.isBoolean()
+                && Boolean.valueOf(value.getAsBoolean()).equals(revision.values().get(key));
+    }
+
     /** Names what the service sent: a revision and its number, or no revision. */
     private static String pushed(@Nullable JsonElement wanted) {
         return wanted instanceof JsonObject config ? config.get("revision") + " " + config.get("number") : "";
@@ -512,7 +553,7 @@ public final class CloudConfig {
         }
         Map<String, Object> before = values(applying(JOIN), files);
         Revision over = candidate == null || candidate.setsNothing() ? null : candidate;
-        store.attempt(over, host::now);
+        store.attempt(over, key -> staffTold(key, over) ? 0 : host.now(key));
         return host.reload()
                 .handleAsync(
                         (reloaded, error) -> {
@@ -665,6 +706,9 @@ public final class CloudConfig {
         if (config != null) waiting(config).forEach(waiting::addProperty);
         result.add("waiting", waiting);
         result.add("kept", keys(config == null ? List.of() : host.kept(config)));
+        JsonObject switched = new JsonObject();
+        if (config != null) host.staffSet(config).forEach(switched::addProperty);
+        if (!switched.isEmpty()) result.add("switched", switched);
         return result;
     }
 
@@ -815,14 +859,27 @@ public final class CloudConfig {
 
         @Override
         public List<String> kept(ManagedConfig config) {
-            Map<String, Boolean> switches = Map.of(
+            return config.kept(inForce(), NetworkModule.checksOff(null));
+        }
+
+        @Override
+        public Map<String, Boolean> staffSet(ManagedConfig config) {
+            return config.staffSet(inForce());
+        }
+
+        private static Map<String, Boolean> inForce() {
+            return Map.of(
                     BaseConfigManager.DORMANT_KEY,
                     !NetworkModule.setting(NetSettings.TOGGLE).on(),
                     BaseConfigManager.OBSERVE_ONLY_KEY,
                     NetworkModule.setting(NetSettings.OBSERVE).on(),
                     BaseConfigManager.PAUSE_PUNISHMENTS_KEY,
                     !NetworkModule.setting(NetSettings.PUNISH).on());
-            return config.kept(switches, NetworkModule.checksOff(null));
+        }
+
+        @Override
+        public Map<String, Boolean> switched() {
+            return NetworkModule.switched();
         }
 
         @Override

@@ -7,6 +7,7 @@ import static ac.cult.cultac.manager.config.BaseConfigManager.PAUSE_PUNISHMENTS_
 
 import ac.cult.cultac.checks.info.CheckCatalog;
 import ac.cult.cultac.manager.config.BaseConfigManager;
+import ac.cult.cultac.manager.config.update.CultConfigSpecs;
 import ac.cult.cultac.manager.config.update.ConfigPatcher;
 import ac.cult.cultac.manager.config.update.ConfigPatcher.NodePosition;
 import ac.cult.cultac.manager.config.update.ConfigPatcher.PendingChange;
@@ -40,9 +41,13 @@ import org.yaml.snakeyaml.Yaml;
  * by, id}], written:{dormant, observe-only, pause-punishments, checks-off}, writing:{...}}}, {@code written} holding
  * the config.yml values CultAC last wrote and {@code writing}, present only while CultAC writes config.yml, the values
  * it is writing, replaced in one move; and those values in config.yml itself. {@code checks-off} holds stable keys in
- * the file and the names checks have in this build in config.yml, which may name a check by any name.
+ * the file and the names checks have in this build in config.yml, which may name a check by any name. {@code apart} is
+ * true in the file of a build that holds observe-only and punishments apart.
  */
 final class NetStateFile {
+    /** The field that says the file is of a build that holds observe-only and punishments apart. */
+    private static final String APART = "apart";
+
     private NetStateFile() {}
 
     /**
@@ -73,6 +78,21 @@ final class NetStateFile {
         }
     }
 
+    /**
+     * Whether a build whose observe-only withholds the punishments too wrote {@code file} last, or one that had not
+     * recorded yet what that means for them: such a file lacks {@value #APART}.
+     */
+    static boolean leftByOlder(@Nullable Path file) {
+        if (file == null || !Files.isRegularFile(file)) return false;
+        try {
+            JsonObject json = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+            return !json.has(APART);
+        } catch (IOException | RuntimeException unreadable) {
+            return false;
+        }
+    }
+
     private static Map<String, Object> values(@Nullable JsonElement json) {
         Map<String, Object> values = new HashMap<>();
         if (json instanceof JsonObject object) {
@@ -91,12 +111,17 @@ final class NetStateFile {
         return NetSettings.written(values);
     }
 
-    /** Replaces {@code file} with {@code records}, {@code written} and {@code writing}, empty for none, in one move. */
-    static void write(Path file, List<Record> records, Map<String, Object> written, Map<String, Object> writing)
+    /**
+     * Replaces {@code file} with {@code records}, {@code written} and {@code writing}, empty for none, in one move;
+     * {@code apart}: whether this instance holds observe-only and punishments apart.
+     */
+    static void write(
+            Path file, List<Record> records, Map<String, Object> written, Map<String, Object> writing, boolean apart)
             throws IOException {
         JsonObject json = new JsonObject();
         json.add("records", NetSettings.json(records));
         json.add("written", json(written));
+        if (apart) json.addProperty(APART, true);
         if (!writing.isEmpty()) json.add("writing", json(writing));
         Path target = file.toAbsolutePath();
         Path temporary = Files.createTempFile(target.getParent(), ".network-state-", ".tmp");
@@ -143,6 +168,17 @@ final class NetStateFile {
                 values.get(CHECKS_OFF_KEY) instanceof List<?> listed
                         ? BaseConfigManager.checkKeys(listed, CHECKS_OFF_KEY)
                         : List.of());
+    }
+
+    /** Whether {@code config} names a version older than the one that holds observe-only and punishments apart. */
+    static boolean outdated(Path config) {
+        try {
+            return new Yaml().load(Files.readString(config, StandardCharsets.UTF_8)) instanceof Map<?, ?> values
+                    && values.get("config-version") instanceof Integer version
+                    && version < CultConfigSpecs.APART;
+        } catch (IOException | RuntimeException unreadable) {
+            return false;
+        }
     }
 
     /**

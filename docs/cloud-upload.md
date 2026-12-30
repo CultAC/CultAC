@@ -147,7 +147,7 @@ The `cloud:` block in `plugins/CultAC/config.yml` (`plugins/cultac/config.yml` o
 | `cloud.team-sync` | `false` | Reports staff portal roles to the intake service, below. |
 | `cloud.remote-config` | `true` | Allow the network to manage this server from the portal. The network switch starts off. |
 | `cloud.remote-config-keep` | `[]` | What this server keeps for itself, below. |
-| `cloud.remote-config-commands` | `[warn, mute, tempmute]` | What punishment groups of the cloud portal may run here besides kicks and bans. |
+| `cloud.remote-config-commands` | `["*"]` | What punishment groups of the cloud portal may run here besides plain kick and ban commands, below. |
 
 Empty means off: the upload stays off while `url` is empty, or while both `api-key` and `CULTAC_CLOUD_API_KEY` are. It
 also stays off, with one warning, while `proxy-id` is empty on Paper, or on Velocity while `server-id` uses `{proxy}`,
@@ -280,12 +280,15 @@ cloud:
     - prefix              # one setting
     - on:Timer            # whether this check runs
     - punishments         # the whole punishments.yml
-  remote-config-commands: [warn, mute, tempmute]
+  remote-config-commands: ["*"]
 ```
 
 - `remote-config-keep` names what the portal never changes here.
-- `remote-config-commands` are the first words a punishment group of the portal may run besides kicks and bans of the
-  flagged player. Add the ban command of your own plugin here if the portal should run it.
+- `remote-config-commands` are the commands the portal may run besides `kick`, `ban`, `tempban` and `banraw` with the
+  flagged player right after them: in a punishment group, as its kick or ban command and for staff bans. `["*"]` allows
+  every command but the ones that control the server or its permissions, such as `stop`, `op` and `lp`. Name their first
+  words to allow only those, such as `[warn, jail]`, and `[]` allows none.
+- The portal may always run the commands of this server's own `punishments.yml` as they are written there.
 - Checks on or off, punishments, observe-only mode and whether the server checks players can be switched by staff too:
   with a [network command](network.md), `/cult observe` or in `config.yml`. The newest change counts. What staff switched
   stays as they set it until somebody sets that switch to something else in the portal, which names what a server keeps.
@@ -309,19 +312,19 @@ shared database) and leave them empty everywhere else.
 | Key | Default | Meaning |
 |---|---|---|
 | `cloud.staff-ban.command` | `""` | Runs every ban when it holds `%duration%`; otherwise permanent bans and bans whose length your server decides. |
-| `cloud.staff-ban.temp-command` | `""` | Optional. Runs timed bans in place of `command` when it holds `%duration%` or `%seconds%`. |
+| `cloud.staff-ban.temp-command` | `""` | Optional. Runs timed bans in place of `command`. |
 
 The panel's ban policy decides what staff fill in, and so which kind of ban reaches your server and which command
 runs it:
 
 | Ban | Command |
 |---|---|
-| Timed: staff picked a length | `temp-command` when it holds `%duration%` or `%seconds%`; else `command` when it does; else this server never takes it |
+| Timed: staff picked a length | `temp-command` when it holds `%duration%` or `%seconds%`; else `command` when it does; else `temp-command`, and your server decides the length; without one this server never takes it |
 | Permanent | `command`; else `temp-command` when it holds `%duration%`, which runs it only when the ban policy sets a permanent length such as `perm` (else the ban is not run); else this server never takes it |
 | Length set by your server: the policy asks staff for no length | `command`; else `temp-command` when it holds neither `%duration%` nor `%seconds%`; else this server never takes it |
 
-A command without a length therefore never turns a timed ban into a permanent one, and a permanent ban never runs as
-a `temp-command` missing its length. One `command` such as
+A `command` without a length therefore never runs a timed ban: set `temp-command` too when your ban plugin decides every
+length. A permanent ban never runs as a `temp-command` missing its length. One `command` such as
 `ban %silent% %uuid% %duration% %reason%` covers every ban for a ban plugin that reads a ban without a length as
 permanent.
 
@@ -409,10 +412,12 @@ that should not ban. `/cult reload` applies changes.
 ### Cloud bans
 
 Gladiator can ban cheaters by itself. Under Cloud bans in the portal your network picks a level for each group of cloud
-checks, and what the bans say and how long they are; every group is off until then. Each ban reaches the server its
-player is online on and runs the same `cloud.staff-ban` commands as a staff ban, with the same placeholders (`%staff%`
-is `Gladiator`). Nothing else has to be set: no group of `punishments.yml` and no switch of a cloud flag. A cloud ban is
-no flag: it counts no violation, runs no group of `punishments.yml` and is not in `/cult history`.
+checks; every group is off until then. Each ban reaches the server its player is online on and runs your ban command:
+the Ban command of the portal's punishment groups, else the first ban command in `punishments.yml`, else
+`ban %player% Cheating`. Reason and length are what that command says. It takes the placeholders of a punishment
+command; `%check_name%` and `%group_flags%` name the group of cloud checks and never a check in it. Nothing else has to
+be set: no group of `punishments.yml` and no switch of a cloud flag. A cloud ban is no flag: it counts no violation,
+runs no group of `punishments.yml` and is not in `/cult history`.
 
 Once the command ran, staff with alerts on get one line, `FrostyOtter was banned for Aim and Triggerbot`,
 the console gets one with the command that ran, and the webhook of `discord.yml` gets one message with
@@ -422,11 +427,12 @@ neither. The texts are `cloud-ban`, `cloud-ban-failed`,
 `cloud-ban-withheld` and `cloud-ban-hover` in `messages.yml` and `ban-title`, `ban-content`, `ban-failed-title` and
 `ban-failed-content` in `discord.yml`; a file without them uses the shipped ones.
 
-- It never runs in observe-only mode, while punishments are paused, for a player with `cult.immune`, or for one exempt
-  from the check or marked clean in the portal. The service then gets `not banned: ` and why, and in the first three
-  cases staff get a line that the player would have been banned.
+- It never runs while punishments are off, for a player with `cult.immune`, or for one exempt from the check or marked
+  clean in the portal. Observe-only mode does not stop it. The service then gets `not banned: ` and why, and in the
+  first two cases staff get a line that the player would have been banned.
 - It waits for the player: one who left before it came is banned when they next join, within 24 hours.
-- A server with neither command set gets none of these bans. The portal then says why the group is not active.
+- A server that can't run the portal's Ban command gets none of these bans. The portal then says why the group is not
+  active.
 - A network that had cloud flags on before cloud bans came keeps banning through `punishments.yml` until it switches in
   the portal.
 

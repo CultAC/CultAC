@@ -34,6 +34,11 @@ public record FilesReport(Map<String, Object> values, Map<String, Object> shared
     private static final int MAX_TEXT = 8_000;
 
     public static FilesReport of(ServerFiles files) {
+        return of(files, Map.of());
+    }
+
+    /** {@code switched}: the switches config.yml holds by their keys, which {@code files}, read before, may lack. */
+    public static FilesReport of(ServerFiles files, Map<String, Boolean> switched) {
         FilePunishments punishments = files.punishments();
         Map<String, Object> shared = new LinkedHashMap<>();
         punishments.levels().keySet().forEach(check -> {
@@ -41,6 +46,7 @@ public record FilesReport(Map<String, Object> values, Map<String, Object> shared
             share(shared, check, "dc", "de", punishments.discordSharers(check));
         });
         Map<String, Object> values = values(files);
+        values.putAll(switched);
         ServerFiles shipped = files.asShipped();
         boolean fresh = files.groups().equals(shipped.groups())
                 && files.punishmentVersion() == shipped.punishmentVersion()

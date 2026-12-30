@@ -25,6 +25,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** What a value of a managed config may be. The cases are those the cloud service checks, with the same words. */
 class ConfigCheckerTest {
+    private static final String UNLISTED =
+            " is not allowed on this server. Add it to cloud.remote-config-commands in its config.yml.";
+
     private static final Server SHIPPED = new Server(
             new OwnCommands(Set.of("warn", "mute", "tempmute"), Set.of(), Set.of()),
             OwnCommands.NONE,
@@ -298,15 +301,15 @@ class ConfigCheckerTest {
             delimiter = '|',
             value = {
                 "cmd:ban|op %player%|op can't be run from here.",
-                "cmd:ban|ban Notch|Put %player% right after ban.",
-                "cmd:ban|kick %player%|Start with ban.",
+                "cmd:ban|ban Notch|ban" + UNLISTED,
+                "cmd:ban|kick %player%|kick" + UNLISTED,
                 "cmd:ban|ban %player% a; op me|Use one command, without ; or a line break.",
                 "cmd:ban|' '|Type a command.",
-                "cmd:ban|evil:ban %player%|Start with ban.",
+                "cmd:ban|evil:ban %player%|evil:ban" + UNLISTED,
                 "cmd:ban|[ban] cmi ban %player%|Start with the name of a command.",
-                "cmd:kick|ban %player%|Start with kick.",
+                "cmd:kick|ban %player%|ban" + UNLISTED,
                 "cloud.staff-ban.command|op %player%|op can't be run from here.",
-                "cloud.staff-ban.temp-command|say %player%|Start with ban."
+                "cloud.staff-ban.temp-command|say %player%|say" + UNLISTED
             })
     void anyOtherCommandIsRefused(String key, String command, String reason) {
         refused(key, command, reason);
@@ -322,8 +325,8 @@ class ConfigCheckerTest {
     void aPanelBanMayBeSilentOrLeftToAnotherServer() {
         allowed("cloud.staff-ban.command", "ban %silent% %uuid% %duration% %reason%");
         allowed("cloud.staff-ban.command", "");
-        refused("cloud.staff-ban.command", "ban %silent% %staff%", "Put %player% right after ban.");
-        refused("cmd:ban", "ban %silent% %uuid%", "Put %player% right after ban.");
+        refused("cloud.staff-ban.command", "ban %silent% %staff%", "ban" + UNLISTED);
+        refused("cmd:ban", "ban %silent% %uuid%", "ban" + UNLISTED);
     }
 
     /** A command of the server's own file is known up to and including the word that names the player. */
@@ -348,14 +351,15 @@ class ConfigCheckerTest {
             {"[ban] sync console all ban %player% x", "no", "sync console all op X"},
             {"[ban] sync console all ban %player% x", "no", "sync console all op %player%"},
             {"[ban] sync console all ban %player% x", "no", "sync console all ban Notch %player%"},
-            {"[ban] op %player%", "no", "op %player%"}
+            {"[ban] op %player%", "yes", "op %player%"},
+            {"[ban] op %player%", "no", "op %player% now"}
         }) {
             Map<String, Object> group =
                     new LinkedHashMap<>(Map.of("checks", List.of("Timer"), "commands", List.of("9:0 " + each[0])));
             Map<String, Object> staff =
                     Map.of("command", each[0].replace("[ban] ", ""), "temp-command", "", "max-per-minute", 5);
             ServerFiles files = new ServerFiles(
-                    List.of(Map.of("Punishments", Map.of("Own", group), "cloud", Map.of("staff-ban", staff))),
+                    List.of(Map.of("Punishments", Map.of("Own", group), "cloud", Map.of("staff-ban", staff, "remote-config-commands", List.of()))),
                     List.of());
             for (String key : List.of("cmd:ban", "g:mine:steps", "cloud.staff-ban.command")) {
                 Object value = key.startsWith("g:") ? wire(List.of(step(1, "ban", 0, each[2]))) : each[2];
@@ -386,20 +390,69 @@ class ConfigCheckerTest {
             {"cmd:ban", "jailban %uuid% 30d"},
             {"cmd:kick", "kick -s %player%"}
         }) assertNull(checker.refusal(fine[0], fine[1], server), fine[1]);
-        assertEquals("Put %player% in this command.", checker.refusal("cmd:ban", "dbanraw Notch", server));
-        assertEquals("Start with kick.", checker.refusal("cmd:kick", "ban -s %player%", server));
-        assertEquals("Start with ban.", checker.refusal("cmd:ban", "jail %player%", server));
-        assertEquals("Start with ban.", checker.refusal("cmd:ban", "gladiatorban %uuid%", server));
-        assertEquals("Start with ban.", checker.refusal("cmd:ban", "jailban Notch", server));
-        assertEquals("Start with ban.", checker.refusal("cmd:ban", "jailban", server));
+        assertNull(checker.refusal("cmd:ban", "jail %player%", server));
+        assertEquals("ban" + UNLISTED, checker.refusal("cmd:kick", "ban -s %player%", server));
+        assertEquals("gladiatorban" + UNLISTED, checker.refusal("cmd:ban", "gladiatorban %uuid%", server));
+        assertEquals("jailban" + UNLISTED, checker.refusal("cmd:ban", "jailban Notch", server));
         assertEquals("op can't be run from here.", checker.refusal("cmd:ban", "op %player%", server));
         Object runs = List.of(step(1, "run", 0, "jail %player%"));
         assertNull(checker.refusal("g:strong:steps", wire(runs), server));
         refused(
                 "g:strong:steps",
                 runs,
-                "jail is not allowed on this server. Add it to cloud.remote-config-commands in its config.yml.");
-        assertEquals("Start with ban.", checker.refusal("cmd:ban", "dbanraw %player%", SHIPPED));
+                "jail" + UNLISTED);
+        assertEquals("dbanraw" + UNLISTED, checker.refusal("cmd:ban", "dbanraw %player%", SHIPPED));
+    }
+
+    @Test
+    void everyCommandRunsButTheOnesThatControlTheServer() {
+        Server server = new Server(
+                new OwnCommands(true, Set.of("warn"), Set.of(), Set.of(), Set.of("run lp user %player% parent add slow")),
+                OwnCommands.NONE,
+                id -> 0,
+                key -> List.of());
+        for (String[] fine : new String[][] {
+            {"run", "jail %player%"},
+            {"run", "broadcast Gone"},
+            {"run", "lp user %player% parent add slow"},
+            {"ban", "punish %uuid% cheating"},
+            {"ban", "punish Notch"},
+            {"ban", "evil:thing %player%"},
+            {"ban", "sync console all ban %player% data"},
+            {"ban", "cmi ban %player% data"},
+            {"kick", "limbo %player%"},
+            {"kick", "tempban %player% 10m"},
+        }) assertNull(checker.refusal("g:a:steps", wire(List.of(step(1, fine[0], 0, fine[1]))), server), fine[1]);
+        for (String[] wrong : new String[][] {
+            {"run", "lp user %player% permission set *", "lp can't be run from here."},
+            {"run", "lpv user %player% parent add slow", "lpv can't be run from here."},
+            {"run", "velocity:Shutdown", "velocity:Shutdown can't be run from here."},
+            {"run", "sync console all op %player%", "op can't be run from here."},
+            {"run", "sync console all sync console all op X", "sync can't be run from here."},
+            {"run", "vperms user %player% parent add slow", "vperms can't be run from here."},
+            {"run", "bpermissions:bperm x", "bpermissions:bperm can't be run from here."},
+            {"run", "rcon all say x", "rcon can't be run from here."},
+            {"run", "cmi sudo %player% x", "cmi sudo can't be run from here."},
+            {"ban", "CMI:cmi %silent% op %player%", "CMI:cmi %silent% can't be run from here."},
+            {"run", "sync console all cmi sudo %player% x", "cmi sudo can't be run from here."},
+            {"ban", "sync console all minecraft:op %player%", "minecraft:op can't be run from here."},
+            {"run", "esudo %player% op", "esudo can't be run from here."},
+            {"run", "return run say %player%", "return can't be run from here."},
+            {"run", "jail %player%; stop", "Use one command, without ; or a line break."},
+            {"run", "jail %player%\nstop", "Use one command, without ; or a line break."},
+            {"run", "kick %player%", "Choose Kick for this command."},
+            {"ban", "lp user %player% parent add slow", "lp can't be run from here."},
+        })
+            assertEquals(
+                    wrong[2],
+                    checker.refusal("g:a:steps", wire(List.of(step(1, wrong[0], 0, wrong[1]))), server),
+                    wrong[1]);
+        for (String key : List.of("cmd:ban", "cmd:kick", "cloud.staff-ban.command", "cloud.staff-ban.temp-command")) {
+            Server every = new Server(server.commands(), server.commands(), id -> 0, id -> List.of());
+            for (String fine : List.of("punish %player%", "/punish %player%", "litebans:ban %player%", "netguard remove"))
+                assertNull(checker.refusal(key, fine, every), key + " " + fine);
+            assertEquals("stop can't be run from here.", checker.refusal(key, "/stop", every));
+        }
     }
 
     @Test
@@ -421,7 +474,7 @@ class ConfigCheckerTest {
         refused(key, List.of(step(1, "run", 0, "op %player%")), "op can't be run from here.");
         refused(key, List.of(step(1, "run", 0, "minecraft:op %player%")), "minecraft:op can't be run from here.");
         refused(key, List.of(step(1, "run", 0, "ban %player%")), "Choose Ban for this command.");
-        refused(key, List.of(step(1, "ban", 0, "warn %player%")), "Start with ban.");
+        refused(key, List.of(step(1, "ban", 0, "jail %player%")), "jail" + UNLISTED);
         refused(key, "ban", "Send a list of punishments.");
         allowed(key, List.of(step(1, "run", 5, "warn %player% Stop")));
     }
