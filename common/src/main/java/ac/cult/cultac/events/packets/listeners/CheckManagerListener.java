@@ -743,14 +743,15 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // After the boundary above, which can open the buffer for this root.
         boolean canMove = vehicles.canServerPlayerVehicleBeLocalAuthoritativeForMovementPacket(fromClientTick)
                 || (fromClientTick && vehicles.isVehicleSwitchBufferActiveFor(root));
+        // A removal the client has not handled leaves it driving, and the seat it keeps is where these moves end.
+        boolean drivesRemoved = fromClientTick && vehicles.drivesRemovedVehicle(root);
         TeleportAcceptData teleport = setbacks.vehicleTeleports()
                 .checkVehicleTeleportQueue(
                         root == null ? null : root.getEntityId(), newPos.x, newPos.y, newPos.z, paired);
         // LocalPlayer#tick sends a vehicle's move only for the root of the ride, which a display under it is instead.
         boolean ownMove = fromClientTick
                 && root != null
-                && canMove
-                && !vehicles.movesReplacedVehicle(root)
+                && (drivesRemoved || canMove && !vehicles.movesReplacedVehicle(root))
                 && !teleport.isTeleport()
                 && !player.compensatedEntities.displays.carrySelfUntracked();
         boolean tickMove = ownMove && vehicles.steersWithItem(root);
@@ -917,7 +918,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         }
 
         player.checkManager.dispatchReceiveHandlers(event);
-        // The server would apply an answer from another vehicle to the one it has the player on.
+        // The server would apply a removed vehicle's move, or an answer from another, to the one it has the player on.
+        if (drivesRemoved) event.setCancelled(true);
         Integer serverVehicle = vehicles.serverPlayerVehicle;
         if (teleport.isTeleport()
                 && !player.isDisabled()

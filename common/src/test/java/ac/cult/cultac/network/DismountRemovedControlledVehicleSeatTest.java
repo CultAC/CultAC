@@ -7,13 +7,13 @@ import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -23,6 +23,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Vec3d;
@@ -149,6 +150,55 @@ class DismountRemovedControlledVehicleSeatTest {
         }
     }
 
+    /** A boat paddled on while its removal is in flight leaves the rider at the seat of its last move. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void theRiderOfAPaddledBoatStartsWhereItsLastMoveTookIt(ClientVersion version, boolean observing)
+            throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            remove(f);
+            Vec3 at = paddle(f);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            Vec3 start = new Vec3(f.player.x, f.player.y, f.player.z);
+            assertTrue(start.distanceTo(seat(at)) < 1.0E-9, start + " from " + at);
+            assertEquals(0, f.player.checkManager.getCheck(BadPacketsVehicle.class).violations);
+        }
+    }
+
+    /** A move past the boat's thrust is no start for the rider. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void aLeapOfTheRemovedBoatFlags(ClientVersion version, boolean observing) throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            remove(f);
+            moveBoat(f, BOAT_AT.add(0, 0, 0.5));
+            assertFalse(exact(f.player.checkManager.getSimulationProcessor().getLastPrediction()));
+        }
+    }
+
+    /** Four ticks forward: AbstractBoat#controlBoat reads the keys the tick before set. Returns the boat's place. */
+    private static Vec3 paddle(JavaTickFixture f) {
+        f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+        double friction = 0.6F;
+        double z = 0;
+        Vec3 at = BOAT_AT;
+        for (int tick = 0; tick < 4; tick++) {
+            z = z * friction + (tick > 0 ? 0.04F : 0);
+            at = at.add(0, 0, z);
+            PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            moveBoat(f, at);
+            PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            assertTrue(result != before, "the vehicle move was not predicted");
+            assertVehicleExact(result, tick);
+        }
+        return at;
+    }
+
     /**
      * The server hides the boat and shows it again before the client answers the removal. The client's moves until
      * then are the old boat's; from the new seat on every move is judged.
@@ -165,12 +215,11 @@ class DismountRemovedControlledVehicleSeatTest {
             var check = f.player.checkManager.getCheck(BadPacketsVehicle.class);
             remove(f);
             int removed = f.player.lastTransactionSent.get();
-            moveBoat(f, BOAT_AT.add(0, 0, 0.1));
+            assertVehicleExact(rideTick(f), -2);
             f.addEntity(BOAT, "minecraft:oak_boat", BOAT_AT);
             f.setPassengers(BOAT, List.of(f.player.entityID));
-            PredictionResult before = simulation.getLastPrediction();
-            moveBoat(f, BOAT_AT.add(0, 0, 0.2));
-            assertSame(before, simulation.getLastPrediction());
+            assertVehicleExact(rideTick(f), -1);
+            assertTrue(moveBoat(f, BOAT_AT).isCancelled());
 
             f.pongThrough(removed);
             assertTrue(vehicles.isServerPlayerPassengerOf(BOAT));
@@ -241,11 +290,12 @@ class DismountRemovedControlledVehicleSeatTest {
         event.tasksAfter().forEach(Runnable::run);
     }
 
-    private static void moveBoat(JavaTickFixture f, Vec3 to) {
+    private static PacketReceiveEvent<ServerboundMoveVehicle> moveBoat(JavaTickFixture f, Vec3 to) {
         var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-        f.moveVehicle(to, 0, 0, true);
+        var event = f.moveVehicle(to, 0, 0, true);
         f.tickEnd();
+        return event;
     }
 
     /** Player#tick clears the passenger's ground bit while the boat remains grounded. */

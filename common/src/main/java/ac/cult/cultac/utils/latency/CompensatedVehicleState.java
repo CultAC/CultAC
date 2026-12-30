@@ -964,13 +964,23 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /** Whether the client still moves {@code vehicle}, whose removal and the player's next seat the server has sent. */
     public boolean movesReplacedVehicle(@Nullable PacketEntity vehicle) {
+        return ridesRemovedVehicle(vehicle) && containsLocalPlayer(serverPlayerVehiclePassengers);
+    }
+
+    /** Whether the client steers {@code vehicle}, whose removal the server has sent, until it handles that removal. */
+    public boolean drivesRemovedVehicle(@Nullable PacketEntity vehicle) {
+        return ridesRemovedVehicle(vehicle)
+                && vehicle == getVelocityMovementVehicle()
+                && canClientAuthoritativelyMoveVisibleRoot(vehicle);
+    }
+
+    private boolean ridesRemovedVehicle(@Nullable PacketEntity vehicle) {
         return !player.isBedrockMovement()
                 && vehicle != null
                 && removedVehicleId != null
                 && removedVehicleId == vehicle.getEntityId()
                 && player.lastTransactionReceived.get() < removedVehicleTransaction
-                && vehicle == entities.playerEntity.getRiding()
-                && containsLocalPlayer(serverPlayerVehiclePassengers);
+                && vehicle == entities.playerEntity.getRiding();
     }
 
     private void forgetServerVehicle() {
