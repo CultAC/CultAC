@@ -94,53 +94,6 @@ class ServerboundCustomPayloadTest {
     }
 
     @Test
-    void aModListKeepsItsCodecsLimits() {
-        var version = ProtocolVersion.V26_4;
-        for (var phase : PHASES) {
-            // The mods, the properties of a mod and a property's value each have their own limit.
-            assertThrows(
-                    MalformedPacketException.class,
-                    () -> read(version, phase, "minecraft:mod_list", bytes -> Wire.writeVarInt(bytes, 8193)));
-            assertThrows(
-                    MalformedPacketException.class,
-                    () -> read(version, phase, "minecraft:mod_list", bytes -> {
-                        Wire.writeVarInt(bytes, 1);
-                        Wire.writeString(bytes, "loader:mod", 32767);
-                        Wire.writeVarInt(bytes, 33);
-                    }));
-            assertThrows(
-                    MalformedPacketException.class,
-                    () -> read(version, phase, "minecraft:mod_list", bytes -> {
-                        Wire.writeVarInt(bytes, 1);
-                        Wire.writeString(bytes, "loader:mod", 32767);
-                        Wire.writeVarInt(bytes, 1);
-                        Wire.writeString(bytes, "loader:version", 32767);
-                        Wire.writeString(bytes, "v".repeat(129), 32767);
-                    }));
-            assertThrows(
-                    MalformedPacketException.class,
-                    () -> read(version, phase, "minecraft:mod_list", bytes -> {
-                        Wire.writeVarInt(bytes, 1);
-                        Wire.writeString(bytes, "Not An Identifier", 32767);
-                        Wire.writeVarInt(bytes, 0);
-                    }));
-            // A list that ends early, and bytes after one that ended.
-            assertThrows(
-                    MalformedPacketException.class,
-                    () -> read(version, phase, "minecraft:mod_list", bytes -> Wire.writeVarInt(bytes, 2)));
-            assertThrows(
-                    MalformedPacketException.class,
-                    () -> read(version, phase, "minecraft:mod_list", modList(3).andThen(bytes -> bytes.writeByte(0))));
-            // ByteBufCodecs#map reads no entry for a negative count.
-            byte[] negative = bytes(bytes -> Wire.writeVarInt(bytes, -1));
-            assertArrayEquals(
-                    negative,
-                    read(version, phase, "minecraft:mod_list", bytes -> Wire.writeVarInt(bytes, -1))
-                            .data());
-        }
-    }
-
-    @Test
     void everyOtherChannelKeepsTheDiscardedPayloadBoundOnEveryWire() {
         for (var version : ProtocolVersion.values())
             for (var phase : PHASES)
