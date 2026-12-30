@@ -313,19 +313,19 @@ shared database) and leave them empty everywhere else.
 | Key | Default | Meaning |
 |---|---|---|
 | `cloud.staff-ban.command` | `""` | Runs every ban when it holds `%duration%`; otherwise permanent bans and bans whose length your server decides. |
-| `cloud.staff-ban.temp-command` | `""` | Optional. Runs timed bans in place of `command`. |
+| `cloud.staff-ban.temp-command` | `""` | Optional. Runs timed bans in place of `command` when it holds `%duration%` or `%seconds%`. |
 
 The panel's ban policy decides what staff fill in, and so which kind of ban reaches your server and which command
 runs it:
 
 | Ban | Command |
 |---|---|
-| Timed: staff picked a length | `temp-command` when it holds `%duration%` or `%seconds%`; else `command` when it does; else `temp-command`, and your server decides the length; without one this server never takes it |
+| Timed: staff picked a length | `temp-command` when it holds `%duration%` or `%seconds%`; else `command` when it does; else this server never takes it |
 | Permanent | `command`; else `temp-command` when it holds `%duration%`, which runs it only when the ban policy sets a permanent length such as `perm` (else the ban is not run); else this server never takes it |
 | Length set by your server: the policy asks staff for no length | `command`; else `temp-command` when it holds neither `%duration%` nor `%seconds%`; else this server never takes it |
 
-A `command` without a length therefore never runs a timed ban: set `temp-command` too when your ban plugin decides every
-length. A permanent ban never runs as a `temp-command` missing its length. One `command` such as
+A command without a length therefore never turns a timed ban into a permanent one. When your ban plugin decides every
+length, let the ban policy ask staff for none. A permanent ban never runs as a `temp-command` missing its length. One `command` such as
 `ban %silent% %uuid% %duration% %reason%` covers every ban for a ban plugin that reads a ban without a length as
 permanent.
 

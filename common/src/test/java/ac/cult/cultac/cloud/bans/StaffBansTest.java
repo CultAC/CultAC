@@ -675,7 +675,7 @@ class StaffBansTest {
                 List.of(
                         query("permanent,server", "permanent", "perm", "player", "affd092b8fa901c6"),
                         query("permanent,timed", "timed", "temp", "duration,player", "882384187d9c1753"),
-                        query("permanent,timed,server", "all", "both", "player", "8ce5c56ada419a79"),
+                        query("permanent,server", "all", "both", "player", "8ce5c56ada419a79"),
                         query(
                                 "permanent,timed,server",
                                 "permanent",
@@ -770,11 +770,11 @@ class StaffBansTest {
         // command, temp-command; the template a timed, a permanent and a server ban runs, "" when none; terms; durations
         String[][] rows = {
             {"", "", "", "", "", "", "timed"},
-            {"", tempPlain, tempPlain, "", tempPlain, "timed,server", "timed"},
+            {"", tempPlain, "", "", tempPlain, "server", "timed"},
             {"", tempDuration, tempDuration, tempDuration, "", "permanent,timed", "timed"},
             {"", tempSeconds, tempSeconds, "", "", "timed", "timed"},
             {plain, "", "", plain, plain, "permanent,server", "permanent"},
-            {plain, tempPlain, tempPlain, plain, plain, all, "all"},
+            {plain, tempPlain, "", plain, plain, "permanent,server", "all"},
             {plain, tempDuration, tempDuration, plain, plain, all, "all"},
             {plain, tempSeconds, tempSeconds, plain, plain, all, "all"},
             {duration, "", duration, duration, duration, all, "permanent"},
@@ -910,10 +910,13 @@ class StaffBansTest {
         assertResult(
                 results().get(0),
                 false,
-                "not run: no command here runs timed bans: set temp-command, or put %duration% in command");
+                "not run: no command here runs timed bans: put %duration% in temp-command or command");
     }
 
-    /** One command for every ban, with neither a length nor a reason and with brackets that are plain text. */
+    /**
+     * One command for every ban, with neither a length nor a reason and with brackets that are plain text. It runs no
+     * ban staff picked a length for, which could turn out permanent.
+     */
     @Test
     void aNetworksOwnCommandRunsWithTheStaffMembersNameAndItsBracketsAsTheyAre() throws Exception {
         String own = "/guard ban-staff %player% %staff% [Shield] Cheating";
@@ -923,7 +926,7 @@ class StaffBansTest {
         bans("arena-1", new StaffBans.Commands(own, own)).pollOnce().get(5, TimeUnit.SECONDS);
 
         String ran = "guard ban-staff Notch Mod [Shield] Cheating";
-        assertEquals(List.of(ran, ran), dispatched);
+        assertEquals(List.of(ran), dispatched);
     }
 
     @Test
