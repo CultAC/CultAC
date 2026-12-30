@@ -322,7 +322,7 @@ public final class CultConnection
         var observed =
                 version == null || version.tables() == model.data().version().tables()
                         ? model
-                        : model.forData(ac.cult.cultac.protocol.data.ProtocolData.load(version));
+                        : model.forVersion(version);
         packets = new ProjectedPackets(observed, model, () -> platform.packetValues(this));
         contexts = new ProtocolContext[observed.bindingCount()];
         ownerResolver = Objects.requireNonNull(resolver);
