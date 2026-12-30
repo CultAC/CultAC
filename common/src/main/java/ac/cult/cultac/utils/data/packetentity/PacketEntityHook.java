@@ -19,6 +19,7 @@ import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
+import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
@@ -38,14 +39,25 @@ public class PacketEntityHook extends PacketEntity {
     private static final int BELOW_WORLD = 64;
     // Entity#move leaves an entity where it is when blocks take more than this off its move and leave less than this.
     private static final double MIN_MOVE_SQR = 1.0E-7D;
+    // How far a BOBBING hook's height can be from the one half of FishingHook#tick's random share gives, per
+    // water block above the one that turned it BOBBING and per tick.
+    private static final double MAX_BOB = 1.55D;
+    private static final double MAX_BOB_PER_BLOCK_BELOW = 0.65D;
+    private static final int MAX_BLOCKS_BELOW = 5;
+    private static final double BOB_PER_TICK = 0.3D;
 
     public int owner;
     public int attached = -1;
     // FishingHook#currentState is FLYING until a hooked entity or water ends it.
     private boolean flying = true;
+    // The ticks since water at its block turned the hook BOBBING, or -1. A BOBBING hook never moves to its entity.
+    private int bobbingTicks = -1;
+    // The water blocks above the one that turned the hook BOBBING, up to MAX_BLOCKS_BELOW.
+    private int blocksBelowSurface;
     // A HOOKED_IN_ENTITY tick has set the hook on the hooked entity.
     private boolean onAttached;
-    // Where the local player's own tick left the player before that tick, on which a teleport handled since has no part.
+    // Where the local player's own tick left the player before that tick, on which a teleport handled since has no
+    // part.
     private @Nullable Vec3 attachedFeet;
     // Entity#tickCount.
     private int ticks;
@@ -81,7 +93,8 @@ public class PacketEntityHook extends PacketEntity {
     /**
      * {@code FishingHook#tick} on the client after the interpolation step: a flying hook with a hooked entity stops
      * and turns HOOKED_IN_ENTITY; otherwise {@code checkCollision} clips its delta movement, it falls by its gravity
-     * unless it is on the ground, moves, stops on the ground or against a wall and keeps 0.92 of the delta.
+     * unless it is on the ground, moves, stops on the ground or against a wall and keeps 0.92 of the delta. Water at
+     * its block turns it BOBBING, which a random share draws to the surface.
      * {@code InterpolationHandler#interpolate} through 26.2 and
      * {@code AbstractInterpolationHandler#applyPredictedMovement} from 26.3 add the move to the lerp target when the
      * target's box moved by it is free.
@@ -95,7 +108,7 @@ public class PacketEntityHook extends PacketEntity {
             if (attached == player.entityID) attachedFeet = new Vec3(player.x, player.y, player.z);
             return;
         }
-        if (attached >= 0) {
+        if (attached >= 0 && bobbingTicks < 0) {
             deltaMovement = Vec3.ZERO;
             flying = false;
             return;
@@ -111,21 +124,36 @@ public class PacketEntityHook extends PacketEntity {
             flightKnown = false;
             return;
         }
-        // Fluid the hook's box touches pushes it in Entity#baseTick, and water at its block turns it BOBBING.
-        if (touchesFluid(player, box(player, from))) {
-            flightKnown = false;
+        // Fluid the hook's box touches pushes it in Entity#baseTick.
+        Vec3 delta = touchesFluid(player, box(player, from))
+                ? WaterCurrent.withNonPlayerCurrents(player, box(player, from), deltaMovement)
+                : deltaMovement;
+        int blockY = CultMath.floor(from.y);
+        double water =
+                player.compensatedWorld.getWaterFluidLevelAt(CultMath.floor(from.x), blockY, CultMath.floor(from.z));
+        if (bobbingTicks < 0 && water > 0.0D) {
+            deltaMovement = delta.multiply(0.3D, 0.2D, 0.3D);
+            bobbingTicks = 0;
+            blocksBelowSurface = waterBlocksAbove(player, from);
             return;
         }
-        // A hook at rest takes no gravity, and a delta of zero keeps it on the ground.
-        if (onGround && deltaMovement.lengthSqr() == 0.0D) return;
-        Vec3 delta = deltaMovement;
-        BlockHit hit = clipBlock(player, from, delta);
-        if (hit != null) {
-            Vec3 met = new Vec3(hit.location().x(), hit.location().y(), hit.location().z());
-            // FishingHook#onHitBlock scales to HitResult#distanceTo, which is the distance squared.
-            if (!meetsEntity(player, from, met)) delta = delta.normalize().scale(from.distanceToSqr(met));
+        if (bobbingTicks >= 0) {
+            bobbingTicks++;
+            double above = from.y + delta.y - blockY - water;
+            if (Math.abs(above) < 0.01D) above += Math.signum(above) * 0.1D;
+            delta = new Vec3(delta.x * 0.9D, delta.y - above * 0.1D, delta.z * 0.9D);
+        } else {
+            // A hook at rest takes no gravity, and a delta of zero keeps it on the ground.
+            if (onGround && delta.lengthSqr() == 0.0D) return;
+            BlockHit hit = clipBlock(player, from, delta);
+            if (hit != null) {
+                Vec3 met = new Vec3(
+                        hit.location().x(), hit.location().y(), hit.location().z());
+                // FishingHook#onHitBlock scales to HitResult#distanceTo, which is the distance squared.
+                if (!meetsEntity(player, from, met)) delta = delta.normalize().scale(from.distanceToSqr(met));
+            }
         }
-        if (!onGround) delta = delta.add(0.0D, -gravity(player), 0.0D);
+        if (water <= 0.0D && !onGround && attached < 0) delta = delta.add(0.0D, -gravity(player), 0.0D);
         boolean stuck = stuckSpeed != null;
         if (stuck) {
             delta = delta.multiply(stuckSpeed.x, stuckSpeed.y, stuckSpeed.z);
@@ -153,9 +181,16 @@ public class PacketEntityHook extends PacketEntity {
         clientPhysicalPosition = to;
         stuckSpeed = Collisions.checkNonLivingStuckSpeedAlongMovement(
                 player, box(player, from), box(player, to), moved == collided ? delta : null);
-        if (stuck || onGround || againstWall) {
+        if (stuck || bobbingTicks < 0 && (onGround || againstWall)) {
             deltaMovement = Vec3.ZERO;
             return;
+        }
+        // Entity#restituteMovementAfterCollisions of 26.2 leaves an entity without authority its delta at a wall.
+        if (againstWall && !player.getClientVersion().equals(ClientVersion.V_26_2)) {
+            delta = new Vec3(
+                    CultMath.equal(delta.x, collided.x) ? delta.x : 0.0D,
+                    delta.y,
+                    CultMath.equal(delta.z, collided.z) ? delta.z : 0.0D);
         }
         // Projectile#getMoveSimulationType lets the client restitute a hook's vertical collision from 26.3.
         if (clippedVertically && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
@@ -185,6 +220,22 @@ public class PacketEntityHook extends PacketEntity {
                 Math.max(minX, box.maxX - half),
                 Math.max(box.minY, box.maxY - height),
                 Math.max(minZ, box.maxZ - half));
+    }
+
+    /** How far above or below {@link #pullPositions} the client's random share may have brought a BOBBING hook. */
+    public double pullHeightReach() {
+        if (bobbingTicks < 0) return 0.0D;
+        return Math.min(MAX_BOB + MAX_BOB_PER_BLOCK_BELOW * blocksBelowSurface, BOB_PER_TICK * bobbingTicks);
+    }
+
+    private static int waterBlocksAbove(CultPlayer player, Vec3 at) {
+        int x = CultMath.floor(at.x);
+        int y = CultMath.floor(at.y);
+        int z = CultMath.floor(at.z);
+        int blocks = 0;
+        while (blocks < MAX_BLOCKS_BELOW && player.compensatedWorld.getWaterFluidLevelAt(x, y + blocks + 1, z) > 0.0D)
+            blocks++;
+        return blocks;
     }
 
     /** The feet of the local player whose {@code Entity#getY(0.8)} the last tick set this hook on. */

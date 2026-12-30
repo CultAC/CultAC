@@ -1694,14 +1694,14 @@ public class WorldStageBuilder {
                     .subtract(hook == null ? pullOrigin : new Vector3dm(hook.maxX, hook.maxY, hook.maxZ))
                     .multiply(0.1);
             fishingRodPulls.minX = Math.min(0, diff.getX());
-            fishingRodPulls.minY = Math.min(0, diff.getY());
+            fishingRodPulls.minY = Math.min(0, diff.getY() - pull.heightReach());
             fishingRodPulls.minZ = Math.min(0, diff.getZ());
 
             diff = new Vector3dm(pullTo.maxX, pullTo.maxY, pullTo.maxZ)
                     .subtract(hook == null ? pullOrigin : new Vector3dm(hook.minX, hook.minY, hook.minZ))
                     .multiply(0.1);
             fishingRodPulls.maxX = Math.max(0, diff.getX());
-            fishingRodPulls.maxY = Math.max(0, diff.getY());
+            fishingRodPulls.maxY = Math.max(0, diff.getY() + pull.heightReach());
             fishingRodPulls.maxZ = Math.max(0, diff.getZ());
         }
         return fishingRodPulls;

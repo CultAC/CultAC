@@ -42,6 +42,10 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
     @Getter
     boolean isRodPulled = false;
 
+    /** How far that pull's y may be from the one in this velocity. */
+    @Getter
+    double rodPullHeightReach = 0.0D;
+
     // Player#causeExtraKnockback 0.6 X/Z dampings applied to this starting velocity
     @Getter
     @Setter
@@ -66,6 +70,7 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
         this.isBoundedStep = lastVector.isBoundedStep;
         this.isTickSkip = lastVector.isTickSkip;
         this.isRodPulled = lastVector.isRodPulled;
+        this.rodPullHeightReach = lastVector.rodPullHeightReach;
         this.attackSlows = lastVector.attackSlows;
         this.sprintOutcome = lastVector.sprintOutcome;
         this.reason = reason;
@@ -361,10 +366,11 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
         return this.withXYZ(vector.x, vector.y, vector.z, reason);
     }
 
-    /** This velocity after {@code FishingHook#pullEntity} added {@code pull}. */
-    public PredVector withRodPull(Vec3 pull) {
+    /** This velocity after {@code FishingHook#pullEntity} added {@code pull}, up to {@code heightReach} off in y. */
+    public PredVector withRodPull(Vec3 pull, double heightReach) {
         PredVector pulled = add(pull, "Rod pull");
         pulled.isRodPulled = true;
+        pulled.rodPullHeightReach = heightReach;
         return pulled;
     }
 

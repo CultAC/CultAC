@@ -7,18 +7,20 @@ import org.jetbrains.annotations.Nullable;
 /**
  * One {@code FishingHook#pullEntity} of the local player: the hook owner's possible box, and the hook's possible
  * positions, or null when the hook pulls from the player's {@code Entity#getY(0.8)} at {@code hookedFeet}, or at the
- * player's own feet when that is null. {@code ownerPosition} is null when the owner's position is one of several.
+ * player's own feet when that is null. {@code ownerPosition} is null when the owner's position is one of several. The
+ * hook may be {@code hookHeightReach} above or below its positions.
  */
 public record FishingRodPull(
         SimpleCollisionBox owner,
         @Nullable SimpleCollisionBox hookPositions,
         @Nullable Vec3 hookedFeet,
-        @Nullable Vec3 ownerPosition) {
+        @Nullable Vec3 ownerPosition,
+        double hookHeightReach) {
     /** Room for the float width of an entity's box around a double position. */
     private static final double BOX_ROUNDING = 1.0E-6D;
 
     public FishingRodPull(SimpleCollisionBox owner, @Nullable SimpleCollisionBox hookPositions) {
-        this(owner, hookPositions, null, null);
+        this(owner, hookPositions, null, null, 0.0D);
     }
 
     /** The pull of an owner {@code width} wide and {@code height} high somewhere in {@code owner}. */
@@ -27,7 +29,8 @@ public record FishingRodPull(
             @Nullable SimpleCollisionBox hookPositions,
             @Nullable Vec3 hookedFeet,
             float width,
-            float height) {
+            float height,
+            double hookHeightReach) {
         boolean known = owner.maxX - owner.minX - width < BOX_ROUNDING
                 && owner.maxY - owner.minY - height < BOX_ROUNDING
                 && owner.maxZ - owner.minZ - width < BOX_ROUNDING;
@@ -37,12 +40,13 @@ public record FishingRodPull(
                 hookedFeet,
                 known
                         ? new Vec3((owner.minX + owner.maxX) / 2.0D, owner.minY, (owner.minZ + owner.maxZ) / 2.0D)
-                        : null);
+                        : null,
+                hookHeightReach);
     }
 
     /**
      * What {@code FishingHook#pullEntity} adds to the delta movement of the player whose box is {@code hooked}, or null
-     * when the owner's or the hook's position is one of several.
+     * when the owner's or the hook's position is one of several. Its y may differ by {@link #heightReach()}.
      */
     public @Nullable Vec3 delta(SimpleCollisionBox hooked) {
         if (ownerPosition == null) return null;
@@ -59,5 +63,10 @@ public record FishingRodPull(
             hook = new Vec3(hookPositions.minX, hookPositions.minY, hookPositions.minZ);
         }
         return ownerPosition.subtract(hook).scale(0.1D);
+    }
+
+    /** How much more or less than {@link #delta} the pull may add to the y of the delta movement. */
+    public double heightReach() {
+        return hookHeightReach * 0.1D;
     }
 }

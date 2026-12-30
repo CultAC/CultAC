@@ -1699,7 +1699,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                             hookEntity.pullPositions(player),
                             hookEntity.attachedFeet(),
                             BoundingBoxSize.getWidth(player, owner),
-                            BoundingBoxSize.getHeight(player, owner)));
+                            BoundingBoxSize.getHeight(player, owner),
+                            hookEntity.pullHeightReach()));
                 }
             };
             whenHandled(event, Proof.BEFORE_NEXT_TICK, applyHookPull);

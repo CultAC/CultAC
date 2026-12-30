@@ -34,7 +34,9 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.UUID;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -74,7 +76,7 @@ class JavaFishingHookPullTest {
         V_26_1(ProtocolVersion.V26_3, ClientVersion.V_26_1),
         V_26_2(ProtocolVersion.V26_3, ClientVersion.V_26_2),
         V_26_3(ProtocolVersion.V26_3, ClientVersion.V_26_3),
-        V_26_4(ProtocolVersion.V26_3, ClientVersion.V_26_4);
+        V_26_4(ProtocolVersion.V26_4, ClientVersion.V_26_4);
 
         final ProtocolVersion protocol;
         final ClientVersion client;
@@ -301,7 +303,10 @@ class JavaFishingHookPullTest {
             BlockPos wall = new BlockPos(0, FLOOR_Y + 2, -1);
             stone(f, wall);
             flown(f);
-            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY).beside(wall).afterTick().afterTick();
+            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY)
+                    .beside(wall)
+                    .afterTick()
+                    .afterTick();
             assertEquals(-1.0 - 0.125, hook.position.z, 1.0E-9);
             assertHookAt(f, hook);
             hook(f, f.player.entityID);
@@ -311,17 +316,130 @@ class JavaFishingHookPullTest {
         }
     }
 
+    /** Water at its block turns a flying hook BOBBING, and only a FLYING one goes to the entity that hooks it. */
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aHookInWaterPullsFromThePlayer(Client client) throws Exception {
-        try (var f = new JavaTickFixture(client.protocol, client.client)) {
-            f.water(new BlockPos(0, FLOOR_Y + 2, -2), new BlockPos(1, FLOOR_Y + 2, -1));
-            flown(f);
-            assertFlightUnknown(f);
+    void aHookInWaterPullsFromWhereItFloats(Client client) throws Exception {
+        for (int waited : new int[] {0, 6}) {
+            try (var f = floating(client)) {
+                hook(f, f.player.entityID);
+                for (int tick = 0; tick < waited; tick++) assertTrue(exact(f.tick(STANDING, true)));
+                pull(f);
+                PredictionResult r = f.tick(STANDING.add(pullOfTheFloatingHook(1 + waited)), true);
+                assertTrue(exact(r), describe(r));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aMoveBeyondThePullOfAFloatingHookFlags(Client client) throws Exception {
+        for (Vec3 beyond : new Vec3[] {new Vec3(0.0, 0.0, 0.1), new Vec3(0.1, 0.0, 0.0), new Vec3(0.0, 0.2, 0.0)}) {
+            try (var f = floating(client)) {
+                hook(f, f.player.entityID);
+                pull(f);
+                PredictionResult r =
+                        f.tick(STANDING.add(pullOfTheFloatingHook(1)).add(beyond), beyond.y == 0.0);
+                assertFalse(r.getFlags().isEmpty(), describe(r));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aPullFromThePlayerWhileTheHookFloatsFlags(Client client) throws Exception {
+        try (var f = floating(client, new Vec3(3.5, FLOOR_Y, -1.0))) {
             hook(f, f.player.entityID);
+            for (int tick = 0; tick < 3; tick++) assertTrue(exact(f.tick(STANDING, true)));
             pull(f);
-            PredictionResult r = f.tick(STANDING.add(PULL_FROM_THE_PLAYER), true);
-            assertTrue(exact(r), describe(r));
+            assertFlags(f.tick(STANDING.add(PULL_FROM_THE_PLAYER.x, 0.0, -0.15), true));
+        }
+    }
+
+    /** Entity#restituteMovementAfterCollisions of 26.2 leaves the hook its delta at a wall, which it floats over. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHookFloatingAgainstABankPullsFromBesideOrBeyondIt(Client client) throws Exception {
+        Vec3 velocity = new Vec3(0.0, 0.03, 1.0);
+        Vec3 owner = new Vec3(3.5, FLOOR_Y, -5.0);
+        for (int waited : new int[] {8, 10, 12}) {
+            try (var f = new JavaTickFixture(client.protocol, client.client)) {
+                f.water(new BlockPos(-3, FLOOR_Y + 2, -5), new BlockPos(3, FLOOR_Y + 2, -2));
+                for (int x = -3; x <= 3; x++) block(f, new BlockPos(x, FLOOR_Y + 2, -1), BlockIds.STONE);
+                flown(f, HOOK_AT, velocity, owner);
+                hook(f, f.player.entityID);
+                for (int tick = 0; tick < waited; tick++) assertTrue(exact(f.tick(STANDING, true)));
+                pull(f);
+                FloatingHook hook = new FloatingHook(client, HOOK_AT, velocity, 1);
+                hook.bank = -1.0;
+                for (int tick = 0; tick <= waited; tick++) hook.tick(0.5);
+                PredictionResult r = f.tick(
+                        STANDING.add(0.1 * (owner.x - hook.position.x), 0.0, 0.1 * (owner.z - hook.position.z)), true);
+                assertTrue(exact(r), "waited " + waited + " hook " + hook.position + " " + describe(r));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aHookRisingFromDeepWaterPullsAFallingPlayerByAnUnknownPart(Client client) throws Exception {
+        double half = risen(client, null).y;
+        Vec3 lowest = new Vec3(0.0, half, 0.0);
+        Vec3 highest = lowest;
+        for (int seed = 0; seed < 1000; seed++) {
+            Vec3 risen = risen(client, new Random(seed));
+            if (risen.y < lowest.y) lowest = risen;
+            if (risen.y > highest.y) highest = risen;
+        }
+        assertTrue(half - lowest.y > 1.25 || highest.y - half > 1.25);
+        for (Vec3 risen : new Vec3[] {lowest, highest}) {
+            try (var f = new JavaTickFixture(client.protocol, client.client)) {
+                f.water(new BlockPos(-3, FLOOR_Y + 2, -5), new BlockPos(3, FLOOR_Y + 5, 2));
+                flown(f);
+                hook(f, f.player.entityID);
+                Vec3 at = new Vec3(0.5, FLOOR_Y + 40.0, 0.5);
+                double fall = 0.0;
+                f.place(at, Vec3.ZERO);
+                for (int tick = 0; tick < 12; tick++) {
+                    at = at.add(0.0, fall, 0.0);
+                    assertTrue(exact(f.tick(at, false)));
+                    fall = (fall - 0.08) * 0.98F;
+                }
+                pull(f);
+                PredictionResult r = f.tick(
+                        at.add(0.0, fall, 0.0).add(OWNER_AT.subtract(risen).scale(0.1)), false);
+                assertTrue(exact(r), "hook " + risen + " half " + half + " " + describe(r));
+            }
+        }
+    }
+
+    /** Where a hook floats after 13 ticks from the bottom of water 4 blocks deep, at half shares without a random. */
+    private static Vec3 risen(Client client, @Nullable Random random) {
+        FloatingHook hook = new FloatingHook(client, HOOK_AT, HOOK_VELOCITY, 4);
+        for (int tick = 0; tick <= 12; tick++) hook.tick(random == null ? 0.5 : random.nextDouble());
+        return hook.position;
+    }
+
+    /** The random share of the hook's rise reaches the pulled player's y. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aFloatingHookBelowItsOwnerLiftsThePlayerByAnUnknownPart(Client client) throws Exception {
+        for (double share : new double[] {0.0, 0.5, 1.0}) {
+            for (boolean higher : new boolean[] {false, true}) {
+                try (var f = floating(client, new Vec3(3.5, FLOOR_Y + 9.0, 0.5))) {
+                    Vec3 at = new Vec3(HOOK_AT.x, HOOK_AT.y, HOOK_AT.z);
+                    Vec3 delta = HOOK_VELOCITY.multiply(0.3, 0.2, 0.3);
+                    double above = at.y + delta.y - HOOK_AT.y - 8.0 / 9.0;
+                    double y = at.y + delta.y - above * 0.2 * share;
+                    hook(f, f.player.entityID);
+                    pull(f);
+                    Vec3 level = pullOfTheFloatingHook(1);
+                    double rise = GROUNDED.y + 0.1 * (FLOOR_Y + 9.0 - y) + (higher ? 0.4 : 0.0);
+                    PredictionResult r = f.tick(STANDING.add(level.x, rise, level.z), false);
+                    if (higher) assertFalse(r.getFlags().isEmpty(), describe(r));
+                    else assertTrue(exact(r), describe(r));
+                }
+            }
         }
     }
 
@@ -332,7 +450,10 @@ class JavaFishingHookPullTest {
             BlockPos wall = new BlockPos(0, FLOOR_Y + 2, -1);
             stone(f, wall);
             flown(f);
-            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY).beside(wall).afterTick().afterTick();
+            ClientHook hook = new ClientHook(client, HOOK_AT, HOOK_VELOCITY)
+                    .beside(wall)
+                    .afterTick()
+                    .afterTick();
             hook(f, f.player.entityID);
             pull(f);
             assertFlags(f.tick(STANDING.add(hook.pull()).add(0.0, 0.0, 0.1), true));
@@ -494,30 +615,20 @@ class JavaFishingHookPullTest {
         }
     }
 
-    /** Entity#baseTick pushes a hook whose box reaches water in the next block, though its own block is dry. */
+    /** Water without a current in the next block leaves a hook whose own block is dry its flight. */
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aHookBrushingWaterPullsFromThePlayer(Client client) throws Exception {
+    void aHookBrushingStillWaterPullsFromItsDryFlight(Client client) throws Exception {
         try (var f = new JavaTickFixture(client.protocol, client.client)) {
             f.water(new BlockPos(0, FLOOR_Y + 2, -1), new BlockPos(0, FLOOR_Y + 2, -1));
             flown(f, EDGE_AT, HOOK_VELOCITY);
-            assertFlightUnknown(f);
             hook(f, f.player.entityID);
             pull(f);
-            PredictionResult r = f.tick(STANDING.add(PULL_FROM_THE_PLAYER), true);
+            PredictionResult r = f.tick(
+                    STANDING.add(
+                            ClientHook.flown(client, EDGE_AT, HOOK_VELOCITY).pull()),
+                    true);
             assertTrue(exact(r), describe(r));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aHookBrushingWaterPulledFromItsDryFlightFlags(Client client) throws Exception {
-        try (var f = new JavaTickFixture(client.protocol, client.client)) {
-            f.water(new BlockPos(0, FLOOR_Y + 2, -1), new BlockPos(0, FLOOR_Y + 2, -1));
-            flown(f, EDGE_AT, HOOK_VELOCITY);
-            hook(f, f.player.entityID);
-            pull(f);
-            assertFlags(f.tick(STANDING.add(ClientHook.flown(client, EDGE_AT, HOOK_VELOCITY).pull()), true));
         }
     }
 
@@ -636,6 +747,69 @@ class JavaFishingHookPullTest {
         return f;
     }
 
+    /** A BOBBING hook in still water {@code depth} blocks deep from HOOK_AT's block, with an optional bank at +z. */
+    private static final class FloatingHook {
+        final Client client;
+        final int depth;
+        double bank = Double.POSITIVE_INFINITY;
+        Vec3 position;
+        Vec3 delta;
+
+        FloatingHook(Client client, Vec3 at, Vec3 velocity, int depth) {
+            this.client = client;
+            this.depth = depth;
+            position = at;
+            delta = velocity.multiply(0.3, 0.2, 0.3);
+        }
+
+        void tick(double share) {
+            int block = (int) Math.floor(position.y);
+            int below = FLOOR_Y + 2 + depth - 1 - block;
+            double water = position.z > bank || below < 0 ? 0.0 : below == 0 ? 8.0F / 9.0F : 1.0;
+            double force = position.y + delta.y - block - water;
+            if (Math.abs(force) < 0.01) force += Math.signum(force) * 0.1;
+            Vec3 move = new Vec3(delta.x * 0.9, delta.y - force * share * 0.2, delta.z * 0.9);
+            if (water <= 0.0)
+                move = move.add(0.0, client.client.isNewerThanOrEquals(ClientVersion.V_26_3) ? -0.03F : -0.03, 0.0);
+            double y = position.y + move.y;
+            boolean onBank = position.z + ClientHook.HALF > bank && y < FLOOR_Y + 3;
+            if (onBank) y = FLOOR_Y + 3;
+            double z = y < FLOOR_Y + 3 ? Math.min(position.z + move.z, bank - ClientHook.HALF) : position.z + move.z;
+            boolean stopped = z != position.z + move.z && client != Client.V_26_2;
+            position = new Vec3(position.x + move.x, y, z);
+            delta = new Vec3(
+                            move.x,
+                            onBank && client.client.isNewerThanOrEquals(ClientVersion.V_26_3) ? 0.0 : move.y,
+                            stopped ? 0.0 : move.z)
+                    .scale(0.92);
+        }
+    }
+
+    /** {@link #flown} into still water: one tick to turn BOBBING, one to float. */
+    private static JavaTickFixture floating(Client client) throws Exception {
+        return floating(client, OWNER_AT);
+    }
+
+    private static JavaTickFixture floating(Client client, Vec3 owner) throws Exception {
+        var f = new JavaTickFixture(client.protocol, client.client);
+        f.water(new BlockPos(-3, FLOOR_Y + 2, -5), new BlockPos(3, FLOOR_Y + 2, 2));
+        return flown(f, HOOK_AT, HOOK_VELOCITY, owner);
+    }
+
+    /** The horizontal pull after {@code ticks} afloat: 0.3 of the flight's delta, then 0.9 before and 0.92 after each. */
+    private static Vec3 pullOfTheFloatingHook(int ticks) {
+        double x = HOOK_AT.x;
+        double z = HOOK_AT.z;
+        Vec3 delta = HOOK_VELOCITY.multiply(0.3, 0.0, 0.3);
+        for (int tick = 0; tick < ticks; tick++) {
+            delta = delta.scale(0.9);
+            x += delta.x;
+            z += delta.z;
+            delta = delta.scale(0.92);
+        }
+        return new Vec3(0.1 * (OWNER_AT.x - x), 0.0, 0.1 * (OWNER_AT.z - z));
+    }
+
     private static Vec3 belowWorld(JavaTickFixture f) {
         return new Vec3(HOOK_AT.x, f.player.compensatedWorld.getMinY() - 65.0, HOOK_AT.z);
     }
@@ -721,10 +895,14 @@ class JavaFishingHookPullTest {
     }
 
     private static JavaTickFixture flown(JavaTickFixture f, Vec3 at, Vec3 velocity) {
+        return flown(f, at, velocity, OWNER_AT);
+    }
+
+    private static JavaTickFixture flown(JavaTickFixture f, Vec3 at, Vec3 velocity, Vec3 owner) {
         f.place(STANDING, GROUNDED);
         f.input(NONE);
         assertTrue(exact(f.tick(STANDING, true)));
-        f.addRemotePlayer(OWNER, OWNER_AT, GameMode.SURVIVAL);
+        f.addRemotePlayer(OWNER, owner, GameMode.SURVIVAL);
         spawn(f, HOOK, "minecraft:fishing_bobber", at, velocity, OWNER);
         for (int tick = 0; tick < 2; tick++) assertTrue(exact(f.tick(STANDING, true)));
         return f;
@@ -732,7 +910,8 @@ class JavaFishingHookPullTest {
 
     private static void spawn(JavaTickFixture f, int id, String type, Vec3 at, Vec3 velocity, int data) {
         var add = new ClientboundAddEntity(id, type, vec3d(at), 0, 0, data, new UUID(0, id), vec3d(velocity));
-        var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, add, false);
+        var event =
+                new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, add, false);
         f.player.packetEntityReplication.onAddEntity(event, f.player, add);
         event.tasksAfter().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());
@@ -747,7 +926,8 @@ class JavaFishingHookPullTest {
     private static void hookUnanswered(JavaTickFixture f, int entity) {
         var packet = new EntityMetadata(
                 HOOK,
-                List.of(EntityMetadata.Entry.of(WatchableIndexUtil.FISHING_HOOKED_ENTITY, entity + 1, new byte[0], 0, 0)));
+                List.of(EntityMetadata.Entry.of(
+                        WatchableIndexUtil.FISHING_HOOKED_ENTITY, entity + 1, new byte[0], 0, 0)));
         var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, metadataType(), packet, false);
         f.player.packetEntityReplication.onSetEntityData(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
@@ -761,8 +941,8 @@ class JavaFishingHookPullTest {
 
     private static void pullUnanswered(JavaTickFixture f) {
         var packet = new ClientboundEntityEvent(HOOK, PULL);
-        var event =
-                new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_EVENT, packet, false);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_EVENT, packet, false);
         f.player.packetEntityReplication.onEntityEvent(event, f.player, packet);
         event.getTasksAfterSend().forEach(Runnable::run);
     }
@@ -852,7 +1032,9 @@ class JavaFishingHookPullTest {
             position = position.add(moved);
             if (steps > 0 && target.y + moved.y >= FLOOR_Y) target = target.add(moved);
             boolean stopped = slowed || onGround || moved.x != move.x || moved.z != move.z;
-            delta = stopped ? Vec3.ZERO : move.multiply(speedFactor, 1.0, speedFactor).scale(0.92);
+            delta = stopped
+                    ? Vec3.ZERO
+                    : move.multiply(speedFactor, 1.0, speedFactor).scale(0.92);
         }
 
         /** The part of the ray along {@code by} in front of the first block, 1 when it meets none. */

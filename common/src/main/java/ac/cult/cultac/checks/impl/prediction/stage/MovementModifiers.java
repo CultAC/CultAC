@@ -264,12 +264,14 @@ public class MovementModifiers {
         if (pulls.isEmpty() || player.isBedrockMovement() || state.getVehicle() != null) return;
         SimpleCollisionBox hooked = state.getFromActualPose();
         Vec3 pulled = Vec3.ZERO;
+        double heightReach = 0.0D;
         for (FishingRodPull pull : pulls) {
             Vec3 delta = pull.delta(hooked);
             if (delta == null) return;
             pulled = pulled.add(delta);
+            heightReach += pull.heightReach();
         }
-        for (int i = 0, size = start.size(); i < size; i++) start.add(start.get(i).withRodPull(pulled));
+        for (int i = 0, size = start.size(); i < size; i++) start.add(start.get(i).withRodPull(pulled, heightReach));
     }
 
     /**
