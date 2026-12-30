@@ -91,9 +91,20 @@ final class ConfigTexts {
             "esudo",
             "egive",
             "gm",
-            "egamemode");
+            "egamemode",
+            "vperm",
+            "vperms",
+            "vpermission",
+            "vpermissions",
+            "bperm",
+            "bperms",
+            "bpermission",
+            "bpermissions",
+            "rcon");
     /** {@code sync console all x} runs {@code x} on other servers. */
     private static final String SYNC = "sync";
+    /** {@code cmi sudo x} runs what {@code sudo x} does. */
+    private static final String CMI = "cmi";
 
     private static final Pattern UNSAFE = Pattern.compile("[\\p{C}\\p{Zl}\\p{Zp};]");
     private static final Pattern WORD = Pattern.compile("[A-Za-z0-9_:.-]{1,64}");
@@ -220,18 +231,26 @@ final class ConfigTexts {
     /** The word with which a command controls a server; null for one that does not. */
     private static @Nullable String controls(List<String> words) {
         String first = words.getFirst();
-        if (!name(first).equals(SYNC)) return NEVER.contains(name(first)) ? first : null;
+        if (!name(first).equals(SYNC)) return controls(words, 0);
         // A placeholder can be empty or hold several words, which moves the command that runs.
-        List<String> all = words.stream()
-                .skip(1)
-                .filter(word -> !word.equals(SILENT))
-                .limit(3)
-                .toList();
-        for (int i = 0; i < all.size(); i++) {
-            String word = all.get(i);
-            if (word.contains("%") || i > 0 && (NEVER.contains(name(word)) || name(word).equals(SYNC))) return word;
+        List<String> all =
+                words.stream().skip(1).filter(word -> !word.equals(SILENT)).toList();
+        for (int i = 0; i < Math.min(3, all.size()); i++) {
+            if (all.get(i).contains("%")) return all.get(i);
+            if (i == 0) continue;
+            String controls = name(all.get(i)).equals(SYNC) ? all.get(i) : controls(all, i);
+            if (controls != null) return controls;
         }
         return null;
+    }
+
+    /** {@link #controls(List)} for the command that starts at {@code words.get(at)}. */
+    private static @Nullable String controls(List<String> words, int at) {
+        String word = words.get(at);
+        if (NEVER.contains(name(word))) return word;
+        if (!name(word).equals(CMI) || at + 1 == words.size()) return null;
+        String next = words.get(at + 1);
+        return next.contains("%") || NEVER.contains(name(next)) ? word + " " + next : null;
     }
 
     private static String name(String word) {
