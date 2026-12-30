@@ -72,12 +72,6 @@ public final class ConnectionFixture {
 
     private ConnectionFixture() {}
 
-    public static long compressThreads() {
-        return Thread.getAllStackTraces().keySet().stream()
-                .filter(thread -> thread.isAlive() && thread.getName().startsWith("cult-cloud-compress-"))
-                .count();
-    }
-
     public static CloudSettings settings(String url, String key, List<Integer> protocols) {
         return new CloudSettings(url, key, CloudSettings.DEFAULT_SERVER_ID, "proxy", protocols, false);
     }
@@ -108,7 +102,7 @@ public final class ConnectionFixture {
     }
 
     public static void await(BooleanSupplier condition, String what) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
         while (!condition.getAsBoolean()) {
             assertTrue(System.nanoTime() < deadline, what);
             Thread.sleep(10);

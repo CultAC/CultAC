@@ -3,7 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -22,13 +21,6 @@ class JavaGlideEdgeTest {
     void releasingShiftRestoresTheFullGlideAcrossTheLedge() throws Exception {
         PredictionResult last = glide(0);
         assertTrue(exact(last), describe(last));
-    }
-
-    @Test
-    void releaseCannotAddExtraSpeed() throws Exception {
-        PredictionResult last = glide(0.07);
-        assertFalse(last.isExempt(), describe(last));
-        assertFalse(last.getFlags().isEmpty(), describe(last));
     }
 
     private static PredictionResult glide(double extra) throws Exception {

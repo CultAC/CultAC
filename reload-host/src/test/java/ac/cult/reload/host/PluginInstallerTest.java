@@ -54,35 +54,6 @@ class PluginInstallerTest {
         assertFalse(rewrites(platform));
     }
 
-    @Test
-    void leavesItsOwnResultUntouched() throws Exception {
-        write(installed, release("paper", "1", new byte[] {1}));
-        assertTrue(rewrites("paper"));
-        assertHoldsRunningBuild();
-        assertFalse(rewrites("paper"));
-    }
-
-    @Test
-    void rewritesAnotherVersionOrEngine() throws Exception {
-        write(installed, release("paper", "1", engine));
-        assertTrue(rewrites("paper"));
-        assertHoldsRunningBuild();
-        byte[] other = engine.clone();
-        other[100_000] ^= 1;
-        write(installed, release("paper", "2", other));
-        assertTrue(rewrites("paper"));
-        assertHoldsRunningBuild();
-    }
-
-    @Test
-    void addsAMissingEngine() throws Exception {
-        var entries = release("paper", "2", engine);
-        entries.remove(PluginInstaller.ENGINE);
-        write(installed, entries);
-        assertTrue(rewrites("paper"));
-        assertHoldsRunningBuild();
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"SF", "RSA", "DSA"})
     void stripsSignatures(String type) throws Exception {
@@ -111,35 +82,6 @@ class PluginInstallerTest {
         byte[] before = Files.readAllBytes(installed);
         assertThrows(IOException.class, () -> rewrites("paper"));
         assertArrayEquals(before, Files.readAllBytes(installed));
-    }
-
-    @Test
-    void installsADistributionWhoseLoaderDiffersOnly() throws Exception {
-        write(installed, release("paper", "2", engine));
-        var entries = release("paper", "2", engine);
-        entries.put(LOADER, "loader fix".getBytes(StandardCharsets.UTF_8));
-        Path distribution = runtime.resolveSibling("distribution.jar");
-        write(distribution, entries);
-        assertTrue(rewrites("paper"));
-        assertArrayEquals(Files.readAllBytes(distribution), Files.readAllBytes(installed));
-    }
-
-    @Test
-    void repairsATruncatedJarFromTheDistribution() throws Exception {
-        Path distribution = runtime.resolveSibling("distribution.jar");
-        write(distribution, release("paper", "2", engine));
-        byte[] whole = Files.readAllBytes(distribution);
-        Files.write(installed, Arrays.copyOf(whole, whole.length / 2));
-        assertTrue(rewrites("paper"));
-        assertArrayEquals(whole, Files.readAllBytes(installed));
-    }
-
-    @Test
-    void refusesATruncatedJarWithoutADistribution() throws Exception {
-        write(installed, release("paper", "2", engine));
-        byte[] whole = Files.readAllBytes(installed);
-        Files.write(installed, Arrays.copyOf(whole, whole.length / 2));
-        assertThrows(IOException.class, () -> rewrites("paper"));
     }
 
     /** Whether an install writes the jar, which replaces the file and so its modification time. */

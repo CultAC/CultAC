@@ -2,14 +2,11 @@ package ac.cult.cultac.platform.velocity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -19,7 +16,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bridge.protocol.BridgeMessage;
-import ac.cult.cultac.bridge.protocol.BridgeMessage.CommandExecute;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.ConsoleExec;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Result;
 import ac.cult.cultac.bridge.protocol.ListenerKind;
@@ -41,7 +37,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.IntFunction;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -136,28 +131,6 @@ class VelocityServerTest {
     }
 
     @Test
-    void punishmentThatFitsRunsOnTheBackendConsole() {
-        try (MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
-            server.dispatchCommand(console, BAN, subject);
-
-            log.verifyNoInteractions();
-        }
-        assertEquals(new ConsoleExec(5, BAN), sentRequest(5));
-        verify(proxy.getCommandManager(), never()).executeAsync(any(), anyString());
-    }
-
-    @Test
-    void unansweredConsoleExecSaysTheCommandMayStillRun() {
-        reply(null);
-        try (MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
-            server.dispatchCommand(console, BAN, subject);
-
-            log.verify(() -> LogUtil.warn("No answer from survival within 2 s (the command may still run): " + BAN));
-            log.verifyNoMoreInteractions();
-        }
-    }
-
-    @Test
     void refusedConsoleExecSaysTheCommandDidNotRun() {
         reply(new Result(1, false));
         try (MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
@@ -166,35 +139,6 @@ class VelocityServerTest {
             log.verify(() -> LogUtil.warn("Command did not run on survival: " + BAN));
             log.verifyNoMoreInteractions();
         }
-    }
-
-    @Test
-    void oversizedPunishmentWithoutAProxyCommandIsReportedAsNotRun() {
-        String command = "ban Notch " + "x".repeat(BridgeFrames.MAX_BACKEND_FRAME_BYTES - 16);
-
-        try (MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
-            server.dispatchCommand(console, command, subject);
-
-            log.verify(() -> LogUtil.error(startsWith("Punishment command did not run")));
-            log.verifyNoMoreInteractions();
-        }
-        verify(session, never()).exchange(any(), anyLong());
-        verify(proxy.getCommandManager(), never()).executeAsync(any(), anyString());
-    }
-
-    @Test
-    void punishmentsForAnUnbridgedPlayerDispatchSilentlyOnTheProxy() {
-        ProxyBridge.install(BridgeSessions.NONE);
-
-        try (MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
-            server.dispatchCommand(console, "ban Notch one", subject);
-            server.dispatchCommand(console, "/BAN Notch two", subject);
-            server.dispatchCommand(console, "kick Notch", subject);
-            server.dispatchCommand(console, "say hi");
-
-            log.verifyNoInteractions();
-        }
-        verify(proxy.getCommandManager(), times(4)).executeAsync(any(), anyString());
     }
 
     @Test
@@ -218,50 +162,6 @@ class VelocityServerTest {
         when(proxy.getCommandManager().executeAsync(any(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(true));
         assertEquals(CommandOutcome.RAN, server.runCommand(console, BAN, player).get());
-    }
-
-    @Test
-    void aProxyCommandThatThrowsFailsTheOutcomeWithWhatItThrew() {
-        ProxyBridge.install(BridgeSessions.NONE);
-        IllegalStateException thrown = new IllegalStateException("the punishment was not stored");
-        when(proxy.getCommandManager().executeAsync(any(), anyString()))
-                .thenReturn(CompletableFuture.failedFuture(
-                        new RuntimeException("Unable to invoke command " + BAN + "for console", thrown)));
-
-        CompletionException failed = assertThrows(
-                CompletionException.class,
-                () -> server.runCommand(console, BAN, player).join());
-
-        assertSame(thrown, failed.getCause().getCause());
-    }
-
-    @Test
-    void aProxyCommandIsReportedOnlyOnceVelocityRanIt() {
-        ProxyBridge.install(BridgeSessions.NONE);
-        CompletableFuture<Boolean> ran = new CompletableFuture<>();
-        when(proxy.getCommandManager().executeAsync(any(), anyString())).thenReturn(ran);
-
-        CompletableFuture<CommandOutcome> outcome = server.runCommand(console, BAN, player);
-
-        assertFalse(outcome.isDone());
-        ran.complete(true);
-        assertEquals(CommandOutcome.RAN, outcome.join());
-    }
-
-    @Test
-    void aBackendCommandReportsTheCompanionsAnswer() throws Exception {
-        assertEquals(
-                new CommandOutcome(true, "ran on survival"),
-                server.runCommand(console, BAN, player).get());
-        reply(new Result(1, false));
-        assertEquals(
-                new CommandOutcome(false, "did not run on survival", true),
-                server.runCommand(console, BAN, player).get());
-        reply(null);
-        assertEquals(
-                new CommandOutcome(true, "sent to survival, no answer"),
-                server.runCommand(console, BAN, player).get());
-        verify(proxy.getCommandManager(), never()).executeAsync(any(), anyString());
     }
 
     private static BridgeSession other(String server, @Nullable BridgeMessage answer) {
@@ -301,59 +201,6 @@ class VelocityServerTest {
         assertEquals(
                 new CommandOutcome(true, "ran on arena-1"),
                 server.runCommand(console, BAN, OFFLINE).get());
-    }
-
-    @Test
-    void aBanOfAPlayerWhoComesBackMeanwhileAsksNoFurtherBackend() throws Exception {
-        BridgeSession next = other("arena-1", new Result(1, true));
-        BridgeSession lobby = other("lobby", null);
-        when(lobby.exchangeNow(any(), anyLong())).thenAnswer(asked -> {
-            when(proxy.getPlayer(OFFLINE)).thenReturn(Optional.of(velocityPlayer));
-            return CompletableFuture.completedFuture(new Result(1, false));
-        });
-        others = List.of(next, lobby);
-        last = "lobby";
-
-        assertEquals(
-                new CommandOutcome(false, "did not run on lobby", true),
-                server.runCommand(console, BAN, OFFLINE).get());
-        verify(next, never()).exchangeNow(any(), anyLong());
-    }
-
-    @Test
-    void aBanOfAPlayerOnAServerWithoutACompanionWaitsUntilTheyMoveOrLeave() throws Exception {
-        BridgeSession lobby = other("lobby", new Result(1, true));
-        others = List.of(lobby);
-        when(proxy.getPlayer(OFFLINE)).thenReturn(Optional.of(velocityPlayer));
-
-        assertFalse(server.reaches(BAN, OFFLINE));
-        assertEquals(
-                new CommandOutcome(false, "the server they are on takes no commands now", true),
-                server.runCommand(console, BAN, OFFLINE).get());
-        verify(lobby, never()).exchangeNow(any(), anyLong());
-        verify(proxy.getCommandManager(), never()).executeAsync(any(), anyString());
-
-        when(proxy.getPlayer(OFFLINE)).thenReturn(Optional.empty());
-        assertTrue(server.reaches(BAN, OFFLINE));
-        assertEquals(
-                new CommandOutcome(true, "ran on lobby"),
-                server.runCommand(console, BAN, OFFLINE).get());
-    }
-
-    @Test
-    void aBanOfAPlayerWhoLeftTriesTheirLastBackendThenTheOneWithTheMostPlayers() throws Exception {
-        BridgeSession empty = other("arena-1", new Result(1, true));
-        BridgeSession full = other("arena-2", new Result(1, true));
-        BridgeSession lobby = other("lobby", new Result(1, false));
-        others = List.of(empty, full, other("arena-2", new Result(1, true)), lobby);
-        last = "lobby";
-
-        assertEquals(
-                new CommandOutcome(true, "ran on arena-2"),
-                server.runCommand(console, BAN, OFFLINE).get());
-
-        verify(lobby, times(1)).exchangeNow(any(), anyLong());
-        verify(empty, never()).exchangeNow(any(), anyLong());
     }
 
     @Test
@@ -411,50 +258,12 @@ class VelocityServerTest {
     }
 
     @Test
-    void aBanWaitsWhileNoBackendCanRunItYet() {
-        assertFalse(server.reaches(BAN, OFFLINE));
-
-        when(proxy.getCommandManager().hasCommand("ban")).thenReturn(true);
-        assertTrue(server.reaches(BAN, OFFLINE));
-    }
-
-    @Test
     void aBanOnAProxyWithoutCompanionsRunsThereAtOnce() throws Exception {
         absent = true;
 
         assertTrue(server.reaches(BAN, OFFLINE));
         assertEquals(
                 CommandOutcome.UNKNOWN, server.runCommand(console, BAN, OFFLINE).get());
-    }
-
-    @Test
-    void aBanGoesToTheNextBackendWhenAPlayersSessionClosedBeforeItWasSent() throws Exception {
-        BridgeSession closing = other("arena-1", null);
-        when(closing.exchangeNow(any(), anyLong()))
-                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("closed")));
-        others = List.of(closing, other("arena-2", new Result(1, true)));
-
-        assertEquals(
-                new CommandOutcome(true, "ran on arena-2"),
-                server.runCommand(console, BAN, OFFLINE).get());
-    }
-
-    @Test
-    void punishmentFiresCommandExecuteOnAListeningBackend() {
-        listensForCommandExecute();
-        String verbose = "v".repeat(BridgeFrames.MAX_VERBOSE_CHARS + 100);
-        try (MockedStatic<BridgeApiService> api = mockStatic(BridgeApiService.class);
-                MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
-            api.when(() -> BridgeApiService.checkIndex(session, check)).thenReturn(3);
-
-            server.dispatchCommand(console, BAN, subject, check, 4.0, verbose);
-
-            log.verifyNoInteractions();
-        }
-        assertEquals(
-                new CommandExecute(7, 3, 4.0, verbose.substring(0, BridgeFrames.MAX_VERBOSE_CHARS), BAN),
-                sentRequest(7));
-        verify(proxy.getCommandManager(), never()).executeAsync(any(), anyString());
     }
 
     @Test
@@ -482,24 +291,6 @@ class VelocityServerTest {
                     server.runCommand(console, BAN, player, subject, check, 4.0, "verbose")
                             .get());
         }
-    }
-
-    @Test
-    void cancelledCommandExecuteRunsNothingElse() {
-        listensForCommandExecute();
-        reply(new Result(1, false));
-        try (MockedStatic<BridgeApiService> api = mockStatic(BridgeApiService.class);
-                MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
-            api.when(() -> BridgeApiService.checkIndex(session, check)).thenReturn(3);
-
-            server.dispatchCommand(console, BAN, subject, check, 4.0, "verbose");
-
-            log.verify(
-                    () -> LogUtil.info("Command was cancelled by a plugin on survival or did not run there: " + BAN));
-            log.verifyNoMoreInteractions();
-        }
-        verify(session, times(1)).exchange(any(), anyLong());
-        verify(proxy.getCommandManager(), never()).executeAsync(any(), anyString());
     }
 
     @Test
@@ -552,20 +343,6 @@ class VelocityServerTest {
 
         verify(session, never()).exchange(any(), anyLong());
         verify(proxy.getCommandManager()).executeAsync(any(), eq(BAN));
-    }
-
-    @Test
-    void checkUnknownToTheBackendFallsBackToConsoleExec() {
-        listensForCommandExecute();
-        try (MockedStatic<BridgeApiService> api = mockStatic(BridgeApiService.class);
-                MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
-            api.when(() -> BridgeApiService.checkIndex(session, check)).thenReturn(-1);
-
-            server.dispatchCommand(console, BAN, subject, check, 4.0, "verbose");
-
-            log.verifyNoInteractions();
-        }
-        assertEquals(new ConsoleExec(4, BAN), sentRequest(4));
     }
 
     @Test

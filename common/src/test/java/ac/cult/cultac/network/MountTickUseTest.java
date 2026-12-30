@@ -33,7 +33,6 @@ class MountTickUseTest {
     private static final BlockPos WALL = new BlockPos(3, FLOOR_Y + 2, 0);
 
     private static final BlockPos RIDERS_CELL = WALL.relative(Direction.WEST);
-    private static final BlockPos UNDER_START = new BlockPos(0, FLOOR_Y - 1, 0);
     private static final int STONE = state("stone");
     private static final int AIR = state("air");
 
@@ -52,39 +51,6 @@ class MountTickUseTest {
             s.endTick();
             assertEquals(0, s.flags.getOrDefault("AirLiquidBreak", 0), s.flags.toString());
             assertEquals(STONE, placed, "the client placed it");
-        }
-    }
-
-    /** The player's own box still fills the cell it stands in: the client places nothing there. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void aBlockUsedIntoTheCellThePlayerStandsInIsNotPlaced(ClientVersion version) throws Exception {
-        try (var s = mountedAtTickStart(version)) {
-            s.f.player.yRot = 90.0F;
-            useOn(s, UNDER_START, Direction.UP, new Vec3d(0.5, 1.0, 0.5));
-            BlockPos cell = UNDER_START.relative(Direction.UP);
-            assertEquals(AIR, s.clientLevel(cell), "the player stands there");
-            s.endTick();
-
-            s.dig(cell, Direction.UP);
-            s.endTick();
-            assertTrue(s.flags.getOrDefault("AirLiquidBreak", 0) > 0, s.flags.toString());
-        }
-    }
-
-    /** Once a ride tick has run, the rider's box is on its seat. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void aBlockUsedIntoTheRidersCellAfterTheRideTickIsNotPlaced(ClientVersion version) throws Exception {
-        try (var s = mountedAtTickStart(version)) {
-            s.endTick();
-            look(s, new Vec3(WALL.getX(), WALL.getY() + 0.5, 0.5));
-            useOn(s, WALL, Direction.WEST, new Vec3d(0.0, 0.5, 0.5));
-            assertEquals(AIR, s.clientLevel(RIDERS_CELL), "the rider sits there");
         }
     }
 

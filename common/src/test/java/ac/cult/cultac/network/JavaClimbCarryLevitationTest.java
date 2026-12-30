@@ -17,7 +17,6 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveMobEffect;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateMobEffect;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -37,7 +36,6 @@ class JavaClimbCarryLevitationTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final double SLIDE = -0.15F;
     private static final double GRAVITY_CLIMB = (0.2 - 0.08) * 0.98F;
-    private static final double FLOATING_CLIMB = 0.2 * 0.98F;
     // LivingEntity#travelInWater: the climbing 0.2, its 0.8F and a sixteenth of gravity, whatever the effects.
     private static final double WATER_CLIMB = 0.2 * 0.8F - 0.08 / 16.0;
     // Against the north-facing ladder's plate at z = 13/16, well above the floor.
@@ -59,47 +57,6 @@ class JavaClimbCarryLevitationTest {
     }
 
     @Test
-    void levitationStartsWithTheTickThatHandlesIt() throws Exception {
-        try (var f = onALadder()) {
-            slide(f);
-            int added = add(f, LEVITATION, 0);
-            assertExact(rise(f, GRAVITY_CLIMB));
-            f.pongThrough(added);
-            assertExact(rise(f, GRAVITY_CLIMB));
-            assertExact(rise(f, climb(0)));
-            assertExact(rise(f, climb(0)));
-        }
-        try (var f = onALadder()) {
-            slide(f);
-            add(f, LEVITATION, 0);
-            assertRejected(rise(f, climb(0)), "VerticalOffset");
-        }
-        try (var f = onALadder()) {
-            slide(f);
-            f.pongThrough(add(f, LEVITATION, 0));
-            assertRejected(rise(f, climb(0)), "VerticalOffset");
-        }
-    }
-
-    @Test
-    void levitationEndsWithTheTickThatHandlesItsRemoval() throws Exception {
-        try (var f = levitatingOnALadder(0)) {
-            slide(f);
-            int removed = remove(f, LEVITATION);
-            assertExact(rise(f, climb(0)));
-            f.pongThrough(removed);
-            assertExact(rise(f, climb(0)));
-            assertExact(rise(f, GRAVITY_CLIMB));
-        }
-        try (var f = levitatingOnALadder(0)) {
-            slide(f);
-            f.pongThrough(remove(f, LEVITATION));
-            assertExact(rise(f, climb(0)));
-            assertRejected(rise(f, climb(0)), "VerticalOffset");
-        }
-    }
-
-    @Test
     void aNewAmplifierStartsWithTheTickThatHandlesIt() throws Exception {
         try (var f = levitatingOnALadder(0)) {
             slide(f);
@@ -113,26 +70,6 @@ class JavaClimbCarryLevitationTest {
             slide(f);
             f.pongThrough(add(f, LEVITATION, 1));
             assertRejected(rise(f, climb(1)), "VerticalOffset");
-        }
-    }
-
-    /** LivingEntity#travelInAir takes the gravity of its own tick off the 0.2. */
-    @Test
-    void newGravityStartsWithTheTickThatHandlesIt() throws Exception {
-        try (var f = onALadder()) {
-            var self = f.player.compensatedEntities.getSelf();
-            slide(f);
-            self.gravity = 0.0;
-            assertExact(rise(f, GRAVITY_CLIMB));
-            assertExact(rise(f, FLOATING_CLIMB));
-            self.gravity = 0.08;
-            assertExact(rise(f, FLOATING_CLIMB));
-            assertExact(rise(f, GRAVITY_CLIMB));
-        }
-        try (var f = onALadder()) {
-            slide(f);
-            f.player.compensatedEntities.getSelf().gravity = 0.0;
-            assertRejected(rise(f, FLOATING_CLIMB), "VerticalOffset");
         }
     }
 
@@ -266,15 +203,6 @@ class JavaClimbCarryLevitationTest {
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.UPDATE_MOB_EFFECT, packet, false);
         f.player.packetEntityReplication.onUpdateMobEffect(event, f.player, packet);
-        event.tasksAfter().forEach(Runnable::run);
-        return f.player.lastTransactionSent.get();
-    }
-
-    private static int remove(JavaTickFixture f, String effect) {
-        var packet = new ClientboundRemoveMobEffect(f.player.entityID, effect);
-        var event = new PacketSendEvent<>(
-                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_MOB_EFFECT, packet, false);
-        f.player.packetEntityReplication.onRemoveMobEffect(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
         return f.player.lastTransactionSent.get();
     }

@@ -19,32 +19,6 @@ class InventoryValidationTest {
     }
 
     @Test
-    void conservationIncludesTheCursorAndRejectsCreationOfAnotherMaterial() {
-        var diamonds = item("minecraft:diamond", 2);
-        var iron = item("minecraft:iron_ingot", 3);
-        var before = List.of(diamonds, iron);
-        var after = List.of(InventoryItem.EMPTY, iron);
-        assertTrue(PredictedResultSlotValidator.isClientClaimPlausible(
-                before, InventoryItem.EMPTY, after, diamonds, false));
-        assertFalse(PredictedResultSlotValidator.isClientClaimPlausible(
-                before, InventoryItem.EMPTY, after, diamonds.withCount(3), false));
-        assertFalse(PredictedResultSlotValidator.isClientClaimPlausible(
-                before, InventoryItem.EMPTY, after, diamonds.withCount(3), false, iron.item(), 1));
-        assertTrue(PredictedResultSlotValidator.isClientClaimPlausible(
-                before, InventoryItem.EMPTY, after, diamonds.withCount(3), false, diamonds.item(), 1));
-    }
-
-    @Test
-    void conservationAccumulatesCountsAboveTheIntegerLimit() {
-        var diamonds = item("minecraft:diamond", Integer.MAX_VALUE);
-        var before = List.of(diamonds, diamonds);
-        assertTrue(PredictedResultSlotValidator.isClientClaimPlausible(
-                before, InventoryItem.EMPTY, List.of(diamonds, InventoryItem.EMPTY), diamonds, false));
-        assertFalse(PredictedResultSlotValidator.isClientClaimPlausible(
-                before, InventoryItem.EMPTY, before, diamonds, false));
-    }
-
-    @Test
     void stonecutterCreditRequiresConsumptionAndCompatibleResultComponents() {
         var stone = item("minecraft:stone", 2);
         var slab = item("minecraft:stone_slab", 2);

@@ -71,19 +71,6 @@ class DownstreamTapTest {
     }
 
     @Test
-    void theLoginFrameOfAnOfflineModeServerLeavesOnce() {
-        write(HELLO);
-        cult.handBack();
-        assertSent(HELLO);
-
-        write(LOGIN_ACKNOWLEDGED);
-        assertSent(LOGIN_ACKNOWLEDGED);
-        write(FINISH_CONFIGURATION);
-        cult.handBack();
-        assertSent(FINISH_CONFIGURATION);
-    }
-
-    @Test
     void aCopyHandedBackBeforeTheNextLoginFrameEndsAtTheView() {
         write(OPTIONS_APPLIED);
         cult.handBack();

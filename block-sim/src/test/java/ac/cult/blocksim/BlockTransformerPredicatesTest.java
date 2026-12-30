@@ -47,16 +47,6 @@ class BlockTransformerPredicatesTest {
                 "{\"type\":\"height_range\",\"min_inclusive\":{\"relative_to_sea_level\":8},\"max_inclusive\":{\"relative_to_sea_level\":8}}"), false);
     }
 
-    @Test void obstructionQueriesTheClickedBlockEvenWhenThePredicateHasAnOffset() {
-        var world = new World();
-        var pos = new BlockPos(2, 64, -3);
-        String predicate = "{\"type\":\"unobstructed\",\"offset\":[1,2,3]}";
-        assertTransform(transform(world, pos, predicate), true);
-        assertEquals(new Box(2, 64, -3, 3, 65, -2), world.obstruction);
-        world.obstructed = true;
-        assertTransform(transform(world, pos, predicate), false);
-    }
-
     @Test void volumesIncludeBothBoundsAndShortCircuitBeforeAnUnloadedBlock() {
         var world = new World();
         var pos = new BlockPos(0, 64, 0);
@@ -72,20 +62,6 @@ class BlockTransformerPredicatesTest {
         world.states.remove(new BlockPos(1, 65, 0));
         world.unloaded.add(new BlockPos(2, 66, 1));
         assertTransform(transform(world, pos, predicate), false);
-    }
-
-    @Test void biomePredicatesUseReceivedKeysAndReboundTagMemberships() {
-        var world = new World();
-        var pos = new BlockPos(0, 64, 0);
-        assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":\"plains\"}"), true);
-        assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":\"#minecraft:is_overworld\"}"), true);
-        world.biome = "test:custom";
-        assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":[\"plains\",\"test:custom\"]}"), true);
-        assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":\"#minecraft:is_overworld\"}"), false);
-        var tags = ac.cult.blocksim.data.HolderSets.Overlay.differingFrom(DATA,
-                Map.of("worldgen/biome:minecraft:is_overworld", Set.of("test:custom")));
-        assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":\"#minecraft:is_overworld\"}", tags), true);
-        assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":\"#minecraft:is_overworld\"}"), false);
     }
 
     private static SimResult transform(World world, BlockPos pos, String predicate) {

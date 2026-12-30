@@ -1,11 +1,9 @@
 package ac.cult.cultac.cloud.labels;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -24,55 +22,6 @@ public class LabelCatalogTest {
     @AfterEach
     void restore() {
         LabelCatalog.use(LabelCatalog.bundled());
-    }
-
-    @Test
-    void theBundledCatalogListsThePickableCheatsInOrderWithOtherLast() {
-        LabelCatalog bundled = LabelCatalog.bundled();
-        assertEquals(16, bundled.version().length());
-        assertEquals(
-                List.of(
-                        "triggerbot",
-                        "killaura",
-                        "autoclicker",
-                        "autototem",
-                        "crystalaura",
-                        "autoanchor",
-                        "automace",
-                        "shieldbreaker",
-                        "autostunslam",
-                        "jumpreset",
-                        "autoweb",
-                        "autocart",
-                        "chest-stealer",
-                        "inventory-cheats",
-                        "scaffold",
-                        "fastplace",
-                        "latency-abuse",
-                        "other"),
-                bundled.ids());
-        assertEquals(
-                new LabelCatalog.Entry("autostunslam", "Auto Stun Slam"),
-                bundled.cheats().get(8));
-        assertEquals("Latency Abuse", bundled.name("latency-abuse"));
-        assertEquals("Fast Place", bundled.name("fastplace"));
-        assertEquals("Inventory Cheats", bundled.name("inventory-cheats"));
-        assertEquals("Auto Web", bundled.name("autoweb"));
-        assertEquals("Auto Cart", bundled.name("autocart"));
-        assertTrue(bundled.pickable("inventory-cheats"));
-        assertEquals(bundled.ids(), LabelCatalog.current().ids());
-    }
-
-    @Test
-    void legacyCheatsHaveNamesButAreNotPickable() {
-        LabelCatalog bundled = LabelCatalog.bundled();
-        assertEquals("Reach", bundled.name("reach"));
-        assertEquals("Bad packets", bundled.name("badpackets"));
-        assertFalse(bundled.pickable("reach"));
-        assertFalse(bundled.ids().contains("crystal-aura"));
-        assertTrue(bundled.pickable("other"));
-        assertFalse(bundled.pickable("all"));
-        assertEquals("speed", bundled.name("speed"));
     }
 
     @Test

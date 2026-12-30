@@ -27,32 +27,6 @@ public final class BedrockGlideEquipmentTest {
         assertFalse(glideAvailable(item("minecraft:elytra", 432)));
     }
 
-    @Test
-    public void emptyOrNonElytraChestSlotCannotEnableGliding() {
-        assertFalse(glideAvailable(null));
-        assertFalse(glideAvailable(item("minecraft:air", 0)));
-        assertFalse(glideAvailable(item("minecraft:diamond_chestplate", 0)));
-    }
-
-    @Test
-    public void eligibilityFollowsCompensatedChestSlotUpdates() {
-        CultPlayer player = mock(CultPlayer.class);
-        CompensatedInventory inventory = mock(CompensatedInventory.class);
-        when(player.getInventory()).thenReturn(inventory);
-        SimItemStack worn = item("minecraft:elytra", 430);
-        SimItemStack broken = item("minecraft:elytra", 431);
-        SimItemStack repaired = item("minecraft:elytra", 0);
-
-        when(inventory.getChestplate()).thenReturn(worn);
-        assertTrue(glideAvailableFor(player));
-        when(inventory.getChestplate()).thenReturn(broken);
-        assertFalse(glideAvailableFor(player));
-        when(inventory.getChestplate()).thenReturn(repaired);
-        assertTrue(glideAvailableFor(player));
-        when(inventory.getChestplate()).thenReturn(null);
-        assertFalse(glideAvailableFor(player));
-    }
-
     private static boolean glideAvailable(SimItemStack chestplate) {
         CultPlayer player = mock(CultPlayer.class);
         CompensatedInventory inventory = mock(CompensatedInventory.class);

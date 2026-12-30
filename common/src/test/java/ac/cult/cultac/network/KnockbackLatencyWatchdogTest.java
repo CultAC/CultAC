@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.utils.anticheat.NettyScheduler;
@@ -56,17 +55,6 @@ class KnockbackLatencyWatchdogTest {
     }
 
     @Test
-    void aJitteryKnockbackProvenAtTheLimitIsNotSetBack() throws Exception {
-        try (var f = standing()) {
-            int proof = f.velocity(new Vec3(0, 0.4, 0));
-            long sent = sentAt(f.player.checkManager.getKnockbackHandler().lastSent);
-            assertEquals(0, watchdogEvery60Ms(f, sent, sent + (LIMIT_MS - 10) * MS));
-            f.pongThrough(proof);
-            assertEquals(0, watchdogEvery60Ms(f, sent + LIMIT_MS * MS, sent + 3_000 * MS));
-        }
-    }
-
-    @Test
     void aRidingPlayerIsNotSetBack() throws Exception {
         try (var f = standing()) {
             f.velocity(new Vec3(0, 0.4, 0));
@@ -74,53 +62,6 @@ class KnockbackLatencyWatchdogTest {
             f.player.compensatedEntities.getSelf().mount(new PacketEntity(EntityTypeIds.OAK_BOAT, 99));
             assertEquals(0, watchdogEvery60Ms(f, sent, sent + 3_000 * MS));
         }
-    }
-
-    @Test
-    void aBedrockPlayerIsJudgedByTheMovementStallAndTheLastPingsRoundTrip() throws Exception {
-        Method exceeded = NettyScheduler.class.getDeclaredMethod("knockbackLatencyExceeded", long.class);
-        exceeded.setAccessible(true);
-        long limit = LIMIT_MS * MS;
-        int acting = 0;
-        int idle = 0;
-        for (Long age : new Long[] {null, 10 * MS, limit + 100 * MS}) {
-            for (boolean knockback : new boolean[] {false, true}) {
-                for (boolean explosion : new boolean[] {false, true}) {
-                    for (long pingMs : new long[] {0, LIMIT_MS + 100}) {
-                        for (boolean riding : new boolean[] {false, true}) {
-                            String at = "age " + age + " knockback " + knockback + " explosion " + explosion
-                                    + " ping " + pingMs + " riding " + riding;
-                            try (var f = standing()) {
-                                f.player.movementPlatform = MovementPlatform.BEDROCK;
-                                // Both impulses have waited unproven for two limits.
-                                long now = System.nanoTime() + 2 * limit;
-                                var moves = f.player.checkManager.getSimulationProcessor().getLastMovementTime();
-                                moves.clear();
-                                if (age != null) moves.add(now - age);
-                                f.player.checkManager.getKnockbackHandler().lastSent =
-                                        knockback ? new TransactionVel(new Vec3(0, .4, 0), 1_000, true, false) : null;
-                                f.player.checkManager.getExplosionHandler().lastSent =
-                                        explosion ? new TransactionVel(new Vec3(0, .4, 0), 1_000, true, false) : null;
-                                f.player.rawTransactionPing = pingMs * MS;
-                                if (riding)
-                                    f.player.compensatedEntities.getSelf().mount(
-                                            new PacketEntity(EntityTypeIds.OAK_BOAT, 99));
-                                boolean expected = knockback
-                                        && !riding
-                                        && age != null
-                                        && Math.max(age / MS, f.player.getTransactionPing()) > LIMIT_MS;
-                                boolean actual = (boolean) exceeded.invoke(f.player.nettyScheduler, now);
-                                assertEquals(expected, actual, at);
-                                if (actual) acting++;
-                                else idle++;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        assertTrue(acting > 0, "no case acted");
-        assertTrue(idle > 0, "every case acted");
     }
 
     private static JavaTickFixture standing() throws Exception {

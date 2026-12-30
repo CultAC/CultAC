@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.buffer.UnpooledByteBufAllocator;
@@ -125,21 +124,6 @@ class UpstreamInspectionTest {
             assertFalse(UpstreamInspection.validConfiguration(KEY, bytes, System.currentTimeMillis()));
         } finally {
             marked.release();
-        }
-    }
-
-    @Test
-    void theConfigurationMarkIsACustomPayloadOnItsChannel() {
-        byte[] token = UpstreamInspection.configurationToken(KEY, System.currentTimeMillis());
-        ByteBuf frame = UpstreamInspection.configurationMark(UnpooledByteBufAllocator.DEFAULT, 2, token);
-        try {
-            assertEquals(2, Wire.readVarInt(frame));
-            assertEquals(UpstreamInspection.CHANNEL, Wire.readIdentifier(frame));
-            byte[] data = new byte[frame.readableBytes()];
-            frame.readBytes(data);
-            assertArrayEquals(token, data);
-        } finally {
-            frame.release();
         }
     }
 

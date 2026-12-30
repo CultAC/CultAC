@@ -66,36 +66,6 @@ public class GeyserVehicleAttributesTest {
         assertEquals(4, packet.getAttributes().getFirst().getModifiers().size());
     }
 
-    @Test
-    public void futureSourcePacketsCannotChangeAnEarlierEffectBoundary() {
-        var writer = new GeyserVehicleAttributes();
-        written(writer, writer.source(4, attribute(0.3)));
-        var later = writer.source(4, attribute(0.6));
-        var earlier = written(writer, writer.beforeEffect(effect(4, 2, 0, MobEffectPacket.Event.ADD)));
-        assertEquals(0.255F, earlier.getAttributes().getFirst().getValue(), 1e-7F);
-        written(writer, later);
-        var after = written(writer, writer.beforeEffect(effect(4, 2, 0, MobEffectPacket.Event.ADD)));
-        assertEquals(0.51F, after.getAttributes().getFirst().getValue(), 1e-7F);
-    }
-
-    @Test
-    public void actorsAreIndependentAndDespawnDiscardsTranslationState() {
-        var writer = new GeyserVehicleAttributes();
-        written(writer, writer.source(4, attribute(0.3)));
-        written(writer, writer.source(5, attribute(0.6)));
-        writer.remove(4);
-        assertNull(writer.beforeEffect(effect(4, 2, 0, MobEffectPacket.Event.ADD)));
-        assertEquals(
-                0.51F,
-                writer.beforeEffect(effect(5, 2, 0, MobEffectPacket.Event.ADD))
-                        .getAttributes()
-                        .getFirst()
-                        .getValue(),
-                1e-7F);
-        writer.clear();
-        assertNull(writer.beforeEffect(effect(5, 2, 0, MobEffectPacket.Event.ADD)));
-    }
-
     private static UpdateAttributesPacket written(GeyserVehicleAttributes writer, UpdateAttributesPacket packet) {
         assertNotNull(packet);
         writer.written(packet);

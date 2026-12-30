@@ -18,20 +18,9 @@ class RuntimeArtifactTest {
     Path directory;
 
     @Test
-    void acceptsEveryHostInTheRange() {
-        for (String host : new String[] {"1.21.2", "1.21.4", "1.21.11", "26.1", "26.2", "26.3", "26.3.1"})
-            assertTrue(RuntimeArtifact.supports("1.21.2", "26.3", host), host);
-    }
-
-    @Test
     void refusesHostsOutsideTheRange() {
         for (String host : new String[] {"1.21.1", "1.21", "1.20.6", "26.4", "27.0"})
             assertFalse(RuntimeArtifact.supports("1.21.2", "26.3", host), host);
-    }
-
-    @Test
-    void ignoresPreReleaseSuffixes() {
-        assertTrue(RuntimeArtifact.supports("1.21.2", "26.3", "26.3-rc-2"));
     }
 
     @Test

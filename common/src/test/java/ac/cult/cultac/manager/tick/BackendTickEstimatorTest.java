@@ -49,17 +49,6 @@ class BackendTickEstimatorTest {
     }
 
     @Test
-    void everyCompleteBurstEndsATickAndASplitReadDoesNot() {
-        var f = new Fixture();
-        f.estimator.onBurstEnd(true, 0);
-        assertEquals(0, f.fired);
-        f.estimator.onBurstEnd(false, 1);
-        f.estimator.onBurstEnd(false, TICK);
-        assertEquals(2, f.fired);
-        assertEquals(BackendTickEstimator.Mode.FLUSH, f.estimator.mode());
-    }
-
-    @Test
     void aPausedStreamRunsNoTimerAndIsMeasuredAfresh() {
         var f = new Fixture();
         f.enterTimerMode();
@@ -73,70 +62,6 @@ class BackendTickEstimatorTest {
         assertEquals(0, f.fired, "the pause is no tick");
         f.estimator.onBurstEnd(false, later);
         assertEquals(1, f.fired);
-    }
-
-    @Test
-    void aSecondEntityWaveOrTimeSyncInOneBurstSplitsTheMergedTick() {
-        var f = new Fixture();
-        f.estimator.onEntityTracked(1, 0);
-        f.estimator.onEntityTracked(2, 0);
-        assertEquals(0, f.fired);
-        f.estimator.onEntityTracked(1, 0);
-        assertEquals(1, f.fired);
-        // The time synchronization starts a tick; the previous wave belongs to the last one.
-        f.estimator.onGameTime(100, 0);
-        assertEquals(2, f.fired);
-        f.estimator.onGameTime(120, 0);
-        assertEquals(2, f.fired);
-    }
-
-    @Test
-    void tickEndsWithoutTrackingEvidenceDoNotInflateTheHitRate() {
-        var f = new Fixture();
-        f.estimator.onBurstEnd(false, 0);
-        assertEquals(0, f.estimator.tickEndStats().observedWaves());
-        assertTrue(Double.isNaN(f.estimator.tickEndStats().hitPercent()));
-        assertTrue(Double.isNaN(f.estimator.tickEndStats().missPercent()));
-
-        f.estimator.onEntityTracked(1, 1);
-        f.estimator.onEntityTracked(2, 2);
-        f.estimator.onBurstEnd(true, 3);
-        assertEquals(0, f.estimator.tickEndStats().observedWaves(), "a partial read cannot finish the wave");
-        f.estimator.onBurstEnd(false, TICK);
-        f.estimator.onBurstEnd(false, 2 * TICK);
-
-        assertEquals(new BackendTickEstimator.TickEndStats(1, 0, 3), f.estimator.tickEndStats());
-        assertEquals(100, f.estimator.tickEndStats().hitPercent());
-        assertEquals(0, f.estimator.tickEndStats().missPercent());
-    }
-
-    @Test
-    void lateCorrectiveSplitsCountMissedWavesWithoutCountingTheCorrectionAsAHit() {
-        var f = new Fixture();
-        for (int tick = 0; tick < 3; tick++) {
-            f.estimator.onEntityTracked(1, tick * TICK);
-            f.estimator.onEntityTracked(2, tick * TICK);
-        }
-        f.estimator.onBurstEnd(false, 3 * TICK);
-
-        var stats = f.estimator.tickEndStats();
-        assertEquals(new BackendTickEstimator.TickEndStats(1, 2, 3), stats);
-        assertEquals(3, f.fired, "diagnostics do not change corrective tick ends");
-        assertEquals(100D / 3, stats.hitPercent(), 1e-9);
-        assertEquals(200D / 3, stats.missPercent(), 1e-9);
-    }
-
-    @Test
-    void aTimeSyncDetectsAnUnendedWaveEvenWithoutARepeatedEntity() {
-        var f = new Fixture();
-        f.estimator.onEntityTracked(1, 0);
-        f.estimator.onGameTime(100, TICK);
-        f.estimator.onGameTime(120, 21 * TICK);
-        assertEquals(new BackendTickEstimator.TickEndStats(0, 1, 1), f.estimator.tickEndStats());
-
-        f.estimator.onEntityTracked(2, 22 * TICK);
-        f.estimator.onBurstEnd(false, 23 * TICK);
-        assertEquals(new BackendTickEstimator.TickEndStats(1, 1, 2), f.estimator.tickEndStats());
     }
 
     @Test

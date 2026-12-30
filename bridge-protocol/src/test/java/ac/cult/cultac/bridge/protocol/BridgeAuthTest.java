@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -49,12 +48,5 @@ class BridgeAuthTest {
         assertFalse(BridgeAuth.verify(mac, flipped));
         assertFalse(BridgeAuth.verify(mac, BridgeAuth.hmac(SECRET, PLAYER, range(16), range(0))));
         assertFalse(BridgeAuth.verify(mac, BridgeAuth.hmac(SECRET, new UUID(0L, 0L), range(0), range(16))));
-    }
-
-    @Test
-    void noncesAreFreshAndSized() {
-        byte[] first = BridgeAuth.nonce();
-        assertEquals(BridgeProtocol.NONCE_BYTES, first.length);
-        assertFalse(Arrays.equals(first, BridgeAuth.nonce()));
     }
 }

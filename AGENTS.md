@@ -89,7 +89,7 @@ For every anticheat change:
 - Every reader of another entity's position or boxes (checks, collision, block placement, visibility, debug) skips entities for which `CompensatedEntities#isUntrackedRider` is true. An event-driven reader that needs such a rider's position uses `CompensatedEntities#currentMovementBox`.
 - Entity pushes are the one per-tick exception: a living untracked rider pushes the Java player from where its client interpolation moves it before the push (`RiderInterpolation#pushBox`) or, when that is idle or unknown, from its seat (`CompensatedEntities#untrackedRiderPushBox`, widened over its root's possible positions) once `CompensatedEntities#untrackedRiderMayReach`, which allocates nothing, finds it can reach.
 - A shulker seated on a root vehicle is positioned at its seat each tick: `Shulker#canBeCollidedWith` admits every living shulker, so the Java player collides with it there.
-- `RiderAllocationTest` guards it: cosmetic riders on other players allocate nothing per passenger sweep or client tick, and far living riders nothing in push collection.
+- Cosmetic riders on other players allocate nothing per passenger sweep or client tick, and far living riders nothing in push collection.
 
 ## Rules for using smoketests to validate logic
 

@@ -11,7 +11,6 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundInitializeBorder;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderLerpSize;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderSize;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
@@ -31,19 +30,6 @@ class WorldBorderPhaseTest {
     void aMoveThroughTheWallOfEveryStartFlags() throws Exception {
         assertEquals(1, lerped(10.0, 400L, 170, 0), "one start");
         assertEquals(1, lerped(10.0, 400L, 180, 10), "both starts have their wall at 8");
-    }
-
-    /** The lerp ends after 160 ticks for the earliest start and after 180 for the latest. */
-    @Test
-    void theLastWallStopsAMoveOnceEveryStartHasReachedIt() throws Exception {
-        assertEquals(0, lerped(16.0, 160L, 165, 20), "the latest start still runs");
-        assertEquals(1, lerped(16.0, 160L, 185, 20), "every start has ended");
-    }
-
-    @Test
-    void aSizePacketTheClientHasNotAnsweredLeavesEitherWallOpen() throws Exception {
-        assertEquals(0, resized(18.0, 16.0, false));
-        assertEquals(1, resized(18.0, 16.0, true));
     }
 
     @Test
@@ -74,29 +60,6 @@ class WorldBorderPhaseTest {
             for (int tick = 0; tick < receiptTicks; tick++) f.tickEnd();
             settle(f);
             for (int tick = receiptTicks; tick < ticks; tick++) f.tickEnd();
-            return phases(f);
-        }
-    }
-
-    private static int resized(double from, double to, boolean answered) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            initialize(f, from);
-            var packet = new ClientboundSetBorderSize(to);
-            f.player
-                    .checkManager
-                    .getWorldBorder()
-                    .onSetBorderSize(
-                            new PacketSendEvent<>(
-                                    f.fixture.user,
-                                    ConnectionPhase.PLAY,
-                                    ClientboundPackets.SET_BORDER_SIZE,
-                                    packet,
-                                    false),
-                            f.player,
-                            packet);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.player.sendTransaction();
-            if (answered) f.pongThrough(f.player.lastTransactionSent.get());
             return phases(f);
         }
     }

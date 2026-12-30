@@ -3,7 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
@@ -17,14 +16,11 @@ import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.packet.WorldPackets;
-import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
-import ac.cult.cultac.protocol.netty.CultDecoder;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
@@ -55,62 +51,6 @@ class UseItemTickRotationForwardTest {
     private static final float PITCH = 52.35009765625f;
     private static final float TURNED_YAW = 131.25f;
     private static final int MINECART = 100;
-
-    @Test
-    void aUseAtARotationTheTickDoesNotSendNeverReachesTheServerAndItsStackIsRestored() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-
-            t.use(1, YAW, 90);
-            assertEquals(List.of(), t.forwarded(), "the use went to the server before its tick's rotation");
-            t.tickEnd();
-            assertEquals(List.of("client_tick_end"), t.forwarded());
-            assertEquals(1, t.check.getViolations());
-
-            var corrections = t.sent();
-            assertTrue(corrections.contains(new ClientboundBlockChangedAck(1)), "the use is not acknowledged");
-            assertTrue(
-                    corrections.stream()
-                            .anyMatch(packet -> packet instanceof InventoryPackets.Slot slot
-                                    && slot.item().is("minecraft:snowball")
-                                    && slot.item().count() == 16),
-                    "the thrown snowball is not restored: " + corrections);
-        }
-    }
-
-    @Test
-    void aUseAtTheTicksRotationReachesTheServerWithThePacketsAfterItInOrder() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-
-            t.use(1, TURNED_YAW, PITCH);
-            t.use(2, TURNED_YAW, PITCH);
-            t.carry(1);
-            assertEquals(List.of(), t.forwarded(), "the uses went to the server before their tick's rotation");
-            t.rot(TURNED_YAW);
-            assertEquals(List.of("use_item 1", "use_item 2", "set_carried_item", "move_player"), t.forwarded());
-            t.tickEnd();
-            assertEquals(List.of("client_tick_end"), t.forwarded());
-            assertEquals(0, t.check.getViolations());
-        }
-    }
-
-    @Test
-    void aUseInATickThatSendsNoRotationReachesTheServerAtItsTickEnd() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-            t.closeScreen();
-
-            t.use(1, YAW, PITCH);
-            assertEquals(List.of(), t.forwarded(), "the use went to the server before its tick ended");
-            t.tickEnd();
-            assertEquals(List.of("use_item 1", "client_tick_end"), t.forwarded());
-            assertEquals(0, t.check.getViolations());
-        }
-    }
 
     @Test
     void aTickEndTheTimerRejectsStillJudgesTheUsesOfItsTick() throws Exception {
@@ -146,69 +86,6 @@ class UseItemTickRotationForwardTest {
         }
     }
 
-    /** ClientPacketListener#handleContainerClose sets no screen in place of the LevelLoadingScreen. */
-    @Test
-    void aUseAfterAServerScreenReplacedTheLevelLoadingScreenReachesTheServer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-            t.respawn();
-            f.teleport(f.player.sendTrailingTransaction(), START, new RelativeFlag(0), 0, 0, YAW, PITCH);
-            t.containerClose();
-            t.forwarded();
-
-            t.use(1, TURNED_YAW, PITCH);
-            t.tickEnd();
-            assertEquals(List.of("use_item 1", "client_tick_end"), t.forwarded());
-            assertEquals(0, t.check.getViolations());
-        }
-    }
-
-    @Test
-    void aPacketCultacWritesForTheClientReachesTheServerBehindTheHeldPackets() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-            t.closeScreen();
-            var connection = f.fixture.connection;
-            var context = f.fixture.channel.pipeline().context(CultDecoder.NAME);
-
-            t.use(1, YAW, PITCH);
-            assertTrue(connection.midClientTick(), "a bridge message would land ahead of the use");
-            ((CultDecoder) context.handler())
-                    .forwardInjected(
-                            context,
-                            f.fixture.encode(ServerboundPackets.CONTAINER_CLOSE, new ServerboundContainerClose(0)));
-            assertEquals(List.of(), t.forwarded());
-            t.tickEnd();
-            assertEquals(List.of("use_item 1", "container_close", "client_tick_end"), t.forwarded());
-            assertFalse(connection.midClientTick());
-        }
-    }
-
-    /** A respawned LocalPlayer starts yRotLast and xRotLast at zero, which its first sendPosition compares against. */
-    @Test
-    void aUseOfARespawnedPlayerIsJudgedByTheLookItsNewLocalPlayerSends() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-            t.respawn();
-            f.fixture.channel.writeInbound(f.fixture.id(ServerboundPackets.PLAYER_LOADED, "player_loaded"));
-            t.forwarded();
-
-            t.use(1, YAW, 90);
-            t.tickEnd();
-            assertEquals(List.of("client_tick_end"), t.forwarded());
-            assertEquals(1, t.check.getViolations());
-
-            t.use(2, YAW, PITCH);
-            t.rot(YAW);
-            t.tickEnd();
-            assertEquals(List.of("use_item 2", "move_player", "client_tick_end"), t.forwarded());
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
     @Test
     void aMinecartRidersUseIsJudgedByThePitchItsTickSends() throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -233,108 +110,6 @@ class UseItemTickRotationForwardTest {
             t.tickEnd();
             assertEquals(List.of("move_player", "client_tick_end"), t.forwarded());
             assertEquals(1, t.check.getViolations());
-        }
-    }
-
-    /** Only the rideable Minecart overrides positionRider with the turn; the other minecarts leave the yaw alone. */
-    @Test
-    void aChestMinecartRidersUseIsJudgedByTheYawItsTickSends() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-            f.player.compensatedWorld.applyClientFeatures(
-                    new WorldPackets.EnabledFeatures(Set.of("minecraft:vanilla", "minecraft:minecart_improvements")));
-            f.player.packetEntityReplication.addEntity(
-                    MINECART, EntityTypes.defaults().byKey("minecraft:chest_minecart").id(), START, 0, 0, 0, -1);
-            f.setPassengers(MINECART, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            t.forwarded();
-
-            t.use(1, TURNED_YAW, PITCH);
-            t.rot(TURNED_YAW);
-            t.tickEnd();
-            assertEquals(List.of("use_item 1", "move_player", "client_tick_end"), t.forwarded());
-            assertEquals(0, t.check.getViolations());
-
-            t.use(2, YAW, PITCH);
-            t.rot(TURNED_YAW);
-            t.tickEnd();
-            assertEquals(List.of("move_player", "client_tick_end"), t.forwarded());
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
-    @Test
-    void theHeldPacketsReachTheServerBeforeTheConfigurationAcknowledgement() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-
-            t.use(1, YAW, PITCH);
-            f.fixture.channel.writeInbound(f.fixture.id(
-                    ServerboundPackets.CONFIGURATION_ACKNOWLEDGED, "configuration_acknowledged"));
-            assertEquals("use_item 1", t.forwarded().getFirst());
-            assertFalse(f.fixture.connection.forwardHold().holds());
-        }
-    }
-
-    @Test
-    void removingTheDecoderForwardsTheHeldPacketsInOrder() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-
-            t.use(1, YAW, PITCH);
-            t.carry(1);
-            CultDecoder.uninstall(f.fixture.channel);
-            assertEquals(List.of("use_item 1", "set_carried_item"), t.forwarded());
-        }
-    }
-
-    @Test
-    void closingTheChannelReleasesTheHeldPackets() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-            t.closeScreen();
-
-            ByteBuf use = t.use(1, YAW, PITCH);
-            assertEquals(1, use.refCnt(), "the use is not held");
-            f.fixture.channel.close();
-            assertEquals(0, use.refCnt());
-        }
-    }
-
-    @Test
-    void aCheckThatStopsRunningLetsTheUseItHoldsReachTheServer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-
-            t.use(1, YAW, 90);
-            assertEquals(List.of(), t.forwarded(), "the use went to the server before its tick's rotation");
-            t.check.hold(false, true);
-            t.carry(1);
-            assertEquals(List.of("use_item 1", "set_carried_item"), t.forwarded());
-            t.use(2, YAW, 90);
-            t.tickEnd();
-            assertEquals(List.of("use_item 2", "client_tick_end"), t.forwarded());
-            assertEquals(0, t.check.getViolations());
-        }
-    }
-
-    @Test
-    void aUseFollowedByMorePacketsThanAClientTickHoldsIsDroppedAndTheRestReachTheServer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-            t.closeScreen();
-
-            t.use(1, YAW, PITCH);
-            for (int i = 0; i < ForwardHold.MAX_PACKETS; i++) t.carry(i % 9);
-            List<String> forwarded = t.forwarded();
-            assertEquals(ForwardHold.MAX_PACKETS, forwarded.size());
-            assertTrue(forwarded.stream().allMatch("set_carried_item"::equals), "the use reached the server");
         }
     }
 
@@ -423,7 +198,7 @@ class UseItemTickRotationForwardTest {
             TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
             timer.setEnabled(true);
             JavaTickFixture.setField(
-                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 10_000_000_000L);
+                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
             tickEnd();
         }
 

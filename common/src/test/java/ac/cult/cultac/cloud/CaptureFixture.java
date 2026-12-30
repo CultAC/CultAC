@@ -81,6 +81,7 @@ final class CaptureFixture implements AutoCloseable {
         OfflineCultTestBootstrap.installConfig();
         manager.configureTransport(
                 TestProtocolRuntime.create(DATA), () -> {}, () -> CompletableFuture.completedFuture(null));
+        TestProtocolRuntime.share(manager.dispatcher());
         manager.dispatcher().register(routes);
         var pipeline = channel.pipeline();
         if (host == Host.PROXY) {

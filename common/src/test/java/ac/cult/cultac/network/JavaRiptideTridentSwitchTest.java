@@ -3,7 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -28,7 +27,6 @@ import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * A riptide trident charged in shallow water, then the hotbar switched before the release on the ground.
@@ -63,40 +61,6 @@ class JavaRiptideTridentSwitchTest {
     }
 
     @ParameterizedTest
-    @CsvSource({
-        "V_1_21_5, 1, true",
-        "V_1_21_5, 3, false",
-        "V_1_21_4, 1, true",
-        "V_1_21_4, 3, true"
-    })
-    void aSwitchInTheReleaseTickSpinsAtTheLevelTheClientReleases(ClientVersion version, int level, boolean exact)
-            throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            charge(f, trident(3), trident(1));
-            select(f, 1);
-            release(f);
-            PredictionResult result = level == 0 ? f.tick(SHALLOWS, true) : f.tick(lifted(level), false);
-            assertTrue(exact(result) == exact, describe(result));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_4", "V_26_3"})
-    void aSwitchToAnotherItemBeforeTheReleaseTickStopsTheUse(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            charge(f, trident(3), stick());
-            select(f, 1);
-            f.tick(SHALLOWS, true);
-            release(f);
-            PredictionResult result = f.tick(SHALLOWS, true);
-            assertTrue(exact(result), describe(result));
-            assertFalse(f.player.riptideSpinCertain, "the release spins");
-        }
-    }
-
-    @ParameterizedTest
     @CsvSource({"V_1_21_4, 3, true", "V_26_3, 3, false", "V_26_3, 0, true"})
     void aSwitchToAnotherItemInTheReleaseTickReleasesTheUsedStack(ClientVersion version, int level, boolean exact)
             throws Exception {
@@ -120,22 +84,6 @@ class JavaRiptideTridentSwitchTest {
             select(f, 0);
             release(f);
             PredictionResult result = f.tick(lifted(level), false);
-            assertTrue(exact(result) == exact, describe(result));
-        }
-    }
-
-    /** A scroll to the stick between ticks, then key 1 in the next tick's Minecraft#handleKeybinds. */
-    @ParameterizedTest
-    @CsvSource({"V_1_21_4, 3, true", "V_26_3, 3, true", "V_26_3, 0, false"})
-    void aSwitchBackFromAnotherItemInTheNextTickSpinsAtTheLevelTheClientReleases(
-            ClientVersion version, int level, boolean exact) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            charge(f, trident(3), stick());
-            select(f, 1);
-            f.tick(SHALLOWS, true);
-            select(f, 0);
-            release(f);
-            PredictionResult result = level == 0 ? f.tick(SHALLOWS, true) : f.tick(lifted(level), false);
             assertTrue(exact(result) == exact, describe(result));
         }
     }

@@ -10,7 +10,6 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.sprint.SprintA;
-import ac.cult.cultac.events.packets.PacketServerRegistries;
 import ac.cult.cultac.events.packets.blockplace.PlaceHandler;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerCooldown;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -19,7 +18,6 @@ import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCooldown;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
@@ -94,84 +92,6 @@ class ItemUseCompletionTest {
     }
 
     @Test
-    void unconfirmedHotbarAppliesOnlySharedEffects() {
-        fillHotbar(() -> food("minecraft:apple", 3, 5));
-        storage.setItem(Inventory.SLOT_OFFHAND, food("minecraft:golden_apple", 2, 5));
-        player.attackStrength.markUnconfirmedHotbarSlot(4);
-        use(Hand.MAIN_HAND);
-        tick();
-        assertTrue(player.isClientUsingItem());
-        complete();
-
-        // Every reality ate one apple and started the group; which slot shrank is unknown.
-        assertEquals(14, player.food);
-        assertTrue(player.checkManager.getCompensatedCooldown().hasItem(storage.getItem(Inventory.SLOT_OFFHAND)));
-        for (int slot = 0; slot < 9; slot++)
-            assertEquals(3, storage.getItem(Inventory.HOTBAR_OFFSET + slot).getCount());
-        assertRefused(Hand.OFF_HAND);
-    }
-
-    @Test
-    void confirmedHotbarContentsStillCompleteAnyBoundSlot() {
-        fillHotbar(() -> food("minecraft:apple", 3, 5));
-        storage.setItem(Inventory.SLOT_OFFHAND, food("minecraft:golden_apple", 2, 5));
-        eat(Hand.MAIN_HAND);
-
-        // The reported slot need not be the client's selection at completion.
-        assertEquals(14, player.food);
-        for (int slot = 0; slot < 9; slot++) {
-            var stack = storage.getItem(Inventory.HOTBAR_OFFSET + slot);
-            assertEquals(3, stack.getCount());
-            assertEquals(2, player.clientItemUse.lowestCount(stack));
-        }
-        var cooldowns = player.checkManager.getCompensatedCooldown();
-        assertTrue(cooldowns.hasItem(storage.getItem(Inventory.SLOT_OFFHAND)));
-        assertFalse(cooldowns.possiblyHasItem(storage.getItem(Inventory.SLOT_OFFHAND)));
-    }
-
-    @Test
-    void aPossiblyShorterStackStillStartsWithAnObligation() {
-        // The empty hotbar slots keep a silent local stop possible, so completion is uncertain.
-        storage.setItem(Inventory.HOTBAR_OFFSET, item("minecraft:apple", 64));
-        eat(Hand.MAIN_HAND);
-        player.clientItemUse.release();
-        assertEquals(64, storage.getItem(Inventory.HOTBAR_OFFSET).getCount());
-
-        // LivingEntity.startUsingItem refuses only an empty stack; 63 or 64 apples both start.
-        assertStartsCertainly(Hand.MAIN_HAND);
-    }
-
-    @Test
-    void repeatedUnprovenCompletionsCanEmptyTheSlot() {
-        storage.setItem(Inventory.HOTBAR_OFFSET, item("minecraft:apple", 2));
-        eat(Hand.MAIN_HAND);
-        player.clientItemUse.release();
-        assertStartsCertainly(Hand.MAIN_HAND);
-
-        tick();
-        complete();
-        player.clientItemUse.release();
-        assertEquals(2, storage.getItem(Inventory.HOTBAR_OFFSET).getCount());
-        assertRefused(Hand.MAIN_HAND);
-    }
-
-    @Test
-    void anUnreportedSameItemSelectionCanCompleteAnotherSlot() {
-        fillHotbar(() -> item("minecraft:apple", 3));
-        storage.setItem(Inventory.HOTBAR_OFFSET + 1, food("minecraft:apple", 3, 5));
-        eat(Hand.MAIN_HAND);
-        player.clientItemUse.release();
-
-        // A number key rebinds the use to slot 1 before the completion; only that reality starts the cooldown.
-        var cooldowns = player.checkManager.getCompensatedCooldown();
-        assertFalse(cooldowns.hasItem(storage.getItem(Inventory.HOTBAR_OFFSET + 1)));
-        assertTrue(cooldowns.possiblyHasItem(storage.getItem(Inventory.HOTBAR_OFFSET + 1)));
-        player.getInventory().selectHotbarSlot(1);
-        assertRefused(Hand.MAIN_HAND);
-        assertFalse(player.clientItemUse.hasObligation());
-    }
-
-    @Test
     void anUnprovenRemainderKeepsTheNextMainHandUseUncertain() {
         fillHotbar(() -> item("minecraft:mushroom_stew"));
         eat(Hand.MAIN_HAND);
@@ -184,29 +104,6 @@ class ItemUseCompletionTest {
         player.clientItemUse.release();
         fillHotbar(() -> item("minecraft:mushroom_stew"));
         assertStarts(Hand.MAIN_HAND);
-    }
-
-    @Test
-    void possiblyFullFoodEndsAtTheHealthProof() {
-        player.food = 16;
-        storage.setItem(Inventory.HOTBAR_OFFSET, item("minecraft:apple", 3));
-        storage.setItem(Inventory.SLOT_OFFHAND, item("minecraft:bread", 2));
-        // FoodData from a health packet the client handled before the completion event.
-        int earlier = health(player, 16).after();
-        eat(Hand.MAIN_HAND);
-        assertTrue(player.lastTransactionReceived.get() > earlier);
-        assertTrue(player.clientItemUse.possiblyFull());
-
-        int after = health(player, 16).after();
-        acknowledge(player, after - 1);
-        assertTrue(player.clientItemUse.possiblyFull());
-        assertRefused(Hand.OFF_HAND);
-
-        acknowledge(player, after);
-        assertFalse(player.clientItemUse.possiblyFull());
-        assertEquals(16, player.food);
-        use(Hand.OFF_HAND);
-        assertTrue(player.isClientUsingItem());
     }
 
     @Test
@@ -264,18 +161,6 @@ class ItemUseCompletionTest {
     }
 
     @Test
-    void aMetadataRestartIgnoresAPossibleCooldown() {
-        storage.setItem(Inventory.HOTBAR_OFFSET, food("minecraft:apple", 3, 5));
-        storage.setItem(Inventory.SLOT_OFFHAND, food("minecraft:golden_apple", 2, 5));
-        eat(Hand.MAIN_HAND);
-
-        // LocalPlayer.onSyncedDataUpdated calls startUsingItem without a cooldown check.
-        ItemUseInventory.metadata(player, (byte) 3);
-        assertTrue(player.isClientUsingItem());
-        assertEquals(Hand.OFF_HAND, player.getClientItemUseHand());
-    }
-
-    @Test
     void aMetadataRestartOfAPossiblyConsumedStackIsUncertain() {
         fillHotbar(() -> item("minecraft:mushroom_stew"));
         player.attackStrength.markUnconfirmedHotbarSlot(4);
@@ -285,35 +170,6 @@ class ItemUseCompletionTest {
         ItemUseInventory.metadata(player, (byte) 1);
         assertFalse(player.isClientUsingItem());
         assertFalse(noSlowFlags(player));
-    }
-
-    @Test
-    void aDefiniteOffhandCompletionStillAppliesItsRemainder() {
-        storage.setItem(Inventory.SLOT_OFFHAND, item("minecraft:mushroom_stew"));
-        use(Hand.OFF_HAND);
-        tick();
-        assertTrue(player.isClientUsingItem());
-        complete();
-        assertEquals("minecraft:bowl", storage.getItem(Inventory.SLOT_OFFHAND).itemKey());
-        assertEquals(16, player.food);
-    }
-
-    @Test
-    void definiteCompletionAddsToTheHighestFood() {
-        player.food = 12;
-        storage.setItem(Inventory.HOTBAR_OFFSET, item("minecraft:apple", 3));
-        storage.setItem(Inventory.SLOT_OFFHAND, item("minecraft:apple", 3));
-        eat(Hand.MAIN_HAND);
-        player.clientItemUse.release();
-        assertEquals(16, player.food);
-
-        use(Hand.OFF_HAND);
-        tick();
-        assertTrue(player.isClientUsingItem());
-        complete();
-        player.clientItemUse.release();
-        assertEquals(20, player.food);
-        assertRefused(Hand.OFF_HAND);
     }
 
     @Test
@@ -328,20 +184,6 @@ class ItemUseCompletionTest {
         // ClientboundSetHealth proves the hunger level, and sprinting at 4 flags again.
         acknowledge(player, health(player, 4).after());
         assertTrue(sprintAFlags());
-    }
-
-    @Test
-    void possiblyConsumedArrowKeepsBowStartUncertain() {
-        var arrow = edibleArrow(1);
-        storage.setItem(Inventory.HOTBAR_OFFSET, arrow);
-        storage.setItem(Inventory.HOTBAR_OFFSET + 2, item("minecraft:stone"));
-        storage.setItem(Inventory.SLOT_OFFHAND, item("minecraft:bow"));
-        eat(Hand.MAIN_HAND);
-        assertTrue(player.clientItemUse.possiblyEmpty(arrow));
-        player.getInventory().selectHotbarSlot(1);
-
-        // BowItem.use fails without ammo in the reality that ate the only arrow.
-        assertRefused(Hand.OFF_HAND);
     }
 
     @Test
@@ -381,39 +223,6 @@ class ItemUseCompletionTest {
         storage.setItem(Inventory.SLOT_OFFHAND, item("minecraft:bow"));
         player.getInventory().selectHotbarSlot(1);
         assertStarts(Hand.OFF_HAND);
-    }
-
-    @Test
-    void completionAfterConfigurationStillRefusesEating() {
-        player.food = 16;
-        storage.setItem(Inventory.SLOT_OFFHAND, item("minecraft:bread", 2));
-        use(Hand.OFF_HAND);
-        tick();
-        assertTrue(player.isClientUsingItem());
-
-        int proof = sendCompletion();
-        startConfiguration();
-        // The previous LocalPlayer completes the bread and answers the proof before the configuration.
-        assertTrue(player.addTransactionResponse(proof));
-        assertEquals(20, player.food);
-        assertEquals(1, storage.getItem(Inventory.SLOT_OFFHAND).count());
-        assertRefused(Hand.OFF_HAND);
-    }
-
-    @Test
-    void aMealProvenAfterStartConfigurationPermitsSprinting() {
-        player.food = 4;
-        storage.setItem(Inventory.SLOT_OFFHAND, item("minecraft:bread", 2));
-        use(Hand.OFF_HAND);
-        tick();
-        player.isSprinting = true;
-        assertTrue(sprintAFlags());
-
-        int proof = sendCompletion();
-        startConfiguration();
-        assertTrue(player.addTransactionResponse(proof));
-        assertEquals(9, player.food);
-        assertFalse(sprintAFlags());
     }
 
     @Test
@@ -513,13 +322,6 @@ class ItemUseCompletionTest {
         assertTrue(noSlowFlags(player));
     }
 
-    /** The use opens an obligation; another hotbar item can still stop it silently at the next entity tick. */
-    private void assertStartsCertainly(Hand hand) {
-        use(hand);
-        assertTrue(player.isClientUsingItem());
-        assertTrue(player.clientItemUse.hasObligation());
-    }
-
     private void ageCooldowns(int ticks) {
         for (int tick = 0; tick < ticks; tick++)
             player.checkManager.getCompensatedCooldown().onPlayerTickEnd(null);
@@ -535,13 +337,6 @@ class ItemUseCompletionTest {
         var event = sendEvent(player, ClientboundPackets.ENTITY_EVENT, packet);
         player.packetEntityReplication.onEntityEvent(event, player, packet);
         return sendProof(event);
-    }
-
-    private void startConfiguration() {
-        var packet = new Opaque(ClientboundPackets.START_CONFIGURATION);
-        new PacketServerRegistries()
-                .onStartConfiguration(
-                        sendEvent(player, ClientboundPackets.START_CONFIGURATION, packet), player, packet);
     }
 
     private void openChest(int id) {

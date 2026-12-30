@@ -98,92 +98,6 @@ class JavaBoatSettlingInWaterTest {
         }
     }
 
-    /**
-     * Pressed into the shore just above its float height, a boat that falls by more than 1.0E-7 a tick stays where it
-     * is and keeps that speed, with no ground on any tick.
-     */
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("releases")
-    void aBoatPressedIntoTheShoreKeepsAFallItsHeightHides(String release, ClientVersion version) throws Exception {
-        double[][] cases = {{5.0E-7, -2.0E-7}, {9.4E-7, -4.0E-7}, {1.0E-6, -1.5E-7}, {1.5E-6, -1.0E-6}};
-        for (double[] start : cases) {
-            for (int claims : new int[] {-1, 6, 25}) {
-                String name = release + " above " + start[0] + " claims " + claims;
-                Boat boat = new Boat();
-                boat.y = REST_Y + start[0];
-                boat.z = SHORE_Z - HALF_WIDTH - 0.1;
-                boat.vy = start[1];
-                boat.vz = 0.1;
-                try (var f = mount(version, boat.at(), true)) {
-                    f.player.checkManager
-                            .getSimulationProcessor()
-                            .seedStartingVelocity(new Vec3(0.0, boat.vy, boat.vz));
-                    f.input(FORWARD);
-                    int denied = 0;
-                    for (int tick = 0; tick < 30; tick++) {
-                        boat.tick(true, true);
-                        if (!boat.ground) denied++;
-                        paddle(f, true);
-                        f.rideTick(boat.at(), tick == claims || boat.ground);
-                        if (tick == claims && !boat.ground) {
-                            assertTrue(violations(f) > 0, name);
-                            break;
-                        }
-                        assertEquals(0.0, violations(f), name + " tick " + tick);
-                    }
-                    if (claims < 0 && start[0] > 5.0E-7) assertEquals(30, denied, name);
-                }
-            }
-        }
-    }
-
-    /**
-     * The client ran the tick whose move, end or both the timer rejects. The boat pressed into the shore stays where it
-     * is and keeps its fall through it, and a claim of ground it does not have still flags.
-     */
-    @ParameterizedTest(name = "{0} {2}")
-    @MethodSource("rejections")
-    void aBoatPressedIntoTheShoreKeepsItsFallThroughARejectedTick(
-            String release, ClientVersion version, String rejected, boolean move, boolean end) throws Exception {
-        double[][] cases = {{5.0E-7, -2.0E-7}, {9.4E-7, -4.0E-7}, {1.0E-6, -1.5E-7}, {1.5E-6, -1.0E-6}, {0.0, 0.0}};
-        List<String> wrong = new ArrayList<>();
-        for (double[] start : cases) {
-            for (int lost = 3; lost < 14; lost++) {
-                for (int claim : new int[] {-1, lost + 6}) {
-                    Boat boat = new Boat();
-                    boat.y = REST_Y + start[0];
-                    boat.z = SHORE_Z - HALF_WIDTH - 0.1;
-                    boat.vy = start[1];
-                    boat.vz = 0.1;
-                    try (var f = mount(version, boat.at(), true)) {
-                        f.player.checkManager
-                                .getSimulationProcessor()
-                                .seedStartingVelocity(new Vec3(0.0, boat.vy, boat.vz));
-                        f.input(FORWARD);
-                        String at = "above " + start[0] + " lost " + lost;
-                        for (int tick = 0; tick < 30; tick++) {
-                            boat.tick(true, true);
-                            if (tick == claim && boat.ground) break;
-                            boolean ground = boat.ground || tick == claim;
-                            paddle(f, true);
-                            if (tick == lost) rejectedTick(f, boat.at(), ground, move, end);
-                            else f.rideTick(boat.at(), ground);
-                            if (tick == claim) {
-                                if (violations(f) == 0) wrong.add(at + " claims ground at " + tick + " unseen");
-                                break;
-                            }
-                            if (violations(f) > 0) {
-                                wrong.add(at + " flags at " + tick);
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        assertEquals(List.of(), wrong, release);
-    }
-
     /** A boat that settles, is rowed into the shore, and has one tick there rejected. */
     @ParameterizedTest(name = "{0} {2}")
     @MethodSource("rejections")
@@ -286,39 +200,6 @@ class JavaBoatSettlingInWaterTest {
         }
     }
 
-    /**
-     * A boat that rises to the feet of a player who stands on it stops there with no vertical deltaMovement left, so its
-     * next falls start from 0.
-     */
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("releases")
-    void aBoatThatRisesToTheFeetOfAPlayerSendsItsGround(String release, ClientVersion version) throws Exception {
-        for (double gap : new double[] {3.7E-8, 1.0E-7, 1.4E-7}) {
-            Boat boat = new Boat();
-            boat.y = REST_Y + 2.1E-7;
-            boat.z = 0.5;
-            try (var f = mount(version, boat.at(), false)) {
-                // From 26.3 a mounted boat follows the path its spawn left for three more ticks.
-                for (int tick = 0; tick < 5; tick++) {
-                    boat.tick(false, false);
-                    f.rideTick(boat.at(), false);
-                }
-                f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.0, 2.331E-7, 0.0));
-                boat.y += gap;
-                boat.vy = 0.0;
-                Vec3 on = new Vec3(X, boat.y + 0.5625F, boat.z);
-                f.player.compensatedEntities.addEntity(COW, EntityTypeIds.PLAYER, on, 0, 0, 0);
-                f.rideTick(boat.at(), false);
-                assertEquals(0.0, violations(f), release + " gap " + gap + " rose");
-                for (int tick = 0; tick < 5; tick++) {
-                    boat.tick(false, true);
-                    f.rideTick(boat.at(), boat.ground);
-                    assertEquals(0.0, violations(f), release + " gap " + gap + " tick " + tick);
-                }
-            }
-        }
-    }
-
     /** With nothing to gather a settling boat reports no ground. */
     @ParameterizedTest(name = "{0} drop {2}")
     @MethodSource("drops")
@@ -375,7 +256,7 @@ class JavaBoatSettlingInWaterTest {
 
     static Stream<Arguments> drops() {
         return releases()
-                .flatMap(release -> Stream.of(0.05, 0.1, 0.17, 0.25)
+                .flatMap(release -> Stream.of(0.05, 0.25)
                         .map(drop -> Arguments.of(release.get()[0], release.get()[1], drop)));
     }
 

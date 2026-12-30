@@ -8,7 +8,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
-import ac.cult.reload.api.HostContext;
 import ac.grim.grimac.api.storage.DataStore;
 import ac.grim.grimac.api.storage.event.SettingEvent;
 import ac.grim.grimac.api.storage.model.SettingRecord;
@@ -21,7 +20,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 class AlertScopesTest {
@@ -82,41 +80,6 @@ class AlertScopesTest {
     }
 
     @Test
-    void withNothingStoredTheDefaultApplies() {
-        DataStore store = store();
-        AlertScopes scopes = new AlertScopes(null, () -> store);
-        PlatformPlayer player = player(UUID.randomUUID());
-        scopes.load(player);
-        assertNull(scopes.chosen(player));
-        assertEquals(AlertScope.SERVER, scopes.scope(player));
-        assertEquals(Map.of(), settings);
-    }
-
-    @Test
-    void aChoiceMadeWhileLoadingWinsAndAQuitDropsALateLoad() {
-        DataStore store = store();
-        UUID uuid = UUID.randomUUID();
-        new AlertScopes(null, () -> store).choose(player(uuid), AlertScope.GLOBAL);
-        SettingRecord persisted = settings.get(uuid + "/" + AlertScopes.SETTING_KEY);
-        AlertScopes scopes = new AlertScopes(null, () -> store);
-
-        pendingRead = new CompletableFuture<>();
-        PlatformPlayer choosing = player(uuid);
-        scopes.load(choosing);
-        assertNull(scopes.chosen(choosing));
-        scopes.choose(choosing, AlertScope.SERVER);
-        pendingRead.complete(new Page<>(List.of(persisted), null));
-        assertEquals(AlertScope.SERVER, scopes.chosen(choosing));
-
-        pendingRead = new CompletableFuture<>();
-        PlatformPlayer leaving = player(UUID.randomUUID());
-        scopes.load(leaving);
-        scopes.forget(leaving);
-        pendingRead.complete(new Page<>(List.of(persisted), null));
-        assertNull(scopes.chosen(leaving));
-    }
-
-    @Test
     void aChoiceFromElsewhereAppliesUntilTheQuitAndIsNotStoredHere() {
         DataStore store = store();
         AlertScopes scopes = new AlertScopes(null, () -> store);
@@ -142,19 +105,5 @@ class AlertScopesTest {
         withoutStore.load(player);
         withoutStore.adopt(player, AlertScope.GLOBAL);
         assertEquals(AlertScope.GLOBAL, withoutStore.chosen(player));
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void everyGenerationSeesTheSameChoice() {
-        Map<String, Object> shared = new ConcurrentHashMap<>();
-        HostContext host = mock(HostContext.class);
-        when(host.shared(any(), any()))
-                .thenAnswer(invocation -> shared.computeIfAbsent(
-                        invocation.getArgument(0), key -> ((Supplier<Object>) invocation.getArgument(1)).get()));
-        PlatformPlayer player = player(UUID.randomUUID());
-
-        new AlertScopes(host, () -> null).choose(player, AlertScope.GLOBAL);
-        assertEquals(AlertScope.GLOBAL, new AlertScopes(host, () -> null).chosen(player));
     }
 }

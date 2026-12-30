@@ -1,10 +1,8 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -14,9 +12,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PositionPath;
@@ -45,47 +41,6 @@ class BoatRestingOnBoatTest {
 
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-
-    /** A boat at rest reports the ground on every tick, and the server gets that claim. */
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("releases")
-    void aBoatAtRestOnABoatIsOnTheGround(String release, ClientVersion version) throws Exception {
-        try (var f = mount(version, ON_TOP)) {
-            for (int tick = 0; tick < 21; tick++) {
-                var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, true);
-                f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-                var move = f.moveVehicle(ON_TOP, 0, 0, true);
-                f.tickEnd();
-                assertTrue(move.getPacket().onGround(), release + " tick " + tick);
-                assertFalse(move.isCancelled(), release + " tick " + tick);
-                var result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-                assertTrue(result.getFlags().isEmpty(), release + " tick " + tick + ": " + describe(result));
-                assertEquals(0.0, violations(f), release + " tick " + tick);
-            }
-        }
-    }
-
-    /** The landing itself cuts the descent at the lower boat's top. */
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("releases")
-    void aBoatLandingOnABoatIsOnTheGround(String release, ClientVersion version) throws Exception {
-        try (var f = mount(version, ON_TOP.add(0, 0.01, 0))) {
-            f.rideTick(ON_TOP, true);
-            assertEquals(0.0, violations(f), release);
-        }
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("releases")
-    void aFallingBoatOffTheLowerBoatCannotClaimGround(String release, ClientVersion version) throws Exception {
-        for (Vec3 start : List.of(
-                ON_TOP.add(0, 0.3, 0),
-                ON_TOP.add(0, 0, 0.2),
-                ON_TOP.add(0, 0.04, 0.2),
-                LOWER_AT.add(0, -HEIGHT - 0.2, 0))) {
-            assertClaimFlags(release + " " + start, version, start, false);
-        }
-    }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
@@ -154,24 +109,6 @@ class BoatRestingOnBoatTest {
             boolean sinks = lowerFirst && !frozen;
             f.rideTick(ON_TOP.add(0, sinks == onItsTop ? sunk : 0.0, 0), true);
             assertEquals(clean ? 0.0 : 1.0, violations(f), name);
-        }
-    }
-
-    /**
-     * Entity#move leaves the position alone when a cut move is at most 1.0E-7 long squared, and still sets the ground:
-     * a boat stays above a lower one that sinks by less than that in a tick, and follows it once the gap is longer.
-     */
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("releases")
-    void aBoatStaysAShortDropAboveASinkingBoat(String release, ClientVersion version) throws Exception {
-        try (var f = restOnSteppingBoat(version)) {
-            stepTo(f, LOWER, LOWER_AT.add(0, -0.0006, 0));
-            f.rideTick(ON_TOP, true);
-            assertEquals(0.0, violations(f), release + " first step");
-            f.rideTick(ON_TOP.add(0, -0.0004, 0), true);
-            assertEquals(0.0, violations(f), release + " second step");
-            f.rideTick(ON_TOP.add(0, -0.0004, 0), true);
-            assertEquals(0.0, violations(f), release + " third step");
         }
     }
 

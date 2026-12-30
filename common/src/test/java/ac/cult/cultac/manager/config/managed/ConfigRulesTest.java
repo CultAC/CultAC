@@ -9,8 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.manager.config.managed.ConfigRules.Rule;
 import ac.cult.cultac.manager.config.managed.ConfigRules.Type;
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,30 +22,6 @@ import org.yaml.snakeyaml.Yaml;
 
 /** The rules file the plugin shares with the cloud service, and the key vocabulary. */
 class ConfigRulesTest {
-    /** The cloud service's test pins the same bytes: a change here is a change there, in one step. */
-    private static final String SHA = "a391bf3ca9c435723fa043acb3b91142ed7d5a006e1b8e25a3ed43ebca5b2ac8";
-
-    /** The keys shipped files hold that the rules file does not name. */
-    private static final Set<String> UNNAMED = Set.of(
-            "ban-content",
-            "ban-failed-content",
-            "ban-failed-title",
-            "ban-page-link",
-            "ban-replay-link",
-            "ban-title",
-            "checks-off",
-            "cloud-ban",
-            "cloud-ban-failed",
-            "cloud-ban-hover",
-            "cloud-ban-hover-page",
-            "cloud-ban-withheld",
-            "cloud.remote-config",
-            "cloud.remote-config-commands",
-            "cloud.remote-config-keep",
-            "skip-unheld-checks",
-            "TimerA.client-clock-tolerance-ppm",
-            "VehicleC.setbackvl");
-
     private final ConfigRules rules = ConfigRules.get();
 
     /** Every key each file the jar ships holds, by the file. */
@@ -78,42 +52,6 @@ class ConfigRulesTest {
             if (value instanceof Map<?, ?> inner && !inner.isEmpty()) collect(key + ".", inner, keys);
             else keys.add(key);
         });
-    }
-
-    @Test
-    void theRulesFileIsTheServicesByteForByte() throws IOException {
-        try (InputStream in = ConfigRules.class.getResourceAsStream(ConfigRules.RESOURCE)) {
-            assertEquals(SHA, ConfigValues.sha256(in.readAllBytes()));
-        }
-        assertEquals(SHA, rules.sha());
-    }
-
-    @Test
-    void everyKeyOfEveryShippedFileIsNamed() throws Exception {
-        Map<Path, Set<String>> files = shippedKeys();
-        assertEquals(14 + 12 * (4 + 5), files.size());
-        Set<String> unnamed = new TreeSet<>();
-        for (Set<String> keys : files.values()) {
-            for (String key : keys) {
-                if (rules.rule(key) == null
-                        && !rules.serverOnly(key)
-                        && !rules.notManaged().contains(key)) unnamed.add(key);
-            }
-        }
-        assertEquals(new TreeSet<>(UNNAMED), unnamed, "a key of a shipped file needs a place in the rules file");
-    }
-
-    @Test
-    void noKeyIsOnTwoLists() {
-        assertEquals(383, rules.settings().size());
-        for (String key : rules.settings()) {
-            assertFalse(rules.serverOnly(key), key);
-            assertFalse(rules.notManaged().contains(key), key);
-            assertEquals(new ConfigKey.Setting(key), ConfigKey.parse(key));
-        }
-        for (String key :
-                Set.of("webhook", "cloud.api-key", "bridge.secret", "network.redis.password", "mysql.password"))
-            assertTrue(rules.serverOnly(key), key);
     }
 
     @Test

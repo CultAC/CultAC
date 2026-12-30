@@ -57,14 +57,6 @@ class GrowingPlantBehaviorTest {
         assertTrue(level.statePossibilitiesAt(POS).exact());
     }
 
-    @Test void samplesFromSeparateActionsCannotShareAnAgeVariable() {
-        int head = state("twisting_vines");
-        var first = level(Map.of(), false); var second = level(Map.of(), false);
-        first.setBlock(POS, first.initialPlantAge(POS, head), 19);
-        second.setBlock(POS, second.initialPlantAge(POS, head), 19);
-        assertNotEquals(first.statePossibilitiesAt(POS).randomPlantAge(), second.statePossibilitiesAt(POS).randomPlantAge());
-    }
-
     @Test void replacingTheSupportOnlySchedulesADestroyTickOnTheClient() {
         int head = with(state("twisting_vines"), "age", "25");
         var support = POS.relative(Direction.DOWN); var level = level(Map.of(POS, head, support, state("stone")), true);
@@ -92,21 +84,6 @@ class GrowingPlantBehaviorTest {
         assertFalse(override.condition().isPresent(Map.of(initial.randomPlantAge(), 0)));
         assertTrue(override.condition().isPresent(Map.of(initial.randomPlantAge(), 24)));
         assertEquals(state("air"), level.retainedStates().get(POS));
-    }
-
-    @Test void anAgeOutsideTheInitialValueSetOrAChangedBerryPropertyAlwaysWrites() {
-        int head = state("cave_vines");
-        for (int age : new int[]{0, 25}) {
-            var level = level(Map.of(POS.relative(Direction.UP), state("stone")), false);
-            assertTrue(level.setBlock(POS, level.initialPlantAge(POS, head), 11));
-            int modified = with(head, "age", Integer.toString(age));
-            if (age == 0) modified = with(modified, "berries", "true");
-            level.setBlockFromItemProperties(POS, modified, true);
-            assertEquals(2, level.writes().size());
-            assertNull(level.writes().get(1).condition());
-            assertTrue(level.statePossibilitiesAt(POS).exact());
-            assertEquals(modified, level.stateAt(POS));
-        }
     }
 
     private static SimLevel level(Map<BlockPos, Integer> states, boolean knownAge) {

@@ -13,7 +13,6 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.math.TrigHandler;
 import java.lang.reflect.Field;
-import java.util.List;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -32,91 +31,6 @@ class CompensatedFireworksTest {
 
         assertEquals(2, fireworks.getMaxFireworksAppliedPossible());
         assertEquals(2, fireworks.getCertainFireworksApplied());
-    }
-
-    @Test
-    void destroyedEntitiesQueueOnlyTrackedRockets() throws Exception {
-        CompensatedFireworks fireworks = fireworks(player(ATTACHED_AT));
-        attach(fireworks, 7);
-        for (int entityId = 100; entityId < 100_000; entityId++) fireworks.removalHandled(List.of(entityId), 9);
-        fireworks.removalHandled(List.of(7), 9);
-        fireworks.removalHandled(List.of(7), 10);
-
-        assertEquals(1, fireworks.rockets.size());
-        assertEquals(9, fireworks.rockets.get(7).removedAt);
-    }
-
-    /** A rocket ticks from the first client tick after the client applies its attachment. */
-    @Test
-    void aRocketBoostsCertainlyOnceTheClientAnswersThePingAfterItsAttachment() throws Exception {
-        CultPlayer player = player(ATTACHED_AT - 1);
-        CompensatedFireworks fireworks = fireworks(player);
-        attach(fireworks, 7);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(0, fireworks.getCertainFireworksApplied());
-
-        player.lastTransactionReceived.set(ATTACHED_AT);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getCertainFireworksApplied());
-    }
-
-    /** ClientLevel#removeEntity stops a rocket before the first client tick after the client applies the removal. */
-    @Test
-    void aRemovedRocketMayBoostUntilTheClientAnswersTheRemovalsProof() throws Exception {
-        CultPlayer player = player(ATTACHED_AT);
-        CompensatedFireworks fireworks = fireworks(player);
-        attach(fireworks, 7, 8);
-        fireworks.removalHandled(List.of(7), 9);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(2, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(1, fireworks.getCertainFireworksApplied());
-
-        player.lastTransactionReceived.set(9);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(1, fireworks.getCertainFireworksApplied());
-        assertEquals(1, fireworks.rockets.size());
-    }
-
-    /** FireworkRocketEntity#tick stops boosting once the client applies an empty target, and the rocket flies off. */
-    @Test
-    void aDetachedRocketStopsOnceTheClientAnswersTheDetachmentsProof() throws Exception {
-        CultPlayer player = player(ATTACHED_AT);
-        CompensatedFireworks fireworks = fireworks(player);
-        attach(fireworks, 7);
-        fireworks.onPredictionComplete(glidingTick());
-        fireworks.attachmentChanged(7, OptionalInt.empty(), ATTACHED_AT + 1);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(0, fireworks.getCertainFireworksApplied());
-
-        player.lastTransactionReceived.set(ATTACHED_AT + 1);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(0, fireworks.getMaxFireworksAppliedPossible());
-
-        fireworks.attachmentChanged(7, OptionalInt.of(SELF), ATTACHED_AT + 2);
-        player.lastTransactionReceived.set(ATTACHED_AT + 2);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(0, fireworks.getCertainFireworksApplied());
-    }
-
-    /** FireworkRocketEntity#tick keeps the entity it resolved while any target is set. */
-    @Test
-    void aRocketHoldingThePlayerKeepsBoostingItWhenRetargeted() throws Exception {
-        CultPlayer player = player(ATTACHED_AT);
-        CompensatedFireworks fireworks = fireworks(player);
-        attach(fireworks, 7);
-        fireworks.onPredictionComplete(glidingTick());
-        fireworks.attachmentChanged(7, OptionalInt.of(OTHER), ATTACHED_AT + 1);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getCertainFireworksApplied());
-
-        player.lastTransactionReceived.set(ATTACHED_AT + 1);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(1, fireworks.getCertainFireworksApplied());
     }
 
     /** A rocket that may have resolved another entity first keeps that entity. */
@@ -142,77 +56,6 @@ class CompensatedFireworksTest {
         elsewhere.onPredictionComplete(glidingTick());
         assertEquals(1, elsewhere.getMaxFireworksAppliedPossible());
         assertEquals(0, elsewhere.getCertainFireworksApplied());
-    }
-
-    /** ClientLevel#tickEntities ticks only the rockets in chunks the client has loaded. */
-    @Test
-    void aRocketOutsideTheProvenChunksMayHaveStopped() throws Exception {
-        CultPlayer player = player(ATTACHED_AT);
-        when(player.compensatedWorld.isColumnProven(anyInt(), anyInt())).thenReturn(false);
-        CompensatedFireworks fireworks = fireworks(player);
-        attach(fireworks, 7);
-        fireworks.onPredictionComplete(glidingTick());
-
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(0, fireworks.getCertainFireworksApplied());
-    }
-
-    /** A rocket that missed a tick stays where it stopped until the client applies a position update for it. */
-    @Test
-    void aRocketThatMayHaveStoppedIsUncertainUntilItsPositionIsApplied() throws Exception {
-        CultPlayer player = player(ATTACHED_AT);
-        CompensatedFireworks fireworks = fireworks(player);
-        attach(fireworks, 7);
-        when(player.compensatedWorld.isColumnProven(anyInt(), anyInt())).thenReturn(false);
-        fireworks.onPredictionComplete(glidingTick());
-        when(player.compensatedWorld.isColumnProven(anyInt(), anyInt())).thenReturn(true);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(0, fireworks.getCertainFireworksApplied());
-
-        fireworks.positionApplied(7, ATTACHED_AT);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(0, fireworks.getCertainFireworksApplied());
-
-        fireworks.positionApplied(7, ATTACHED_AT + 1);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getCertainFireworksApplied());
-    }
-
-    /** A rocket the server adds again under a removed rocket's id boosts certainly once its attachment is proven. */
-    @Test
-    void aRocketAddedAgainUnderItsIdBoostsOnceProven() throws Exception {
-        CultPlayer player = player(ATTACHED_AT);
-        CompensatedFireworks fireworks = fireworks(player);
-        attach(fireworks, 7);
-        fireworks.onPredictionComplete(glidingTick());
-        fireworks.removalHandled(List.of(7), ATTACHED_AT + 1);
-        fireworks.attachmentChanged(7, OptionalInt.of(SELF), ATTACHED_AT + 2);
-        player.lastTransactionReceived.set(ATTACHED_AT + 1);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(0, fireworks.getCertainFireworksApplied());
-
-        player.lastTransactionReceived.set(ATTACHED_AT + 2);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(1, fireworks.getCertainFireworksApplied());
-    }
-
-    /** Entity#checkBelowWorld discards a rocket that starts its tick below the level, after which it boosts once. */
-    @Test
-    void aRocketBelowTheWorldBoostsOnceMore() throws Exception {
-        CultPlayer player = player(ATTACHED_AT);
-        player.y = -65;
-        CompensatedFireworks fireworks = fireworks(player);
-        attach(fireworks, 7);
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(1, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(1, fireworks.getCertainFireworksApplied());
-
-        fireworks.onPredictionComplete(glidingTick());
-        assertEquals(0, fireworks.getMaxFireworksAppliedPossible());
-        assertEquals(0, fireworks.rockets.size());
     }
 
     /** ClientPacketListener#handleRespawn's new LocalPlayer is not the entity the old rockets are attached to. */

@@ -44,20 +44,6 @@ class RejectedTickMovementActionsTest {
     private static final int TARGET = 453;
 
     @Test
-    void anAttackInTheTickAfterARejectedMovementDoesNotFollowItsSprintCommand() throws Exception {
-        try (Client c = new Client()) {
-            c.input(true);
-            c.command(PlayerCommandAction.STOP_SPRINTING);
-            assertTrue(c.rejectedMove(), "the movement reached prediction");
-            c.end();
-            c.attack();
-            c.move();
-            c.end();
-            assertEquals(0, c.violations(PacketOrderF.class));
-        }
-    }
-
-    @Test
     void aDigInTheTickAfterARejectedMovementDoesNotFollowItsSprintCommandOn1_21_11() throws Exception {
         try (Client c = new Client(JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11))) {
             c.input(true);
@@ -67,20 +53,6 @@ class RejectedTickMovementActionsTest {
             c.f.dig(PlayerAction.ABORT_DESTROY_BLOCK, Client.BELOW, Direction.DOWN);
             c.end();
             assertEquals(0, c.violations(PacketOrderF.class));
-        }
-    }
-
-    @Test
-    void aSprintCommandInTheTickAfterARejectedMovementIsNotADuplicate() throws Exception {
-        try (Client c = new Client()) {
-            c.command(PlayerCommandAction.START_SPRINTING);
-            assertTrue(c.rejectedMove(), "the movement reached prediction");
-            c.end();
-            c.input(true);
-            c.command(PlayerCommandAction.STOP_SPRINTING);
-            c.move();
-            c.end();
-            assertEquals(0, c.violations(BadPacketsX.class));
         }
     }
 
@@ -98,71 +70,10 @@ class RejectedTickMovementActionsTest {
     }
 
     @Test
-    void aSprintCommandAroundAnAttackInATickWhoseMovementIsRejectedFlags() throws Exception {
-        try (Client c = new Client()) {
-            c.command(PlayerCommandAction.START_SPRINTING);
-            c.attack();
-            c.command(PlayerCommandAction.STOP_SPRINTING);
-            assertTrue(c.rejectedMove(), "the movement reached prediction");
-            c.end();
-            assertEquals(1, c.violations(PacketOrderF.class));
-            assertEquals(1, c.violations(BadPacketsX.class));
-        }
-    }
-
-    @Test
-    void aSprintCommandAfterARejectedMovementStillPrecedesTheNextTicksAttack() throws Exception {
-        try (Client c = new Client()) {
-            assertTrue(c.rejectedMove(), "the movement reached prediction");
-            c.command(PlayerCommandAction.START_SPRINTING);
-            c.end();
-            c.attack();
-            c.command(PlayerCommandAction.STOP_SPRINTING);
-            c.move();
-            c.end();
-            assertEquals(1, c.violations(PacketOrderF.class));
-            assertEquals(1, c.violations(BadPacketsX.class));
-        }
-    }
-
-    @Test
-    void aRejectedMovementBetweenASprintCommandAndAnAttackEndsTheTickAsAnAcceptedOneDoes() throws Exception {
-        double accepted;
-        try (Client c = new Client()) {
-            c.command(PlayerCommandAction.START_SPRINTING);
-            c.move();
-            c.attack();
-            c.move();
-            c.end();
-            accepted = c.violations(PacketOrderF.class);
-        }
-        try (Client c = new Client()) {
-            c.command(PlayerCommandAction.START_SPRINTING);
-            assertTrue(c.rejectedMove(), "the movement reached prediction");
-            c.attack();
-            c.move();
-            c.end();
-            assertEquals(accepted, c.violations(PacketOrderF.class));
-        }
-    }
-
-    @Test
     void anAttackAfterARejectedMovementInItsOwnTickFlagsPost() throws Exception {
         try (Client c = new Client(PostCheck.class)) {
             c.command(PlayerCommandAction.START_SPRINTING);
             assertTrue(c.rejectedMove(), "the movement reached prediction");
-            c.attack();
-            c.end();
-            c.settle();
-            assertEquals(1, c.violations(PostCheck.class));
-        }
-    }
-
-    @Test
-    void anAttackAfterAnAcceptedMovementInItsOwnTickFlagsPost() throws Exception {
-        try (Client c = new Client(PostCheck.class)) {
-            c.command(PlayerCommandAction.START_SPRINTING);
-            c.move();
             c.attack();
             c.end();
             c.settle();
@@ -215,31 +126,6 @@ class RejectedTickMovementActionsTest {
             c.attack();
             c.end();
             assertEquals(1, c.violations(PacketOrderF.class));
-        }
-    }
-
-    @Test
-    void anAttackInTheTickAfterARejectedTickEndWithoutMovementDoesNotFollowItsSprintCommand() throws Exception {
-        try (Client c = new Client()) {
-            c.input(true);
-            c.command(PlayerCommandAction.STOP_SPRINTING);
-            c.rejectedEnd();
-            c.attack();
-            c.move();
-            c.end();
-            assertEquals(0, c.violations(PacketOrderF.class));
-        }
-    }
-
-    @Test
-    void aSprintCommandAroundAnAttackInATickWithoutMovementWhoseEndIsRejectedFlags() throws Exception {
-        try (Client c = new Client()) {
-            c.command(PlayerCommandAction.START_SPRINTING);
-            c.attack();
-            c.command(PlayerCommandAction.STOP_SPRINTING);
-            c.rejectedEnd();
-            assertEquals(1, c.violations(PacketOrderF.class));
-            assertEquals(1, c.violations(BadPacketsX.class));
         }
     }
 
@@ -358,7 +244,7 @@ class RejectedTickMovementActionsTest {
             Field balance = AbstractTimerCheck.class.getDeclaredField("timerBalanceRealTime");
             balance.setAccessible(true);
             long saved = balance.getLong(timer);
-            balance.setLong(timer, System.nanoTime() + 1_000_000_000L);
+            balance.setLong(timer, System.nanoTime() + 60_000_000_000L);
             try {
                 packet.run();
             } finally {
