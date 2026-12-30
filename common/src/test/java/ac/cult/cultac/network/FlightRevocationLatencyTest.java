@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.aim.AimDuplicateLook;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
@@ -21,13 +21,11 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerAbilities;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.grim.grimac.api.AbstractCheck;
-import ac.grim.grimac.api.config.ConfigManager;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 /**
  * A flight revocation the client leaves unanswered past max-ping-out-of-flying sets the player back, without a flag, to
@@ -41,8 +39,7 @@ class FlightRevocationLatencyTest {
     void aLimitOfZeroOrLessIsOff() throws Exception {
         for (int limit : new int[] {0, -1}) {
             try (var f = flying()) {
-                ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
-                Mockito.when(config.getIntElse("max-ping-out-of-flying", 1000)).thenReturn(limit);
+                OfflineCultTestBootstrap.overrideInt("max-ping-out-of-flying", limit);
                 revoke(f);
                 Vec3 at = HOVER;
                 for (int tick = 0; tick < 40; tick++) {
@@ -58,8 +55,7 @@ class FlightRevocationLatencyTest {
                 assertNotNull(probe);
                 assertNotEquals(HOVER, probe.getTeleportData().getLocation(), limit + ": safe positions held");
             } finally {
-                ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
-                Mockito.when(config.getIntElse("max-ping-out-of-flying", 1000)).thenReturn(1000);
+                OfflineCultTestBootstrap.clearIntOverride("max-ping-out-of-flying");
             }
         }
     }

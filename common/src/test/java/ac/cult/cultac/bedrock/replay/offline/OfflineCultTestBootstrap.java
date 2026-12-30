@@ -9,6 +9,8 @@ import ac.grim.grimac.api.plugin.GrimPlugin;
 import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
@@ -18,7 +20,8 @@ public final class OfflineCultTestBootstrap {
     private static boolean networkConfigured;
 
     private static boolean installed;
-    private static final Map<String, Double> DOUBLE_CONFIG_OVERRIDES = new ConcurrentHashMap<>();
+    /** What the offline config answers in place of the default of the caller. */
+    private static final Map<Object, Object> OVERRIDES = new ConcurrentHashMap<>();
 
     private OfflineCultTestBootstrap() {}
 
@@ -29,19 +32,21 @@ public final class OfflineCultTestBootstrap {
         }
         initializeProtocolRuntime();
         installPlatformLoader();
-        // The config outlives every test in the fork, so it records no invocations.
-        ConfigManager config = Mockito.mock(ConfigManager.class, Mockito.withSettings().stubOnly());
-        Mockito.when(config.getIntElse(Mockito.anyString(), Mockito.anyInt()))
-                .thenAnswer(invocation -> invocation.getArgument(1));
-        Mockito.when(config.getBooleanElse(Mockito.anyString(), Mockito.anyBoolean()))
-                .thenAnswer(invocation -> invocation.getArgument(1));
-
-        Mockito.when(config.getBooleanElse("experimental-checks", false)).thenReturn(true);
-        Mockito.when(config.getDoubleElse(Mockito.anyString(), Mockito.anyDouble()))
-                .thenAnswer(invocation ->
-                        DOUBLE_CONFIG_OVERRIDES.getOrDefault(invocation.getArgument(0), invocation.getArgument(1)));
-        Mockito.when(config.getStringElse(Mockito.anyString(), Mockito.anyString()))
-                .thenAnswer(invocation -> invocation.getArgument(1));
+        ConfigManager config = (ConfigManager) Proxy.newProxyInstance(
+                ConfigManager.class.getClassLoader(),
+                new Class<?>[] {ConfigManager.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getIntElse", "getLongElse", "getDoubleElse", "getStringElse" ->
+                        OVERRIDES.getOrDefault(args[0], args[1]);
+                    case "getBooleanElse" -> args[0].equals("experimental-checks") ? true : args[1];
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "toString" -> "the defaults";
+                    default ->
+                        method.getReturnType() == List.class
+                                ? new ArrayList<>()
+                                : defaultValue(method.getReturnType());
+                });
 
         BaseConfigManager configManager = new ReplayConfigManager(config);
 
@@ -103,11 +108,20 @@ public final class OfflineCultTestBootstrap {
     }
 
     static void setDoubleConfigOverride(String key, double value) {
-        DOUBLE_CONFIG_OVERRIDES.put(key, value);
+        OVERRIDES.put(key, value);
+    }
+
+    /** The offline config's answer for {@code key} until {@link #clearIntOverride}. */
+    public static void overrideInt(String key, int value) {
+        OVERRIDES.put(key, value);
+    }
+
+    public static void clearIntOverride(String key) {
+        OVERRIDES.remove(key);
     }
 
     static void clearDoubleConfigOverride(String key) {
-        DOUBLE_CONFIG_OVERRIDES.remove(key);
+        OVERRIDES.remove(key);
     }
 
     /** Default fixtures use the bundled names and client-visible world facts. */
