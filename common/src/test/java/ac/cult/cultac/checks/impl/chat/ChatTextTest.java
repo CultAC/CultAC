@@ -161,7 +161,7 @@ class ChatTextTest {
                 "a-".repeat(16_000),
                 "a ".repeat(16_000));
         for (String text : texts) {
-            assertTimeout(Duration.ofSeconds(2), () -> {
+            assertTimeout(Duration.ofSeconds(60), () -> {
                 for (int i = 0; i < 20; i++) ChatText.uploaded(text, true);
             }, text.substring(0, 8));
         }

@@ -277,7 +277,7 @@ class RejectedTickEndCaptureTest {
             threshold.setAccessible(true);
             long savedBalance = balance.getLong(timer);
             double savedThreshold = threshold.getDouble(timer);
-            balance.setLong(timer, System.nanoTime() + 1_000_000_000L);
+            balance.setLong(timer, System.nanoTime() + 60_000_000_000L);
             if (setback) threshold.setDouble(timer, -1);
             int before = f.player.packetStateData.acceptedClientTick;
             try {

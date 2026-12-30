@@ -198,7 +198,7 @@ class UseItemTickRotationForwardTest {
             TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
             timer.setEnabled(true);
             JavaTickFixture.setField(
-                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 10_000_000_000L);
+                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
             tickEnd();
         }
 

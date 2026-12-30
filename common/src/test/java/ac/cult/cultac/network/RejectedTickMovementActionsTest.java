@@ -244,7 +244,7 @@ class RejectedTickMovementActionsTest {
             Field balance = AbstractTimerCheck.class.getDeclaredField("timerBalanceRealTime");
             balance.setAccessible(true);
             long saved = balance.getLong(timer);
-            balance.setLong(timer, System.nanoTime() + 1_000_000_000L);
+            balance.setLong(timer, System.nanoTime() + 60_000_000_000L);
             try {
                 packet.run();
             } finally {

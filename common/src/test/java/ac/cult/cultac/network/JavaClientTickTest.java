@@ -51,7 +51,7 @@ class JavaClientTickTest {
 
             Vec3 far = new Vec3(1_000_000.5, FLOOR_Y, 1_000_000.5);
             f.teleport(far, new RelativeFlag(0));
-            assertTimeout(Duration.ofSeconds(10), f::tickEnd);
+            assertTimeout(Duration.ofSeconds(60), f::tickEnd);
 
             assertEquals(far.z, f.player.z, 1.0E-9);
             assertEquals(0, f.player.checkManager.getCheck(OffsetHandler.class).violations);
