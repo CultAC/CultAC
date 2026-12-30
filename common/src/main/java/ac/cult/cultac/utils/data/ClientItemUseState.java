@@ -128,7 +128,8 @@ public final class ClientItemUseState {
     private boolean openUntilSwing;
     private @Nullable LastCrop lastCrop;
     private boolean mealFromUncertainFood;
-    private boolean shotSinceCharging;
+    // The crossbow the client shot since its last proven use, as the inventory held it.
+    private @Nullable SimItemStack shotCrossbow;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
@@ -156,7 +157,7 @@ public final class ClientItemUseState {
         if (!certain) return;
         obligation = use;
         stopped = null;
-        shotSinceCharging = false;
+        shotCrossbow = null;
         session++;
     }
 
@@ -165,8 +166,9 @@ public final class ClientItemUseState {
      * clients keep the crossbow they shot empty and charge it at the next click. That moves slower than vanilla.
      */
     public void shotCrossbow(Hand hand, SimItemStack crossbow) {
-        if (shotSinceCharging) startUnlessSwung(hand, crossbow, duration(crossbow));
-        shotSinceCharging = true;
+        // Clicks before the server answers the shot hold the same stack.
+        if (shotCrossbow != null && shotCrossbow != crossbow) startUnlessSwung(hand, crossbow, duration(crossbow));
+        shotCrossbow = crossbow;
     }
 
     /**
@@ -324,6 +326,9 @@ public final class ClientItemUseState {
     public void startedSprinting(ClientVersion version) {
         if (!restarts.isEmpty())
             restarts.removeIf(restart -> !effects(restart.stack(), version).canSprint());
+        if (openUntilSwing && candidates.stream().allMatch(use ->
+                use.stack().is("minecraft:crossbow") && !effects(use.stack(), version).canSprint()))
+            discardUnconfirmedCrop();
     }
 
     /** A ClientboundEntityEvent(9) for the local player is sent; Player#handleEntityEvent completes the use on it. */
@@ -639,6 +644,7 @@ public final class ClientItemUseState {
     public void reset() {
         release();
         restarts.clear();
+        shotCrossbow = null;
         ended = List.of();
         endedPending = false;
         lastPreparedTick = Integer.MIN_VALUE;

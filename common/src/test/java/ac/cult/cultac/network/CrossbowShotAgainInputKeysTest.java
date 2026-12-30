@@ -35,6 +35,7 @@ class CrossbowShotAgainInputKeysTest {
         try (var f = walking(CartTickFixture.chargedCrossbow())) {
             use(f);
             for (int tick = 0; tick < 4; tick++) assertTrue(exact(step(f, WALK)), "first shot, tick " + tick);
+            hold(f, CartTickFixture.chargedCrossbow());
             use(f);
             for (int tick = 0; tick < 4; tick++) assertTrue(exact(step(f, WALK)), "second shot, tick " + tick);
             assertEquals(0, f.player.checkManager.getNoSlow().violations);
@@ -46,6 +47,7 @@ class CrossbowShotAgainInputKeysTest {
         try (var f = walking(CartTickFixture.chargedCrossbow())) {
             use(f);
             assertTrue(exact(step(f, WALK)));
+            hold(f, CartTickFixture.chargedCrossbow());
             use(f);
             for (int tick = 0; tick < 8; tick++) assertTrue(exact(step(f, SLOWED)), "tick " + tick);
         }
@@ -59,12 +61,38 @@ class CrossbowShotAgainInputKeysTest {
         }
     }
 
+    /** The shots before the server answers are clicks with the same charge. */
+    @Test
+    void slowingAtASecondClickOnOneChargeIsFlagged() throws Exception {
+        try (var f = walking(CartTickFixture.chargedCrossbow())) {
+            use(f);
+            assertTrue(exact(step(f, WALK)));
+            use(f);
+            assertTrue(step(f, SLOWED).hasFlag(InputKeys.class));
+        }
+    }
+
+    /** LocalPlayer#aiStep starts no sprint during a use that slows. */
+    @Test
+    void slowingAfterASprintStartIsFlagged() throws Exception {
+        try (var f = walking(CartTickFixture.chargedCrossbow())) {
+            use(f);
+            assertTrue(exact(step(f, WALK)));
+            hold(f, CartTickFixture.chargedCrossbow());
+            use(f);
+            assertTrue(exact(step(f, WALK)));
+            f.player.clientItemUse.startedSprinting(f.player.getClientVersion());
+            assertTrue(step(f, SLOWED).hasFlag(InputKeys.class));
+        }
+    }
+
     @Test
     void otherSpeedsAtTheSecondShotAreFlagged() throws Exception {
         for (double push : new double[] {WALK * 0.6, WALK * 1.1}) {
             try (var f = walking(CartTickFixture.chargedCrossbow())) {
                 use(f);
                 assertTrue(exact(step(f, WALK)));
+                hold(f, CartTickFixture.chargedCrossbow());
                 use(f);
                 assertFalse(exact(step(f, push)), "push " + push);
             }
