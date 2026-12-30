@@ -8,6 +8,7 @@ import ac.cult.cultac.network.PacketDispatcher;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.DroppedPacketException;
+import ac.cult.cultac.protocol.MalformedPacketException;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -16,6 +17,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.anticheat.LogThrottle;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
@@ -264,7 +266,9 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             PacketType<?> valueType = null;
             Object value = null;
             PacketType<?> offered = null;
-            if (!packets.translated() && packets.observed() == connection.dispatcher().runtime()) {
+            if (unknownPacket(phase, frame)) {
+                // Forwarded unread.
+            } else if (!packets.translated() && packets.observed() == connection.dispatcher().runtime()) {
                 if (packets.closed()) throw new IllegalStateException("Packet values are closed");
                 int readerIndex = frame.readerIndex();
                 boolean fallback = false;
@@ -401,6 +405,31 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             if (frame != null && frame != originalFrame) frame.release();
             if (releaseOriginal) originalFrame.release();
         }
+    }
+
+    /**
+     * Whether {@code frame} starts with none of the IDs the host's protocol gives serverbound packets in {@code phase}.
+     * The host disconnects a client that sends one, so the frame is the client's fault and is forwarded unread. Anyone
+     * can send one before a login completes, so only a later one is reported.
+     */
+    private boolean unknownPacket(ConnectionPhase phase, ByteBuf frame) {
+        String id;
+        try {
+            int read = Wire.peekVarInt(frame);
+            var packets = connection.packets().observed().data().packets(phase, PacketDirection.SERVERBOUND);
+            if (read >= 0 && read < packets.size()) return false;
+            id = "unknown ID " + read;
+        } catch (MalformedPacketException unreadable) {
+            id = "unreadable ID";
+        }
+        if (phase == ConnectionPhase.CONFIGURATION || phase == ConnectionPhase.PLAY) {
+            var user = connection.user();
+            String sender = user == null
+                    ? String.valueOf(connection.channel().remoteAddress())
+                    : LogThrottle.clip(user.getName());
+            CultNetworkManager.reportUnknownPacket("Not reading a " + phase + " packet from " + sender + ": " + id);
+        }
+        return true;
     }
 
     /** CultAC's own listeners hold no receive event past its dispatch. */
