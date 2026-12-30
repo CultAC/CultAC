@@ -355,6 +355,60 @@ class PunishmentsApartTest {
         }
     }
 
+    /** Records the server took no notice of start nothing and stop nothing once they are apart. */
+    @Test
+    void whatStaffSetCountsOnlyWhereTheirCommandDoes() {
+        Net paused = new Net(null, false, true);
+        paused.options = accepting(OBSERVE);
+        NetSettings settings = proxy("p1", paused).netSettings();
+        settings.merge(List.of(
+                record(OBSERVE, ON, "all", clock.get() - 9),
+                record(OBSERVE, OFF, "BRG_1", clock.get() - 8),
+                record(PUNISH, ON, "BRG_1", clock.get() - 7)));
+        networks.advance(NetSettings.CATCH_UP_MILLIS);
+        settings.setApart();
+        assertFalse(settings.value(PUNISH, "BRG_1").on(), "its own file pauses them");
+
+        Net enforcing = new Net(null, false, false);
+        enforcing.options = accepting(OBSERVE);
+        NetSettings on = proxy("p2", enforcing).netSettings();
+        on.merge(settings.records());
+        assertTrue(on.value(PUNISH, "BRG_1").on());
+        assertFalse(on.value(PUNISH, "lobby").on());
+
+        Net punish = new Net(null, false, false);
+        punish.options = accepting(PUNISH);
+        NetSettings staff = new TestNetworks(new FakeBroker(), clock)
+                .service("p3")
+                .platform(new Players().proxy(null).backends("BRG_1", "lobby"))
+                .net(punish)
+                .start()
+                .netSettings();
+        staff.merge(List.of(
+                record(PUNISH, OFF, "lobby", clock.get() - 9), record(OBSERVE, ON, "lobby", clock.get() - 8)));
+        networks.advance(NetSettings.CATCH_UP_MILLIS);
+        staff.setApart();
+        assertFalse(staff.value(PUNISH, "lobby").on(), "staff turned them off");
+    }
+
+    @Test
+    void aBackendObservedDuringTheUpdateStopsNoOther() {
+        NetworkService first = proxy("p1", new Net(null, false, false));
+        NetSettings one = caughtUp(first);
+        networks.advance(1_000);
+        one.merge(List.of(one.stamp(new NetSettings.Setting(OBSERVE, true), "lobby", "Mod", id())));
+        one.merge(List.of(one.stamp(new NetSettings.Setting(OBSERVE, true), "BRG_2", "Mod", id())));
+        networks.advance(1_000);
+        one.merge(List.of(one.stamp(new NetSettings.Setting(OBSERVE, false), "BRG_*", "Mod", id())));
+        NetSettings two = proxy("p2", new Net(null, false, false).justRaised()).netSettings();
+        two.merge(one.records());
+        apartNow(two);
+        assertFalse(two.value(PUNISH, "lobby").on());
+        assertTrue(two.value(PUNISH, "BRG_1").on());
+        assertTrue(two.value(PUNISH, "BRG_2").on(), "observed no more");
+        assertTrue(two.value(PUNISH).on());
+    }
+
     @Test
     void aServerObserveOnlyByItsFileStaysOffWhicheverCommandsItTakes() {
         Net net = new Net(null, true, true).justRaised();
@@ -407,6 +461,9 @@ class PunishmentsApartTest {
         assertTrue(file.contains(",\"apart\":true"), file);
         Files.writeString(state, file.replace(",\"apart\":true", ""));
 
+        NetworkService crashed = proxy("p1", new Net(state, true, false));
+        crashed.netSettings().configLoaded();
+        networks.stop(crashed);
         NetworkService updated = proxy("p1", new Net(state, true, false));
         NetSettings again = caughtUp(updated);
         assertFalse(again.value(PUNISH).on());

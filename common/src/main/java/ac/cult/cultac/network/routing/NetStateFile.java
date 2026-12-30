@@ -78,17 +78,15 @@ final class NetStateFile {
     }
 
     /**
-     * Whether a build whose observe-only withholds the punishments too wrote {@code file} last, on a network that has set
-     * the two apart: such a build keeps the record and drops {@value #APART}.
+     * Whether a build whose observe-only withholds the punishments too wrote {@code file} last, or one that had not
+     * recorded yet what that means for them: such a file lacks {@value #APART}.
      */
     static boolean leftByOlder(@Nullable Path file) {
         if (file == null || !Files.isRegularFile(file)) return false;
         try {
             JsonObject json = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
                     .getAsJsonObject();
-            return !json.has(APART)
-                    && NetSettings.records(json.get("records")).stream()
-                            .anyMatch(record -> record.k().equals(NetSettings.APART));
+            return !json.has(APART);
         } catch (IOException | RuntimeException unreadable) {
             return false;
         }
@@ -112,13 +110,17 @@ final class NetStateFile {
         return NetSettings.written(values);
     }
 
-    /** Replaces {@code file} with {@code records}, {@code written} and {@code writing}, empty for none, in one move. */
-    static void write(Path file, List<Record> records, Map<String, Object> written, Map<String, Object> writing)
+    /**
+     * Replaces {@code file} with {@code records}, {@code written} and {@code writing}, empty for none, in one move;
+     * {@code apart}: whether this instance holds observe-only and punishments apart.
+     */
+    static void write(
+            Path file, List<Record> records, Map<String, Object> written, Map<String, Object> writing, boolean apart)
             throws IOException {
         JsonObject json = new JsonObject();
         json.add("records", NetSettings.json(records));
         json.add("written", json(written));
-        json.addProperty(APART, true);
+        if (apart) json.addProperty(APART, true);
         if (!writing.isEmpty()) json.add("writing", json(writing));
         Path target = file.toAbsolutePath();
         Path temporary = Files.createTempFile(target.getParent(), ".network-state-", ".tmp");

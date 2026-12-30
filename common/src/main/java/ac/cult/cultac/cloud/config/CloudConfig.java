@@ -509,9 +509,12 @@ public final class CloudConfig {
 
     /**
      * Whether {@code revision} says of the switch {@code key} what staff here set in the game and the service was told:
-     * then it stays theirs, and what they set since stands.
+     * then it stays theirs, and what they set since stands. Not for punishments off, where the last word may be the
+     * website's too.
      */
     private boolean staffTold(String key, Revision revision) {
+        if (key.equals(BaseConfigManager.PAUSE_PUNISHMENTS_KEY)
+                && Boolean.TRUE.equals(revision.values().get(key))) return false;
         JsonObject told = memory.reported;
         return told != null
                 && told.get("switched") instanceof JsonObject switched

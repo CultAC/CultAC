@@ -106,8 +106,12 @@ public final class NetSettings {
     static final String FILE = "network-state.json";
     /** The {@code by} of a record a hand edit of config.yml made. */
     static final String HAND_EDIT = "config.yml";
-    /** The {@code by} of the records that set the punishments apart. */
+    /** The {@code by} of a record that sets the punishments apart as observe-only had them. */
     static final String UPDATE = "update";
+    /** The same of one that repeats what staff set for them. */
+    static final String UPDATE_STAFF = "update, as staff set it";
+    /** The same of one where both had them off. */
+    static final String UPDATE_BOTH = "update, off by staff too";
 
     static final int MAX_RECORDS = 512;
     static final int MAX_TARGET_LENGTH = 256;
@@ -584,8 +588,8 @@ public final class NetSettings {
     /**
      * What sets the punishments apart: the {@value #APART} record unless the table holds one, with a {@link #PUNISH}
      * record for each target whose observe-only a record decides, so that each keeps what it had; and when config.yml
-     * was {@code raised} here while observe-only withheld punishments, one that keeps this instance's off, which a later
-     * command supersedes.
+     * was {@code raised} here while observe-only withheld punishments, one that keeps this instance's off, and one for
+     * each backend made observe-only since; a later command supersedes either.
      */
     private List<Record> apart(boolean raised) {
         View current = view();
@@ -598,51 +602,66 @@ public final class NetSettings {
             apart.add(Record.of(APART, ON, NetworkSettings.ALL, at, UPDATE, UUID.randomUUID().toString()));
             long next = at;
             boolean off = false;
-            for (Map.Entry<Entry, String> kept : widestFirst(kept(current)).entrySet()) {
-                off |= kept.getValue().equals(OFF);
+            for (Map.Entry<Entry, Kept> kept : widestFirst(kept(current)).entrySet()) {
+                off |= kept.getValue().value().equals(OFF);
                 // Builds that do not know OWN stop punishing for it, so it stands only where it takes back an OFF.
-                if (off || !kept.getValue().equals(OWN))
+                if (off || !kept.getValue().value().equals(OWN))
                     apart.add(kept(kept.getKey().record(), kept.getValue(), ++next));
             }
         }
-        boolean withheld = baseline.observeOnly();
-        if (withheld) at = Math.max(at, since.getOrDefault(OBSERVE, 0L));
-        for (Entry entry : held.isEmpty() ? List.<Entry>of() : current.of(OBSERVE)) {
-            if (!entry.record().on() || entry.record().at() <= at || !concerns(entry.target())) continue;
-            withheld = true;
-            at = entry.record().at();
-        }
         // The second case is a raised config.yml whose instance stopped before it recorded that.
-        if ((raised || held.isEmpty() && baseline.pausePunishments()) && withheld)
-            apart.add(Record.of(
-                    PUNISH,
-                    OFF,
-                    NetCommands.ID_PREFIX + service.instanceId(),
-                    at,
-                    UPDATE,
-                    UUID.randomUUID().toString()));
+        if (raised || held.isEmpty() && baseline.pausePunishments()) {
+            Record observed = decides(current, OBSERVE, null);
+            if (baseline.observeOnly() || observed != null && observed.on()) {
+                at = Math.max(at, Math.max(since.getOrDefault(OBSERVE, 0L), since.getOrDefault(PUNISH, 0L)));
+                if (observed != null && observed.on()) at = Math.max(at, observed.at());
+                String id = UUID.randomUUID().toString();
+                apart.add(Record.of(
+                        PUNISH, OFF, NetCommands.ID_PREFIX + service.instanceId(), free(current, at), UPDATE, id));
+            }
+        }
+        if (raised && !held.isEmpty()) {
+            long recorded = held.getFirst().record().at();
+            for (Entry entry : current.of(OBSERVE)) {
+                Record record = entry.record();
+                if (!record.on() || record.at() <= recorded || !namesBackend(entry.target())) continue;
+                if (covering(current.of(OBSERVE), entry.target()) == record)
+                    apart.add(kept(record, new Kept(OFF, UPDATE), free(current, record.at())));
+            }
+        }
         apart.removeIf(Objects::isNull);
         return apart;
     }
 
-    private static @Nullable Record kept(Record record, String value, long at) {
-        String id = UUID.nameUUIDFromBytes((APART + "\n" + record.id()).getBytes(StandardCharsets.UTF_8))
-                .toString();
-        return Record.of(PUNISH, value, record.t(), at, UPDATE, id);
+    /** {@code at}, or the first moment after it that no punish record bears: of two at one time their ids decide. */
+    private static long free(View current, long at) {
+        long free = at;
+        while (true) {
+            long now = free;
+            if (current.of(PUNISH).stream().noneMatch(entry -> entry.record().at() == now)) return free;
+            free++;
+        }
     }
 
-    /** Whether {@code target} names this instance or a backend server. */
-    private boolean concerns(Target target) {
-        return target.instanceWide(service.instanceId(), service.proxy())
-                || target.terms().stream().anyMatch(term -> term.kind() == Term.Kind.NAME);
+    /** What the punishments of a target were worth, and whose word that is: the {@code by} of its record. */
+    private record Kept(String value, String by) {}
+
+    private static @Nullable Record kept(Record record, Kept kept, long at) {
+        String id = UUID.nameUUIDFromBytes((APART + "\n" + record.id()).getBytes(StandardCharsets.UTF_8))
+                .toString();
+        return Record.of(PUNISH, kept.value(), record.t(), at, kept.by(), id);
+    }
+
+    private static boolean namesBackend(Target target) {
+        return target.terms().stream().anyMatch(term -> term.kind() == Term.Kind.NAME);
     }
 
     /**
      * An entry of each target of either setting whose observe-only a record decides, with what its punishments were
      * worth: off under observe-only, else what their own record says, else what each instance's config.yml does.
      */
-    private static Map<Entry, String> kept(View current) {
-        Map<Entry, String> kept = new LinkedHashMap<>();
+    private static Map<Entry, Kept> kept(View current) {
+        Map<Entry, Kept> kept = new LinkedHashMap<>();
         if (current.of(OBSERVE).stream().noneMatch(entry -> entry.record().on())) return kept;
         Set<String> targets = new HashSet<>();
         for (String key : List.of(OBSERVE, PUNISH)) {
@@ -650,7 +669,9 @@ public final class NetSettings {
                 Record observe = covering(current.of(OBSERVE), entry.target());
                 if (observe == null || !targets.add(entry.record().t().toLowerCase(Locale.ROOT))) continue;
                 Record punish = covering(current.of(PUNISH), entry.target());
-                kept.put(entry, observe.on() ? OFF : punish == null ? OWN : punish.v());
+                if (observe.on())
+                    kept.put(entry, new Kept(OFF, punish != null && !punish.on() ? UPDATE_BOTH : UPDATE));
+                else kept.put(entry, punish == null ? new Kept(OWN, UPDATE) : new Kept(punish.v(), UPDATE_STAFF));
             }
         }
         return kept;
@@ -666,10 +687,10 @@ public final class NetSettings {
      * {@code kept} with each target before every one it covers, as the last record that names an instance decides; of
      * two that cover neither other, one that is off goes last.
      */
-    private static Map<Entry, String> widestFirst(Map<Entry, String> kept) {
+    private static Map<Entry, Kept> widestFirst(Map<Entry, Kept> kept) {
         List<Entry> left = new ArrayList<>(kept.keySet());
-        left.sort(Comparator.comparing(entry -> kept.get(entry).equals(OFF)));
-        Map<Entry, String> ordered = new LinkedHashMap<>();
+        left.sort(Comparator.comparing(entry -> kept.get(entry).value().equals(OFF)));
+        Map<Entry, Kept> ordered = new LinkedHashMap<>();
         while (!left.isEmpty()) {
             Entry widest = left.stream()
                     .filter(entry -> left.stream()
@@ -974,17 +995,30 @@ public final class NetSettings {
         String self = service.instanceId();
         boolean proxy = service.proxy();
         for (Entry entry : current.of(key)) {
-            // What an update recorded stands in for observe-only, so it counts where that does.
-            boolean counts = key.equals(PUNISH) && entry.record().by().equals(UPDATE)
-                    ? accepted.accept().contains(OBSERVE)
-                            || entry.record().t().equals(NetCommands.ID_PREFIX + self)
-                    : accepts;
-            if (!counts) continue;
+            Record record = entry.record();
+            String value = key.equals(PUNISH) ? punish(record, accepted.accept()) : accepts ? record.v() : null;
+            if (value == null) continue;
             if (older(entry, key)) return null;
-            if (names(entry.target(), self, proxy, backend))
-                return entry.record().v().equals(OWN) ? null : entry.record();
+            if (names(entry.target(), self, proxy, backend)) return value.equals(OWN) ? null : record;
         }
         return null;
+    }
+
+    /**
+     * What the {@link #PUNISH} record says where the network commands {@code accept} are taken, null for nothing: one an
+     * update made counts where the command it stands for does.
+     */
+    private @Nullable String punish(Record record, Set<String> accept) {
+        boolean observe = accept.contains(OBSERVE);
+        boolean punish = accept.contains(PUNISH);
+        boolean self = record.t().equals(NetCommands.ID_PREFIX + service.instanceId());
+        return switch (record.by()) {
+            case UPDATE -> observe || self ? record.v() : null;
+            case UPDATE_BOTH -> observe || punish ? record.v() : null;
+            case UPDATE_STAFF -> punish ? record.v() : observe ? OWN : null;
+            case HAND_EDIT -> punish ? record.v() : self ? OWN : null;
+            default -> punish ? record.v() : null;
+        };
     }
 
     /** Whether the website set the switch {@code key} here after {@code entry}'s command did. */
@@ -1127,7 +1161,7 @@ public final class NetSettings {
     private void save(List<Record> records, Map<String, Object> written, Map<String, Object> writing) {
         if (file == null || (records.isEmpty() && !Files.exists(file))) return;
         try {
-            NetStateFile.write(file, records, written, writing);
+            NetStateFile.write(file, records, written, writing, !raised);
         } catch (IOException | RuntimeException failure) {
             LogUtil.warn("Could not save the network's shared settings to " + file, failure);
         }
@@ -1140,7 +1174,9 @@ public final class NetSettings {
     private Map<String, Object> desired(View current, Map<String, Object> base) {
         Map<String, Object> desired = new HashMap<>(base);
         for (Map.Entry<String, String> key : CONFIG_KEYS.entrySet()) {
-            if (key.getKey().equals(PUNISH) && raised && baseline.observeOnly()) continue;
+            if (key.getKey().equals(PUNISH)
+                    && baseline.observeOnly()
+                    && (raised || current.of(APART).isEmpty())) continue;
             Record record = decides(current, key.getKey(), null);
             if (record != null) desired.put(key.getValue(), configured(key.getKey(), record.on()));
         }
