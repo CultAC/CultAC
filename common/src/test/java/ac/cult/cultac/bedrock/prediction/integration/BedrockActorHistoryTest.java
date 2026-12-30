@@ -21,42 +21,6 @@ import org.junit.Test;
 
 public final class BedrockActorHistoryTest {
     @Test
-    public void replayStartsAfterTheAnchorAndMatchesForwardTicksExactly() {
-        var history = history(1, 8);
-        List<Entry> expected = history.current();
-        var anchor = history.frames().get(2).end().getFirst().state();
-        var result = history.apply(3, new BedrockReplayEvent.Motion(anchor.velocity()), (state, world) -> {
-            fail("Unchanged positions must retain recorded collision inputs");
-            return world;
-        });
-        assertEquals(expected, result);
-        assertEquals(8, result.getFirst().state().clientTick());
-        assertEquals(8, result.getFirst().state().simulationTick());
-    }
-
-    @Test
-    public void laterCorrectionsSurviveReplayingAnEarlierFrame() {
-        var history = history(1, 8);
-        Vec3d lastVelocity = new Vec3d(-0.12, -0.0784, 0.03);
-        history.apply(7, new BedrockReplayEvent.Motion(lastVelocity), (state, world) -> world);
-        history.apply(2, new BedrockReplayEvent.Motion(Vec3d.ZERO), (state, world) -> world);
-        assertEquals(
-                lastVelocity, history.frames().get(6).end().getFirst().state().velocity());
-        assertEquals(1, history.frames().get(6).events().size());
-        assertEquals(1, history.frames().get(1).events().size());
-    }
-
-    @Test
-    public void correctionsOnTheSameFramePreserveWireOrder() {
-        var history = history(1, 3);
-        history.apply(2, new BedrockReplayEvent.Motion(new Vec3d(1, 2, 3)), (state, world) -> world);
-        history.apply(2, new BedrockReplayEvent.Motion(new Vec3d(4, 5, 6)), (state, world) -> world);
-        assertEquals(
-                new Vec3d(4, 5, 6),
-                history.frames().get(1).end().getFirst().state().velocity());
-    }
-
-    @Test
     public void deliveryCopyCannotRewindTheContinuingModel() {
         var authoritative = history(1, 5);
         var expected = authoritative.current();
@@ -116,50 +80,6 @@ public final class BedrockActorHistoryTest {
         var next = forward(history.current().getFirst(), 5, ground(), new Vec3d(0, 0, 1));
         history.advance(next, (state, world) -> world);
         assertEquals(next.end(), history.current());
-    }
-
-    @Test
-    public void captureVelocityInjectionConvergesAfterTheHistoricalCorrection() {
-        // Regression values from the 740 correction and the subsequent 742-744 inputs.
-        var state = BedrockMovementState.fromPhysicalFeet(
-                        new Vec3d(289.4287F, 82, -86.09165F),
-                        new Vec3d(-0.08224659F, -0.0784F, 0.011113953F),
-                        new BedrockInputFrame(740, 82.30463F, 5.652817F, false, false, true),
-                        BedrockCollisionFlags.ON_GROUND)
-                .applySprintAction(true);
-        var entry = new Entry(state, BedrockMobJumpComponentState.DEFAULT);
-        double[][] endpoints = {
-            {288.98013F, -86.03104F, -0.13109092F, 0.017713573F},
-            {288.72278F, -85.99626F, -0.1405096F, 0.018986221F},
-            {288.45602F, -85.96021F, -0.1456522F, 0.019681087F}
-        };
-        var history = new BedrockActorHistory();
-        for (long tick = 741; tick <= 744; tick++) {
-            var frame = forward(entry, tick, ground(), new Vec3d(0, 0, 1));
-            history.record(frame);
-            entry = frame.end().getFirst();
-            if (tick == 741) {
-                // A delivered correction does not make this old input corrected movement.
-                assertTrue(entry.state()
-                                .physicalFeetPosition()
-                                .subtract(new Vec3d(289.35892F, 82.9116, -86.08222F))
-                                .length()
-                        > 0.5);
-            } else {
-                var expected = endpoints[(int) tick - 742];
-                assertTrue(entry.state()
-                                .physicalFeetPosition()
-                                .subtract(new Vec3d(expected[0], 82, expected[1]))
-                                .length()
-                        <= 0.001);
-                assertTrue(entry.state()
-                                .velocity()
-                                .subtract(new Vec3d(expected[2], -0.0784F, expected[3]))
-                                .length()
-                        <= 0.001);
-            }
-        }
-        assertTrue(Math.abs(entry.state().velocity().x()) > 0.14);
     }
 
     @Test

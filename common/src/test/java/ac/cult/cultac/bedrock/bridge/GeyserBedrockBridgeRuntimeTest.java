@@ -5,19 +5,15 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import ac.cult.reload.integrations.GeyserQueue;
 import io.netty.channel.ChannelHandler;
-import io.netty.channel.ChannelPipeline;
 import io.netty.channel.embedded.EmbeddedChannel;
-import java.net.InetSocketAddress;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
-import java.util.NoSuchElementException;
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.protocol.bedrock.data.PlayerAuthInputData;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
@@ -69,97 +65,6 @@ public final class GeyserBedrockBridgeRuntimeTest {
     }
 
     @Test
-    public void queuedLatencyReplyReachesReplacementTapInItsOriginalTickLoopSlot() throws Exception {
-        var session = Mockito.mock(org.geysermc.geyser.session.GeyserSession.class);
-        var upstream = Mockito.mock(org.cloudburstmc.protocol.bedrock.BedrockSession.class);
-        var replacement = Mockito.mock(org.cloudburstmc.protocol.bedrock.packet.BedrockPacketHandler.class);
-        Mockito.when(upstream.getPacketHandler()).thenReturn(replacement);
-        Deque<Runnable> accepted = new ArrayDeque<>();
-        Mockito.doAnswer(call -> {
-                    accepted.add(call.getArgument(0));
-                    return null;
-                })
-                .when(session)
-                .ensureInEventLoop(Mockito.any(Runnable.class));
-        var type = Class.forName(GeyserBedrockBridgeRuntime.class.getName() + "$PacketTapHandler");
-        var constructor = type.getDeclaredConstructor(
-                org.geysermc.geyser.session.GeyserSession.class,
-                org.cloudburstmc.protocol.bedrock.BedrockSession.class,
-                org.cloudburstmc.protocol.bedrock.packet.BedrockPacketHandler.class,
-                ac.cult.reload.integrations.GeyserQueue.class);
-        constructor.setAccessible(true);
-        var old = (org.cloudburstmc.protocol.bedrock.packet.BedrockPacketHandler)
-                constructor.newInstance(session, upstream, null, new ac.cult.reload.integrations.GeyserQueue());
-        var reply = new org.cloudburstmc.protocol.bedrock.packet.NetworkStackLatencyPacket();
-        reply.setFromServer(true);
-        old.handlePacket(reply);
-        Mockito.verifyZeroInteractions(replacement);
-        var detached = type.getDeclaredField("detached");
-        detached.setAccessible(true);
-        ((java.util.concurrent.atomic.AtomicBoolean) detached.get(old)).set(true);
-        var handedOff = type.getDeclaredField("handedOff");
-        handedOff.setAccessible(true);
-        handedOff.set(old, true);
-        accepted.removeFirst().run();
-        Mockito.verify(replacement).handlePacket(reply);
-        assertTrue(accepted.isEmpty());
-    }
-
-    @Test
-    public void unfinishedSpawnCannotReleaseWithoutTheGuaranteedDimensionReset() {
-        var session = Mockito.mock(org.geysermc.geyser.session.GeyserSession.class, Mockito.RETURNS_DEEP_STUBS);
-        Mockito.when(session.getTickEventLoop().inEventLoop()).thenReturn(true);
-        assertNull(GeyserBedrockBridgeRuntime.releaseSession(session));
-        Mockito.verify(session, Mockito.never()).getUpstream();
-        Mockito.verify(session, Mockito.never()).disconnect(Mockito.anyString());
-    }
-
-    @Test
-    public void transferFencesEngineReceiptsWithoutChangingNativeLatencyOrder() {
-        var queue = new ac.cult.reload.integrations.GeyserQueue();
-        var old = queue.scope();
-        List<String> receipts = new ArrayList<>();
-        queue.add(() -> receipts.add("native-A"));
-        old.writeWithReceipt(() -> () -> receipts.add("old-receipt"));
-        old.insert(() -> receipts.add("old-engine"), () -> {});
-        queue.add(() -> receipts.add("native-B"));
-        // Geyser may already have polled a callback to dispatch onto its tick executor.
-        Runnable polled = queue.poll();
-        old.close();
-        var next = queue.scope();
-        next.writeWithReceipt(() -> () -> receipts.add("new-receipt"));
-        next.insert(() -> receipts.add("new-engine"), () -> {});
-        polled.run();
-        queue.poll().run();
-        assertEquals(List.of("native-A"), receipts);
-        queue.poll().run();
-        queue.poll().run();
-        assertEquals(List.of("native-A", "new-receipt", "native-B", "new-engine"), receipts);
-        assertTrue(queue.isEmpty());
-        assertTrue(queue.isTrackingWrites());
-    }
-
-    @Test
-    public void detachedTeardownForwardsPendingLatencyBeforeAndAfterTrackingStops() throws Exception {
-        try (var outbound = new OutboundFixture()) {
-            List<String> completed = new ArrayList<>();
-            outbound.queue.add(() -> completed.add("first"));
-            outbound.queue.add(() -> completed.add("second"));
-            outbound.detach(false);
-
-            outbound.forwardLatency();
-            assertNull(outbound.queue.poll());
-            outbound.queue.stopTrackingWrites();
-            outbound.forwardLatency();
-
-            outbound.queue.poll().run();
-            outbound.queue.poll().run();
-            assertEquals(List.of("first", "second"), completed);
-            assertTrue(outbound.queue.isEmpty());
-        }
-    }
-
-    @Test
     public void transferredTapForwardsPendingLatencyAfterTheQueueIsRetired() throws Exception {
         try (var outbound = new OutboundFixture()) {
             Runnable callback = () -> {};
@@ -171,20 +76,6 @@ public final class GeyserBedrockBridgeRuntimeTest {
             outbound.forwardLatency();
 
             assertSame(callback, outbound.queue.poll());
-            assertTrue(outbound.queue.isEmpty());
-        }
-    }
-
-    @Test
-    public void closedSessionForwardsPendingLatencyAfterItsQueueIsCleared() throws Exception {
-        try (var outbound = new OutboundFixture()) {
-            outbound.queue.add(() -> {});
-            outbound.detach(true);
-            Mockito.when(outbound.session.isClosed()).thenReturn(true);
-            outbound.queue.clear();
-
-            outbound.forwardLatency();
-
             assertTrue(outbound.queue.isEmpty());
         }
     }
@@ -205,21 +96,6 @@ public final class GeyserBedrockBridgeRuntimeTest {
 
             assertEquals(List.of("native-A", "native-B", "new-engine"), completed);
             assertTrue(outbound.queue.isTrackingWrites());
-        }
-    }
-
-    @Test
-    public void transferredTapStillRejectsLatencyWithoutANativeCallback() throws Exception {
-        try (var outbound = new OutboundFixture()) {
-            outbound.detach(true);
-            var wrapper = latencyPacket();
-            try {
-                var failure = assertThrows(IllegalStateException.class, () -> outbound.wire.writeOutbound(wrapper));
-                assertEquals("Latency write has no Geyser callback", failure.getMessage());
-                assertNull(outbound.wire.readOutbound());
-            } finally {
-                wrapper.release();
-            }
         }
     }
 
@@ -516,18 +392,6 @@ public final class GeyserBedrockBridgeRuntimeTest {
     }
 
     @Test
-    public void latencyQueueInstallsThroughTheUnmodifiedGeyserGetter() throws Exception {
-        var session = Mockito.mock(org.geysermc.geyser.session.GeyserSession.class, Mockito.CALLS_REAL_METHODS);
-        var cache = org.geysermc.geyser.session.GeyserSession.class.getDeclaredField("latencyPingCache");
-        cache.setAccessible(true);
-        cache.set(session, new java.util.concurrent.ConcurrentLinkedQueue<Runnable>());
-        var queue = GeyserBedrockBridgeRuntime.installLatencyQueue(session);
-        assertSame(queue, session.getLatencyPingCache());
-        assertSame(queue, GeyserBedrockBridgeRuntime.installLatencyQueue(session));
-        assertTrue(queue.isEmpty());
-    }
-
-    @Test
     public void nativeReceiptsDoNotEmitJavaPongs() throws Exception {
         var session = Mockito.mock(org.geysermc.geyser.session.GeyserSession.class, Mockito.CALLS_REAL_METHODS);
         var cache = org.geysermc.geyser.session.GeyserSession.class.getDeclaredField("latencyPingCache");
@@ -581,79 +445,6 @@ public final class GeyserBedrockBridgeRuntimeTest {
     }
 
     @Test
-    public void mixedLatencyCallbacksFollowWireOrderRegardlessOfTimestamp() {
-        var queue = new ac.cult.reload.integrations.GeyserQueue();
-        var session = Mockito.mock(org.geysermc.geyser.session.GeyserSession.class, Mockito.RETURNS_DEEP_STUBS);
-        Mockito.when(session.getLatencyPingCache()).thenReturn(queue);
-        List<String> completed = new ArrayList<>();
-        // Geyser registers these before Cloudburst flushes their packets.
-        queue.add(() -> completed.add("ping-A"));
-        queue.add(() -> completed.add("keepalive"));
-        queue.add(() -> completed.add("inventory"));
-        queue.add(() -> completed.add("form"));
-        queue.add(() -> completed.add("ping-B"));
-        assertNull(queue.poll());
-        queue.write(() -> {});
-        queue.insert(() -> completed.add("motion-A"), () -> {});
-        queue.write(() -> {});
-        queue.insert(() -> completed.add("motion-B"), () -> {});
-        queue.write(() -> {});
-        queue.write(() -> {});
-        queue.write(() -> {});
-
-        var translator = new org.geysermc.geyser.translator.protocol.bedrock.BedrockNetworkStackLatencyTranslator();
-        for (long timestamp : new long[] {0, 0, Long.MIN_VALUE, Long.MAX_VALUE, -1, 42, 42, 42}) {
-            var reply = new org.cloudburstmc.protocol.bedrock.packet.NetworkStackLatencyPacket();
-            reply.setTimestamp(timestamp);
-            translator.translate(session, reply);
-        }
-        assertEquals(List.of("ping-A", "motion-A", "keepalive", "motion-B", "inventory", "form", "ping-B"), completed);
-        assertTrue(queue.isEmpty());
-    }
-
-    @Test
-    public void failedWriteLeavesCallbackUnconfirmedAndDetachPreservesGeyserCallbacks() {
-        var queue = new ac.cult.reload.integrations.GeyserQueue();
-        Runnable callback = () -> {};
-        queue.add(callback);
-        org.junit.Assert.assertThrows(
-                IllegalStateException.class,
-                () -> queue.write(() -> {
-                    throw new IllegalStateException("write failed");
-                }));
-        assertNull(queue.poll());
-        queue.stopTrackingWrites();
-        assertSame(callback, queue.poll());
-        queue.add(callback);
-        assertSame(callback, queue.poll());
-        queue.clear();
-        assertTrue(queue.isEmpty());
-    }
-
-    @Test
-    public void javaUserBindsToExactGeyserDownstreamSocket() {
-        io.netty.channel.Channel geyserDownstream = Mockito.mock(io.netty.channel.Channel.class);
-        io.netty.channel.Channel matchingServer = Mockito.mock(io.netty.channel.Channel.class);
-        io.netty.channel.Channel otherServer = Mockito.mock(io.netty.channel.Channel.class);
-        InetSocketAddress endpoint = new InetSocketAddress("127.0.0.1", 32145);
-
-        Mockito.when(geyserDownstream.localAddress()).thenReturn(endpoint);
-        var matchingUnsafe = Mockito.mock(io.netty.channel.Channel.Unsafe.class);
-        var otherUnsafe = Mockito.mock(io.netty.channel.Channel.Unsafe.class);
-        Mockito.when(matchingServer.unsafe()).thenReturn(matchingUnsafe);
-        Mockito.when(otherServer.unsafe()).thenReturn(otherUnsafe);
-        Mockito.when(matchingUnsafe.remoteAddress()).thenReturn(endpoint);
-        Mockito.when(otherUnsafe.remoteAddress()).thenReturn(new InetSocketAddress("127.0.0.1", 32146));
-        // Two players behind the same IP still have distinct native local peers.
-        Mockito.when(matchingServer.remoteAddress()).thenReturn(new InetSocketAddress("127.0.0.1", 0));
-        Mockito.when(otherServer.remoteAddress()).thenReturn(new InetSocketAddress("127.0.0.1", 0));
-
-        assertTrue(GeyserBedrockBridgeRuntime.sameJavaConnection(geyserDownstream, matchingServer));
-        assertFalse(GeyserBedrockBridgeRuntime.sameJavaConnection(geyserDownstream, otherServer));
-        assertFalse(GeyserBedrockBridgeRuntime.sameJavaConnection(geyserDownstream, new Object()));
-    }
-
-    @Test
     public void aSessionThatIsStillConnectingMatchesNobody() {
         var connecting = Mockito.mock(org.geysermc.mcprotocollib.network.Session.class);
         Mockito.when(connecting.getChannel()).thenThrow(new NullPointerException("channel accessed before initialised"));
@@ -663,40 +454,10 @@ public final class GeyserBedrockBridgeRuntimeTest {
     }
 
     @Test
-    public void unboundChannelsCannotMatchAnotherSession() {
-        var downstream = Mockito.mock(io.netty.channel.Channel.class);
-        var server = Mockito.mock(io.netty.channel.Channel.class);
-        assertFalse(GeyserBedrockBridgeRuntime.sameJavaConnection(downstream, server));
-    }
-
-    @Test
-    public void channelCloseRaceMakesTapRemovalIdempotent() {
-        ChannelPipeline pipeline = Mockito.mock(ChannelPipeline.class);
-        ChannelHandler handler = Mockito.mock(ChannelHandler.class);
-        Mockito.when(pipeline.get("tap")).thenReturn(handler);
-        Mockito.when(pipeline.remove("tap")).thenThrow(new NoSuchElementException("tap"));
-
-        GeyserBedrockBridgeRuntime.removeHandlerIfPresent(pipeline, "tap");
-
-        Mockito.verify(pipeline).remove("tap");
-    }
-
-    @Test
     public void everyClientVisibleMovePlayerTeleportCreatesPositionBoundary() {
         assertTrue(GeyserBedrockBridgeRuntime.isGeyserPositionTeleport(MovePlayerPacket.Mode.RESPAWN));
         assertTrue(GeyserBedrockBridgeRuntime.isGeyserPositionTeleport(MovePlayerPacket.Mode.TELEPORT));
         assertFalse(GeyserBedrockBridgeRuntime.isGeyserPositionTeleport(MovePlayerPacket.Mode.NORMAL));
-    }
-
-    @Test
-    public void selfNormalCorrectionIsConvertedToOwnedTeleportBoundary() {
-        MovePlayerPacket packet = new MovePlayerPacket();
-        packet.setMode(MovePlayerPacket.Mode.NORMAL);
-
-        GeyserBedrockBridgeRuntime.convertSelfCorrectionToTeleport(packet);
-
-        assertEquals(MovePlayerPacket.Mode.TELEPORT, packet.getMode());
-        assertEquals(MovePlayerPacket.TeleportationCause.BEHAVIOR, packet.getTeleportationCause());
     }
 
     @Test

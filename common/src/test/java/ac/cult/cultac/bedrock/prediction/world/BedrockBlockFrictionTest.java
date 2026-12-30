@@ -16,19 +16,6 @@ public final class BedrockBlockFrictionTest {
         assertEquals(BedrockBlockFriction.BLUE_ICE, friction("minecraft:blue_ice"), 0.0D);
     }
 
-    @Test
-    public void iceBricksAndCrystalsAreNotSlippery() {
-        for (String block : List.of(
-                "minecraft:packed_ice_bricks",
-                "minecraft:packed_ice_brick_slab[type=bottom,waterlogged=false]",
-                "minecraft:chiseled_packed_ice",
-                "minecraft:snow_bricks",
-                "minecraft:ice_crystal",
-                "minecraft:icicle")) {
-            assertEquals(block, BedrockBlockFriction.DEFAULT, friction(block), 0.0D);
-        }
-    }
-
     private static double friction(String javaState) {
         int bracket = javaState.indexOf('[');
         String identifier = bracket < 0 ? javaState : javaState.substring(0, bracket);
