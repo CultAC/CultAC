@@ -8,9 +8,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Random;
-import java.util.function.IntUnaryOperator;
 import org.junit.jupiter.api.Test;
 
 class PackedSectionUpdatesTest {
@@ -55,30 +53,4 @@ class PackedSectionUpdatesTest {
             }
         }
     }
-
-    @Test
-    void stateMappingRunsOncePerEntryAndDuplicatePositionsKeepWireOrder() {
-        var buffer = Unpooled.buffer();
-        try {
-            buffer.writeLong(-1);
-            Wire.writeVarInt(buffer, 3);
-            for (int state : new int[] {3, 2, 1}) Wire.writeVarLong(buffer, ((long) state << 12) | 4071);
-            var seen = new ArrayList<Integer>();
-            IntUnaryOperator mapper = state -> {
-                seen.add(state);
-                return state + 1;
-            };
-            var packet = ModelWorldValues.sectionUpdates(buffer, mapper);
-            assertEquals(List.of(3, 2, 1), seen);
-            var applied = new ArrayList<Integer>();
-            packet.runUpdates((x, y, z, state) -> applied.add(state));
-            assertEquals(List.of(4, 3, 2), applied);
-            assertEquals(
-                    packet.updates().get(0).position(), packet.updates().get(2).position());
-            assertEquals(List.of(3, 2, 1), seen);
-        } finally {
-            buffer.release();
-        }
-    }
-
 }

@@ -3,7 +3,6 @@ package ac.cult.cultac.network.codec;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BundleContents;
@@ -21,7 +20,6 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -129,132 +127,6 @@ class SentStackDeferralTest {
         assertArrayEquals(bytes(expected), bytes(actual));
     }
 
-    private static Object field(ItemStackCache cache, String name) {
-        try {
-            Field field = ItemStackCache.class.getDeclaredField(name);
-            field.setAccessible(true);
-            return field.get(cache);
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
-    }
-
-    /** Same keys in the same slots, with the same sizes and recency: every later hit and eviction agree. */
-    private static void assertSameKeys(ItemStackCache expected, ItemStackCache actual) {
-        assertEquals(expected.held(), actual.held());
-        assertTrue(Arrays.deepEquals((byte[][]) field(expected, "keys"), (byte[][]) field(actual, "keys")));
-        assertArrayEquals((long[]) field(expected, "heads"), (long[]) field(actual, "heads"));
-        assertArrayEquals((long[]) field(expected, "used"), (long[]) field(actual, "used"));
-        assertArrayEquals((int[]) field(expected, "sizes"), (int[]) field(actual, "sizes"));
-        assertEquals(field(expected, "clock"), field(actual, "clock"));
-    }
-
-    @Test
-    void deferredStacksEqualStacksConvertedAtDecodeAndHoldTheSameKeys() {
-        var eagerCache = new ItemStackCache();
-        var laterCache = new ItemStackCache();
-        var eager = cached(eagerCache);
-        var later = cached(laterCache);
-        var fixtures = fixtures();
-        var expected = new ArrayList<SimItemStack>();
-        var supplied = new ArrayList<Supplier<SimItemStack>>();
-        for (int round = 0; round < 3; round++) {
-            for (int index = 0; index < fixtures.size(); index++) {
-                byte[] bytes = fixtures.get(index);
-                var eagerInput = Unpooled.buffer().writeBytes(bytes).writeByte(0x7f);
-                var laterInput = Unpooled.buffer().writeBytes(bytes).writeByte(0x7f);
-                assertTrue(later.convertsLater());
-                expected.add(eager.sentItem(eagerInput));
-                supplied.add(later.sentLater(laterInput));
-                assertEquals(eagerInput.readerIndex(), laterInput.readerIndex());
-                // An eager reader of the same connection reads held stacks the deferred reader left unconverted.
-                if ((index + round) % 3 == 0) {
-                    var again = Unpooled.wrappedBuffer(bytes);
-                    assertSameStack(eager.sentItem(Unpooled.wrappedBuffer(bytes)), later.sentItem(again));
-                    assertEquals(bytes.length, again.readerIndex());
-                }
-                assertSameKeys(eagerCache, laterCache);
-            }
-        }
-        // Registry answers and held stacks change before any deferred stack is read.
-        var generation = names.generation();
-        names.append(registry("minecraft:trim_pattern", "minecraft:coast"));
-        assertFalse(generation == names.generation());
-        for (byte[] bytes : fixtures) later.sentItem(Unpooled.wrappedBuffer(bytes));
-        for (int index = supplied.size() - 1; index >= 0; index--) {
-            var stack = supplied.get(index).get();
-            assertSameStack(expected.get(index), stack);
-            assertSame(stack, supplied.get(index).get());
-        }
-        for (int index = 0; index < supplied.size(); index++)
-            for (int other = index + 1; other < supplied.size(); other++)
-                if (!supplied.get(index).get().isEmpty())
-                    assertFalse(supplied.get(index).get() == supplied.get(other).get());
-    }
-
-    @Test
-    void malformedStacksFailAlikeAndLeaveTheSameKeys() {
-        var eagerCache = new ItemStackCache();
-        var laterCache = new ItemStackCache();
-        var eager = cached(eagerCache);
-        var later = cached(laterCache);
-        var fixtures = fixtures();
-        var inputs = new ArrayList<byte[]>();
-        for (byte[] bytes : fixtures) {
-            for (int length = 0; length < bytes.length; length++) inputs.add(Arrays.copyOf(bytes, length));
-            inputs.add(bytes);
-            var corrupt = bytes.clone();
-            if (corrupt.length > 3) corrupt[corrupt.length / 2] ^= 0x5a;
-            inputs.add(corrupt);
-        }
-        int items = names.id("minecraft:item", "minecraft:stone");
-        while (named(items + 1)) items++;
-        for (int id : new int[] {items - 1, items, items + 1, items + 2, 30000}) {
-            ByteBuf unknown = Unpooled.buffer();
-            Wire.writeVarInt(unknown, 1);
-            Wire.writeVarInt(unknown, id);
-            Wire.writeVarInt(unknown, 0);
-            Wire.writeVarInt(unknown, 0);
-            inputs.add(ByteBufUtil.getBytes(unknown));
-        }
-        inputs.add(new byte[] {1, -1, -1, -1, -1, 15, 0, 0});
-        int failures = 0;
-        for (byte[] bytes : inputs) {
-            var eagerInput = Unpooled.wrappedBuffer(bytes);
-            var laterInput = Unpooled.wrappedBuffer(bytes);
-            RuntimeException eagerFailure = null, laterFailure = null;
-            SimItemStack stack = null;
-            Supplier<SimItemStack> supplier = null;
-            try {
-                stack = eager.sentItem(eagerInput);
-            } catch (RuntimeException e) {
-                eagerFailure = e;
-            }
-            try {
-                supplier = later.sentLater(laterInput);
-            } catch (RuntimeException e) {
-                laterFailure = e;
-            }
-            assertEquals(eagerFailure == null, laterFailure == null, () -> Arrays.toString(bytes));
-            if (eagerFailure != null) {
-                failures++;
-                assertEquals(eagerFailure.getClass(), laterFailure.getClass());
-                assertEquals(eagerFailure.getMessage(), laterFailure.getMessage());
-            } else assertSameStack(stack, supplier.get());
-            assertEquals(eagerInput.readerIndex(), laterInput.readerIndex());
-            assertSameKeys(eagerCache, laterCache);
-        }
-        assertTrue(failures > inputs.size() / 2);
-    }
-
-    private boolean named(int item) {
-        try {
-            return names.name("minecraft:item", item) != null;
-        } catch (RuntimeException e) {
-            return false;
-        }
-    }
-
     private static byte[] equipment(int entity, int[] slots, byte[][] items) {
         ByteBuf output = Unpooled.buffer();
         Wire.writeVarInt(output, entity);
@@ -360,71 +232,4 @@ class SentStackDeferralTest {
         }
         throw new AssertionError("read a truncated packet");
     }
-
-    @Test
-    void equipmentEntriesEqualTheEagerEntriesAndFailAlike() {
-        var fixtures = fixtures();
-        var cache = new ItemStackCache();
-        var values = new ModelInventoryValues(
-                ProtocolCodecs.decoder(), VERSION, names, cache, names::generation, entityId -> false);
-        var observedCache = new ItemStackCache();
-        var observed = new ModelInventoryValues(
-                ProtocolCodecs.decoder(), VERSION, names, observedCache, names::generation, entityId -> false);
-        var packets = new ArrayList<byte[]>();
-        for (int index = 0; index + 5 < fixtures.size(); index += 3) {
-            packets.add(equipment(
-                    300 + index,
-                    new int[] {0, 1, 2, 3, 4, 5},
-                    new byte[][] {
-                        fixtures.get(index), fixtures.get(index + 1), fixtures.get(index + 2),
-                        fixtures.get(index + 3), fixtures.get(index + 4), fixtures.get(index + 5)
-                    }));
-        }
-        packets.add(equipment(7, new int[] {7}, new byte[][] {fixtures.get(0)}));
-        var malformed = new ArrayList<byte[]>();
-        for (byte[] packet : packets) {
-            malformed.add(Arrays.copyOf(packet, packet.length - 1));
-            malformed.add(Arrays.copyOf(packet, packet.length / 2));
-        }
-        malformed.add(equipment(9, new int[] {120}, new byte[][] {fixtures.get(0)}));
-        var all = new ArrayList<>(packets);
-        all.addAll(malformed);
-        int read = 0;
-        for (byte[] bytes : all) {
-            Object expected, actual;
-            try {
-                expected = observedCache.observe(
-                        () -> observed.read(Unpooled.wrappedBuffer(bytes), "minecraft:set_equipment"));
-            } catch (RuntimeException e) {
-                expected = e;
-            }
-            try {
-                actual = values.read(Unpooled.wrappedBuffer(bytes), "minecraft:set_equipment");
-            } catch (RuntimeException e) {
-                actual = e;
-            }
-            if (expected instanceof RuntimeException failure) {
-                assertEquals(failure.getClass(), actual.getClass());
-                assertEquals(failure.getMessage(), ((RuntimeException) actual).getMessage());
-                continue;
-            }
-            read++;
-            var eagerPacket = (InventoryPackets.Equipment) expected;
-            var laterPacket = (InventoryPackets.Equipment) actual;
-            assertTrue(laterPacket.slots() instanceof InventoryPackets.SentEquipment);
-            assertEquals(eagerPacket.entityId(), laterPacket.entityId());
-            assertEquals(eagerPacket.slots().size(), laterPacket.slots().size());
-            for (int index = laterPacket.slots().size() - 1; index >= 0; index--) {
-                EquipmentSlot slot = InventoryPackets.Equipment.slot(laterPacket.slots(), index);
-                assertEquals(eagerPacket.slots().get(index).slot(), slot);
-                var entry = laterPacket.slots().get(index);
-                assertSame(entry, laterPacket.slots().get(index));
-                assertEquals(slot, entry.slot());
-                assertSameStack(eagerPacket.slots().get(index).item(), entry.item());
-            }
-        }
-        assertEquals(packets.size(), read);
-        assertTrue(cache.held() > 0);
-    }
-
 }

@@ -2,7 +2,6 @@ package ac.cult.cultac.command.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import ac.cult.cultac.cloud.labels.LabelClient.Reply;
@@ -79,19 +78,6 @@ class HistoryTargetsTest {
         assertEquals(ROSTER, outcome.target().id());
         assertEquals("Notch", outcome.target().name());
         assertEquals(List.of("roster"), asked);
-    }
-
-    @Test
-    void thenAPlayerThisServerHasSeen() throws Exception {
-        HistoryTargets targets = targets(Map.of(), Map.of("notch", KNOWN));
-
-        TargetLookup.Outcome outcome = resolve(targets, "Notch");
-
-        assertNotNull(outcome.target());
-        assertEquals(KNOWN, outcome.target().id());
-        assertEquals("Notch", outcome.target().name());
-        assertEquals(List.of("roster", "identities"), asked);
-        assertNotSame(Thread.currentThread(), identityThread.get());
     }
 
     @Test

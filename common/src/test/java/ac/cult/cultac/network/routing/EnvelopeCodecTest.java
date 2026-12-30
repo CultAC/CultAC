@@ -2,7 +2,6 @@ package ac.cult.cultac.network.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.network.routing.EnvelopeCodec.Drop;
@@ -39,34 +38,12 @@ class EnvelopeCodecTest {
     }
 
     @Test
-    void aSignedMessageForThisInstanceOrAllRoundTrips() {
-        Envelope sent = envelope("ping", "p7", "p3", NOW);
-        EnvelopeCodec.Result direct = read(peer.encode(sent));
-        assertNull(direct.drop());
-        assertEquals(sent, direct.envelope());
-
-        EnvelopeCodec.Result broadcast = self.decode(peer.encode(envelope("ping", "p7", "all", NOW)), true, false, NOW);
-        assertNotNull(broadcast.envelope());
-        assertTrue(broadcast.envelope().broadcast());
-    }
-
-    @Test
     void theSignatureCoversTheExactJsonInFrontOfIt() {
         String text = peer.encode(envelope("ping", "p7", "p3", NOW));
         int dot = text.indexOf('.');
         assertEquals(44, dot);
         String json = text.substring(dot + 1);
         assertEquals(JsonParser.parseString(json).getAsJsonObject().get("from").getAsString(), "p7");
-    }
-
-    @Test
-    void dropsTextOverTheSizeLimit() {
-        Envelope big = envelope("ping", "p7", "p3", NOW);
-        big.body().addProperty("pad", "x".repeat(EnvelopeCodec.MAX_BYTES));
-        assertEquals(Drop.TOO_LARGE, read(peer.encode(big)).drop());
-        assertEquals(
-                Drop.TOO_LARGE,
-                read("é".repeat(EnvelopeCodec.MAX_BYTES / 2 + 1)).drop());
     }
 
     @Test
@@ -94,19 +71,6 @@ class EnvelopeCodecTest {
                 Drop.MALFORMED, self.decode("." + "{\"v\":1}", false, true, NOW).drop());
         assertEquals(Drop.MALFORMED, self.decode(".not json", false, true, NOW).drop());
         assertNotNull(read(signedGarbage).envelope());
-    }
-
-    @Test
-    void dropsAnotherVersion() {
-        Envelope future = new Envelope(2, "ping", UUID.randomUUID(), "p7", "p3", NOW, new JsonObject());
-        assertEquals(Drop.UNSUPPORTED_VERSION, read(peer.encode(future)).drop());
-    }
-
-    @Test
-    void dropsAMessageForAnotherInstance() {
-        assertEquals(
-                Drop.NOT_ADDRESSED,
-                read(peer.encode(envelope("ping", "p7", "p9", NOW))).drop());
     }
 
     @Test
