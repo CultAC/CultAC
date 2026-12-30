@@ -329,6 +329,7 @@ public final class CompensatedWorldPistons {
         state.extending = fields.extending();
         state.source = fields.source();
         state.progress = fields.progress();
+        state.progressBeforeTick = fields.progress();
         // Vanilla loadAdditional does not reset deathTicks.
         world.markRecentClientCollisionChange(packet.position());
     }
