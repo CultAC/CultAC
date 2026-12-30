@@ -26,10 +26,10 @@ public final class BedrockHorseMovement {
     }
 
     private static float wrapDegrees(float angle) {
-        float wrapped = angle % 360.0F;
-        if (wrapped >= 180.0F) wrapped -= 360.0F;
-        if (wrapped < -180.0F) wrapped += 360.0F;
-        return wrapped;
+        // The client wraps around zero and shifts back, and the shift rounds a small angle.
+        float wrapped = (angle + 180.0F) % 360.0F;
+        if (wrapped < 0.0F) wrapped += 360.0F;
+        return wrapped - 180.0F;
     }
 
     static Jump applyJump(BedrockTravelInput input, BedrockFrameFacts facts, Vec3d velocity) {

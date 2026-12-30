@@ -33,12 +33,14 @@ public final class BedrockRiptideMovement {
         SpinState spin = nextSpinState(current, intent, releaseStartsSpinAttack);
         Vec3d nextVelocity = startingVelocity;
         if (releaseStartsSpinAttack) {
-            nextVelocity = nextVelocity.add(BedrockAerialMovement.riptideImpulse(
-                    frame,
-                    level,
-                    current.collisionFlags().onGround(),
-                    current.wasInWaterFlag(),
-                    current.cameraWater().headInWater()));
+            nextVelocity = BedrockMath.addFloats(
+                    nextVelocity,
+                    BedrockAerialMovement.riptideImpulse(
+                            frame,
+                            level,
+                            current.collisionFlags().onGround(),
+                            current.wasInWaterFlag(),
+                            current.cameraWater().headInWater()));
         }
         // A spin that began the tick, or launches in it, meets the mobs around the box the tick starts with, before
         // anything else ends it. Each one turns the velocity back at a fifth of its speed, and the first ends the spin.

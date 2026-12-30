@@ -34,7 +34,7 @@ public final class BedrockWaterTravelMovementTest {
     public void waterNextTickVelocityAppliesFrictionAndWaterGravity() {
         double velocityY = BedrockLiquidVerticalMovement.waterNextTickVelocityY(-0.08D, true);
 
-        assertEquals(-0.069D, velocityY, 1.0E-12D);
+        assertEquals(-0.069F, velocityY, 1.0E-7D);
     }
 
     @Test

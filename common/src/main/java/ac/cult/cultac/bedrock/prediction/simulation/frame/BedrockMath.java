@@ -14,8 +14,9 @@ public final class BedrockMath {
 
     private BedrockMath() {}
 
-    public static double lookDirectionY(float pitchDegrees) {
-        return -sin(pitchDegrees * DEGREES_TO_RADIANS);
+    /** The client negates the pitch, not its sine: the table's two halves differ in their last bits. */
+    public static float lookDirectionY(float pitchDegrees) {
+        return sin(-pitchDegrees * DEGREES_TO_RADIANS);
     }
 
     public static Vec3d viewVector(BedrockInputFrame frame) {
@@ -27,6 +28,14 @@ public final class BedrockMath {
 
     public static double f(double value) {
         return (double) (float) value;
+    }
+
+    /** The sum with each axis rounded to a float, as the client adds to a velocity. */
+    public static Vec3d addFloats(Vec3d first, Vec3d second) {
+        return new Vec3d(
+                (float) first.x() + (float) second.x(),
+                (float) first.y() + (float) second.y(),
+                (float) first.z() + (float) second.z());
     }
 
     public static float sin(float radians) {

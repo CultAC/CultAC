@@ -148,7 +148,6 @@ final class BedrockBlockFluidResolver {
                 bubbleLayers.isEmpty()
                         ? BubbleColumnState.NONE
                         : bubbleColumnState(bubbleLayers, actorBox.maxY() - actorBox.minY()),
-                false,
                 1.0D);
         return new BedrockFluidResolution(
                 waterContact ? Medium.WATER : Medium.LAVA, fluidState, waterContact, lavaContact, liquidMovementMedium);

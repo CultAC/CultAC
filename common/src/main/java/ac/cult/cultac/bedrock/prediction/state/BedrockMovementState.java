@@ -295,6 +295,14 @@ public record BedrockMovementState(
         return memory.cameraWater();
     }
 
+    public float sneakMoveScale() {
+        return memory.sneakMoveScale();
+    }
+
+    public BedrockMovementState withSneakMoveScale(float value) {
+        return new BedrockMovementState(motion, actor, memory.withSneakMoveScale(value), hasTeleported, attributes);
+    }
+
     public BedrockMovementState withAcknowledgedPose(Boolean crawling, Boolean swimming, Boolean spinning) {
         PoseState pose = actor.pose();
         ActorState nextActor = actor.copy(
@@ -704,6 +712,7 @@ public record BedrockMovementState(
                         update.itemUse().slowdownTicks(),
                         dolphinBoost(),
                         cameraWater(),
+                        sneakMoveScale(),
                         oneWayBoxes()),
                 false,
                 attributes);
@@ -1055,7 +1064,11 @@ public record BedrockMovementState(
             long itemUseSlowdownTicks,
             BedrockDolphinBoost dolphinBoost,
             BedrockCameraWaterState cameraWater,
+            float sneakMoveScale,
             List<WorldCollisionBox> oneWayBoxes) {
+        /** The client starts with the plain sneaking move scale until its sneaking system first writes one. */
+        public static final float DEFAULT_SNEAK_MOVE_SCALE = 0.3F;
+
         public TickMemory(
                 long simulationTick,
                 long powderSnowTicks,
@@ -1082,6 +1095,7 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     dolphinBoost,
                     cameraWater,
+                    DEFAULT_SNEAK_MOVE_SCALE,
                     List.of());
         }
 
@@ -1148,6 +1162,7 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     dolphinBoost,
                     cameraWater,
+                    sneakMoveScale,
                     oneWayBoxes);
         }
 
@@ -1165,6 +1180,7 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     dolphinBoost,
                     cameraWater,
+                    sneakMoveScale,
                     oneWayBoxes);
         }
 
@@ -1182,6 +1198,7 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     dolphinBoost,
                     cameraWater,
+                    sneakMoveScale,
                     oneWayBoxes);
         }
 
@@ -1199,6 +1216,7 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     dolphinBoost,
                     cameraWater,
+                    sneakMoveScale,
                     oneWayBoxes);
         }
 
@@ -1216,6 +1234,7 @@ public record BedrockMovementState(
                     value,
                     dolphinBoost,
                     cameraWater,
+                    sneakMoveScale,
                     oneWayBoxes);
         }
 
@@ -1233,6 +1252,7 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     value,
                     cameraWater,
+                    sneakMoveScale,
                     oneWayBoxes);
         }
 
@@ -1250,6 +1270,7 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     dolphinBoost,
                     value,
+                    sneakMoveScale,
                     oneWayBoxes);
         }
 
@@ -1267,6 +1288,25 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     dolphinBoost,
                     cameraWater,
+                    sneakMoveScale,
+                    oneWayBoxes);
+        }
+
+        TickMemory withSneakMoveScale(float value) {
+            return new TickMemory(
+                    simulationTick,
+                    powderSnowTicks,
+                    fallFlyTicks,
+                    fallDistance,
+                    swimAmount,
+                    riptideChargeTicks,
+                    riptideSpinActive,
+                    riptideSpinTicks,
+                    sneakingTicks,
+                    itemUseSlowdownTicks,
+                    dolphinBoost,
+                    cameraWater,
+                    value,
                     oneWayBoxes);
         }
 
@@ -1284,6 +1324,7 @@ public record BedrockMovementState(
                     itemUseSlowdownTicks,
                     dolphinBoost,
                     cameraWater,
+                    sneakMoveScale,
                     value);
         }
 

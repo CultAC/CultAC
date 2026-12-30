@@ -35,9 +35,10 @@ final class BedrockAcceptedDiffHorizontalVelocity {
         if (!movementResult.selectedWaterTravel()) {
             return new double[] {movementResult.horizontalFriction()};
         }
+        boolean onGround = movementResult.predictedState().collisionFlags().onGround();
         return new double[] {
-            BedrockTravelHorizontalControl.waterHorizontalDrag(movementResult.movementContext(), false),
-            BedrockTravelHorizontalControl.waterHorizontalDrag(movementResult.movementContext(), true)
+            BedrockTravelHorizontalControl.waterHorizontalDrag(movementResult.movementContext(), false, onGround),
+            BedrockTravelHorizontalControl.waterHorizontalDrag(movementResult.movementContext(), true, onGround)
         };
     }
 

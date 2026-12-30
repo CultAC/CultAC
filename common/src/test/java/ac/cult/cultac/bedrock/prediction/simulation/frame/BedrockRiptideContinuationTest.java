@@ -43,7 +43,8 @@ public final class BedrockRiptideContinuationTest {
 
         BedrockFrameState prepared = prepare(state, frame, Medium.AIR);
 
-        assertEquals(carriedVelocity.y() + 0.04F, prepared.travelVelocity().y(), 1.0E-12D);
+        assertEquals(
+                (float) carriedVelocity.y() + 0.04F, prepared.travelVelocity().y(), 1.0E-8D);
         assertEquals(
                 0.6000000238418579D, prepared.frameFacts().movementDimensions().height(), 0.0D);
         assertTrue(prepared.branch().waterTravel());
@@ -59,7 +60,7 @@ public final class BedrockRiptideContinuationTest {
 
         BedrockFrameState prepared = prepare(state, frame, Medium.AIR);
 
-        assertEquals(carriedVelocity.y(), prepared.travelVelocity().y(), 0.0D);
+        assertEquals((float) carriedVelocity.y(), prepared.travelVelocity().y(), 0.0D);
         assertFalse(prepared.branch().waterTravel());
     }
 

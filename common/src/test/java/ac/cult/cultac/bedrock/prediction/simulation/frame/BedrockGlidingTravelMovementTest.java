@@ -145,6 +145,22 @@ public final class BedrockGlidingTravelMovementTest {
     }
 
     @Test
+    public void slowFallingEasesARisingGlideToo() {
+        BedrockInputFrame level = new BedrockInputFrame(3L, 0.0F, 0.0F, false, false, false, Set.of("GLIDING"));
+        Vec3d rising = new Vec3d(0.0D, 0.5D, 0.0D);
+
+        // A level look keeps a quarter of the gravity; the glide then drags the rise by 0.98.
+        assertEquals(
+                (0.5D - 0.08D * 0.25D) * 0.98D,
+                BedrockAerialMovement.glideVelocity(rising, level, false, false).y(),
+                1.0E-6D);
+        assertEquals(
+                (0.5D - 0.01D * 0.25D) * 0.98D,
+                BedrockAerialMovement.glideVelocity(rising, level, false, true).y(),
+                1.0E-6D);
+    }
+
+    @Test
     public void waterContactCancelsLocalGlideRequestAndRequestsResize() {
         BedrockMovementState state = concurrentSwimmingAndGlidingState();
         BedrockInputFrame frame =
