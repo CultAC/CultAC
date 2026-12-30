@@ -4,10 +4,12 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -35,6 +37,8 @@ class JavaMixedStepLandingTest {
 
     private static final Vec3 START = new Vec3(0.5, SNOW_TOP - FALL / 2, 0.7);
     private static final Vec3 STEPPED = new Vec3(START.x, LEDGE, START.z + INPUT);
+    /** A step of a quarter block, which the hop fits as well. */
+    private static final double LOW_HOP = 0.25;
     private static final double NEXT_Z = INPUT * 0.8F + INPUT;
 
     @ParameterizedTest
@@ -86,6 +90,39 @@ class JavaMixedStepLandingTest {
         }
     }
 
+    /** Entity#collide also steps a player that rises off the ground, and the step stops that rise. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aStepOffARiseBesideAHopLeavesNoRise(ClientVersion version) throws Exception {
+        try (var f = steppedOffARise(version)) {
+            PredictionResult walk = f.tick(STEPPED.add(0.0, 0.0, NEXT_Z), true);
+            assertTrue(exact(walk), describe(walk));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aHopBesideThatStepKeepsItsRise(ClientVersion version) throws Exception {
+        try (var f = steppedOffARise(version)) {
+            PredictionResult rise = f.tick(STEPPED.add(0.0, inWater(LOW_HOP), NEXT_Z), false);
+            assertTrue(exact(rise), describe(rise));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void anotherRiseByTheHeightOfThatStepFlags(ClientVersion version) throws Exception {
+        try (var f = steppedOffARise(version)) {
+            assertRejected(f.tick(STEPPED.add(0.0, LOW_HOP, NEXT_Z), false), "VerticalOffset");
+        }
+    }
+
     private static double bounce(ClientVersion version) {
         if (version.isOlderThan(ClientVersion.V_26_2)) return -FALL;
         double portion = (LEDGE - START.y) / FALL;
@@ -116,6 +153,25 @@ class JavaMixedStepLandingTest {
                         .anyMatch(reality -> reality.getFlagSeverity() == 0.0
                                 && !reality.getValidMovements().isCanStep()),
                 "the hop fits the move as well");
+        return f;
+    }
+
+    private static JavaTickFixture steppedOffARise(ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        f.water(new BlockPos(-3, FLOOR_Y, -3), new BlockPos(3, FLOOR_Y + 1, 3));
+        var registry = DataTables.defaults().registry();
+        int snow = registry.with(registry.block("minecraft:snow").defaultState(), "layers", "7");
+        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), snow);
+        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 1), BlockIds.STONE.defaultState());
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        f.place(new Vec3(START.x, LEDGE - LOW_HOP, START.z), new Vec3(0.0, 0.01, 0.0));
+        f.player.onGround = f.player.lastOnGround = true;
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+        f.input(FORWARD);
+        f.pongThrough(f.velocity(new Vec3(0.0, LOW_HOP, 0.0)));
+        PredictionResult step = f.tick(STEPPED, false);
+        assertTrue(exact(step), describe(step));
+        assertFalse(step.getValidMovements().isCanStep(), "the hop is the move carried on");
         return f;
     }
 }

@@ -404,8 +404,8 @@ public final class VelocityCandidates {
             PredictionResult reality = realities.get(i);
             if (reality == result
                     || reality.getFlagSeverity() != 0.0
-                    || !(preCollisionVelocity(reality).y < 0.0D)
-                    || !clipsFall(reality)) continue;
+                    || !steppedUp(reality, clippedY)
+                            && (!(preCollisionVelocity(reality).y < 0.0D) || !clipsFall(reality))) continue;
             double landed = afterVerticalCollision(reality, clippedY);
             addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
         }
@@ -446,6 +446,11 @@ public final class VelocityCandidates {
             addVelocityCandidates(
                     candidates, new Vec3(moved.x - shoved.x, fall, moved.z - shoved.z), isX, false, isZ);
         }
+    }
+
+    /** Whether the reality needs Entity#collide's step up to rise by {@code movedY}. */
+    private static boolean steppedUp(PredictionResult reality, double movedY) {
+        return reality.getValidMovements().isCanStep() && movedY > preCollisionVelocity(reality).y;
     }
 
     /** Whether Entity#collide clipped the reality's fall onto a collider's top. */
