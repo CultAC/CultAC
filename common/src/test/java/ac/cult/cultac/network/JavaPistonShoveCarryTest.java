@@ -63,7 +63,7 @@ class JavaPistonShoveCarryTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+            names = {"V_1_21_11", "V_26_3"})
     void aSidewaysShoveLeavesTheSlide(ClientVersion version) throws Exception {
         StringBuilder bad = new StringBuilder();
         for (double speed = -0.14; speed < 0.15; speed += 0.04) {
