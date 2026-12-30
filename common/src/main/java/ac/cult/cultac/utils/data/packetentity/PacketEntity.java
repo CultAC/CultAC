@@ -269,6 +269,30 @@ public class PacketEntity {
         restartLinearInterpolation(player);
     }
 
+    /**
+     * This living entity as LinearInterpolationHandler would move it from now on: at its physical transform, with the
+     * end of its queued stepped path, if any, as a fresh linear target.
+     */
+    PacketEntity startLinearTwin(CultPlayer player) {
+        Vec3 at = clientPhysicalPosition;
+        PacketEntity twin = new PacketEntity(player, entityId, type, at.x, at.y, at.z);
+        twin.desyncClientPos = desyncClientPos;
+        twin.actionPose = actionPose;
+        twin.replacedPoses = replacedPoses;
+        twin.sizeProvenAt = sizeProvenAt;
+        twin.scale = scale;
+        twin.dimensionScale = dimensionScale;
+        twin.leastDimensionScale = leastDimensionScale;
+        twin.clientPhysicalPositionExact = clientPhysicalPositionExact;
+        twin.clientPhysicalYaw = clientPhysicalYaw;
+        twin.clientPhysicalPitch = clientPhysicalPitch;
+        twin.trackedPositionInexact = hasInexactPosition();
+        twin.newPacketLocation = newPacketLocation;
+        twin.linearInterpolationHandler = true;
+        twin.restartLinearInterpolation(player);
+        return twin;
+    }
+
     private void restartLinearInterpolation(CultPlayer player) {
         ReachInterpolationData stepped = newPacketLocation;
         ReachInterpolationData.Transform target = stepped != null
