@@ -28,7 +28,7 @@ public interface PlatformServer {
 
     /**
      * Whether {@link #runCommand} can hand {@code command} to a console now. A proxy without the command says false while
-     * {@code player} is joining a server, or while no server it can reach takes commands.
+     * {@code player} is on it and their server takes no commands, or while no server it can reach takes any.
      */
     default boolean reaches(String command, UUID player) {
         return true;
@@ -37,7 +37,8 @@ public interface PlatformServer {
     /**
      * Runs a command that bans {@code player}, who may be offline, on the thread {@link #dispatchCommand(Sender, String)}
      * needs; completes once the platform reports what became of it, exceptionally when it threw. A proxy without the
-     * command runs it on one server that has it: the player's own, else the last one they were on, else another.
+     * command runs it on the server the player is on and no other; with the player gone, on the last one they were on
+     * when that has it, else on another.
      */
     default CompletableFuture<CommandOutcome> runCommand(Sender sender, String command, UUID player) {
         dispatchCommand(sender, command);

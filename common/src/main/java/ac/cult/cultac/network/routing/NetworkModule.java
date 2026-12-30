@@ -67,6 +67,12 @@ public final class NetworkModule {
         return running == null ? NO_ROUTING : running;
     }
 
+    /** Whether another live instance lists {@code player} online, as far as this one hears of others. */
+    public static boolean onlineElsewhere(UUID player) {
+        NetworkService running = service;
+        return running != null && running.onlineElsewhere(player);
+    }
+
     /** Whether this instance is a proxy, whose players are on backend servers. */
     public static boolean proxy() {
         NetworkPlatform hooks = platform;
@@ -152,6 +158,18 @@ public final class NetworkModule {
     public static @Nullable NetSettings.Value playerSetting(String key, @Nullable String backend) {
         NetSettings settings = settings();
         return settings != null ? settings.playerValue(key, backend) : NetSettings.value(baseline(), key, null);
+    }
+
+    /**
+     * Whether the punishments of the players here are on; null where that depends on the backend server they are on. Any
+     * thread.
+     */
+    public static @Nullable Boolean punishes() {
+        NetSettings settings = settings();
+        return settings != null
+                ? settings.punishes()
+                : Boolean.valueOf(
+                        NetSettings.value(baseline(), NetSettings.PUNISH, null).on());
     }
 
     /**

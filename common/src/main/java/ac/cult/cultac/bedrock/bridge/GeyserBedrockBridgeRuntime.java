@@ -1346,7 +1346,7 @@ public final class GeyserBedrockBridgeRuntime {
         private boolean matchesJavaUser(User user) {
             var downstream = connection.getDownstream();
             return downstream != null
-                    && sameJavaConnection(openedChannel(downstream.getSession()), user.getChannel());
+                    && sameJavaConnection(openedChannel(GeyserDownstreams.session(downstream)), user.getChannel());
         }
 
         private BedrockAuthInputFrame captureAuthInput(CultPlayer player, PlayerAuthInputPacket packet) {
@@ -1436,7 +1436,7 @@ public final class GeyserBedrockBridgeRuntime {
     public static ac.cult.cultac.network.PacketOwner packetOwner(io.netty.channel.Channel channel) {
         for (PacketTapHandler tap : PACKET_TAPS.values()) {
             var downstream = tap.connection.getDownstream();
-            if (downstream != null && sameJavaConnection(openedChannel(downstream.getSession()), channel)) {
+            if (downstream != null && sameJavaConnection(openedChannel(GeyserDownstreams.session(downstream)), channel)) {
                 return new ac.cult.cultac.network.PacketOwner(tap.connection.getTickEventLoop(), tap.connection);
             }
         }

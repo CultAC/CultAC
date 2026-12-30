@@ -384,14 +384,16 @@ command reports `unknown command` there instead.
 
 While the upload is configured and either command is set, CultAC asks the service for the pending bans its commands
 can run (timed, permanent, or of a length your server decides) every 10 seconds, or as often as the service says (5 to
-60 seconds). A server where the player is online claims the ban at once; the others wait 15 seconds, or the service's
-grace, so the player's own server can take it. The claimed ban runs as console on the main thread (on Velocity from
-the proxy console; when the proxy has no such command, on a backend through the CultAC Companion), and the outcome goes
-back to the service. The player may be offline: the command must take a player who is not on the server, as ban plugins
-do. The proxy asks the backend the player is on, then the one they were last on, then the one that last ran the
-command, then the others, the one with the most players first, until one has the command. It reaches a backend only
-through a player on it, so a proxy without players on such a backend leaves the ban to the others. A ban nothing ran
-goes back to the service, which hands it out again for a while. The results:
+60 seconds). A server where the player is online claims the ban at once. The others wait 15 seconds, or the service's
+grace, and as long as the network messaging lists the player on another server or proxy, so the player's own server
+takes it. The claimed ban runs as console on the main thread (on Velocity from the proxy console; when the proxy has no
+such command, on a backend through the CultAC Companion), and the outcome goes back to the service. The player may be
+offline: the command must take a player who is not on the server, as ban plugins do. While the player is on the proxy,
+only the backend they are on is asked; without the companion or the command there, the ban waits until they move or
+leave. With the player gone, the proxy asks the backend they were last on, then the one that last ran the command, then
+the others, the one with the most players first, until one has the command. It reaches a backend only through a player
+on it, so a proxy without players on such a backend leaves the ban to the others. A ban nothing ran goes back to the
+service, which hands it out again for a while. The results:
 
 | Result | Meaning |
 |---|---|
@@ -400,6 +402,7 @@ goes back to the service, which hands it out again for a while. The results:
 | `did not run on <backend>, …` | None of these backends knows the command. |
 | `could not reach <backend>` | The connection to it closed before the command was sent. |
 | `sent to <backend>, no answer` | The command went to that backend, which did not answer within 2 seconds or whose command threw; it may have run there, so no other server gets it. |
+| `the server they are on takes no commands now` | The player is on a backend without the companion, or is joining one; the ban waits. |
 | `unknown command` | The server or proxy has no such command. |
 | `not run: the server was busy` | The main thread did not take the command within 30 seconds; it never runs later. |
 | `not run: no command here runs timed bans: …` | Neither command can run this kind of ban (see the table above); the same for permanent bans. |

@@ -38,6 +38,7 @@ import java.util.function.ObjIntConsumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.Nullable;
 
@@ -60,12 +61,19 @@ public class PunishmentManager implements ConfigReloadable {
             "%stable_key%",
             "%categories%",
             "%verbose%");
-    /** How often a ban of a player who left is tried, {@link #BAN_AGAIN_TICKS} apart. */
+    /** How often a ban of a player who is online nowhere is tried, {@link #BAN_AGAIN_TICKS} apart. */
     static final int BAN_ATTEMPTS = 10;
 
     private static final long BAN_AGAIN_TICKS = 30 * 20;
+    /** How long a ban waits between two looks at whether the server its player is on can run it. */
+    private static final long BAN_WAIT_TICKS = 5 * 20;
     /** The bans that wait for another try. */
     private static final Set<Ban> AGAIN = ConcurrentHashMap.newKeySet();
+    /** The bans on their way to a server or waiting for one: a player has each command there once. */
+    private static final Set<Underway> UNDERWAY = ConcurrentHashMap.newKeySet();
+
+    private record Underway(UUID player, String command) {}
+
     /** How many configs this instance loaded. */
     private static final AtomicInteger CONFIGS = new AtomicInteger();
 
@@ -73,6 +81,8 @@ public class PunishmentManager implements ConfigReloadable {
     private final LongSupplier clock;
     private final PunishmentLedger ledger;
     private final List<PunishGroup> groups = new ArrayList<>();
+    /** The console commands of the groups as last loaded; a reload that keeps the counts keeps a same group's. */
+    private volatile Set<ParsedCommand> loaded = Set.of();
     private volatile @Nullable UUID ledgerId;
     private volatile boolean released;
     // config.yml's skip-unheld-checks as the last reload applied it.
@@ -338,6 +348,11 @@ public class PunishmentManager implements ConfigReloadable {
                     held[i] = true;
             }
             read = true;
+            loaded = groups.stream()
+                    .filter(group -> group.punishes)
+                    .flatMap(group -> group.counting().stream())
+                    .flatMap(group -> group.commands.stream())
+                    .collect(Collectors.toUnmodifiableSet());
         } finally {
             // While some group cannot be read no check stops for want of one.
             if (!read) Arrays.fill(held, false);
@@ -776,6 +791,18 @@ public class PunishmentManager implements ConfigReloadable {
         for (PunishGroup listed : groups) {
             if (listed.punishes) for (PunishGroup group : listed.counting()) deliverWaiting(group);
         }
+        for (Ban ban : AGAIN) if (ban.manager == this) runNow(ban);
+    }
+
+    private void runNow(Ban ban) {
+        try {
+            CultAPI.INSTANCE
+                    .getScheduler()
+                    .getGlobalRegionScheduler()
+                    .run(CultAPI.INSTANCE.getGrimPlugin(), () -> again(ban, 1));
+        } catch (RuntimeException | LinkageError e) {
+            logDeliveryFailure(ban.command, ban.check, e);
+        }
     }
 
     private void deliverWaiting(PunishGroup group) {
@@ -919,7 +946,21 @@ public class PunishmentManager implements ConfigReloadable {
                 try {
                     PlatformServer server = CultAPI.INSTANCE.getPlatformServer();
                     if (command.bans && server.routes(delivery.command())) {
-                        ban(new Ban(group, command, delivery, check, causes, CONFIGS.get()), 1);
+                        if (!UNDERWAY.add(new Underway(player.getUniqueId(), command.command))) {
+                            settle(group, command, delivery, true);
+                        } else {
+                            ban(
+                                    new Ban(
+                                            this,
+                                            group,
+                                            command,
+                                            delivery,
+                                            check,
+                                            causes,
+                                            new AtomicInteger(CONFIGS.get()),
+                                            new AtomicInteger()),
+                                    1);
+                        }
                         return;
                     }
                     delivered = server.dispatchCommand(
@@ -943,24 +984,26 @@ public class PunishmentManager implements ConfigReloadable {
         }
     }
 
-    /** A ban on its way to a server, and how many configs had been loaded when it became due. */
+    /** A ban on its way to a server, how many configs had been loaded when it was last due, and how often it waited. */
     private record Ban(
+            PunishmentManager manager,
             PunishGroup group,
             ParsedCommand command,
             Delivery delivery,
             Check check,
             List<BanCause> causes,
-            int configs) {}
+            AtomicInteger configs,
+            AtomicInteger waits) {}
 
     /**
-     * Runs a ban on the server the platform picks. One that no server ran waits as any command while the player is
-     * here; once they left it is tried again for a while. On the thread commands run on.
+     * Runs a ban on the server the platform picks. One that no server ran waits as long as its player is online, on
+     * this instance or another; once they are on none it is tried again for a while. On the thread commands run on.
      */
     private void ban(Ban ban, int attempt) {
         try {
             route(ban, attempt);
         } catch (RuntimeException | LinkageError e) {
-            settle(ban.group, ban.command, ban.delivery, true);
+            end(ban, true);
             logDeliveryFailure(ban.command, ban.check, e);
         }
     }
@@ -968,6 +1011,10 @@ public class PunishmentManager implements ConfigReloadable {
     private void route(Ban ban, int attempt) {
         String line = ban.delivery.command();
         PlatformServer server = CultAPI.INSTANCE.getPlatformServer();
+        if (!online() && NetworkModule.onlineElsewhere(player.getUniqueId())) {
+            banAgain(ban, attempt, "they are online on another server");
+            return;
+        }
         if (!server.reaches(line, player.getUniqueId())) {
             banAgain(ban, attempt, "no server can take the command now");
             return;
@@ -993,19 +1040,20 @@ public class PunishmentManager implements ConfigReloadable {
             } else {
                 LogUtil.warn("A ban did not run: " + outcome.message() + ": " + line);
             }
-            settle(ban.group, ban.command, ban.delivery, true);
+            end(ban, true);
         });
     }
 
     private void banAgain(Ban ban, int attempt, String why) {
-        if (!left() || attempt == BAN_ATTEMPTS) {
-            if (left()) LogUtil.warn("A ban did not run: " + why + ": " + ban.delivery.command());
-            settle(ban.group, ban.command, ban.delivery, false);
+        boolean waits = online() || NetworkModule.onlineElsewhere(player.getUniqueId());
+        if (!waits && attempt == BAN_ATTEMPTS) {
+            LogUtil.warn("A ban did not run: " + why + ": " + ban.delivery.command());
+            end(ban, false);
             return;
         }
-        if (attempt == 1) {
-            LogUtil.warn(
-                    "A ban of a player who left is tried again for a while: " + why + ": " + ban.delivery.command());
+        int wait = ban.waits.incrementAndGet();
+        if (wait == 1) {
+            LogUtil.warn("A ban waits until a server can run it: " + why + ": " + ban.delivery.command());
         }
         AGAIN.add(ban);
         CultAPI.INSTANCE
@@ -1014,24 +1062,42 @@ public class PunishmentManager implements ConfigReloadable {
                 .runDelayed(
                         CultAPI.INSTANCE.getGrimPlugin(),
                         () -> {
-                            if (!AGAIN.remove(ban)) return;
-                            String held = heldBack(ban);
-                            if (held == null) {
-                                ban(ban, attempt + 1);
-                                return;
-                            }
-                            LogUtil.warn(
-                                    "A ban of a player who left did not run: " + held + ": " + ban.delivery.command());
-                            settle(ban.group, ban.command, ban.delivery, false);
+                            if (ban.waits.get() == wait) again(ban, waits ? attempt : attempt + 1);
                         },
-                        BAN_AGAIN_TICKS);
+                        waits ? BAN_WAIT_TICKS : BAN_AGAIN_TICKS);
     }
 
-    /** Why {@code ban}, of a player who left, must not be tried again; null when it may. */
+    /** Makes the {@code attempt} at a ban that waited, unless another try took it or it is held back by now. */
+    private void again(Ban ban, int attempt) {
+        if (!AGAIN.remove(ban)) return;
+        String held = heldBack(ban);
+        if (held == null) {
+            ban.configs.set(CONFIGS.get());
+            ban(ban, attempt);
+            return;
+        }
+        LogUtil.warn("A ban that waited did not run: " + held + ": " + ban.delivery.command());
+        end(ban, false);
+    }
+
+    private void end(Ban ban, boolean delivered) {
+        UNDERWAY.remove(new Underway(player.getUniqueId(), ban.command.command));
+        settle(ban.group, ban.command, ban.delivery, delivered);
+    }
+
+    /** Whether the player is on this instance, on this connection or a later one. */
+    private boolean online() {
+        if (!left()) return true;
+        var players = CultAPI.INSTANCE.getPlatformPlayerFactory();
+        return players != null && players.getFromUUID(player.getUniqueId()) != null;
+    }
+
+    /** Why {@code ban}, which waited, must not be tried again; null when it may. */
     private @Nullable String heldBack(Ban ban) {
-        if (ban.configs != CONFIGS.get()) return "the config changed";
+        if (ban.configs.get() != CONFIGS.get() && (left() || !loaded.contains(ban.command)))
+            return "the config changed";
         CultPlayer now = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(player.getUniqueId());
-        if (now != null && now != player) return withheld(now, ban.command) ? "it is withheld now" : null;
+        if (now != null && (now != player || !left())) return withheld(now, ban.command) ? "it is withheld now" : null;
         AlertSubject last = AlertSubject.of(player);
         NetSettings.Value punish = NetworkModule.playerSetting(NetSettings.PUNISH, last.server());
         return punish == null || !punish.on() || player.isImmune() ? "it is withheld now" : null;
@@ -1046,7 +1112,7 @@ public class PunishmentManager implements ConfigReloadable {
     public static void dropWaitingBans() {
         for (Ban ban : AGAIN) {
             if (AGAIN.remove(ban))
-                LogUtil.warn("A ban of a player who left did not run: CultAC stopped or was updated: "
+                LogUtil.warn("A ban that waited did not run: CultAC stopped or was updated: "
                         + ban.delivery.command());
         }
     }

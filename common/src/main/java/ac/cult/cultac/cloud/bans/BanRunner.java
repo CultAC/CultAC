@@ -46,7 +46,15 @@ public final class BanRunner {
 
     /** Whether a console takes {@code command}, a ban of {@code player}, now. */
     public boolean reaches(String command, UUID player) {
-        return host.reaches(command, player);
+        return (host.online(player) || !host.elsewhere(player)) && host.reaches(command, player);
+    }
+
+    /**
+     * Whether {@code command}, a ban of {@code player} that nothing ran, waits here for them to leave a server that
+     * can't run it. The service hears nothing then: a report starts the hour after which it ends the ban as failed.
+     */
+    public boolean waits(@Nullable String command, UUID player) {
+        return command != null && host.online(player) && !host.reaches(command, player);
     }
 
     /**
@@ -63,7 +71,7 @@ public final class BanRunner {
         } else {
             try {
                 host.schedule(() -> {
-                    if (!host.reaches(command, player)) {
+                    if (!reaches(command, player)) {
                         dispatch.abandon(null);
                     } else if (whileLatest.test(dispatch::start)) {
                         dispatch.finish(command, player, host);
