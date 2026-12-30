@@ -35,8 +35,8 @@ public class MovementModifiers {
 
     // Keep fluid-hop values centralized so Bedrock prediction and Java-shaped
     // starting-velocity candidates cannot drift through duplicated literals.
-    private static final double RIDDEN_FLUID_HOP_ADDEND = (double) 0.04F;
-    public static final double RIDDEN_FLUID_HOP_Y = FLUID_HOP_Y + RIDDEN_FLUID_HOP_ADDEND;
+    public static final double RIDDEN_FLUID_HOP_ADDEND = (double) 0.04F;
+    private static final double RIDDEN_FLUID_HOP_Y = FLUID_HOP_Y + RIDDEN_FLUID_HOP_ADDEND;
 
     public List<PredVector> applyModifers(
             CultPlayer player,

@@ -132,6 +132,47 @@ class HorseWaterFloatTest {
         }
     }
 
+    /**
+     * LivingEntity#jumpOutOfFluid tests the space above the wall before #floatInWaterWhileRidden raises the motion: a
+     * horse whose float alone would clear the wall's top rises on and hops a tick later.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, true",
+        "V1_21_11, V_1_21_11, false",
+        "V26_4, V_26_3, true",
+        "V26_4, V_26_3, false",
+        "V26_4, V_26_4, true",
+        "V26_4, V_26_4, false"
+    })
+    void aRiddenHorseHopsOnceItsMotionWithoutTheFloatClearsTheWall(
+            ProtocolVersion protocol, ClientVersion client, boolean column) throws Exception {
+        double pull = column ? 0.03D : 0.0D;
+        double rise = 0.022316;
+        // The probe's box starts .6 and the unfloated motion above the horse.
+        double start = 3.0 - 0.6F - (rise * FLUID_DRAG - FLUID_GRAVITY) - 0.01;
+        try (JavaTickFixture f = mount(new JavaTickFixture(protocol, client), CORNER.add(0, start, 0))) {
+            for (int x = -3; x <= 3; x++) {
+                for (int z = -3; z <= 3; z++)
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(x, FLOOR_Y + 3, z), BlockIds.AIR.defaultState());
+            }
+            if (column) {
+                f.player.compensatedWorld.updateBlock(
+                        new BlockPos(0, FLOOR_Y + 2, -1),
+                        BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), true));
+            }
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, rise, 0));
+            Vec3 at = CORNER.add(0, start + rise, 0);
+            assertVehicleExact(f.rideTick(at, false), 0);
+            rise = rise * FLUID_DRAG - FLUID_GRAVITY + FLOAT - pull;
+            at = at.add(0, rise, 0);
+            assertVehicleExact(f.rideTick(at, false), 1);
+            assertVehicleExact(f.rideTick(at.add(0, (double) 0.3F + FLOAT - pull, 0), false), 2);
+        }
+    }
+
     /** One tick of {@link #SINK} in deep water, after which the floated travel ends {@code above} the floor. */
     private static JavaTickFixture sinkTo(JavaTickFixture f, double above) {
         Vec3 at = CORNER.add(0, above - (SINK * FLUID_DRAG - FLUID_GRAVITY + FLOAT), 0);

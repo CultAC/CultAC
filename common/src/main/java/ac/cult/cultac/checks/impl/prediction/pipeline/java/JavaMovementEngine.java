@@ -348,10 +348,11 @@ public final class JavaMovementEngine implements MovementEngine {
                     // A wall or an entity that may or may not be met leaves both outcomes, the hop first.
                     var pending = new ArrayDeque<Vec3>(velocities);
                     // LivingEntity#floatInWaterWhileRidden follows jumpOutOfFluid.
-                    double hopY = context.getVehicle() != null
+                    double floated = context.getVehicle() != null
                                     && context.getWorldData().isCanFloatWhileRidden()
-                            ? MovementModifiers.RIDDEN_FLUID_HOP_Y
-                            : MovementModifiers.FLUID_HOP_Y;
+                            ? MovementModifiers.RIDDEN_FLUID_HOP_ADDEND
+                            : 0.0D;
+                    double hopY = MovementModifiers.FLUID_HOP_Y + floated;
                     Vec3 unhopped = null;
                     while (unhopped != null || !pending.isEmpty()) {
                         boolean retried = unhopped != null;
@@ -362,7 +363,8 @@ public final class JavaMovementEngine implements MovementEngine {
                                 ? JavaBubbleColumnHop.Wall.MISSED
                                 : JavaBubbleColumnHop.wall(player, result, scan, velocity, probeHop);
                         if (wall != JavaBubbleColumnHop.Wall.MISSED) {
-                            var probe = JavaBubbleColumnHop.probe(player, result, scan, velocity);
+                            var probe =
+                                    JavaBubbleColumnHop.probe(player, result, scan, velocity.add(0.0D, -floated, 0.0D));
                             boolean certain = wall == JavaBubbleColumnHop.Wall.HIT;
                             boolean mayBlock = probe == JavaBubbleColumnHop.Probe.POSSIBLE_ENTITY;
                             hopped = mayBlock || probe == JavaBubbleColumnHop.Probe.FREE;
