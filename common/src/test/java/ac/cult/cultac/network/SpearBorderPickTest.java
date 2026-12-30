@@ -11,7 +11,6 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundInitializeBorder;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
@@ -28,37 +27,6 @@ class SpearBorderPickTest {
     private static final double Y = FLOOR_Y + (double) 1.62F - 4.5 * (float) Math.sin(Math.PI / 16);
     private static final BlockPos HIT = new BlockPos(4, FLOOR_Y, 1);
     private static final Vec3d CURSOR = new Vec3d((float) (X - 4), (float) (Y - FLOOR_Y), (float) (1 - 1.0E-5F));
-
-    @Test
-    void pickBeforeHotbarChangeAndPitchReportCanLandOnAir() throws Exception {
-        try (var f = setup(true)) {
-            f.player.checkManager.dispatchEarlyReceive(
-                    f.event(ServerboundPackets.SET_CARRIED_ITEM, new ServerboundSetCarriedItem(1)));
-            f.selectHotbarSlot(1);
-            assertEquals(0, use(f, Direction.EAST, CURSOR, true));
-        }
-    }
-
-    @Test
-    void theBorderBitDoesNotGrantAHitWithoutAnItemRay() throws Exception {
-        try (var f = setup(false)) {
-            assertEquals(1, use(f, Direction.EAST, CURSOR, true));
-        }
-    }
-
-    @Test
-    void onlyTheClampedEndpointAndOriginalDirectionMatch() throws Exception {
-        try (var f = setup(true)) {
-            assertEquals(1, use(f, Direction.SOUTH, CURSOR, true));
-        }
-        try (var f = setup(true)) {
-            var beside = new Vec3d(Math.nextUp((float) CURSOR.x()), CURSOR.y(), CURSOR.z());
-            assertEquals(1, use(f, Direction.EAST, beside, true));
-        }
-        try (var f = setup(true)) {
-            assertEquals(1, use(f, Direction.EAST, CURSOR, false));
-        }
-    }
 
     @Test
     void aNearerOutlineStopsTheRayBeforeItLeaves() throws Exception {

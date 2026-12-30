@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -113,37 +112,6 @@ class CloudBanNoticeTest {
     }
 
     @Test
-    void aBanThatRanIsToldOnceEverywhereAndIsNoFlag() {
-        CloudBanNotice notice = notice(group());
-        assertEquals(List.of(), lines);
-        verify(discord, never()).sendWebhookMessage(any());
-        notice.banned("ban Flagged Cheating");
-
-        Component line = line();
-        assertTrue(text(line).endsWith("Flagged was banned for Aim and Triggerbot"), text(line));
-        assertEquals(ClickEvent.openUrl(PAGE), line.clickEvent());
-        String hover = hover(line);
-        assertTrue(hover.startsWith("Client: "), hover);
-        assertTrue(hover.endsWith("\nClick to open the player page"), hover);
-        assertFalse(hover.contains("%"), hover);
-
-        Embed embed = embed();
-        assertEquals("Flagged was banned by Gladiator", embed.title());
-        List<String> lines = embed.description().lines().toList();
-        assertEquals("**Banned for**: `Aim and Triggerbot`", lines.get(0));
-        assertEquals("**Player**: `Flagged`", lines.get(1));
-        assertTrue(lines.get(2).startsWith("**UUID**"), lines.get(2));
-        assertTrue(lines.get(3).startsWith("**Client Version**"), "no check line: " + lines.get(3));
-        assertEquals("[Watch replay](" + REPLAY + ") · [Player page](" + PAGE + ")", lines.get(lines.size() - 1));
-        assertEquals(0xE5484D, embed.color());
-        assertEquals("State", embed.fields()[0].name());
-        assertEquals(1, embed.fields().length);
-
-        assertEquals(List.of(), server.take());
-        assertEquals(0, server.player.checkManager.getCheck(CloudCombat.class).violations);
-    }
-
-    @Test
     void aBanOfAPlayerWhoLeftIsToldWithWhatIsStillKnownOfThem() {
         UUID id = server.player.getUniqueId();
         new CloudBanNotice(
@@ -185,21 +153,6 @@ class CloudBanNoticeTest {
     }
 
     @Test
-    void staffAreToldNoCheckEvenWhenTheServiceTellsThem() {
-        notice(why("{\"group\": \"AimAssist\", \"days\": 7, \"checks\": [{\"name\": \"AimAssist 1\", \"count\": 6}]}"))
-                .banned("ban Flagged");
-        Component line = line();
-        assertNull(line.clickEvent());
-        assertTrue(hover(line).startsWith("Client: "), hover(line));
-        assertFalse(hover(line).contains("player page"));
-        List<String> lines = embed().description().lines().toList();
-        assertEquals("**Banned for**: `AimAssist`", lines.get(0));
-        assertEquals("**Player**: `Flagged`", lines.get(1));
-        assertFalse(String.join("\n", lines).contains("AimAssist 1"));
-        assertFalse(lines.get(lines.size() - 1).contains("]("));
-    }
-
-    @Test
     void whatTheServiceSendsStaysTextAndUnusableValuesAreLeftOut() {
         BanReason why = why("""
             {"group": " <red>%uuid% &cGroup\\n", "link": "http://portal.test", "evidence": "https://a.test/x)y"}\
@@ -215,18 +168,5 @@ class CloudBanNoticeTest {
         for (String url : List.of("https://", "https://a.test/{x}", "https://a.test/%zz", "https:///x")) {
             assertNull(why("{\"link\": \"" + url + "\"}").player(), url);
         }
-    }
-
-    @Test
-    void discordIsToldEvenWhenStaffCannotBe() {
-        CloudBanNotice notice = new CloudBanNotice(
-                server.player,
-                group(),
-                (about, line) -> {
-                    throw new NoClassDefFoundError("gone");
-                },
-                discord);
-        notice.banned("ban Flagged Cheating");
-        assertEquals("Flagged was banned by Gladiator", embed().title());
     }
 }

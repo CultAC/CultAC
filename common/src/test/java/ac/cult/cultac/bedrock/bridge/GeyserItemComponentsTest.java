@@ -42,14 +42,6 @@ public class GeyserItemComponentsTest {
     }
 
     @Test
-    public void itemTypeAndCountUseGeysersProtocolIds() {
-        var captured = GeyserItemStacks.decode(source("minecraft:iron_axe", 3, null), names(), ItemUtil.modelItems());
-        assertEquals("minecraft:iron_axe", captured.itemKey());
-        assertEquals(3, captured.count());
-        assertTrue(GeyserItemStacks.decode(null, names(), ItemUtil.modelItems()).isEmpty());
-    }
-
-    @Test
     public void componentSchemaPreservesUseEffectsAndRemovals() {
         var patch = new DataComponents(new HashMap<>());
         patch.put(DataComponentTypes.USE_EFFECTS, new UseEffects(true, false, 0.35f));

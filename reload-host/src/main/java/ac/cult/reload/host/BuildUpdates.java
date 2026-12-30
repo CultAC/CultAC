@@ -55,7 +55,8 @@ import java.util.regex.Pattern;
  * pass (no answer in time, a dropped connection, HTTP 5xx, 408 or 429) is made again, {@value #ATTEMPTS} times in all,
  * after {@link #RETRY_BACKOFF} and then three times that, or after a longer {@code Retry-After}. A retry only starts
  * within half of the request's deadline, so quick failures are retried but a request that ran out its whole deadline is
- * not, and an update with retries still fits within {@link #UPDATE_LIMIT}.
+ * not, and an update with retries still fits within {@link #UPDATE_LIMIT}. {@link #boot} bounds all its requests with one
+ * limit and gives up on a connection without an answer early, so there a retry may follow a try that got none.
  */
 public final class BuildUpdates {
     static final int MAX_MANIFEST_BYTES = 64 * 1024;
@@ -73,6 +74,12 @@ public final class BuildUpdates {
     static final Duration RETRY_BACKOFF = Duration.ofSeconds(1);
     /** A {@code Retry-After} longer than this is not waited for. */
     static final Duration MAX_RETRY_AFTER = Duration.ofSeconds(30);
+    /** The longest a boot waits for one connection, its TLS handshake included. */
+    static final Duration BOOT_CONNECT_TIMEOUT = Duration.ofSeconds(3);
+    /** The longest a boot waits for a response to begin, connecting included. */
+    static final Duration BOOT_ANSWER_TIMEOUT = Duration.ofSeconds(6);
+    /** A boot does not wait for a {@code Retry-After} longer than this. */
+    static final Duration BOOT_MAX_RETRY_AFTER = Duration.ofSeconds(5);
 
     private static final Pattern BUILD_NUMBER = Pattern.compile("-b([0-9]{1,18})-");
     private static final Pattern REPOSITORY =
@@ -149,11 +156,20 @@ public final class BuildUpdates {
         T run() throws Refused, InterruptedException, IOException;
     }
 
+    /** The try a boot is in after {@code failure} ended the one before. */
+    private record Retry(String what, int number, String failure) {}
+
     private final UpdateSettings settings;
     private final String bundledVersion;
     private final Endpoints endpoints;
-    private final HttpClient http;
-    private final Duration requestTimeout, downloadTimeout;
+    private final Duration connectTimeout, requestTimeout, downloadTimeout;
+    /** Whether this instance makes the requests of one {@link #boot}, on the boot thread alone. */
+    private final boolean booting;
+
+    private HttpClient http;
+    /** The retry this boot is in; null while the current request is in its first try. */
+    private volatile Retry retry;
+
     private Duration updateLimit = UPDATE_LIMIT;
     private int attempts = ATTEMPTS;
     private Duration retryBackoff = RETRY_BACKOFF;
@@ -176,12 +192,43 @@ public final class BuildUpdates {
             Duration connectTimeout,
             Duration requestTimeout,
             Duration downloadTimeout) {
+        this(settings, bundledVersion, endpoints, connectTimeout, requestTimeout, downloadTimeout, false);
+    }
+
+    private BuildUpdates(
+            UpdateSettings settings,
+            String bundledVersion,
+            Endpoints endpoints,
+            Duration connectTimeout,
+            Duration requestTimeout,
+            Duration downloadTimeout,
+            boolean booting) {
         this.settings = settings;
         this.bundledVersion = bundledVersion == null ? "" : bundledVersion;
         this.endpoints = endpoints;
+        this.connectTimeout = connectTimeout;
         this.requestTimeout = requestTimeout;
         this.downloadTimeout = downloadTimeout;
+        this.booting = booting;
         http = HttpClients.create(connectTimeout);
+    }
+
+    /** The same source with the time limits of a boot. */
+    private BuildUpdates forBoot() {
+        var boot = new BuildUpdates(
+                settings,
+                bundledVersion,
+                endpoints,
+                shorter(connectTimeout, BOOT_CONNECT_TIMEOUT),
+                requestTimeout,
+                downloadTimeout,
+                true);
+        boot.retries(attempts, retryBackoff);
+        return boot;
+    }
+
+    private static Duration shorter(Duration a, Duration b) {
+        return a.compareTo(b) < 0 ? a : b;
     }
 
     void updateLimit(Duration limit) {
@@ -366,8 +413,8 @@ public final class BuildUpdates {
                 return null;
             }
             return bootAttempt(
-                    () -> {
-                        var newest = list(branch).stream().findFirst();
+                    requests -> {
+                        var newest = requests.list(branch).stream().findFirst();
                         if (newest.isEmpty())
                             throw new Refused("no build of " + branch + " among the newest " + LISTED_RELEASES
                                     + " releases of " + settings.repository());
@@ -403,11 +450,11 @@ public final class BuildUpdates {
             return null;
         }
         if (number == 0 || number == buildNumber(bundledVersion)) return null;
-        return bootAttempt(() -> number, null, "b" + number, loaderVersion, updates, limit, info, warn);
+        return bootAttempt(requests -> number, null, "b" + number, loaderVersion, updates, limit, info, warn);
     }
 
     private interface BootTarget {
-        long number() throws Refused, InterruptedException;
+        long number(BuildUpdates requests) throws Refused, InterruptedException;
     }
 
     /**
@@ -424,11 +471,12 @@ public final class BuildUpdates {
             Consumer<String> info,
             Consumer<String> warn) {
         String fallback = "Starting the bundled build " + label(bundledVersion) + ": " + subject + " ";
+        var requests = forBoot();
         var attempt = new FutureTask<Path>(() -> {
             try {
-                long number = target.number();
+                long number = target.number(requests);
                 if (number == buildNumber(bundledVersion)) return null;
-                Build build = fetch(number);
+                Build build = requests.fetch(number);
                 if (branch != null && !build.branch().equals(branch))
                     throw new Refused("b" + number + " is signed for " + build.branch() + ", not " + branch);
                 if (build.version().equals(bundledVersion)) return null;
@@ -438,7 +486,7 @@ public final class BuildUpdates {
                     return null;
                 }
                 Files.createDirectories(updates);
-                Path jar = download(build, updates);
+                Path jar = requests.download(build, updates);
                 if (Thread.currentThread().isInterrupted()) {
                     Files.deleteIfExists(jar);
                     return null;
@@ -449,6 +497,8 @@ public final class BuildUpdates {
             } catch (Refused refused) {
                 warn.accept(fallback + "was refused: " + refused.getMessage());
                 return null;
+            } finally {
+                requests.http.shutdownNow();
             }
         });
         Thread.ofPlatform().daemon().name("cult-update-boot").start(attempt);
@@ -456,7 +506,12 @@ public final class BuildUpdates {
             return attempt.get(limit.toNanos(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException late) {
             attempt.cancel(true);
-            warn.accept(fallback + "did not install within " + limit.toSeconds() + " s");
+            var retry = requests.retry;
+            warn.accept(fallback + "did not install within " + limit.toSeconds() + " s"
+                    + (retry == null
+                            ? ""
+                            : "; it ended in try " + retry.number() + " for the " + retry.what() + ", after: "
+                                    + retry.failure()));
         } catch (InterruptedException interrupted) {
             attempt.cancel(true);
             Thread.currentThread().interrupt();
@@ -616,7 +671,8 @@ public final class BuildUpdates {
                             return get(uri, build.size(), new DigestingStream(out, attempt), downloadTimeout, "jar");
                         }
                     },
-                    downloadTimeout);
+                    downloadTimeout,
+                    "jar");
             MessageDigest digest = digested.get();
             if (received != build.size())
                 throw new Refused(
@@ -753,7 +809,8 @@ public final class BuildUpdates {
                             throw new Refused("the " + what + " is larger than " + maxBytes + " bytes");
                         return out.toByteArray();
                     },
-                    requestTimeout);
+                    requestTimeout,
+                    what);
         } catch (IOException impossible) {
             throw new Refused("cannot fetch the " + what + ": " + impossible);
         }
@@ -762,22 +819,35 @@ public final class BuildUpdates {
     /**
      * Runs {@code attempt} until it succeeds, fails with a refusal that is not retryable, or has run {@link #attempts}
      * times; the last refusal then names how many tries it took. A retry starts only within half of {@code deadline},
-     * one try's deadline, so all tries together take at most about one and a half deadlines.
+     * one try's deadline, so all tries together take at most about one and a half deadlines. In a boot, whose limit
+     * bounds the tries, a retry follows however long the failed try took, that time counts as back-off, and the retry
+     * opens a new connection.
      */
-    private <T> T retrying(Attempt<T> attempt, Duration deadline) throws Refused, InterruptedException, IOException {
+    private <T> T retrying(Attempt<T> attempt, Duration deadline, String what)
+            throws Refused, InterruptedException, IOException {
         long started = System.nanoTime();
+        retry = null;
         for (int tried = 1; ; tried++) {
+            long tryStarted = System.nanoTime();
             try {
                 return attempt.run();
             } catch (Refused refused) {
                 if (!refused.retryable) throw refused;
-                long wait = Math.max(retryBackoff.toMillis() * (long) Math.pow(3, tried - 1), refused.retryAfterMillis);
+                long backoff = retryBackoff.toMillis() * (long) Math.pow(3, tried - 1);
+                if (booting) backoff -= TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tryStarted);
+                long wait = Math.max(Math.max(0, backoff), refused.retryAfterMillis);
                 long resumesAt = System.nanoTime() - started + TimeUnit.MILLISECONDS.toNanos(wait);
+                Duration maxRetryAfter = booting ? BOOT_MAX_RETRY_AFTER : MAX_RETRY_AFTER;
                 if (tried >= attempts
-                        || refused.retryAfterMillis > MAX_RETRY_AFTER.toMillis()
-                        || resumesAt > deadline.toNanos() / 2)
+                        || refused.retryAfterMillis > maxRetryAfter.toMillis()
+                        || !booting && resumesAt > deadline.toNanos() / 2)
                     throw new Refused(refused.getMessage() + (tried > 1 ? " (" + tried + " attempts)" : ""));
+                if (booting) retry = new Retry(what, tried + 1, refused.getMessage());
                 Thread.sleep(wait);
+                if (booting) {
+                    http.shutdownNow();
+                    http = HttpClients.create(connectTimeout);
+                }
             }
         }
     }
@@ -811,17 +881,28 @@ public final class BuildUpdates {
                 if (!settings.token().isEmpty()) request.header("Authorization", "Bearer " + settings.token());
             }
             var body = new CappedBody(out, maxBytes);
-            var exchange = http.sendAsync(
-                    request.build(),
-                    info -> info.statusCode() == 200 ? body : HttpResponse.BodySubscribers.replacing(null));
+            var answered = new CompletableFuture<Void>();
+            var exchange = http.sendAsync(request.build(), info -> {
+                answered.complete(null);
+                return info.statusCode() == 200 ? body : HttpResponse.BodySubscribers.replacing(null);
+            });
+            Duration answerTimeout = shorter(requestTimeout, BOOT_ANSWER_TIMEOUT);
             HttpResponse<?> response;
             try {
+                if (booting)
+                    CompletableFuture.anyOf(answered, exchange)
+                            .get(
+                                    Math.min(answerTimeout.toNanos(), Math.max(0, deadline - System.nanoTime())),
+                                    TimeUnit.NANOSECONDS);
                 response = exchange.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             } catch (InterruptedException interrupted) {
                 exchange.cancel(true);
                 throw interrupted;
             } catch (TimeoutException late) {
                 exchange.cancel(true);
+                if (booting && !answered.isDone())
+                    throw Refused.retryable(at.getHost() + " did not answer the request for the " + what + " within "
+                            + answerTimeout.toSeconds() + " s");
                 throw Refused.retryable(
                         "the " + what + " did not arrive within " + timeout.toSeconds() + " s from " + at.getHost());
             } catch (ExecutionException failure) {

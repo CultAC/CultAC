@@ -1,5 +1,5 @@
 {
-  "version": "1149858c70e26496",
+  "version": "e499074383746899",
   "cheats": [
     {
       "id": "triggerbot",
@@ -42,8 +42,23 @@
       "name": "Auto Jump Reset"
     },
     {
+      "id": "autoweb",
+      "name": "Auto Web",
+      "description": "Places cobwebs automatically on or around an opponent, often in the same moment as an attack."
+    },
+    {
+      "id": "autocart",
+      "name": "Auto Cart",
+      "description": "Places TNT minecarts (and their rails) and fires a crossbow to set them off automatically or unreasonably quickly."
+    },
+    {
       "id": "chest-stealer",
       "name": "Chest Stealer"
+    },
+    {
+      "id": "inventory-cheats",
+      "name": "Inventory Cheats",
+      "description": "Automated inventory handling, such as auto pot refill, inventory sorting, or moving items while walking or fighting. Taking items out of containers is Chest Stealer."
     },
     {
       "id": "scaffold",

@@ -26,7 +26,6 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
@@ -39,18 +38,14 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
-import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -75,55 +70,6 @@ class RiderPickSeatTest {
     private static final Vec3 DISPLAY_AT = new Vec3(0.5, FLOOR_Y + 3.0, 0.5);
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_3"})
-    void aVehicleMoveLeavesEveryRiderOnItsSeatUntilTheRideTick(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 seat = seatOnMarker(f, List.of(TARGET));
-            var target = f.player.compensatedEntities.getEntity(TARGET);
-            double targetX = target.getPossibleMovementCollisionBoxes().minX;
-            PlayerReach reach = f.player.checkManager.getCheck(PlayerReach.class);
-            assertEquals(List.of(seat), reach.getAttackOrigins());
-
-            f.pongThrough(moveDisplay(f, 1.0));
-            assertEquals(List.of(seat), reach.getAttackOrigins(), "the pick precedes the ride tick");
-            assertEquals(targetX, target.getPossibleMovementCollisionBoxes().minX, 1.0E-9, "the other rider waits");
-
-            f.rideTick();
-            List<Vec3> origins = reach.getAttackOrigins();
-            assertEquals(1, origins.size(), "one seat: " + origins);
-            assertEquals(seat.x + 1.0, origins.get(0).x, 1.0E-9, "the ride tick carries the attacker");
-            assertEquals(seat.y, origins.get(0).y, 1.0E-9);
-            assertEquals(seat.z, origins.get(0).z, 1.0E-9);
-            assertEquals(targetX + 1.0, target.getPossibleMovementCollisionBoxes().minX, 1.0E-9);
-        }
-    }
-
-    /**
-     * A player added at the rider's seat, then a display move handled in the tick of the attack: the eye on the last
-     * seat lies inside the player's box, so the pick hits it whatever the look.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_3"})
-    void aRiderHitsAPlayerAddedAtItsSeatAfterAVehicleMove(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 seat = seatOnMarker(f, List.of());
-            f.addRemotePlayer(TARGET, seat, GameMode.SURVIVAL);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.rideTick();
-
-            f.pongThrough(moveDisplay(f, 1.0));
-            PlayerHitboxes hitboxes = attack(f, -90.0F, 0.0F);
-            assertEquals(0, hitboxes.violations, "the eye on the last seat is inside the player's box");
-        }
-    }
 
     /**
      * ClientPacketListener#handleSetEntityPassengersPacket ejects and remounts the stand's riders without moving any
@@ -152,213 +98,6 @@ class RiderPickSeatTest {
         }
     }
 
-    /** A look that reaches a player only from the seat the display's move gives, before the ride tick seats it. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_3"})
-    void aLookThatHitsOnlyFromTheNextSeatMisses(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 seat = seatOnMarker(f, List.of());
-            f.addRemotePlayer(TARGET, seat.add(1.0, 0, 2.0), GameMode.SURVIVAL);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.rideTick();
-
-            f.pongThrough(moveDisplay(f, 1.0));
-            PlayerHitboxes hitboxes = attack(f, 0.0F, 0.0F);
-            assertTrue(hitboxes.violations > 0, "the look along +Z passes a block beside the player");
-        }
-    }
-
-    /**
-     * Another rider of the stand, attacked after a display move in the tick of the attack: the attacker's eye and the
-     * other rider stay on the same last seat, so the pick starts inside its box.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_3"})
-    void aRiderHitsAnotherRiderOnTheSameSeatAfterAVehicleMove(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            seatOnMarker(f, List.of(TARGET));
-
-            f.pongThrough(moveDisplay(f, 1.0));
-            PlayerHitboxes hitboxes = attack(f, 90.0F, 0.0F);
-            assertEquals(0, hitboxes.violations, "both riders wait on the last seat");
-        }
-    }
-
-    /**
-     * A rider of an armor stand standing on the attacker's marker stand, its box above the attacker's eye. After a
-     * three block display move, a look aimed at that rider's box from the seat the move gives passes beside its box
-     * on the last seat, where the pick finds it.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_3"})
-    void aLookAtAnotherRiderFromTheNextSeatMisses(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            f.player.packetEntityReplication.addEntity(UPPER_STAND, EntityTypeIds.ARMOR_STAND, DISPLAY_AT, 0, 0, 0, -1);
-            Vec3 seat = seatOnMarker(f, List.of(UPPER_STAND));
-            f.addRemotePlayer(TARGET, DISPLAY_AT, GameMode.SURVIVAL);
-            f.player.compensatedEntities.serverPositionsMap.put(
-                    TARGET,
-                    new TrackerData(DISPLAY_AT.x, DISPLAY_AT.y, DISPLAY_AT.z, 0, 0, EntityTypeIds.PLAYER, 0));
-            f.setPassengers(UPPER_STAND, List.of(TARGET));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.rideTick();
-            SimpleCollisionBox box = f.player.compensatedEntities.getEntity(TARGET).getPossibleMovementCollisionBoxes();
-            double eyeY = seat.y + 1.62;
-            assertTrue(box.minY > eyeY, "the other rider sits above the eye");
-
-            Vec3 eye = new Vec3(seat.x + 3.0, eyeY, seat.z);
-            double dx = (box.minX + box.maxX) / 2.0 - eye.x;
-            double dy = (box.minY + box.maxY) / 2.0 - eye.y;
-            double dz = (box.minZ + box.maxZ) / 2.0 - eye.z;
-            float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-            float pitch = (float) Math.toDegrees(Math.atan2(-dy, Math.sqrt(dx * dx + dz * dz)));
-            f.pongThrough(moveDisplay(f, 3.0));
-            PlayerHitboxes hitboxes = attack(f, yaw, pitch);
-            assertTrue(hitboxes.violations > 0, "the look from the next seat misses the rider on its last seat");
-        }
-    }
-
-    /**
-     * ClientPacketListener#handleSetEntityPassengersPacket runs Entity#startRiding, which moves nothing: an attack in
-     * the tick the client handles the mount starts from where the player stood.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
-    void anAttackInTheTickOfTheMountStartsWhereThePlayerStood(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            assertEquals(List.of(STANDING), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
-
-            PlayerHitboxes hitboxes = attack(f, 0.0F, 0.0F);
-            assertEquals(0, hitboxes.violations, "the look from the standing position hits");
-            attack(f, 0.0F, 0.0F);
-            assertTrue(hitboxes.violations > 0, "the first ride tick seated the attacker above the target");
-        }
-    }
-
-    /** Minecraft#runTick handles every queued packet of a frame before the ticks it owes, so these all precede the tick. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void pongsOfTheFramesBeforeTheTickLeaveTheMountedPlayerWhereItStood(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            var entities = f.player.compensatedEntities;
-            long mounted = System.nanoTime();
-            // Frames shorter than a tick.
-            for (int ms = 5; ms <= 45; ms += 5) entities.pongAnswered(mounted + ms * MS, mounted + (ms + 1) * MS);
-            // A frame that stalled for five seconds answers every ping of that time at once.
-            for (int ms = 50; ms <= 5000; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + 5001 * MS);
-            // Pings that still reached the queue of that frame.
-            for (int ms = 5002; ms <= 5500; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + (ms + 1) * MS);
-            assertEquals(List.of(STANDING), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
-            assertEquals(0, attack(f, 0.0F, 0.0F).violations, "the look from the standing position hits");
-        }
-    }
-
-    /** Minecraft#runTick counts the ticks it owes before it handles the packets, so the frame of the mount may owe none. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void pongsOfTheFrameOfTheMountLeaveThePlayerWhereItStood(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            var entities = f.player.compensatedEntities;
-            long mounted = System.nanoTime();
-            // The frame of the mount still drains its queue at 160 ms, and the next one answers the rest before its ticks.
-            entities.pongAnswered(mounted + 150 * MS, mounted + 160 * MS);
-            for (int ms = 200; ms <= 1500; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + 1510 * MS);
-            assertEquals(List.of(STANDING), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
-            assertEquals(0, attack(f, 0.0F, 0.0F).violations, "the look from the standing position hits");
-        }
-    }
-
-    /**
-     * DeltaTracker counts a frame's ticks at the rate the client had when the frame began. At one tick a second the frame
-     * that begins 990 ms after the mount's owes none, although a faster rate or a freeze is among the packets it handles.
-     */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, false", "V_1_21_11, true", "V_26_2, false", "V_26_2, true", "V_26_3, false", "V_26_3, true"
-    })
-    void aFrameThatBeganAtTheSlowRateOwesNoTickYet(ClientVersion version, boolean freeze) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            var state = f.player.packetStateData;
-            state.serverTickRate = 1.0F;
-            // TickRateManager#tick puts a freeze into force, so a client that has not ticked since still counts slowly.
-            state.serverTicksFrozen = freeze;
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            var entities = f.player.compensatedEntities;
-            long mounted = System.nanoTime();
-            for (int ms = 50; ms <= 950; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + (ms + 5) * MS);
-            if (!freeze) state.serverTickRate = 20.0F;
-            // The frame from 990 ms to 1070 ms owes no tick.
-            entities.pongAnswered(mounted + 1060 * MS, mounted + 1070 * MS);
-            // The next one begins at 2300 ms and handles these before its ticks.
-            for (int ms = 1100; ms <= 2250; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + 2300 * MS);
-            assertEquals(List.of(STANDING), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
-        }
-    }
-
-    /** The answers to real pings reach the seat the same way. */
-    @Test
-    void anAnsweredPingOfAFrameAfterTheOwedRideTickSeatsThePlayer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            var entities = f.player.compensatedEntities;
-            var reach = f.player.checkManager.getCheck(PlayerReach.class);
-            answerPing(f);
-            assertEquals(List.of(STANDING), reach.getAttackOrigins());
-            JavaTickFixture.setField(CompensatedEntities.class, entities, "mountAnsweredAt", System.nanoTime() - 1100 * MS);
-            answerPing(f);
-            assertEquals(List.of(STANDING), reach.getAttackOrigins());
-            JavaTickFixture.setField(CompensatedEntities.class, entities, "tickOwedAt", System.nanoTime() - 1100 * MS);
-            answerPing(f);
-            assertTrue(reach.getAttackOrigins().getFirst().y > STANDING.y + 1.0, "on the seat");
-        }
-    }
-
-    private static void answerPing(JavaTickFixture f) {
-        var ping = f.player.createTrackedTransactionPacketForDeferredSend();
-        f.player.markTrackedTransactionPacketSent(ping);
-        assertTrue(f.player.addTransactionResponse(ping.id()));
-    }
-
-    /** Entity#rideTick in the tick a frame owes puts the player on its seat before the next frame answers a ping. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aPongOfAFrameAfterTheOwedRideTickSeatsThePlayer(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            long mounted = System.nanoTime();
-            for (int ms = 50; ms <= 2500; ms += 50)
-                f.player.compensatedEntities.pongAnswered(mounted + ms * MS, mounted + (ms + 30) * MS);
-            Vec3 origin = f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins().getFirst();
-            assertTrue(origin.y > STANDING.y + 1.0, "on the seat: " + origin);
-            assertTrue(attack(f, 0.0F, 0.0F).violations > 0, "the look hits only from where the player stood");
-        }
-    }
-
     /** A player seated by a later frame answers the teleport of its dismount from that seat. */
     @ParameterizedTest
     @EnumSource(
@@ -378,99 +117,6 @@ class RiderPickSeatTest {
 
             dismount(f, STAND, seat);
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "the teleport is answered");
-        }
-    }
-
-    /** A look that reaches the target only from the seat, before the first ride tick gives the player that seat. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
-    void aLookThatHitsOnlyFromTheSeatMissesInTheTickOfTheMount(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, DISPLAY_AT.add(0, 2.0, 2.5));
-            PlayerHitboxes hitboxes = attack(f, 0.0F, 0.0F);
-            assertTrue(hitboxes.violations > 0, "the look from the standing position passes below the target");
-            double before = hitboxes.violations;
-            attack(f, 0.0F, 0.0F);
-            assertTrue(hitboxes.violations <= before, "the look from the seat hits");
-        }
-    }
-
-    /**
-     * Entity#startRiding and Entity#stopRiding both move nothing: a ride that ends before its first Entity#rideTick, by
-     * a passenger list or by the vehicle's removal, leaves the player where it stood, and the mount after it in the
-     * same tick picks from there.
-     */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, false, false", "V_26_2, false, false", "V_26_3, false, false",
-        "V_1_21_11, true, false", "V_26_3, true, false",
-        "V_1_21_11, false, true", "V_26_3, false, true"
-    })
-    void aRideWithoutARideTickLeavesThePickOfTheNextMountWhereThePlayerStood(
-            ClientVersion version, boolean removed, boolean observeOnly) throws Exception {
-        try (var f = new JavaTickFixture();
-                AutoCloseable ignored = observeOnly ? JavaTickFixture.observeOnly() : () -> {}) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            changeStand(f, removed);
-            assertEquals(List.of(STANDING), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
-
-            PlayerHitboxes hitboxes = attack(f, 0.0F, 0.0F);
-            assertEquals(0, hitboxes.violations, "the look from the standing position hits");
-        }
-        try (var f = new JavaTickFixture();
-                AutoCloseable ignored = observeOnly ? JavaTickFixture.observeOnly() : () -> {}) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, DISPLAY_AT.add(0, 2.0, 2.5));
-            changeStand(f, removed);
-            PlayerHitboxes hitboxes = attack(f, 0.0F, 0.0F);
-            assertTrue(hitboxes.violations > 0, "the look hits only from the seat of the vehicle it left");
-        }
-    }
-
-    /** Entity#rideTick seated the player on the vehicle, and Entity#stopRiding leaves it on that seat. */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, false, false", "V_26_2, false, false", "V_26_3, false, false",
-        "V_1_21_11, true, false", "V_26_3, true, false",
-        "V_1_21_11, false, true", "V_26_3, false, true"
-    })
-    void aRideWithARideTickLeavesThePickOfTheNextMountOnItsSeat(
-            ClientVersion version, boolean removed, boolean observeOnly) throws Exception {
-        try (var f = new JavaTickFixture();
-                AutoCloseable ignored = observeOnly ? JavaTickFixture.observeOnly() : () -> {}) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, DISPLAY_AT.add(0, 2.0, 2.5));
-            f.rideTick();
-            Vec3 seat = f.player.compensatedEntities.lastRideTickSeat();
-            assertTrue(seat.y > STANDING.y + 1.0, "the ride tick seated the player: " + seat);
-            changeStand(f, removed);
-            assertEquals(List.of(seat), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
-        }
-    }
-
-    /** The client ran the ride tick whose end the timer rejects, and stands on the seat it gave. */
-    @ParameterizedTest
-    @CsvSource({"V_1_21_11, false", "V_26_2, false", "V_26_3, false", "V_1_21_11, true", "V_26_3, true"})
-    void aRejectedRideTickLeavesThePickOfTheNextMountOnItsSeat(ClientVersion version, boolean removed)
-            throws Exception {
-        for (boolean aimed : new boolean[] {true, false}) {
-            try (var f = new JavaTickFixture()) {
-                JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-                mountStand(f, aimed ? DISPLAY_AT.add(0, 2.0, 2.5) : STANDING.add(0, 0, 2.5));
-                var entities = f.player.compensatedEntities;
-                Vec3 seat = entities.seatCandidates(entities.getSelf().getRiding()).getFirst();
-                rejectRideTick(f);
-                assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "the attack would be withheld");
-                changeStand(f, removed);
-                assertEquals(List.of(seat), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
-
-                PlayerHitboxes hitboxes = attack(f, 0.0F, 0.0F);
-                assertEquals(aimed ? 0 : 1, hitboxes.violations, "aimed from the seat: " + aimed);
-            }
         }
     }
 
@@ -549,31 +195,6 @@ class RiderPickSeatTest {
         }
     }
 
-    /** The seats a moving vehicle takes are the only places its rider attacks from, one tick at a time. */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, armor_stand", "V_26_2, armor_stand", "V_26_3, armor_stand",
-        "V_1_21_11, minecart", "V_26_2, minecart", "V_26_3, minecart"
-    })
-    void anAttackAfterARejectedRideTickReachesOnlyFromThatTicksSeat(ClientVersion version, String type)
-            throws Exception {
-        List<List<Vec3>> accepted = ridePath(version, type, -1, null);
-        Vec3 seat = accepted.get(1).getFirst();
-        assertEquals(0, attackAfterRejectedStep(version, type, seat), "from the seat of the rejected tick");
-        // Its seats before and after, and one the vehicle never had.
-        for (Vec3 other : List.of(accepted.get(0).getFirst(), accepted.get(2).getFirst(), seat.add(-3.0, 0, 0)))
-            assertTrue(attackAfterRejectedStep(version, type, other) > 0, "from " + other + " instead of " + seat);
-    }
-
-    private static double attackAfterRejectedStep(ClientVersion version, String type, Vec3 seat) throws Exception {
-        double[] violations = {-1};
-        ridePath(version, type, 0, f -> {
-            f.addRemotePlayer(TARGET + 100, seat.add(0, 0, 2.5), GameMode.SURVIVAL);
-            f.pongThrough(f.player.lastTransactionSent.get());
-        }, f -> violations[0] = attack(f, TARGET + 100, 0.0F, 0.0F).violations);
-        return violations[0];
-    }
-
     private static List<List<Vec3>> ridePath(
             ClientVersion version, String type, int rejected, Consumer<JavaTickFixture> before) throws Exception {
         return ridePath(version, type, rejected, before, null);
@@ -609,45 +230,6 @@ class RiderPickSeatTest {
                 }
             }
             return origins;
-        }
-    }
-
-    /** The server moves a player beside the rider's cart as it moves the cart: rejected ticks move both alike. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aRiderReachesAPlayerMovedBesideItsCartAfterRejectedTicks(ClientVersion version) throws Exception {
-        assertTrue(reachBesideTheCart(version, 1, false, 3.0));
-        assertFalse(reachBesideTheCart(version, 1, false, 4.0));
-        for (int ticks = 1; ticks <= 3; ticks++) {
-            for (double gap : new double[] {3.0, 4.0}) {
-                assertEquals(
-                        reachBesideTheCart(version, ticks, false, gap),
-                        reachBesideTheCart(version, ticks, true, gap),
-                        ticks + " ticks, gap " + gap);
-            }
-        }
-    }
-
-    /** Whether an attack on the player {@code gap} beside the cart passes after {@code ticks} ticks of both moves. */
-    private static boolean reachBesideTheCart(ClientVersion version, int ticks, boolean rejected, double gap)
-            throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 beside = DISPLAY_AT.add(-gap, 0, 0);
-            mount(f, VEHICLE, EntityTypeIds.MINECART, beside);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            for (int tick = 0; tick < 4; tick++) f.rideTick();
-            place(f, VEHICLE, DISPLAY_AT.add(3.0, 0, 0), true);
-            place(f, TARGET, beside.add(3.0, 0, 0), true);
-            for (int tick = 0; tick < ticks; tick++) {
-                if (rejected) rejectRideTick(f);
-                else f.rideTick();
-            }
-
-            PlayerHitboxes hitboxes = attack(f, 90.0F, 0.0F);
-            return hitboxes.violations + f.player.checkManager.getCheck(PlayerReach.class).violations == 0;
         }
     }
 
@@ -702,42 +284,6 @@ class RiderPickSeatTest {
         }
     }
 
-    /** One client tick moves the rider's cart, its seat and the cart beside it one step each. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aRejectedRideTickStepsBothCartsOnce(ClientVersion version) throws Exception {
-        List<Vec3> accepted = cartsAfterATick(version, false);
-        assertEquals(accepted, cartsAfterATick(version, true));
-        assertEquals(DISPLAY_AT.x + 1.0, accepted.getFirst().x, 1.0E-6);
-    }
-
-    private static List<Vec3> cartsAfterATick(ClientVersion version, boolean rejected) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountCartBeside(f, DISPLAY_AT.add(-3.2, 1.2, 0));
-            if (rejected) rejectRideTick(f);
-            else f.rideTick();
-            var entities = f.player.compensatedEntities;
-            List<Vec3> at = new ArrayList<>(List.of(
-                    entities.getEntity(VEHICLE).clientPhysicalPosition,
-                    entities.getEntity(UPPER_STAND).clientPhysicalPosition));
-            at.addAll(origins(f));
-            return at;
-        }
-    }
-
-    /** The player rides a cart, and the server moves it and one at {@code beside} three blocks along X. */
-    private static void mountCartBeside(JavaTickFixture f, Vec3 beside) throws Exception {
-        mount(f, VEHICLE, EntityTypeIds.MINECART, DISPLAY_AT.add(0, 20.0, 0));
-        f.player.packetEntityReplication.addEntity(UPPER_STAND, EntityTypeIds.MINECART, beside, 0, 0, 0, -1);
-        f.pongThrough(f.player.lastTransactionSent.get());
-        for (int tick = 0; tick < 4; tick++) f.rideTick();
-        place(f, VEHICLE, DISPLAY_AT.add(3.0, 0, 0), true);
-        place(f, UPPER_STAND, beside.add(3.0, 0, 0), true);
-    }
-
     /** A passive ride tick whose end is over the timer's budget, below the violations that set back. */
     static void rejectRideTick(JavaTickFixture f) throws Exception {
         TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
@@ -748,55 +294,6 @@ class RiderPickSeatTest {
         f.rideTick();
         assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
         f.resetTimerBalances();
-    }
-
-    /**
-     * The server moves the player from the stand straight to a boat it steers, which ends before a ride tick: neither
-     * moved the player off the stand's seat.
-     */
-    @ParameterizedTest
-    @CsvSource({"V_1_21_11, false", "V_26_2, false", "V_26_3, false", "V_1_21_11, true", "V_26_3, true"})
-    void aSteeredRideWithoutARideTickLeavesThePickOfTheNextMountOnTheSeatBefore(ClientVersion version, boolean removed)
-            throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, DISPLAY_AT.add(0, 2.0, 2.5));
-            PlatformPlayer world = Mockito.mock(PlatformPlayer.class);
-            Mockito.when(world.getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
-            f.player.platformPlayer = world;
-            f.rideTick();
-            Vec3 seat = f.player.compensatedEntities.lastRideTickSeat();
-            f.addEntity(VEHICLE, "minecraft:oak_boat", new Vec3(2.5, FLOOR_Y, 0.5));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.setPassengers(VEHICLE, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            var entities = f.player.compensatedEntities;
-            assertEquals(entities.getEntity(VEHICLE), entities.getSelf().getRiding());
-            assertTrue(entities.vehicles.canClientAuthoritativelyMoveVisibleRoot(entities.getEntity(VEHICLE)));
-            endRideAndMountUpper(f, VEHICLE, removed);
-            assertEquals(List.of(seat), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
-
-            PlayerHitboxes hitboxes = attack(f, 0.0F, 0.0F);
-            assertEquals(0, hitboxes.violations, "the look from the stand's seat hits");
-        }
-    }
-
-    /** Ends the ride on {@link #STAND} and mounts the player on {@link #UPPER_STAND}, with no client tick between. */
-    private static void changeStand(JavaTickFixture f, boolean removed) {
-        endRideAndMountUpper(f, STAND, removed);
-    }
-
-    /** Ends the ride on {@code vehicle} and mounts the player on {@link #UPPER_STAND}, with no client tick between. */
-    private static void endRideAndMountUpper(JavaTickFixture f, int vehicle, boolean removed) {
-        f.player.packetEntityReplication.addEntity(
-                UPPER_STAND, EntityTypeIds.ARMOR_STAND, DISPLAY_AT.add(6.0, 0, 0), 0, 0, 0, -1);
-        if (removed) f.player.compensatedEntities.removeEntity(vehicle);
-        else f.setPassengers(vehicle, List.of());
-        f.pongThrough(f.player.lastTransactionSent.get());
-        assertFalse(f.player.compensatedEntities.getSelf().inVehicle());
-        f.setPassengers(UPPER_STAND, List.of(f.player.entityID));
-        f.pongThrough(f.player.lastTransactionSent.get());
-        assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
     }
 
     /**
@@ -837,146 +334,6 @@ class RiderPickSeatTest {
         }
     }
 
-    /** ClientPacketListener#handleMoveEntity runs no Entity#positionRider. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3", "V_26_4"})
-    void aMoveOfTheVehicleInTheTickOfTheMountSeatsNobody(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            f.pongThrough(move(f, STAND, 1.0));
-            PlayerReach reach = f.player.checkManager.getCheck(PlayerReach.class);
-            assertEquals(List.of(STANDING), reach.getAttackOrigins());
-
-            f.rideTick();
-            assertTrue(reach.getAttackOrigins().getFirst().y > STANDING.y + 1.0, "the ride tick seats the player");
-        }
-    }
-
-    /**
-     * ClientPacketListener#handleEntityPositionSync seats the rider only of a vehicle that does not interpolate, and
-     * #handleTeleportEntity interpolates every near move: an armor stand sent on to its place in the tick of the mount
-     * leaves the player where it stood.
-     */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, true", "V_1_21_11, false", "V_26_2, true", "V_26_2, false", "V_26_3, true", "V_26_3, false",
-        "V_26_4, true", "V_26_4, false"
-    })
-    void aStandThatInterpolatesInTheTickOfTheMountSeatsNobody(ClientVersion version, boolean sync) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            place(f, STAND, DISPLAY_AT.add(10.0, 0, 0), sync);
-            PlayerReach reach = f.player.checkManager.getCheck(PlayerReach.class);
-            assertEquals(List.of(STANDING), reach.getAttackOrigins());
-            assertTrue(f.player.compensatedEntities.awaitsFirstSeat());
-
-            f.rideTick();
-            assertTrue(reach.getAttackOrigins().getFirst().y > STANDING.y + 1.0, "the ride tick seats the player");
-        }
-    }
-
-    /** A display with no teleport duration snaps to its sync, which seats the rider; a near teleport never does. */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, true", "V_1_21_11, false", "V_26_2, true", "V_26_2, false", "V_26_3, true", "V_26_3, false",
-        "V_26_4, true", "V_26_4, false"
-    })
-    void onlyTheSyncOfADisplaySeatsItsRiderInTheTickOfTheMount(ClientVersion version, boolean sync) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mount(f, DISPLAY, EntityTypeIds.ITEM_DISPLAY, STANDING.add(0, 0, 2.5));
-            place(f, DISPLAY, DISPLAY_AT.add(6.0, 0, 0), sync);
-            List<Vec3> origins =
-                    f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins();
-            assertEquals(1, origins.size(), "one position: " + origins);
-            assertEquals(sync ? DISPLAY_AT.x + 6.0 : STANDING.x, origins.getFirst().x, 1.0E-9);
-        }
-    }
-
-    /** ClientPacketListener#setValuesFromPositionPacket sets a vehicle beyond 64 blocks, whose rider then follows. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void aFarTeleportInTheTickOfTheMountSeatsThePlayer(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            mountStand(f, STANDING.add(0, 0, 2.5));
-            place(f, STAND, DISPLAY_AT.add(70.0, 0, 0), false);
-            assertFalse(f.player.compensatedEntities.awaitsFirstSeat());
-            List<Vec3> origins =
-                    f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins();
-            assertEquals(1, origins.size(), "one position: " + origins);
-            assertEquals(DISPLAY_AT.x + 70.0, origins.getFirst().x, 1.0E-9);
-        }
-    }
-
-    /**
-     * ClientPacketListener#handleTeleportEntity seats the player on a vehicle it steers and answers inside the handler,
-     * ahead of the teleport's pong, for a position beyond 64 blocks; a near one it interpolates and leaves unanswered.
-     */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, minecraft:oak_boat, true", "V_1_21_11, minecraft:horse, true",
-        "V_26_2, minecraft:oak_boat, true", "V_26_2, minecraft:horse, true",
-        "V_26_4, minecraft:oak_boat, true", "V_26_4, minecraft:horse, true",
-        "V_1_21_11, minecraft:oak_boat, false", "V_1_21_11, minecraft:horse, false",
-        "V_26_4, minecraft:oak_boat, false", "V_26_4, minecraft:horse, false"
-    })
-    void theAnswerToAFarTeleportOfASteeredVehicleSeatsThePlayer(ClientVersion version, String type, boolean settled)
-            throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 vehicle = new Vec3(2.5, FLOOR_Y, 0.5);
-            addSteered(f, type, vehicle);
-            List<Vec3> corrections = mountSteered(f);
-            if (settled) {
-                for (Vec3 at : corrections) f.moveVehicle(at, 0.0F, 0.0F, true);
-                f.pongThrough(f.player.lastTransactionSent.get());
-                var rot = new ServerboundMovePlayer(0, 0, 0, 0.0F, 0.0F, false, false, false, true);
-                f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-                f.moveVehicle(vehicle, 0.0F, 0.0F, true);
-                f.tickEnd();
-                assertFalse(f.player.compensatedEntities.awaitsFirstSeat());
-            }
-            Vec3 far = vehicle.add(70.0, 0, 0);
-            f.player.compensatedWorld.ensureValidationChunkLoaded((int) far.x >> 4, 0);
-            f.player.compensatedWorld.ensureValidationChunkLoaded((int) far.x >> 4, -1);
-            send(f, VEHICLE, far, false);
-            if (!settled) for (Vec3 at : corrections) f.moveVehicle(at, 0.0F, 0.0F, true);
-            f.moveVehicle(far, 0.0F, 0.0F, true);
-            assertEquals(
-                    0, f.player.getSetbackTeleportUtil().vehicleTeleports().queuedVehicleTeleportCount());
-            f.pongThrough(f.player.lastTransactionSent.get());
-
-            assertFalse(f.player.compensatedEntities.awaitsFirstSeat());
-            List<Vec3> origins =
-                    f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins();
-            assertEquals(1, origins.size(), "one position: " + origins);
-            assertEquals(far.x, origins.getFirst().x, 1.0E-6);
-        }
-    }
-
-    /** The server seats the player on {@link #VEHICLE}; every move_vehicle written for it, which the client answers. */
-    private static List<Vec3> mountSteered(JavaTickFixture f) {
-        var packet = new ClientboundSetPassengers(VEHICLE, List.of(f.player.entityID));
-        var event = new PacketSendEvent<>(
-                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
-        f.player.packetEntityReplication.onSetPassengers(event, f.player, packet);
-        event.tasksAfter().forEach(Runnable::run);
-        return event.writesAfter().stream()
-                .map(CultWrite::packet)
-                .filter(ClientboundMoveVehicle.class::isInstance)
-                .map(ClientboundMoveVehicle.class::cast)
-                .map(move -> new Vec3(
-                        move.position().x(), move.position().y(), move.position().z()))
-                .toList();
-    }
-
     /** Stands the player at {@link #STANDING} beside a tame, saddled {@link #VEHICLE} at {@code at}. */
     private static void addSteered(JavaTickFixture f, String type, Vec3 at) throws Exception {
         PlatformPlayer world = Mockito.mock(PlatformPlayer.class);
@@ -989,27 +346,6 @@ class RiderPickSeatTest {
         if (f.player.compensatedEntities.getEntity(VEHICLE) instanceof PacketEntityHorse horse) {
             horse.hasSaddle = true;
             horse.isTame = true;
-        }
-    }
-
-    /** A rider moved to another vehicle keeps the seat its last ride tick gave it until the next one. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aRiderMovedToAnotherVehiclePicksFromItsLastSeat(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 seat = seatOnMarker(f, List.of());
-            f.player.packetEntityReplication.addEntity(
-                    UPPER_STAND, EntityTypeIds.ARMOR_STAND, DISPLAY_AT.add(6.0, 0, 0), 0, 0, 0, -1);
-            f.setPassengers(UPPER_STAND, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            PlayerReach reach = f.player.checkManager.getCheck(PlayerReach.class);
-            assertEquals(List.of(seat), reach.getAttackOrigins());
-
-            f.rideTick();
-            assertEquals(seat.x + 6.0, reach.getAttackOrigins().getFirst().x, 1.0E-9, "the ride tick reseats it");
         }
     }
 

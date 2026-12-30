@@ -20,6 +20,7 @@ configurations.configureEach {
 dependencies {
     compileOnly(project(":reload-host"))
     api(project(":common"))
+    implementation(project(":proxy-bridge"))
     implementation(project(":protocol-netty"))
     implementation(libs.cult.internal.shims)
     implementation("org.incendo:cloud-velocity:2.0.0-beta.10")
@@ -29,6 +30,7 @@ dependencies {
     compileOnly("io.netty:netty-handler:4.2.18.Final")
     testImplementation("com.velocitypowered:velocity-api:3.4.0")
     testImplementation(project(":reload-api"))
+    testImplementation(testFixtures(project(":proxy-bridge")))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testImplementation("org.mockito:mockito-core:5.22.0")
     testImplementation("io.netty:netty-handler:4.2.18.Final")

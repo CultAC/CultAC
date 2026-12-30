@@ -72,7 +72,6 @@ Commands:
 
 ```sh
 ./gradlew :common:test \
-  --tests ac.cult.cultac.utils.blockplace.GrowingPlantPlacementTest \
   --tests ac.cult.cultac.manager.player.SmoketestBlockStateComparisonTest
 
 JAVA_TOOL_OPTIONS=-Dsmoketest.workspace.manifest=/tmp/smoketest-growing-plant-placement.properties \

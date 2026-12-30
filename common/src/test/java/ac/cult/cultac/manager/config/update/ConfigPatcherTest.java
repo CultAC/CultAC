@@ -41,6 +41,14 @@ class ConfigPatcherTest {
     }
 
     @Test
+    void textThatLooksLikeAnotherTypeStaysText() throws Exception {
+        for (String value : List.of("0x1F", "1_000", "010", "1e3", ".5", "2026-12-22", "12:30", "yes", "~", ".inf")) {
+            Map<String, Object> patched = insert("password: old\n", "user", value);
+            assertEquals(value, patched.get("user"));
+        }
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void aReplacedListKeepsTheCommentsAfterIt() throws Exception {
         String yaml = """

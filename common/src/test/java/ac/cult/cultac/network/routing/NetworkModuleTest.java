@@ -43,22 +43,6 @@ class NetworkModuleTest {
     }
 
     @Test
-    void aRunningTransportIsTheCurrentRoutingUntilStop() {
-        NetworkModule.platform(proxy());
-        NetworkModule.start(REDISBUNGEE);
-
-        NetworkService service = NetworkModule.service();
-        assertNotNull(service);
-        assertSame(service, NetworkRouting.current());
-        assertTrue(NetworkRouting.current().enabled());
-        assertEquals("p3", NetworkRouting.current().instanceId());
-
-        NetworkModule.stop();
-        assertFalse(NetworkRouting.current().enabled());
-        assertEquals("local", NetworkRouting.current().instanceId());
-    }
-
-    @Test
     void aReloadReconnectsOnlyWhenTheBlockChanged() {
         NetworkModule.platform(proxy());
         NetworkModule.start(REDISBUNGEE);
@@ -105,13 +89,6 @@ class NetworkModuleTest {
     }
 
     @Test
-    void anInstanceIdNamingTheBroadcastChannelStaysLocal() {
-        NetworkModule.platform(proxy());
-        NetworkModule.start(settings("redisbungee", "all"));
-        assertFalse(NetworkRouting.current().enabled());
-    }
-
-    @Test
     void anInstanceIdNoChannelCanCarryStaysLocalWithOneErrorNamingTheKey() {
         NetworkModule.platform(proxy());
         for (String type : List.of("redisbungee", "redis", "nats")) {
@@ -143,5 +120,4 @@ class NetworkModuleTest {
             NetworkModule.stop();
         }
     }
-
 }

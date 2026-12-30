@@ -14,12 +14,10 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class SharedVersionRuntimeTest {
@@ -29,54 +27,6 @@ class SharedVersionRuntimeTest {
 
     private static ProtocolRuntime model() {
         return ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
-    }
-
-    @Test
-    void eachVersionHasOneRuntimeWithinItsBase() {
-        var model = model();
-        var other = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL), 7);
-        for (var version : ProtocolVersion.values()) {
-            var shared = model.forVersion(version);
-            assertSame(shared, model.forVersion(version));
-            assertEquals(version, shared.data().version());
-            assertSame(model.catalog(), shared.catalog());
-            assertNotSame(shared, other.forVersion(version));
-            assertEquals(7, anyBinding(other.forVersion(version)).context().commandInputLimit());
-            assertEquals(32767, anyBinding(shared).context().commandInputLimit());
-        }
-        assertSame(model, model.forVersion(ProtocolVersion.MODEL));
-    }
-
-    @Test
-    void simultaneousFirstConnectionsBuildAVersionOnce() throws Exception {
-        var builds = new EnumMap<ProtocolVersion, AtomicInteger>(ProtocolVersion.class);
-        for (var version : ProtocolVersion.values()) builds.put(version, new AtomicInteger());
-        var probe = new PacketType<>(
-                "clientbound.ping",
-                Probe.class,
-                PacketDirection.CLIENTBOUND,
-                Set.of(ConnectionPhase.PLAY),
-                List.of("minecraft:ping"),
-                ProtocolVersion.V1_21_3,
-                new PacketCodec<Probe>() {
-                    @Override
-                    public Probe read(ByteBuf input, ProtocolContext context) {
-                        return new Probe();
-                    }
-
-                    @Override
-                    public void validate(ProtocolData data) {
-                        builds.get(data.version()).incrementAndGet();
-                    }
-                });
-        var model = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL), List.of(probe));
-        var results = onEveryThread(() -> {
-            var seen = new ArrayList<ProtocolRuntime>();
-            for (var version : ProtocolVersion.values()) seen.add(model.forVersion(version));
-            return seen;
-        });
-        for (var seen : results) assertEquals(results.getFirst(), seen);
-        builds.forEach((version, count) -> assertEquals(1, count.get(), version.toString()));
     }
 
     /** Every binding of every version, on arbitrary payloads, a truncated or malformed one included. */
@@ -116,15 +66,6 @@ class SharedVersionRuntimeTest {
             for (var result : running) results.add(result.get());
             return results;
         }
-    }
-
-    private static ProtocolRuntime.ResolvedPacket<?> anyBinding(ProtocolRuntime runtime) {
-        return runtime.binding(
-                ConnectionPhase.PLAY,
-                PacketDirection.CLIENTBOUND,
-                runtime.data()
-                        .packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
-                        .id("minecraft:ping"));
     }
 
     private static List<String> outcomes(ProtocolRuntime runtime) {

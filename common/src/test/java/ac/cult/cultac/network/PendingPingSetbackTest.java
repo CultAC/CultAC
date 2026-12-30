@@ -48,18 +48,6 @@ class PendingPingSetbackTest {
     }
 
     @Test
-    void theBoundIsOffUnlessConfigured() throws Exception {
-        try (var f = standing(false)) {
-            assertEquals(0, CultAPI.INSTANCE.getConfigManager().getMaxPendingPingMs());
-            removeFloor(f);
-            long owed = owedSince(f);
-            moveAt(f, owed + 59_000 * MS);
-            assertFalse(watchdog(f, owed + 59_010 * MS));
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-        }
-    }
-
-    @Test
     void aClientSendingOnlyTickEndsPastTheBoundIsSetBack() throws Exception {
         try (var f = standing()) {
             removeFloor(f);

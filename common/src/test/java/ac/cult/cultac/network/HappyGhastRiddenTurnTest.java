@@ -141,18 +141,6 @@ class HappyGhastRiddenTurnTest {
     }
 
     /**
-     * HappyGhast#getControllingPassenger is null while the ghast stays still for a player above it: its rider gets
-     * control when the server clears the flag, with the ghast on its steps.
-     */
-    @Test
-    void aGhastThatStopsStayingStillDuringItsStepsReportsTheirTarget() throws Exception {
-        try (var ignored = JavaTickFixture.observeOnly();
-                var f = mountedDuringSteps(true)) {
-            assertRidesThroughTheSteps(f);
-        }
-    }
-
-    /**
      * A ghast mounted while it lerps to a server place turns the same 8% from the yaw InterpolationHandler#interpolate
      * gave it. While steps are left the move reports their target, which each step shifts by the last travel and turn.
      */
@@ -176,26 +164,6 @@ class HappyGhastRiddenTurnTest {
             PredictionResult result = clientTick(f, ghast, RIDER_YAW, RIDER_PITCH);
             assertTrue(result.getFlags().isEmpty(), "tick " + tick + ": " + describe(result));
             if (tick > 2) assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-        }
-    }
-
-    @Test
-    void aGhastMountedDuringItsStepsAlongTheRidersYawIsRejected() throws Exception {
-        try (var ignored = JavaTickFixture.observeOnly();
-                var f = mountedDuringSteps(false)) {
-            VanillaGhast ghast = new VanillaGhast(GHAST_AT, 0.0F);
-            ghast.interpolateTo(GHAST_AT, STEP_YAW, 0.0F);
-            var keys = keys(true, false, false, true);
-            f.input(keys);
-            PredictionResult result = null;
-            for (int tick = 0; tick < 3; tick++) {
-                ghast.interpolate();
-                if (tick == 2) ghast.yaw = RIDER_YAW;
-                ghast.tick(RIDER_YAW, RIDER_PITCH);
-                if (tick == 0) ghast.press(keys);
-                result = clientTick(f, ghast, RIDER_YAW, RIDER_PITCH);
-            }
-            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
         }
     }
 

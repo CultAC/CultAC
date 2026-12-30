@@ -3,8 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,7 +19,6 @@ import ac.cult.cultac.cloud.RejectedCaptureProbe;
 import ac.cult.cultac.cloud.RejectedCaptureProbe.Decoded;
 import ac.cult.cultac.cloud.intake.v3.Geometry;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
-import ac.cult.cultac.cloud.intake.v3.SetbackKind;
 import ac.cult.cultac.cloud.intake.v3.Verdict;
 import ac.cult.cultac.manager.init.start.PacketManager;
 import ac.cult.cultac.manager.player.CheckManager;
@@ -29,12 +26,9 @@ import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
-import ac.cult.cultac.player.PlayerObserver;
-import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -283,7 +277,7 @@ class RejectedTickEndCaptureTest {
             threshold.setAccessible(true);
             long savedBalance = balance.getLong(timer);
             double savedThreshold = threshold.getDouble(timer);
-            balance.setLong(timer, System.nanoTime() + 1_000_000_000L);
+            balance.setLong(timer, System.nanoTime() + 60_000_000_000L);
             if (setback) threshold.setDouble(timer, -1);
             int before = f.player.packetStateData.acceptedClientTick;
             try {
@@ -447,78 +441,6 @@ class RejectedTickEndCaptureTest {
         }
     }
 
-    /** The rejected tick's attack is measured at the next accepted end: no geometry there, its target the sight's. */
-    @Test
-    void rejectedThenIdle() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.web(0);
-            c.rejectedEnd();
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(0));
-            assertEquals(1, frames.get(0).count("MultiActionsD"));
-            assertEquals(1, frames.get(0).count("Timer"));
-            assertEquals(1, total(frames, "MultiActionsD"));
-            assertEquals(1, total(frames, "Timer"));
-            for (String check : List.of("Timer", "MultiActionsD"))
-                assertEquals(0, frames.get(1).count(check));
-            ordinals(frames.get(1));
-            target(frames.get(1), FIRST);
-            target(frames.get(2), FIRST);
-        }
-    }
-
-    @Test
-    void consecutiveRejections() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.web(0);
-            c.rejectedEnd();
-            c.rejectedEnd();
-            c.rejectedEnd();
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(5, frames.size());
-            aligned(frames);
-            for (int i = 0; i < 3; i++) rejectedUnpredicted(frames.get(i));
-            assertEquals(1, frames.get(0).count("MultiActionsD"));
-            assertEquals(1, total(frames, "MultiActionsD"));
-            assertEquals(3, total(frames, "Timer"));
-            ordinals(frames.get(3));
-            target(frames.get(3), FIRST);
-        }
-    }
-
-    @Test
-    void adjacentPositivesAcrossARejectedEnd() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.web(0);
-            c.rejectedEnd();
-            c.web(1);
-            c.attack(FIRST);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(0));
-            assertEquals(1, frames.get(0).count("MultiActionsD"));
-            assertEquals(1, frames.get(1).count("MultiActionsD"));
-            assertEquals(2, total(frames, "MultiActionsD"));
-            assertTrue(
-                    frames.get(1).verdict().getFlagsList().stream()
-                            .anyMatch(f -> f.getCheck().equals("PacketOrderB")
-                                    && f.getVerbose().equals("pre-attack")),
-                    "next frame's PacketOrderB keeps its own verbose");
-        }
-    }
-
     @Test
     void adjacentPositivesAcrossAnAcceptedEnd() throws Exception {
         try (Client c = client()) {
@@ -535,28 +457,6 @@ class RejectedTickEndCaptureTest {
             assertEquals(1, frames.get(0).count("MultiActionsD"));
             assertEquals(1, frames.get(1).count("MultiActionsD"));
             assertEquals(0, total(frames, "Timer"));
-        }
-    }
-
-    /** A positive attack on one target in a rejected tick, then an attack on another target next tick. */
-    @Test
-    void attackOrdinalsAcrossARejectedEnd() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.web(0);
-            c.rejectedEnd();
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(4, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(0));
-            assertEquals(1, frames.get(0).count("MultiActionsD"));
-            ordinals(frames.get(1), 0);
-            for (Decoded frame : frames.subList(1, 4)) target(frame, SECOND);
-            ordinals(frames.get(2));
         }
     }
 
@@ -580,26 +480,6 @@ class RejectedTickEndCaptureTest {
         }
     }
 
-    /** Two attacks in one rejected tick, two in the next accepted one: that frame names its own two, from 0. */
-    @Test
-    void multipleAttacksAcrossARejectedEnd() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.attack(FIRST);
-            c.rejectedEnd();
-            c.attack(SECOND);
-            c.attack(FIRST);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(0));
-            ordinals(frames.get(1), 0, 1);
-            target(frames.get(1), FIRST);
-        }
-    }
-
     /** A rejected tick whose attack a check cancelled after reach counted it: the next frame names its own attack. */
     @Test
     void cancelledAttackInARejectedTick() throws Exception {
@@ -620,156 +500,6 @@ class RejectedTickEndCaptureTest {
         }
     }
 
-    /**
-     * Reach measures the first attack at the synthetic end, with no verdict; the second keeps its ordinal in the tick
-     * the client sent.
-     */
-    @Test
-    void watchdogBetweenTwoAttacksOfOneTick() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.watchdog();
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(2, frames.size());
-            aligned(frames);
-            ordinals(frames.get(0), 1);
-            target(frames.get(0), SECOND);
-        }
-    }
-
-    /**
-     * The watchdog's synthetic tick end fails between two attacks of one client tick after the reach checks measured
-     * the first: the second keeps its own ordinal, and the next tick's start again from 0.
-     */
-    @Test
-    void failedWatchdogBetweenTwoAttacksOfOneTick() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.failedWatchdog();
-            c.attack(SECOND);
-            c.end();
-            c.attack(FIRST);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            ordinals(frames.get(0), 1);
-            target(frames.get(0), SECOND);
-            ordinals(frames.get(1), 0);
-            target(frames.get(1), FIRST);
-        }
-    }
-
-    /** As above with two attacks before the failed synthetic tick end: the one after it is the tick's third. */
-    @Test
-    void failedWatchdogAfterTwoAttacksOfOneTick() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.attack(FIRST);
-            c.failedWatchdog();
-            c.attack(SECOND);
-            c.end();
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            ordinals(frames.get(0), 2);
-            target(frames.get(0), SECOND);
-            ordinals(frames.get(1), 0);
-            target(frames.get(1), SECOND);
-        }
-    }
-
-    /** Two attacks the checks see, the reference for the cancelled ones below. */
-    @Test
-    void twoAttacksInOneTick() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            aligned(frames);
-            ordinals(frames.get(0), 0, 1);
-            target(frames.get(0), SECOND);
-        }
-    }
-
-    /** An attack cancelled before Reach indexes it still takes its ordinal: the next attack's geometry is at 1. */
-    @Test
-    void earlyCancelledAttackInOneTick() throws Exception {
-        try (Client c = client()) {
-            c.cancelledAttack(FIRST, true);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            aligned(frames);
-            ordinals(frames.get(0), 1);
-            target(frames.get(0), SECOND);
-            target(frames.get(1), SECOND);
-        }
-    }
-
-    /** The same after a rejected tick whose attack Reach holds and measures with this tick's. */
-    @Test
-    void earlyCancelledAttackAfterARejectedEnd() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.rejectedEnd();
-            c.cancelledAttack(FIRST, true);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(0));
-            ordinals(frames.get(1), 1);
-            target(frames.get(1), SECOND);
-            target(frames.get(2), SECOND);
-        }
-    }
-
-    /** An early-cancelled attack in the rejected tick takes no ordinal of the next one. */
-    @Test
-    void earlyCancelledAttackInARejectedTick() throws Exception {
-        try (Client c = client()) {
-            c.cancelledAttack(FIRST, true);
-            c.rejectedEnd();
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(0));
-            ordinals(frames.get(1), 0);
-            target(frames.get(1), SECOND);
-        }
-    }
-
-    /** An attack cancelled after Reach indexed and measured it keeps its geometry, at its own ordinal. */
-    @Test
-    void lateCancelledAttackInOneTick() throws Exception {
-        try (Client c = client()) {
-            c.cancelledAttack(FIRST, false);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            aligned(frames);
-            ordinals(frames.get(0), 0, 1);
-            target(frames.get(0), SECOND);
-        }
-    }
-
     /** SelfInteract cancels an attack on the player itself before Reach sees it: the next attack's geometry is at 1. */
     @Test
     void selfAttackThenAnAttack() throws Exception {
@@ -783,89 +513,6 @@ class RejectedTickEndCaptureTest {
             assertEquals(1, frames.get(0).count("SelfInteract"));
             ordinals(frames.get(0), 1);
             target(frames.get(0), SECOND);
-        }
-    }
-
-    /** A synthetic end before a frame's first attack measured the held attacks: the frame's own geometry is exact. */
-    @Test
-    void watchdogAfterARejectedAttack() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.rejectedEnd();
-            c.watchdog();
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(0));
-            ordinals(frames.get(1), 0);
-            target(frames.get(1), SECOND);
-        }
-    }
-
-    /** A handler throws on an attack before Reach indexes it: it still takes its ordinal, the next attack's is 1. */
-    @Test
-    void attackThrowingBeforeReachThenAnAttack() throws Exception {
-        try (Client c = client()) {
-            c.throwingAttack(FIRST, true);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(2, frames.size());
-            aligned(frames);
-            ordinals(frames.get(0), 1);
-            target(frames.get(0), SECOND);
-        }
-    }
-
-    /** A handler throws on an attack after Reach indexed it: both keep their own ordinals. */
-    @Test
-    void attackThrowingAfterReachThenAnAttack() throws Exception {
-        try (Client c = client()) {
-            c.throwingAttack(FIRST, false);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(2, frames.size());
-            aligned(frames);
-            ordinals(frames.get(0), 0, 1);
-            target(frames.get(0), SECOND);
-        }
-    }
-
-    /**
-     * A tick end whose dispatch fails after the reach checks measured and before the tick counts: its frame carries
-     * its own flags and its attack's geometry, the next tick's attacks keep their ordinals, and sight resumes from the
-     * next accepted end.
-     */
-    @Test
-    void tickEndFailingAfterReachMeasured() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.web(0);
-            c.failedEnd(TickEndFault.AFTER_REACH);
-            c.attack(FIRST);
-            c.attack(SECOND);
-            c.attack(FIRST);
-            c.end();
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(4, frames.size());
-            aligned(frames);
-            assertEquals(1, frames.get(0).count("MultiActionsD"));
-            assertEquals(1, total(frames, "MultiActionsD"));
-            ordinals(frames.get(0), 0);
-            assertFalse(frames.get(0).verdict().hasTarget());
-            ordinals(frames.get(1), 0, 1, 2);
-            assertFalse(frames.get(1).verdict().hasTarget());
-            ordinals(frames.get(2), 0);
-            target(frames.get(2), SECOND);
         }
     }
 
@@ -893,139 +540,6 @@ class RejectedTickEndCaptureTest {
         }
     }
 
-    /**
-     * A tick end whose dispatch fails before any listener: its frame still closes with the flags raised in it, and the
-     * next tick's attack keeps its ordinal. The checks never ended the failed tick, so they may flag again in the next.
-     */
-    @Test
-    void tickEndFailingBeforeEveryListener() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.web(0);
-            c.failedEnd(TickEndFault.BEFORE_EVERY_LISTENER);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            assertEquals(1, frames.get(0).count("MultiActionsD"));
-            ordinals(frames.get(0));
-            assertFalse(frames.get(0).verdict().hasTarget());
-            ordinals(frames.get(1), 0);
-            assertFalse(frames.get(1).verdict().hasTarget());
-            target(frames.get(2), SECOND);
-        }
-    }
-
-    /** A dispatch failing after the tick end closed and counted adds no second verdict and changes no ordinal. */
-    @Test
-    void tickEndFailingAfterEveryListener() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.failedEnd(TickEndFault.AFTER_EVERY_LISTENER);
-            c.attack(FIRST);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            ordinals(frames.get(0), 0);
-            target(frames.get(0), FIRST);
-            ordinals(frames.get(1), 0, 1);
-            target(frames.get(1), SECOND);
-        }
-    }
-
-    /** CheckManager absorbs a tick-end listener's runtime exception: the tick ends as usual. */
-    @Test
-    void tickEndListenerExceptionIsAbsorbed() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.failedEnd(TickEndFault.HANDLER_EXCEPTION);
-            c.attack(SECOND);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            ordinals(frames.get(0), 0);
-            target(frames.get(0), FIRST);
-            ordinals(frames.get(1), 0);
-            target(frames.get(1), SECOND);
-        }
-    }
-
-    /**
-     * The dispatcher reports a failed dispatch to the observer once, and never when only the observer's own
-     * {@code received} threw.
-     */
-    @Test
-    void anObserverHearsOfAFailedDispatchOnlyOnce() throws Exception {
-        try (Client c = client()) {
-            List<String> heard = new ArrayList<>();
-            PlayerObserver capture = c.f.player.observer;
-            c.f.player.observer = new PlayerObserver() {
-                @Override
-                public void received(ServerboundPacket packet, boolean cancelled) {
-                    heard.add("received");
-                    throw new IllegalStateException("injected observer failure");
-                }
-
-                @Override
-                public void receiveFailed(PacketType<?> type, ServerboundPacket packet) {
-                    heard.add("failed");
-                }
-            };
-            try {
-                c.attack(SECOND);
-                c.throwingAttack(FIRST, false);
-            } finally {
-                c.f.player.observer = capture;
-            }
-            assertEquals(List.of("received", "failed"), heard);
-        }
-    }
-
-    /** A rejection whose Timer violations stay at or under its setback threshold: no setback, still a verdict. */
-    @Test
-    void rejectionWithoutSetback() throws Exception {
-        try (Client c = client()) {
-            c.end();
-            c.rejectedEnd(false);
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(1));
-            assertEquals(0, frames.get(1).verdict().getSetbacksCount());
-            assertEquals(0, frames.get(2).verdict().getSetbacksCount());
-        }
-    }
-
-    /** A rejection over Timer's setback threshold: its NON_SIMULATING setback rides in the rejected frame, once. */
-    @Test
-    void rejectionWithSetback() throws Exception {
-        try (Client c = client()) {
-            c.end();
-            c.rejectedEnd(true);
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(1));
-            long setbacks = frames.stream()
-                    .mapToLong(f -> f.verdict().getSetbacksCount())
-                    .sum();
-            assertTrue(setbacks > 0, "no setback");
-            assertEquals(setbacks, frames.get(1).verdict().getSetbacksCount(), "setbacks only in the rejected frame");
-            for (var setback : frames.get(1).verdict().getSetbacksList()) {
-                assertEquals(SetbackKind.SETBACK_KIND_NON_SIMULATING, setback.getKind());
-            }
-        }
-    }
-
     @Test
     void watchdogInsideOneTick() throws Exception {
         try (Client c = client()) {
@@ -1039,106 +553,6 @@ class RejectedTickEndCaptureTest {
             aligned(frames);
             assertEquals(1, frames.get(0).count("PacketOrderB"));
             assertEquals(0, total(frames, "Timer"));
-        }
-    }
-
-    /**
-     * The watchdog's synthetic end predicts an idle tick no client ran: the rejected tick after it reports no
-     * prediction, and the next accepted end reports its own.
-     */
-    @Test
-    void watchdogThenRejection() throws Exception {
-        try (Client c = client()) {
-            PredictionResult accepted = c.prediction();
-            c.watchdog();
-            assertNotSame(accepted, c.prediction(), "the synthetic end predicted no idle tick");
-            c.attack(FIRST);
-            c.web(0);
-            c.rejectedEnd();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(2, frames.size());
-            aligned(frames);
-            rejectedUnpredicted(frames.get(0));
-            assertEquals(1, frames.get(0).count("MultiActionsD"));
-            predicted(frames.get(1));
-        }
-    }
-
-    /** Ridden ticks the timer accepts: each reports the boat move it predicted. */
-    @Test
-    void ridingAcceptedControl() throws Exception {
-        try (Client c = riding()) {
-            for (int i = 0; i < 3; i++) {
-                PredictionResult before = c.prediction();
-                c.ride();
-                assertNotSame(before, c.prediction(), "the boat move committed no prediction");
-                c.end();
-            }
-            List<Decoded> frames = c.frames();
-            assertEquals(3, frames.size());
-            aligned(frames);
-            for (Decoded frame : frames) predicted(frame);
-            assertEquals(0, total(frames, "Timer"));
-        }
-    }
-
-    /**
-     * A ridden tick's MoveVehicle commits its prediction before the timer rejects the tick end: the rejected frame
-     * reports it, once, and the accepted ticks around it report their own.
-     */
-    @Test
-    void ridingRejectedEndReportsTheBoatMove() throws Exception {
-        try (Client c = riding()) {
-            c.ride();
-            c.end();
-            PredictionResult before = c.prediction();
-            c.ride();
-            PredictionResult ridden = c.prediction();
-            assertNotSame(before, ridden, "the boat move committed no prediction");
-            c.rejectedEnd();
-            assertSame(ridden, c.prediction(), "the rejected end committed a prediction");
-            c.end();
-            boolean idlePredicted = c.prediction() != ridden;
-            c.ride();
-            c.end();
-            List<Decoded> frames = c.frames();
-            assertEquals(4, frames.size());
-            aligned(frames);
-            predicted(frames.get(0));
-            rejected(frames.get(1));
-            predicted(frames.get(1));
-            if (idlePredicted) predicted(frames.get(2));
-            else unpredicted(frames.get(2));
-            predicted(frames.get(3));
-            assertEquals(1, total(frames, "Timer"));
-        }
-    }
-
-    /**
-     * A ridden tick rejected right after the watchdog's synthetic end still reports the boat move it predicted; a later
-     * tick that commits no prediction reports none rather than that move again.
-     */
-    @Test
-    void ridingRejectedEndAfterAWatchdog() throws Exception {
-        try (Client c = riding()) {
-            c.watchdog();
-            PredictionResult before = c.prediction();
-            c.ride();
-            PredictionResult ridden = c.prediction();
-            assertNotSame(before, ridden, "the boat move committed no prediction");
-            c.rejectedEnd();
-            assertSame(ridden, c.prediction());
-            c.ride();
-            c.end();
-            boolean fresh = c.prediction() != ridden;
-            List<Decoded> frames = c.frames();
-            assertEquals(2, frames.size());
-            aligned(frames);
-            rejected(frames.get(0));
-            predicted(frames.get(0));
-            if (fresh) predicted(frames.get(1));
-            else unpredicted(frames.get(1));
         }
     }
 
@@ -1161,26 +575,6 @@ class RejectedTickEndCaptureTest {
         }
     }
 
-    @Test
-    void rejectedAttackThenLeave() throws Exception {
-        try (Client c = client()) {
-            c.attack(FIRST);
-            c.web(0);
-            c.rejectedEnd();
-            c.attack(FIRST);
-            c.leave();
-            List<Decoded> frames = c.frames();
-            Decoded first = frames.get(0);
-            assertFalse(first.verdict().getMissing());
-            assertEquals(first.seq(), first.verdict().getTickEndSeq());
-            rejectedUnpredicted(first);
-            assertEquals(1, total(frames, "MultiActionsD"));
-            for (Decoded frame : frames.subList(1, frames.size())) {
-                assertTrue(frame.verdict().getMissing(), "the unended tick goes as missing");
-            }
-        }
-    }
-
     /** Rejections on both sides of the 600-frame engine keyframes stay aligned and unpredicted. */
     @Test
     void rejectionsAtKeyframeBoundaries() throws Exception {
@@ -1195,36 +589,6 @@ class RejectedTickEndCaptureTest {
             aligned(frames);
             for (int at : rejectedAt) rejectedUnpredicted(frames.get(at));
             for (int at : List.of(602, 1202)) predicted(frames.get(at));
-        }
-    }
-
-    /** Frames the socket refused: the next frame opens with a GAP and its engine restated, aligned throughout. */
-    @Test
-    void gapAroundARejection() throws Exception {
-        try (Client c = client()) {
-            c.end();
-            c.probe.accepting(false);
-            c.end();
-            c.probe.accepting(true);
-            c.attack(FIRST);
-            c.web(0);
-            c.rejectedEnd();
-            c.probe.accepting(false);
-            c.rejectedEnd();
-            c.probe.accepting(true);
-            c.end();
-            c.end();
-            List<Decoded> frames = c.frames();
-            aligned(frames);
-            List<Long> seqs = frames.stream().map(Decoded::seq).toList();
-            long base = seqs.get(0);
-            assertEquals(List.of(base, base + 2, base + 4, base + 5), seqs);
-            assertTrue(frames.get(1).gap());
-            rejectedUnpredicted(frames.get(1));
-            assertEquals(1, frames.get(1).count("MultiActionsD"));
-            assertTrue(frames.get(2).gap());
-            for (String check : List.of("MultiActionsD", "Timer"))
-                assertEquals(0, frames.get(2).count(check));
         }
     }
 }

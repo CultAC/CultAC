@@ -28,6 +28,7 @@ final class ComponentWrites {
             case "damage", "max_damage", "max_stack_size", "map_id", "repair_cost", "ominous_bottle_amplifier" ->
                 number(tag).asInt();
             case "custom_data", "bucket_entity_data" -> compound(tag);
+            case "custom_name", "item_name" -> tag;
             case "container_loot" -> containerLoot(compound(tag));
             case "creative_slot_lock", "glider" -> ac.cult.shaded.vialib.util.Unit.INSTANCE;
             case "minimum_attack_charge", "potion_duration_scale" -> number(tag).asFloat();

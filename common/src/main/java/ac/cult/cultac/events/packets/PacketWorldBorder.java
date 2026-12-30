@@ -447,6 +447,24 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
         return admits(x, z, bbMax, diameter) && isOutside(box, diameter);
     }
 
+    /**
+     * Whether every border the client can hold has the line {@code wall} of {@link Collisions#addWorldBorder} and stops
+     * the player's move at it.
+     */
+    public boolean everyBorderHasWall(SimpleCollisionBox wall) {
+        if (player.isBedrockMovement() || holdsClockLerp()) return true;
+        return isInsideCloseToBorder(player.lastX, player.lastZ, 1.0D, 1.0D) == DesyncStatus.TRUE
+                && hasWall(wall, clientMinDiameter)
+                && hasWall(wall, clientMaxDiameter);
+    }
+
+    private boolean hasWall(SimpleCollisionBox wall, double diameter) {
+        boolean xLine = wall.minX == wall.maxX;
+        double at = xLine ? wall.minX : wall.minZ;
+        double center = xLine ? centerX : centerZ;
+        return at == Math.floor(borderMin(center, diameter)) || at == Math.ceil(borderMax(center, diameter));
+    }
+
     /** WorldBorder#isInsideCloseToBorder against a border of {@code diameter}. */
     private boolean admits(double x, double z, double bbMax, double diameter) {
         return distanceToBorder(x, z, diameter) < bbMax * 2.0D && isWithinBounds(x, z, diameter, bbMax);

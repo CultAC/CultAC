@@ -52,7 +52,7 @@ public final class VoxelShape {
         return true;
     }
 
-    /** Used to retain eager box validation before tests of potentially invalid moved geometry. */
+    /** Whether every grid coordinate is finite. */
     public boolean hasFiniteCoordinates() {
         for (double[] axis : coords) for (double coordinate : axis) if (!Double.isFinite(coordinate)) return false;
         return true;

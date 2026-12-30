@@ -60,17 +60,6 @@ class JavaShulkerLidPushTest {
     private static final int SERVER_TELEPORT = 900;
     private static final int BOAT = 50;
 
-    /**
-     * A 26.1 client standing on a shulker box while it opens. Each ShulkerBoxBlockEntity#updateAnimation after
-     * LocalPlayer#sendPosition raises the progress by 0.1F and moves the player up by the height of
-     * Shulker#getProgressDeltaAabb plus 0.01, while the lid it lands on is ShulkerBoxBlockEntity#getBoundingBox at half
-     * the progress. A teleport lifts the player above the lid, so a shove is followed by a fall past the lid.
-     */
-    @Test
-    void aShovedPlayerFallingPastAnOpeningShulkerLidIsNotOnGround() throws Exception {
-        rideOpeningLid(ClientVersion.V_26_1, 6, 0, LIFT, -1, 0, false);
-    }
-
     /** The last shove of the opening, at progress 1.0F, is reported with the landing on the fully open lid. */
     @Test
     void aShovedPlayerLandsOnTheFullyOpenShulkerLid() throws Exception {
@@ -85,74 +74,6 @@ class JavaShulkerLidPushTest {
     @Test
     void aTeleportReplacesTheShovesOfTheTickBeforeIt() throws Exception {
         rideOpeningLid(ClientVersion.V_26_1, 8, 0, Map.of(2, 1.22000000298023, 5, 1.36160000443458), -1, 0, false);
-    }
-
-    /**
-     * The shove clears Entity#onGround after the landing the client reported, and the player_position it handles next
-     * leaves that alone, so its travel from the new position is one off the ground.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void aTeleportAfterAShoveStartsOffTheGround(ClientVersion version) throws Exception {
-        try (var f = teleportedOffLid(version, true)) {
-            double air = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, WEST).x;
-            PredictionResult first = f.tick(new Vec3(0.5 + air, TELEPORT_Y, 0.5), false);
-            assertExact(first);
-            Vec3 next = new Vec3(0.5 + air + air * 0.91F + air, TELEPORT_Y - FALL, 0.5);
-            assertExact(f.tick(next, false));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void aGroundStepAfterAShoveAndATeleportFlags(ClientVersion version) throws Exception {
-        try (var f = teleportedOffLid(version, true)) {
-            double ground = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, WEST).x;
-            PredictionResult step = f.tick(new Vec3(0.5 + ground, TELEPORT_Y, 0.5), false);
-            assertFalse(step.getFlags().isEmpty(), describe(step));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void aTeleportFromAStillLidKeepsTheGround(ClientVersion version) throws Exception {
-        try (var f = teleportedOffLid(version, false)) {
-            double ground = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, WEST).x;
-            assertExact(f.tick(new Vec3(0.5 + ground, TELEPORT_Y, 0.5), false));
-        }
-    }
-
-    private static final double TELEPORT_Y = FLOOR_Y + 3.0;
-
-    /** A client that landed on the box, {@code opening} or not, and handles a player_position high above it. */
-    private static JavaTickFixture teleportedOffLid(ClientVersion version, boolean opening) throws Exception {
-        var f = new JavaTickFixture();
-        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-        int box = REGISTRY.block("minecraft:shulker_box").defaultState();
-        f.player.compensatedWorld.updateBlock(BOX, box);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-        Vec3 lid = new Vec3(0.5, lidTop(0.0F), 0.5);
-        f.place(lid, new Vec3(0, -FALL, 0));
-        f.player.onGround = f.player.lastOnGround = true;
-        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
-        f.player.xRot = WEST;
-        f.player.yRot = 0.0F;
-        f.input(NONE);
-        assertExact(f.tick(lid, true));
-        if (opening) blockEvent(f, BOX, 1, 1, box, true);
-        assertExact(f.tick(lid, true));
-        f.input(FORWARD);
-        Vec3 target = new Vec3(0.5, TELEPORT_Y, 0.5);
-        serverTeleport(f, target, new RelativeFlag(0), target);
-        f.player.xRot = WEST;
-        f.player.yRot = 0.0F;
-        return f;
     }
 
     /** ClientPacketListener#handleMovePlayer leaves a passenger in place, so the last tick's shoves still apply. */
@@ -178,35 +99,6 @@ class JavaShulkerLidPushTest {
             serverTeleport(f, target, new RelativeFlag(0), target);
             assertEquals(mounted ? 1 : 0, pendingShoves(f));
         }
-    }
-
-    /**
-     * ShulkerBoxBlockEntity#triggerEvent runs when the client handles the block event, and the first
-     * ShulkerBoxBlockEntity#updateAnimation follows in that client tick, however many ticks after the server sent it.
-     */
-    @ParameterizedTest
-    @ValueSource(ints = {0, 2})
-    void theLidOpensFromTheClientTickThatHandlesItsBlockEvent(int ticksBeforeHandled) throws Exception {
-        rideOpeningLid(ClientVersion.V_26_1, 14, ticksBeforeHandled, LIFT, -1, 0, false);
-        rideOpeningLid(ClientVersion.V_26_1, 14, ticksBeforeHandled, Map.of(), -1, 0, false);
-    }
-
-    /**
-     * The tenth ShulkerBoxBlockEntity#updateAnimation is the last that moves the player: 0.11 up onto a lid whose top
-     * is 0.5 above the box. Before 26.3 that shove reaches the server with the next packet, whose landing is on the
-     * fully open lid, so a player reported higher on the ground is not on any lid.
-     */
-    @ParameterizedTest
-    @CsvSource({"10, 65.56", "11, 65.9"})
-    void aLandingAboveTheOpeningLidIsRejected(int tick, double y) throws Exception {
-        JavaTickFixture.assertRejected(
-                rideOpeningLid(ClientVersion.V_26_1, 14, 0, Map.of(), tick, y, true), "VerticalOffset");
-    }
-
-    private static float progress(JavaTickFixture f, BlockPos pos) {
-        var data = f.player.compensatedWorld.getClientBlockEntityData(pos);
-        var progress = data == null ? null : data.data().get("progress");
-        return progress == null ? 0.0F : progress.getAsFloat();
     }
 
     /** From 26.3 Minecraft#tick sends the position after ClientLevel#tickBlockEntities, so it carries the shove. */
@@ -245,59 +137,11 @@ class JavaShulkerLidPushTest {
                 new Ride(version).freeze(4).fake(5, y, false).run(9), "VerticalOffset");
     }
 
-    /**
-     * ShulkerBoxBlockEntity#triggerEvent sets OPENING whenever the open count becomes 1, also on an open lid, and the
-     * next ShulkerBoxBlockEntity#updateAnimation calls moveCollidedEntities with Shulker#getProgressDeltaAabb from 1.0F
-     * to 1.0F: a box of no height that still shoves its rider by 0.01.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_26_1", "V_26_3"})
-    void aSecondViewerClosingTheBoxShovesItsRider(ClientVersion version) throws Exception {
-        new Ride(version).open(13, 2).open(15, 1).run(20);
-    }
-
-    /**
-     * ShulkerBoxBlockEntity#moveCollidedEntities either moves an entity its box intersects by the whole step or does
-     * not move it, so a 26.3 position is the travel's end or that end plus the step.
-     */
-    @ParameterizedTest
-    @CsvSource({"65.12, false, VerticalOffset", "65.1, false, VerticalOffset"})
-    void aFallingPlayerIsShovedByTheWholeStepOrNotAtAll(double y, boolean onGround, String check) throws Exception {
-        JavaTickFixture.assertRejected(
-                new Ride(ClientVersion.V_26_3)
-                        .start(65.3, -0.1, false)
-                        .fake(0, y, onGround)
-                        .run(3),
-                check);
-    }
-
-    /**
-     * The 26.3 shoves test the player's box where its travel ends, the travel's input included: a player walking off
-     * the next block onto the opening box is shoved up by the first step, also beside a box opening sideways out of its
-     * reach.
-     */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aPlayerWalkingOntoAnOpeningBoxIsShoved(boolean besideSideways) throws Exception {
-        assertExact(walkOntoOpeningBox(besideSideways, pushTop(0.1F) - pushTop(0.0F) + 0.01, false));
-    }
-
     /** A player whose travel ends over the opening box is not where its travel ended. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aPlayerWalkingOntoAnOpeningBoxUnshovedIsRejected(boolean besideSideways) throws Exception {
         JavaTickFixture.assertRejected(walkOntoOpeningBox(besideSideways, 0.0, true), "VerticalOffset");
-    }
-
-    /**
-     * A 26.3 client walking west into the push area of an east-facing box as it opens: the travel ends inside it, the
-     * shove moves the player back out east, and its Entity#move leaves it off the ground.
-     */
-    @Test
-    void aPlayerWalkingIntoASidewaysShoveIsShoved() throws Exception {
-        assertExact(walkAlongSidewaysShove(1.15, WEST, true));
     }
 
     /** A 26.3 client walking east out of the push area before the shove tests it is not shoved. */

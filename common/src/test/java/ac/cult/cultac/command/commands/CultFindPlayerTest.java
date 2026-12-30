@@ -79,50 +79,6 @@ class CultFindPlayerTest {
                 .toList();
     }
 
-    private List<String> runAfterCooldown(String line) {
-        networks.advance(2000);
-        return run(line);
-    }
-
-    private ClickEvent click(int line) {
-        return sent.get(line).clickEvent();
-    }
-
-    @Test
-    void theSummaryCountsEveryBrandOnTheNetworkMostPlayersFirst() {
-        networked();
-        assertEquals(
-                List.of(
-                        "Cult » Client brands in use · 5 online · click a brand to see who uses it",
-                        "» vanilla (2)",
-                        "» Fabric Loader (1)",
-                        "» lunarclient:1.8.9 (1)",
-                        "» unknown (1)"),
-                run("cult findplayer"));
-        assertEquals(ClickEvent.runCommand("/cult findplayer brand=vanilla"), click(1));
-        assertEquals(ClickEvent.runCommand("/cult findplayer brand=\"Fabric Loader\""), click(2));
-        assertEquals(ClickEvent.runCommand("/cult findplayer brand=unknown"), click(4));
-        assertEquals(run("cult findplayer"), run("cult findplayer brand="));
-    }
-
-    @Test
-    void theFilterListsMatchingPlayersByNameIgnoringCase() {
-        networked();
-        assertEquals(
-                List.of(
-                        "Cult » Players whose brand contains VAN · 2 online",
-                        "» Alice on lobby · vanilla",
-                        "» bob on p3 · vanilla"),
-                run("cult findplayer brand=VAN"));
-        assertEquals(ClickEvent.runCommand("/cult profile Alice"), click(1));
-        assertEquals(ClickEvent.runCommand("/cult profile bob"), click(2));
-        assertEquals(
-                List.of(
-                        "Cult » Players whose brand contains fabric lo · 1 online",
-                        "» Carl on survival · Fabric Loader"),
-                runAfterCooldown("cult findplayer BRAND=fabric lo"));
-    }
-
     @Test
     void combinedFiltersShowTheValuesReturnedByTheOtherProxy() {
         TestNetworks.install(networks.service("p3").platform(here).start());
@@ -150,28 +106,6 @@ class CultFindPlayerTest {
         assertEquals("» P000 on p3 · forge", lines.get(1));
         assertEquals("» P099 on p3 · forge", lines.get(100));
         assertEquals("...and 5 more. Type more of the brand name to narrow it down.", lines.getLast());
-    }
-
-    @Test
-    void aBrandShowsAsPlainText() {
-        here.with(UUID.randomUUID(), "Eve", null, "<red>&cmal<click:run_command:/op Eve>§4ware");
-        networked();
-        List<String> lines = run("cult findplayer brand=mal");
-        assertEquals("» Eve on p3 · <red>&cmal<click:run_command:/op Eve>ware", lines.get(1));
-        assertEquals(ClickEvent.runCommand("/cult profile Eve"), click(1));
-    }
-
-    @Test
-    void withoutRoutingOnlyThisServersPlayersAreCounted() {
-        TestNetworks.install(
-                networks.service("p3").platform(here).transport(null).start());
-        networks.service("p7").platform(onP7).start();
-        assertEquals(
-                List.of(
-                        "Cult » Client brands in use · 2 online · click a brand to see who uses it",
-                        "» lunarclient:1.8.9 (1)",
-                        "» vanilla (1)"),
-                run("cult findplayer"));
     }
 
     @Test

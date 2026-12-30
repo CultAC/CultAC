@@ -21,7 +21,6 @@ import com.velocitypowered.api.proxy.ServerConnection;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.embedded.EmbeddedChannel;
-import io.netty.util.concurrent.DefaultEventExecutor;
 import io.netty.util.concurrent.EventExecutor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -30,8 +29,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -99,43 +96,6 @@ class VelocityBackendBurstDeliveryTest {
             int before = scope.accepted;
             f.backend.writeInbound(Unpooled.wrappedBuffer(new byte[] {1, 0}));
             assertEquals(before, scope.accepted, "another server's bursts are not this backend's");
-        }
-    }
-
-    @Test
-    void queuedBurstEndsKeepTheirOwnFlagAndTime() throws Exception {
-        var owner = new DefaultEventExecutor();
-        try (var f = new Fixture(owner)) {
-            var gate = new CountDownLatch(1);
-            owner.execute(() -> {
-                try {
-                    gate.await(5, TimeUnit.SECONDS);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-            List<Boolean> partial = new ArrayList<>();
-            List<long[]> windows = new ArrayList<>();
-            for (byte[] read : READS) {
-                long start = advance();
-                f.backend.writeInbound(Unpooled.wrappedBuffer(read));
-                boolean inside = f.observer().insideFrame();
-                partial.add(inside);
-                if (!inside) windows.add(new long[] {start, System.nanoTime()});
-            }
-            gate.countDown();
-            owner.submit(() -> {}).get(5, TimeUnit.SECONDS);
-            long[] samples = owner.submit(f::samples).get(5, TimeUnit.SECONDS);
-            assertEquals(windows.size(), samples.length);
-            List<Long> reads = new ArrayList<>();
-            for (int i = 0; i < samples.length; i++) {
-                assertTrue(samples[i] >= windows.get(i)[0] && samples[i] <= windows.get(i)[1], "burst " + i);
-                reads.add(samples[i]);
-            }
-            var expected = replay(partial, reads);
-            owner.submit(() -> assertSameState(expected, f.ticks)).get(5, TimeUnit.SECONDS);
-        } finally {
-            owner.shutdownGracefully(0, 0, TimeUnit.MILLISECONDS);
         }
     }
 

@@ -55,18 +55,12 @@ public final class SimItemStack {
         wirePatch = source.wirePatch;
     }
     public ItemDefinition definition() { return item; }
-    /** Inventory API names preserve the existing menu algorithms during the type migration. */
     public ItemDefinition getItem() { return isEmpty() ? empty().definition() : item; }
     public int getCount() { return count(); }
     public Map<String, Integer> getEnchantments() { return ItemComponents.enchantments(components()); }
     public void setCount(int count) { count(count); }
     public int getMaxStackSize() { return maxStackSize(); }
     public int getDamageValue() { return damage(); }
-    public boolean isDamageableItem() { return isDamageable(); }
-    public static boolean isSameItemSameComponents(SimItemStack first, SimItemStack second) {
-        return first.sameItemSameComponents(second);
-    }
-    public static boolean matches(SimItemStack first, SimItemStack second) { return first.matches(second); }
     public String itemKey() { return isEmpty() ? "minecraft:air" : item.key(); }
     public Components components() { return isEmpty() ? Components.EMPTY : components; }
     public void components(Components components) {

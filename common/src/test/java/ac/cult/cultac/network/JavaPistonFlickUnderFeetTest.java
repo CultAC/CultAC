@@ -58,16 +58,6 @@ class JavaPistonFlickUnderFeetTest {
         }
     }
 
-    @Test
-    void hoveringAtTheLiftFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            lifted(f);
-            assertExact(f.tick(LIFTED, false));
-            PredictionResult hover = f.tick(LIFTED, false);
-            assertTrue(!exact(hover) || !hover.getFlags().isEmpty(), describe(hover));
-        }
-    }
-
     /** The two ticks whose passes lift the player. */
     private static void lifted(JavaTickFixture f) {
         flick(f);

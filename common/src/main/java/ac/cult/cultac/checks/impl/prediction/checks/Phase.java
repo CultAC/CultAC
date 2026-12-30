@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.prediction.checks;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.BedrockSupported;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
@@ -177,6 +178,8 @@ public class Phase extends Check implements PostPredictionListener {
             for (int i = 0, size = boxes.size(); i < size; i++) {
                 SimpleCollisionBox box = boxes.get(i);
                 if (intersects(newBox, box, bedrock) && !intersects(oldBox, box, bedrock)) {
+                    if (box.minY == Double.NEGATIVE_INFINITY
+                            && !player.checkManager.getWorldBorder().everyBorderHasWall(box)) continue;
                     BlockPos blockPos = BlockPos.containing(
                             (box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2);
                     int state = player.compensatedWorld.getBlockStateIdAt(blockPos);
@@ -184,6 +187,7 @@ public class Phase extends Check implements PostPredictionListener {
                     if (ClientBlockProperties.isConnectingBlock(state)) {
                         continue;
                     }
+                    if (!bedrock && BlockIds.is(state, BlockIds.MOVING_PISTON) && wasShovedInto(box)) continue;
 
                     // Simply resync if the player has ghost blocks.
                     if (!bedrock && entersNothingInClientLevel(newBox, location)) {
@@ -238,6 +242,23 @@ public class Phase extends Check implements PostPredictionListener {
             pool.releaseLists(listMark);
             pool.release(mark);
         }
+    }
+
+    /**
+     * Whether a push of PistonMovingBlockEntity#moveCollidedEntities or #fixEntityWithinPistonBase may have left the
+     * player inside {@code moving} before the travel. The push ignores the moving blocks that move its way.
+     */
+    private boolean wasShovedInto(SimpleCollisionBox moving) {
+        SimpleCollisionBox push = player.compensatedWorld.pistons.pushOnLastClientTick(oldBox);
+        SimpleCollisionBox reached = new SimpleCollisionBox(
+                oldBox.minX + Math.min(push.minX, 0.0),
+                oldBox.minY + Math.min(push.minY, 0.0),
+                oldBox.minZ + Math.min(push.minZ, 0.0),
+                oldBox.maxX + Math.max(push.maxX, 0.0),
+                oldBox.maxY + Math.max(push.maxY, 0.0),
+                oldBox.maxZ + Math.max(push.maxZ, 0.0),
+                false);
+        return reached.isIntersected(moving);
     }
 
     private SimpleCollisionBox boxAt(Vec3 location, float height, boolean bedrock) {

@@ -351,6 +351,7 @@ public final class CultConfigSpecs {
                     .migration(3, CultConfigSpecs::addNoSneakSlowPunishment)
                     .migration(4, CultConfigSpecs::addSkinBlinkerAndCloudPunishments)
                     .migration(5, CultConfigSpecs::excludeCloudFromDefaultMisc)
+                    // Files with version 7 exist: the next migration is 8.
                     .migration(6, CultConfigSpecs::addCrystalPunishment);
         }
         return builder.build();

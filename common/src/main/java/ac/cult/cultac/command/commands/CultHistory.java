@@ -8,6 +8,7 @@ import ac.cult.cultac.cloud.labels.LabelClient;
 import ac.cult.cultac.command.BuildableCommand;
 import ac.cult.cultac.command.CloudCommandService;
 import ac.cult.cultac.command.NetworkPlayerArguments;
+import ac.cult.cultac.command.ShownNames;
 import ac.cult.cultac.command.render.HistoryComponentRenderer;
 import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
 import ac.cult.cultac.network.NetworkPlayer;
@@ -28,7 +29,6 @@ import ac.grim.grimac.api.storage.history.HistoryService;
 import ac.grim.grimac.api.storage.history.SessionDetail;
 import ac.grim.grimac.api.storage.history.SessionSummary;
 import ac.grim.grimac.api.storage.history.ViolationEntry;
-import ac.grim.grimac.api.storage.identity.NameResolver;
 import ac.grim.grimac.api.storage.model.PlayerIdentity;
 import ac.grim.grimac.api.storage.query.Cursor;
 import ac.grim.grimac.api.storage.query.Page;
@@ -41,7 +41,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -49,6 +48,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -57,8 +57,12 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.incendo.cloud.Command;
 import org.incendo.cloud.CommandManager;
+import org.incendo.cloud.component.CommandComponent;
 import org.incendo.cloud.context.CommandContext;
 import org.incendo.cloud.description.Description;
+import org.incendo.cloud.parser.ArgumentParseResult;
+import org.incendo.cloud.parser.ArgumentParser;
+import org.incendo.cloud.parser.ParserDescriptor;
 import org.incendo.cloud.parser.standard.IntegerParser;
 import org.incendo.cloud.parser.standard.StringParser;
 import org.incendo.cloud.suggestion.Suggestion;
@@ -68,10 +72,10 @@ import org.jetbrains.annotations.Nullable;
 /**
  * <pre>
  *   /cult history &lt;target&gt;                                 → list, page 1
- *   /cult history &lt;target&gt; page &lt;P&gt;                          → list, page P
+ *   /cult history &lt;target&gt; [page] &lt;P&gt;                        → list, page P
  *   /cult history &lt;target&gt; session                          → help menu
  *   /cult history &lt;target&gt; session &lt;N|latest&gt; [-d] [-v]     → detail
- *   /cult history &lt;target&gt; session &lt;N|latest&gt; page &lt;P&gt; [-d] [-v]
+ *   /cult history &lt;target&gt; session &lt;N|latest&gt; [page] &lt;P&gt; [-d] [-v]
  *   /cult history player &lt;target&gt; ...                       → disambiguated form
  *   /cult history repair check-ids                           → in-place repair
  * </pre>
@@ -86,12 +90,14 @@ public class CultHistory implements BuildableCommand {
     private static final int MAX_SUGGESTIONS = 30;
     private static final int MAX_PLAYER_SUGGESTIONS = 25;
     private static final String LATEST_ALIAS = "latest";
+    private static final int NO_PAGE = 0;
+    private static final Pattern DIGITS = Pattern.compile("[0-9]+");
 
     private static final Executor LOOKUPS = Executors.newThreadPerTaskExecutor(
             Thread.ofVirtual().name("cult-history-lookup-", 0).factory());
     private static final HistoryTargets TARGETS = new HistoryTargets(
             name -> NetworkRouting.current().locate(name),
-            CultHistory::knownUuid,
+            name -> ShownNames.known(name).join(),
             new TargetLookup(name -> null, MojangProfiles.live(), LOOKUPS, TargetLookup.TIMEOUT),
             LOOKUPS);
 
@@ -145,9 +151,14 @@ public class CultHistory implements BuildableCommand {
             return b.required("target", NetworkPlayerArguments.shownAs(StringParser.stringParser()), targetSuggestions);
         };
 
-        // List, page 1
-        commandManager.command(applyFilterFlags(commandManager, base.get()).handler(this::handleList));
-        // List, page N
+        // List, page N, the number bare or after 'page'
+        AtomicReference<Command<Sender>> list = new AtomicReference<>();
+        list.set(applyFilterFlags(
+                        commandManager,
+                        base.get().optional("page_number", barePage(), withFlagsOf(list, listPageNumberSuggestions)))
+                .handler(this::handleList)
+                .build());
+        commandManager.command(list.get());
         commandManager.command(applyFilterFlags(
                         commandManager,
                         base.get()
@@ -161,13 +172,51 @@ public class CultHistory implements BuildableCommand {
         Supplier<Command.Builder<Sender>> session = () -> base.get()
                 .literal("session")
                 .required("session", StringParser.stringParser(), sessionOrdinalSuggestions);
-        commandManager.command(applyDetailFlags(commandManager, session.get()).handler(this::handleDetail));
+        AtomicReference<Command<Sender>> detail = new AtomicReference<>();
+        detail.set(applyDetailFlags(
+                        commandManager,
+                        session.get()
+                                .optional("page_number", barePage(), withFlagsOf(detail, violationPageSuggestions)))
+                .handler(this::handleDetail)
+                .build());
+        commandManager.command(detail.get());
         commandManager.command(applyDetailFlags(
                         commandManager,
                         session.get()
                                 .literal("page")
                                 .required("page_number", IntegerParser.integerParser(1), violationPageSuggestions))
                 .handler(this::handleDetail));
+    }
+
+    /** A page number of at least 1, or {@link #NO_PAGE} without consuming a token that is not digits. */
+    private static ParserDescriptor<Sender, Integer> barePage() {
+        ArgumentParser<Sender, Integer> number =
+                IntegerParser.<Sender>integerParser(1).parser();
+        return ParserDescriptor.of(
+                (ctx, input) -> DIGITS.matcher(input.peekString()).matches()
+                        ? number.parse(ctx, input)
+                        : ArgumentParseResult.success(NO_PAGE),
+                Integer.class);
+    }
+
+    /** Page suggestions plus the command's flags, which Cloud offers only after the optional page is filled. */
+    private static SuggestionProvider<Sender> withFlagsOf(
+            AtomicReference<Command<Sender>> command, SuggestionProvider<Sender> pages) {
+        return (ctx, input) -> {
+            CommandComponent<Sender> flags = command.get().flagComponent();
+            return pages.suggestionsFuture(ctx, input.copy())
+                    .thenCombine(flags.suggestionProvider().suggestionsFuture(ctx, input.copy()), (a, b) -> {
+                        List<Suggestion> all = new ArrayList<>();
+                        a.forEach(all::add);
+                        b.forEach(all::add);
+                        return all;
+                    });
+        };
+    }
+
+    private static @Nullable Integer pageNumber(CommandContext<Sender> context) {
+        Integer page = context.getOrDefault("page_number", null);
+        return page == null || page == NO_PAGE ? null : page;
     }
 
     private static Command.Builder<Sender> applyDetailFlags(
@@ -210,7 +259,8 @@ public class CultHistory implements BuildableCommand {
     private void handleList(CommandContext<Sender> context) {
         Sender sender = context.sender();
         String target = context.get("target");
-        int page = context.getOrDefault("page_number", 1);
+        Integer requested = pageNumber(context);
+        int page = requested == null ? 1 : requested;
         Predicate<ViolationEntry> filter = parseFilterFromContext(sender, context);
         if (filter == FILTER_ERROR) return;
         runWithPrelude(
@@ -225,7 +275,7 @@ public class CultHistory implements BuildableCommand {
         Sender sender = context.sender();
         String target = context.get("target");
         String sessionRaw = context.get("session");
-        Integer page = context.getOrDefault("page_number", null);
+        Integer page = pageNumber(context);
         boolean detailed = context.flags().hasFlag("detailed");
         boolean verbose = context.flags().hasFlag("verbose");
         Predicate<ViolationEntry> filter = parseFilterFromContext(sender, context);
@@ -268,9 +318,8 @@ public class CultHistory implements BuildableCommand {
                 "  N is the session ordinal (1 = oldest). 'latest' / 'last' / 'l' = most recent.",
                 NamedTextColor.GRAY));
         sender.sendMessage(Component.text("Optional:", NamedTextColor.GRAY));
-        sender.sendMessage(Component.text("  page <P>", NamedTextColor.YELLOW)
-                .append(Component.text(
-                        "                  page through this session's violations", NamedTextColor.GRAY)));
+        sender.sendMessage(Component.text("  [page] <P>", NamedTextColor.YELLOW)
+                .append(Component.text("                page through this session's violations", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text("  --detailed / -d", NamedTextColor.YELLOW)
                 .append(Component.text("           raw per-violation rows (no time-bucketing)", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text("  --verbose / -v", NamedTextColor.YELLOW)
@@ -973,7 +1022,7 @@ public class CultHistory implements BuildableCommand {
     private static @Nullable UUID resolveTargetUuid(CommandContext<Sender> ctx) {
         String target = ctx.getOrDefault("target", null);
         if (target == null) return null;
-        return resolveUuid(target, CultAPI.INSTANCE.getDataStoreLifecycle(), null);
+        return resolveUuid(target);
     }
 
     /**
@@ -981,39 +1030,9 @@ public class CultHistory implements BuildableCommand {
      * can synchronously hit profile storage and miss names known only through a
      * shared history backend.
      */
-    private static @Nullable UUID resolveUuid(
-            String name, @Nullable DataStoreLifecycle lifecycle, @Nullable UUID onlineUuid) {
-        if (onlineUuid != null) return onlineUuid;
-        if (lifecycle != null && lifecycle.isLoaded()) {
-            NameResolver resolver = lifecycle.nameResolver();
-            if (resolver != null) {
-                try {
-                    Optional<UUID> hit =
-                            resolver.resolveByName(name).toCompletableFuture().get(2, TimeUnit.SECONDS);
-                    if (hit.isPresent()) return hit.get();
-                } catch (Exception ignored) {
-                }
-            }
-        }
-
-        try {
-            return UUID.fromString(name);
-        } catch (IllegalArgumentException ignored) {
-            return null;
-        }
-    }
-
-    /** A player this server's identity store knows by {@code name}; blocks for up to two seconds. */
-    private static Optional<UUID> knownUuid(String name) {
-        DataStoreLifecycle lifecycle = CultAPI.INSTANCE.getDataStoreLifecycle();
-        if (lifecycle == null || !lifecycle.isLoaded()) return Optional.empty();
-        NameResolver resolver = lifecycle.nameResolver();
-        if (resolver == null) return Optional.empty();
-        try {
-            return resolver.resolveByName(name).toCompletableFuture().get(2, TimeUnit.SECONDS);
-        } catch (Exception unknown) {
-            return Optional.empty();
-        }
+    private static @Nullable UUID resolveUuid(String name) {
+        UUID typed = TargetLookup.uuid(name);
+        return typed != null ? typed : ShownNames.known(name).join().orElse(null);
     }
 
     private static List<Suggestion> rangeSuggestions(int fromInclusive, int toInclusive) {

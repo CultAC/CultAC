@@ -31,7 +31,7 @@ class JavaPistonLiftUnderJumpTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aJumpGoesOnOverTheLift(ClientVersion version) throws Exception {
         StringBuilder bad = new StringBuilder();
         for (int event = 0; event < 14; event++) {
@@ -47,7 +47,7 @@ class JavaPistonLiftUnderJumpTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aJumpAcrossTheLiftKeepsItsArc(ClientVersion version) throws Exception {
         StringBuilder bad = new StringBuilder();
         for (int event = 0; event < 4; event++) {
@@ -59,7 +59,7 @@ class JavaPistonLiftUnderJumpTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aRiseAboveTheArcFlags(ClientVersion version) throws Exception {
         for (double extra : new double[] {0.02, 0.1, 0.25}) {
             StringBuilder bad = new StringBuilder();

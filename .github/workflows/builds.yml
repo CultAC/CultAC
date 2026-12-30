@@ -2,7 +2,7 @@ name: Numbered Builds
 
 # Every push to main, experimental or dev becomes build N, N being this workflow's run number: monotonic, unique across
 # branches, and kept by a re-run. With the signing key in the `builds` environment, build N is published as release
-# `build-N` with a signed manifest; `/cult update N` on a Velocity proxy installs it (README.md). Builds carry a channel
+# `build-N` with a signed manifest and every platform's jar; `/cult update N` on a Velocity proxy installs it (README.md). Builds carry a channel
 # named after the branch, except that main's is `stable`. Stable builds are full releases and the newest is marked
 # latest; experimental and dev builds are prereleases.
 
@@ -46,7 +46,7 @@ jobs:
               with:
                   cache-read-only: ${{ github.ref_name != github.event.repository.default_branch }}
 
-            - name: Build the Velocity, companion and Bukkit jars
+            - name: Build the Velocity, Paper and companion jars
               run: |
                   set -o pipefail
                   ./gradlew --console=plain printVersion \
@@ -61,6 +61,22 @@ jobs:
                   cp velocity-bootstrap/build/libs/CultAC-velocity.jar dist/cultac-velocity.jar
                   cp paper-companion/build/libs/CultAC-companion.jar dist/cultac-companion.jar
                   cp bukkit/build/libs/CultAC-paper.jar dist/cultac-bukkit.jar
+
+            # An outage of one platform's repository leaves out its jar, not the build.
+            - name: Build the other platforms' jars and companions
+              run: |
+                  add() {
+                    if ./gradlew --console=plain ":$1:shadowJar" -x spotlessApply; then
+                      cp "$1/build/libs/$2" "dist/$3"
+                    else
+                      echo "::warning::$3 is not in build $CULT_BUILD_NUMBER"
+                    fi
+                  }
+                  add fabric-bootstrap CultAC-fabric.jar cultac-fabric.jar
+                  add sponge-bootstrap CultAC-sponge.jar cultac-sponge.jar
+                  add geyser-bootstrap CultAC-geyser-extension.jar cultac-geyser-extension.jar
+                  add fabric-companion CultAC-companion-fabric.jar cultac-companion-fabric.jar
+                  add sponge-companion CultAC-companion-sponge.jar cultac-companion-sponge.jar
 
             - name: Upload the jars
               uses: actions/upload-artifact@v6
@@ -155,6 +171,18 @@ jobs:
                     echo
                     echo "Install it on a Velocity proxy with \`/cult update $BUILD\`."
                     echo
+                    echo "| Jar | Install on |"
+                    echo "|---|---|"
+                    echo "| \`cultac-bukkit.jar\` | Paper, Folia (\`plugins/\`) |"
+                    echo "| \`cultac-velocity.jar\` | Velocity (\`plugins/\`) |"
+                    echo "| \`cultac-fabric.jar\` | Fabric server (\`mods/\`, with Fabric API) |"
+                    echo "| \`cultac-sponge.jar\` | SpongeVanilla (\`mods/\`) |"
+                    echo "| \`cultac-geyser-extension.jar\` | any Geyser, as an extension (\`extensions/\`); Bedrock players only |"
+                    echo "| \`cultac-companion.jar\`, \`cultac-companion-fabric.jar\`, \`cultac-companion-sponge.jar\` | Paper, Fabric or Sponge servers behind the Velocity plugin or the Geyser extension |"
+                    for jar in fabric sponge geyser-extension companion-fabric companion-sponge; do
+                      [ -f "dist/cultac-$jar.jar" ] || { echo; echo "\`cultac-$jar.jar\` could not be built for this build."; }
+                    done
+                    echo
                     echo "### Changes"
                     echo
                     if [ -n "$previous" ]; then
@@ -187,7 +215,7 @@ jobs:
                     gh release delete "build-$BUILD" --cleanup-tag --yes
                   fi
                   gh release create "build-$BUILD" \
-                    dist/cultac-velocity.jar dist/cultac-companion.jar dist/cultac-bukkit.jar \
+                    dist/*.jar \
                     dist/manifest.json dist/manifest.json.sig \
                     --target "$COMMIT" \
                     --title "build-$BUILD ($CHANNEL ${COMMIT:0:7})" \

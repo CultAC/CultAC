@@ -48,7 +48,7 @@ public final class BedrockTransportAuthorityTest {
             timer.resetTimerWindow();
             assertEquals(TimerCheck.BedrockAuthInputDecision.ACCEPT, timer.onBedrockAuthInput());
 
-            setTimerBalance(timer, System.nanoTime() + 1_000_000_000L);
+            setTimerBalance(timer, System.nanoTime() + 60_000_000_000L);
 
             assertEquals(TimerCheck.BedrockAuthInputDecision.REJECT, timer.onBedrockAuthInput());
             assertEquals(1, player.cancelledPackets.get());

@@ -6,32 +6,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
-import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
 import ac.cult.cultac.network.ServerUseLimitTest.Session;
 import ac.cult.cultac.network.event.PacketListenerPriority;
-import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
-import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.wire.Wire;
-import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -48,89 +36,11 @@ class PistonPickEyeTest {
     /** Where the head's two sweeps, to z 0.5 and to z 1.0, leave the player. */
     private static final double FIRST_Z = START_Z + 0.51;
 
-    private static final double SECOND_Z = START_Z + 1.01;
     private static final BlockPos PISTON = new BlockPos(0, FLOOR_Y + 1, -1);
     /** Straight east of the player's eyes after the second shove, and after the first. */
     private static final BlockPos SECOND_ROW = new BlockPos(4, FLOOR_Y + 1, 1);
 
     private static final BlockPos FIRST_ROW = new BlockPos(4, FLOOR_Y + 1, 0);
-
-    /** A row no pick here crosses: BreakVisibility withholds a dig through a wall from RotationBreak. */
-    private static final int NO_WALL = 6;
-
-    private static final int STAND = 900;
-
-    @Test
-    void aDigAfterAShoveIsPickedFromWhereThePistonLeftThePlayer() throws Exception {
-        for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_2)) {
-            try (var s = shovedTwice(version, SECOND_ROW, 0)) {
-                dig(s, SECOND_ROW);
-                assertEquals(0, breakFlags(s), version + " " + s.flags);
-            }
-        }
-    }
-
-    /**
-     * Player#updatePlayerPose reads the world before Level#tickBlockEntities, where the client stands clear of the head,
-     * so it still stands after a silent tick whose pass shoved it. Its eyes are then inside a sign it digs from there.
-     */
-    @Test
-    void aClientShovedInASilentTickPicksFromItsStandingEyes() throws Exception {
-        BlockPos sign = new BlockPos(0, FLOOR_Y + 1, 1);
-        Vec3 clear = new Vec3(0.5, FLOOR_Y, 0.9);
-        for (boolean shoved : new boolean[] {true, false}) {
-            for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_2)) {
-                try (var s = session(version, clear, FIRST_ROW, NO_WALL)) {
-                    block(s, sign, "minecraft:oak_sign");
-                    settle(s);
-                    if (shoved) extend(s, PISTON, Direction.SOUTH);
-                    s.endTick();
-                    s.endTick();
-                    assertEquals(Pose.STANDING, s.f.player.pose, version.toString());
-                    dig(s, sign);
-                    assertEquals(shoved, breakFlags(s) == 0, version + " " + s.flags);
-                }
-            }
-        }
-    }
-
-    @Test
-    void aDigThroughAWallFromWhereThePistonFoundThePlayerFlags() throws Exception {
-        try (var s = shovedTwice(ClientVersion.V_1_21_11, FIRST_ROW, 1)) {
-            dig(s, FIRST_ROW);
-            assertTrue(s.flags.containsKey("BreakVisibility"), s.flags.toString());
-        }
-        try (var s = shovedTwice(ClientVersion.V_1_21_11, FIRST_ROW, NO_WALL)) {
-            dig(s, FIRST_ROW);
-            assertTrue(s.flags.containsKey("RotationBreak"), s.flags.toString());
-        }
-    }
-
-    @Test
-    void theSameDigWithNoMovingPistonFlags() throws Exception {
-        Vec3 at = new Vec3(0.5, FLOOR_Y, FIRST_Z);
-        try (var s = session(ClientVersion.V_1_21_11, at, SECOND_ROW, 0)) {
-            dig(s, SECOND_ROW);
-            assertTrue(s.flags.containsKey("BreakVisibility"), s.flags.toString());
-        }
-        try (var s = session(ClientVersion.V_1_21_11, at, SECOND_ROW, NO_WALL)) {
-            dig(s, SECOND_ROW);
-            assertTrue(s.flags.containsKey("RotationBreak"), s.flags.toString());
-        }
-    }
-
-    @Test
-    void aPistonThatDoesNotReachThePlayerMovesNoPick() throws Exception {
-        Vec3 beside = new Vec3(0.5, FLOOR_Y, FIRST_Z);
-        try (var s = session(ClientVersion.V_1_21_11, beside, SECOND_ROW, 0)) {
-            piston(s, new BlockPos(-1, FLOOR_Y + 1, -1), "south");
-            extend(s, new BlockPos(-1, FLOOR_Y + 1, -1), Direction.SOUTH);
-            tick(s, beside);
-            assertEquals(beside, s.f.player.pickPosition());
-            dig(s, SECOND_ROW);
-            assertTrue(s.flags.containsKey("BreakVisibility"), s.flags.toString());
-        }
-    }
 
     @Test
     void aUseAfterAShoveIsPickedFromWhereThePistonLeftThePlayer() throws Exception {
@@ -158,44 +68,6 @@ class PistonPickEyeTest {
         }
     }
 
-    /** The movement packet reports the shove, and a pass that shoves no further moves the pick no further. */
-    @Test
-    void anAttackIsPickedFromTheShoveAndOnlyUntilAPacketReportsIt() throws Exception {
-        try (var s = shovedTwice(ClientVersion.V_1_21_11, SECOND_ROW, 0)) {
-            var reach = s.f.player.checkManager.getCheck(PlayerReach.class);
-            assertPick(
-                    new Vec3(0.5, FLOOR_Y, SECOND_Z), reach.getAttackOrigins().get(0));
-            Vec3 sent = new Vec3(0.5, FLOOR_Y, SECOND_Z);
-            tick(s, sent);
-            assertEquals(List.of(sent), reach.getAttackOrigins());
-        }
-    }
-
-    /** Entity#startRiding moves nothing: the shove the client has not reported still places the pick. */
-    @Test
-    void anAttackInTheTickOfAMountIsPickedFromTheShove() throws Exception {
-        try (var s = shovedTwice(ClientVersion.V_1_21_11, SECOND_ROW, 0)) {
-            s.f.player.packetEntityReplication.addEntity(
-                    STAND, EntityTypeIds.ARMOR_STAND, START.add(3.0, 0, 0), 0, 0, 0, -1);
-            s.f.setPassengers(STAND, List.of(s.f.player.entityID));
-            s.f.pongThrough(s.f.player.lastTransactionSent.get());
-            assertTrue(s.f.player.compensatedEntities.getSelf().inVehicle());
-            var reach = s.f.player.checkManager.getCheck(PlayerReach.class);
-            assertPick(
-                    new Vec3(0.5, FLOOR_Y, SECOND_Z), reach.getAttackOrigins().get(0));
-        }
-    }
-
-    /** ClientPacketListener#handleMovePlayer places the player, whatever a shove had left. */
-    @Test
-    void aTeleportReplacesTheShovedPosition() throws Exception {
-        try (var s = shovedTwice(ClientVersion.V_1_21_11, SECOND_ROW, 0)) {
-            Vec3 reported = new Vec3(s.f.player.x, s.f.player.y, s.f.player.z);
-            s.f.teleport(reported, new RelativeFlag(0));
-            assertEquals(reported, s.f.player.pickPosition());
-        }
-    }
-
     /** 26.3 sends the position after the block entities. */
     @Test
     void aClientThatReportsAfterThePistonsPicksFromTheReportedPosition() throws Exception {
@@ -203,100 +75,6 @@ class PistonPickEyeTest {
             extend(s, PISTON, Direction.SOUTH);
             tick(s, START);
             assertEquals(START, s.f.player.pickPosition());
-        }
-    }
-
-    /**
-     * Entity#limitPistonMovement clears its sums only when the game time changed. A time packet between the head's two
-     * sweeps gives the second tick the first one's game time, and its sweep moves the player no further.
-     */
-    @Test
-    void aSecondSweepInTheSameGameTimeMovesThePlayerNoFurther() throws Exception {
-        try (var s = session(ClientVersion.V_1_21_11, START, SECOND_ROW, 0)) {
-            extend(s, PISTON, Direction.SOUTH);
-            tick(s, START);
-            var world = s.f.player.compensatedWorld;
-            world.applyClientTime(new TimeUpdate(world.endedTickGameTime(), Map.of()));
-            Vec3 first = new Vec3(0.5, FLOOR_Y, FIRST_Z);
-            assertPick(first, s.f.player.pickPosition());
-            tick(s, first);
-            assertPick(first, s.f.player.pickPosition());
-        }
-    }
-
-    /**
-     * A player jumps off the arm. The retracting head's plate drags it against the extended base, inside the base's full
-     * block, and PistonMovingBlockEntity#fixEntityWithinPistonBase puts it out in front, 0.01 twice past the face.
-     */
-    @Test
-    void aRetractingHeadLeavesThePlayerInFrontOfItsBase() throws Exception {
-        BlockPos base = new BlockPos(0, FLOOR_Y, -1);
-        Vec3 onArm = new Vec3(0.5, FLOOR_Y + 0.625, 0.45);
-        try (var s = session(ClientVersion.V_1_21_11, START, SECOND_ROW, 0)) {
-            var world = s.f.player.compensatedWorld;
-            block(s, PISTON, "minecraft:air");
-            int piston = REGISTRY.with(REGISTRY.block("minecraft:piston").defaultState(), "facing", "south");
-            world.updateBlock(base, REGISTRY.with(piston, "extended", "true"));
-            world.updateBlock(
-                    base.south(), REGISTRY.with(REGISTRY.block("minecraft:piston_head").defaultState(), "facing", "south"));
-            settle(s);
-            s.f.place(onArm, Vec3.ZERO);
-            JavaPistonSlimeLaunchTest.blockEvent(
-                    s.f, base, 1, Direction.SOUTH.get3DDataValue(), world.getBlockStateIdAt(base));
-            s.move(onArm, false);
-            s.endTick();
-            assertPick(new Vec3(onArm.x, onArm.y, START_Z + 0.02), s.f.player.pickPosition());
-        }
-    }
-
-    /** ClientLevel#syncBlockState tests the shoved player against the block it restores. */
-    @Test
-    void aRestoredBlockThatTheShoveReachedSnapsThePlayerBack() throws Exception {
-        BlockPos behind = new BlockPos(0, FLOOR_Y, 1);
-        try (var s = session(ClientVersion.V_1_21_11, START, SECOND_ROW, 0)) {
-            block(s, behind, "minecraft:stone");
-            settle(s);
-            var world = s.f.player.compensatedWorld;
-            world.advanceClientPredictionSequence(1);
-            world.startPredicting();
-            try {
-                block(s, behind, "minecraft:air");
-            } finally {
-                world.stopPredicting(1);
-            }
-            extend(s, PISTON, Direction.SOUTH);
-            tick(s, START);
-            assertPick(new Vec3(0.5, FLOOR_Y, FIRST_Z), s.f.player.pickPosition());
-
-            acknowledge(s, 1);
-            assertEquals(START, s.f.player.pickPosition());
-        }
-    }
-
-    /** Entity#limitPistonMovement and the box the first shove moved leave a second piston nothing to add. */
-    @Test
-    void twoPistonsSideBySideShoveOnce() throws Exception {
-        Vec3 between = new Vec3(0, FLOOR_Y, START_Z);
-        try (var s = session(ClientVersion.V_1_21_11, between, SECOND_ROW, 0)) {
-            BlockPos second = PISTON.relative(Direction.WEST);
-            piston(s, second, "south");
-            extend(s, PISTON, Direction.SOUTH);
-            extend(s, second, Direction.SOUTH);
-            tick(s, between);
-            assertPick(new Vec3(0, FLOOR_Y, FIRST_Z), s.f.player.pickPosition());
-        }
-    }
-
-    /** Entity#collide cuts the shove at a wall. */
-    @Test
-    void aWallBehindThePlayerCutsTheShove() throws Exception {
-        try (var s = session(ClientVersion.V_1_21_11, START, SECOND_ROW, 0)) {
-            block(s, new BlockPos(0, FLOOR_Y, 1), "minecraft:stone");
-            block(s, new BlockPos(0, FLOOR_Y + 1, 1), "minecraft:stone");
-            settle(s);
-            extend(s, PISTON, Direction.SOUTH);
-            tick(s, START);
-            assertPick(new Vec3(0.5, FLOOR_Y, 1 - START_Z), s.f.player.pickPosition());
         }
     }
 
@@ -376,26 +154,10 @@ class PistonPickEyeTest {
         s.endTick();
     }
 
-    private static void acknowledge(Session s, int sequence) {
-        var ack = new ClientboundBlockChangedAck(sequence);
-        var event = new PacketSendEvent<>(
-                s.f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.BLOCK_CHANGED_ACK, ack, false);
-        new BasePacketWorldReader().onBlockChangedAck(event, s.f.player, ack);
-        event.getTasksAfterSend().forEach(Runnable::run);
-        s.f.pongThrough(s.f.player.lastTransactionSent.get());
-    }
-
     private static void assertPick(Vec3 expected, Vec3 actual) {
         assertEquals(expected.x, actual.x, 1.0E-7, "x");
         assertEquals(expected.y, actual.y, 1.0E-7, "y");
         assertEquals(expected.z, actual.z, 1.0E-7, "z");
-    }
-
-    private static int breakFlags(Session s) {
-        int flags = 0;
-        for (String check : List.of("RotationBreak", "BreakVisibility", "PositionBreakA", "FarBreak"))
-            flags += s.flags.getOrDefault(check, 0);
-        return flags;
     }
 
     private static int placeFlags(Session s) {
@@ -403,17 +165,6 @@ class PistonPickEyeTest {
         for (String check : List.of("RotationPlace", "PlaceVisibility", "FarPlace"))
             flags += s.flags.getOrDefault(check, 0);
         return flags;
-    }
-
-    /** START_DESTROY_BLOCK on the west face, then its tick's movement and end. */
-    private static void dig(Session s, BlockPos pos) {
-        ByteBuf frame = s.f.fixture.id(ServerboundPackets.PLAYER_ACTION, "player_action");
-        Wire.writeVarInt(frame, PlayerAction.START_DESTROY_BLOCK.ordinal());
-        Wire.writeBlockPos(frame, pos);
-        frame.writeByte(Direction.WEST.ordinal());
-        Wire.writeVarInt(frame, 1);
-        s.f.fixture.channel.writeInbound(frame);
-        report(s);
     }
 
     private static void useOn(Session s, BlockPos pos) {

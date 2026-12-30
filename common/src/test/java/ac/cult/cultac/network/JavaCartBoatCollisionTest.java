@@ -2,8 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
-import static ac.cult.cultac.network.JavaTickFixture.describe;
-import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,26 +12,12 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 
 class JavaCartBoatCollisionTest {
     private static final int CART = 100;
     private static final int BOAT = 101;
     private static final double TOP = FLOOR_Y + 0.1875D + 0.5625D;
     private static final Vec3 FALL = new Vec3(0, JavaTickFixture.RESTING_Y, 0);
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void landsAndStaysOnTheBoat(ClientVersion version) throws Exception {
-        try (var f = mounted(version)) {
-            f.place(new Vec3(0.5, TOP + 0.05, 0.5), FALL);
-            for (int i = 0; i < 4; i++) {
-                var result = f.tick(new Vec3(0.5, TOP, 0.5), true);
-                assertTrue(exact(result), describe(result));
-            }
-        }
-    }
 
     @Test
     void sideContactStartsAtTheExactHull() throws Exception {

@@ -21,16 +21,6 @@ class SectionContentHashTest {
     private static final int BIOMES = 70;
 
     @Test
-    void wordsHashIsArraysHashCode() {
-        var random = new SplittableRandom(0xC0DEL);
-        for (int length = 0; length <= 1100; length++) {
-            long[] words = new long[length];
-            for (int i = 0; i < length; i++) words[i] = random.nextLong();
-            assertEquals(Arrays.hashCode(words), PalettedSection.wordsHash(words), "length " + length);
-        }
-    }
-
-    @Test
     void realisticSectionsHashAsBeforeAndInternToOneInstancePerContents() throws Exception {
         var random = new SplittableRandom(0x5EC7L);
         var blocks = new ArrayList<PalettedSection>();

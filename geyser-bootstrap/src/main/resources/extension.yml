@@ -1,0 +1,6 @@
+id: cultac
+name: CultAC
+main: ac.cult.loader.geyser.CultGeyserExtension
+api: 2.12.0
+version: ${version}
+authors: [GrimCult]
