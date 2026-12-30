@@ -750,6 +750,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         boolean ownMove = fromClientTick
                 && root != null
                 && canMove
+                && !vehicles.movesReplacedVehicle(root)
                 && !teleport.isTeleport()
                 && !player.compensatedEntities.displays.carrySelfUntracked();
         boolean tickMove = ownMove && vehicles.steersWithItem(root);
@@ -956,15 +957,16 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.checkManager.getCheck(VehicleTimer.class).onMoveVehicle(event, player, packet);
         event.setCancelled(true);
         state.markVehicleMove(false);
+        boolean replaced = player.compensatedEntities.vehicles.movesReplacedVehicle(root);
         // forceResyncVehicleSwitchBuffer can start the setback the second test reads.
-        if (!setbackBlocksVehicleMovement(player)) {
+        if (!replaced && !setbackBlocksVehicleMovement(player)) {
             player.compensatedEntities.vehicles.forceResyncVehicleSwitchBuffer(
                     root, "vehicle-switch-buffer-invalid-packet");
         }
         // The client moves its vehicle until it handles the removal the server sent.
         boolean beforeRemoval = fromClientTick
                 && root != null
-                && player.compensatedEntities.vehicles.stillControls(root);
+                && (replaced || player.compensatedEntities.vehicles.stillControls(root));
         if (!beforeRemoval && (!setbackBlocksVehicleMovement(player) || !fromClientTick)) {
             player.checkManager.getCheck(BadPacketsVehicle.class).handleInvalidVehiclePacket(fromClientTick);
         }

@@ -97,6 +97,11 @@ public final class CompensatedVehicleState implements Debuggable {
     @Nullable
     public Integer serverPlayerVehicleTransaction;
 
+    @Nullable
+    private Integer removedVehicleId;
+
+    private int removedVehicleTransaction;
+
     /** Counts the sent mounts and dismounts of the local player; see {@link #serverVehicleSends()}. */
     private int serverVehicleSends;
 
@@ -929,12 +934,38 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * The server sent the removal of the vehicle it last seated the player on. A Java client answers the moves sent
-     * before it until it handles the removal, which then calls {@link VehicleTeleportTracker#dropAnswersOf}.
+     * The server sent the removal of the vehicle it last seated the player on, which the client handles before it
+     * answers {@code transaction}. A Java client answers the moves sent before it until it handles the removal, which
+     * then calls {@link VehicleTeleportTracker#dropAnswersOf}. A sent dismount stays pending until its own
+     * transaction; the client ejected the player before this.
      */
-    public void serverVehicleRemovalSent() {
+    public void serverVehicleRemovalSent(int vehicleId, int transaction) {
+        removedVehicleId = vehicleId;
+        removedVehicleTransaction = transaction;
+        if (hasPendingServerDismount()) return;
         if (player.isBedrockMovement()) clearServerVehicle();
         else forgetServerVehicle();
+    }
+
+    /**
+     * The client handled the removal of {@code vehicleId}, sent when {@link #serverVehicleSends()} was {@code sends}. A
+     * seat or dismount the server sent since is of a new entity.
+     */
+    public void vehicleRemovalHandled(int vehicleId, int sends) {
+        if (serverPlayerVehicle != null && serverPlayerVehicle == vehicleId && serverVehicleSends == sends) {
+            clearServerVehicle();
+        }
+    }
+
+    /** Whether the client still moves {@code vehicle}, whose removal and the player's next seat the server has sent. */
+    public boolean movesReplacedVehicle(@Nullable PacketEntity vehicle) {
+        return !player.isBedrockMovement()
+                && vehicle != null
+                && removedVehicleId != null
+                && removedVehicleId == vehicle.getEntityId()
+                && player.lastTransactionReceived.get() < removedVehicleTransaction
+                && vehicle == entities.playerEntity.getRiding()
+                && containsLocalPlayer(serverPlayerVehiclePassengers);
     }
 
     private void forgetServerVehicle() {

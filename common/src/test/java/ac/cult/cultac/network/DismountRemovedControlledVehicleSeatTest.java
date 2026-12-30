@@ -7,6 +7,7 @@ import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -145,6 +146,59 @@ class DismountRemovedControlledVehicleSeatTest {
             f.pongThrough(f.player.lastTransactionSent.get());
             moveBoat(f, BOAT_AT);
             assertTrue(check.violations > 0);
+        }
+    }
+
+    /**
+     * The server hides the boat and shows it again before the client answers the removal. The client's moves until
+     * then are the old boat's; from the new seat on every move is judged.
+     */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void theRiderSeatedAgainBeforeItAnswersTheRemovalIsJudged(ClientVersion version, boolean observing)
+            throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            var simulation = f.player.checkManager.getSimulationProcessor();
+            var vehicles = f.player.compensatedEntities.vehicles;
+            var check = f.player.checkManager.getCheck(BadPacketsVehicle.class);
+            remove(f);
+            int removed = f.player.lastTransactionSent.get();
+            moveBoat(f, BOAT_AT.add(0, 0, 0.1));
+            f.addEntity(BOAT, "minecraft:oak_boat", BOAT_AT);
+            f.setPassengers(BOAT, List.of(f.player.entityID));
+            PredictionResult before = simulation.getLastPrediction();
+            moveBoat(f, BOAT_AT.add(0, 0, 0.2));
+            assertSame(before, simulation.getLastPrediction());
+
+            f.pongThrough(removed);
+            assertTrue(vehicles.isServerPlayerPassengerOf(BOAT));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 3; tick++) assertVehicleExact(rideTick(f), tick);
+            assertEquals(0, check.violations);
+
+            moveBoat(f, BOAT_AT.add(0, 0, 0.5));
+            assertFalse(exact(simulation.getLastPrediction()));
+        }
+    }
+
+    /** The packets of one flush share a ping, so a single answer proves the removal and the new seat. */
+    @ParameterizedTest(name = "{0}, observe-only {1}")
+    @MethodSource("cases")
+    void oneAnswerForTheRemovalAndTheNewSeatKeepsTheSeat(ClientVersion version, boolean observing) throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observing ? observeOnly() : (AutoCloseable) () -> {}) {
+            ride(f, version);
+            remove(f);
+            f.addEntity(BOAT, "minecraft:oak_boat", BOAT_AT);
+            f.setPassengers(BOAT, List.of(f.player.entityID));
+            int last = f.player.lastTransactionSent.get();
+            f.player.lastTransactionReceived.set(last);
+            f.player.latencyUtils.handleNettySyncTransaction(last);
+
+            assertTrue(f.player.compensatedEntities.vehicles.isServerPlayerPassengerOf(BOAT));
+            for (int tick = 0; tick < 3; tick++) assertVehicleExact(rideTick(f), tick);
         }
     }
 

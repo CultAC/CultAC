@@ -2128,10 +2128,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 if (vehicle != null && vehicle.passengers.contains(player.compensatedEntities.playerEntity)) {
                     removedPlayerVehicleId = entityID;
                 }
-                // A sent dismount stays pending until its own transaction; the client ejected the player before this.
-                if (!player.compensatedEntities.vehicles.hasPendingServerDismount()) {
-                    player.compensatedEntities.vehicles.serverVehicleRemovalSent();
-                }
+                player.compensatedEntities.vehicles.serverVehicleRemovalSent(entityID, removedAt);
             }
             TrackerData tracked = player.compensatedEntities.serverPositionsMap.remove(entityID);
             if (tracked != null) player.compensatedEntities.onRemovalSent(entityID, tracked, removedAt);
@@ -2141,6 +2138,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
         // A Java login clears entities; an older level's removal must not remove a reused ID in the new one.
         int level = player.compensatedWorld.level();
+        int vehicleSends = player.compensatedEntities.vehicles.serverVehicleSends();
         Runnable removeTask = () -> {
             player.compensatedFireworks.removalHandled(destroyEntityIds, removedAt);
             player.clientSideProjectiles.removalHandled(destroyEntityIds);
@@ -2158,7 +2156,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 player.compensatedEntities.onRemovalProven(integer, removedAt);
                 player.compensatedEntities.clientItems.handled(integer);
                 if (!player.isBedrockMovement() && level == player.compensatedWorld.level())
-                    player.compensatedEntities.removeEntity(integer);
+                    player.compensatedEntities.removeEntity(integer, vehicleSends);
             }
             if (riding == null && !player.isBedrockMovement()) {
                 player.getSetbackTeleportUtil().vehicleTeleports().reissueDroppedVehicleSetback();

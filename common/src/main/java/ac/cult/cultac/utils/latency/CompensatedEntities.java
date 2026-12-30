@@ -891,6 +891,11 @@ public class CompensatedEntities {
     }
 
     public void removeEntity(int entityID) {
+        removeEntity(entityID, vehicles.serverVehicleSends());
+    }
+
+    /** Removes the entity whose removal was sent when {@code vehicleSends} server vehicles had been. */
+    public void removeEntity(int entityID, int vehicleSends) {
         PacketEntity previousRoot = playerEntity.getRiding();
         PacketEntity removing = entityMap.get(entityID);
         if (removing != null) {
@@ -902,10 +907,7 @@ public class CompensatedEntities {
         addOrder.remove(entity);
         addOrderMapped = false;
 
-        boolean removedSelfVehicle = vehicles.serverPlayerVehicle != null && vehicles.serverPlayerVehicle == entityID;
-        if (removedSelfVehicle) {
-            vehicles.clearServerVehicle();
-        }
+        vehicles.vehicleRemovalHandled(entityID, vehicleSends);
         Vec3 dismountSeat = dismountSeat(entity);
         for (PacketEntity passenger : new ArrayList<>(entity.passengers)) {
             passenger.eject();
