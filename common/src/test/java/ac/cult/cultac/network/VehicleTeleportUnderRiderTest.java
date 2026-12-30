@@ -255,6 +255,54 @@ class VehicleTeleportUnderRiderTest {
     }
 
     /**
+     * PositionMoveRotation#of reads Entity#getKnownMovement, the rider's own deltaMovement, for a relative delta: the
+     * boat at rest starts its fall with the gravity of its rider's last ride tick.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, true",
+        "V26_2, V_26_2, true",
+        "V26_4, V_26_4, true",
+        "V1_21_11, V_1_21_11, false",
+        "V26_4, V_26_4, false"
+    })
+    void aRelativeDeltaStartsFromTheRidersOwn(ProtocolVersion protocol, ClientVersion version, boolean relative)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "oak_boat");
+            Vec3 air = TARGET.add(0, 6, 0);
+            send(f, air, relative ? Set.of(Relative.DELTA_X, Relative.DELTA_Y, Relative.DELTA_Z) : Set.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            double velocity = relative ? 0.98F * -0.08 : 0;
+            double hidden = 0;
+            double y = air.y;
+            for (int tick = 0; tick < 6; tick++) {
+                velocity -= 0.04;
+                y += hidden;
+                hidden = tick < 2 ? velocity : 0;
+                if (tick >= 2) y += velocity;
+                assertClean(f.rideTick(new Vec3(air.x, y, air.z), false), offset, tick);
+            }
+        }
+    }
+
+    /** An absolute delta replaces the rider's own. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_4"})
+    void theRidersFallAfterAnAbsoluteDeltaFlags(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, "oak_boat");
+            Vec3 air = TARGET.add(0, 6, 0);
+            teleport(f, air);
+            f.rideTick(air, false);
+            PredictionResult result = f.rideTick(air.add(0, 0.98F * -0.08 - 0.04, 0), false);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /**
      * TeleportCommand#getRelatives makes the rotation of a plain "/tp vehicle x y z" relative, and the client adds it to
      * the yaw the boat has when it handles the packet. The boat turned left while the packet was in flight.
      */

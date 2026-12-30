@@ -161,9 +161,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private @Nullable Boolean onGround;
         private DeltaMovementChange deltaMovement;
         private boolean relativeToClientPosition;
-        // The change and flags of a teleport relative to the client's own position or rotation; null for any other.
+        // The change and flags of a teleport with a part relative to the client's own state; null for any other.
         private @Nullable TeleportChange clientChange;
         private @Nullable RelativeFlag clientFlags;
+        // The delta movements clientChange can leave the root its rider steers; null until its client handles it.
+        private @Nullable List<Vec3> clientDeltas;
         private int proofTransaction;
         // A position sent for a dropped item, which ClientItemPositions holds until this proof.
         private boolean clientItem;
@@ -213,6 +215,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (clientChange != null) {
                 clientChange = null;
                 clientFlags = null;
+                clientDeltas = null;
             }
             this.proofTransaction = 0;
             this.clientItem = false;
@@ -1233,9 +1236,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 teleport.onGround(),
                 deltaMovementChange,
                 relativeToClientPosition);
-        // PositionMoveRotation#calculateAbsolute adds a relative rotation to the client's own, too.
-        int relativeRotation = RelativeFlag.Y_ROT.getMask() | RelativeFlag.X_ROT.getMask();
-        if (relativeToClientPosition || (packetFlags.getMask() & relativeRotation) != 0) {
+        // PositionMoveRotation#calculateAbsolute adds a relative rotation or delta to the client's own, too.
+        if (packetFlags.getMask() != 0) {
             movement.clientChange = change;
             movement.clientFlags = packetFlags;
         }
@@ -2598,7 +2600,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             entity.refreshDimensions(player);
         }
         markUncertainPosition(entity, movement);
-        applyDeltaMovementUpdate(entity, movement.deltaMovement);
+        applyDeltaMovement(entity, movement);
         clearPacketHandlerDeltaMovement(movement);
         entity.onSecondTransaction();
         if (startsPath) player.compensatedEntities.vehicles.onTeleportPathStarted(entity);
@@ -2640,7 +2642,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             resolveAtClient(root, movement);
         }
         applyRootMovement(root, movement);
-        applyDeltaMovementUpdate(root, movement.deltaMovement);
+        applyDeltaMovement(root, movement);
     }
 
     /** The part of {@link #applyAtProof} that moves the root itself. */
@@ -2683,15 +2685,31 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      */
     private void resolveAtClient(PacketEntity root, EntityMovement movement) {
         PacketHandlerEntityTransform source = packetHandlerTransformSource(root, null, transformScratch);
+        float sourceYaw = source.yRot;
+        float sourcePitch = source.xRot;
         Vec3 target =
                 calculateAbsolutePosition(source.position(), movement.clientChange.position(), movement.clientFlags);
         movement.x = target.x;
         movement.y = target.y;
         movement.z = target.z;
         movement.rotationYaw =
-                calculateAbsoluteYaw(source.yRot, movement.clientChange.yRot(), movement.clientFlags);
+                calculateAbsoluteYaw(sourceYaw, movement.clientChange.yRot(), movement.clientFlags);
         movement.rotationPitch =
-                calculateAbsolutePitch(source.xRot, movement.clientChange.xRot(), movement.clientFlags);
+                calculateAbsolutePitch(sourcePitch, movement.clientChange.xRot(), movement.clientFlags);
+        // PositionMoveRotation#of reads Entity#getKnownMovement, which is the steering player's own deltaMovement.
+        List<Vec3> deltas = new ArrayList<>();
+        for (Vec3 rider : player.checkManager.getSimulationProcessor().riderVelocities()) {
+            Vec3 delta = calculateAbsoluteDelta(
+                    rider,
+                    movement.clientChange.deltaMovement(),
+                    sourceYaw,
+                    sourcePitch,
+                    movement.rotationYaw,
+                    movement.rotationPitch,
+                    movement.clientFlags);
+            if (!deltas.contains(delta)) deltas.add(delta);
+        }
+        movement.clientDeltas = deltas;
     }
 
     /** ClientPacketListener places an entity directly at a position more than 64 blocks from its own. */
@@ -2836,7 +2854,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         player.compensatedEntities.getEntity(movement.entityId));
     }
 
-    private void applyDeltaMovementUpdate(PacketEntity entity, DeltaMovementChange update) {
+    private void applyDeltaMovement(PacketEntity entity, EntityMovement source) {
+        if (source.clientDeltas != null
+                && player.compensatedEntities.vehicles.applyClientboundVehicleVelocities(entity, source.clientDeltas)) {
+            return;
+        }
+        DeltaMovementChange update = source.deltaMovement;
         if (!update.present()) {
             return;
         }

@@ -2089,6 +2089,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (this.rideTicked) this.passengerRideTick.setMotion(velocity);
     }
 
+    /** The delta movements the passenger can hold: what its last Entity#rideTick left, else its own from foot. */
+    public Collection<Vec3> riderVelocities() {
+        List<Vec3> velocities = this.rideTicked ? this.passengerRideTick.velocities() : List.of();
+        if (!velocities.isEmpty()) return velocities;
+        if (this.startingVelsBeforeRide != null && !this.startingVelsBeforeRide.isEmpty()) {
+            return this.startingVelsBeforeRide;
+        }
+        return List.of(this.player.compensatedEntities.playerEntity.deltaMovement);
+    }
+
     /** Seeds the delta movements the last Entity#rideTick can have left, which a dismount with no velocity resync keeps. */
     public void seedRideTickVelocity() {
         if (!this.rideTicked) {
