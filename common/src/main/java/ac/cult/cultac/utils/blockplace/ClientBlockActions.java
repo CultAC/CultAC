@@ -15,7 +15,6 @@ import ac.cult.blocksim.engine.SimPlayer;
 import ac.cult.blocksim.engine.Vec3;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.BreakSession;
-import ac.cult.blocksim.interaction.InteractionKind;
 import ac.cult.blocksim.interaction.SimInteraction;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
@@ -29,6 +28,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.data.ClientBundleDrops;
 import ac.cult.cultac.utils.data.ClientItemUseState;
+import ac.cult.cultac.utils.data.ClientItemUseState.Shrunk;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.latency.BlockSimulatorInventory;
@@ -70,45 +70,23 @@ public final class ClientBlockActions {
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         int eatingTicks = eatingTicksInDarkness(player, prediction, place);
+        SimItemStack held = player.getInventory().getHandItem(place.getHand());
         apply(player, prediction, place);
-        if (prediction.result().player().activeUse() == null) startPossibleBrush(player, prediction, place);
+        useOnSwing(player, place.getHand(), prediction);
         if (eatingTicks > 0) {
-            Hand hand = place.getHand();
-            var held = player.getInventory().getHandItem(hand);
-            if (held.isEmpty()) {
-                // Only successful planting spent the last crop. Keep the refused meal bound to the exact
-                // stack taken from this hand, until the slot is answered or the hand changes.
-                var crop = place.getItemStack();
-                player.clientItemUse.startLastCrop(
-                        hand,
-                        crop,
-                        eatingTicks,
-                        player.packetStateData.acceptedClientTick,
-                        () -> player.getInventory().getHandItem(hand).isEmpty()
-                                && player.blockActionReconciler.judgedHandItem(hand) == crop);
-            } else {
-                player.clientItemUse.startUnlessSwung(hand, held, eatingTicks);
-            }
+            player.clientItemUse.startUnlessSwung(place.getHand(), held, eatingTicks, shrunk(player, prediction, held));
         }
-        predictUseOnSwing(player, prediction, place);
         placed(player, prediction, place.getItemStack(), place);
         return prediction;
     }
 
-    /**
-     * BrushItem#useOn starts a use when its own ray along the look of the last client tick meets a block, and consumes
-     * the click without a swing either way. The click names the ray of the frame it was made in, and at a block's edge the
-     * two can differ. A click the block takes never reaches the brush.
-     */
-    private static void startPossibleBrush(CultPlayer player, Prediction prediction, BlockPlace place) {
-        var result = prediction.result();
-        if (!player.usesModernJavaItemUse()
-                || !place.getItemStack().is("minecraft:brush")
-                || result.decline() != null
-                || result.interaction().kind() != InteractionKind.CONSUME) return;
-        Hand hand = place.getHand();
-        var held = player.getInventory().getHandItem(hand);
-        player.clientItemUse.startUnlessSwung(hand, held, ClientItemUseState.duration(held));
+    /** What the applied prediction left of {@code held} in its slot, or null when it took nothing. */
+    private static @Nullable Shrunk shrunk(CultPlayer player, Prediction prediction, SimItemStack held) {
+        if (prediction.inventory().size() != 1) return null;
+        int slot = BlockSimulatorInventory.storageSlot(
+                prediction.inventory().keySet().iterator().next());
+        var storage = player.getInventory().inventory.getInventoryStorage();
+        return new Shrunk(slot, held, storage.getItem(slot));
     }
 
     /**
@@ -121,41 +99,33 @@ public final class ClientBlockActions {
         if (!player.usesModernJavaItemUse()
                 || !item.components().has("minecraft:consumable")
                 || placedCell(prediction, item, place) == null
-                || !placesCrop(item)) return 0;
+                || !DataTables.defaults()
+                        .registry()
+                        .block(item.definition().block())
+                        .bindings()
+                        .get("classHierarchy")
+                        .contains("net.minecraft.world.level.block.CropBlock")) return 0;
         var use = predict(player, new SimAction.Use(hand(place.getHand())), player.xRot, player.yRot)
                 .result();
         var active = use.decline() == null ? use.player().activeUse() : null;
         return active == null ? 0 : active.remainingTicks();
     }
 
+    /**
+     * Minecraft#startUseItem swings the hand of a use-on that succeeds with a client swing, whether or not the server
+     * receives its packet. Called while the use-on is predicted, before its receive handlers.
+     */
+    public static void useOnSwing(CultPlayer player, Hand hand, Prediction prediction) {
+        var result = prediction.result();
+        if (result.decline() == null && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
+            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(hand);
+        }
+    }
+
     /** Identify client-side writes without installing an action rejected by packet checks. */
     public static Prediction predictUseOn(CultPlayer player, BlockPlace place) {
         var look = useOnLook(player, place);
-        var prediction = predict(player, look.action(), look.yaw(), look.pitch());
-        predictUseOnSwing(player, prediction, place);
-        return prediction;
-    }
-
-    /** {@link #predictUseOn} of a click the server does not receive: the client may still brush with it. */
-    public static Prediction useOnWithheld(CultPlayer player, BlockPlace place) {
-        var prediction = predictUseOn(player, place);
-        startPossibleBrush(player, prediction, place);
-        return prediction;
-    }
-
-    /** {@link #predictUseOn} with the stacks it leaves the client; its blocks are not applied. */
-    public static Prediction useOnAnswered(CultPlayer player, BlockPlace place) {
-        var prediction = predictUseOn(player, place);
-        if (prediction.result().decline() == null) applyInventory(player, prediction);
-        return prediction;
-    }
-
-    /** Minecraft#startUseItem swings for the client's own result, whether or not the server receives the use. */
-    private static void predictUseOnSwing(CultPlayer player, Prediction prediction, BlockPlace place) {
-        var result = prediction.result();
-        if (result.decline() == null && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
-            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(place.getHand());
-        }
+        return predict(player, look.action(), look.yaw(), look.pitch());
     }
 
     /** {@code yawIsLastSent}: neither the hit nor this client tick's packets gave the yaw the click was made with. */
@@ -219,7 +189,7 @@ public final class ClientBlockActions {
         }
         var item = player.getInventory().getHandItem(hand);
         boolean wasUsingItem = player.isClientUsingItem();
-        var prediction = predictUse(player, hand);
+        var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
         apply(player, prediction, null);
         var result = prediction.result();
         if (!wasUsingItem
@@ -227,32 +197,11 @@ public final class ClientBlockActions {
                 && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
             player.checkManager.getCheck(MultiActionsE.class).onPredictedUseSwing(hand);
             player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(hand);
-            if (ClientBundleDrops.isBundle(item) && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2))
+            if (ClientBundleDrops.isBundle(item)
+                    && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2))
                 player.bundleDrops.started(hand, item);
         }
         placed(player, prediction, item, null);
-        return prediction;
-    }
-
-    private static Prediction predictUse(CultPlayer player, Hand hand) {
-        var prediction = player.clientFluidShapes.predict(
-                hand, () -> predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot));
-        // completeUse retains the highest food level. Where only some completions filled the player,
-        // Consumable#startConsuming starts a timed use on the still-hungry client before travel.
-        var result = prediction.result();
-        if (player.usesModernJavaItemUse()
-                && player.clientItemUse.possiblyFull()
-                && result.decline() == null
-                && result.player().activeUse() == null) {
-            int ticks = result.player().refusedFoodTicks();
-            if (ticks > 0) player.clientItemUse.startPossibleMeal(hand, player.getInventory().getHandItem(hand), ticks);
-        }
-        var held = player.getInventory().getHandItem(hand);
-        if (player.usesModernJavaItemUse()
-                && held.is("minecraft:crossbow")
-                && result.decline() == null
-                && result.interaction().kind() == InteractionKind.CONSUME
-                && result.player().activeUse() == null) player.clientItemUse.shotCrossbow(hand, held);
         return prediction;
     }
 
@@ -263,7 +212,7 @@ public final class ClientBlockActions {
     public static @Nullable Prediction useWithheld(CultPlayer player, Hand hand) {
         if (player.getInventory().getHandItem(hand).is("minecraft:trident")) return null;
         boolean wasUsingItem = player.isClientUsingItem();
-        var prediction = predictUse(player, hand);
+        var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
         var result = prediction.result();
         if (result.decline() != null) return prediction;
         // MultiPlayerGameMode#useItem sets the held item the use transformed to until the correction restores it.
@@ -333,7 +282,7 @@ public final class ClientBlockActions {
         var food = new ArrayList<Integer>();
         for (var outcome : outcomes) food.add(outcome.result().player().foodLevel());
         if (unchanged) food.add(player.food);
-        // Higher food permits sprinting and can refuse a meal. Keep the hungry start possible in predictUse.
+        // Every reader treats higher food as the permissive reality: fewer eats start, more sprinting is legal.
         player.food = food.stream().max(Integer::compare).orElseThrow();
         if (player.food == 20 && !food.stream().allMatch(food.getFirst()::equals)) state.markPossiblyFull();
     }
@@ -357,17 +306,6 @@ public final class ClientBlockActions {
         if (cell == null) return;
         player.visibilityDebug.onBlockPlaced(cell);
         player.compensatedWorld.declaredPlacements().placed(cell, item);
-        if (placesCrop(item)) player.compensatedWorld.plantedCrop(cell);
-    }
-
-    /** Whether {@code item} places a block whose CropBlock#canSurvive reads LevelReader#getRawBrightness. */
-    private static boolean placesCrop(SimItemStack item) {
-        return DataTables.defaults()
-                .registry()
-                .block(item.definition().block())
-                .bindings()
-                .get("classHierarchy")
-                .contains("net.minecraft.world.level.block.CropBlock");
     }
 
     /** The cell BlockItem#place filled with the block of {@code item}, or {@code null} for any other outcome. */
@@ -480,20 +418,6 @@ public final class ClientBlockActions {
     /** {@code completion} selects the completing hand and slot for one client reality. */
     private static Prediction predict(
             CultPlayer player, SimAction action, float yaw, float pitch, ClientItemUseState.Completion completion) {
-        return predict(player, action, yaw, pitch, completion, player.getEyeHeight());
-    }
-
-    static Prediction useFromEye(CultPlayer player, Hand hand, double eyeHeight) {
-        return predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot, null, eyeHeight);
-    }
-
-    private static Prediction predict(
-            CultPlayer player,
-            SimAction action,
-            float yaw,
-            float pitch,
-            ClientItemUseState.Completion completion,
-            double eyeHeight) {
         var binding = binding(player);
         var items = binding.registries().items();
         boolean destroying = action instanceof SimAction.DestroyBlock;
@@ -533,9 +457,8 @@ public final class ClientBlockActions {
                 inventory,
                 active,
                 new SimPlayer.Sight(
-                        new Vec3(player.x, player.y + eyeHeight, player.z),
-                        player.compensatedEntities.getSelf().getBlockInteractionRange(),
-                        player.clientFluidShapes::lookUp),
+                        new Vec3(player.x, player.y + player.getEyeHeight(), player.z),
+                        player.compensatedEntities.getSelf().getBlockInteractionRange()),
                 new EntityCollisionContext(
                         player.boundingBox.minY,
                         player.isServerShiftKeyDown(),

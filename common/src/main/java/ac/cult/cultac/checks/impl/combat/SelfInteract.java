@@ -34,7 +34,6 @@ public class SelfInteract extends Check implements CheckListener {
         packet.target().ifPresent(entityId -> onInteract(event, entityId));
     }
 
-    // TODO: should check for camera entity id instead of player entity id?
     private void onInteract(PacketReceiveEvent event, int entityId) {
         if (player.cameraEntity.isSelf()
                 && entityId == player.entityID

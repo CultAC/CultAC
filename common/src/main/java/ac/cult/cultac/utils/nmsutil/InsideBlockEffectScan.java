@@ -40,6 +40,11 @@ public final class InsideBlockEffectScan {
         return mayHaveEffects(from, to, FALL, player.compensatedWorld, null);
     }
 
+    /** Whether a bubble column may lie in the sweep from {@code from} to {@code to}. */
+    public static boolean mayHaveBubbles(CultPlayer player, SimpleCollisionBox from, SimpleCollisionBox to) {
+        return mayHaveEffects(from, to, BUBBLE, player.compensatedWorld, null);
+    }
+
     static boolean mayHaveEffects(
             SimpleCollisionBox from, SimpleCollisionBox to, boolean stuckOnly, StateLookup lookup) {
         return mayHaveEffects(from, to, stuckOnly ? STUCK : ALL, null, lookup);

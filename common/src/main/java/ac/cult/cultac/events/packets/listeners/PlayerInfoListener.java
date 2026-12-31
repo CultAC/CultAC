@@ -11,6 +11,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoRemove;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate.Action;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate.Entry;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPlayerTeam;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.latency.ClientPlayerModes;
 import java.util.ArrayList;
@@ -21,6 +22,13 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 public class PlayerInfoListener {
+    @CultPacketHandler
+    public void onPlayerTeam(
+            PacketSendEvent<ClientboundSetPlayerTeam> event, CultPlayer player, ClientboundSetPlayerTeam packet) {
+        if (!player.isBedrockMovement())
+            prove(event, player, () -> player.compensatedEntities.teamCollision.apply(packet));
+    }
+
     @CultPacketHandler
     public void onPlayerInfoUpdate(
             PacketSendEvent<ClientboundPlayerInfoUpdate> event,
@@ -56,12 +64,14 @@ public class PlayerInfoListener {
 
         EnumSet<Action> strippedActions = EnumSet.copyOf(packet.actions());
         strippedActions.remove(Action.UPDATE_GAME_MODE);
-        event.replace(new ClientboundPlayerInfoUpdate(strippedActions, packet.entries()));
+        var stripped = new ClientboundPlayerInfoUpdate(strippedActions, packet.entries());
+        event.replace(stripped);
+        track(event, receiver, stripped, List.of());
         if (!visibleEntries.isEmpty()) {
             var gameModeUpdate = new ClientboundPlayerInfoUpdate(EnumSet.of(Action.UPDATE_GAME_MODE), visibleEntries);
             event.getTasksAfterSend().add(() -> event.getUser().write(new CultWrite(gameModeUpdate, false)));
         }
-        track(event, receiver, packet, visibleEntries);
+        // The generated UPDATE_GAME_MODE passes through this listener at its own actual wire position.
     }
 
     private static void track(
@@ -69,31 +79,22 @@ public class PlayerInfoListener {
             CultPlayer receiver,
             ClientboundPlayerInfoUpdate packet,
             List<Entry> visibleEntries) {
-        if (receiver.isBedrockMovement() || receiver.inLobby()) return;
+        if (receiver.isBedrockMovement()) return;
         if (packet.entries().isEmpty()
                 || !packet.actions().contains(Action.ADD_PLAYER)
                         && !packet.actions().contains(Action.UPDATE_GAME_MODE)) return;
         Set<UUID> visibleModes = visibleEntries.stream().map(Entry::profileId).collect(Collectors.toUnmodifiableSet());
-        // ClientPacketListener#applyPlayerInfoUpdate calls LocalPlayer#onGameModeChanged only while a local player
-        // exists; the impulse order is taken where the packet goes out.
-        long sequence = event.getPhase() == ConnectionPhase.PLAY
-                        && receiver.packetStateData.javaLocalPlayerPresent
-                        && receiver.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
-                        && entersSpectator(receiver, packet, visibleModes)
-                ? receiver.nextImpulseSequence()
-                : Long.MIN_VALUE;
+        long sequence = receiver.nextImpulseSequence();
+        // This is the outbound local-player lifetime, not hasClientLoaded: packet handlers can write motion
+        // before LocalPlayer#tick is enabled. Capture it here, before later login/configuration writes.
+        boolean localPlayerPresent = event.getPhase() == ConnectionPhase.PLAY
+                && receiver.packetStateData.javaLocalPlayerPresent
+                && receiver.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
         prove(event, receiver, () -> receiver.compensatedEntities.clientPlayerModes.update(
                 packet, visibleModes, receiver.compensatedEntities.entityMap.values(), (id, mode) -> {
-                    if (sequence != Long.MIN_VALUE && receiver.playerUUID.equals(id) && mode == GameMode.SPECTATOR)
+                    if (localPlayerPresent && receiver.playerUUID.equals(id) && mode == GameMode.SPECTATOR)
                         receiver.checkManager.getSimulationProcessor().applyPlayerInfoSpectatorReset(sequence);
                 }));
-    }
-
-    private static boolean entersSpectator(CultPlayer receiver, ClientboundPlayerInfoUpdate packet, Set<UUID> visible) {
-        if (!packet.actions().contains(Action.UPDATE_GAME_MODE) || !visible.contains(receiver.playerUUID)) return false;
-        for (Entry entry : packet.entries())
-            if (receiver.playerUUID.equals(entry.profileId()) && entry.gameMode() == GameMode.SPECTATOR) return true;
-        return false;
     }
 
     /** Applies {@code task} once the client has handled the event's packet, at its flush proof. */
@@ -109,7 +110,7 @@ public class PlayerInfoListener {
             CultPlayer receiver,
             ClientboundPlayerInfoRemove packet) {
         if (packet.profiles().contains(receiver.playerUUID)) receiver.listed(null);
-        if (receiver.isBedrockMovement() || receiver.inLobby()) return;
+        if (receiver.isBedrockMovement()) return;
         if (packet.profiles().isEmpty()) return;
         prove(event, receiver, () -> receiver.compensatedEntities.clientPlayerModes.remove(packet.profiles()));
     }

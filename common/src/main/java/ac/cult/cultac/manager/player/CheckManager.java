@@ -94,7 +94,6 @@ import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
 import ac.cult.cultac.checks.type.*;
 import ac.cult.cultac.events.packets.*;
 import ac.cult.cultac.network.PacketHandlerScanner;
-import ac.cult.cultac.network.PacketReceiveHandler;
 import ac.cult.cultac.network.PacketReceiveRoute;
 import ac.cult.cultac.network.PacketRouteBuilder;
 import ac.cult.cultac.network.PacketRouteBuilder.ReceiveStage;
@@ -108,8 +107,8 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.PacketTypeTable;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
@@ -122,6 +121,7 @@ import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import com.google.common.collect.ClassToInstanceMap;
 import com.google.common.collect.ImmutableClassToInstanceMap;
@@ -192,7 +192,6 @@ public class CheckManager {
     private final NoSlow noSlow;
     private final JavaAutoJump javaAutoJump;
     private final NoFallPseudo noFallPseudo;
-    private final InvalidStep invalidStep;
     private final VerticalOffset verticalOffset;
     private final CompensatedCooldown compensatedCooldown;
     private final DebugHandler debugHandler;
@@ -222,7 +221,6 @@ public class CheckManager {
     private final List<DecodedPacketReceiveListener> decodedReceiveListeners = new ArrayList<>();
     private final List<CameraDetachListener> cameraDetachListeners = new ArrayList<>();
     private final List<RejectedTickListener> rejectedTickListeners = new ArrayList<>();
-    private final List<PacketReceiveHandler<ServerboundPacket>> nonAsyncReceiveHandlers = new ArrayList<>();
     private PacketTypeTable<PacketReceiveRoute<Object>> prePredictionReceiveRoutes = PacketTypeTable.empty();
     private PacketTypeTable<PacketReceiveRoute<Object>> receiveRoutes = PacketTypeTable.empty();
     private PacketTypeTable<PacketSendRoute<Object>> sendRoutes = PacketTypeTable.empty();
@@ -270,7 +268,6 @@ public class CheckManager {
         noSlow = getListener(NoSlow.class);
         javaAutoJump = getListener(JavaAutoJump.class);
         noFallPseudo = getListener(NoFallPseudo.class);
-        invalidStep = getListener(InvalidStep.class);
         verticalOffset = getListener(VerticalOffset.class);
         compensatedCooldown = getListener(CompensatedCooldown.class);
         debugHandler = getListener(DebugHandler.class);
@@ -538,7 +535,8 @@ public class CheckManager {
                 new SprintF(player),
                 new SprintG(player),
                 new SprintH(player),
-                new ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump(player),
+                new SprintI(player),
+                new JavaAutoJump(player),
                 new ElytraA(player),
                 new ElytraB(player),
                 new ElytraC(player),
@@ -592,7 +590,6 @@ public class CheckManager {
 
     private static ClassToInstanceMap<PostPredictionListener> buildPseudoChecks(CultPlayer player) {
         return listenerMap(List.<PostPredictionListener>of(
-                new InvalidStep(player),
                 new NoSneakSlow(player),
                 new InputKeys(player),
                 new OmniSprint(player),
@@ -612,6 +609,8 @@ public class CheckManager {
         // These callbacks were pre-Via in the committed listener. The raw
         // packet identity is unavailable here, but decoded cancellation and
         // relative ordering are preserved ahead of every ordinary processor.
+        // Non-finite movement is rejected before any handler writes player state.
+        registerEarlyReceive(registrations, prePredictionChecks.get(CrashC.class));
         registerEarlyReceive(registrations, packetChecks.get(ChatA.class));
         registerEarlyReceive(registrations, packetChecks.get(ChatB.class));
         registerEarlyReceive(registrations, packetChecks.get(ChatC.class));
@@ -765,14 +764,14 @@ public class CheckManager {
 
         registerRejectedTick(packetChecks.get(PacketOrderProcessor.class));
         registerRejectedTick(packetChecks.get(VehicleF.class));
-        registerRejectedTick(packetChecks.get(AutoclickerThrow.class));
         registerRejectedTick(packetChecks.get(PlayerReach.class));
         registerRejectedTick(packetChecks.get(EntityReach.class));
-        registerRejectedTick(packetChecks.get(ClientVisibilityProcessor.class));
+        registerRejectedTick(packetChecks.get(AutoclickerThrow.class));
         for (Class<? extends CheckListener> type : List.of(
                 PacketOrderI.class,
                 PacketOrderM.class,
                 PacketOrderO.class,
+                RotationBreak.class,
                 BadPacketsE.class,
                 BadPacketsR.class,
                 BadPacketsX.class,
@@ -782,7 +781,6 @@ public class CheckManager {
                 ElytraC.class)) {
             registerRejectedTick(allCheckListeners.get(type));
         }
-        registerRejectedTick(packetChecks.get(AutoclickerLimit.class));
         registerRejectedTick(postPredictionCheck.get(PostCheck.class));
         registerRejectedTick(rotationCheck.get(MultiActionsO.class));
         for (Class<? extends BlockPlaceCheck> type :
@@ -814,6 +812,8 @@ public class CheckManager {
         registerTickEnd(rotationCheck.get(AimModulo360.class));
         registerTickEnd(packetChecks.get(BadPacketsJ.class));
         registerTickEnd(packetChecks.get(AutoclickerThrow.class));
+        registerTickEnd(blockPlaceCheck.get(RotationPlace.class));
+        registerTickEnd(packetChecks.get(RotationBreak.class));
         registerTickEnd(player.openWindow);
     }
 
@@ -844,17 +844,6 @@ public class CheckManager {
                     registration.handler(),
                     ReceiveStage.EARLY);
         }
-    }
-
-    private void registerNonAsyncReceive(CheckListener listener, PacketReceiveHandler<ServerboundPacket> handler) {
-        if (listener == null || !shouldRegister(listener)) {
-            return;
-        }
-        nonAsyncReceiveHandlers.add((event, player, packet) -> {
-            if ((!skipsUnheld || runs(listener)) && shouldDispatch(listener)) {
-                handler.handle(event, player, packet);
-            }
-        });
     }
 
     private void registerDecodedReceive(CheckListener listener) {
@@ -1132,6 +1121,9 @@ public class CheckManager {
         getListener(BedrockPlayerReach.class).endClientTick();
         getListener(BedrockEntityReach.class).endClientTick();
         getListener(BedrockPlaceVisibility.class).endClientTick();
+        // The lids step once the tick's move is predicted: the next tick's move meets this step.
+        player.bedrockState.shulkerBoxLids.tick(position -> ClientBlockProperties.isShulkerBox(
+                player.compensatedWorld.getBlockStateIdAt(BlockPos.of(position))));
         getListener(PacketEntityReplication.class).tickBedrockClient();
     }
 
@@ -1177,9 +1169,9 @@ public class CheckManager {
         if (route != null) route.dispatch(event, player, routedPacket);
     }
 
-    /** An early handler cancelled {@code packet}, which skips every ordinary handler; these follow what was sent. */
+    /** Follows what the client did with {@code packet}, which it sent also when a check cancels it. */
     public void onEarlyCancel(Object packet) {
-        if (packet instanceof ServerboundSetCarriedItem) player.compensatedEntities.vehicles.onSlotClaimed();
+        player.compensatedEntities.vehicles.onEarlyCancel(packet);
         BadPacketsH sequences = getListener(BadPacketsH.class);
         if ((!skipsUnheld || runs(sequences)) && shouldDispatch(sequences)) sequences.onEarlyCancel(packet);
         PositionBreakB faces = getListener(PositionBreakB.class);
@@ -1195,14 +1187,12 @@ public class CheckManager {
             route.dispatch(packet, player, routedPacket);
         }
 
-        dispatchNonAsyncReceive(packet);
-
-        if (packet.getPacketType() == ac.cult.cultac.protocol.packet.ServerboundPackets.CLIENT_TICK_END) {
+        if (packet.getPacketType() == ServerboundPackets.CLIENT_TICK_END) {
             // MCP-Reborn Minecraft#tick sends ServerboundClientTickEndPacket only
             // after ClientLevel#tickEntities and Level#tickBlockEntities have
-            // both finished. Tick-end handlers see the post-block-entity piston
-            // phase and the post-entity interpolation state; the block entities'
-            // own tick follows the travel they simulate.
+            // both finished. Tick-end handlers that simulate the completed client
+            // tick therefore must see the post-block-entity piston phase and the
+            // post-entity interpolation state, not the stale pre-tick-end cache.
             player.compensatedWorld.onClientTickEnd();
             dispatchingTickEnd = !packet.isSynthetic();
             try {
@@ -1210,9 +1200,6 @@ public class CheckManager {
                 for (TickEndHandlerRegistration handler : tickEndHandlers) {
                     if (!skips || runs(handler.listener)) handler.handle(packet, player);
                 }
-                player.packetEntityReplication.tickEntitiesAfterTravel();
-                player.compensatedEntities.refreshTickedResizing();
-                player.compensatedWorld.tickClientBlockEntities();
                 PlayerObserver observer = player.observer;
                 if (observer != null && !packet.isSynthetic()) observer.tickEnded();
             } finally {
@@ -1245,20 +1232,6 @@ public class CheckManager {
         }
     }
 
-    /**
-     * Dispatches explicitly registered callbacks for one non-async PLAY packet,
-     * including packets that intentionally bypass the normal check route.
-     */
-    public void dispatchNonAsyncReceive(final PacketReceiveEvent<?> event) {
-        if (LegacyPacketEventSemantics.isAsync(event)) {
-            return;
-        }
-        ServerboundPacket packet = event.getPacket();
-        for (PacketReceiveHandler<ServerboundPacket> handler : nonAsyncReceiveHandlers) {
-            handler.handle(event, player, packet);
-        }
-    }
-
     public void dispatchSendHandlers(final PacketSendEvent<?> packet) {
         Object routedPacket = packet.getPacket();
         PacketSendRoute route = sendRoutes.get(packet.getPacketType());
@@ -1269,14 +1242,17 @@ public class CheckManager {
 
     public void doChecksWithKnownLook() {
         if (placesToCheck.isEmpty() && breaksToCheck.isEmpty()) return;
-        boolean skips = skipsUnheld;
         // Evaluate places and breaks at the position claimed when they were queued.
         double lastX = player.x;
         double lastY = player.y;
         double lastZ = player.z;
+        boolean skips = skipsUnheld;
 
         for (BlockPlace place : placesToCheck) {
-            placeAtClaimedPosition(place.clientPosition);
+            Vec3 claimed = place.clientPosition;
+            player.x = claimed.x;
+            player.y = claimed.y;
+            player.z = claimed.z;
 
             for (BlockPlaceCheck check : blockPlaceListeners) {
                 if (skips && !runs(check) || !shouldDispatch(check)) {
@@ -1288,7 +1264,10 @@ public class CheckManager {
         placesToCheck.clear();
 
         for (BlockBreak blockBreak : breaksToCheck) {
-            placeAtClaimedPosition(blockBreak.clientPosition);
+            Vec3 claimed = blockBreak.clientPosition;
+            player.x = claimed.x;
+            player.y = claimed.y;
+            player.z = claimed.z;
 
             for (CheckListener check : postFlyingBlockBreakListeners) {
                 if (skips && !runs(check) || !shouldDispatch(check)) {
@@ -1302,19 +1281,6 @@ public class CheckManager {
         player.x = lastX;
         player.y = lastY;
         player.z = lastZ;
-    }
-
-    private void placeAtClaimedPosition(Vec3 claimed) {
-        player.x = claimed.x;
-        player.y = claimed.y;
-        player.z = claimed.z;
-
-        if (player.inVehicle()) {
-            Vec3 rider = player.compensatedEntities.riderActionPosition();
-            player.x = rider.x;
-            player.y = rider.y;
-            player.z = rider.z;
-        }
     }
 
     public void onPositionUpdate(final PositionUpdate position) {
@@ -1412,11 +1378,6 @@ public class CheckManager {
     /** {@code getListener(NoFallPseudo.class)}, read on every prediction. */
     public NoFallPseudo getNoFallPseudo() {
         return noFallPseudo;
-    }
-
-    /** {@code getListener(InvalidStep.class)}. */
-    public InvalidStep getInvalidStep() {
-        return invalidStep;
     }
 
     /** {@code getListener(VerticalOffset.class)}. */

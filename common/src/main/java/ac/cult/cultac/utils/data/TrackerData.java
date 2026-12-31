@@ -3,8 +3,6 @@ package ac.cult.cultac.utils.data;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
 import lombok.Data;
-import lombok.EqualsAndHashCode;
-import lombok.ToString;
 import org.jetbrains.annotations.Nullable;
 
 @Data
@@ -31,17 +29,6 @@ public class TrackerData {
     boolean onGround;
     float health;
 
-    // The riders the last set_passengers sent for this entity named; null before one.
-    int @Nullable [] sentRiders;
-
-    // The entity the server last seated this one on, and its id. It counts only while the id still names it.
-    @Nullable
-    @ToString.Exclude
-    @EqualsAndHashCode.Exclude
-    TrackerData sentVehicle;
-
-    int sentVehicleId;
-
     // The sleeping position a player's synced data holds once the client has handled every packet sent so far.
     @Nullable
     BlockPos sleepingPos;
@@ -55,11 +42,6 @@ public class TrackerData {
     Vec3 handlerDeltaMovement;
 
     int handlerDeltaSequence;
-
-    public void setSentVehicle(@Nullable TrackerData vehicle, int id) {
-        sentVehicle = vehicle;
-        sentVehicleId = id;
-    }
 
     public void setHandlerTransform(double x, double y, double z, float yRot, float xRot, long clientTick) {
         handlerX = x;

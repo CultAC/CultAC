@@ -12,15 +12,18 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
     public double jumpStrength = 0.7;
     public double nextHorseJump = 0;
     public double horseJump = 0;
+    /** Whether onGround is the ground of a place the horse was moved away from. Its next move ends that. */
+    public boolean groundElsewhere;
     public boolean allowStandSliding = false;
     public boolean nextAllowStandSliding = false;
-    /** Whether the client may have cleared the standing flag by itself since the server last synced it. */
-    public boolean mayHaveClearedStanding = false;
     /** AbstractHorse#standCounter: local and never synced, so metadata writes leave it running. */
     private int standCounter = 0;
 
     private boolean nextStandIfPossible = false;
+    /** AbstractHorse#getRiddenSpeed: movementSpeed's value as a float. */
     public float movementSpeedAttribute = 0.225f;
+
+    public final ClientMovementSpeed movementSpeed = new ClientMovementSpeed(0.225F);
     public float standAnim = 0.0F;
     public float standAnimO = 0.0F;
     public long horseFlagsRevision;
@@ -31,14 +34,30 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
 
         if (EntityTypeUtil.isChestedHorseFamily(type)) {
             jumpStrength = 0.5;
-            movementSpeedAttribute = 0.175f;
+            defaultMovementSpeed(0.175F);
         }
 
         if (type == EntityTypeIds.ZOMBIE_HORSE || type == EntityTypeIds.SKELETON_HORSE) {
-            movementSpeedAttribute = 0.2f;
+            defaultMovementSpeed(0.2F);
         }
         // Geyser supplies this initial value when spawning a horse.
         if (player.isBedrockMovement()) jumpStrength = 0.5F;
+    }
+
+    /** This type's movement_speed base before the server sends one. */
+    protected final void defaultMovementSpeed(float base) {
+        movementSpeed.defaultBase(base);
+        movementSpeedAttribute = base;
+    }
+
+    @Override
+    public ClientMovementSpeed riddenMovementSpeed() {
+        return movementSpeed;
+    }
+
+    @Override
+    public void refreshRiddenMovementSpeed() {
+        movementSpeedAttribute = (float) movementSpeed.value();
     }
 
     /** AbstractHorse#isTamed: FLAG_TAME of DATA_ID_FLAGS. */
@@ -52,8 +71,8 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
     }
 
     @Override
-    public void onMovement(CultPlayer player, boolean highBound) {
-        super.onMovement(player, highBound);
+    public void onMovement(CultPlayer player) {
+        super.onMovement(player);
         if (player.isBedrockMovement() && bedrockPrediction != null) {
             BedrockVehiclePredictionState.tickRemote(this);
         } else {
@@ -90,11 +109,6 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         }
     }
 
-    /** AbstractHorse#tickRidden takes the pending jump in a tick that starts on the ground. */
-    public void takeRidingJump() {
-        horseJump = 0.0D;
-    }
-
     /** The riding jump LocalPlayer#aiStep would release this tick, for a vehicle that cannot jump after its tick. */
     public void dropRidingJump() {
         nextHorseJump = 0.0D;
@@ -119,7 +133,6 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         // AbstractHorse#setStanding(20).
         horseFlagsRevision++;
         isRearing = true;
-        mayHaveClearedStanding = false;
         standCounter = 20;
     }
 
@@ -127,14 +140,6 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         return !(this instanceof PacketEntityCamel)
                 && type != EntityTypeIds.LLAMA
                 && !EntityTypeUtil.isType(type, "trader_llama");
-    }
-
-    /**
-     * The client used a hand on this horse. AbstractHorse#mobInteract runs doPlayerRide there too, which clears the
-     * standing flag ahead of the server's answer unless the held item takes the use or something rides the horse.
-     */
-    public void onClientInteract() {
-        if (passengers.isEmpty()) mayHaveClearedStanding = true;
     }
 
     /** AbstractHorse#clearStanding. */
@@ -148,6 +153,5 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         horseFlagsRevision++;
         // SynchedEntityData writes only the flag bit; the local standCounter keeps running, as in vanilla.
         isRearing = rearing;
-        mayHaveClearedStanding = false;
     }
 }

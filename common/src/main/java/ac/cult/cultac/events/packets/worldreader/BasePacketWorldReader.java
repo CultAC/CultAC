@@ -1,7 +1,5 @@
 package ac.cult.cultac.events.packets.worldreader;
 
-import ac.cult.blocksim.data.BlockFamilies;
-import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate;
@@ -34,7 +32,9 @@ public class BasePacketWorldReader {
             PacketSendEvent<ClientboundSetChunkCacheCenter> event,
             CultPlayer player,
             ClientboundSetChunkCacheCenter packet) {
-        if (!player.isBedrockMovement()) player.compensatedWorld.setChunkCacheCenter(packet.x(), packet.z());
+        int transaction = appendFlushProofTransaction(event, player);
+        player.latencyUtils.addRealTimeTask(
+                transaction, () -> player.compensatedWorld.clientChunkCacheCenter(packet.x(), packet.z()));
     }
 
     @CultPacketHandler
@@ -42,8 +42,9 @@ public class BasePacketWorldReader {
             PacketSendEvent<ClientboundSetChunkCacheRadius> event,
             CultPlayer player,
             ClientboundSetChunkCacheRadius packet) {
-        if (player.isBedrockMovement() || !player.compensatedWorld.setChunkCacheRadius(packet.radius())) return;
-        player.compensatedWorld.resizeChunkCacheLater(appendFlushProofTransaction(event, player));
+        int transaction = appendFlushProofTransaction(event, player);
+        player.latencyUtils.addRealTimeTask(
+                transaction, () -> player.compensatedWorld.clientChunkCacheRadius(packet.radius()));
     }
 
     @CultPacketHandler
@@ -77,11 +78,11 @@ public class BasePacketWorldReader {
     public void onTimeUpdate(PacketSendEvent<TimeUpdate> event, CultPlayer player, TimeUpdate packet) {
         var backendTicks = player.backendTicks();
         if (backendTicks != null) backendTicks.onGameTime(packet.gameTime(), System.nanoTime());
-        // The client handles a bundle in one task, so a ping already in it proves the time with the updates beside it.
-        int bundled = event.flushPing();
-        Runnable apply = () -> player.compensatedWorld.applyClientTime(packet);
-        if (bundled > 0) player.latencyUtils.addRealTimeTask(bundled, apply);
-        else player.latencyUtils.addRealTimeTaskNext(apply);
+        // A time update in the same flush as a piston event is processed in that same client task.
+        // Deferring it to another ping gives Entity#limitPistonMovement the wrong game time: a server
+        // time correction can repeat the previous tick's time, preserving its 0.51 piston limit.
+        int transaction = appendFlushProofTransaction(event, player);
+        player.latencyUtils.addRealTimeTask(transaction, () -> player.compensatedWorld.applyClientTime(packet));
     }
 
     @CultPacketHandler
@@ -126,7 +127,7 @@ public class BasePacketWorldReader {
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence(), transaction);
             player.latencyUtils.addRealTimeTask(transaction.transaction(), () -> {
                 player.clientItemUse.serverAnswered(packet.sequence());
-                player.crystalPlacementsAnswered(packet.sequence());
+                player.clientSideCrystals.serverAnswered(packet.sequence());
                 player.clientSideProjectiles.serverAnswered(
                         packet.sequence(), player.compensatedEntities.clientTicks());
             });
@@ -134,7 +135,7 @@ public class BasePacketWorldReader {
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence());
             player.latencyUtils.addRealTimeTask(player.lastTransactionSent.get(), () -> {
                 player.clientItemUse.serverAnswered(packet.sequence());
-                player.crystalPlacementsAnswered(packet.sequence());
+                player.clientSideCrystals.serverAnswered(packet.sequence());
                 player.clientSideProjectiles.serverAnswered(
                         packet.sequence(), player.compensatedEntities.clientTicks());
             });
@@ -239,7 +240,7 @@ public class BasePacketWorldReader {
 
         for (TeleportData teleports : player.getSetbackTeleportUtil().pendingTeleports) {
             if (teleports.getFlags().getMask() != 0) {
-                continue; // idk how to handle this... relative teleports SUCK for anticheats.
+                continue; // Skip relative teleports.
             }
             playerLoadingIntoChunk = playerLoadingIntoChunk
                     || (Math.abs(teleports.getLocation().x - chunkCenterX) < 16
@@ -280,117 +281,43 @@ public class BasePacketWorldReader {
     }
 
     public void handleBlockChange(CultPlayer player, PacketSendEvent<BlockUpdate> event, BlockUpdate blockChange) {
-        int range = 16;
-
         BlockPos blockPosition = blockChange.position();
-        int state = blockChange.state();
         // ClientPacketListener#handleBundlePacket handles the flush bundle in one task, so the
-        // pong of a ping in it marks the point where the client has the new block state.
-        if (isNearPlayer(player, blockPosition, range) || pendingJavaTeleport(player)) {
-            int transaction = player.appendFlushProofTransaction(event);
-            if (transaction > 0) {
-                if (blockChange != event.getOriginalPacket()) event.replace(blockChange);
-                player.compensatedWorld.queueServerBlockUpdate(
-                        blockPosition.getX(), blockPosition.getY(), blockPosition.getZ(), state, transaction);
-                return;
-            }
-        }
-
+        // pong of a ping in it marks the point where the client has the new block state, however far it is.
+        int transaction = appendFlushProofTransaction(event, player);
+        if (blockChange != event.getOriginalPacket()) event.replace(blockChange);
         player.compensatedWorld.queueServerBlockUpdate(
-                blockPosition.getX(),
-                blockPosition.getY(),
-                blockPosition.getZ(),
-                state,
-                player.lastTransactionSent.get());
+                blockPosition.getX(), blockPosition.getY(), blockPosition.getZ(), blockChange.state(), transaction);
     }
 
     public void handleBlockEvent(
             CultPlayer player, PacketSendEvent<ClientboundBlockEvent> event, ClientboundBlockEvent blockEvent) {
-        int range = 16;
         BlockPos blockPosition = new BlockPos(
                 blockEvent.position().x(),
                 blockEvent.position().y(),
                 blockEvent.position().z());
         String dimension = packetDimension(player);
-        if (isNearPlayer(player, blockPosition, range) || isShulkerBox(blockEvent.blockId())) {
-            // ClientPacketListener#handleBlockEvent runs Level#blockEvent in the bundle's task, so
-            // the flush proof proves the event exactly as it does the block updates around it.
-            int transaction = player.appendFlushProofTransaction(event);
-            if (transaction > 0) {
-                if (blockEvent != event.getOriginalPacket()) event.replace(blockEvent);
-                event.getTasksAfterSend().add(() -> {
-                    Runnable applyEvent = () -> {
-                        player.compensatedWorld.applyClientBlockEvent(dimension, blockEvent);
-                        player.compensatedWorld.pistons.handleBlockEvent(
-                                blockPosition,
-                                blockEvent.blockId(),
-                                blockEvent.action(),
-                                blockEvent.parameter(),
-                                transaction);
-                    };
-                    player.latencyUtils.addRealTimeTask(transaction, applyEvent);
-                });
-                return;
-            }
-        }
-
-        player.latencyUtils.addRealTimeTaskNow(() -> {
+        // ClientPacketListener#handleBlockEvent runs Level#blockEvent in the bundle's task, so
+        // the flush proof proves the event exactly as it does the block updates around it.
+        int transaction = appendFlushProofTransaction(event, player);
+        if (blockEvent != event.getOriginalPacket()) event.replace(blockEvent);
+        // Queue in packet order, like block updates. Deferring insertion until tasksAfterSend
+        // can put this event behind a later block update expanded in the same output batch.
+        player.latencyUtils.addRealTimeTask(transaction, () -> {
             player.compensatedWorld.applyClientBlockEvent(dimension, blockEvent);
+            // Geyser does not forward a piston's block event. It moves the blocks itself with block updates of its
+            // own, which the bridge reads, so for a Bedrock player the event moves nothing.
+            if (player.isBedrockMovement()) return;
             player.compensatedWorld.pistons.handleBlockEvent(
-                    blockPosition,
-                    blockEvent.blockId(),
-                    blockEvent.action(),
-                    blockEvent.parameter(),
-                    player.lastTransactionSent.get());
+                    blockPosition, blockEvent.action(), blockEvent.parameter());
         });
     }
 
     public void handleMultiBlockChange(
             CultPlayer player, PacketSendEvent<SectionBlocksUpdate> event, SectionBlocksUpdate multiBlockChange) {
-        int range = 16;
         if (multiBlockChange.size() == 0) {
             return;
         }
-
-        boolean nearPlayer = false;
-        for (int i = 0; i < multiBlockChange.size(); i++) {
-            if (Math.abs(multiBlockChange.x(i) - player.x) < range
-                    && Math.abs(multiBlockChange.y(i) - player.y) < range
-                    && Math.abs(multiBlockChange.z(i) - player.z) < range) {
-                nearPlayer = true;
-                break;
-            }
-        }
-
-        if (nearPlayer || pendingJavaTeleport(player)) {
-            int transaction = player.appendFlushProofTransaction(event);
-            if (transaction > 0) {
-                player.compensatedWorld.queueServerBlockUpdates(multiBlockChange, transaction);
-                return;
-            }
-        }
-
-        player.compensatedWorld.queueServerBlockUpdates(multiBlockChange, player.lastTransactionSent.get());
-    }
-
-    private static boolean isShulkerBox(int blockId) {
-        var blocks = DataTables.defaults().registry().blocks();
-        return blockId >= 0
-                && blockId < blocks.size()
-                && BlockFamilies.SHULKER_BOX.test(blocks.get(blockId).defaultState());
-    }
-
-    // Until ClientPacketListener#handleMovePlayer answers, the old position cannot rule out a nearby
-    // update at the destination. The teleport's trailing ping proves only the teleport. A later block
-    // or section update needs its own flush proof, even if the server sends it before the answer arrives.
-    private static boolean pendingJavaTeleport(CultPlayer player) {
-        return !player.isBedrockMovement()
-                && player.getSetbackTeleportUtil().javaTeleports().awaitsClient();
-    }
-
-    private boolean isNearPlayer(CultPlayer player, BlockPos pos, int range) {
-        return Math.abs(pos.getX() - player.x) < range
-                && Math.abs(pos.getY() - player.y) < range
-                && Math.abs(pos.getZ() - player.z) < range;
+        player.compensatedWorld.queueServerBlockUpdates(multiBlockChange, appendFlushProofTransaction(event, player));
     }
 }

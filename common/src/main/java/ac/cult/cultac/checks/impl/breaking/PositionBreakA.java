@@ -16,7 +16,6 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 import ac.grim.grimac.api.storage.verbose.VerboseTags;
-import java.util.List;
 
 @CheckData(
         name = "PositionBreakA",
@@ -45,26 +44,22 @@ public class PositionBreakA extends Check implements BlockBreakListener {
     }
 
     public void onBlockBreak(BlockBreak blockBreak) {
-        if (player.inVehicle()
-                || blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK
+        if (blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK
                 || BlockIds.is(blockBreak.block, BlockIds.REDSTONE_WIRE)) return;
 
-        List<SimpleCollisionBox> boxes = blockBreak.getBoxes();
-        // No ray hits a block without an outline. AirLiquidBreak judges a dig of what an instant break left.
-        if (boxes.isEmpty()) return;
-        SimpleCollisionBox combined = blockBreak.getCombinedBox(boxes);
+        SimpleCollisionBox combined = blockBreak.getCombinedBox();
 
-        SimpleCollisionBox eyePositions = EyePositions.box(player.pickPosition(), player.getPossibleEyeHeights());
+        SimpleCollisionBox eyePositions =
+                EyePositions.box(player.compensatedEntities.pickPositions(), blockBreak.eyeHeights);
         if (!didLastMovementIncludePosition) {
             eyePositions.expand(player.getMovementThreshold());
         }
 
-        // VoxelShape#clip returns an inside hit, on any face, when eye + 0.001 * (rayEnd - eye) lies in any box of the
+        // VoxelShape#clip returns an inside hit, on any face, when eye + 0.001 * (rayEnd - eye) lies in the
         // outline. The pick ray is a unit view vector times the pick range, so that point is within
         // 0.001 * range of the eye.
         double insideSample = Math.nextUp(0.001 * visibility.maxPickRange());
-        SimpleCollisionBox samples = eyePositions.copy().expand(insideSample);
-        if (boxes.stream().anyMatch(samples::isIntersected)) {
+        if (eyePositions.copy().expand(insideSample).isIntersected(combined)) {
             return;
         }
 

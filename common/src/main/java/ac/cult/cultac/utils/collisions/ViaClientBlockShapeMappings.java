@@ -110,7 +110,25 @@ public final class ViaClientBlockShapeMappings {
 
         CollisionBox latest =
                 NativeBlockCollisionHelper.getCollisionBox(player, replacement.stateId(), x, y, z, entityBottom);
-        Optional<CollisionBox> versioned = VersionedJavaBlockShapes.movement(version, replacement.stateId(), x, y, z);
+        return versionedOrLatest(version, replacement.stateId(), x, y, z, latest);
+    }
+
+    /** {@link #movement} under CollisionContext.empty(); see NativeBlockCollisionHelper#getContextFreeCollisionShape. */
+    static Optional<CollisionBox> contextFreeMovement(
+            Snapshot current, CultPlayer player, ClientVersion version, int state, int x, int y, int z) {
+        Replacement replacement = current.replacement(version, state);
+        if (replacement == null) {
+            return Optional.empty();
+        }
+
+        CollisionBox latest =
+                NativeBlockCollisionHelper.getContextFreeCollisionBox(player, replacement.stateId(), x, y, z);
+        return versionedOrLatest(version, replacement.stateId(), x, y, z, latest);
+    }
+
+    private static Optional<CollisionBox> versionedOrLatest(
+            ClientVersion version, int replacementState, int x, int y, int z, CollisionBox latest) {
+        Optional<CollisionBox> versioned = VersionedJavaBlockShapes.movement(version, replacementState, x, y, z);
         return versioned
                 .filter(shape -> !ClientBlockShapes.sameShape(latest, shape))
                 .or(() -> Optional.of(latest));

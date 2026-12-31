@@ -574,7 +574,7 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
      */
     @Override
     public void onRejectedTickEnd(boolean movementArrived) {
-        if (player.checkManager.getCheck(TimerCheck.class).lastTickWithinRealTime()) endClientTick();
+        if (true /* JOIN */) endClientTick();
     }
 
     @Override

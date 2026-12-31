@@ -310,7 +310,7 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     /** Whether the check reads the player's ride, which goes over a display nothing tracks: see {@link ReadsRide}. */
     private boolean rideUntracked() {
-        return readsRide && player.compensatedEntities.displays.carrySelfUntracked();
+        return false; // JOIN displays
     }
 
     /**

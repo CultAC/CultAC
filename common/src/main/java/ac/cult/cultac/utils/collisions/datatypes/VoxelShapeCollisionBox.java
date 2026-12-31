@@ -141,19 +141,6 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
         return result;
     }
 
-    /** Overwrites every field of this collider with {@code other}'s, leaving {@code other} unchanged. */
-    public VoxelShapeCollisionBox copyFrom(VoxelShapeCollisionBox other) {
-        set(other);
-        shape = other.shape;
-        fullBlock = other.fullBlock;
-        offsetX = other.offsetX;
-        offsetY = other.offsetY;
-        offsetZ = other.offsetZ;
-        translated = other.translated;
-        fastUnitCube = other.fastUnitCube;
-        return this;
-    }
-
     public boolean usesStrictFullBlockIntersection() {
         return fullBlock;
     }
@@ -190,6 +177,23 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
                         offsetY,
                         offsetZ,
                         translated);
+    }
+
+    /** Whether the collision scan placed this shape at a block; the offset then names the block whose shape it is. */
+    public boolean isTranslated() {
+        return translated;
+    }
+
+    public double offsetX() {
+        return offsetX;
+    }
+
+    public double offsetY() {
+        return offsetY;
+    }
+
+    public double offsetZ() {
+        return offsetZ;
     }
 
     @Override
@@ -366,15 +370,6 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
                     offsetY,
                     offsetZ);
         return shape.collide(0, moving.minX, moving.minY, moving.minZ, moving.maxX, moving.maxY, moving.maxZ, distance);
-    }
-
-    /**
-     * Whether this is a unit cube whose bottom face lies at or below {@code y}: {@link #collideY} returns any
-     * distance of at least Shapes.EPSILON whole to a box with valid bounds whose top less Shapes.EPSILON is at least
-     * {@code y}.
-     */
-    public boolean isUnitCubeWithBottomAtOrBelow(double y) {
-        return fastUnitCube && !(y < 0.0 + offsetY);
     }
 
     @Override

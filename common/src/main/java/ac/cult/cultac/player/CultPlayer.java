@@ -4,6 +4,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
+import ac.cult.cultac.bridge.protocol.BridgeMessage;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.aim.processor.AimProcessor;
 import ac.cult.cultac.checks.impl.combat.FairReach;
@@ -11,15 +12,14 @@ import ac.cult.cultac.checks.impl.combat.KeepSprint;
 import ac.cult.cultac.checks.impl.misc.ClientBrand;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
-import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
-import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderProcessor;
 import ac.cult.cultac.checks.impl.ping.TransactionOrder;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.checks.ItemUseDesync;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementPatch;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.impl.prediction.runner.ExplosionHandler;
 import ac.cult.cultac.checks.impl.prediction.runner.KnockbackHandler;
-import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UnknownCollisionProvider;
 import ac.cult.cultac.checks.verdict.FlagArbiter;
 import ac.cult.cultac.events.packets.PacketEntityReplication;
 import ac.cult.cultac.manager.LastInstanceManager;
@@ -30,9 +30,8 @@ import ac.cult.cultac.manager.player.PluginChannelManager;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.manager.player.features.FeatureManagerImpl;
 import ac.cult.cultac.manager.player.handlers.NoOpResyncHandler;
-import ac.cult.cultac.network.CultConnection;
+import ac.cult.cultac.manager.tick.BackendTickEstimator;
 import ac.cult.cultac.network.CultWrite;
-import ac.cult.cultac.network.LobbyMode;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -41,6 +40,7 @@ import ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil;
 import ac.cult.cultac.network.routing.NetSettings;
 import ac.cult.cultac.network.routing.NetworkModule;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.player.modprobe.ModProbe;
 import ac.cult.cultac.protocol.ConnectionLifecycle;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketBundlePolicy;
@@ -48,12 +48,12 @@ import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.cult.cultac.utils.anticheat.NettyScheduler;
-import ac.cult.cultac.utils.blockplace.ClientFluidShapes;
 import ac.cult.cultac.utils.blockplace.LookPlaceRecheck;
-import ac.cult.cultac.utils.blockplace.UseSwing;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.BoatData;
 import ac.cult.cultac.utils.data.ClientAttackStrength;
@@ -72,25 +72,32 @@ import ac.cult.cultac.utils.data.ServerSwingEcho;
 import ac.cult.cultac.utils.data.VehicleData;
 import ac.cult.cultac.utils.data.packetentity.HorseMountLook;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.latency.BlockActionReconciler;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.latency.ClientInterpolationOptIn;
+import ac.cult.cultac.utils.latency.ClientWorldRegistries;
+import ac.cult.cultac.utils.latency.ClientWorldView;
 import ac.cult.cultac.utils.latency.CompensatedCameraEntity;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedFireworks;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
+import ac.cult.cultac.utils.latency.CompensatedOpenWindow;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.InteractionPause;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.latency.LatencyUtils;
-import ac.cult.cultac.utils.latency.UndeclaredLinearInterpolation;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoatRiderYaw;
+import ac.cult.cultac.utils.nmsutil.ClientFluidTagOrder;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.EntityCollisionSelection;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.JavaLoaderFluids;
+import ac.cult.cultac.utils.nmsutil.RootVehicleInterpolationCollision;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.VisibilityDebug;
 import ac.grim.grimac.api.AbstractCheck;
@@ -112,6 +119,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -161,7 +169,7 @@ public class CultPlayer implements GrimUser {
     // Only Bedrock entries carry native receipt state and callbacks.
     public static final class BedrockTransaction extends SentTransaction {
         private boolean acknowledged;
-        private java.util.List<Runnable> acknowledgements;
+        private List<Runnable> acknowledgements;
 
         private BedrockTransaction(int transaction, int id) {
             super(transaction, id, System.nanoTime());
@@ -180,11 +188,9 @@ public class CultPlayer implements GrimUser {
     public volatile @Nullable String listedProfile;
     /** The profile name this player's backend gives them, when it is not their account; null while there is none. */
     public volatile @Nullable String backendName;
-
     private final Object naming = new Object();
     public @NotNull MovementPlatform movementPlatform = MovementPlatform.JAVA;
     public @Nullable BedrockPlayerState bedrockState;
-    public long lastJoinedWorld;
 
     public int entityID;
     public @MonotonicNonNull PlatformPlayer platformPlayer;
@@ -253,13 +259,12 @@ public class CultPlayer implements GrimUser {
     private @MonotonicNonNull PacketTracker packetTracker;
     public final @NotNull PacketOrderProcessor packetOrderProcessor = new PacketOrderProcessor(this);
     // Debug stimulus: drops interactions so the resync paths can be exercised.
-    public final ac.cult.cultac.utils.latency.InteractionPause interactionPause =
-            new ac.cult.cultac.utils.latency.InteractionPause(this);
-    public final ac.cult.cultac.utils.latency.BlockActionReconciler blockActionReconciler =
-            new ac.cult.cultac.utils.latency.BlockActionReconciler(this);
-    public final LookPlaceRecheck lookPlaceRecheck = new LookPlaceRecheck(this);
-    public final ClientFluidShapes clientFluidShapes = new ClientFluidShapes(this);
-    public final UseSwing useSwing = new UseSwing(this);
+    public final InteractionPause interactionPause =
+            new InteractionPause(this);
+    public final BlockActionReconciler blockActionReconciler =
+            new BlockActionReconciler(this);
+    public final LookPlaceRecheck lookPlaceRecheck =
+            new LookPlaceRecheck(this);
     public long rawTransactionPing = 0;
     public long lastTransSent = 0;
 
@@ -320,7 +325,7 @@ public class CultPlayer implements GrimUser {
     public boolean sprintClearedAsPassenger;
     public final ClientSprintState sprintState = new ClientSprintState();
     public final ClientInterpolationOptIn interpolationOptIn = new ClientInterpolationOptIn();
-    public final UndeclaredLinearInterpolation undeclaredInterpolation = new UndeclaredLinearInterpolation();
+    public final ModProbe modProbe = new ModProbe(this);
     public final ClientSwimState swimState = new ClientSwimState();
     public final ClientAttackStrength attackStrength = new ClientAttackStrength();
     public final ClientCombatAttributes combatAttributes = new ClientCombatAttributes();
@@ -339,16 +344,10 @@ public class CultPlayer implements GrimUser {
     public @NotNull Pose pose = Pose.STANDING;
     /** The scale of the current bounding box; vanilla resizes the box only in Entity#refreshDimensions. */
     public float dimensionScale = 1.0F;
-    /**
-     * The scale Entity#refreshDimensions last sized the client's eye at: at each pose refresh and at the end of each
-     * LivingEntity#tick the client runs, whether or not the engine predicted that tick.
-     */
-    public float pickScale = 1.0F;
 
     public boolean isInBed = false;
-    public final ac.cult.cultac.utils.latency.CompensatedOpenWindow openWindow;
+    public final CompensatedOpenWindow openWindow;
     public boolean hasInventoryOpen = false;
-    public long lastOpenedInventory;
     public int food = 20;
     public float flySpeed;
     public final ClientItemUseState clientItemUse = new ClientItemUseState();
@@ -366,6 +365,15 @@ public class CultPlayer implements GrimUser {
     public final @NotNull KeepAliveProcessor keepAliveProcessor;
     public final @NotNull NettyScheduler nettyScheduler;
     public @NotNull TrigHandler trigHandler;
+    public final JavaLoaderFluids loaderFluids =
+            new JavaLoaderFluids(this);
+    /** Scoped to one complete Java simulation state; null before a fluid-tag order is needed. */
+    public ClientFluidTagOrder clientFluidTagOrder;
+    /** The client's JVM order, once an accepted movement distinguishes it; survives world/vehicle changes. */
+    public ClientFluidTagOrder provenClientFluidTagOrder;
+    /** A protocol 773 client's bubble-column rule, once an accepted movement distinguishes 1.21.9 from 1.21.10. */
+    public JavaMovementPatch provenMovementPatch;
+
     public @NotNull PacketStateData packetStateData;
     public ClientComponentRegistries registryState;
     public final @NotNull KnockbackHandler knockbackHandler;
@@ -373,7 +381,7 @@ public class CultPlayer implements GrimUser {
     public final @NotNull KeepSprint keepSprint;
     public final @NotNull PluginChannelManager pluginChannelManager;
     /** The Lunar Client mods the player's server last reported through Apollo; null before any report. */
-    public volatile ac.cult.cultac.bridge.protocol.BridgeMessage.@Nullable ClientMods clientMods;
+    public volatile BridgeMessage.@Nullable ClientMods clientMods;
 
     public final @NotNull PacketEntityReplication packetEntityReplication;
     private final @NotNull GhostBlockMitigator ghostBlockMitigator;
@@ -399,8 +407,6 @@ public class CultPlayer implements GrimUser {
     public int maxPlayerAttackSlow = 0;
     // Certain dampings from attacks after this tick's travel, which the next travel carries.
     public int attackSlowsAfterTravel = 0;
-    // An attack since the last travel that would have damped X/Z had the client been sprinting without reporting it.
-    public boolean unreportedSprintHit = false;
     // A prediction committed since the last tick end packet, accepted or not.
     public boolean travelPredictedThisClientTick = false;
     public @MonotonicNonNull GameMode gamemode;
@@ -432,26 +438,6 @@ public class CultPlayer implements GrimUser {
         return movementPlatform == MovementPlatform.BEDROCK;
     }
 
-    /** The client handled the server's acknowledgement of every block prediction up to {@code sequence}. */
-    public void crystalPlacementsAnswered(int sequence) {
-        // A Java client's acceptedClientTick advances only on CLIENT_TICK_END, which clients send from 1.21.2.
-        boolean ticksCounted = !isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
-        clientSideCrystals.serverAnswered(sequence, packetStateData.acceptedClientTick, ticksCounted);
-    }
-
-    /** Whether every client tick ends with CLIENT_TICK_END, so the engine sees each pose the client acts from. */
-    public boolean knowsActingPose() {
-        return !isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
-    }
-
-    /**
-     * The scale of the eye a pick sent now reads. LivingEntity#tick refreshes the client's dimensions at its end, so a
-     * client whose ticks end with CLIENT_TICK_END picks at the scale its last tick installed.
-     */
-    public float pickEyeScale() {
-        return knowsActingPose() ? pickScale : getScale();
-    }
-
     /** Entity#isShiftKeyDown of the server's player, which ServerPlayerGameMode#useItemOn reads as secondary use. */
     public boolean isServerShiftKeyDown() {
         return isBedrockMovement() ? isSneaking : forwardedShift;
@@ -463,8 +449,8 @@ public class CultPlayer implements GrimUser {
      */
     public boolean localPlayerTicks() {
         return !isBedrockMovement()
-                && !packetStateData.localPlayerRemoved
-                && (packetStateData.playerLoadedIntoLevel || getClientVersion().isOlderThan(ClientVersion.V_1_21_4));
+                && (packetStateData.playerLoadedIntoLevel || getClientVersion().isOlderThan(ClientVersion.V_1_21_4))
+                && !compensatedEntities.getSelf().isRemovedFromLevel();
     }
 
     /**
@@ -493,25 +479,22 @@ public class CultPlayer implements GrimUser {
         packetStateData.levelChunksLoadStartTick = packetStateData.acceptedClientTick;
     }
 
-    /** LocalPlayer#tickDeath reaches deathTime 20 in this client tick, whose LivingEntity#tick then skips aiStep. */
-    public boolean localPlayerRemovedThisTick() {
-        return localPlayerTicks()
-                && packetStateData.localPlayerDeathTime == 19
-                && !compensatedEntities.getSelf().actionAlive;
-    }
-
     /**
-     * Advances LocalPlayer#deathTime for a client tick that ran LocalPlayer#tick, from the health its packets left;
-     * ServerboundClientTickEndPacket marks every client tick from 1.21.2.
+     * LocalPlayer#tickDeath reached deathTime 20 in this client tick, whose LivingEntity#tick then skips aiStep.
+     * PacketEntitySelf#tickDeath counts the ticks, applied where the client tick's LocalPlayer#tick starts.
      */
-    public void tickLocalPlayerDeath() {
-        if (compensatedEntities.getSelf().actionAlive || getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) return;
-        if (++packetStateData.localPlayerDeathTime == 20) packetStateData.localPlayerRemoved = true;
+    public boolean localPlayerRemovedThisTick() {
+        return packetStateData.localPlayerTickStarted
+                && packetStateData.localPlayerTickRan
+                && compensatedEntities.getSelf().isRemovedFromLevel();
     }
 
     /** A client tick the model counts ended: a Java tick end, or a Bedrock auth-input frame. */
     public void endCountedClientTick() {
         packetStateData.acceptedClientTick++;
+        if (!isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+            clientSideCrystals.clientTickEnded();
+        }
         packetStateData.lastClientTickEndTransaction = lastTransactionReceived.get();
         packetStateData.carriedItemChangedThisClientTick = false;
         packetStateData.carriedItemClaimedThisClientTick = false;
@@ -529,8 +512,7 @@ public class CultPlayer implements GrimUser {
         openWindow.onLocalPlayerCreated();
         packetStateData.localPlayerTickedSinceSpawn = false;
         packetStateData.levelChunksLoadStarted = false;
-        packetStateData.localPlayerDeathTime = 0;
-        packetStateData.localPlayerRemoved = false;
+        packetStateData.localPlayerNoPhysics = false;
         packetStateData.lastSentTickYaw = 0;
         packetStateData.lastSentTickPitch = 0;
         packetStateData.lastSendPositionYaw = 0;
@@ -576,7 +558,7 @@ public class CultPlayer implements GrimUser {
         PacketEntity self = compensatedEntities.getSelf();
         PacketEntity boat = self.getRiding();
         if (boat == null || !boat.isBoat()) return;
-        float boatYaw = boatData.clientYaw(boat);
+        float boatYaw = boat.clientPhysicalYaw;
         boatYawBeforeTurn = boatYaw;
         float turn = boatTurn(boat);
         float yaw = before + turn;
@@ -614,7 +596,45 @@ public class CultPlayer implements GrimUser {
     public float yawWithoutLook(float before) {
         PacketEntity boat = compensatedEntities.getSelf().getRiding();
         if (boat == null || !boat.isBoat()) return before;
-        return clampToBoat(before + boatTurn(boat), boatData.clientYaw(boat));
+        return clampToBoat(before + boatTurn(boat), boat.clientPhysicalYaw);
+    }
+
+    /**
+     * Whether this client tick's rotation carries a turn made after Minecraft#pick: from 26.3 LocalPlayer#sendChanges
+     * sends a boat rider's Rot after ClientLevel#tickEntities ran AbstractBoat#positionRider.
+     */
+    public boolean rotationTurnedAfterPick() {
+        return vehicleTurnsRider() && !getClientVersion().isOlderThan(ClientVersion.V_26_3);
+    }
+
+    /**
+     * Whether the vehicle this player rides turns it in positionRider: AbstractBoat does, and Minecart does under
+     * minecart_improvements when the client's Rotate with Minecarts option, which the client does not send, is on.
+     */
+    public boolean vehicleTurnsRider() {
+        PacketEntity riding = compensatedEntities.getSelf().getRiding();
+        return riding != null && (riding.isBoat() || ridesTurningMinecart(riding));
+    }
+
+    private boolean ridesTurningMinecart(PacketEntity riding) {
+        return riding.type == EntityTypeIds.MINECART
+                &&!getClientVersion().isOlderThan(ClientVersion.V_1_21_2)
+                && compensatedWorld.clientHasFeature("minecraft:minecart_improvements");
+    }
+
+    /**
+     * The yaw Minecraft#pick saw before positionRider turned this 26.3 rider to the {@code sent} one; NaN when that is
+     * not one yaw. Valid where {@link #yawWithoutLook} is.
+     */
+    public float yawBeforeRideTurn(float sent) {
+        PacketEntity boat = compensatedEntities.getSelf().getRiding();
+        if (boat == null) return sent;
+        if (ridesTurningMinecart(boat)) return Float.NaN;
+        if (!boat.isBoat()) return sent;
+        if (drivesBoat(boat) ? !boatYawFollowsTurn() : !boat.clientPhysicalYawCurrent) return Float.NaN;
+        double rounding = 2.0 * Math.ulp(Math.abs(sent) + 512.0F);
+        if (Math.abs(CultMath.wrapDegrees(sent - boat.clientPhysicalYaw)) >= 105.0 - rounding) return Float.NaN;
+        return sent - boatTurn(boat);
     }
 
     /**
@@ -629,7 +649,7 @@ public class CultPlayer implements GrimUser {
         if (boat == null || !boat.isBoat()) return xRot;
         if (!boatYawFollowsTurn()) return Float.NaN;
         float turn = drivesBoat(boat) ? boatData.deltaRotation : boatData.deltaRotationOf(boat);
-        return clampToBoat(xRot + turn, boatData.clientYaw(boat));
+        return clampToBoat(xRot + turn, boat.clientPhysicalYaw);
     }
 
     /**
@@ -640,7 +660,7 @@ public class CultPlayer implements GrimUser {
     public boolean boatYawFollowsTurn() {
         PacketEntity boat = compensatedEntities.getSelf().getRiding();
         if (boat == null || !boat.isBoat() || !drivesBoat(boat)) return true;
-        return boatData.clientYaw(boat) == boatYawBeforeTurn + boatData.deltaRotation;
+        return boat.clientPhysicalYaw == boatYawBeforeTurn + boatData.deltaRotation;
     }
 
     // AbstractBoat#deltaRotation only turns a boat its controlling passenger drives.
@@ -712,14 +732,6 @@ public class CultPlayer implements GrimUser {
     public static final int PING_TRAILING = 2;
     public static final int PING_LEADING = 3;
 
-    public void updateDisabled() {
-        if (platformPlayer == null) return;
-        boolean current = platformPlayer.hasPermission(DISABLED_PERMISSION, false);
-        if (current != disabled) {
-            disabled = current;
-        }
-    }
-
     public CultPlayer(@NotNull User user) {
         this(user, MovementPlatform.JAVA, null);
     }
@@ -734,7 +746,7 @@ public class CultPlayer implements GrimUser {
         this.timeJoined = System.currentTimeMillis();
         onReload();
 
-        this.openWindow = new ac.cult.cultac.utils.latency.CompensatedOpenWindow(this);
+        this.openWindow = new CompensatedOpenWindow(this);
         this.nettyScheduler = new NettyScheduler(this);
         this.packetEntityReplication = new PacketEntityReplication(this);
         this.ghostBlockMitigator = new GhostBlockMitigator(this);
@@ -787,13 +799,11 @@ public class CultPlayer implements GrimUser {
         else {
             try {
                 owner.execute(cleanup);
-            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            } catch (RejectedExecutionException rejected) {
                 owner.terminationFuture().addListener(ignored -> cleanup.run());
             }
         }
     }
-
-    private long lastCheckedFlying = 0;
 
     // Players can get 0 ping by repeatedly sending invalid transaction packets, but that will only hurt them
     // The design is allowing players to miss transaction packets, which shouldn't be possible
@@ -843,8 +853,6 @@ public class CultPlayer implements GrimUser {
             packetTracker.setIntervalPackets(packetTracker.getIntervalPackets() - 1);
         }
 
-        pruneStalePistonStateWhenIdle();
-
         // A transaction response marks a new tick boundary for latency-compensated tasks
         latencyUtils.handleNettySyncTransaction(lastTransactionReceived.get());
         compensatedEntities.pongAnswered(playerClockAtLeast, System.nanoTime());
@@ -891,16 +899,6 @@ public class CultPlayer implements GrimUser {
             }
         } while (current.id() != id);
         return current;
-    }
-
-    private void pruneStalePistonStateWhenIdle() {
-        long now = System.currentTimeMillis();
-        // When flying packets stop for 2s, the cleanup they normally trigger never runs
-        if (now - lastCheckedFlying <= 2000 || now - actionManager.lastFlyingPacketTime <= 2000) {
-            return;
-        }
-        lastCheckedFlying = now;
-        compensatedWorld.removeInvalidPistonLikeStuff(lastTransactionReceived.get());
     }
 
     public float getMaxUpStep() {
@@ -956,26 +954,13 @@ public class CultPlayer implements GrimUser {
      * needs the tick's own ping.
      */
     private void endServerTick(int kind, int serverTick) {
-        if (kind == PING_LEADING && serverTick == 0) {
-            CultConnection connection = user.getCultConnection();
-            if (connection.isCoalescingBackendFlush()) {
-                if (!connection.isPreparingWrites() && connection.currentProvingPing() > 0) {
-                    // Ensure endBackendBurstComplete still flushes the open bundle if the host skips readCompleted.
-                    connection.markBackendFlushDeferred();
-                    return;
-                }
-                connection.executeAfterWritesDeferredFlush(endEstimatedServerTickDeferred);
-                return;
-            }
-            user.executeAfterWrites(endEstimatedServerTick);
-            return;
-        }
-        user.executeAfterWrites(() -> endServerTickAfterWrites(kind, serverTick));
+        user.executeAfterWrites(
+                kind == PING_LEADING && serverTick == 0
+                        ? endEstimatedServerTick
+                        : () -> endServerTickAfterWrites(kind, serverTick));
     }
 
     private final Runnable endEstimatedServerTick = () -> endServerTickAfterWrites(PING_LEADING, 0);
-    private final CultConnection.WriteTask endEstimatedServerTickDeferred =
-            new CultConnection.WriteTask(endEstimatedServerTick, false);
 
     private void endServerTickAfterWrites(int kind, int serverTick) {
         PlayerObserver observer = this.observer;
@@ -1231,9 +1216,7 @@ public class CultPlayer implements GrimUser {
         // Replacement bundles created inside a packet-send handler are flattened
         // after handler dispatch, so the generated ping sub-packet may not pass
         // through the outbound ping listener. Mirror the send-side tracking here.
-        if (markTransactionPacketSent(transaction.packet())) {
-            packetStateData.lastServerTransWasValid = true;
-        }
+        markTransactionPacketSent(transaction.packet());
     }
 
     public boolean markTransactionPacketSent(CultWrite packet) {
@@ -1270,7 +1253,7 @@ public class CultPlayer implements GrimUser {
         }
         if (!TransactionChannels.SEND.isEmpty()) {
             TransactionChannels.SEND.fire(
-                    ac.cult.cultac.runtime.RuntimeEnvironment.outwardUser(this), transaction.id(), timestamp);
+                    RuntimeEnvironment.outwardUser(this), transaction.id(), timestamp);
         }
         return transaction.transaction();
     }
@@ -1380,7 +1363,7 @@ public class CultPlayer implements GrimUser {
         if (transaction == null || transaction.acknowledged) {
             latencyUtils.runQueuedTask(task);
         } else {
-            if (transaction.acknowledgements == null) transaction.acknowledgements = new java.util.ArrayList<>(2);
+            if (transaction.acknowledgements == null) transaction.acknowledgements = new ArrayList<>(2);
             transaction.acknowledgements.add(task);
         }
     }
@@ -1409,11 +1392,10 @@ public class CultPlayer implements GrimUser {
         refreshPlayerPose(determineCurrentPoseLikeVanilla());
     }
 
-    /** Installs a pose the client already holds without recomputing Player#updatePlayerPose. */
+    /** Installs the pose Player#updatePlayerPose already chose before a later block-entity move. */
     public void refreshPlayerPose(Pose chosenPose) {
         pose = chosenPose;
         dimensionScale = getScale();
-        pickScale = dimensionScale;
 
         if (isInBed) {
             if (bedPosition == null) {
@@ -1430,19 +1412,14 @@ public class CultPlayer implements GrimUser {
         return updatedPose(swimState.swimming(), x, y, z);
     }
 
-    /**
-     * The pose Player#updatePlayerPose left at the end of the client tick whose tick-end is handled: the one its
-     * movement packet committed, or, of a tick that sent none, the one its world gives.
-     */
-    public Pose poseAtTickEnd() {
-        return isBedrockMovement() || packetStateData.receivedMovementThisClientTick || !localPlayerTicks()
-                ? pose
-                : determineCurrentPoseLikeVanilla();
-    }
-
     /** Player#updatePlayerPose with the player at {@code (x, y, z)} and Entity#isSwimming {@code swimming}. */
     public Pose updatedPose(boolean swimming, double x, double y, double z) {
-        Pose desiredPose = getDesiredPoseLikeVanilla(swimming);
+        return updatedPose(swimming, isGliding, x, y, z);
+    }
+
+    /** The pose update after travel uses the fall-flying flag that travel left. */
+    public Pose updatedPose(boolean swimming, boolean gliding, double x, double y, double z) {
+        Pose desiredPose = getDesiredPoseLikeVanilla(swimming, gliding);
         if (compensatedWorld == null || compensatedEntities == null) {
             return desiredPose;
         }
@@ -1451,6 +1428,7 @@ public class CultPlayer implements GrimUser {
         // swimming box, then falls back from the desired pose to crouching and finally
         // to swimming based on exact collision tests at the current position.
         if (!canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, x, y, z)) {
+            // Player#updatePlayerPose does not call setPose at all in this case.
             return isBedrockMovement() ? desiredPose : pose;
         }
 
@@ -1467,7 +1445,11 @@ public class CultPlayer implements GrimUser {
         return Pose.SWIMMING;
     }
 
-    private Pose getDesiredPoseLikeVanilla(boolean swimming) {
+    private Pose getDesiredPoseLikeVanilla(boolean swimming, boolean gliding) {
+        // Through 1.21.4 Player#updatePlayerPose tests fall flying before sleeping and swimming.
+        if (!isBedrockMovement() && getClientVersion().isOlderThan(ClientVersion.V_1_21_5) && gliding) {
+            return Pose.FALL_FLYING;
+        }
         if (isInBed) {
             return Pose.SLEEPING;
         }
@@ -1475,7 +1457,7 @@ public class CultPlayer implements GrimUser {
         if (swimming && !isFlying && gamemode != GameMode.SPECTATOR) {
             return Pose.SWIMMING;
         }
-        if (isGliding) {
+        if (gliding) {
             return Pose.FALL_FLYING;
         }
         if (isRiptidePose) {
@@ -1486,24 +1468,20 @@ public class CultPlayer implements GrimUser {
 
     // Fit-query scratch: read only within one query on the player's thread, never stored or returned.
     private final SimpleCollisionBox fitBox = new SimpleCollisionBox();
-    private final SimpleCollisionBox fitStandingBox = new SimpleCollisionBox();
-    private final SimpleCollisionBox fitBandBox = new SimpleCollisionBox();
     private final SimpleCollisionBox fitEntityBox = new SimpleCollisionBox();
     private final SimpleCollisionBox fitEntityScratch = new SimpleCollisionBox();
-    private double fitX, fitY, fitZ;
 
     /**
      * Player#canPlayerFitWithinBlocksAndEntitiesWhen with the player at {@code (x, y, z)}.
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean canPlayerFitWithinBlocksAndEntitiesWhen(Pose newPose, double x, double y, double z) {
-        setFitPosition(x, y, z);
-        Boolean beforePass = compensatedWorld.pistons.fitBeforePass(newPose, x, y, z);
-        if (beforePass != null) return beforePass;
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
-        return Collisions.isEmpty(this, box, y) && hasNoEntityCollision(box) && !outsideBorderCollides(box, x, z);
+        return Collisions.isEmpty(this, box, y)
+                && hasNoEntityCollision(box, new Vec3(x, y, z))
+                && !outsideBorderCollides(box, x, z);
     }
 
     /**
@@ -1517,39 +1495,22 @@ public class CultPlayer implements GrimUser {
     }
 
     /**
-     * {@link #canPlayerFitWithinBlocksAndEntitiesWhen} for the crouching pose with every border the client can hold.
-     * Call on this player's packet thread only: the query uses per-player scratch boxes.
-     */
-    public boolean crouchCertainlyFits(double x, double y, double z) {
-        return canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, x, y, z)
-                && !outsideBorderMayCollide(fitBox, x, z);
-    }
-
-    private boolean outsideBorderMayCollide(SimpleCollisionBox box, double x, double z) {
-        return !isBedrockMovement()
-                && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
-                && checkManager.getWorldBorder().mayCollide(x, z, box);
-    }
-
-    /**
-     * Whether the {@code newPose} box at the position may fit within blocks and entities: false when blocks or an
-     * entity at each of its possible positions overlap it.
+     * Whether the {@code newPose} box fits. Java uses the same exact test as vanilla pose selection; Bedrock keeps
+     * its existing candidate test.
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean mayPlayerFitWithinBlocksAndEntitiesWhen(Pose newPose, double x, double y, double z) {
-        setFitPosition(x, y, z);
+        if (!isBedrockMovement()) return canPlayerFitWithinBlocksAndEntitiesWhen(newPose, x, y, z);
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
         if (!Collisions.isEmpty(this, box, y)) return false;
         PacketEntity rootOfSelf = compensatedEntities.rootOfSelf();
         SimpleCollisionBox entityBox = fitEntityBox;
-        SimpleCollisionBox scratch = fitEntityScratch;
         List<PacketEntity> candidates = compensatedEntities.poseCollisionCandidates();
         for (int i = 0, size = candidates.size(); i < size; i++) {
             PacketEntity entity = candidates.get(i);
             if (canCollideWithForPoseCheck(rootOfSelf, entity)
-                    && collidesWithPoseBox(entity, box, entityBox, scratch)
                     && overlapsAtEachPossiblePosition(entity, box, entityBox)) {
                 return false;
             }
@@ -1557,109 +1518,30 @@ public class CultPlayer implements GrimUser {
         return true;
     }
 
-    /**
-     * Whether at some possible position of each entity the crouching box at the position fits blocks and entities while
-     * the standing box does not: the standing box is the crouching one with a band above it, so something must overlap
-     * that band without overlapping the crouching box.
-     * Call on this player's packet thread only: the query uses per-player scratch boxes.
-     */
-    public boolean mayFitOnlyCrouchingWhen(double x, double y, double z) {
-        if (!mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, x, y, z)) return false;
-        SimpleCollisionBox crouching = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                        fitBox, x, y, z, Pose.CROUCHING.width * getScale(), Pose.CROUCHING.height * getScale())
-                .expand(-1.0E-7D);
-        SimpleCollisionBox standing = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                        fitStandingBox, x, y, z, Pose.STANDING.width * getScale(), Pose.STANDING.height * getScale())
-                .expand(-1.0E-7D);
-        SimpleCollisionBox band = fitBandBox.set(
-                standing.minX, crouching.maxY, standing.minZ, standing.maxX, standing.maxY, standing.maxZ);
-        if (!Collisions.isEmpty(this, band, y)) return true;
-        PacketEntity rootOfSelf = compensatedEntities.rootOfSelf();
-        SimpleCollisionBox entityBox = fitEntityBox;
-        SimpleCollisionBox scratch = fitEntityScratch;
-        List<PacketEntity> candidates = compensatedEntities.poseCollisionCandidates();
-        for (int c = 0, size = candidates.size(); c < size; c++) {
-            PacketEntity entity = candidates.get(c);
-            if (!canCollideWithForPoseCheck(rootOfSelf, entity)
-                    || !collidesWithPoseBox(entity, standing, entityBox, scratch)) {
-                continue;
-            }
-            for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-                SimpleCollisionBox candidate = fitCandidate(entity, i, entityBox);
-                if (entityBlocksFit(candidate, band) && !entityBlocksFit(candidate, crouching)) return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * {@link #crouchCertainlyFits} where the crouching box at the position is known to be empty of blocks: only its
-     * entity and outside-border parts are left to test.
-     * Call on this player's packet thread only: the query uses per-player scratch boxes.
-     */
-    public boolean crouchFitsGivenBlocksEmpty(double x, double y, double z) {
-        setFitPosition(x, y, z);
-        SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                        fitBox, x, y, z, Pose.CROUCHING.width * getScale(), Pose.CROUCHING.height * getScale())
-                .expand(-1.0E-7D);
-        return hasNoEntityCollision(box) && !outsideBorderMayCollide(box, x, z);
-    }
-
-    /**
-     * {@link #mayFitOnlyCrouchingWhen} where {@link #mayPlayerFitWithinBlocksAndEntitiesWhen} is known to hold for the
-     * crouching pose at the position.
-     * Call on this player's packet thread only: the query uses per-player scratch boxes.
-     */
-    public boolean mayFitOnlyCrouchingGivenCrouchMayFit(double x, double y, double z) {
-        setFitPosition(x, y, z);
-        SimpleCollisionBox crouching = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                        fitBox, x, y, z, Pose.CROUCHING.width * getScale(), Pose.CROUCHING.height * getScale())
-                .expand(-1.0E-7D);
-        SimpleCollisionBox standing = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                        fitStandingBox, x, y, z, Pose.STANDING.width * getScale(), Pose.STANDING.height * getScale())
-                .expand(-1.0E-7D);
-        SimpleCollisionBox band = fitBandBox.set(
-                standing.minX, crouching.maxY, standing.minZ, standing.maxX, standing.maxY, standing.maxZ);
-        if (!Collisions.isEmpty(this, band, y)) return true;
-        PacketEntity rootOfSelf = compensatedEntities.rootOfSelf();
-        SimpleCollisionBox entityBox = fitEntityBox;
-        SimpleCollisionBox scratch = fitEntityScratch;
-        List<PacketEntity> candidates = compensatedEntities.poseCollisionCandidates();
-        for (int c = 0, size = candidates.size(); c < size; c++) {
-            PacketEntity entity = candidates.get(c);
-            if (!canCollideWithForPoseCheck(rootOfSelf, entity)
-                    || !collidesWithPoseBox(entity, standing, entityBox, scratch)) {
-                continue;
-            }
-            for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-                SimpleCollisionBox candidate = fitCandidate(entity, i, entityBox);
-                if (entityBlocksFit(candidate, band) && !entityBlocksFit(candidate, crouching)) return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean overlapsAtEachPossiblePosition(
+    private static boolean overlapsAtEachPossiblePosition(
             PacketEntity entity, SimpleCollisionBox playerBox, SimpleCollisionBox entityBox) {
         for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-            if (!entityBlocksFit(fitCandidate(entity, i, entityBox), playerBox)) return false;
+            if (!entity.possibleMovementCollisionBoxCandidate(i, entityBox).isIntersected(playerBox)) return false;
         }
         return true;
     }
 
-    private boolean hasNoEntityCollision(SimpleCollisionBox playerBox) {
+    private boolean hasNoEntityCollision(SimpleCollisionBox playerBox, Vec3 position) {
+        if (!isBedrockMovement())
+            return RootVehicleInterpolationCollision.noEntityCollision(
+                            this, compensatedEntities.getSelf(), position, playerBox)
+                    == DesyncStatus.TRUE;
         PacketEntity rootOfSelf = compensatedEntities.rootOfSelf();
         SimpleCollisionBox entityBox = fitEntityBox;
         SimpleCollisionBox scratch = fitEntityScratch;
         List<PacketEntity> candidates = compensatedEntities.poseCollisionCandidates();
         for (int i = 0, size = candidates.size(); i < size; i++) {
             PacketEntity entity = candidates.get(i);
-            if (!canCollideWithForPoseCheck(rootOfSelf, entity)
-                    || !collidesWithPoseBox(entity, playerBox, entityBox, scratch)) {
+            if (!canCollideWithForPoseCheck(rootOfSelf, entity)) {
                 continue;
             }
 
-            if (entityBlocksFit(fitBox(entity, entity.getPossibleMovementCollisionBoxes(entityBox, scratch)), playerBox)
+            if (entity.getPossibleMovementCollisionBoxes(entityBox, scratch).isIntersected(playerBox)
                     && overlapsAtAPossiblePosition(entity, playerBox, entityBox)) {
                 return false;
             }
@@ -1667,68 +1549,31 @@ public class CultPlayer implements GrimUser {
         return true;
     }
 
-    /** Whether the entity collides with this player in {@code playerBox}, which HappyGhast#canBeCollidedWith limits. */
-    private boolean collidesWithPoseBox(
-            PacketEntity entity,
-            SimpleCollisionBox playerBox,
-            SimpleCollisionBox entityBox,
-            SimpleCollisionBox scratch) {
-        if (!(entity instanceof PacketEntityHappyGhast ghast)) return true;
-        Vec3 position = new Vec3(
-                (playerBox.minX + playerBox.maxX) / 2.0D, playerBox.minY, (playerBox.minZ + playerBox.maxZ) / 2.0D);
-        return UnknownCollisionProvider.canBeCollidedWith(
-                ghast, fitBox(ghast, ghast.getPossibleMovementCollisionBoxes(entityBox, scratch)), null, position);
-    }
-
-    // Player#updatePlayerPose runs in the player's own tick, after the entities that tick before it.
-    private SimpleCollisionBox fitBox(PacketEntity entity, SimpleCollisionBox box) {
-        return entity.atScale(this, box, compensatedEntities.scaleInSelfTick(entity));
-    }
-
-    private SimpleCollisionBox fitCandidate(PacketEntity entity, int index, SimpleCollisionBox out) {
-        return fitBox(entity, entity.possibleMovementCollisionBoxCandidate(index, out));
-    }
-
-    private boolean overlapsAtAPossiblePosition(
+    private static boolean overlapsAtAPossiblePosition(
             PacketEntity entity, SimpleCollisionBox playerBox, SimpleCollisionBox entityBox) {
         for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-            if (entityBlocksFit(fitCandidate(entity, i, entityBox), playerBox)) return true;
+            if (entity.possibleMovementCollisionBoxCandidate(i, entityBox).isIntersected(playerBox)) return true;
         }
         return false;
     }
 
-    private void setFitPosition(double x, double y, double z) {
-        fitX = x;
-        fitY = y;
-        fitZ = z;
-    }
-
-    /**
-     * Whether EntityGetter#getEntityCollisions returns an entity at {@code entityBox} for the fit query box
-     * {@code fitBox}, which Player#canPlayerFitWithinBlocksAndEntitiesWhen deflated by 1.0E-7. From 1.21.11 it looks
-     * the entities up with the box inflated by 1.0E-7 again and keeps each whose box AABB#intersects it, so an
-     * overlap of any size with the pose's own box makes the pose unfit. An overlap of under 1.0E-7 per side counts
-     * only where Entity#collide cannot have left it: the entity's overlapped face moved toward the player after the
-     * collision placed the player at the query position, or no collision placed it there.
-     */
-    private boolean entityBlocksFit(SimpleCollisionBox entityBox, SimpleCollisionBox fitBox) {
-        if (isBedrockMovement() || getClientVersion().isOlderThan(ClientVersion.V_1_21_11)) {
-            return entityBox.isIntersected(fitBox);
-        }
-        if (!(entityBox.minX < fitBox.maxX + 1.0E-7D
-                && entityBox.maxX > fitBox.minX - 1.0E-7D
-                && entityBox.minY < fitBox.maxY + 1.0E-7D
-                && entityBox.maxY > fitBox.minY - 1.0E-7D
-                && entityBox.minZ < fitBox.maxZ + 1.0E-7D
-                && entityBox.maxZ > fitBox.minZ - 1.0E-7D)) {
-            return false;
-        }
-        return entityBox.isIntersected(fitBox)
-                || !checkManager.getSimulationProcessor().collidedAtEndWith(fitX, fitY, fitZ, entityBox, fitBox);
-    }
-
-    /** The box at each possible position of each entity Entity#collide stops this player against. */
+    /** The exact box of each entity Entity#collide stops a Java player against. */
     public List<SimpleCollisionBox> entityCollisionBoxes() {
+        if (!isBedrockMovement()) {
+            List<SimpleCollisionBox> boxes = new ArrayList<>();
+            var selection = new EntityCollisionSelection(this, compensatedEntities.getSelf(), new Vec3(x, y, z));
+            for (PacketEntity entity : compensatedEntities.poseCollisionCandidates()) {
+                if (!selection.mayCollide(entity)) continue;
+                // A rider outside the player's riding trees collides at the place its vehicle chain gives it.
+                SimpleCollisionBox position = compensatedEntities.isUntrackedRider(entity)
+                        ? compensatedEntities.untrackedRiderCollisionBox(entity)
+                        : entity.getClientMovementCollisionBox();
+                if (position == null) continue;
+                SimpleCollisionBox box = selection.collisionBox(entity, position);
+                if (selection.collidesAt(entity, box)) boxes.add(box);
+            }
+            return boxes;
+        }
         PacketEntity rootOfSelf = compensatedEntities.rootOfSelf();
         List<SimpleCollisionBox> boxes = new ArrayList<>();
         for (PacketEntity entity : compensatedEntities.poseCollisionCandidates()) {
@@ -1825,21 +1670,17 @@ public class CultPlayer implements GrimUser {
         //
         // This will only really activate if there's no entities around the player being tracked
         // 80 is a magic value that is roughly every other tick, we don't want to spam too many packets.
-        boolean lobby = inLobby();
-        if (!lobby && lastTransSent != 0 && lastTransSent + 80 < System.currentTimeMillis()) {
+        if (lastTransSent != 0 && lastTransSent + 80 < System.currentTimeMillis()) {
             sendTransaction(true); // send on netty thread
         }
         long now = System.nanoTime();
         // Pings flow in configuration as in play (ConfigurationProtocols registers ping and pong), so the
         // timeout runs there too.
-        if (lobby || protocolSwitchPending() || lastTransSent == 0) {
+        if (protocolSwitchPending() || lastTransSent == 0) {
             pingsHeldAt = now;
         } else if (now - Math.max(getPlayerClockAtLeast(), pingsHeldAt) > maxTransactionTime * 1e9) {
             timedOut();
         }
-
-        CultConnection client = user.getCultConnection();
-        if (client != null && client.lobby().waiting()) runSafely(client.lobby()::enterAfterClientTick);
 
         if (!CultAPI.INSTANCE.getPlayerDataManager().shouldCheck(user)) {
             CultAPI.INSTANCE.getPlayerDataManager().remove(user);
@@ -1866,45 +1707,9 @@ public class CultPlayer implements GrimUser {
                 .pollHeartbeat(playerUUID, user.getConnectionId(), System.currentTimeMillis());
     }
 
-    /** Whether the player is on a lobby server and only {@link LobbyMode}'s protection runs. Any thread. */
-    public boolean inLobby() {
-        CultConnection connection = user.getCultConnection();
-        return connection != null && connection.lobby().active();
-    }
-
-    /** The model of the player ends as it does when the client leaves the level. On the packet owner. */
-    public void lobbyEntered() {
-        getSetbackTeleportUtil().levelLeft();
-        getGhostBlockMitigator().clearLevel();
-        compensatedWorld.clearChunks();
-        compensatedWorld.clearPistonLikeState();
-        compensatedEntities.clearClientLevel();
-        checkManager.getFairReach().levelLeft();
-    }
-
-    /**
-     * The client leaves a lobby server, where no ping proved its clock, by answering a packet sent at {@code clock}.
-     * On the packet owner.
-     */
-    public void lobbyLeft(long clock) {
-        pingsHeldAt = System.nanoTime();
-        playerClockAtLeast = Math.max(playerClockAtLeast, clock);
-        // A balance that stood still would let the client send as many ticks as the lobby visit lasted.
-        checkManager.getListener(TimerCheck.class).clientReached(clock);
-        checkManager.getListener(VehicleTimer.class).clientReached(clock);
-        for (AbstractCheck check : getChecks()) {
-            if (check instanceof Check c) c.lobbyLeft();
-        }
-        clientTickEndTimeout.onTickEnd(System.nanoTime());
-    }
-
     public boolean noModifyPacketPermission = false;
     public boolean noSetbackPermission = false;
     public volatile boolean immunePermission = false;
-    /** Whether the permissions were read, so that a false one means the player lacks it. */
-    public volatile boolean permissionsRead = false;
-
-    public boolean chatBypass = false;
     public boolean healthPermission = false;
     private static final int EXEMPT_READ_INTERVAL = 20;
     private volatile boolean exemptPermission = false;
@@ -1922,7 +1727,6 @@ public class CultPlayer implements GrimUser {
         return exemptPermission;
     }
 
-    // TODO: Create a configurable timer for this
     @Override
     public void updatePermissions() {
         if (platformPlayer == null) return;
@@ -1931,7 +1735,6 @@ public class CultPlayer implements GrimUser {
             boolean noSetback = platformPlayer.hasPermission("cult.nosetback");
             boolean immune = platformPlayer.hasPermission("cult.immune");
             boolean showHealth = platformPlayer.hasPermission("cult.showhealth");
-            boolean bypassChat = platformPlayer.hasPermission("cult.chatbypass");
             boolean cultDisabled = platformPlayer.hasPermission(DISABLED_PERMISSION, false);
             boolean exempt = platformPlayer.hasPermission("cult.exempt");
 
@@ -1945,10 +1748,8 @@ public class CultPlayer implements GrimUser {
             this.noSetbackPermission = noSetback;
             this.immunePermission = immune;
             this.healthPermission = showHealth;
-            this.chatBypass = bypassChat;
             this.disabled = cultDisabled;
             this.exemptPermission = exempt;
-            this.permissionsRead = true;
         } catch (Exception e) {
             LogUtil.error("Failed to update permissions for " + getName() + "!", e);
         }
@@ -1960,14 +1761,14 @@ public class CultPlayer implements GrimUser {
     /** The network's observe-only value for this player's backend server; null where the instance's own mode applies. */
     private volatile @Nullable Boolean observeOnlySet;
     /** The mode last applied, against which a change of mode is told. */
-    private volatile boolean observeOnly =
-            NetworkModule.setting(NetSettings.OBSERVE).on();
-
+    private volatile boolean observeOnly = NetworkModule.setting(NetSettings.OBSERVE).on();
     private volatile boolean punishmentsPaused;
     public boolean spoofHealth = false;
     public boolean throwError = false;
     public boolean chunkDebug = false;
-    public boolean debugNoSlow = false;
+    // Temporary command override, owned by the player's model thread and discarded on reconnect.
+    public Vec3 debugUncertainty = Vec3.ZERO;
+    public double debugUncertaintyChancePercent = 100.0D;
     // end config
 
     public void onReload() {
@@ -1979,7 +1780,6 @@ public class CultPlayer implements GrimUser {
         spoofHealth = config.getBooleanElse("cult.networking.spoof-health", false);
     }
 
-    // TODO: Create a configurable timer for this
     @Override
     public final void reload(ConfigManager config) {
         reload(config, false);
@@ -2059,25 +1859,6 @@ public class CultPlayer implements GrimUser {
         return 0.0002;
     }
 
-    // Alright, someone at mojang decided to not send a flying packet every tick with 1.9
-    // Thanks for wasting my time to save 1 MB an hour
-    //
-    // MEANING, to get an "acceptable" 1.9+ reach check, we must only treat it like a 1.8 clients
-    // when it is acting like one and sending a packet every tick.
-    //
-    // There are two predictable scenarios where this happens:
-    // 1. The player moves more than 0.03/0.0002 blocks every tick
-    //     - This code runs after the prediction engine to prevent a false when immediately switching back to 1.9-like
-    // movements
-    //     - 3 ticks is a magic value, but it should buffer out incorrect predictions somewhat.
-    // 2. The player is in a vehicle
-    public boolean isTickingReliablyFor(int ticks) {
-        if (compensatedEntities.getSelf().inVehicle()) {
-            return true;
-        }
-        return !checkManager.getSimulationProcessor().getLastTickSkip().hasOccurredSince(ticks);
-    }
-
     @Contract(pure = true)
     public boolean usesModernJavaItemUse() {
         return !isBedrockMovement();
@@ -2089,11 +1870,11 @@ public class CultPlayer implements GrimUser {
                 : packetStateData.isSlowedByUsingItem();
     }
 
-    public ac.cult.cultac.protocol.value.Hand getClientItemUseHand() {
+    public Hand getClientItemUseHand() {
         return usesModernJavaItemUse() ? clientItemUse.hand() : packetStateData.itemInUseHand;
     }
 
-    public ac.cult.cultac.utils.latency.ClientWorldRegistries getWorldRegistries() {
+    public ClientWorldRegistries getWorldRegistries() {
         return registryState().worldRegistries(user.getCultConnection().platform()::initialWorldData);
     }
 
@@ -2102,7 +1883,7 @@ public class CultPlayer implements GrimUser {
         if (registryState == null)
             registryState = new ClientComponentRegistries(
                     bedrockState == null || !isBedrockMovement()
-                            ? ac.cult.cultac.utils.latency.ClientWorldView.RECEIVED
+                            ? ClientWorldView.RECEIVED
                             : bedrockState.worldView);
         return registryState;
     }
@@ -2111,14 +1892,38 @@ public class CultPlayer implements GrimUser {
         return checkManager.getInventory();
     }
 
-    /** Where Minecraft#tick picks this tick's digs, uses and attacks from, for a player that rides nothing. */
-    public Vec3 pickPosition() {
-        return compensatedWorld.pistons.pickPosition(new Vec3(x, y, z));
-    }
-
-    public List<Double> getPossibleEyeHeights() { // We don't return sleeping eye height
+    /** The standing, crouching and swimming eye heights at the current dimensions. */
+    public List<Double> getPoseEyeHeights() {
         double scale = dimensionScale;
         return Arrays.asList(0.4 * scale, 1.27 * scale, 1.62 * scale);
+    }
+
+    /** Whether every client tick ends with CLIENT_TICK_END, so the engine sees each pose the client acts from. */
+    public boolean knowsActingPose() {
+        return !isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+    }
+
+    /**
+     * The eye heights Entity#getEyePosition gives a pick, use or dig sent now. Minecraft#tick picks and runs
+     * handleKeybinds before Player#tick's updatePlayerPose, so a Java client whose ticks end with CLIENT_TICK_END acts
+     * from the pose its last tick left: the engine's pose, that of a client out of the swim it keeps, or that of any
+     * ride state it keeps.
+     */
+    public List<Double> getPossibleEyeHeights() {
+        if (!knowsActingPose()) return getPoseEyeHeights();
+        double eyeHeight = getEyeHeight();
+        if (!inVehicle()) {
+            Pose exit = swimState.exitPose();
+            double exitHeight = exit == null ? eyeHeight : exit.eyeHeight * dimensionScale;
+            return exitHeight == eyeHeight ? List.of(eyeHeight) : List.of(eyeHeight, exitHeight);
+        }
+        List<Double> heights = new ArrayList<>(2);
+        heights.add(eyeHeight);
+        for (Pose ridden : checkManager.getSimulationProcessor().ridePoses()) {
+            double height = ridden.eyeHeight * dimensionScale;
+            if (!heights.contains(height)) heights.add(height);
+        }
+        return heights;
     }
 
     @Override
@@ -2208,15 +2013,27 @@ public class CultPlayer implements GrimUser {
      * then handles both in one task, and the client is never in the packet's state before the proof's pong.
      */
     public boolean runAtTrailingProof(PacketSendEvent<?> event, Runnable task) {
+        return runAtTrailingProof(event, task, task);
+    }
+
+    /**
+     * As {@link #runAtTrailingProof(PacketSendEvent, Runnable)}, but {@code bundled} runs only at a proof that shares
+     * the packet's bundle, where the client applied the packet exactly before the proof's pong. Otherwise
+     * {@code unbundled} runs at the proof, or at the ping sent after it, and false is returned.
+     */
+    public boolean runAtTrailingProof(PacketSendEvent<?> event, Runnable bundled, Runnable unbundled) {
         TrackedTransaction proof = appendTrailingProofTransaction(event);
         if (proof == null) {
-            latencyUtils.addRealTimeTaskNext(task);
+            latencyUtils.addRealTimeTaskNext(unbundled);
             event.getTasksAfterSend().add(this::sendTransaction);
             return false;
         }
-        latencyUtils.addRealTimeTask(proof.transaction(), task);
         if (PacketBundlePolicy.requiresStandalone(event.getPacketType())
-                || !MovementProfiles.forPlayer(this).shouldUseBundledPacketProof(this)) return false;
+                || !MovementProfiles.forPlayer(this).shouldUseBundledPacketProof(this)) {
+            latencyUtils.addRealTimeTask(proof.transaction(), unbundled);
+            return false;
+        }
+        latencyUtils.addRealTimeTask(proof.transaction(), bundled);
         if (!event.isInsideBundle()) event.bundle();
         return true;
     }
@@ -2301,18 +2118,18 @@ public class CultPlayer implements GrimUser {
 
     @Override
     public String getBrand() {
-        var check = checkManager.getCheck(ac.cult.cultac.checks.impl.misc.ClientBrand.class);
+        var check = checkManager.getCheck(ClientBrand.class);
         return check == null ? "Unknown" : check.getBrand();
     }
 
     private volatile ClientVersion resolvedClientVersion;
 
-    public ac.cult.cultac.protocol.ProtocolVersion getObservedProtocol() {
+    public ProtocolVersion getObservedProtocol() {
         return user.getObservedProtocol();
     }
 
-    @org.jetbrains.annotations.Nullable
-    public ac.cult.cultac.protocol.ProtocolVersion getClientProtocol() {
+    @Nullable
+    public ProtocolVersion getClientProtocol() {
         return user.getCultConnection().getClientProtocol();
     }
 
@@ -2417,7 +2234,7 @@ public class CultPlayer implements GrimUser {
     }
 
     // The player's own shared-flags metadata entry as most recently sent by the server.
-    public volatile ac.cult.cultac.network.packet.EntityMetadata.Entry serverSentSelfSharedFlags;
+    public volatile EntityMetadata.Entry serverSentSelfSharedFlags;
 
     /**
      * Resends the server's shared flags for this player. The client keeps its locally predicted
@@ -2428,10 +2245,10 @@ public class CultPlayer implements GrimUser {
             if (!canSendPlayPackets()) return;
             var flags = serverSentSelfSharedFlags;
             if (flags == null) {
-                flags = ac.cult.cultac.network.packet.EntityMetadata.Entry.byteValue(
-                        ac.cult.cultac.utils.nmsutil.WatchableIndexUtil.ENTITY_SHARED_FLAGS, (byte) 0);
+                flags = EntityMetadata.Entry.byteValue(
+                        WatchableIndexUtil.ENTITY_SHARED_FLAGS, (byte) 0);
             }
-            user.write(new ac.cult.cultac.network.packet.EntityMetadata(entityID, List.of(flags)));
+            user.write(new EntityMetadata(entityID, List.of(flags)));
         });
     }
 
@@ -2458,7 +2275,8 @@ public class CultPlayer implements GrimUser {
         }
         var flags = serverSentSelfLivingFlags;
         if (flags == null) {
-            flags = EntityMetadata.Entry.byteValue(WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 0);
+            flags = EntityMetadata.Entry.byteValue(
+                    WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 0);
         }
         resendingSelfLivingFlags = true;
         try {
@@ -2469,7 +2287,7 @@ public class CultPlayer implements GrimUser {
     }
 
     @Nullable
-    public ac.cult.cultac.manager.tick.BackendTickEstimator backendTicks() {
+    public BackendTickEstimator backendTicks() {
         return user.getCultConnection().platform().backendTicks();
     }
 
@@ -2517,4 +2335,10 @@ public class CultPlayer implements GrimUser {
 
     @Getter
     private int tick;
+
+    // JOIN lobby, permissions, reliable ticks
+    public volatile boolean permissionsRead = false;
+    public boolean inLobby() { var c = user.getCultConnection(); return c != null && c.lobby().active(); }
+    public void lobbyEntered() {}
+    public void lobbyLeft(long clock) {}
 }

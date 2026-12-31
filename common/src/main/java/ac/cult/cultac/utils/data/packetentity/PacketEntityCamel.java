@@ -7,7 +7,6 @@ public class PacketEntityCamel extends PacketEntityHorse {
 
     public boolean dashing = false;
     public int dashCooldown;
-    private final DashClock dashClock;
     public boolean lastPredictedInLiquid;
     // Camel LAST_POSE_CHANGE_TICK: negative while sitting; its magnitude is the game time of the last pose change.
     public long lastPoseChangeTick;
@@ -16,14 +15,13 @@ public class PacketEntityCamel extends PacketEntityHorse {
 
     public PacketEntityCamel(CultPlayer player, int entityId, int type, double x, double y, double z, float xRot) {
         super(player, entityId, type, x, y, z, xRot);
-        dashClock = new DashClock(player);
         applyCamelAttributeDefaults();
     }
 
     private void applyCamelAttributeDefaults() {
         // Vanilla camel attribute defaults.
         this.jumpStrength = 0.42F;
-        this.movementSpeedAttribute = 0.09f;
+        defaultMovementSpeed(0.09F);
         this.stepHeightAttribute = 1.5D;
     }
 
@@ -33,31 +31,16 @@ public class PacketEntityCamel extends PacketEntityHorse {
         return true;
     }
 
-    /** {@code rejected}: the timer rejects the tick's end. */
-    public void tickDashCooldown(boolean rejected) {
+    public void tickDashCooldown() {
         if (dashing && dashCooldown < 50 && (onGround || lastPredictedInLiquid || getRiding() != null)) {
             dashing = false;
             // Camel#setDashing changes the DASH entry, and Camel#onSyncedDataUpdated sets a spent cooldown to 55.
-            if (dashCooldown == 0) startDashCooldown();
+            if (dashCooldown == 0) dashCooldown = 55;
         }
-        if (dashCooldown > 0 && (!rejected || dashClock.hasTimeForTick())) {
+        if (dashCooldown > 0) {
             dashCooldown--;
-            dashClock.count();
         }
         firstTick = false;
-    }
-
-    private void startDashCooldown() {
-        dashCooldown = 55;
-        dashClock.start();
-    }
-
-    /** Camel#executeRidersJump starts the dash. */
-    @Override
-    public void takeRidingJump() {
-        super.takeRidingJump();
-        startDashCooldown();
-        dashing = true;
     }
 
     /**
@@ -65,7 +48,7 @@ public class PacketEntityCamel extends PacketEntityHorse {
      * rider's LocalPlayer#aiStep releases it after Camel#tick, so read this after the camel's move and
      * tickDashCooldown.
      */
-    public boolean takesRidingJump(boolean onGround) {
+    public boolean takesRidingJump() {
         return hasSaddle && dashCooldown <= 0 && onGround;
     }
 
@@ -88,12 +71,15 @@ public class PacketEntityCamel extends PacketEntityHorse {
         return isCamelSitting() || isInPoseTransition(gameTime);
     }
 
-    /** Camel#tickRidden: a controller with positive zza stands a fully seated camel up at {@code gameTime}. */
-    public void tickRidden(boolean forward, long gameTime) {
-        if (forward && isCamelSitting() && !isInPoseTransition(gameTime)) {
-            actionPose = EntityPose.STANDING;
-            lastPoseChangeTick = gameTime;
-        }
+    /** Camel#tickRidden: whether a controller with positive zza stands a fully seated camel up at {@code gameTime}. */
+    public boolean standsUpInTickRidden(boolean forward, long gameTime) {
+        return forward && isCamelSitting() && !isInPoseTransition(gameTime);
+    }
+
+    /** Camel#standUp at {@code gameTime}. Its pose change refreshes the camel's dimensions at once. */
+    public void standUp(long gameTime) {
+        actionPose = EntityPose.STANDING;
+        lastPoseChangeTick = gameTime;
     }
 
     /** Camel#standUpInstantly, which Camel#tick runs on the client for a sitting camel in water. */
@@ -104,7 +90,9 @@ public class PacketEntityCamel extends PacketEntityHorse {
 
     /** Camel#onSyncedDataUpdated: every DASH entry after the first tick sets a spent dash cooldown to 55. */
     public void setDashingFromMetadata(boolean dashing) {
-        if (!firstTick && dashCooldown == 0) startDashCooldown();
+        if (!firstTick && dashCooldown == 0) {
+            dashCooldown = 55;
+        }
         this.dashing = dashing;
     }
 }

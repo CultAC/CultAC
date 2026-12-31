@@ -6,7 +6,6 @@ import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.latency.ClientInterpolationOptIn;
 import ac.cult.cultac.utils.latency.ClientPlacedBlock;
-import ac.cult.cultac.utils.latency.UntrackedDisplays;
 import ac.cult.reload.api.HostContext;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.util.ArrayList;
@@ -85,7 +84,7 @@ public class BaseConfigManager {
     @Getter
     private boolean disablePongCancelling;
 
-    /** {@code track-display-entities}; see {@link UntrackedDisplays}. */
+    /** {@code track-display-entities}; see UntrackedDisplays. */
     @Getter
     private volatile boolean trackDisplayEntities;
 

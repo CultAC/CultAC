@@ -69,6 +69,8 @@ public record BedrockTravelInput(
 
     public enum ScaffoldingVerticalBranch {
         SOURCE,
-        DESCEND
+        DESCEND,
+        /** The descent of a held jump that launches from another block the box stands on. */
+        DESCEND_JUMPING
     }
 }

@@ -14,8 +14,9 @@ public final class BedrockCollisionProbe {
             PlayerDimensionsState dimensions,
             Vec3d attemptedDelta,
             boolean canStep,
-            double maxUpStep) {
-        Query query = query(previousState, blockWorld, dimensions, attemptedDelta, canStep, maxUpStep);
+            double maxUpStep,
+            boolean flying) {
+        Query query = query(previousState, blockWorld, dimensions, attemptedDelta, canStep, maxUpStep, flying);
         if (query == null) {
             return Result.NONE;
         }
@@ -32,8 +33,9 @@ public final class BedrockCollisionProbe {
             PlayerDimensionsState dimensions,
             Vec3d attemptedDelta,
             boolean canStep,
-            double maxUpStep) {
-        Query query = query(previousState, blockWorld, dimensions, attemptedDelta, canStep, maxUpStep);
+            double maxUpStep,
+            boolean flying) {
+        Query query = query(previousState, blockWorld, dimensions, attemptedDelta, canStep, maxUpStep, flying);
         if (query == null) {
             return attemptedDelta == null ? Vec3d.ZERO : attemptedDelta;
         }
@@ -46,7 +48,8 @@ public final class BedrockCollisionProbe {
             PlayerDimensionsState dimensions,
             Vec3d attemptedDelta,
             boolean canStep,
-            double maxUpStep) {
+            double maxUpStep,
+            boolean flying) {
         if (previousState == null
                 || blockWorld == null
                 || blockWorld.isEmpty()
@@ -54,19 +57,9 @@ public final class BedrockCollisionProbe {
                 || attemptedDelta == null) {
             return null;
         }
-        BedrockEntityMove.CollisionMove move =
-                BedrockEntityMove.collide(previousState, attemptedDelta, blockWorld, dimensions, canStep, maxUpStep);
+        BedrockEntityMove.CollisionMove move = BedrockEntityMove.collide(
+                previousState, attemptedDelta, blockWorld, dimensions, canStep, maxUpStep, flying);
         return new Query(move, canStep ? move.selectedMove() : move.baseMove());
-    }
-
-    public static HorizontalContactAxes horizontalContactAxes(
-            Vec3d feet, BlockCollisionWorld blockWorld, PlayerDimensionsState dimensions) {
-        if (feet == null || blockWorld == null || blockWorld.isEmpty() || dimensions == null) {
-            return HorizontalContactAxes.NONE;
-        }
-        BedrockBlockCollisionResolver.HorizontalContactAxes axes = BedrockBlockCollisionResolver.horizontalContactAxes(
-                feet, BedrockCollisionSweep.collisionObstacles(blockWorld), dimensions, blockWorld.coordinateFrame());
-        return new HorizontalContactAxes(axes.xContact(), axes.zContact());
     }
 
     private static Result fromStepClearedMove(
@@ -106,10 +99,6 @@ public final class BedrockCollisionProbe {
             boolean yNegCollision,
             double yResult) {
         private static final Result NONE = new Result(false, 0.0D, false, 0.0D, false, false, 0.0D);
-    }
-
-    public record HorizontalContactAxes(boolean xContact, boolean zContact) {
-        private static final HorizontalContactAxes NONE = new HorizontalContactAxes(false, false);
     }
 
     private record Query(BedrockEntityMove.CollisionMove move, BedrockCollisionSweep.MoveResult selectedMove) {}

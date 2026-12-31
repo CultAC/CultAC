@@ -2,24 +2,20 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.checks.Check;
-import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.RecordedInput;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
-import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoSneakSlow;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
-import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaTravelInputs;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
-import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
-import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.StuckEdgeData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
@@ -30,20 +26,15 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
-import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 
 public class HorizontalAnalyzer implements EngineCheck {
     public static final double HORIZONTAL_INPUT_UNCERTAINTY = 0.001D;
-    private static final double MAX_ANGLE = 7.0D;
-    // Key directions are 45 degrees apart.
-    private static final double NO_KEY_ANGLE = 45.0D;
     // Read only within one handleResult call on the owning player's thread; never stored.
     private final SimpleCollisionBox crawlBox = new SimpleCollisionBox();
     private final double[] theoreticalInput = new double[2];
-    private final ReportedKeyInput.Scratch keyInputScratch = new ReportedKeyInput.Scratch();
 
     public void handleResult(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         if (result.getProfileResult(BedrockPredictionResult.class) != null) {
@@ -51,7 +42,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         }
         PacketEntity vehicle = result.getSimulationContext().getVehicle();
         if (result.getSimulationContext().usesFallFlyingMovement()
-                && !result.getSimulationContext().getWorldData().mustBeInLiquid()) {
+                && !result.getSimulationContext().getWorldData().isInLiquid()) {
             return;
         }
         if (vehicle != null) {
@@ -60,8 +51,10 @@ public class HorizontalAnalyzer implements EngineCheck {
 
         float playerSpeed = result.getSimulationContext().getMaxSpeed(player);
         // ClientSprintState decides whether the sprint speed is available for this tick's travel branches
-        double sprintMultiplier =
-                playerSpeed > 0 ? result.getSimulationContext().getMaxSprintInputSpeed(player, result.getInitialStartingVel()) / playerSpeed : 1.3D;
+        double sprintMultiplier = playerSpeed > 0
+                ? result.getSimulationContext().getMaxSprintInputSpeed(player, result.getInitialStartingVel())
+                        / playerSpeed
+                : 1.3D;
 
         Vec3 target = result.getTarget();
 
@@ -69,6 +62,30 @@ public class HorizontalAnalyzer implements EngineCheck {
         Vec3 closestForSpeed = result.getAcceptedClosestToTarget();
         double horizDiffX = target.x - closestForSpeed.x;
         double horizDiffZ = target.z - closestForSpeed.z;
+        var pass = JavaMovementEngine.passAfterTravel(result);
+        // A moving face can hide travel input on its axis. Measure the independently replayed input there;
+        // the engine still requires the report to reach the exact face after that travel.
+        boolean exactInput = JavaTravelInputs.isExact(result.getInitialStartingVel());
+        if (exactInput && sprintHasForwardImpulse(result.getSimulationContext())) {
+            // The refactored travel already consumed moveRelative's input, so its residual cannot show direction.
+            // LocalPlayer#shouldStopRunSprinting requires forward impulse before that travel, even in the air.
+            double sprintOffset = distanceToForwardImpulse(
+                    new SimpleCollisionBox(0, 0, 0, 0, 0, 0),
+                    Vec3.ZERO,
+                    result.getInitialStartingVel().getTravelInput(),
+                    result.getSimulationContext().getXRot(),
+                    result.getSimulationContext().getVersion());
+            if (sprintOffset > HORIZONTAL_INPUT_UNCERTAINTY) {
+                result.addFlag(
+                        player.checkManager.getListener(OmniSprint.class),
+                        () -> NumFormatter.formatNumberStandard(sprintOffset),
+                        sprintOffset);
+            }
+        }
+        if (pass != null && !exactInput) {
+            if (pass.result().fixedX()) horizDiffX = pass.input().x;
+            if (pass.result().fixedZ()) horizDiffZ = pass.input().z;
+        }
 
         getBestTheoreticalPlayerInput(
                 theoreticalInput,
@@ -95,14 +112,17 @@ public class HorizontalAnalyzer implements EngineCheck {
 
         // A player cannot move more than 0.98 "input" in a single direction
         // A player cannot move more than a total of 1 "input" in a single tick
-        double speedFlagAmount = getHorizontalInputFlagAmount(
-                absInputX,
-                absInputZ,
-                playerSpeed,
-                sprintMultiplier,
-                result.getSimulationContext().isInputLimitedToFluidSpeed(player));
+        // Entity#move has already consumed this candidate's exact moveRelative input and clipped it.
+        // A residual cannot spend another walking-speed allowance after that collision.
+        double speedFlagAmount = exactInput
+                ? Math.max(0.0D, Math.hypot(horizDiffX, horizDiffZ) - 1.0E-5D)
+                : getHorizontalInputFlagAmount(
+                        absInputX,
+                        absInputZ,
+                        playerSpeed,
+                        sprintMultiplier,
+                        result.getSimulationContext().getWorldData().isInLiquid());
 
-        result.inputMiss(speedExcess(absInputX, absInputZ, playerSpeed * sprintMultiplier));
         if (speedFlagAmount > 0.0D) {
             result.addFlag(
                     speedOrStrafe,
@@ -111,27 +131,18 @@ public class HorizontalAnalyzer implements EngineCheck {
                     speedFlagAmount);
         }
 
-        double keysOffset = ReportedKeyInput.offset(player, result, lastResult, keyInputScratch);
-        result.inputMiss(keyInputScratch.nearest());
-        if (keysOffset > HORIZONTAL_INPUT_UNCERTAINTY) {
-            KnownInput keys = player.packetStateData.knownInput;
-            result.addFlag(
-                    player.checkManager.getListener(InputKeys.class),
-                    new RecordedInput(keysOffset, keys),
-                    keysOffset);
-        }
-
-        // TODO: If we want to, require sent a sneaking packet in the last tick to allow tick skip exempt
-        boolean isSlowed = result.getSimulationContext().isLastSneaking()
-                && !result.getInitialStartingVel().isTickSkip();
+        boolean isSlowed = result.getSimulationContext().isLastSneaking();
         Vec3 from = result.getSimulationContext().getStart();
 
         // The logic is that if the player has collisions above this, they will simply go into swimming position
-        SimpleCollisionBox oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                        crawlBox, from.x, from.y, from.z, 0.6f, 0.6f)
-                .expand(-SimpleCollisionBox.COLLISION_EPSILON);
-        if (!player.checkManager.getSimulationProcessor().getStepCollisionMemo().isEmpty(player, oldBox)) {
-            isSlowed = false;
+        if (isSlowed) {
+            SimpleCollisionBox oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                            crawlBox, from.x, from.y, from.z, 0.6f, 0.6f)
+                    .expand(-SimpleCollisionBox.COLLISION_EPSILON);
+            isSlowed = player.checkManager
+                    .getSimulationProcessor()
+                    .getStepCollisionMemo()
+                    .isEmpty(player, oldBox);
         }
         if (player.inVehicle()) isSlowed = false;
         // LocalPlayer#aiStep crouches only a player not flying before its toggle; a flyer still moves slowly crawling.
@@ -139,35 +150,25 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (FlightToggle.flyingBeforeAiStep(player) && pose != Pose.SWIMMING && pose != Pose.FALL_FLYING) {
             isSlowed = false;
         }
-        // Entity#updateSwimming can start above the surface while the feet block still contains water.
-        // LocalPlayer#aiStep then skips crouching even if it stops sprinting before travel. A previous
-        // swimming or fall-flying pose can still slow the input through Entity#isVisuallyCrawling.
-        if (isSlowed
-                && pose != Pose.SWIMMING
-                && pose != Pose.FALL_FLYING
-                && result.getSimulationContext().getWorldData().isSwimming()
-                && !result.getSimulationContext().getWorldData().isSwimMayHaveEnded()) {
-            isSlowed = false;
-        }
         // LocalPlayer#aiStep crouches only where the crouching pose fits blocks and entities such as boats
         // (Player#canPlayerFitWithinBlocksAndEntitiesWhen); a player that does not crouch is slowed only crawling.
         if (isSlowed
                 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_14)
                 && pose != Pose.SWIMMING
-                && !player.crouchCertainlyFits(from.x, from.y, from.z)) {
+                && !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)) {
             isSlowed = false;
         }
         // LocalPlayer#aiStep crouches a player in water only when Entity#updateSwimming, which needs the sprint flag,
         // left it not swimming and the crouching pose fits; Entity#isVisuallyCrawling never slows it in water.
         if (isSlowed
-                && result.getSimulationContext().getWorldData().getInWater() != DesyncStatus.FALSE
+                && result.getSimulationContext().getWorldData().isInWater()
                 && (player.sprintState.flagBeforeAiStep()
-                        || !player.crouchCertainlyFits(from.x, from.y, from.z))) {
+                        || !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z))) {
             isSlowed = false;
         }
         // FluidPush grants the on-foot current as a radius around the prediction, which does not keep the residual
         // inside the sneaking input square.
-        if (result.getSimulationContext().getWorldData().getInFlowingLiquid() != DesyncStatus.FALSE) isSlowed = false;
+        if (result.getSimulationContext().getWorldData().isInFlowingLiquid()) isSlowed = false;
 
         if (isSlowed && !player.isFlying && player.usesModernJavaItemUse()) {
             result.setSneakingInputMultiplier(
@@ -179,38 +180,21 @@ public class HorizontalAnalyzer implements EngineCheck {
                     playerSpeed,
                     sprintMultiplier,
                     player.compensatedEntities.getSelf().sneakingSpeed.value());
-            MovementTrace trace = result.getValidMovements().getClosestTrace();
-            SneakEdgeBackoff.Shifted backedOff =
-                    trace == null ? null : trace.position().firstInLineage(SneakEdgeBackoff.Shifted.class);
-            if (backedOff != null) {
-                maxDirLength = Math.min(
-                        maxDirLength,
-                        getSneakingMaxInputAxis(
-                                backedOff.inputSpeed(),
-                                1.0D,
-                                player.compensatedEntities.getSelf().sneakingSpeed.value()));
-            }
-            Vec3 clampRemoved = trace == null
-                    ? null
-                    : ClientHorizontalCollision.climbableClampRemoved(result.getSimulationContext(), trace);
-            int climbX = climbClampedSide(clampRemoved, target.x);
-            int climbZ = climbClampedSide(clampRemoved, target.z);
             double requiredAxis = Math.min(
                     Math.max(absInputX, absInputZ),
                     minimumClippedInputAxis(
-                            climbX != 0 ? horizDiffX - clampRemoved.x : horizDiffX,
-                            climbZ != 0 ? horizDiffZ - clampRemoved.z : horizDiffZ,
+                            horizDiffX,
+                            horizDiffZ,
                             result.getSimulationContext().getXRot(),
                             result.getSimulationContext().getVersion(),
                             result.getCollideAxisData(),
                             target,
                             preCollisionMovement(result),
-                            touchedFaces(player, result, Collisions.Axis.X) | faces(climbX),
-                            touchedFaces(player, result, Collisions.Axis.Z) | faces(climbZ)));
+                            touchedFaces(player, result, Collisions.Axis.X),
+                            touchedFaces(player, result, Collisions.Axis.Z)));
             speedFlagAmount = requiredAxis - maxDirLength;
 
             if (speedFlagAmount > 0.001) {
-                result.inputMiss(speedFlagAmount);
                 result.addFlag(
                         player.checkManager.getListener(NoSneakSlow.class),
                         () -> NumFormatter.formatNumberStandard(minimumInputX) + " "
@@ -225,7 +209,12 @@ public class HorizontalAnalyzer implements EngineCheck {
 
         // From here on are checks we cannot do if the player doesn't have inputs, is sneaking, or is colliding with a
         // wall
+        // A piston can move the player away from the wall that clipped the travel. The packet's net
+        // direction then probes the other side; retain Entity#move's exact collision from that travel.
         if (inputScaledToSpeed < 0.01
+                || pass != null && pass.travelHorizontalCollision()
+                || result.getCollideAxisData().getX().isLikelyCollide()
+                || result.getCollideAxisData().getZ().isLikelyCollide()
                 || (lastOnEdge != null && lastOnEdge.isOnEdge())
                 || (lastResult != null
                         && lastResult
@@ -234,35 +223,17 @@ public class HorizontalAnalyzer implements EngineCheck {
                                 .getClimbing()
                                 .determineOptimistically())) return;
 
-        SimpleCollisionBox starts = withClampedInput(
-                result,
-                result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(),
-                playerSpeed * sprintMultiplier);
         double playerAngle = normalizeAngle(result.getSimulationContext().getXRot());
-        ExternalMovementUncertainty.ShoveEnd shoveEnd =
-                ExternalMovementUncertainty.afterShove(player, result, lastResult, starts);
-        List<Vec3> cutInputs = shoveEnd.atBlock()
-                ? ReportedKeyInput.travelInputsFrom(player, result, lastResult, shoveEnd.position())
-                : null;
-        boolean collidesX = result.getCollideAxisData().getX().isLikelyCollide();
-        boolean collidesZ = result.getCollideAxisData().getZ().isLikelyCollide();
-        if (collidesX || collidesZ) {
-            // angleToCutInput judges a cut input only at the blocks the shove's travel ends at.
-            if (cutInputs != null
-                    && (!collidesX || shoveEnd.blockX() != 0)
-                    && (!collidesZ || shoveEnd.blockZ() != 0)) flagCutInput(player, result, cutInputs, shoveEnd, target);
-            return;
-        }
+        AngleResult angleResult = inputAngleRange(result, target, playerAngle);
 
-        if (sprintHasForwardImpulse(result.getSimulationContext())) {
+        if (!exactInput && sprintHasForwardImpulse(result.getSimulationContext())) {
             double sprintOffset = distanceToForwardImpulse(
-                    starts,
+                    result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(),
                     closestForSpeed,
-                    target,
+                    pass == null ? target : target.subtract(pass.movement()),
                     result.getSimulationContext().getXRot(),
                     result.getSimulationContext().getVersion());
             if (sprintOffset > HORIZONTAL_INPUT_UNCERTAINTY) {
-                result.inputMiss(sprintOffset);
                 result.addFlag(
                         player.checkManager.getListener(OmniSprint.class),
                         () -> NumFormatter.formatNumberStandard(sprintOffset),
@@ -271,14 +242,14 @@ public class HorizontalAnalyzer implements EngineCheck {
         }
 
         final Check angleCheck = player.checkManager.getAngleCheck();
-        if (cutInputs != null) {
-            flagCutInput(player, result, cutInputs, shoveEnd, target);
-        } else if (starts.isHorizEmpty()) {
+        if (result.getValidMovements()
+                .getCollisionIgnoredMaxStartingVelExtents()
+                .isHorizEmpty()) {
             double absX = Math.abs(minimumInputX);
             double absZ = Math.abs(minimumInputZ);
 
             double distToValid = Math.min(Math.min(Math.abs(absX - absZ), absX), absZ);
-            if (distToValid > 0.01) { // More lenient than it must be.
+            if (distToValid > 0.01) {
                 result.addFlag(
                         angleCheck,
                         () -> "1: " + NumFormatter.formatNumberStandard(distToValid),
@@ -286,32 +257,16 @@ public class HorizontalAnalyzer implements EngineCheck {
             }
         } else {
             // Angle check - make sure the player isn't moving in (0.8, 0.2) for example
-            AngleResult angleResult =
-                    getAngleRange(openAtBlocks(shoveEnd, result.getHorizontalInputRadius()), target, playerAngle);
             double distanceToValid =
                     minDistanceToValidMovementAngle(angleResult.getMinAngle(), angleResult.getMaxAngle());
 
-            if (distanceToValid > MAX_ANGLE) { // Highly lenient but sane threshold
+            if (distanceToValid > 7) {
                 result.addFlag(
                         angleCheck,
                         () -> "2: " + NumFormatter.formatNumberStandard(distanceToValid),
                         distanceToValid / 500); // Not that bad to flag
             }
         }
-    }
-
-    private static void flagCutInput(
-            CultPlayer player,
-            PredictionResult result,
-            List<Vec3> inputs,
-            ExternalMovementUncertainty.ShoveEnd shoveEnd,
-            Vec3 target) {
-        double distanceToKeys = angleToCutInput(inputs, shoveEnd, target);
-        if (distanceToKeys <= MAX_ANGLE) return;
-        result.addFlag(
-                player.checkManager.getAngleCheck(),
-                () -> "3: " + NumFormatter.formatNumberStandard(distanceToKeys),
-                distanceToKeys / 500);
     }
 
     static boolean sprintHasForwardImpulse(SimulationContext context) {
@@ -400,7 +355,7 @@ public class HorizontalAnalyzer implements EngineCheck {
 
     /** The flag amount for the horizontal input {@code (absX, 0, absZ)}. */
     static double getHorizontalInputFlagAmount(
-            double absX, double absZ, double playerSpeed, double sprintMultiplier, boolean fluidSpeed) {
+            double absX, double absZ, double playerSpeed, double sprintMultiplier, boolean mustBeInLiquid) {
         double magnitude = Math.sqrt(absX * absX + absZ * absZ);
         // Entity#getInputVector scales the input by the speed, so it moves nothing at speed 0
         if (playerSpeed == 0) {
@@ -409,15 +364,10 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (magnitude > playerSpeed * (sprintMultiplier + HORIZONTAL_INPUT_UNCERTAINTY)) {
             return magnitude;
         }
-        double sprinting = fluidSpeed ? 1.0D : sprintMultiplier;
+        double sprinting = mustBeInLiquid ? 1.0D : sprintMultiplier;
         double maxSpeedInOneDirection = playerSpeed * sprinting * 0.98D;
         double axisExcess = Math.max(absX - maxSpeedInOneDirection, absZ - maxSpeedInOneDirection);
         return axisExcess > HORIZONTAL_INPUT_UNCERTAINTY ? axisExcess : 0.0D;
-    }
-
-    /** How far an input lies past {@code maxSpeed} in length, or past 0.98 of it along one key axis. */
-    static double speedExcess(double absX, double absZ, double maxSpeed) {
-        return Math.max(Math.hypot(absX, absZ) - maxSpeed, Math.max(absX, absZ) - maxSpeed * 0.98D);
     }
 
     // LocalPlayer#modifyInput scales the normalized input by 0.98F and sneaking_speed
@@ -435,67 +385,22 @@ public class HorizontalAnalyzer implements EngineCheck {
         return minDistance;
     }
 
-    /** The shoved starts, open by {@code input} against each block the travel ends at. */
-    private static SimpleCollisionBox openAtBlocks(ExternalMovementUncertainty.ShoveEnd end, double input) {
-        if (!end.atBlock()) return end.starts();
-        SimpleCollisionBox open = end.starts().copy();
-        if (end.blockX() > 0) open.minX -= input;
-        if (end.blockX() == -1 || end.blockX() == 2) open.maxX += input;
-        if (end.blockZ() > 0) open.minZ -= input;
-        if (end.blockZ() == -1 || end.blockZ() == 2) open.maxZ += input;
-        return open;
-    }
-
-    /**
-     * The least angle in degrees any of {@code inputs} must turn by to end at {@code target}, at most {@link
-     * #NO_KEY_ANGLE}. Entity#collide cuts only the part of an input toward the block, so its part along the block is
-     * the one the client moved.
-     */
-    static double angleToCutInput(List<Vec3> inputs, ExternalMovementUncertainty.ShoveEnd end, Vec3 target) {
-        SimpleCollisionBox starts = end.starts();
-        boolean x = end.blockX() != 0;
-        int block = x ? end.blockX() : end.blockZ();
-        double sign = block == -1 ? -1.0D : 1.0D;
-        double toward = x
-                ? block == -1 ? starts.minX - target.x : target.x - starts.maxX
-                : block == -1 ? starts.minZ - target.z : target.z - starts.maxZ;
-        if (block == 2) toward = Double.NEGATIVE_INFINITY;
-        double low = x ? target.z - starts.maxZ : target.x - starts.maxX;
-        double high = x ? target.z - starts.minZ : target.x - starts.minX;
-        int beside = x ? end.blockZ() : 0;
-        if (beside == -1 || beside == 2) low = Double.NEGATIVE_INFINITY;
-        if (beside > 0) high = Double.POSITIVE_INFINITY;
-
-        double best = NO_KEY_ANGLE;
-        for (Vec3 input : inputs) {
-            double length = Math.sqrt(input.x * input.x + input.z * input.z);
-            if (low > length + HORIZONTAL_INPUT_UNCERTAINTY || high < -length - HORIZONTAL_INPUT_UNCERTAINTY) continue;
-            if (length == 0.0D) {
-                if (toward <= HORIZONTAL_INPUT_UNCERTAINTY) return 0.0D;
-                continue;
-            }
-            // 0 is straight at the block, 90 along it and 180 straight away from it.
-            double from = Math.toDegrees(Math.atan2(x ? input.z : input.x, sign * (x ? input.x : input.z)));
-            double lowest = Math.toDegrees(Math.asin(CultMath.clamp(low / length, -1.0D, 1.0D)));
-            double highest = Math.toDegrees(Math.asin(CultMath.clamp(high / length, -1.0D, 1.0D)));
-            for (int away = 0; away < 2; away++) {
-                double angle = away == 0 ? from : from < 0 ? -180.0D - from : 180.0D - from;
-                double nearest = CultMath.clamp(angle, lowest, highest);
-                double reach = length * Math.cos(Math.toRadians(nearest));
-                if ((away == 0 ? reach : -reach) + HORIZONTAL_INPUT_UNCERTAINTY < toward) continue;
-                best = Math.min(best, Math.abs(angle - nearest));
-            }
-        }
-        return best;
-    }
-
-    private double normalizeAngle(double angle) {
+    private static double normalizeAngle(double angle) {
         angle = angle % 360;
         if (angle < 0) angle += 360;
         return angle;
     }
 
-    private AngleResult getAngleRange(SimpleCollisionBox startingPoint, Vec3 target, double playerAngle) {
+    static AngleResult inputAngleRange(PredictionResult result, Vec3 target, double playerAngle) {
+        // The extents contain the travel's input-free movement. Level#tickBlockEntities subsequently
+        // adds position-only movement, so Entity#moveRelative's direction is measured before that pass.
+        var pass = JavaMovementEngine.passAfterTravel(result);
+        if (pass != null) target = target.subtract(pass.movement());
+        return getAngleRange(
+                result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(), target, playerAngle);
+    }
+
+    private static AngleResult getAngleRange(SimpleCollisionBox startingPoint, Vec3 target, double playerAngle) {
         double minAngle = Double.MAX_VALUE;
         double maxAngle = -Double.MAX_VALUE;
 
@@ -533,7 +438,7 @@ public class HorizontalAnalyzer implements EngineCheck {
 
     @AllArgsConstructor
     @Data
-    private static class AngleResult {
+    static class AngleResult {
         double minAngle;
         double maxAngle;
     }
@@ -586,139 +491,71 @@ public class HorizontalAnalyzer implements EngineCheck {
                 MAX_INPUT_AXIS);
     }
 
+    /** The {@link InputClip} of the result's accepted movement and collisions, or null when no wall clips its input. */
+    static InputClip inputClip(PredictionResult result) {
+        if (result.getCollideAxisData() == null) return null;
+        Vec3 target = result.getTarget();
+        // A candidate holding its exact input already moved by it; measure the input from the movement without it.
+        Vec3 input = result.getInitialStartingVel() == null
+                        || result.getInitialStartingVel().getTravelInput() == null
+                ? Vec3.ZERO
+                : result.getInitialStartingVel().getTravelInput();
+        Vec3 closest = result.getAcceptedClosestToTarget().subtract(input);
+        Vec3 preCollisionMovement = preCollisionMovement(result);
+        if (preCollisionMovement != null) preCollisionMovement = preCollisionMovement.subtract(input);
+        return InputClip.of(
+                target.x - closest.x,
+                target.z - closest.z,
+                result.getSimulationContext().getXRot(),
+                result.getSimulationContext().getVersion(),
+                result.getCollideAxisData(),
+                target,
+                preCollisionMovement,
+                touchedFaces(result.getPlayer(), result, Collisions.Axis.X),
+                touchedFaces(result.getPlayer(), result, Collisions.Axis.Z));
+    }
+
     /**
      * The faces on {@code axis}, bit {@link #POSITIVE_FACE} and bit {@link #NEGATIVE_FACE}, that the box of the
      * accepted move ends against and that the move on that axis goes toward, when the probe likely collides on that
-     * axis without a side, or at a face the move passes. Entity#collide clips any further move into such a face to
-     * nothing, and clips a move toward a face to no less than -1.0E-7 (VoxelShape#collideX, VoxelShape.java:265-266).
-     * It clips x and z in the box it has moved on y, so a rise takes the move over a face the probe meets at the
-     * start's height, to a wall that the later of the two axes may leave before the move ends.
+     * axis without a side. Entity#collide clips any further move into such a face to nothing, and clips a move toward
+     * a face to no less than -1.0E-7 (VoxelShape#collideX, VoxelShape.java:265-266).
      */
     static int touchedFaces(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
         CollideAxisData collide = result.getCollideAxisData();
         CollideAxisData.CollideResult axisCollide =
                 collide == null ? null : axis == Collisions.Axis.X ? collide.getX() : collide.getZ();
-        if (axisCollide == null || !axisCollide.isLikelyCollide()) return 0;
-        if (axisCollide.getSide() == 0) return flushFaces(player, result, axis) | flushFacesAtEnd(player, result, axis);
-        double moved = axis == Collisions.Axis.X ? result.getTarget().x : result.getTarget().z;
-        double past = axisCollide.getSide() * (moved - axisCollide.getResult());
-        if (!(past > SimpleCollisionBox.COLLISION_EPSILON)) return 0;
-        int clipped = endsPast(axisCollide, result, axis) ? faces(axisCollide.getSide()) : 0;
-        return clipped | flushFaces(player, result, axis);
-    }
-
-    /** Whether the target passes the probed face and ends with the accepted move, which Entity#collide clipped. */
-    private static boolean endsPast(
-            CollideAxisData.CollideResult collide, PredictionResult result, Collisions.Axis axis) {
-        Vec3 end = result.getAcceptedClosestToTarget();
-        Vec3 whole = preCollisionMovement(result);
-        if (end == null || whole == null) return false;
-        Vec3 target = result.getTarget();
-        double moved = axis == Collisions.Axis.X ? target.x : target.z;
-        double accepted = axis == Collisions.Axis.X ? end.x : end.z;
-        double wanted = axis == Collisions.Axis.X ? whole.x : whole.z;
-        return reachesPast(collide, moved)
-                && Math.abs(moved - accepted) <= SimpleCollisionBox.COLLISION_EPSILON
-                && collide.getSide() * (wanted - accepted) > SimpleCollisionBox.COLLISION_EPSILON;
-    }
-
-    /**
-     * The faces on {@code axis}, bit {@link #POSITIVE_FACE} and bit {@link #NEGATIVE_FACE}, that the box of the
-     * accepted move ends against and that the move on that axis goes toward or stops at.
-     */
-    static int flushFaces(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
         MovementTrace trace = result.getValidMovements() == null
                 ? null
                 : result.getValidMovements().getClosestTrace();
-        if (player == null || result.getSimulationContext() == null || trace == null) return 0;
-        return flushFaces(
-                player,
-                result.getSimulationContext().getFromActualPose().copy().offset(trace.position()),
-                axis == Collisions.Axis.X ? trace.position().x : trace.position().z,
-                axis);
-    }
-
-    /**
-     * {@link #flushFaces(CultPlayer, PredictionResult, Collisions.Axis)} where the reported travel ends: the accepted
-     * move lacks the key input that took the travel to a face the probe could not place.
-     */
-    private static int flushFacesAtEnd(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
-        MovementTrace trace = result.getValidMovements() == null
-                ? null
-                : result.getValidMovements().getClosestTrace();
-        if (player == null || result.getSimulationContext() == null || trace == null) return 0;
-        Vec3 end = result.getSimulationContext().getPacketMovement();
-        Vec3 shove = trace.collisionBaseOffset();
-        Vec3 travel = end.subtract(shove);
-        if (player.compensatedWorld.pistons.reportsAfterBlockEntities()) end = travel;
-        return flushFaces(
-                player,
-                result.getSimulationContext().getFromActualPose().copy().offset(end),
-                axis == Collisions.Axis.X ? travel.x : travel.z,
-                axis);
-    }
-
-    private static int flushFaces(CultPlayer player, SimpleCollisionBox box, double moved, Collisions.Axis axis) {
-        double probe = SimpleCollisionBox.COLLISION_EPSILON;
-        CollisionBoxPool pool = CollisionBoxPool.current();
-        int mark = pool.mark();
-        int boxMark = pool.markBoxes();
-        try {
-            List<SimpleCollisionBox> colliders = player.entityCollisionBoxes();
-            SimpleCollisionBox query = axis == Collisions.Axis.X
-                    ? pool.copyOf(box).expand(2 * probe, 0.0D, 0.0D)
-                    : pool.copyOf(box).expand(0.0D, 0.0D, 2 * probe);
-            Collisions.getCollisionBoxes(player, query, colliders, false, box.minY, pool);
-            int faces = 0;
-            if (moved >= -probe
-                    && Collisions.collideAxis(probe, box, colliders, axis, SimpleCollisionBox.AxisEpsilon.JAVA)
-                            != probe) {
-                faces |= POSITIVE_FACE;
-            }
-            if (moved <= probe
-                    && Collisions.collideAxis(-probe, box, colliders, axis, SimpleCollisionBox.AxisEpsilon.JAVA)
-                            != -probe) {
-                faces |= NEGATIVE_FACE;
-            }
-            return faces;
-        } finally {
-            pool.release(mark);
-            pool.releaseBoxes(boxMark);
+        if (player == null
+                || result.getSimulationContext() == null
+                || trace == null
+                || axisCollide == null
+                || !axisCollide.isLikelyCollide()
+                || axisCollide.getSide() != 0) {
+            return 0;
         }
-    }
-
-    /**
-     * {@code starts} with the part of the input that LivingEntity#handleOnClimbable's clamp hides, which it takes off the
-     * sum of the starting velocity and the input.
-     */
-    private static SimpleCollisionBox withClampedInput(
-            PredictionResult result, SimpleCollisionBox starts, double inputSpeed) {
-        MovementTrace trace = result.getValidMovements().getClosestTrace();
-        Vec3 removed = trace == null
-                ? null
-                : ClientHorizontalCollision.climbableClampRemoved(result.getSimulationContext(), trace);
-        int x = climbClampedSide(removed, result.getTarget().x);
-        int z = climbClampedSide(removed, result.getTarget().z);
-        if (x == 0 && z == 0) return starts;
-        SimpleCollisionBox widened = starts.copy();
-        double awayX = x == 0 ? 0.0D : Math.min(Math.abs(removed.x), inputSpeed);
-        double awayZ = z == 0 ? 0.0D : Math.min(Math.abs(removed.z), inputSpeed);
-        widened.minX -= x > 0 ? inputSpeed : awayX;
-        widened.maxX += x < 0 ? inputSpeed : awayX;
-        widened.minZ -= z > 0 ? inputSpeed : awayZ;
-        widened.maxZ += z < 0 ? inputSpeed : awayZ;
-        return widened;
-    }
-
-    /**
-     * The side of an axis whose move ends at LivingEntity#handleOnClimbable's 0.15F bound, which clamps the delta after
-     * LivingEntity#travel adds the input: any further input toward that side is clamped away, so the input there is a
-     * one-sided range from the movement with only the clamp's own step undone. 0 without a clamp or off the bound.
-     */
-    private static int climbClampedSide(Vec3 clampRemoved, double movement) {
-        if (clampRemoved == null
-                || Math.abs(Math.abs(movement) - (double) 0.15F) > SimpleCollisionBox.COLLISION_EPSILON) return 0;
-        return movement > 0 ? 1 : -1;
+        SimpleCollisionBox box =
+                result.getSimulationContext().getFromActualPose().copy().offset(trace.position());
+        double moved = axis == Collisions.Axis.X ? trace.position().x : trace.position().z;
+        double probe = SimpleCollisionBox.COLLISION_EPSILON;
+        List<SimpleCollisionBox> colliders = player.entityCollisionBoxes();
+        SimpleCollisionBox query = axis == Collisions.Axis.X
+                ? box.copy().expand(2 * probe, 0.0D, 0.0D)
+                : box.copy().expand(0.0D, 0.0D, 2 * probe);
+        Collisions.getCollisionBoxes(player, query, colliders, false, box.minY);
+        int faces = 0;
+        if (moved >= -probe
+                && Collisions.collideAxis(probe, box, colliders, axis, SimpleCollisionBox.AxisEpsilon.JAVA) != probe) {
+            faces |= POSITIVE_FACE;
+        }
+        if (moved <= probe
+                && Collisions.collideAxis(-probe, box, colliders, axis, SimpleCollisionBox.AxisEpsilon.JAVA)
+                        != -probe) {
+            faces |= NEGATIVE_FACE;
+        }
+        return faces;
     }
 
     /** A convex cost of an input-space vector. */
@@ -762,58 +599,16 @@ public class HorizontalAnalyzer implements EngineCheck {
      * movement was clipped, and the one-sided ranges towards the walls the move ends flush against. It holds no world
      * or result state, so it can be evaluated after the tick.
      */
-    public static final class InputClip {
-        private final double residualX;
-        private final double residualZ;
-        private final double wholeX;
-        private final double wholeZ;
-        private final boolean clipped;
-        private final int facesX;
-        private final int facesZ;
-        private final float yaw;
-        private final ClientVersion version;
-
-        private InputClip(
-                double residualX,
-                double residualZ,
-                double wholeX,
-                double wholeZ,
-                boolean clipped,
-                int facesX,
-                int facesZ,
-                float yaw,
-                ClientVersion version) {
-            this.residualX = residualX;
-            this.residualZ = residualZ;
-            this.wholeX = wholeX;
-            this.wholeZ = wholeZ;
-            this.clipped = clipped;
-            this.facesX = facesX;
-            this.facesZ = facesZ;
-            this.yaw = yaw;
-            this.version = version;
-        }
-
-        /**
-         * The clip of the result's accepted move for input moving from {@code baseX}, {@code baseZ}, with the shift
-         * that point carries over the accepted movement before Entity#collide, or null when no wall clips its input.
-         */
-        static InputClip of(PredictionResult result, double baseX, double baseZ, double shiftX, double shiftZ) {
-            if (result.getCollideAxisData() == null) return null;
-            Vec3 target = result.getTarget();
-            Vec3 preCollision = preCollisionMovement(result);
-            return of(
-                    target.x - baseX,
-                    target.z - baseZ,
-                    result.getSimulationContext().getXRot(),
-                    result.getSimulationContext().getVersion(),
-                    result.getCollideAxisData(),
-                    target,
-                    preCollision == null ? null : preCollision.add(shiftX, 0, shiftZ),
-                    touchedFaces(result.getPlayer(), result, Collisions.Axis.X),
-                    touchedFaces(result.getPlayer(), result, Collisions.Axis.Z));
-        }
-
+    public record InputClip(
+            double residualX,
+            double residualZ,
+            double wholeX,
+            double wholeZ,
+            boolean clipped,
+            int facesX,
+            int facesZ,
+            float yaw,
+            ClientVersion version) {
         private static InputClip of(
                 double residualX,
                 double residualZ,
@@ -870,8 +665,8 @@ public class HorizontalAnalyzer implements EngineCheck {
         }
     }
 
-    static final int POSITIVE_FACE = 1;
-    static final int NEGATIVE_FACE = 2;
+    private static final int POSITIVE_FACE = 1;
+    private static final int NEGATIVE_FACE = 2;
 
     private static int faces(int side) {
         return side > 0 ? POSITIVE_FACE : side < 0 ? NEGATIVE_FACE : 0;
@@ -888,7 +683,7 @@ public class HorizontalAnalyzer implements EngineCheck {
      * The movement the collision clipped, without the stuck speed like the target and the probe, or null when a piston
      * or shulker shove moved the player separately.
      */
-    static Vec3 preCollisionMovement(PredictionResult result) {
+    private static Vec3 preCollisionMovement(PredictionResult result) {
         MovementTrace trace = result.getValidMovements() == null
                 ? null
                 : result.getValidMovements().getClosestTrace();
@@ -930,53 +725,54 @@ public class HorizontalAnalyzer implements EngineCheck {
         float radians = f2 * 0.017453292f;
         float correctSin = VanillaMath.sin(version, radians);
         float correctCos = VanillaMath.cos(version, radians);
-        float shitSin = OptifineFastMath.sin(radians);
-        float shitCos = OptifineFastMath.cos(radians);
+        float fastMathSin = OptifineFastMath.sin(radians);
+        float fastMathCos = OptifineFastMath.cos(radians);
         double correctScale = rotationScale(correctSin, correctCos);
-        double shitScale = rotationScale(shitSin, shitCos);
+        double fastMathScale = rotationScale(fastMathSin, fastMathCos);
 
-        if (correctScale == 0 || shitScale == 0) {
+        if (correctScale == 0 || fastMathScale == 0) {
             if (correctScale != 0) return invertInputRotation(wantedX, wantedZ, correctSin, correctCos, correctScale);
-            if (shitScale != 0) return invertInputRotation(wantedX, wantedZ, shitSin, shitCos, shitScale);
+            if (fastMathScale != 0)
+                return invertInputRotation(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
             return unreachableInput(wantedX, wantedZ);
         }
 
         double correctX = inputX(wantedX, wantedZ, correctSin, correctCos, correctScale);
         double correctZ = inputZ(wantedX, wantedZ, correctSin, correctCos, correctScale);
-        double shitX = inputX(wantedX, wantedZ, shitSin, shitCos, shitScale);
-        double shitZ = inputZ(wantedX, wantedZ, shitSin, shitCos, shitScale);
+        double fastMathX = inputX(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
+        double fastMathZ = inputZ(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
 
         // Only a table saturated by a huge yaw shrinks its rotation, so the other table needs less input
         double correctLength = correctX * correctX + correctZ * correctZ;
-        double shitLength = shitX * shitX + shitZ * shitZ;
+        double fastMathLength = fastMathX * fastMathX + fastMathZ * fastMathZ;
         boolean correct;
-        if (Math.abs(correctLength - shitLength) > 1.0E-3 * Math.max(correctLength, shitLength)) {
-            correct = correctLength < shitLength;
+        if (Math.abs(correctLength - fastMathLength) > 1.0E-3 * Math.max(correctLength, fastMathLength)) {
+            correct = correctLength < fastMathLength;
         } else {
-            correct = distanceToValidInput(correctX, correctZ) < distanceToValidInput(shitX, shitZ);
+            correct = distanceToValidInput(correctX, correctZ) < distanceToValidInput(fastMathX, fastMathZ);
         }
-        return correct ? new Vec3(correctX, 0, correctZ) : new Vec3(shitX, 0, shitZ);
+        return correct ? new Vec3(correctX, 0, correctZ) : new Vec3(fastMathX, 0, fastMathZ);
     }
 
     /**
      * {@link #getBestTheoreticalPlayerInput(double, double, float, ClientVersion)}'s x and z written into {@code out[0]}
      * and {@code out[1]}.
      */
-    static void getBestTheoreticalPlayerInput(
+    private static void getBestTheoreticalPlayerInput(
             double[] out, double wantedX, double wantedZ, float f2, ClientVersion version) {
         float radians = f2 * 0.017453292f;
         float correctSin = VanillaMath.sin(version, radians);
         float correctCos = VanillaMath.cos(version, radians);
-        float shitSin = OptifineFastMath.sin(radians);
-        float shitCos = OptifineFastMath.cos(radians);
+        float fastMathSin = OptifineFastMath.sin(radians);
+        float fastMathCos = OptifineFastMath.cos(radians);
         double correctScale = rotationScale(correctSin, correctCos);
-        double shitScale = rotationScale(shitSin, shitCos);
+        double fastMathScale = rotationScale(fastMathSin, fastMathCos);
 
-        if (correctScale == 0 || shitScale == 0) {
+        if (correctScale == 0 || fastMathScale == 0) {
             if (correctScale != 0) {
                 invertInputRotation(out, wantedX, wantedZ, correctSin, correctCos, correctScale);
-            } else if (shitScale != 0) {
-                invertInputRotation(out, wantedX, wantedZ, shitSin, shitCos, shitScale);
+            } else if (fastMathScale != 0) {
+                invertInputRotation(out, wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
             } else {
                 unreachableInput(out, wantedX, wantedZ);
             }
@@ -985,19 +781,19 @@ public class HorizontalAnalyzer implements EngineCheck {
 
         double correctX = inputX(wantedX, wantedZ, correctSin, correctCos, correctScale);
         double correctZ = inputZ(wantedX, wantedZ, correctSin, correctCos, correctScale);
-        double shitX = inputX(wantedX, wantedZ, shitSin, shitCos, shitScale);
-        double shitZ = inputZ(wantedX, wantedZ, shitSin, shitCos, shitScale);
+        double fastMathX = inputX(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
+        double fastMathZ = inputZ(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
 
         double correctLength = correctX * correctX + correctZ * correctZ;
-        double shitLength = shitX * shitX + shitZ * shitZ;
+        double fastMathLength = fastMathX * fastMathX + fastMathZ * fastMathZ;
         boolean correct;
-        if (Math.abs(correctLength - shitLength) > 1.0E-3 * Math.max(correctLength, shitLength)) {
-            correct = correctLength < shitLength;
+        if (Math.abs(correctLength - fastMathLength) > 1.0E-3 * Math.max(correctLength, fastMathLength)) {
+            correct = correctLength < fastMathLength;
         } else {
-            correct = distanceToValidInput(correctX, correctZ) < distanceToValidInput(shitX, shitZ);
+            correct = distanceToValidInput(correctX, correctZ) < distanceToValidInput(fastMathX, fastMathZ);
         }
-        out[0] = correct ? correctX : shitX;
-        out[1] = correct ? correctZ : shitZ;
+        out[0] = correct ? correctX : fastMathX;
+        out[1] = correct ? correctZ : fastMathZ;
     }
 
     // Entity#getInputVector rotates input by [[cos, -sin], [sin, cos]], a rotation scaled by sin^2 + cos^2.

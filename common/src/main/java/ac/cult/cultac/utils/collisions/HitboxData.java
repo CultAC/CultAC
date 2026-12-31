@@ -13,6 +13,6 @@ public final class HitboxData {
         }
 
         // Selection shapes may query neighboring blocks; pass Cult's compensated world, never the live Bukkit world.
-        return ClientBlockShapes.visual(player, block, block, x, y, z);
+        return ClientBlockShapes.visual(player, block, x, y, z);
     }
 }

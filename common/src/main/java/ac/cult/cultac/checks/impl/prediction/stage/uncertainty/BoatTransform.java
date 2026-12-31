@@ -5,6 +5,8 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementMath;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -16,6 +18,7 @@ import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
+import ac.cult.cultac.utils.nmsutil.RootVehicleInterpolationCollision;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,11 +43,36 @@ public class BoatTransform implements UncertaintyHandler {
         PredVector velocity = trace.position().with(tick.vector(), "boat inputs");
         // AbstractBoat#tick stores the floatBoat and controlBoat result in deltaMovement before Entity#move,
         // so that, not the tick's starting velocity, is what the move carries into the next tick.
-        MovementTrace moved = trace.withPosition(velocity);
-        if (!tick.landed()) return moved.withPreCollisionVelocity(velocity);
-        // AbstractBoat#floatBoat lands the boat with setPos and zeroes deltaMovement.y before Entity#move.
-        return moved.withPreCollisionVelocity(new Vec3(velocity.x, 0.0D, velocity.z))
-                .addPositionOnlyDelta(new Vec3(0.0D, velocity.y, 0.0D));
+        MovementTrace moved = trace.withPosition(velocity).withPreCollisionVelocity(velocity);
+        if (tick.landed()) {
+            // floatBoat's water-entry setPos is position only. That branch explicitly clears stored Y before
+            // controlBoat and Entity#move, so its height correction must never become next tick's buoyancy.
+            Vec3 snap = new Vec3(0, velocity.y, 0);
+            Vec3 stuck = velocity.collisionStuckSpeedMultiplier(context);
+            double unscaledY = stuck == null ? snap.y : snap.y / stuck.y;
+            Vec3 base = new Vec3(0, unscaledY, 0);
+            moved = moved.withPosition(velocity.withY(unscaledY, WATER_ENTRY_SET_POS))
+                    .withPreCollisionVelocity(new Vec3(velocity.x, 0, velocity.z))
+                    .addPositionOnlyDelta(snap)
+                    .addCollisionBaseOffset(base);
+        }
+        return moved;
+    }
+
+    /** The trace step holding floatBoat's water-entry setPos, which moves the boat before Entity#move. */
+    private static final String WATER_ENTRY_SET_POS = "boat setPos before move";
+
+    /**
+     * How far AbstractBoat#floatBoat's water-entry setPos raised {@code trace}'s boat before its Entity#move, which
+     * records its movement from there; zero when the trace took no such setPos.
+     */
+    public static double setPosBeforeMove(SimulationContext context, MovementTrace trace) {
+        PredVector position = trace.position();
+        if (!position.hasReason(WATER_ENTRY_SET_POS)) return 0;
+        // handleMovementTrace stored the snap divided by the stuck multiplier, as it did the collision base.
+        Vec3 stuck = position.collisionStuckSpeedMultiplier(context);
+        double unscaledY = position.vectorAtFirstReason(WATER_ENTRY_SET_POS).y;
+        return stuck == null ? unscaledY : unscaledY * stuck.y;
     }
 
     @Override
@@ -77,15 +105,36 @@ public class BoatTransform implements UncertaintyHandler {
 
     /** Commits the boat tick of {@code result} that turned the boat to {@code yaw}, or the selected one when none did. */
     public static void commitAcceptedBoatTickState(CultPlayer player, PredictionResult result, float yaw) {
+        boolean previous = JavaMovementMath.select(player, result.getInitialStartingVel());
+        try {
+            commitBoatTick(player, result, yaw);
+        } finally {
+            JavaMovementMath.restore(player, previous);
+        }
+    }
+
+    private static void commitBoatTick(CultPlayer player, PredictionResult result, float yaw) {
         SimulationContext context = result.getSimulationContext();
         if (context.getVehicle() == null || !EntityTypeUtil.isBoat(context.getVehicle().type)) return;
 
-        BoatTickState state = turnedTo(player, result, yaw).state();
-        // From 26.4 AbstractBoat#checkFallDamage runs in the block pass after the move, on the deltaMovement the
-        // move's collisions and that pass's callbacks left.
-        if (JavaFallDistance.fallsInBlockPass(context.getVersion()) && result.getJavaBoatLastYd() != null)
-            state = state.withLastYd(result.getJavaBoatLastYd());
+        BoatTickResult tick = turnedTo(player, result, yaw);
+        BoatTickState state = tick.state();
+        if (JavaFallDistance.fallsInBlockPass(context.getVersion())) {
+            // From 26.4 AbstractBoat#checkFallDamage runs in the block pass after the move, on the deltaMovement the
+            // move's collisions and that pass's callbacks left.
+            if (result.getJavaBoatLastYd() != null) state = state.withLastYd(result.getJavaBoatLastYd());
+        } else if (JavaFallDistance.runsFallDamageCallback(context.getVersion(), true)) {
+            Vec3 stuck = context.getRequiredCurrentMoveStuckSpeed();
+            boolean consumesStuck = context.consumesStuckSpeed() || stuck != null && stuck.lengthSqr() > 1.0E-7;
+            state = state.withLastYd(state.nullifyNextY() || consumesStuck ? 0 : tick.vector().y);
+        }
+        var pass = JavaMovementEngine.passAfterTravel(result);
+        if (pass != null && pass.result().boatLastYd() != null)
+            state = state.withLastYd(pass.result().boatLastYd());
         state.apply(player);
+        if (player.compensatedEntities.vehicles.reportsInterpolationRotation(context.getVehicle()))
+            context.getVehicle()
+                    .setClientPhysicalRotation(tick.postControlYaw(), context.getVehicle().clientPhysicalPitch);
     }
 
     /**
@@ -94,7 +143,9 @@ public class BoatTransform implements UncertaintyHandler {
      */
     public static float acceptedBoatYaw(CultPlayer player, PredictionResult result, float claimed) {
         if (Float.isNaN(player.boatYawBeforeTurn)) return Float.NaN;
-        return player.boatYawBeforeTurn + turnedTo(player, result, claimed).state().deltaRotation();
+        BoatTickResult tick = JavaMovementMath.calculate(
+                player, result.getInitialStartingVel(), () -> turnedTo(player, result, claimed));
+        return player.boatYawBeforeTurn + tick.state().deltaRotation();
     }
 
     /**
@@ -154,8 +205,8 @@ public class BoatTransform implements UncertaintyHandler {
 
         BoatTickState state = BoatTickState.capture(player);
         String waterEntryProbe = debugWaterEntryProbe(player, context, state);
-        Vec3 withCurrent = applyBoatWaterCurrent(player, context, vector);
-        FloatBoatResult floated = floatBoat(player, context, withCurrent, state, false);
+        Vec3 withCurrent = applyBoatBaseTickCurrents(player, context, vector);
+        FloatBoatResult floated = floatBoat(player, context, withCurrent, state);
         BoatControlResult controlled = controlBoat(player, context, floated.vector(), floated.state());
         return "Boat tick debug: start=" + vector
                 + " withCurrent=" + withCurrent
@@ -175,17 +226,6 @@ public class BoatTransform implements UncertaintyHandler {
                 + "]";
     }
 
-    /** Whether an entity that may be there decides if the boat of {@code context} lands on the water this tick. */
-    public static boolean mayMeetEntityEnteringWater(CultPlayer player, SimulationContext context) {
-        if (context.getVehicle() == null || !EntityTypeUtil.isBoat(context.getVehicle().type)) return false;
-        BoatTickState state = BoatTickState.capture(player);
-        return state.oldStatus() == BoatEntityStatus.IN_AIR
-                && state.status() != BoatEntityStatus.IN_AIR
-                && state.status() != BoatEntityStatus.ON_LAND
-                && waterEntrySnapHasNoCollision(player, context, waterEntryBox(player, context, state))
-                && waterEntryMeetsEntity(player, context, state) == DesyncStatus.UNKNOWN;
-    }
-
     public static boolean usesProvenWaterEntryPositionSnap(CultPlayer player, SimulationContext context) {
         if (context.getVehicle() == null || !EntityTypeUtil.isBoat(context.getVehicle().type)) {
             return false;
@@ -198,40 +238,36 @@ public class BoatTransform implements UncertaintyHandler {
             return false;
         }
 
-        SimpleCollisionBox movedBox = waterEntryBox(player, context, state);
+        SimpleCollisionBox boatBox = context.getFromMaximumExtent();
+        float boatHeight = context.getMaxHeight();
+        double targetY = getWaterLevelAbove(player, boatBox, state.lastYd()) - boatHeight + 0.101D;
+        SimpleCollisionBox movedBox = boatBox.copy().offset(0.0D, targetY - context.getStart().y, 0.0D);
 
         // MCP-Reborn AbstractBoat#floatBoat only zeroes deltaMovement.y when
         // the IN_AIR -> water snap path actually executes the noCollision-
         // guarded setPos/setDeltaMovement block. Without that proven snap, the
         // later Entity#move still consumes the full carried stuck-speed vector.
-        return waterEntrySnapHasNoCollision(player, context, movedBox)
-                && waterEntryMeetsEntity(player, context, state) == DesyncStatus.FALSE;
+        return waterEntrySnapHasNoCollision(player, context, movedBox);
     }
 
-    private static Vec3 applyBoatWaterCurrent(CultPlayer player, SimulationContext context, Vec3 vector) {
+    private static Vec3 applyBoatBaseTickCurrents(CultPlayer player, SimulationContext context, Vec3 vector) {
         // MCP-Reborn AbstractBoat#tick calls super.tick() before floatBoat(); Entity#baseTick
-        // applies EntityFluidInteraction water current there. AbstractBoat#getStatus() and
-        // Entity#baseTick run before interpolation, so current must sample the same
-        // pre-interpolation fluid box captured with the boat status.
+        // applies the water current and then the lava current there (Entity#updateFluidInteraction,
+        // updateInWaterStateAndDoFluidPushing before 26.1). AbstractBoat#getStatus() and
+        // Entity#baseTick run on the same side of the interpolation step, before it through 26.2
+        // and after it from 26.3, so both currents sample the fluid box captured with the boat status.
         // Boats are Entity, not Player, so EntityFluidInteraction.Tracker#applyCurrentTo
         // normalizes accumulated current instead of averaging it like LocalPlayer movement.
         SimpleCollisionBox fluidBox = player.boatData.fluidInteractionBox == null
                 ? context.getFromMaximumExtent()
                 : player.boatData.fluidInteractionBox;
-        return applyBoatBaseTickWaterCurrent(player, fluidBox, vector);
-    }
-
-    private static Vec3 applyBoatBaseTickWaterCurrent(CultPlayer player, SimpleCollisionBox fluidBox, Vec3 vector) {
-        // From 26.4 EntityFluidInteraction#applyCurrentsTo sums every touched fluid's impulse under one minimum push.
-        if (WaterCurrent.sumsImpulses(player)) {
-            return WaterCurrent.withSummedNonPlayerCurrents(player, fluidBox, vector);
-        }
-        Vec3 current = WaterCurrent.calculateNonPlayerWaterCurrent(player, fluidBox, vector);
-        return current == null ? vector : vector.add(current);
+        // The lava current's minimum-push test reads the delta the water current already changed; from 26.4
+        // EntityFluidInteraction#applyCurrentsTo sums both under one test.
+        return WaterCurrent.withNonPlayerCurrents(player, fluidBox, vector);
     }
 
     private static FloatBoatResult floatBoat(
-            CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state, boolean entityBlocks) {
+            CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state) {
         SimpleCollisionBox boatBox = context.getFromMaximumExtent();
         double boatY = context.getStart().y;
         float boatHeight = context.getMaxHeight();
@@ -245,17 +281,16 @@ public class BoatTransform implements UncertaintyHandler {
                 && state.status() != BoatEntityStatus.IN_AIR
                 && state.status() != BoatEntityStatus.ON_LAND) {
             double waterLevel = boatY + boatHeight;
-            SimpleCollisionBox movedBox = waterEntryBox(player, context, state);
-            Vec3 snapVector = new Vec3(vector.x, waterEntryY(player, context, state) - boatY, vector.z);
+            double targetY = getWaterLevelAbove(player, boatBox, state.lastYd()) - boatHeight + 0.101D;
+            Vec3 snapVector = new Vec3(vector.x, targetY - boatY, vector.z);
+            SimpleCollisionBox movedBox = boatBox.copy().offset(0.0D, targetY - boatY, 0.0D);
 
             // MCP-Reborn AbstractBoat#floatBoat only applies the water-entry
             // position snap and Y-velocity nullification when Level#noCollision
             // accepts the boat's moved bounding box. CollisionGetter#noCollision
             // checks block, entity, and border collisions; a boat cannot snap down
             // through a collidable passenger-external entity.
-            if (!entityBlocks
-                    && waterEntrySnapHasNoCollision(player, context, movedBox)
-                    && waterEntryMeetsEntity(player, context, state) != DesyncStatus.TRUE) {
+            if (waterEntrySnapHasNoCollision(player, context, movedBox)) {
                 return new FloatBoatResult(snapVector, state.withWaterEntrySnap(waterLevel), true);
             }
 
@@ -272,21 +307,21 @@ public class BoatTransform implements UncertaintyHandler {
             vector = new Vec3(vector.x * invFriction, vector.y + d1, vector.z * invFriction);
 
             if (d2 > 0.0D) {
-                vector = new Vec3(vector.x, (vector.y + d2 * (gravity / 0.65D)) * 0.75D, vector.z);
+                // floatBoat uses the DOUBLE default gravity even when NoGravity makes getGravity zero.
+                double buoyancy = doubleGravity ? 0.04D / 0.65D : 0.06153846016296973D;
+                vector = new Vec3(vector.x, (vector.y + d2 * buoyancy) * 0.75D, vector.z);
             }
         }
 
         // MCP-Reborn AbstractBoat#floatBoat multiplies deltaRotation by the same
         // status friction applied to horizontal velocity.
         return new FloatBoatResult(
-                vector,
-                state.withDeltaRotation(state.deltaRotation() * invFriction).withLastYd(vector.y),
-                false);
+                vector, state.withDeltaRotation(state.deltaRotation() * invFriction), false);
     }
 
     private static BoatTickResult selectBoatTick(
             CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state, Vec3 target) {
-        BoatTickResult selected = nearestBoatTick(player, context, vector, state, target);
+        BoatTickResult selected = computeBoatTick(player, context, vector, state);
         if (state.oldStatusMayBeInAir()
                 && state.oldStatus() != BoatEntityStatus.IN_AIR
                 && state.status() != BoatEntityStatus.IN_AIR
@@ -297,7 +332,7 @@ public class BoatTransform implements UncertaintyHandler {
             // a pre-packet IN_AIR status into oldStatus and take the exact
             // AbstractBoat#floatBoat water-entry snap branch.
             BoatTickResult airOldStatus =
-                    nearestBoatTick(player, context, vector, state.withOldStatus(BoatEntityStatus.IN_AIR), target);
+                    computeBoatTick(player, context, vector, state.withOldStatus(BoatEntityStatus.IN_AIR));
             if (airOldStatus.vector().distanceToSqr(target) < selected.vector().distanceToSqr(target)) {
                 selected = airOldStatus;
             }
@@ -322,27 +357,13 @@ public class BoatTransform implements UncertaintyHandler {
         return selected;
     }
 
-    /** The boat tick from {@code state}; the nearer one to {@code target} where an entity may block its water entry. */
-    private static BoatTickResult nearestBoatTick(
-            CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state, Vec3 target) {
-        BoatTickResult lands = computeBoatTick(player, context, vector, state);
-        if (!lands.landed() || waterEntryMeetsEntity(player, context, state) == DesyncStatus.FALSE) return lands;
-        BoatTickResult blocked = computeBoatTick(player, context, vector, state, true);
-        return blocked.vector().distanceToSqr(target) < lands.vector().distanceToSqr(target) ? blocked : lands;
-    }
-
     private static BoatTickResult computeBoatTick(
             CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state) {
-        return computeBoatTick(player, context, vector, state, false);
-    }
-
-    private static BoatTickResult computeBoatTick(
-            CultPlayer player, SimulationContext context, Vec3 vector, BoatTickState state, boolean entityBlocks) {
-        vector = applyBoatWaterCurrent(player, context, vector);
+        vector = applyBoatBaseTickCurrents(player, context, vector);
         // MCP-Reborn AbstractBoat#getWaterLevelAbove uses AbstractBoat.lastYd.
         // checkFallDamage stores that from getDeltaMovement().y, not from the
         // actual position delta; water-entry snaps can move Y while lastYd is 0.
-        FloatBoatResult floated = floatBoat(player, context, vector, state, entityBlocks);
+        FloatBoatResult floated = floatBoat(player, context, vector, state);
         BoatTickState postFloatState = floated.state();
         BoatControlResult controlled = controlBoat(player, context, floated.vector(), postFloatState);
         return new BoatTickResult(
@@ -352,30 +373,13 @@ public class BoatTransform implements UncertaintyHandler {
                 floated.landed());
     }
 
-    /** The height AbstractBoat#floatBoat puts a boat entering the water at. */
-    private static double waterEntryY(CultPlayer player, SimulationContext context, BoatTickState state) {
-        return getWaterLevelAbove(player, context.getFromMaximumExtent(), state.lastYd())
-                - context.getMaxHeight()
-                + 0.101D;
-    }
-
-    /** The box Level#noCollision asks for there. */
-    private static SimpleCollisionBox waterEntryBox(CultPlayer player, SimulationContext context, BoatTickState state) {
-        return context.getFromMaximumExtent()
-                .copy()
-                .offset(0.0D, waterEntryY(player, context, state) - context.getStart().y, 0.0D);
-    }
-
-    /** Whether Level#noCollision finds an entity in {@link #waterEntryBox}; UNKNOWN where its place decides and {@code context} assumes neither. */
-    private static DesyncStatus waterEntryMeetsEntity(
-            CultPlayer player, SimulationContext context, BoatTickState state) {
-        if (context.getBoatEntryBlocked() != DesyncStatus.UNKNOWN) return context.getBoatEntryBlocked();
-        return EntityPositionWorlds.boatMeetsEntity(player, waterEntryBox(player, context, state));
-    }
-
     private static boolean waterEntrySnapHasNoCollision(
             CultPlayer player, SimulationContext context, SimpleCollisionBox movedBox) {
-        return findFirstWaterEntryIntersection(player, context, movedBox) == null;
+        if (findFirstWaterEntryIntersection(player, context, movedBox) != null) return false;
+        return player.isBedrockMovement()
+                || RootVehicleInterpolationCollision.noEntityCollision(
+                                player, context.getVehicle(), context.getStart(), movedBox)
+                        == DesyncStatus.TRUE;
     }
 
     private static String debugWaterEntryProbe(CultPlayer player, SimulationContext context, BoatTickState state) {
@@ -385,7 +389,10 @@ public class BoatTransform implements UncertaintyHandler {
             return "n/a";
         }
 
-        SimpleCollisionBox movedBox = waterEntryBox(player, context, state);
+        SimpleCollisionBox boatBox = context.getFromMaximumExtent();
+        float boatHeight = context.getMaxHeight();
+        double targetY = getWaterLevelAbove(player, boatBox, state.lastYd()) - boatHeight + 0.101D;
+        SimpleCollisionBox movedBox = boatBox.copy().offset(0.0D, targetY - context.getStart().y, 0.0D);
         SimpleCollisionBox blocker = findFirstWaterEntryIntersection(player, context, movedBox);
         return blocker == null ? "clear" : blocker.toString();
     }
@@ -442,7 +449,10 @@ public class BoatTransform implements UncertaintyHandler {
         float deltaRotation = applyBoatControlDelta(state.deltaRotation(), inputs);
         float startYaw;
         float postControlYaw;
-        if (player.packetStateData.isVehicleMovementFromClientTick()
+        if (player.compensatedEntities.vehicles.reportsInterpolationRotation(context.getVehicle())) {
+            startYaw = context.getVehicle().clientPhysicalYaw;
+            postControlYaw = startYaw + deltaRotation;
+        } else if (player.packetStateData.isVehicleMovementFromClientTick()
                 && !Float.isNaN(player.boatYawBeforeTurn)
                 && context.getVehicle().clientPhysicalYawCurrent) {
             // AbstractBoat#controlBoat turns the yaw the boat has by deltaRotation, whatever yaw the move reports.
@@ -457,6 +467,11 @@ public class BoatTransform implements UncertaintyHandler {
             startYaw = getControlledBoatYaw(context);
             postControlYaw = startYaw + deltaRotation;
         }
+        return new BoatControlResult(
+                thrust(player, inputs, vector, postControlYaw), deltaRotation, startYaw, postControlYaw);
+    }
+
+    private static Vec3 thrust(CultPlayer player, KnownInput inputs, Vec3 vector, float postControlYaw) {
         float f = 0.0F;
         if (inputs.right() != inputs.left() && !inputs.forward() && !inputs.backward()) {
             f += 0.005F;
@@ -475,19 +490,44 @@ public class BoatTransform implements UncertaintyHandler {
         // forward/backward acceleration using the boat entity yaw. LocalPlayer#tick
         // sends player Rot separately from ServerboundMoveVehiclePacket, so boat
         // thrust must follow the controlled boat yaw, not the passenger look yaw.
-        Vec3 controlled = vector.add(new Vec3(
-                player.trigHandler.clientSin(-postControlYaw * ((float) Math.PI / 180F)) * f,
+        return vector.add(new Vec3(
+                player.trigHandler.sin(-postControlYaw * ((float) Math.PI / 180F)) * f,
                 0,
-                player.trigHandler.clientCos(postControlYaw * ((float) Math.PI / 180F)) * f));
-        return new BoatControlResult(controlled, deltaRotation, startYaw, postControlYaw);
+                player.trigHandler.cos(postControlYaw * ((float) Math.PI / 180F)) * f));
     }
 
     /**
-     * The turn AbstractBoat#tick gives the driven boat on a client tick whose move a setback withholds: floatBoat's
-     * friction for the status sampled where the boat is held, then controlBoat's keys.
+     * One AbstractBoat#tick up to Entity#move: {@code velocity} is the delta Entity#move receives, {@code snapY}
+     * floatBoat's water-entry setPos height change (0 without one) and {@code yaw} the yaw controlBoat left.
+     */
+    public record UnreportedTick(Vec3 velocity, double snapY, float yaw) {}
+
+    /**
+     * AbstractBoat#tick up to Entity#move for a tick no MoveVehicle reports, from Entity#rideTick's zero delta:
+     * Entity#baseTick's water and lava currents, floatBoat, and controlBoat turning the boat from {@code yaw}, its own
+     * yaw. BoatData must already hold the status this tick sampled; the tick's water level, steering and lastYd are
+     * stored there, as commitAcceptedBoatTickState stores a reported tick's.
+     */
+    public static UnreportedTick unreportedTick(CultPlayer player, SimulationContext context, float yaw) {
+        Vec3 current = applyBoatBaseTickCurrents(player, context, Vec3.ZERO);
+        FloatBoatResult floated = floatBoat(player, context, current, BoatTickState.capture(player));
+        float deltaRotation = applyBoatControlDelta(floated.state().deltaRotation(), context.getBoatInputs());
+        float postControlYaw = yaw + deltaRotation;
+        Vec3 controlled = thrust(player, context.getBoatInputs(), floated.vector(), postControlYaw);
+        BoatTickState state = floated.state().withDeltaRotation(deltaRotation);
+        state.apply(player);
+        // The water-entry branch's setPos is position only; it also cleared the Y delta Entity#move receives.
+        return state.nullifyNextY()
+                ? new UnreportedTick(new Vec3(controlled.x, 0, controlled.z), controlled.y, postControlYaw)
+                : new UnreportedTick(controlled, 0, postControlYaw);
+    }
+
+    /**
+     * The turn AbstractBoat#tick gives the driven {@code boat} on a client tick whose move a setback withholds:
+     * floatBoat's friction for the status sampled where the boat is held, then controlBoat's keys.
      * ClientPacketListener#handleMoveVehicle's snap sets the yaw and keeps that deltaRotation.
      */
-    public static void turnWithheldTick(CultPlayer player) {
+    public static void turnWithheldTick(CultPlayer player, PacketEntity boat) {
         BoatData data = player.boatData;
         data.tick(player);
         float deltaRotation = data.deltaRotation;
@@ -496,7 +536,14 @@ public class BoatTransform implements UncertaintyHandler {
         } else {
             deltaRotation *= invFriction(data.status, data.landFriction);
         }
-        data.deltaRotation = applyBoatControlDelta(deltaRotation, data.vehicleKeys);
+        data.deltaRotation = applyBoatControlDelta(deltaRotation, boat.boatInput);
+    }
+
+    /** What AbstractBoat#floatBoat leaves of {@code velocity}; its water-entry setPos skips the friction. */
+    public static Vec3 afterFloatBoat(CultPlayer player, PredictionResult result, Vec3 velocity) {
+        if (result.getValidMovements().getClosestTrace().position().hasReason(WATER_ENTRY_SET_POS)) return velocity;
+        float friction = invFriction(player.boatData.status, player.boatData.landFriction);
+        return velocity.multiply(friction, 1.0D, friction);
     }
 
     /** AbstractBoat#floatBoat's invFriction for {@code status}; it starts at 0.05 before any status sets it. */
@@ -540,7 +587,7 @@ public class BoatTransform implements UncertaintyHandler {
 
     private record BoatControlResult(Vec3 vector, float deltaRotation, float startYaw, float postControlYaw) {}
 
-    private record BoatTickState(
+    public record BoatTickState(
             BoatEntityStatus oldStatus,
             BoatEntityStatus status,
             double waterLevel,
@@ -549,7 +596,7 @@ public class BoatTransform implements UncertaintyHandler {
             boolean nullifyNextY,
             double lastYd,
             boolean oldStatusMayBeInAir) {
-        private static BoatTickState capture(CultPlayer player) {
+        public static BoatTickState capture(CultPlayer player) {
             return new BoatTickState(
                     player.boatData.oldStatus,
                     player.boatData.status,
@@ -621,7 +668,7 @@ public class BoatTransform implements UncertaintyHandler {
                     oldStatusMayBeInAir);
         }
 
-        private void apply(CultPlayer player) {
+        public void apply(CultPlayer player) {
             player.boatData.status = status;
             player.boatData.waterLevel = waterLevel;
             player.boatData.deltaRotation = deltaRotation;

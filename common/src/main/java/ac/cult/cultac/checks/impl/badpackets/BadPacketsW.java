@@ -47,8 +47,7 @@ public class BadPacketsW extends Check implements CheckListener {
     private void validateTarget(PacketReceiveEvent event, ServerboundInteract interact) {
         if (interact != null
                 && isInvalidEntityTarget(interact.entityId())
-                && !player.clientSideCrystals.isShownCrystal(
-                        interact.entityId(), player.packetStateData.acceptedClientTick)
+                && !player.clientSideCrystals.isShownCrystal(interact.entityId())
                 && !player.clientSideProjectiles.isShownProjectile(
                         interact.entityId(), player.compensatedEntities.clientTicks())) {
             handleInvalidTarget(event, interact.entityId());

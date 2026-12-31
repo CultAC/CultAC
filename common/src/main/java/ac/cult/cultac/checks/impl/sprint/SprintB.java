@@ -9,6 +9,7 @@ import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 
@@ -55,10 +56,10 @@ public final class SprintB extends Check implements PostPredictionListener {
                 || world.isUnderwater()
                 || FlightToggle.flyingBeforeAiStep(player)
                 || context.getVehicle() != null
-                || !world.getInWater().determinePessimistically()) {
+                || !world.isInWater()) {
             return false;
         }
         Vec3 from = context.getStart();
-        return player.crouchCertainlyFits(from.x, from.y, from.z);
+        return player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z);
     }
 }

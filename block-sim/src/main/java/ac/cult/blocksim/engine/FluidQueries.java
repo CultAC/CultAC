@@ -2,13 +2,17 @@ package ac.cult.blocksim.engine;
 
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /** Fluid height and current over an adapter's compensated block/face queries. */
 public final class FluidQueries {
     private static final Direction[] HORIZONTAL = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
-    private static final Map<SimFluidState, VoxelShape> OWN_HEIGHT = new ConcurrentHashMap<>();
+    // Preserve the model's existing process-wide FlowingFluid shape-cache lifetime.
+    // Publish immutable snapshots; prediction threads never mutate a shared map.
+    private static final AtomicReference<Map<SimFluidState, VoxelShape>> SHAPES = new AtomicReference<>(Map.of());
     public interface View {
         SimFluidState fluidAt(int x, int y, int z);
         boolean blocksFlow(int x, int y, int z);
@@ -18,14 +22,18 @@ public final class FluidQueries {
 
     private FluidQueries() { }
 
-    /**
-     * FlowingFluid.getShape keeps the height of the first lookup of each fluid state for the life of the client:
-     * {@code wholeBlock} when that lookup was below the same fluid, else the state's own height.
-     */
-    public static VoxelShape shape(SimFluidState state, boolean wholeBlock) {
+    /** Pinned 26.3 FlowingFluid.getShape keeps the height from the first lookup of each fluid state. */
+    public static VoxelShape shape(SimFluidState state, Supplier<SimFluidState> above) {
         if (state.isEmpty()) return Shapes.empty();
-        if (wholeBlock) return Shapes.block();
-        return OWN_HEIGHT.computeIfAbsent(state, fluid -> Shapes.create(0, 0, 0, 1, fluid.ownHeight(), 1));
+        for (;;) {
+            var snapshot = SHAPES.get();
+            var shape = snapshot.get(state);
+            if (shape != null) return shape;
+            shape = Shapes.create(0, 0, 0, 1, state.height(above.get()), 1);
+            var updated = new HashMap<>(snapshot);
+            updated.put(state, shape);
+            if (SHAPES.compareAndSet(snapshot, Map.copyOf(updated))) return shape;
+        }
     }
 
     /** Pinned 26.3 FlowingFluid.getFlow: preserve float differences and double accumulation. */

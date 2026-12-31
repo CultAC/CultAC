@@ -31,16 +31,16 @@ public class FarBreak extends Check implements BlockBreakListener {
 
     public void onBlockBreak(BlockBreak blockBreak) {
         if (!player.cameraEntity.isSelf()
-                || player.inVehicle()
                 || blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK) return; // falses
 
         double min = Double.MAX_VALUE;
-        Vec3 pick = player.pickPosition();
         List<SimpleCollisionBox> outline = visibility.outlineBoxes(blockBreak.position);
-        for (double d : player.getPossibleEyeHeights()) {
-            for (SimpleCollisionBox box : outline) {
-                Vector3dm best = VectorUtils.cutBoxToVector(pick.x, pick.y + d, pick.z, box);
-                min = Math.min(min, best.distanceSquared(pick.x, pick.y + d, pick.z));
+        for (Vec3 origin : player.compensatedEntities.pickPositions()) {
+            for (double d : blockBreak.eyeHeights) {
+                for (SimpleCollisionBox box : outline) {
+                    Vector3dm best = VectorUtils.cutBoxToVector(origin.x, origin.y + d, origin.z, box);
+                    min = Math.min(min, best.distanceSquared(origin.x, origin.y + d, origin.z));
+                }
             }
         }
 

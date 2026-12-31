@@ -21,6 +21,8 @@ public final class BlockBreak {
     public final int block;
     /** The position the client claimed before this action; Minecraft#pick casts the action's ray from its eye. */
     public final Vec3 clientPosition;
+    /** The eye heights Minecraft#pick may have cast this action from, read when the client sent it. */
+    public final List<Double> eyeHeights;
 
     private final CultPlayer player;
 
@@ -42,25 +44,21 @@ public final class BlockBreak {
         this.action = action;
         this.sequence = sequence;
         this.block = block;
-        this.clientPosition = player.compensatedWorld.pistons.pickPosition(player.packetStateData.clientSidePosition);
+        this.clientPosition = player.packetStateData.clientSidePosition;
+        this.eyeHeights = player.getPossibleEyeHeights();
     }
 
     public void cancel() {
         this.cancelled = true;
     }
 
-    /** The boxes of the block's outline; none for a block without one. */
-    public List<SimpleCollisionBox> getBoxes() {
+    public SimpleCollisionBox getCombinedBox() {
         CollisionBox placedOn =
                 HitboxData.getBlockHitbox(player, block, position.getX(), position.getY(), position.getZ());
 
         List<SimpleCollisionBox> boxes = new ArrayList<>();
         placedOn.downCast(boxes);
-        return boxes;
-    }
 
-    /** The part {@code boxes} share: each side is the one an eye has to be beyond to see any face of that side. */
-    public SimpleCollisionBox getCombinedBox(List<SimpleCollisionBox> boxes) {
         SimpleCollisionBox combined = new SimpleCollisionBox(position.getX(), position.getY(), position.getZ());
         for (SimpleCollisionBox box : boxes) {
             double minX = Math.max(box.minX, combined.minX);

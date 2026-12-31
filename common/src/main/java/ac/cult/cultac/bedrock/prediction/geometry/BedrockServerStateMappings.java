@@ -23,7 +23,6 @@ public final class BedrockServerStateMappings {
             }
             return translate(serverStateCount, catalogStateCount, List.of());
         }
-        // TODO: Does this exist just for geyser?
         if (!hostTranslates(nativeModelProtocol, catalogProtocol)) {
             // A proxy has no server ViaVersion, and a server's need not know the model's protocol; use the pinned
             // ViaBackwards table this build ships.

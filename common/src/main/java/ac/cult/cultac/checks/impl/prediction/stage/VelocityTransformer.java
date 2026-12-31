@@ -1,16 +1,17 @@
 package ac.cult.cultac.checks.impl.prediction.stage;
 
-import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaBlockPushOut;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFluidInputs;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiddenTravel;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaTravelInputs;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaVelocityRange;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
-import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
@@ -21,13 +22,13 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
-import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import lombok.AllArgsConstructor;
 import lombok.Setter;
 
@@ -37,25 +38,51 @@ public class VelocityTransformer {
     SimulationContext simulationContext;
 
     private static final Vec3 attackSlowMultiplier = new Vec3(0.6, 1, 0.6);
+    // A velocity outside FluidCurrent#compute's slow square.
+    private static final Vec3 FAST = new Vec3(1, 0, 1);
+    private static final String FLUID_CURRENT = "fluid current";
+    // The lineage step of the ridden input that the travel's LivingEntity#moveRelative adds.
+    public static final String RIDDEN_INPUT = "rideable input";
 
     /** The reason of the step that adds LivingEntity#jumpFromGround's sprint boost to the jump before it. */
     public static final String SPRINT_JUMP_REASON = "Jumping sprinting";
-    /** A ridden living root's travel input from the keys its rider holds. */
-    public static final String RIDEABLE_INPUT_REASON = "rideable input";
-    /** The reason of the step that sets Y to LivingEntity#jumpFromGround's. */
-    public static final String JUMP_REASON = "Jumping set Y";
-    public static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
+
+    /** The reason of the step Camel#travel zeroes the horizontal deltaMovement in. */
+    public static final String CAMEL_REFUSAL_REASON = "camel refuses to move";
+
+    /** The reason of the step that sets the axis LocalPlayer#moveTowardsClosestSpace pushes along. */
+    public static final String PUSH_OUT_REASON = "LocalPlayer#moveTowardsClosestSpace";
+
+    /** The reason of each axis LivingEntity#aiStep's 0.003 cutoff zeroed. */
+    public static final String THRESHOLD_REASON = "Inertia threshold";
 
     public List<PredVector> generateMovementVectors(CultPlayer player, List<PredVector> input) {
-        if (simulationContext.getVehicle() != null
-                && ac.cult.cultac.utils.nmsutil.EntityTypeUtil.isBoat(simulationContext.getVehicle().type)) {
+        if (JavaRiddenTravel.clearsWithoutTravel(simulationContext)) {
+            List<PredVector> stopped = new ArrayList<>(input.size());
+            for (PredVector velocity : input)
+                stopped.add(velocity.with(Vec3.ZERO, "LivingEntity#travelRidden cannot simulate"));
+            return stopped;
+        }
+        if (simulationContext.getVehicle() != null && EntityTypeUtil.isBoat(simulationContext.getVehicle().type)) {
             return input;
         }
 
-        input = Riptide.release(player, simulationContext, input);
+        // The attack damping (applyAttackSlow) already ran, before the pushes of the entities ticking first.
         input = applyBaseTickFluidCurrents(player, input);
         input = applyLegacyLivingVehicleDrag(player, input);
-        input = applyAttackSlow(input);
+        if (!player.isBedrockMovement() && simulationContext.getVehicle() == null && !input.isEmpty()) {
+            // Each moveTowardsClosestSpace call tests blocks around the start, so one set holds for every velocity.
+            JavaBlockPushOut.Pushes pushes = JavaBlockPushOut.pushes(player, simulationContext);
+            List<PredVector> pushed = new ArrayList<>(input.size());
+            for (PredVector velocity : input) {
+                Vec3 moved = pushes.apply(velocity);
+                pushed.add(
+                        moved == velocity
+                                ? velocity
+                                : JavaVelocityRange.afterAxisWrite(velocity, velocity.with(moved, PUSH_OUT_REASON)));
+            }
+            input = pushed;
+        }
         if (simulationContext.getVehicle() instanceof PacketEntityHappyGhast) {
             input = applyMovementThreshold(input, simulationContext.getVersion(), false);
             return applyRideableInput(player, input);
@@ -80,11 +107,10 @@ public class VelocityTransformer {
         }
 
         if (simulationContext.getVehicle() instanceof PacketEntityNautilus) {
-            // LivingEntity#aiStep thresholds deltaMovement before travelRidden runs AbstractNautilus#tickRidden's dash
-            // and AbstractNautilus#travelInWater adds the ridden input.
+            // LivingEntity#aiStep thresholds deltaMovement before travelRidden runs AbstractNautilus#tickRidden's dash.
+            // The travel's moveRelative then adds the ridden input to the dashed deltaMovement.
             input = applyMovementThreshold(input, simulationContext.getVersion(), false);
-            input = applyRideableInput(player, input);
-            return applyJumps(player, input);
+            return applyRideableInput(player, applyJumps(player, input));
         }
 
         input = applyRideableInput(player, input);
@@ -106,80 +132,15 @@ public class VelocityTransformer {
             input = applyFlightTakeoff(player, input);
             input = applyFlightInput(player, input);
         }
-        input = simulationContext.getVehicle() == null
-                ? applyPushedMovementThreshold(player, input, abilityFlying)
-                : applyMovementThreshold(input, simulationContext.getVersion(), false);
+        if (JavaTravelInputs.usesReportedKeys(player, simulationContext)) {
+            List<PredVector> fluidInput = new ArrayList<>(input.size());
+            for (PredVector velocity : input)
+                fluidInput.add(JavaFluidInputs.beforeMovementThreshold(player, simulationContext, velocity));
+            input = fluidInput;
+        }
+        input = applyMovementThreshold(input, simulationContext.getVersion(), simulationContext.getVehicle() == null);
         // Player#isAffectedByFluids is false in flight, so LivingEntity#aiStep runs neither jump.
-        return abilityFlying ? input : applyJumps(player, applyLiquidJump(player, input));
-    }
-
-    /**
-     * LivingEntity#aiStep adds jumpInLiquid's 0.04F to the delta movement while jump is held in water or lava off the
-     * ground, after its movement threshold and before travel moves the entity, so the collision sees the jump. Where
-     * only a lower pose than the client's leaves the lava, both velocities stay.
-     */
-    private List<PredVector> applyLiquidJump(CultPlayer player, List<PredVector> velocities) {
-        boolean jumps = jumpsInLiquid(player, simulationContext);
-        var world = simulationContext.getWorldData();
-        // LivingEntity#aiStep still jumps in deep water on the floor. A swimmer carrying a
-        // column hop needs the whole impulse before Player#travel pulls toward the look.
-        boolean groundedHop = world.isAboveWaterJumpThreshold()
-                && world.getLastOnGround() == DesyncStatus.TRUE
-                && world.getInLava() == DesyncStatus.FALSE
-                && world.isSwimming()
-                && !world.isSwimMayHaveEnded()
-                && !simulationContext.isSneaking()
-                && reportsJumping(player, simulationContext)
-                && player.packetStateData.knownInput.jump()
-                && hasFluidHop(velocities);
-        if (!jumps && !groundedHop && !poseJumpsInLava(player, simulationContext)) return velocities;
-        List<PredVector> outputs = new ArrayList<>(jumps || groundedHop ? velocities.size() : 2 * velocities.size());
-        if (!jumps && !groundedHop) outputs.addAll(velocities);
-        for (int i = 0, size = velocities.size(); i < size; i++) {
-            PredVector velocity = velocities.get(i);
-            if (groundedHop && !velocity.hasReason(MovementModifiers.FLUID_HOP_REASON)) {
-                outputs.add(velocity);
-            } else if (!Riptide.pushed(simulationContext, velocity)) {
-                outputs.add(velocity.add(0, 0.04F, 0, LIQUID_JUMP_REASON));
-            } else if (jumps || groundedHop) {
-                outputs.add(velocity);
-            }
-        }
-        return outputs;
-    }
-
-    private static boolean hasFluidHop(List<PredVector> velocities) {
-        for (int i = 0; i < velocities.size(); i++) {
-            if (velocities.get(i).hasReason(MovementModifiers.FLUID_HOP_REASON)) return true;
-        }
-        return false;
-    }
-
-    /**
-     * Whether LivingEntity#aiStep runs jumpInLiquid this tick: jump is held in the keys LocalPlayer#sendChanges reports
-     * in the player_input preceding this tick's move, the player was off the ground and is in water or lava.
-     */
-    public static boolean jumpsInLiquid(CultPlayer player, SimulationContext context) {
-        return jumpsOffGround(player, context) && context.getWorldData().mustBeInLiquid();
-    }
-
-    /** {@link #jumpsInLiquid} for lava that the client's pose box touches and the box of a lower pose does not. */
-    private static boolean poseJumpsInLava(CultPlayer player, SimulationContext context) {
-        if (context.getWorldData().getInLava() != DesyncStatus.UNKNOWN || !jumpsOffGround(player, context)) {
-            return false;
-        }
-        SimpleCollisionBox box = context.getFromActualPose();
-        return !player.compensatedWorld.hasRecentClientLavaChanges(box)
-                && ClientFluidQueries.depth(player, box, FluidTags.LAVA) > 0.0D;
-    }
-
-    private static boolean jumpsOffGround(CultPlayer player, SimulationContext context) {
-        return !player.isBedrockMovement()
-                && context.getVehicle() == null
-                && !player.isFlying
-                && context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
-                && player.packetStateData.knownInput.jump()
-                && context.getLastOnGround() == DesyncStatus.FALSE;
+        return abilityFlying ? input : applyJumps(player, input);
     }
 
     /**
@@ -247,14 +208,14 @@ public class VelocityTransformer {
                 || vehicle == null
                 || !vehicle.isLivingEntity()
                 || !player.packetStateData.isVehicleMovementFromClientTick()
-                || vehicle.newPacketLocation != null && vehicle.newPacketLocation.hasActiveInterpolationTarget()) {
+                || vehicle.interpolatedBeforeLocalTravel(player)) {
             return input;
         }
         // Before 1.21.5, LivingEntity#aiStep scales deltaMovement before
         // thresholding and travelRidden because Mob#isEffectiveAi is false
         // on the client, including locally controlled living vehicles. The
         // preceding lerpSteps > 0 branch skips this drag, including the final
-        // interpolation step; prediction still sees the pre-tick target here.
+        // interpolation step, whose lerpSteps has already reached zero when prediction begins.
         // From 1.21.5 the branch tests canSimulateMovement, which keeps the delta.
         List<PredVector> transformed = new ArrayList<>(input.size());
         for (PredVector vector : input) {
@@ -263,55 +224,121 @@ public class VelocityTransformer {
         return transformed;
     }
 
+    /** Entity#updateFluidInteraction's current, added to the deltaMovement of the player or its controlled root. */
     private List<PredVector> applyBaseTickFluidCurrents(CultPlayer player, List<PredVector> input) {
         PacketEntity vehicle = simulationContext.getVehicle();
-        // Preserve CultAC's on-foot fluid contract: FluidPush only projects the
-        // packet displacement, and the accepted displacement is carried through
-        // the normal end-of-tick velocity derivation. Exact base-tick currents
-        // here are solely for client-controlled mounted roots.
+        // Entity#baseTick applies the current before LivingEntity#aiStep thresholds velocity and adds input.
+        // Projecting a current towards the report can erase input into a wall, losing horizontalCollision
+        // and the subsequent travelInFluid hop. Players use the same exact fluid query as controlled roots.
         if (input.isEmpty()
-                || vehicle == null
-                || EntityTypeUtil.isBoat(vehicle.type)
-                || vehicle instanceof PacketEntityNautilus
-                || !player.packetStateData.isVehicleMovementFromClientTick()) {
+                || vehicle == null && player.isBedrockMovement()
+                // Player#isPushedByFluid reads abilities before LocalPlayer#aiStep toggles flight.
+                || vehicle == null && FlightToggle.flyingBeforeAiStep(player)
+                || vehicle != null
+                        && (EntityTypeUtil.isBoat(vehicle.type)
+                                || vehicle instanceof PacketEntityNautilus
+                                || !player.packetStateData.isVehicleMovementFromClientTick())) {
             return input;
         }
 
-        if (WaterCurrent.sumsImpulses(player)) return applySummedFluidCurrents(player, input);
+        if (!player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4))
+            return applySummedFluidCurrents(player, input);
 
+        var currents = new BaseTickCurrents(player);
         List<PredVector> transformed = new ArrayList<>(input.size());
         for (PredVector vector : input) {
-            transformed.add(addFluidCurrents(player, vector));
+            for (PredVector wet : withCurrent(currents, vector, false))
+                transformed.addAll(withCurrent(currents, wet, true));
         }
         return transformed;
     }
 
     /**
      * EntityFluidInteraction#applyCurrentsTo from 26.4: the impulses of every touched fluid as one sum, which grows to
-     * the minimum push only for a velocity it leaves under 0.003.
+     * the minimum push only for a velocity it leaves under 0.003. A range reaching across that disc carries both.
      */
     private List<PredVector> applySummedFluidCurrents(CultPlayer player, List<PredVector> input) {
-        Vec3 impulse = WaterCurrent.calculateImpulse(player, simulationContext, simulationContext.getStart());
+        Vec3 impulse =
+                WaterCurrent.calculateImpulse(player, simulationContext, simulationContext.getBaseTickStart(player));
         if (impulse == null || !isFinite(impulse)) return input;
+        Vec3 raised = FluidCurrent.raisedImpulse(impulse);
         List<PredVector> transformed = new ArrayList<>(input.size());
         for (PredVector vector : input) {
-            transformed.add(vector.add(FluidCurrent.pushedImpulse(vector.x, vector.z, impulse), "fluid current"));
+            if (raised == impulse) {
+                transformed.add(vector.add(impulse, FLUID_CURRENT));
+                continue;
+            }
+            for (PredVector part : JavaVelocityRange.splitAtSlowSquare(vector, impulse.x, impulse.z)) {
+                SimpleCollisionBox range = part.getVelocityRange();
+                double x0 = part.x + impulse.x, x1 = x0, z0 = part.z + impulse.z, z1 = z0;
+                if (range != null) {
+                    x0 += range.minX;
+                    x1 += range.maxX;
+                    z0 += range.minZ;
+                    z1 += range.maxZ;
+                }
+                double nearX = Math.max(x0, Math.min(x1, 0.0D)), nearZ = Math.max(z0, Math.min(z1, 0.0D));
+                double farX = Math.max(Math.abs(x0), Math.abs(x1)), farZ = Math.max(Math.abs(z0), Math.abs(z1));
+                boolean someSlow = nearX * nearX + nearZ * nearZ < 9.0E-6;
+                boolean allSlow = farX * farX + farZ * farZ < 9.0E-6;
+                if (!allSlow) transformed.add(part.add(impulse, FLUID_CURRENT));
+                if (someSlow) transformed.add(part.add(raised, FLUID_CURRENT));
+            }
         }
         return transformed;
     }
 
-    private PredVector addFluidCurrents(CultPlayer player, PredVector vector) {
-        PredVector current = vector;
-        Vec3 water =
-                WaterCurrent.calculateWaterCurrent(player, simulationContext, simulationContext.getStart(), current);
-        if (water != null && isFinite(water)) {
-            current = current.add(water, "water current");
+    /**
+     * {@code vector} after one fluid's current. A weak current grows to its minimum push only for velocities whose X
+     * and Z are both under 0.003, so a range that straddles that square splits, each part with its own current.
+     */
+    private List<PredVector> withCurrent(BaseTickCurrents currents, PredVector vector, boolean lava) {
+        Vec3 current = currents.of(vector, lava);
+        if (current == null || !isFinite(current)) return List.of(vector);
+        String reason = lava ? "lava current" : "water current";
+        List<PredVector> parts = JavaVelocityRange.splitAtSlowSquare(vector);
+        // A current at or above the minimum push is the same on both sides: no split.
+        if (parts.size() == 1 || Objects.equals(currents.of(Vec3.ZERO, lava), currents.of(FAST, lava)))
+            return List.of(vector.add(current, reason));
+        var split = new ArrayList<PredVector>(parts.size());
+        for (PredVector part : parts) {
+            Vec3 own = currents.of(part, lava);
+            split.add(own == null || !isFinite(own) ? part : part.add(own, reason));
         }
-        Vec3 lava = WaterCurrent.calculateLavaCurrent(player, simulationContext, simulationContext.getStart(), current);
-        if (lava != null && isFinite(lava)) {
-            current = current.add(lava, "lava current");
+        return split;
+    }
+
+    /** Entity#baseTick's water or lava current where baseTick ran, for a velocity before it. */
+    private Vec3 current(CultPlayer player, Vec3 velocity, boolean lava) {
+        Vec3 start = simulationContext.getBaseTickStart(player);
+        return lava
+                ? WaterCurrent.calculateLavaCurrent(player, simulationContext, start, velocity)
+                : WaterCurrent.calculateWaterCurrent(player, simulationContext, start, velocity);
+    }
+
+    /**
+     * The currents of one {@link #applyBaseTickFluidCurrents}, each computed at most once. A fluid's scan reads only
+     * the blocks where baseTick ran; the velocity enters FluidCurrent#compute only through its slow-square test, so
+     * each fluid has one current for slow velocities and one for the rest.
+     */
+    private final class BaseTickCurrents {
+        private final CultPlayer player;
+        private final Vec3[] currents = new Vec3[4];
+        private final boolean[] computed = new boolean[4];
+
+        private BaseTickCurrents(CultPlayer player) {
+            this.player = player;
         }
-        return current;
+
+        private Vec3 of(Vec3 velocity, boolean lava) {
+            boolean slow = Math.abs(velocity.x) < 0.003 && Math.abs(velocity.z) < 0.003;
+            int index = (lava ? 2 : 0) + (slow ? 1 : 0);
+            if (!computed[index]) {
+                currents[index] = current(player, slow ? Vec3.ZERO : FAST, lava);
+                computed[index] = true;
+            }
+            return currents[index];
+        }
     }
 
     private boolean isFinite(Vec3 vector) {
@@ -330,7 +357,7 @@ public class VelocityTransformer {
         for (PredVector vector : input) {
             for (boolean onGround : simulationContext.getLastOnGround().getStates()) {
                 addDistinctPredVector(
-                        refused, onGround ? vector.withXYZ(0.0D, vector.y, 0.0D, "camel refuses to move") : vector);
+                        refused, onGround ? vector.withXYZ(0.0D, vector.y, 0.0D, CAMEL_REFUSAL_REASON) : vector);
             }
         }
         return refused;
@@ -348,50 +375,45 @@ public class VelocityTransformer {
                 || EntityTypeUtil.isBoat(vehicle.type)
                 // LivingEntity#travelFallFlying never calls moveRelative.
                 || simulationContext.usesFallFlyingMovement()
-                        && !simulationContext.getWorldData().maybeInLiquid()) {
+                        && !simulationContext.getWorldData().isInLiquid()) {
             return input;
         }
 
-        ClientItemUseState.Snapshot use = simulationContext.getRiderInputItemUse();
-        Vec3 riddenInput = getExactControlledRideableInput(player, vehicle, use.legalMultiplier());
+        Vec3 riddenInput = getExactControlledRideableInput(player, vehicle, simulationContext.getHorseInputs());
         if (riddenInput == null) {
             return input;
         }
 
         List<Vec3> inputVectors = exactRideableInputVectors(player, riddenInput);
-        for (float itemUse : new float[] {use.requiredMultiplier(), use.slowestMultiplier()}) {
-            if (itemUse == use.legalMultiplier()) continue;
-            riddenInput = getExactControlledRideableInput(player, vehicle, itemUse);
-            for (Vec3 vector : exactRideableInputVectors(player, riddenInput)) {
-                addDistinctInputVector(inputVectors, vector);
+        if (!player.isBedrockMovement()) {
+            List<Vec3> riderInputs =
+                    player.checkManager.getSimulationProcessor().riderMovementInputs();
+            for (int i = 1; i < riderInputs.size(); i++) {
+                Vec3 other = getExactControlledRideableInput(player, vehicle, riderInputs.get(i));
+                for (Vec3 vector : exactRideableInputVectors(player, other))
+                    addDistinctInputVector(inputVectors, vector);
             }
         }
         if (inputVectors.isEmpty()) {
             return input;
         }
 
-        // LocalPlayer#sendChanges sends a tick's MoveVehicle only for a root its player controls, so the root travelled
-        // on this input whichever slot the client has claimed so far.
+        // A client-tick MoveVehicle claims local authority. Pig/Strider#getRiddenInput then always
+        // supplies forward input; a passive root would not send this packet at all.
         List<PredVector> transformed = new ArrayList<>(input.size() * inputVectors.size());
         for (PredVector vector : input) {
             for (Vec3 inputVector : inputVectors) {
-                addDistinctPredVector(transformed, vector.add(inputVector, RIDEABLE_INPUT_REASON));
+                addDistinctPredVector(transformed, vector.add(inputVector, RIDDEN_INPUT));
             }
         }
         return transformed;
     }
 
     private boolean canUseItemControlledMovement(CultPlayer player, PacketEntity vehicle) {
-        return player.compensatedEntities.vehicles.canServerPlayerVehicleBeLocalAuthoritative()
-                || player.compensatedEntities.vehicles.stillControls(vehicle)
-                || isVehicleControlSwitchTimingUnproven(player, vehicle);
-    }
-
-    private boolean isVehicleControlSwitchTimingUnproven(CultPlayer player, PacketEntity vehicle) {
-        return (vehicle.type == EntityTypeIds.PIG || vehicle.type == EntityTypeIds.STRIDER)
-                && player.packetStateData.isVehicleMovementFromClientTick()
-                && (player.compensatedEntities.vehicles.canOpenVehicleSwitchBufferForMovementPacket(vehicle)
-                        || player.compensatedEntities.vehicles.isVehicleSwitchBufferActiveFor(vehicle));
+        // Rot -> MoveVehicle proves Pig/Strider#getControllingPassenger for this travel, before the slot claim.
+        if (!player.isBedrockMovement() && (vehicle.type == EntityTypeIds.PIG || vehicle.type == EntityTypeIds.STRIDER))
+            return player.packetStateData.isVehicleMovementFromClientTick();
+        return player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(vehicle);
     }
 
     private void addDistinctPredVector(List<PredVector> vectors, PredVector candidate) {
@@ -403,30 +425,30 @@ public class VelocityTransformer {
         vectors.add(candidate);
     }
 
-    private Vec3 getExactControlledRideableInput(CultPlayer player, PacketEntity vehicle, float itemUse) {
+    /** The travel input {@code vehicle} makes of its rider's {@code inputs}. */
+    private Vec3 getExactControlledRideableInput(CultPlayer player, PacketEntity vehicle, Vec3 inputs) {
         if (vehicle.type == EntityTypeIds.PIG || vehicle.type == EntityTypeIds.STRIDER) {
             // Pig#getRiddenInput and Strider#getRiddenInput ignore controller selfInput and return
             // Vec3(0, 0, 1) once the saddled first passenger can control the mount.
             return new Vec3(0.0D, 0.0D, 1.0D);
         }
 
+        // A Java context carries the rider's xxa/zza themselves; a Bedrock one the raw keys.
+        boolean rawKeys = player.isBedrockMovement();
         if (vehicle instanceof PacketEntityHorse) {
-            return getExactHorseFamilyRiddenInput(simulationContext.getHorseInputs(), itemUse);
+            return getExactHorseFamilyRiddenInput(inputs, rawKeys);
         }
 
         if (vehicle instanceof PacketEntityHappyGhast happyGhast) {
-            return getExactHappyGhastRiddenInput(
-                    player,
-                    simulationContext.getHorseInputs(),
-                    itemUse,
-                    player.boatData.vehicleJump,
-                    player.yRot,
-                    happyGhast);
+            boolean jumping = rawKeys
+                    ? player.boatData.vehicleJump
+                    : player.checkManager.getSimulationProcessor().riderJumping();
+            return getExactHappyGhastRiddenInput(inputs, jumping, player.yRot, happyGhast);
         }
 
         if (vehicle instanceof PacketEntityNautilus) {
             return getExactNautilusRiddenInput(
-                    simulationContext.getHorseInputs(), itemUse, player.yRot, player.trigHandler.roundsMth());
+                    rawKeys ? getExactControllerModifiedInputStatic(inputs) : inputs, player.yRot, roundsMth(player));
         }
 
         return null;
@@ -435,40 +457,35 @@ public class VelocityTransformer {
     private List<Vec3> exactRideableInputVectors(CultPlayer player, Vec3 riddenInput) {
         List<Vec3> vectors = new ArrayList<>(6);
         if (simulationContext.getVehicle() instanceof PacketEntityHappyGhast happyGhast) {
-            // HappyGhast#tickRidden turns the root 8% toward the controlling player's yaw before LivingEntity#travel.
+            // HappyGhast#tickRidden turns the root 8% toward the controller before LivingEntity#travel. The
+            // controller is the rider's Rot, which LocalPlayer#sendChanges sends before MoveVehicle; the context
+            // rotation is the root's reported yaw, already past that turn.
             float travelYaw = happyGhast.getRiddenTickYaw(player.xRot);
             addDistinctInputVector(vectors, happyGhast.getTravelInputVector(player, riddenInput, travelYaw));
             return vectors;
         }
 
+        boolean fluidTravel = !simulationContext.getWorldData().isCanStandOnStartFluid();
+        boolean water = fluidTravel && simulationContext.getWorldData().isInWater();
+        boolean lava = fluidTravel && simulationContext.getWorldData().isInLava();
         if (simulationContext.getVehicle() instanceof PacketEntityNautilus) {
-            for (boolean water : simulationContext.getWorldData().getInWater().getStates()) {
-                if (water) {
-                    addDistinctInputVector(
-                            vectors,
-                            inputVectorForSpeed(
-                                    player,
-                                    riddenInput,
-                                    simulationContext.getMoveRelativeSpeed(player, false, true, false)));
-                }
+            if (water) {
+                addDistinctInputVector(
+                        vectors,
+                        inputVectorForSpeed(
+                                player,
+                                riddenInput,
+                                simulationContext.getMoveRelativeSpeed(player, false, true, false)));
             }
-            for (boolean lava : simulationContext.getWorldData().getInLava().getStates()) {
-                if (lava) {
-                    addDistinctInputVector(
-                            vectors,
-                            inputVectorForSpeed(
-                                    player,
-                                    riddenInput,
-                                    simulationContext.getMoveRelativeSpeed(player, false, false, true)));
-                }
+            if (lava) {
+                addDistinctInputVector(
+                        vectors,
+                        inputVectorForSpeed(
+                                player,
+                                riddenInput,
+                                simulationContext.getMoveRelativeSpeed(player, false, false, true)));
             }
-            boolean canBeNonFluid = simulationContext
-                            .getWorldData()
-                            .getInWater()
-                            .getStates()
-                            .contains(false)
-                    && simulationContext.getWorldData().getInLava().getStates().contains(false);
-            if (canBeNonFluid) {
+            if (!water && !lava) {
                 for (boolean onGround :
                         simulationContext.getWorldData().getLastOnGround().getStates()) {
                     addDistinctInputVector(
@@ -506,50 +523,38 @@ public class VelocityTransformer {
         List<Boolean> riderSprintStates = horse instanceof PacketEntityCamel
                 ? simulationContext.getCamelRiderSprinting(player).getStates()
                 : List.of(true);
-        WorldData world = simulationContext.getWorldData();
-        DesyncStatus waterTravel = world.isStandsOnStartFluid() ? DesyncStatus.FALSE : world.getInWater();
-        DesyncStatus lavaTravel = world.isStandsOnStartFluid() ? DesyncStatus.FALSE : world.getInLava();
         for (boolean riderSprinting : riderSprintStates) {
-            for (boolean water : waterTravel.getStates()) {
+            for (boolean onGround : simulationContext.getWorldData().getLastOnGround().getStates()) {
+                // AbstractHorse#tickRidden runs a grounded camel's dash in every travel medium, setting the dash
+                // cooldown before LivingEntity#travelRidden's Camel#getRiddenSpeed reads it for the sprint bonus.
+                boolean dashes = onGround && horse instanceof PacketEntityCamel && horse.horseJump > 0.0F;
+                boolean sprintBonus = riderSprinting && !dashes;
                 if (water) {
                     addDistinctInputVector(
                             vectors,
                             inputVectorForSpeed(
                                     player,
                                     riddenInput,
-                                    simulationContext.getMoveRelativeSpeed(
-                                            player, false, true, false, riderSprinting)));
+                                    simulationContext.getMoveRelativeSpeed(player, false, true, false, sprintBonus)));
                 }
-            }
 
-            for (boolean lava : lavaTravel.getStates()) {
                 if (lava) {
                     addDistinctInputVector(
                             vectors,
                             inputVectorForSpeed(
                                     player,
                                     riddenInput,
-                                    simulationContext.getMoveRelativeSpeed(
-                                            player, false, false, true, riderSprinting)));
+                                    simulationContext.getMoveRelativeSpeed(player, false, false, true, sprintBonus)));
                 }
-            }
 
-            boolean canBeNonFluid = waterTravel.getStates().contains(false)
-                    && lavaTravel.getStates().contains(false);
-            if (canBeNonFluid) {
-                // LivingEntity#travelInFluid branches on exact isInWater()/isInLava(). When Cult can
-                // only narrow the mount to maybe-fluid, preserve the non-fluid travel branch too.
-                for (boolean onGround :
-                        simulationContext.getWorldData().getLastOnGround().getStates()) {
-                    // A grounded camel's dash sets its cooldown in tickRidden before getRiddenSpeed reads it.
-                    boolean dashes = onGround && horse instanceof PacketEntityCamel && horse.horseJump > 0.0F;
+                if (!water && !lava) {
                     addDistinctInputVector(
                             vectors,
                             inputVectorForSpeed(
                                     player,
                                     riddenInput,
                                     simulationContext.getMoveRelativeSpeed(
-                                            player, onGround, false, false, riderSprinting && !dashes)));
+                                            player, onGround, false, false, sprintBonus)));
                 }
             }
         }
@@ -558,19 +563,17 @@ public class VelocityTransformer {
     }
 
     private Vec3 getExactHappyGhastRiddenInput(
-            CultPlayer player,
-            Vec3 rawInputState,
-            float itemUse,
-            boolean jumping,
-            float controllerPitch,
-            PacketEntityHappyGhast happyGhast) {
-        return happyGhast.getRiddenInput(player, rawInputState, itemUse, jumping, controllerPitch);
+            Vec3 rawInputState, boolean jumping, float controllerPitch, PacketEntityHappyGhast happyGhast) {
+        return happyGhast.getRiddenInput(rawInputState, jumping, controllerPitch);
     }
 
     /** AbstractNautilus reads Mth directly; a Java client's table rounds its index from 26.4. */
-    static Vec3 getExactNautilusRiddenInput(
-            Vec3 rawInputState, float itemUse, float controllerPitch, boolean roundedMth) {
-        Vec3 modified = getExactControllerModifiedInputStatic(rawInputState, itemUse, 1.0F);
+    private static boolean roundsMth(CultPlayer player) {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
+    }
+
+    /** {@code modified} is the rider's xxa/zza. */
+    static Vec3 getExactNautilusRiddenInput(Vec3 modified, float controllerPitch, boolean roundedMth) {
         float sideways = (float) modified.x;
         float forwardKey = (float) modified.z;
         float forward = 0.0F;
@@ -595,7 +598,7 @@ public class VelocityTransformer {
     }
 
     private boolean standingHorseCanUseNormalInput(PacketEntityHorse horse) {
-        if (!standingHorseSuppressesGroundedInput(horse) || horse.mayHaveClearedStanding) {
+        if (!standingHorseSuppressesGroundedInput(horse)) {
             return true;
         }
         return simulationContext.getLastOnGround().getStates().contains(false);
@@ -611,15 +614,16 @@ public class VelocityTransformer {
         return horse.isRearing && horse.horseJump <= 0.0D && !horse.allowStandSliding;
     }
 
-    private Vec3 getExactHorseFamilyRiddenInput(Vec3 rawInputState, float itemUse) {
+    private Vec3 getExactHorseFamilyRiddenInput(Vec3 rawInputState, boolean rawKeys) {
         // KeyboardInput#tick normalizes key impulses, LocalPlayer#applyInput stores modifyInput(...)
         // into xxa/zza, and AbstractHorse#getRiddenInput maps that exact pair to ridden Vec3.
         // Before 1.21.5, LocalPlayer#serverAiStep stores the raw impulses and LivingEntity#aiStep
-        // scales them by 0.98.
-        Vec3 modifiedInput = simulationContext.getVersion().isOlderThan(ClientVersion.V_1_21_5)
-                ? new Vec3(
-                        (float) rawInputState.x * itemUse * 0.98F, 0.0D, (float) rawInputState.z * itemUse * 0.98F)
-                : getExactControllerModifiedInputStatic(rawInputState, itemUse, 1.0F);
+        // scales them by 0.98. Without raw keys the input is that stored pair already.
+        Vec3 modifiedInput = !rawKeys
+                ? rawInputState
+                : simulationContext.getVersion().isOlderThan(ClientVersion.V_1_21_5)
+                        ? new Vec3((float) rawInputState.x * 0.98F, 0.0D, (float) rawInputState.z * 0.98F)
+                        : getExactControllerModifiedInput(rawInputState);
         float modifiedX = (float) modifiedInput.x;
         float modifiedZ = (float) modifiedInput.z;
         if (modifiedInput.lengthSqr() < 1.0E-7D) {
@@ -633,6 +637,14 @@ public class VelocityTransformer {
         }
 
         return new Vec3(riddenX, 0.0D, riddenZ);
+    }
+
+    private Vec3 getExactControllerModifiedInput(Vec3 rawInputState) {
+        return getExactControllerModifiedInputStatic(rawInputState);
+    }
+
+    private static Vec3 getExactControllerModifiedInputStatic(Vec3 rawInputState) {
+        return getExactControllerModifiedInputStatic(rawInputState, 1.0F);
     }
 
     /** LocalPlayer#modifyInput with no item in use; {@code movingSlowlyFactor} is LocalPlayer#isMovingSlowly's scale. */
@@ -681,8 +693,8 @@ public class VelocityTransformer {
 
         Vec3 scaled = (lengthSqr > 1.0D ? riddenInput.normalize() : riddenInput).scale(speed);
         float yawRadians = simulationContext.getXRot() * ((float) Math.PI / 180F);
-        float sin = player.trigHandler.clientSin(yawRadians);
-        float cos = player.trigHandler.clientCos(yawRadians);
+        float sin = player.trigHandler.sin(yawRadians);
+        float cos = player.trigHandler.cos(yawRadians);
         return new Vec3(scaled.x * cos - scaled.z * sin, scaled.y, scaled.z * cos + scaled.x * sin);
     }
 
@@ -695,24 +707,45 @@ public class VelocityTransformer {
         vectors.add(candidate);
     }
 
-    private List<PredVector> applyAttackSlow(List<PredVector> input) {
-        if (simulationContext.getMaxAttackSlow() == 0 && !simulationContext.isUnreportedSprintHit()
-                || simulationContext.getVehicle() != null) return input; // Do nothing
+    /**
+     * Minecraft#tick runs handleKeybinds, whose MultiPlayerGameMode#attack reaches Player#attack's X/Z damping, before
+     * ClientLevel#tickEntities: the entities ticking before the player push the damped velocity, and the player's own
+     * Entity#baseTick current follows. {@code reset}: only with the damping of a possible attack.
+     */
+    public List<PredVector> applyAttackSlow(List<PredVector> input, boolean reset) {
+        if (simulationContext.getMaxAttackSlow() == 0 || simulationContext.getVehicle() != null)
+            return input; // Do nothing
 
         List<PredVector> output = new ArrayList<>();
 
+        int first = reset ? simulationContext.getMinAttackSlow() + 1 : 0;
         for (PredVector vector : input) {
-            int most = Math.min(5, simulationContext.getMostAttackSlows(vector));
-            for (int i = 0; i <= most; i++) {
+            for (int i = first; i <= Math.min(5, simulationContext.getMaxAttackSlow()); i++) {
                 Vec3 multVector = new Vec3(1, 1, 1);
                 for (int j = 0; j < i; j++) {
                     multVector = multVector.multiply(attackSlowMultiplier);
                 }
 
-                PredVector slowed = new PredVector(vector.multiply(multVector), vector, "Attack slow");
+                PredVector slowed = JavaVelocityRange.scaled(
+                        new PredVector(vector.multiply(multVector), vector, "Attack slow"), multVector);
                 // KeepSprint compares this with the attacks PacketPlayerAttack proves reached causeExtraKnockback.
                 slowed.setAttackSlows(i);
                 output.add(slowed);
+            }
+            int certain = simulationContext.getMinAttackSlow();
+            int last = Math.max(certain, Math.min(simulationContext.getMaxAttackSlow(), 64));
+            if (last > 5) {
+                // Each Player#causeExtraKnockback damps in turn; 0.6^64 is below any reported movement.
+                for (int count = Math.max(6, certain); count <= last; count++) {
+                    Vec3 multVector = new Vec3(1, 1, 1);
+                    for (int j = 0; j < Math.min(count, 64); j++) {
+                        multVector = multVector.multiply(attackSlowMultiplier);
+                    }
+                    PredVector slowed = JavaVelocityRange.scaled(
+                            new PredVector(vector.multiply(multVector), vector, "Attack slow"), multVector);
+                    slowed.setAttackSlows(count);
+                    output.add(slowed);
+                }
             }
         }
 
@@ -735,149 +768,44 @@ public class VelocityTransformer {
     }
 
     public static PredVector applyMovementThreshold(PredVector vector, ClientVersion version, boolean playerEntity) {
-        return applyMovementThreshold(vector, vector, version, playerEntity);
-    }
-
-    /** Zeroes the axes of {@code vector} that LivingEntity#aiStep zeroes in the deltaMovement {@code tested}. */
-    private static PredVector applyMovementThreshold(
-            PredVector vector, Vec3 tested, ClientVersion version, boolean playerEntity) {
+        PredVector before = vector;
         double minimumMovement = 0.003D;
 
         // LivingEntity#aiStep switched players from per-axis cutoffs to a
         // horizontal-length cutoff in 1.21.5. Ridden entities retain per-axis cutoffs.
         if (playerEntity && version.isNewerThanOrEquals(ClientVersion.V_1_21_5)) {
-            if (tested.x * tested.x + tested.z * tested.z < minimumMovement * minimumMovement) {
-                vector = vector.withXYZOrSelf(0, vector.y, vector.z, "Inertia threshold")
-                        .withXYZOrSelf(0, vector.y, 0, "Inertia threshold");
+            if (vector.x * vector.x + vector.z * vector.z < minimumMovement * minimumMovement) {
+                vector = vector.withXYZOrSelf(0, vector.y, vector.z, THRESHOLD_REASON)
+                        .withXYZOrSelf(0, vector.y, 0, THRESHOLD_REASON);
             }
         } else {
-            if (Math.abs(tested.x) < minimumMovement) {
-                vector = vector.withXYZOrSelf(0, vector.y, vector.z, "Inertia threshold");
+            if (Math.abs(vector.x) < minimumMovement) {
+                vector = vector.withXYZOrSelf(0, vector.y, vector.z, THRESHOLD_REASON);
             }
 
-            if (Math.abs(tested.z) < minimumMovement) {
-                vector = vector.withXYZOrSelf(vector.x, vector.y, 0, "Inertia threshold");
-            }
-        }
-
-        if (Math.abs(tested.y) < minimumMovement) {
-            vector = vector.withXYZOrSelf(vector.x, 0, vector.z, "Inertia threshold");
-        }
-
-        return vector;
-    }
-
-    /**
-     * LivingEntity#aiStep thresholds the deltaMovement that Entity#baseTick has already pushed by the fluid current.
-     * The on-foot current itself stays with FluidPush, so only the threshold reads it here.
-     */
-    private List<PredVector> applyPushedMovementThreshold(
-            CultPlayer player, List<PredVector> input, boolean abilityFlying) {
-        ClientVersion version = simulationContext.getVersion();
-        boolean closestSpace = glidesFromClosestSpace();
-        boolean closestSpaceOnFoot = !closestSpace
-                && simulationContext.getVehicle() == null
-                && simulationContext.getWorldData().isMightBeInBlock();
-        List<PredVector> outputs = new ArrayList<>(closestSpace ? 2 * input.size() : input.size());
-        // Player#isPushedByFluid is false in flight.
-        if (abilityFlying) {
-            for (int i = 0; i < input.size(); i++) {
-                PredVector vector = input.get(i);
-                outputs.add(applyMovementThreshold(vector, version, true));
-                if (closestSpace) outputs.add(applyMovementThreshold(towardsClosestSpace(vector), version, true));
-            }
-            return outputs;
-        }
-
-        boolean entityPushed = mayHoldEntityPush();
-        boolean noCurrent = false;
-        for (int i = 0; i < input.size(); i++) {
-            PredVector vector = input.get(i);
-            if (!mayFallUnderMovementThreshold(vector, version)) {
-                outputs.add(vector);
-                if (closestSpace) outputs.add(towardsClosestSpace(vector));
-                continue;
-            }
-
-            // Whether any current is added depends on the start box alone, not on the starting velocity.
-            PredVector pushed = noCurrent ? vector : addFluidCurrents(player, vector);
-            noCurrent = pushed == vector;
-            PredVector thresholded = applyMovementThreshold(vector, pushed, version, true);
-            outputs.add(thresholded);
-            // The push precedes the threshold: the axis it leaves alone keeps a velocity the threshold cuts without it.
-            if (closestSpaceOnFoot && (thresholded.x != vector.x || thresholded.z != vector.z)) {
-                PredVector escaped = applyMovementThreshold(
-                        towardsClosestSpace(vector), towardsClosestSpace(pushed), version, true);
-                if (escaped.x != thresholded.x && escaped.x == vector.x
-                        || escaped.z != thresholded.z && escaped.z == vector.z) outputs.add(escaped);
-            }
-            if (entityPushed && !noCurrent) {
-                PredVector unraised =
-                        applyMovementThreshold(vector, addFluidCurrents(player, pushedByEntity(vector)), version, true);
-                if (unraised.y != thresholded.y) outputs.add(unraised);
-            }
-            if (closestSpace) {
-                outputs.add(applyMovementThreshold(
-                        towardsClosestSpace(vector), towardsClosestSpace(pushed), version, true));
+            if (Math.abs(vector.z) < minimumMovement) {
+                vector = vector.withXYZOrSelf(vector.x, vector.y, 0, THRESHOLD_REASON);
             }
         }
-        return outputs;
-    }
 
-    /**
-     * Whether an Entity#push may precede this tick's Entity#baseTick: that of an entity ticking before the player, or
-     * one after its last travel.
-     */
-    private boolean mayHoldEntityPush() {
-        WorldData world = simulationContext.getWorldData();
-        return world.getNumPushing() > 0 || world.getLoadingLevelPushes() != null;
-    }
+        if (Math.abs(vector.y) < minimumMovement) {
+            vector = vector.withXYZOrSelf(vector.x, 0, vector.z, THRESHOLD_REASON);
+        }
 
-    /**
-     * {@code vector} with an Entity#push on x that takes it past the 0.003 under which Entity#baseTick raises a weak
-     * current to its minimum push. EntityPush holds the push itself, so only the current reads this.
-     */
-    private static PredVector pushedByEntity(PredVector vector) {
-        return vector.withX(vector.x + Math.copySign(0.05F, vector.x), "entity push");
-    }
-
-    /**
-     * Whether LocalPlayer#moveTowardsClosestSpace moves a glider. InsideBlock holds the push of any other travel, from
-     * a velocity whose unpushed axis the threshold read with the push.
-     */
-    private boolean glidesFromClosestSpace() {
-        return simulationContext.getVehicle() == null
-                && simulationContext.usesFallFlyingMovement()
-                && simulationContext.getWorldData().isMightBeInBlock()
-                && !simulationContext.getWorldData().mustBeInLiquid();
-    }
-
-    /**
-     * The velocity LocalPlayer#moveTowardsClosestSpace leaves of {@code vector}: 0.1 on each axis it pushes.
-     * LocalPlayer#aiStep runs it before LivingEntity#aiStep tests the movement threshold.
-     */
-    private PredVector towardsClosestSpace(PredVector vector) {
-        WorldData world = simulationContext.getWorldData();
-        int stepX = world.getClosestSpaceStepX();
-        int stepZ = world.getClosestSpaceStepZ();
-        return vector.withXYZOrSelf(
-                stepX == 0 ? vector.x : 0.1 * stepX, vector.y, stepZ == 0 ? vector.z : 0.1 * stepZ, "closest space");
-    }
-
-    /** Whether a water (at most 0.014) and lava (at most 0.007) current can leave an axis under the threshold. */
-    private static boolean mayFallUnderMovementThreshold(Vec3 vector, ClientVersion version) {
-        double minimumMovement = 0.003D + 0.014D + 0.007D;
-        boolean horizontal = version.isNewerThanOrEquals(ClientVersion.V_1_21_5)
-                ? vector.x * vector.x + vector.z * vector.z < minimumMovement * minimumMovement
-                : Math.abs(vector.x) < minimumMovement || Math.abs(vector.z) < minimumMovement;
-        return horizontal || Math.abs(vector.y) < minimumMovement;
+        return JavaVelocityRange.afterThreshold(
+                before, vector, playerEntity && version.isNewerThanOrEquals(ClientVersion.V_1_21_5));
     }
 
     private List<PredVector> applyJumps(CultPlayer player, List<PredVector> velocities) {
+        // LivingEntity#aiStep clears jumping while isImmobile: health at most 0, or Player#isImmobile's sleeping.
+        if (!player.isBedrockMovement()
+                && simulationContext.getVehicle() == null
+                && (player.isInBed || !player.compensatedEntities.getSelf().actionAlive)) return velocities;
         // LocalPlayer#applyInput sets LivingEntity#jumping from the reported keys, which include ClientInput#makeJump's
         // auto-jump; LivingEntity#aiStep's jumpFromGround needs it.
         boolean canPlayerJump = simulationContext.getWorldData().isCanJump()
-                && (!reportsJumping(player, simulationContext) || player.packetStateData.knownInput.jump());
+                && (!JavaTravelInputs.usesReportedKeys(player, simulationContext)
+                        || player.packetStateData.knownInput.jump());
         // AbstractHorse#tickRidden and AbstractNautilus#tickRidden run the rider's jump inside travelRidden,
         // which LivingEntity#aiStep gates on isAlive().
         boolean canHorseJump = simulationContext.getVehicle() instanceof PacketEntityHorse horse
@@ -886,42 +814,26 @@ public class VelocityTransformer {
                 && simulationContext.getLastOnGround().determineOptimistically();
         boolean canNautilusDash = simulationContext.getVehicle() instanceof PacketEntityNautilus nautilus
                 && nautilus.actionAlive
-                && nautilus.pendingJumpScale > 0.0D;
+                && nautilus.pendingJumpScale > 0.0F;
         if (!canPlayerJump && !canHorseJump && !canNautilusDash) return velocities;
 
         if (canNautilusDash) {
             PacketEntityNautilus nautilus = (PacketEntityNautilus) simulationContext.getVehicle();
             List<PredVector> dashed = new ArrayList<>(velocities.size() * 2);
-            for (PredVector velocity : velocities) {
-                for (boolean inWater :
-                        simulationContext.getWorldData().getInWater().getStates()) {
-                    addDistinctPredVector(dashed, applyNautilusDash(player, velocity, nautilus, inWater));
-                }
-            }
+            boolean inWater = simulationContext.getWorldData().isInWater();
+            for (PredVector velocity : velocities)
+                addDistinctPredVector(dashed, applyNautilusDash(player, velocity, nautilus, inWater));
             return dashed;
         }
 
         List<PredVector> outputs = new ArrayList<>(velocities);
 
         for (PredVector vectorData : velocities) {
-            // TODO: Restrict this for not being in shallow water (above some level submerged)
             if (Riptide.pushed(simulationContext, vectorData)) continue;
             outputs.addAll(applyPossibleJumpStates(player, vectorData));
         }
 
         return outputs;
-    }
-
-    /**
-     * Whether the last PLAYER_INPUT holds the jump key LivingEntity#jumping follows: LocalPlayer#applyInput copies the
-     * keys only while LocalPlayer#isControlledCamera.
-     */
-    public static boolean reportsJumping(CultPlayer player, SimulationContext context) {
-        return !player.isBedrockMovement()
-                && player.packetStateData.clientMovementInputKnown
-                && context.getVehicle() == null
-                && player.cameraEntity.isSelf()
-                && context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
     }
 
     private PredVector applyHorseJump(PredVector input, double jumpFactor) {
@@ -941,8 +853,8 @@ public class VelocityTransformer {
             }
 
             final float xRotRadians = simulationContext.getXRot() * ((float) Math.PI / 180F);
-            final float f2 = simulationContext.getTrig().clientSin(xRotRadians);
-            final float f3 = simulationContext.getTrig().clientCos(xRotRadians);
+            final float f2 = simulationContext.getTrig().sin(xRotRadians);
+            final float f3 = simulationContext.getTrig().cos(xRotRadians);
 
             input = input.withY(d1, "Horse jump");
             if (simulationContext.getHorseInputs().z > 0.0F) {
@@ -954,7 +866,6 @@ public class VelocityTransformer {
         return input;
     }
 
-    // TODO: fix camel dashing
     private PredVector applyCamelDash(CultPlayer player, PredVector baseVel, double dashFactor) {
         final PacketEntityHorse horse = (PacketEntityHorse) simulationContext.getVehicle();
         if (simulationContext.getLastOnGround().determineOptimistically() && horse.horseJump > 0.0F) {
@@ -969,9 +880,9 @@ public class VelocityTransformer {
             // Entity#calculateViewVector of the camel's own rotation.
             final float yawRadians = -simulationContext.getXRot() * ((float) Math.PI / 180F);
             final float pitchCos =
-                    simulationContext.getTrig().clientCos(simulationContext.getYRot() * ((float) Math.PI / 180F));
-            final float f2 = simulationContext.getTrig().clientSin(yawRadians) * pitchCos;
-            final float f3 = simulationContext.getTrig().clientCos(yawRadians) * pitchCos;
+                    simulationContext.getTrig().cos(simulationContext.getYRot() * ((float) Math.PI / 180F));
+            final float f2 = simulationContext.getTrig().sin(yawRadians) * pitchCos;
+            final float f3 = simulationContext.getTrig().cos(yawRadians) * pitchCos;
 
             final double blockSpeedFactor = CultMath.lerp(
                     (float) horse.movementEfficiency,
@@ -1006,7 +917,6 @@ public class VelocityTransformer {
         for (boolean onHoney :
                 simulationContext.getWorldData().getOnHoneyBlock().getStates()) {
             for (boolean isSprinting : simulationContext.getIsSprinting().getStates()) {
-                // To keep shit clean, we'll just do horse jumping separately
                 final PacketEntity vehicle = simulationContext.getVehicle();
                 if (vehicle instanceof PacketEntityHorse && !vehicle.actionAlive) continue;
                 if (vehicle instanceof PacketEntityCamel) {
@@ -1025,23 +935,26 @@ public class VelocityTransformer {
                 // LivingEntity#jumpFromGround does nothing at or below 1.0E-5F.
                 if (jumpPower <= 1.0E-5F) continue;
 
-                modified = vector.withY(groundJumpVelocityY(vector.y, jumpPower), JUMP_REASON);
+                modified = JavaVelocityRange.afterJump(
+                        vector, vector.withY(groundJumpVelocityY(vector.y, jumpPower), "Jumping set Y"), jumpPower);
                 modified.setJump();
 
                 if (isSprinting) {
-                    for (int shitMath = 0; shitMath < 2; shitMath++) {
+                    for (int trigProfile = 0; trigProfile < (player.isBedrockMovement() ? 2 : 1); trigProfile++) {
                         float f2 = simulationContext.getXRot() * ((float) Math.PI / 180F);
-                        Vec3 jumpBonus = new Vec3(
-                                -simulationContext.getTrig().clientSin(f2) * 0.2D,
-                                0.0,
-                                simulationContext.getTrig().clientCos(f2) * 0.2D);
+                        float sin = simulationContext.getTrig().sin(f2);
+                        float cos = simulationContext.getTrig().cos(f2);
+                        Vec3 jumpBonus = !player.isBedrockMovement()
+                                        && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)
+                                ? new Vec3(-sin * 0.2D, 0.0, cos * 0.2D)
+                                : new Vec3(-sin * 0.2F, 0.0, cos * 0.2F);
                         // ensure to not change the original vector
                         outputs.add(modified.add(jumpBonus, SPRINT_JUMP_REASON));
-                        // By doing this twice, we brute-force FastMath
-                        simulationContext.getTrig().toggleShitMath();
+                        // Java's whole candidate already selected one table before jumpFromGround and moveRelative.
+                        if (player.isBedrockMovement())
+                            simulationContext.getTrig().toggleFastMath();
                     }
                 } else {
-                    // no sprinting, fastmath can't fuck this up
                     outputs.add(modified);
                 }
             }
@@ -1055,15 +968,16 @@ public class VelocityTransformer {
         // The passenger Rot packet immediately preceding MoveVehicle retains the
         // controller look in CultPlayer; the vehicle packet carries the root's
         // separately smoothed rotation in SimulationContext.
-        Vec3 look = getExactNautilusDashLook(player.xRot, player.yRot, player.trigHandler.roundsMth());
+        Vec3 look = getExactNautilusDashLook(player.xRot, player.yRot, roundsMth(player));
         float blockSpeedFactor = CultMath.lerp(
                 (float) nautilus.movementEfficiency,
                 BlockProperties.getEntityBlockSpeedFactor(
                         player, simulationContext.getLastTickMainSupportingBlockData(), simulationContext.getStart()),
                 1.0F);
-        double waterMultiplier = inWater ? 1.2F : 0.5F;
-        double magnitude =
-                waterMultiplier * nautilus.pendingJumpScale * nautilus.movementSpeedAttribute * blockSpeedFactor;
+        // AbstractNautilus#executeRidersJump rounds the multiplier times the charge to a float, then reads the
+        // unrounded getAttributeValue(MOVEMENT_SPEED); only getRiddenSpeed narrows that to a float.
+        float charge = (inWater ? 1.2F : 0.5F) * nautilus.pendingJumpScale;
+        double magnitude = charge * nautilus.movementSpeed.value() * blockSpeedFactor;
         return input.add(look.scale(magnitude), "Nautilus dash");
     }
 

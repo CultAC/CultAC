@@ -5,7 +5,6 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -15,7 +14,6 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
@@ -26,7 +24,6 @@ import java.util.List;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
-import org.jetbrains.annotations.Nullable;
 
 /** Selection geometry shared by block use, digging, entity attacks and entity interactions. */
 public final class ClientVisibility {
@@ -219,21 +216,6 @@ public final class ClientVisibility {
         return inRange ? BlockVisibility.OCCLUDED : BlockVisibility.OUT_OF_RANGE;
     }
 
-    boolean placeHidden(ServerboundUseItemOn packet, double positionError) {
-        return hiddenForEverySelection(() -> blockFaceHiddenForSelection(
-                        packet.blockPosition(), packet.blockFace(), positionError)
-                && !picksBorder(packet));
-    }
-
-    private boolean picksBorder(ServerboundUseItemOn packet) {
-        if (!packet.worldBorderHit() || packet.insideBlock() || !player.cameraEntity.isSelf() || player.inVehicle())
-            return false;
-        var attack = selectionAttackRange();
-        if (attack == null) return false;
-        double reach = player.gamemode == GameMode.CREATIVE ? attack.maxCreativeReach() : attack.maxReach();
-        return new BorderPick(player, packet, reach, knownMovements()).matches();
-    }
-
     public boolean blockFaceHidden(BlockPos position, Direction face, double positionError) {
         return hiddenForEverySelection(() -> blockFaceHiddenForSelection(position, face, positionError));
     }
@@ -254,30 +236,22 @@ public final class ClientVisibility {
         }
         double error = CLIP_EPSILON;
         double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
-        double sample = .001 * nativePickRange();
-        double clearance = Math.nextUp(sample) + error;
+        double minimumSample = Math.nextDown(.001 * Math.sqrt(CLIP_EPSILON));
+        double maximumSample = Math.nextUp(.001 * nativePickRange());
         for (Vec3 eye : eyes(positionError, targets, position, range)) {
             List<SimpleCollisionBox> overrides = new ArrayList<>();
+            boolean insideInteraction = false;
             for (SimpleCollisionBox interaction : interactions) {
                 if (frontFacing(face, eye, interaction, error)) overrides.add(faceEnvelope(interaction, face));
+                insideInteraction = insideInteraction
+                        || NativeInsideSelection.possible(
+                                eye, interaction, face, error, minimumSample, maximumSample, range);
             }
-            List<SimpleCollisionBox> insideSampleCone =
-                    insideSampleCone(eye, face, interactions, targets, sample, clearance);
             for (SimpleCollisionBox target : targets) {
                 SimpleCollisionBox envelope = target.copy();
                 if (!withinRange(eye, envelope, range)) continue;
-                if (insideSampleCone != null
-                        && OcclusionGeometry.hasVisiblePoint(eye, envelope, null, List.of(), insideSampleCone, range))
-                    return false;
                 List<SimpleCollisionBox> blockers = blockers(eye, envelope, position, range);
-                if (NativeInsideSelection.possible(
-                                eye,
-                                target,
-                                face,
-                                error,
-                                Math.nextDown(.001 * Math.sqrt(CLIP_EPSILON)),
-                                Math.nextUp(sample),
-                                range)
+                if (NativeInsideSelection.possible(eye, target, face, error, minimumSample, maximumSample, range)
                         && !OcclusionGeometry.fullyOccluded(eye, envelope, blockers)) return false;
                 if (contains(target, eye, 0)) continue;
                 for (SimpleCollisionBox other : targets)
@@ -293,42 +267,14 @@ public final class ClientVisibility {
                 if (!overrides.isEmpty()
                         && OcclusionGeometry.hasVisiblePoint(eye, envelope, null, blockers, overrides, range))
                     return false;
+                // When VoxelShape.clip's sample is inside the interaction shape (an eye inside scaffolding), it
+                // reports the face opposite the ray's dominant axis, so that same ray must reach the outline.
+                if (insideInteraction
+                        && OcclusionGeometry.hasVisiblePointInCone(
+                                eye, envelope, blockers, NativeInsideSelection.rays(face), range)) return false;
             }
         }
         return true;
-    }
-
-    /**
-     * The directions whose VoxelShape#clip first sample lies inside the interaction shape while every outline entry
-     * lies beyond it, so BlockGetter#clipWithInteractionOverride reports {@code face} for any outline hit: the
-     * Direction#getApproximateNearest cone of {@code face}'s opposite.
-     */
-    private static List<SimpleCollisionBox> insideSampleCone(
-            Vec3 eye,
-            Direction face,
-            List<SimpleCollisionBox> interactions,
-            List<SimpleCollisionBox> targets,
-            double sample,
-            double clearance) {
-        boolean inside = false;
-        for (SimpleCollisionBox interaction : interactions)
-            if (contains(interaction, eye, -clearance)) {
-                inside = true;
-                break;
-            }
-        if (!inside) return null;
-        for (SimpleCollisionBox target : targets) if (withinRange(eye, target, clearance)) return null;
-        return List.of(viewCone(eye, face.getOpposite(), Math.nextDown(sample / Math.sqrt(3))));
-    }
-
-    private static SimpleCollisionBox viewCone(Vec3 eye, Direction toward, double depth) {
-        double x = eye.x + depth * toward.getStepX(),
-                y = eye.y + depth * toward.getStepY(),
-                z = eye.z + depth * toward.getStepZ();
-        double extentX = depth - depth * Math.abs(toward.getStepX()),
-                extentY = depth - depth * Math.abs(toward.getStepY()),
-                extentZ = depth - depth * Math.abs(toward.getStepZ());
-        return new SimpleCollisionBox(x - extentX, y - extentY, z - extentZ, x + extentX, y + extentY, z + extentZ);
     }
 
     private static SimpleCollisionBox faceEnvelope(SimpleCollisionBox target, Direction face) {
@@ -372,38 +318,18 @@ public final class ClientVisibility {
         return entitySight(entity, positionError) != Sight.VISIBLE;
     }
 
-    /**
-     * The entity's sight under every selection this tick: any selection that selects it makes it visible. Attacks and
-     * uses take the target of the one LocalPlayer#raycastHitResult, so a fresh wind charge may be where it stood one
-     * client tick earlier here as well.
-     */
+    /** The entity's sight under every selection this tick: any selection that selects it makes it visible. */
     public Sight entitySight(PacketEntity entity, double positionError) {
-        Sight sight = entitySight(entity, pickedBox(entity), positionError);
-        SimpleCollisionBox previous = sight == Sight.VISIBLE ? null : previousTickBox(entity);
-        return previous != null && entitySight(entity, previous, positionError) == Sight.VISIBLE
-                ? Sight.VISIBLE
-                : sight;
-    }
-
-    private Sight entitySight(PacketEntity entity, SimpleCollisionBox picked, double positionError) {
         // ProjectileUtil#getEntityHitResult clips the physical bounding box,
         // inflated only by the native pick radius/item margin. Reach's separate
         // 0.03125 expansion can invent an exposed point across a solid corner.
         boolean[] inRange = {false};
-        if (!hiddenForEverySelection(() -> entityHidden(picked, positionError, pickRadius(entity), inRange)))
-            return Sight.VISIBLE;
+        if (!hiddenForEverySelection(() -> entityHidden(
+                entity.toBoundingBox(player, entity.getPossibleMovementCollisionBoxes()),
+                positionError,
+                pickRadius(entity),
+                inRange))) return Sight.VISIBLE;
         return inRange[0] ? Sight.BLOCKED : Sight.OUT_OF_RANGE;
-    }
-
-    /**
-     * The bounding box LocalPlayer#pick clips, which Minecraft#tick picks before it ticks the level: a shulker's is
-     * the one its last client tick gave it.
-     */
-    private SimpleCollisionBox pickedBox(PacketEntity entity) {
-        var box = entity.toBoundingBox(player, entity.getPossibleMovementCollisionBoxes());
-        return entity instanceof PacketEntityShulker shulker && !player.isBedrockMovement()
-                ? shulker.tickedBoundingBox(box)
-                : box;
     }
 
     /** Whether no selection selects any part of {@code box}, a box the entity's picked box may lie in. */
@@ -425,16 +351,12 @@ public final class ClientVisibility {
      */
     public boolean entityInteractionHidden(PacketEntity entity, double positionError) {
         double pickRadius = EntityTypeUtil.modelType(entity.type).has(EntityTypes.PROJECTILE) ? 1.0F : 0;
-        if (!entityInteractionHidden(pickedBox(entity), positionError, pickRadius)) return false;
-        SimpleCollisionBox previous = previousTickBox(entity);
-        return previous == null || entityInteractionHidden(previous, positionError, pickRadius);
-    }
-
-    /** The box of a fresh wind charge one client tick earlier; null for any other entity. */
-    private @Nullable SimpleCollisionBox previousTickBox(PacketEntity entity) {
+        var picked = entity.toBoundingBox(player, entity.getPossibleMovementCollisionBoxes());
+        if (!entityInteractionHidden(picked, positionError, pickRadius)) return false;
         SimpleCollisionBox previous =
                 entity instanceof PacketEntityHurtingProjectile projectile ? projectile.previousTickBox() : null;
-        return previous == null ? null : entity.toBoundingBox(player, previous);
+        return previous == null
+                || entityInteractionHidden(entity.toBoundingBox(player, previous), positionError, pickRadius);
     }
 
     private boolean entityInteractionHidden(SimpleCollisionBox picked, double positionError, double pickRadius) {
@@ -466,13 +388,8 @@ public final class ClientVisibility {
         double error = EyePositionTolerance.BUFFER + positionError;
         var envelope = entity.toBoundingBox(
                 player, entity.getPossibleCollisionBoxes().union(entity.getPossibleMovementCollisionBoxes()));
-        // Minecraft#startUseItem precedes ClientLevel#tickEntities; each shell after that tick contains its smallest.
-        PacketEntityShulker shulker =
-                entity instanceof PacketEntityShulker shell && !player.isBedrockMovement() ? shell : null;
-        if (shulker != null) envelope = shulker.tickedSmallestBoundingBox(envelope);
         double width = Double.MAX_VALUE, height = Double.MAX_VALUE, depth = Double.MAX_VALUE;
         for (SimpleCollisionBox candidate : entity.getPossibleMovementCollisionBoxCandidates()) {
-            if (shulker != null) candidate = shulker.tickedSmallestBoundingBox(candidate.copy());
             width = Math.min(width, candidate.maxX - candidate.minX);
             height = Math.min(height, candidate.maxY - candidate.minY);
             depth = Math.min(depth, candidate.maxZ - candidate.minZ);
@@ -557,11 +474,12 @@ public final class ClientVisibility {
         List<Vec3> eyes = new ArrayList<>();
         List<Vec3> trackedEyes = new ArrayList<>();
         var self = player.compensatedEntities.getSelf();
+        // Entity#getEyePosition and Entity#positionRider read the position, not a shell a shulker's peek opened.
         for (var camera : cameras) {
             if (camera == self) {
                 addSelfEyes(eyes, trackedEyes);
             } else {
-                for (SimpleCollisionBox box : camera.getPossibleMovementCollisionBoxCandidates()) {
+                for (SimpleCollisionBox box : camera.getPositionCollisionBoxCandidates()) {
                     // Entity dimensions carry eye heights independently of the player's pose.
                     var eye = new Vec3(
                             (box.minX + box.maxX) * .5,
@@ -614,12 +532,12 @@ public final class ClientVisibility {
 
     private void addSelfEyes(List<Vec3> eyes, List<Vec3> trackedEyes) {
         var self = player.compensatedEntities.getSelf();
-        if (self.getRiding() == null) addPlayerEyes(eyes, trackedEyes, player.pickPosition());
-        else if (player.compensatedEntities.awaitsFirstSeat()) {
-            for (Vec3 held : player.compensatedEntities.pickSeats()) addPlayerEyes(eyes, trackedEyes, held);
+        if (self.getRiding() == null) addPlayerEyes(eyes, trackedEyes, new Vec3(player.x, player.y, player.z));
+        else if (player.compensatedEntities.picksFromHeldSeat()) {
+            for (Vec3 held : player.compensatedEntities.pickPositions()) addPlayerEyes(eyes, trackedEyes, held);
         } else {
             var riding = self.getRiding();
-            for (SimpleCollisionBox box : riding.getPossibleMovementCollisionBoxCandidates()) {
+            for (SimpleCollisionBox box : riding.getPositionCollisionBoxCandidates()) {
                 Vec3 origin = BoundingBoxSize.getRidingOffsetFromVehicle(riding, self, player, box);
                 addPlayerEyes(eyes, trackedEyes, origin);
             }
@@ -630,11 +548,14 @@ public final class ClientVisibility {
         Vec3 tracked = origin.add(0, player.getEyeHeight(), 0);
         eyes.add(tracked);
         trackedEyes.add(tracked);
-        Pose outOfSwim = player.swimState.poseOutOfSwim();
-        if (outOfSwim != null && outOfSwim != player.pose) {
-            Vec3 eye = origin.add(0, outOfSwim.eyeHeight * player.dimensionScale, 0);
-            eyes.add(eye);
-            trackedEyes.add(eye);
+        if (player.knowsActingPose()) {
+            for (double height : player.getPossibleEyeHeights()) {
+                Vec3 eye = origin.add(0, height, 0);
+                if (eyes.contains(eye)) continue;
+                eyes.add(eye);
+                trackedEyes.add(eye);
+            }
+            return;
         }
         // Entity#getEyePosition uses the pose's discrete EntityDimensions eye
         // height. Avatar.POSES (26.3) has 1.62F, 1.27F and .4F; scale is a float

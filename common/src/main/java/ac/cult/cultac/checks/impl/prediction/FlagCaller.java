@@ -25,6 +25,7 @@ public class FlagCaller extends CultProcessor implements PostPredictionListener 
 
             for (int i = 0; i < flags.size(); i++) {
                 PredictionResult.Flag flag = flags.get(i);
+                if (!flag.isRaised()) continue;
                 if (!sharedSetbacks && !(flag.getCheck() instanceof BedrockMovement)) continue;
                 if (flag.getCheck() instanceof BedrockMovement movement) {
                     movement.flagMovement(flag.getSeverity(), result::shownIdentifier);
@@ -36,13 +37,8 @@ public class FlagCaller extends CultProcessor implements PostPredictionListener 
                         .flag(
                                 verbose::getString,
                                 () -> verbose.getString() + " " + result.shownIdentifier(),
-                                () -> recorded(result, verbose));
+                                () -> result.recordedVerbose(verbose.getString()));
             }
         }
-    }
-
-    private static String recorded(PredictionResult result, StringReturner verbose) {
-        String text = result.recordedVerbose(verbose.getString());
-        return verbose instanceof RecordedInput input ? input.shorten(text) : text;
     }
 }

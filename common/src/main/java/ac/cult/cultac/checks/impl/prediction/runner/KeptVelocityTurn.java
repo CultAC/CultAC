@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.runner;
 
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
@@ -121,17 +122,17 @@ public final class KeptVelocityTurn {
 
     /** An angle in the middle of the table entry {@code step} after that of {@code angle}. */
     private double entry(double angle, int step) {
-        return teleport.isRoundedMth()
+        return teleport.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
                 ? (Math.rint(angle / MTH_STEP) + step) * MTH_STEP
                 : (Math.floor(angle / MTH_STEP) + step + 0.5D) * MTH_STEP;
     }
 
     private Vec3 pitch(Vec3 vector, float turn) {
-        return vector.xRot(turn, teleport.isRoundedMth());
+        return vector.xRot(teleport.getClientVersion(), turn);
     }
 
     private Vec3 yaw(Vec3 vector, float turn) {
-        return vector.yRot(turn, teleport.isRoundedMth());
+        return vector.yRot(teleport.getClientVersion(), turn);
     }
 
     /** The angle of the Vec3#xRot that takes {@code kept} to {@code pitched}. */
@@ -141,7 +142,7 @@ public final class KeptVelocityTurn {
 
     /** Whether a look, whose pitch lies within -90 to 90, can give the Vec3#xRot of {@code turn}. */
     private boolean sourcePitchAllows(double turn) {
-        double source = Math.IEEEremainder(teleport.getFinalPitch() + Math.toDegrees(turn), 360.0D);
+        double source = Math.IEEEremainder(teleport.getVelocityPitch() + Math.toDegrees(turn), 360.0D);
         return Math.abs(source) <= 90.0D + Math.toDegrees(MTH_STEP);
     }
 }

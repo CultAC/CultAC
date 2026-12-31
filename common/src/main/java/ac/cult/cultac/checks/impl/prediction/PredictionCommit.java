@@ -6,12 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 
-/** What a tick carries into the next one; {@code leftOut} when that is only some of the states it could leave. */
-public record PredictionCommit(PredictionCarry carry, Set<Vec3> startingVelocities, boolean leftOut) {
-    public PredictionCommit(PredictionCarry carry, Set<Vec3> startingVelocities) {
-        this(carry, startingVelocities, false);
-    }
-
+public record PredictionCommit(PredictionCarry carry, Set<Vec3> startingVelocities) {
     public PredictionCommit {
         if (startingVelocities == null || startingVelocities.isEmpty()) {
             startingVelocities = Set.of();

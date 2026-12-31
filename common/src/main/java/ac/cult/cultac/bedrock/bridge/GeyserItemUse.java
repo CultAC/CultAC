@@ -15,6 +15,7 @@ import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.InventoryTra
 import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.ItemUseTransaction;
 import org.cloudburstmc.protocol.bedrock.packet.InventoryTransactionPacket;
 import org.geysermc.geyser.session.GeyserSession;
+import org.geysermc.geyser.session.cache.WorldCache;
 import org.geysermc.geyser.util.BlockUtils;
 
 final class GeyserItemUse {
@@ -22,7 +23,7 @@ final class GeyserItemUse {
 
     static int sequence(GeyserSession session) {
         try {
-            var field = org.geysermc.geyser.session.cache.WorldCache.class.getDeclaredField("currentSequence");
+            var field = WorldCache.class.getDeclaredField("currentSequence");
             field.setAccessible(true);
             return field.getInt(session.getWorldCache());
         } catch (ReflectiveOperationException failure) {
@@ -89,7 +90,14 @@ final class GeyserItemUse {
                 player.blockActionReconciler.bridgeUsesWritten(sequence - previousSequence);
                 if (sequence == previousSequence && packet.getActionType() != 0) return;
                 player.lastBlockPlaceUseItem = System.currentTimeMillis();
-                if (packet.getActionType() == 0 && packet.getBlockFace() >= 0 && packet.getBlockFace() < FACES.length) {
+                // A use on a block that the client reports as failed changed nothing on the client. What the server
+                // makes of it reaches the client with the server's update.
+                boolean failedUseOn = packet.getActionType() == 0
+                        && packet.getClientInteractPrediction() != ItemUseTransaction.PredictedResult.SUCCESS;
+                if (!failedUseOn
+                        && packet.getActionType() == 0
+                        && packet.getBlockFace() >= 0
+                        && packet.getBlockFace() < FACES.length) {
                     var pos = packet.getBlockPosition();
                     var cursor = packet.getClickPosition();
                     player.compensatedWorld.advanceClientPredictionSequence(sequence);
@@ -111,7 +119,7 @@ final class GeyserItemUse {
                     // Native equipment and active item use have their own observers below.
                     // Only the raycast block actions formerly handled by UseItemHandler
                     // belong in the host block-action runtime (buckets and water plants).
-                    if (usesOnWater(player)) {
+                    if (!failedUseOn && usesOnWater(player)) {
                         player.compensatedWorld.advanceClientPredictionSequence(sequence);
                         PlaceHandler.handleQueuedUseItem(
                                 player, new ServerboundUseItem(Hand.MAIN_HAND, sequence, yaw, pitch));

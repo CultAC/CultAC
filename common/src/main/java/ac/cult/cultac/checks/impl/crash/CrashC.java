@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
@@ -22,6 +23,7 @@ public class CrashC extends Check implements CheckListener {
     }
 
     /** CheckManagerListener calls this before teleport matching or last-sent tick state can consume the values. */
+    @CultPacketHandler
     public void onMovePlayer(
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         if (packet.hasPosition() || packet.hasRotation()) {

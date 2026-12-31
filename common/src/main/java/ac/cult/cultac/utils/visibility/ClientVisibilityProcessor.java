@@ -3,7 +3,6 @@ package ac.cult.cultac.utils.visibility;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
-import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -17,19 +16,14 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.nmsutil.Ray;
-import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.util.List;
 import java.util.function.Supplier;
 
 /** One selection lifecycle: Minecraft#pick precedes every action in handleKeybinds. */
-public final class ClientVisibilityProcessor extends CultProcessor
-        implements CheckListener, ClientTickEndListener, RejectedTickListener {
+public final class ClientVisibilityProcessor extends CultProcessor implements CheckListener, ClientTickEndListener {
     private final ClientVisibility visibility;
     private boolean positionReported;
     private boolean movedThisTick;
-    private int unreportedPickTick;
-    private BlockPos unreportedPick;
 
     public ClientVisibilityProcessor(CultPlayer player) {
         super(player);
@@ -78,79 +72,20 @@ public final class ClientVisibilityProcessor extends CultProcessor
         if (!player.isBedrockMovement()) visibility.beginSelection();
     }
 
-    public boolean placeHidden(ServerboundUseItemOn packet) {
-        if (untrackedCamera()) return false;
-        return hidden(() -> visibility.placeHidden(packet, positionError()));
-    }
-
     public boolean blockFaceHidden(BlockPos position, Direction face) {
-        if (untrackedCamera()) return false;
-        return hidden(() -> visibility.blockFaceHidden(position, face, positionError()));
+        return inClientLevel(() -> visibility.blockFaceHidden(position, face, positionError()));
     }
 
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
         return inClientLevel(() -> visibility.outlineBoxes(position));
     }
 
-    /**
-     * Whether an item's AttackRange may have picked {@code position} this tick. Before LocalPlayer#pick,
-     * LocalPlayer#raycastHitResult clips the outlines along Entity#getHeadLookAngle: the pitch, with the head yaw
-     * LivingEntity#aiStep left last tick, which neither a mouse turn nor a teleport changes.
-     */
-    public boolean headLookPicks(BlockPos position, List<SimpleCollisionBox> outline) {
-        if (attackItemPicks().isEmpty()) return false;
-        for (double height : player.getPossibleEyeHeights()) {
-            if (headLookPicks(position, outline, height, player.headYaw)
-                    || !Float.isNaN(player.unclampedHeadYaw)
-                            && headLookPicks(position, outline, height, player.unclampedHeadYaw)) return true;
-        }
-        return false;
-    }
-
-    private boolean headLookPicks(BlockPos position, List<SimpleCollisionBox> outline, double height, float headYaw) {
-        Ray look = new Ray(player, player.x, player.y + height, player.z, headYaw, player.yRot);
-        return ReachUtils.pickHits(player, position, outline, look);
-    }
-
-    /**
-     * Whether {@code position} may be picked with a look no packet reported: some look from an eye hits its outline
-     * within blockInteractionRange, and it is the block every action of this client tick names, as Minecraft#tick runs
-     * pick(1.0F) once before handleKeybinds.
-     */
-    public boolean unreportedLookPicks(BlockPos position) {
-        int tick = player.packetStateData.acceptedClientTick;
-        if (unreportedPick == null || unreportedPickTick != tick) {
-            unreportedPickTick = tick;
-            unreportedPick = position;
-        } else if (!unreportedPick.equals(position)) {
-            return false;
-        }
-        double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
-        for (double height : player.getPossibleEyeHeights()) {
-            double eyeY = player.y + height;
-            for (SimpleCollisionBox box : outlineBoxes(position)) {
-                double dx = Math.max(0, Math.max(box.minX - player.x, player.x - box.maxX));
-                double dy = Math.max(0, Math.max(box.minY - eyeY, eyeY - box.maxY));
-                double dz = Math.max(0, Math.max(box.minZ - player.z, player.z - box.maxZ));
-                if (dx * dx + dy * dy + dz * dz < range * range) return true;
-            }
-        }
-        return false;
-    }
-
     public ClientVisibility.Sight entitySight(PacketEntity entity) {
-        if (untrackedView(entity)) return ClientVisibility.Sight.VISIBLE;
-        ClientVisibility.Sight sight = inClientLevel(() -> visibility.entitySight(entity, positionError()));
-        if (sight == ClientVisibility.Sight.VISIBLE || !player.compensatedWorld.mayRefuseUnlitCrops()) return sight;
-        ClientVisibility.Sight without = player.compensatedWorld.withoutUnlitCrops(
-                () -> inClientLevel(() -> visibility.entitySight(entity, positionError())));
-        // Out of range hides less than blocked: the reach check still judges the distance.
-        return without == ClientVisibility.Sight.BLOCKED ? sight : without;
+        return inClientLevel(() -> visibility.entitySight(entity, positionError()));
     }
 
     public boolean entityHidden(PacketEntity entity, SimpleCollisionBox box) {
-        if (untrackedView(entity)) return false;
-        return hidden(() -> visibility.entityHidden(entity, box, positionError()));
+        return inClientLevel(() -> visibility.entityHidden(entity, box, positionError()));
     }
 
     /** The longest Java pick ray of this tick's selections; Bedrock rays are not modeled here. */
@@ -163,15 +98,7 @@ public final class ClientVisibilityProcessor extends CultProcessor
     }
 
     public boolean entityInteractionHidden(PacketEntity entity) {
-        if (untrackedView(entity)) return false;
-        return hidden(() -> visibility.entityInteractionHidden(entity, positionError()));
-    }
-
-    /** Whether {@code query} hides the target both with and without the crops the client may have refused. */
-    private boolean hidden(Supplier<Boolean> query) {
-        var world = player.compensatedWorld;
-        return inClientLevel(query)
-                && (!world.mayRefuseUnlitCrops() || world.withoutUnlitCrops(() -> inClientLevel(query)));
+        return inClientLevel(() -> visibility.entityInteractionHidden(entity, positionError()));
     }
 
     /**
@@ -189,19 +116,6 @@ public final class ClientVisibilityProcessor extends CultProcessor
         }
     }
 
-    // A target or camera riding outside the local player's own riding tree has no simulated position.
-    private boolean untrackedView(PacketEntity target) {
-        return player.compensatedEntities.isUntrackedRider(target) || untrackedCamera();
-    }
-
-    private boolean untrackedCamera() {
-        if (player.cameraEntity.isSelf()) return false;
-        for (PacketEntity camera : player.cameraEntity.getPossibilities()) {
-            if (player.compensatedEntities.isUntrackedRider(camera)) return true;
-        }
-        return false;
-    }
-
     public boolean entityWithinInteractionRange(PacketEntity entity) {
         return visibility.entityWithinInteractionRange(entity, positionError());
     }
@@ -211,21 +125,8 @@ public final class ClientVisibilityProcessor extends CultProcessor
     }
 
     @Override
-    public void onRejectedTickMovement() {}
-
-    /** The next tick picks again, with acceptedClientTick still this one's. */
-    @Override
-    public void onRejectedTickEnd(boolean movementArrived) {
-        unreportedPick = null;
-        endPick();
-    }
-
-    @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        if (!player.isBedrockMovement()) endPick();
-    }
-
-    private void endPick() {
+        if (player.isBedrockMovement()) return;
         if (!movedThisTick) positionReported = false;
         movedThisTick = false;
         visibility.endSelection();

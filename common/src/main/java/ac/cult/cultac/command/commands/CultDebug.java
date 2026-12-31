@@ -680,7 +680,7 @@ public class CultDebug implements BuildableCommand {
                         sender, "sender-not-found", "%prefix% &cYou cannot be exempt to use this command!"));
                 return;
             }
-            targetCultPlayer.checkManager.getDebugHandler().toggleListener(senderCultPlayer.platformPlayer);
+            targetCultPlayer.checkManager.getDebugHandler().toggleListener(senderCultPlayer.platformPlayer, false);
         } else {
             sender.sendMessage(MessageUtil.getParsedComponent(
                     sender,

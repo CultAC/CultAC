@@ -25,7 +25,6 @@ public class SetBackData {
     DesyncStatus groundAfter;
     PredictionSetbackState profileState;
     boolean isComplete = false;
-    // TODO: Rethink when we block movements for teleports, perhaps after 10 ticks or 5 blocks?
     boolean isPlugin = false;
 
     public SetBackData(

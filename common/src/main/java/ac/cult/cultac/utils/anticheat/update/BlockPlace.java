@@ -12,15 +12,13 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
-import ac.cult.cultac.utils.collisions.ClientBlockShapes;
-import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.data.HitData;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
+import java.util.List;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -56,8 +54,9 @@ public class BlockPlace {
     @Setter
     boolean isInside;
 
+    /** The clicked point the packet names, relative to the clicked block; null casts the stored look for it. */
     @Getter
-    Vec3 cursor;
+    final Vec3 cursor;
 
     @Getter
     private final boolean block;
@@ -65,6 +64,8 @@ public class BlockPlace {
     public final int sequence;
     /** The position the client claimed before this use; Minecraft#pick casts the use's ray from its eye. */
     public final Vec3 clientPosition;
+    /** The eye heights Minecraft#pick may have cast this use from, read when the client sent it. */
+    public final List<Double> eyeHeights;
 
     public BlockPlace(
             CultPlayer player,
@@ -72,8 +73,8 @@ public class BlockPlace {
             BlockPos blockPosition,
             Direction face,
             SimItemStack itemStack,
-            HitData hitData) {
-        this(player, hand, blockPosition, face, itemStack, hitData, 0);
+            Vec3 cursor) {
+        this(player, hand, blockPosition, face, itemStack, cursor, 0);
     }
 
     public BlockPlace(
@@ -82,15 +83,17 @@ public class BlockPlace {
             BlockPos blockPosition,
             Direction face,
             SimItemStack itemStack,
-            HitData hitData,
+            Vec3 cursor,
             int sequence) {
         this.player = player;
         this.hand = hand;
         this.face = face;
         this.itemStack = itemStack;
         this.blockPosition = blockPosition == null ? null : blockPosition.immutable();
+        this.cursor = cursor;
         this.sequence = sequence;
-        this.clientPosition = player.compensatedWorld.pistons.pickPosition(player.packetStateData.clientSidePosition);
+        this.clientPosition = player.packetStateData.clientSidePosition;
+        this.eyeHeights = player.getPossibleEyeHeights();
 
         BlockDefinition placedType = resolvePlacedType(itemStack.getItem());
         this.material = placedType == null ? BlockIds.FIRE : placedType;
@@ -119,10 +122,6 @@ public class BlockPlace {
             return DataTables.defaults().registry().block(material.block());
         }
         return null;
-    }
-
-    public void setCursor(Vec3 cursor) {
-        this.cursor = cursor == null ? null : new Vec3(cursor.x, cursor.y, cursor.z);
     }
 
     public BlockPos getPlacedAgainstBlockLocation() {
@@ -181,8 +180,6 @@ public class BlockPlace {
             // Here vanilla refers from
             // Set check can replace -> get block -> call block canBeReplaced -> check can replace boolean (default
             // true)
-            // uh... what?  I'm unsure what Mojang is doing here.  I think they just made a stupid mistake.
-            // as this code is quite old.
             boolean flag = getClickedLocation().getY() > 0.5D;
             Direction clickedFace = getDirection();
             if (slabType == 1) {
@@ -257,8 +254,6 @@ public class BlockPlace {
 
     /** Vanilla already checked placement obstruction and supplies the resulting hand count. */
     public boolean applyResolvedPrediction(BlockPos position, int state) {
-        CollisionBox box = ClientBlockShapes.movement(player, state, position.getX(), position.getY(), position.getZ());
-
         // Check for min and max bounds of world
         if (player.compensatedWorld.getMaxHeight() <= position.getY()
                 || position.getY() < player.compensatedWorld.getMinHeight()) {
@@ -286,17 +281,6 @@ public class BlockPlace {
         return invalid;
     }
 
-    // All method with rants about mojang must go below this line
-
-    // MOJANG??? Why did you remove this from the damn packet.  YOU DON'T DO BLOCK PLACING RIGHT!
-    // You use last tick vector on the server and current tick on the client...
-    // You also have 0.03 for FIVE YEARS which will mess this up.  nice one mojang
-    // * 0.0004 as of 2/24/2022
-    // Fix your damn netcode
-    //
-    // You also have the desync caused by eye height as apparently tracking the player's ticks wasn't important to you
-    // No mojang, you really do need to track client ticks to get their accurate eye height.
-    // another damn desync added... maybe next decade it will get fixed and double the amount of issues.
     public Vector3dm getClickedLocation() {
         if (cursor != null) return new Vector3dm(cursor.x, cursor.y, cursor.z);
 

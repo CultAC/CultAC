@@ -4,6 +4,9 @@ import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsQ;
 import ac.cult.cultac.checks.impl.elytra.ElytraA;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint.SprintBlock;
+import ac.cult.cultac.checks.impl.sprint.SprintI;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -34,17 +37,33 @@ public class PacketEntityAction {
         if (player.isBedrockMovement()) return;
         switch (packet.action()) {
             case START_SPRINTING:
+                // A start no LocalPlayer#aiStep announces stays from the server; the client's flag drives its travel.
+                SprintBlock blocked = JavaAiStepSprint.startBlock(player);
+                if (blocked != null) {
+                    // A forced crouch is reported only where the place the previous tick left the player is certain.
+                    if (blocked != SprintBlock.CROUCHING || JavaAiStepSprint.crouchCertain(player)) {
+                        player.checkManager.getCheck(SprintI.class).onStartBlocked(blocked);
+                        player.sprintState.onStartReported();
+                    }
+                    if (!player.isObserveOnly()) {
+                        event.setCancelled(true);
+                        player.onPacketCancel();
+                    }
+                }
                 if (player.usesModernJavaItemUse()) player.clientItemUse.startedSprinting(player.getClientVersion());
                 player.isSprinting = true;
                 player.sprintClearedAsPassenger = false;
+                player.sprintState.onAnnouncedStart(
+                        player.compensatedEntities.vehicles.hasClientPlayerPassengerState());
                 player.vehicleData.camelSprintingState = SprintingState.STARTED;
                 break;
             case STOP_SPRINTING:
                 player.isSprinting = false;
+                player.sprintState.onAnnouncedStop();
                 player.vehicleData.camelSprintingState = SprintingState.STOPPED;
                 break;
             case START_FLYING_WITH_ELYTRA:
-                boolean grounded = player.onGround;
+                boolean grounded = player.checkManager.getSimulationProcessor().glideStartOnGround();
                 // Only a TridentItem#releaseUsing spin lifts a player on ground before LocalPlayer#aiStep reads
                 // onGround, so a glide start after a release on the ground follows a spin.
                 boolean released = RiptideUtil.releasedOnTheGround(player);
@@ -62,10 +81,16 @@ public class PacketEntityAction {
                 player.checkManager.getCheck(ElytraA.class).onStartGliding(event);
 
                 if (canGlideUsingEquippedItem(player)) {
+                    if (!player.isBedrockMovement() && player.packetStateData.glidingBeforeClientAction == null)
+                        player.packetStateData.glidingBeforeClientAction = player.isGliding;
+                    if (!released && !player.isGliding && !event.isCancelled())
+                        player.checkManager.getSimulationProcessor().commitAirborneGlideStart();
                     // The pose follows in Player#updatePlayerPose, after this tick's aiStep.
                     player.isGliding = true;
                 } else if (rejectGlideStart(event, player) && hotbarHoldsMainHandGlider(player)) {
                     // The client can select a glider after sending its slot and glides until handling the resent flags.
+                    if (player.packetStateData.glidingBeforeClientAction == null)
+                        player.packetStateData.glidingBeforeClientAction = player.isGliding;
                     player.isGliding = true;
                 }
                 break;
@@ -75,9 +100,10 @@ public class PacketEntityAction {
                         ? value
                         : null;
                 if (nautilus != null) {
-                    // The release follows the nautilus's whole tick, whose dash and cooldown the tick's vehicle move
-                    // and end commit, so the tick end judges AbstractNautilus#onPlayerJump after them.
-                    nautilus.nextPendingJumpScale = packet.data() >= 90 ? 1.0F : 0.4F + 0.4F * packet.data() / 90.0F;
+                    // LocalPlayer#aiStep releases after the nautilus's whole tick, whose cooldown tail runs at the
+                    // client tick end, so the tick end judges AbstractNautilus#onPlayerJump after that tail. Unlike
+                    // AbstractHorse#onPlayerJump, it does not clamp a negative amount.
+                    nautilus.nextPendingJumpScale = pendingJumpScale(packet.data());
                     break;
                 }
                 PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
@@ -91,9 +117,10 @@ public class PacketEntityAction {
                 }
                 if (horse != null && horse.hasSaddle) {
                     // AbstractHorse#onPlayerJump clamps a negative amount to 0, and only a non-negative one allows
-                    // stand sliding and calls standIfPossible().
-                    int jumpAmount = Math.max(data, 0);
-                    double jumpScale = jumpAmount >= 90 ? 1.0F : 0.4F + 0.4F * jumpAmount / 90.0F;
+                    // stand sliding and calls standIfPossible(). LocalPlayer#aiStep sends a negative amount for a
+                    // jump held through a camel's dash cooldown: getJumpCooldown() skips the riding block, so
+                    // jumpRidingTicks keeps the last release's -10 and then counts up from it while the jump is held.
+                    int jumpAmount = data;
                     // MCP-Reborn ClientLevel#tickNonPassenger ticks the root
                     // horse before tickPassenger runs LocalPlayer#rideTick.
                     // LocalPlayer#aiStep calls onPlayerJump(...) during that
@@ -103,8 +130,8 @@ public class PacketEntityAction {
                     // serialized by LocalPlayer#tick. The same callback also
                     // sets AbstractHorse#allowStandSliding and calls
                     // standIfPossible() for that next tick.
-                    horse.nextHorseJump = jumpScale;
-                    if (data >= 0) {
+                    horse.nextHorseJump = pendingJumpScale(Math.max(jumpAmount, 0));
+                    if (jumpAmount >= 0) {
                         horse.nextAllowStandSliding = true;
                         // Before 1.21.5, Entity#isEffectiveAi is !level().isClientSide, so the client horse never
                         // stands.
@@ -117,6 +144,11 @@ public class PacketEntityAction {
             default:
                 break;
         }
+    }
+
+    /** PlayerRideableJumping#getPlayerJumpPendingScale. */
+    private static float pendingJumpScale(int jumpAmount) {
+        return jumpAmount >= 90 ? 1.0F : 0.4F + 0.4F * jumpAmount / 90.0F;
     }
 
     /**

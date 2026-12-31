@@ -19,7 +19,6 @@ import ac.cult.cultac.utils.data.ClientAttackStrength;
 import ac.cult.cultac.utils.data.ClientCombatAttributes;
 import ac.cult.cultac.utils.data.ClientSprintState.AttackReset;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
@@ -38,9 +37,6 @@ public class PacketPlayerAttack {
             } else if (player.compensatedEntities.getEntity(packet.entityId()) != null) {
                 player.maxPlayerAttackSlow += 1;
             }
-        } else if (!player.isBedrockMovement()
-                && player.compensatedEntities.getEntity(packet.entityId()) instanceof PacketEntityHorse horse) {
-            horse.onClientInteract();
         }
     }
 
@@ -152,7 +148,7 @@ public class PacketPlayerAttack {
             onLocalAttack(player, AttackReset.NONE);
             return;
         }
-        if (player.clientSideCrystals.isShownCrystal(entityId, player.packetStateData.acceptedClientTick)) {
+        if (player.clientSideCrystals.isShownCrystal(entityId)) {
             onLocalAttack(player, possibleHurt(EntityTypeIds.END_CRYSTAL));
         }
     }
@@ -165,7 +161,6 @@ public class PacketPlayerAttack {
         player.attackStrength.onClaimedMainHand(player.getInventory().getHeldItem());
         player.attackStrength.onEntityAttack();
         AttackReset reset = attackReset(player, hurt);
-        if (reset == AttackReset.NONE && slowsUnreportedSprint(player, hurt)) player.unreportedSprintHit = true;
         player.sprintState.onAttack(reset);
         if (reset != AttackReset.NONE) player.maxPlayerAttackSlow += 1;
         if (reset == AttackReset.CERTAIN) {
@@ -175,21 +170,6 @@ public class PacketPlayerAttack {
             }
         }
         player.attackStrength.onReset();
-    }
-
-    /**
-     * Whether the attack would reach causeExtraKnockback if the client, which reports no sprint, sprinted nonetheless:
-     * a sprinting attack above 0.9 strength on a target its hurtClient can accept.
-     */
-    private static boolean slowsUnreportedSprint(CultPlayer player, AttackReset hurt) {
-        return hurt != AttackReset.NONE
-                && !player.isBedrockMovement()
-                && !player.isRiptidePose
-                && !player.compensatedEntities.getSelf().inVehicle()
-                && player.sprintState.flagKnown()
-                && !player.sprintState.flag()
-                && player.attackStrength.canBeFullStrength(
-                        ClientAttackStrength.delay(player.combatAttributes.attackSpeed()));
     }
 
     /**
@@ -222,9 +202,7 @@ public class PacketPlayerAttack {
         boolean damageCertain;
         // During isAutoSpinAttack the base damage is autoSpinAttackDmg, which the client's getEnchantedDamage
         // leaves as it is.
-        if (player.isRiptidePose
-                && !player.isBedrockMovement()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+        if (player.isRiptidePose && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
             if (!player.riptideSpinDamage) return AttackReset.NONE;
             damageCertain = true;
         } else {

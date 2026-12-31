@@ -79,6 +79,11 @@ public final class SafePositionTracker {
         return current;
     }
 
+    /** Whether {@code safe} is the safe position, or the one staged to become it. */
+    public boolean holds(SetbackPosWithVector safe) {
+        return safe != null && (safe == current || safe == staged);
+    }
+
     /** Writes {@code candidate} as the safe position if {@link #accepts} takes it. */
     public void offer(SetbackPosWithVector candidate, Write kind) {
         if (accepts(candidate, kind == Write.MOVEMENT)) write(candidate, kind);
@@ -158,11 +163,6 @@ public final class SafePositionTracker {
         commitStaged();
         staged = safe;
         stagedOver = current;
-    }
-
-    /** The vehicle runner ends the root's move at its own collision after the prediction staged this safe position. */
-    public void setStagedPosition(Vec3 end) {
-        if (staged != null) staged.setPos(end);
     }
 
     /** The vehicle runner resolves the root's post-tick ground after the prediction staged this safe position. */

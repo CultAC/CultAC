@@ -20,7 +20,6 @@ public final class ClientTickEndTimeout {
 
     private boolean enabled() {
         return player.user.getCultConnection().channel().isActive()
-                && !player.inLobby()
                 && !player.isBedrockMovement()
                 && player.user.getConnectionState() == ConnectionPhase.PLAY
                 && player.user.getEncoderState() == ConnectionPhase.PLAY

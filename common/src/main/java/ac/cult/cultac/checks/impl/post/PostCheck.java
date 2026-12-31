@@ -12,7 +12,6 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSwingAnimation;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
@@ -37,13 +36,9 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
             .stableKey("grim.post.invalid_order")
             .description("Impossible attacks, clicks or item use")
             .build();
-    /** A petting mod's message from the end of the level's tick. The mod swings the arm once right after each. */
-    private static final String PAT_CHANNEL = "patpat:pat_entity_c2s_packet";
-
     private String post;
     private final EvictingQueue<String> flags = new EvictingQueue<>(10);
     private boolean sentFlying = false;
-    private boolean patted = false;
     private int isExemptFromSwingingCheck = Integer.MIN_VALUE;
 
     public PostCheck(CultPlayer playerData) {
@@ -56,7 +51,6 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
         post = null;
         flags.clear();
         sentFlying = false;
-        patted = false;
         isExemptFromSwingingCheck = player.lastTransactionSent.get();
     }
 
@@ -71,10 +65,8 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
     @Override
     public void onPredictionComplete(final PredictionComplete predictionComplete) {
         if (!flags.isEmpty()) {
-            if (player.isTickingReliablyFor(3)) {
-                for (String pendingFlag : flags) {
-                    flag(pendingFlag);
-                }
+            for (String pendingFlag : flags) {
+                flag(pendingFlag);
             }
 
             flags.clear();
@@ -82,7 +74,6 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
     }
 
     private void handleMovePlayer(boolean teleport) {
-        // TODO: Rewrite this check to be stronger, as in between tick and and the first transaction?
         if (teleport) {
             return;
         }
@@ -96,7 +87,6 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
         }
         post = null;
         sentFlying = false;
-        patted = false;
     }
 
     private void recordPostPacket(ServerboundPacket packet) {
@@ -106,10 +96,6 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
     }
 
     private void handleSwing(ServerboundSwing packet) {
-        if (patted) {
-            patted = false;
-            return;
-        }
         if (sentFlying && post == null && isExemptFromSwingingCheck < player.lastTransactionReceived.get()) {
             post = packet.kind() == SwingKind.PUNCH ? "punch" : "swing";
         }
@@ -214,14 +200,6 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
     }
 
     @CultPacketHandler
-    public void onCustomPayload(
-            PacketReceiveEvent<ServerboundCustomPayload> event, CultPlayer player, ServerboundCustomPayload packet) {
-        if (packet.channel().startsWith(PAT_CHANNEL)) {
-            patted = sentFlying;
-        }
-    }
-
-    @CultPacketHandler
     public void onSwing(PacketReceiveEvent<ServerboundSwing> event, CultPlayer player, ServerboundSwing packet) {
         handleSwing(packet);
     }
@@ -232,7 +210,6 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
         handlePlayerCommand(packet);
     }
 
-    // TODO: Move to a utility class?
     private static String packetName(ServerboundPacket packet) {
         String packetName = packet.getClass().getSimpleName().substring("Serverbound".length());
 

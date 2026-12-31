@@ -76,11 +76,14 @@ public final class ClientMiningState {
 
     /**
      * Player#getDestroySpeed reads isEyeInFluid in Minecraft#handleKeybinds, before this tick's Entity#baseTick: the eye
-     * the last client tick left, sampled by its Entity#baseTick (in 26.1 to 26.3 also by LivingEntity#checkFallDamage's
-     * fluid interaction update in its travel).
+     * the last client tick left, sampled by its Entity#baseTick (from 26.1 also by LivingEntity#checkFallDamage's fluid
+     * interaction update in its travel).
      */
     private static boolean readsLastTickEye(CultPlayer player) {
-        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+        ClientVersion version = player.getClientVersion();
+        return !player.isBedrockMovement()
+                && version.isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && version.isOlderThanOrEquals(ClientVersion.V_26_3);
     }
 
     private static boolean eyeInWater(CultPlayer player) {

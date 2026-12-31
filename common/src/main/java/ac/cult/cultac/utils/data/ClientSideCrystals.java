@@ -47,6 +47,17 @@ public final class ClientSideCrystals {
     private int highestId = UNBOUND;
     private long highestOrder = -1;
     private long highestConstructedBefore;
+    private int clientTick;
+    private boolean ticksCounted;
+
+    /**
+     * The client ended a tick with ServerboundClientTickEndPacket, which Minecraft#tick sends from 1.21.2. Until the
+     * first one the client's ticks are not counted, and a placement's crystal ends with its answer.
+     */
+    public void clientTickEnded() {
+        clientTick++;
+        ticksCounted = true;
+    }
 
     /** The client handled a server spawn, constructing one entity. */
     public void entityConstructed() {
@@ -63,12 +74,16 @@ public final class ClientSideCrystals {
         pending.add(new Placement(sequence, placements++, constructed));
     }
 
+    /** The client changed level, dropping every block prediction it had outstanding. */
+    public void clear() {
+        pending.clear();
+    }
+
     /**
-     * The client handled the server's acknowledgement of every block prediction up to {@code sequence} during client
-     * tick {@code clientTick}. Without {@code ticksCounted} the client's ticks are not counted, and those placements
-     * end at once.
+     * The client handled the server's acknowledgement of every block prediction up to {@code sequence}, in the
+     * current client tick. Without counted ticks those placements end at once.
      */
-    public void serverAnswered(int sequence, int clientTick, boolean ticksCounted) {
+    public void serverAnswered(int sequence) {
         if (!ticksCounted) {
             pending.removeIf(placement -> placement.sequence <= sequence);
             return;
@@ -81,10 +96,10 @@ public final class ClientSideCrystals {
     }
 
     /**
-     * Whether {@code entityId}, targeted in client tick {@code clientTick}, can be a crystal the client shows for one of
-     * its placements. A placement has one id, and Entity#ENTITY_COUNTER orders the ids above 0.
+     * Whether {@code entityId}, targeted in the current client tick, can be a crystal the client shows for one of its
+     * placements. A placement has one id, and Entity#ENTITY_COUNTER orders the ids above 0.
      */
-    public boolean isShownCrystal(int entityId, int clientTick) {
+    public boolean isShownCrystal(int entityId) {
         pending.removeIf(placement -> placement.answeredAtTick != UNANSWERED
                 && (long) clientTick - placement.answeredAtTick > TICKS_AFTER_ANSWER);
         if (entityId == UNBOUND) return false;

@@ -14,6 +14,7 @@ public final class SectionPool {
     private static final CachedSection CANONICAL_AIR = createCanonicalAir();
 
     static final long STABILITY_DELAY_NANOS = TimeUnit.SECONDS.toNanos(5);
+    private static final int WIRE_CANDIDATES = 8;
 
     public static final AtomicLong internCallCounter = new AtomicLong(0);
     public static final AtomicLong internDedupCounter = new AtomicLong(0);
@@ -56,13 +57,9 @@ public final class SectionPool {
         return SectionPoolRegistry.forChunk(dimension, chunkX, sectionIndex, chunkZ);
     }
 
-    /**
-     * The pools of a column by section index, as {@link #forChunk} gives them, for each non-null section; else null,
-     * reusing {@code reuse} when long enough.
-     */
-    static SectionPool[] forSections(
-            String dimension, int chunkX, int chunkZ, CachedSection[] sections, SectionPool[] reuse) {
-        return SectionPoolRegistry.forSections(dimension, chunkX, chunkZ, sections, reuse);
+    /** The pools of a column by section index, as {@link #forChunk} gives them, for each non-null section; else null. */
+    static SectionPool[] forSections(String dimension, int chunkX, int chunkZ, CachedSection[] sections) {
+        return SectionPoolRegistry.forSections(dimension, chunkX, chunkZ, sections);
     }
 
     /** The pool at a section position if one exists; null otherwise and for a null dimension. Creates nothing. */
@@ -82,81 +79,39 @@ public final class SectionPool {
             int sourceRegistrySize,
             IntUnaryOperator mapper,
             int targetRegistrySize) {
-        long fingerprint =
-                SectionStore.fingerprint(input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize);
         return sharedBlocks(
-                input,
-                lengthPrefixed,
-                fingerprint,
-                sourceRegistrySize,
-                mapper,
-                targetRegistrySize,
-                ReadCounts.NOW,
-                false);
-    }
-
-    /** As {@link #sharedBlocks(ByteBuf, boolean, int, IntUnaryOperator, int)}, using a precomputed {@code fingerprint}. */
-    synchronized PalettedSection.PooledRead sharedBlocks(
-            ByteBuf input,
-            boolean lengthPrefixed,
-            long fingerprint,
-            int sourceRegistrySize,
-            IntUnaryOperator mapper,
-            int targetRegistrySize) {
-        return sharedBlocks(
-                input,
-                lengthPrefixed,
-                fingerprint,
-                sourceRegistrySize,
-                mapper,
-                targetRegistrySize,
-                ReadCounts.NOW,
-                false);
+                input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, ReadCounts.NOW, false);
     }
 
     /**
-     * As {@link #sharedBlocks(ByteBuf, boolean, long, int, IntUnaryOperator, int)}; with {@code countFluids} the match
-     * carries the fluid count of the pooled section's contents, which equal contents share, and never a count it
-     * received.
+     * As {@link #sharedBlocks(ByteBuf, boolean, int, IntUnaryOperator, int)}; with {@code countFluids} the match carries
+     * the fluid count of the pooled section's contents, which equal contents share, and never a count it received.
      */
     synchronized PalettedSection.PooledRead sharedBlocks(
             ByteBuf input,
             boolean lengthPrefixed,
-            long fingerprint,
             int sourceRegistrySize,
             IntUnaryOperator mapper,
             int targetRegistrySize,
             boolean countFluids) {
         return sharedBlocks(
-                input,
-                lengthPrefixed,
-                fingerprint,
-                sourceRegistrySize,
-                mapper,
-                targetRegistrySize,
-                ReadCounts.NOW,
-                countFluids);
+                input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, ReadCounts.NOW, countFluids);
     }
 
-    /**
-     * As {@link #sharedBlocks(ByteBuf, boolean, long, int, IntUnaryOperator, int)}, its counts going to {@code counts}.
-     */
+    /** As {@link #sharedBlocks(ByteBuf, boolean, int, IntUnaryOperator, int)}, its counts going to {@code counts}. */
     synchronized PalettedSection.PooledRead sharedBlocks(
             ByteBuf input,
             boolean lengthPrefixed,
-            long fingerprint,
             int sourceRegistrySize,
             IntUnaryOperator mapper,
             int targetRegistrySize,
             ReadCounts counts) {
-        return sharedBlocks(
-                input, lengthPrefixed, fingerprint, sourceRegistrySize, mapper, targetRegistrySize, counts, false);
+        return sharedBlocks(input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, counts, false);
     }
 
     private PalettedSection.PooledRead sharedBlocks(
             ByteBuf input,
             boolean lengthPrefixed,
-            long fingerprint,
             int sourceRegistrySize,
             IntUnaryOperator mapper,
             int targetRegistrySize,
@@ -164,27 +119,20 @@ public final class SectionPool {
             boolean countFluids) {
         counts.offer();
         if (nonUniformSections == null) return null;
-        if (fingerprint == SectionStore.NOT_STORED) {
-            if (!input.isReadable()) return null;
-            int wireBits = input.getByte(input.readerIndex());
-            if (wireBits < 5 || wireBits > 8) return null;
-        }
         int copiedAt = PalettedSection.NO_WORD_COPY;
-        int compared = 0;
-        for (int i = 0, size = nonUniformSections.size(); i < size; i++) {
+        int candidates = Math.min(nonUniformSections.size(), WIRE_CANDIDATES);
+        for (int i = 0; i < candidates; i++) {
             CachedSection pooled = nonUniformSections.get(i);
-            if (pooled.wireFingerprint() != fingerprint) continue;
-            compared++;
             PalettedSection states = pooled.states();
             copiedAt = states.skipIfEncodes(
                     input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, copiedAt);
             if (copiedAt == PalettedSection.MATCHED) {
-                counts.hit(compared);
+                counts.hit(i + 1);
                 return new PalettedSection.PooledRead(
                         states.copyOnWriteFromPool(), countFluids ? pooled.countedFluidCount() : -1);
             }
         }
-        if (compared > 0) counts.miss(compared);
+        counts.miss(candidates);
         return null;
     }
 
@@ -241,44 +189,12 @@ public final class SectionPool {
     }
 
     /**
-     * The pooled section for {@code section}. With {@code emptyKeepsContents}, an empty section without fluid that holds
-     * a non-air state keeps its contents; without it, that section becomes the canonical air section.
+     * The pooled section for {@code section}. With {@code emptyKeepsContents}, an empty section without fluid that
+     * holds a non-air state keeps its contents; without it, that section becomes the canonical air section.
      */
     CachedSection internRetained(CachedSection section, boolean emptyKeepsContents) {
-        internCallCounter.incrementAndGet();
-
-        if (section.isEmpty() && !section.hasFluid() && !(emptyKeepsContents && holdsBlocks(section))) {
-            internDedupCounter.incrementAndGet();
-            return CANONICAL_AIR;
-        }
-
-        if (isUniform(section)) {
-            return section;
-        }
-
-        synchronized (this) {
-            if (nonUniformSections == null || nonUniformSections.isEmpty()) {
-                return addNonUniformSectionDirectly(section, true);
-            }
-
-            if (!section.hasCachedContentHash()) {
-                section.cacheContentHash(section.states().contentHash());
-            }
-
-            int hash = section.cachedContentHash();
-            for (int i = 0, size = nonUniformSections.size(); i < size; i++) {
-                CachedSection candidate = nonUniformSections.get(i);
-                if (!candidate.hasCachedContentHash()) {
-                    candidate.cacheContentHash(candidate.states().contentHash());
-                }
-                if (hash == candidate.cachedContentHash() && contentEquals(section, candidate)) {
-                    internDedupCounter.incrementAndGet();
-                    candidate.retainPoolReference();
-                    return candidate;
-                }
-            }
-            return addNonUniformSectionDirectly(section, true);
-        }
+        return intern(section, 0, ComparisonBudget.unlimited(), true, emptyKeepsContents)
+                .section();
     }
 
     private ReinternResult intern(
@@ -301,7 +217,7 @@ public final class SectionPool {
         synchronized (this) {
             int startIndex = Math.max(0, startComparisonIndex);
             if (nonUniformSections == null || startIndex >= nonUniformSections.size()) {
-                return new ReinternResult(addNonUniformSectionDirectly(section, retainReference), true, 0);
+                return addNonUniformSection(section, retainReference);
             }
 
             if (!ensureContentHash(section, comparisonBudget)) {
@@ -333,11 +249,11 @@ public final class SectionPool {
                     return new ReinternResult(candidate, true, 0);
                 }
             }
-            return new ReinternResult(addNonUniformSectionDirectly(section, retainReference), true, 0);
+            return addNonUniformSection(section, retainReference);
         }
     }
 
-    private CachedSection addNonUniformSectionDirectly(CachedSection section, boolean retainReference) {
+    private ReinternResult addNonUniformSection(CachedSection section, boolean retainReference) {
         if (nonUniformSections == null) {
             nonUniformSections = new ArrayList<>(2);
         }
@@ -347,7 +263,7 @@ public final class SectionPool {
             section.retainPoolReference();
         }
         nonUniformSections.add(section);
-        return section;
+        return new ReinternResult(section, true, 0);
     }
 
     ReinternResult tryReinternRetained(
@@ -402,10 +318,6 @@ public final class SectionPool {
 
     public static int globalNonUniformPoolSize() {
         return SectionPoolRegistry.globalNonUniformPoolSize();
-    }
-
-    public static int globalUniformPoolSize() {
-        return SectionPoolRegistry.globalUniformPoolSize();
     }
 
     public static int poolCount() {
@@ -490,8 +402,10 @@ public final class SectionPool {
     private static boolean contentEquals(CachedSection a, CachedSection b) {
         if (a.isEmpty() != b.isEmpty()) return false;
         if (a.fluidCount() != b.fluidCount()) return false;
-        if (a.isEmpty() && !a.hasFluid() && !a.maybeHas(CachedSection::isNotAir) && !b.maybeHas(CachedSection::isNotAir))
-            return true;
+        if (a.isEmpty()
+                && !a.hasFluid()
+                && !a.maybeHas(CachedSection::isNotAir)
+                && !b.maybeHas(CachedSection::isNotAir)) return true;
 
         return a.states().sameContents(b.states());
     }

@@ -28,6 +28,12 @@ public final class ItemUseInventory {
         var state = player.clientItemUse;
         var cached = state.preparedAt(player.packetStateData.acceptedClientTick);
         if (cached != null) return cached;
+        var unplaced = state.takeUnplaced();
+        if (unplaced != null) {
+            var storage = player.getInventory().inventory.getInventoryStorage();
+            if (storage.getItem(unplaced.storageSlot()) == unplaced.after())
+                storage.setItem(unplaced.storageSlot(), unplaced.before());
+        }
         return state.prepare(
                 player.packetStateData.acceptedClientTick,
                 player.lastTransactionReceived.get(),

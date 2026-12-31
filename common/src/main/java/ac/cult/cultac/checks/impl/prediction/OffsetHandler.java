@@ -3,7 +3,6 @@ package ac.cult.cultac.checks.impl.prediction;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
-import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
@@ -14,10 +13,10 @@ import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.grim.grimac.api.event.events.CompletePredictionEvent;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
-@ReadsRide
 public class OffsetHandler extends Check implements PostPredictionListener {
     private static final Verbose V = Verbose.of("{offset}");
     private static final CompletePredictionEvent.Channel COMPLETE_PREDICTION_CHANNEL =
@@ -31,6 +30,8 @@ public class OffsetHandler extends Check implements PostPredictionListener {
 
     // Current advantage gained
     double advantageGained = 0;
+    // A handler refused the last flag: what it left carried is not charged either.
+    private boolean flagRefused;
 
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("Simulation")
@@ -46,6 +47,7 @@ public class OffsetHandler extends Check implements PostPredictionListener {
     @Override
     protected void onResume() {
         advantageGained = 0;
+        flagRefused = false;
     }
 
     @Override
@@ -56,29 +58,45 @@ public class OffsetHandler extends Check implements PostPredictionListener {
 
         // Teleport
         if (predictionResult.isTeleport) return;
-        // Exempt or otherwise no flagging
-        if (predictionResult.flagSeverity == 0.0) {
-            advantageGained *= setbackDecayMultiplier;
-            return;
-        }
+        double unexplained = predictionResult.isExempt()
+                ? 0
+                : Math.max(
+                        unexplainedOffset(predictionResult),
+                        player.checkManager.getSimulationProcessor().glideAboveFloor(predictionResult));
+        double charged = 0;
+        boolean omniSprint = false;
+        if (predictionResult.flagSeverity != 0.0) {
+            double offset = setbackOffset(predictionResult);
 
-        double offset = setbackOffset(predictionResult);
+            // fire() returns true when a handler cancelled the event.
+            if (COMPLETE_PREDICTION_CHANNEL.fire(
+                    RuntimeEnvironment.outwardUser(getPlayer()), RuntimeEnvironment.outwardCheck(this), offset)) {
+                flagRefused = true;
+                return;
+            }
 
-        // fire() returns true when a handler cancelled the event.
-        if (COMPLETE_PREDICTION_CHANNEL.fire(
-                RuntimeEnvironment.outwardUser(getPlayer()), RuntimeEnvironment.outwardCheck(this), offset)) return;
-
-        // Short circuit out flag call
-        if ((offset >= threshold || offset >= immediateSetbackThreshold)
-                && flag(
+            // Short circuit out flag call
+            if (offset >= threshold || offset >= immediateSetbackThreshold) {
+                flagRefused = !flag(
                         V.write(verbose()).f64(offset),
                         () -> formatOffset(offset) + " " + predictionResult.shownIdentifier(),
-                        predictionResult::recordedVerbose)) {
-            advantageGained += offset;
+                        predictionResult::recordedVerbose);
+                if (!flagRefused) {
+                    charged = offset;
+                    omniSprint = predictionResult.hasFlag(OmniSprint.class);
+                }
+            }
+        }
+        // The next tick goes on from a flagged move, so only that move flags. The velocity it left is charged on every
+        // tick it still moves the player, as if the prediction had gone on without it. So is a glide above a floor.
+        if ((unexplained >= threshold || unexplained >= immediateSetbackThreshold) && !flagRefused)
+            charged = Math.max(charged, unexplained);
 
-            boolean isSetback = advantageGained >= maxAdvantage
-                    || offset >= immediateSetbackThreshold
-                    || predictionResult.hasFlag(OmniSprint.class);
+        if (charged != 0) {
+            advantageGained += charged;
+
+            boolean isSetback =
+                    advantageGained >= maxAdvantage || charged >= immediateSetbackThreshold || omniSprint;
 
             if (isSetback) {
                 player.getSetbackTeleportUtil().executeViolationSetback(predictionResult, this);
@@ -88,6 +106,22 @@ public class OffsetHandler extends Check implements PostPredictionListener {
         } else {
             advantageGained *= setbackDecayMultiplier;
         }
+    }
+
+    /**
+     * How far the move is from the travel without the velocity only earlier flagged moves explain; zero when it carried
+     * none.
+     */
+    private double unexplainedOffset(PredictionResult result) {
+        Vec3 without = player.checkManager.getSimulationProcessor().moveWithoutCarriedDifference(result);
+        return without == null ? 0 : without.distanceTo(result.getTarget());
+    }
+
+    /** Whether this move is explained within the flag threshold, so that onPredictionComplete neither flags it. */
+    public boolean accepts(PredictionResult predictionResult) {
+        if (predictionResult.flagSeverity == 0.0) return true;
+        double offset = setbackOffset(predictionResult);
+        return offset < threshold && offset < immediateSetbackThreshold;
     }
 
     private double setbackOffset(PredictionResult predictionResult) {

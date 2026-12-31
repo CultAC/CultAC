@@ -29,21 +29,16 @@ final class SectionPoolRegistry {
     }
 
     static SectionPool[] forSections(
-            String dimension,
-            int chunkX,
-            int chunkZ,
-            CompensatedWorld.CachedSection[] sections,
-            SectionPool[] reuse) {
-        SectionPool[] found =
-                reuse != null && reuse.length >= sections.length ? reuse : new SectionPool[sections.length];
+            String dimension, int chunkX, int chunkZ, CompensatedWorld.CachedSection[] sections) {
+        SectionPool[] found = new SectionPool[sections.length];
         while (true) {
             Dimension pools = poolsByDimension.computeIfAbsent(dimension, name -> new Dimension());
             synchronized (pools) {
                 if (pools.retired) continue;
                 for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-                    found[sectionIndex] = sections[sectionIndex] != null
-                            ? pools.entry(chunkX, sectionIndex, chunkZ).pool
-                            : null;
+                    if (sections[sectionIndex] != null) {
+                        found[sectionIndex] = pools.entry(chunkX, sectionIndex, chunkZ).pool;
+                    }
                 }
                 return found;
             }
@@ -129,10 +124,6 @@ final class SectionPoolRegistry {
             }
         }
         return total;
-    }
-
-    static int globalUniformPoolSize() {
-        return 0;
     }
 
     static int poolCount() {

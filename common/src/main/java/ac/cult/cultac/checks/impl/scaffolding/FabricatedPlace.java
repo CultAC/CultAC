@@ -59,9 +59,6 @@ public class FabricatedPlace extends BlockPlaceCheck {
         double maxBound = isExtended ? 1.5 : 1.0;
         double minBound = 1.0 - maxBound; // Usually 0.0
 
-        // ====================================================================================
-        // LOWER BOUND CHECK (< 0.0)
-        // ====================================================================================
         // Why only MAX_DOUBLE_ERROR?
         // Near 0.0, 'float' has extremely high resolution (down to E-45).
         // It acts like a double. When the client has a tiny calculation error (e.g. -4.44E-16),
@@ -69,8 +66,6 @@ public class FabricatedPlace extends BlockPlaceCheck {
         if (cursor.x < minBound - MAX_DOUBLE_ERROR
                 || cursor.y < minBound - MAX_DOUBLE_ERROR
                 || cursor.z < minBound - MAX_DOUBLE_ERROR) {
-
-            // Alert logic
             double limit = minBound - MAX_DOUBLE_ERROR;
             var buf = V.write(verbose())
                     .cursor((float) cursor.x, (float) cursor.y, (float) cursor.z)
@@ -81,9 +76,6 @@ public class FabricatedPlace extends BlockPlaceCheck {
             return;
         }
 
-        // ====================================================================================
-        // UPPER BOUND CHECK (> 1.0 or > 1.5)
-        // ====================================================================================
         // Near 1.0, the "Float Step" is E-7. This is 16x larger than the Double error.
         // If the calculation is slightly off, it might snap to the NEXT float.
         // We tolerate exactly one "Float Step" of overflow.

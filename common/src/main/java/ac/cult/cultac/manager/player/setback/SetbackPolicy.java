@@ -72,7 +72,7 @@ public final class SetbackPolicy {
 
     public void executeForceResync(String cause) {
         if (!resyncs()) return;
-        if (corrections.isPending()) return; // Don't spam setbacks // TODO: Remove plugin teleport status
+        if (corrections.isPending()) return; // Don't spam setbacks
         if (debug.getAsBoolean()) {
             LogUtil.warn("Setback sent to " + player.getName() + ", resync: " + cause);
         }
@@ -91,7 +91,7 @@ public final class SetbackPolicy {
         if (!player.shouldEnforceMovementSetbacks()) return;
         if (player.isDisabled() || player.gamemode == GameMode.SPECTATOR)
             return; // We don't care about spectators, they don't flag
-        if (corrections.isPending()) return; // Don't spam setbacks // TODO: Remove plugin teleport status
+        if (corrections.isPending()) return; // Don't spam setbacks
         if (safePositions.current() == null) return; // Player hasn't spawned yet
         if (debug.getAsBoolean()) {
             LogUtil.warn("Setback sent to " + player.getName() + ", non simulating");
@@ -128,7 +128,7 @@ public final class SetbackPolicy {
             return false;
         }
         if (isExempt()) return false;
-        if (corrections.isPending()) { // Don't spam setbacks // TODO: Remove plugin teleport status
+        if (corrections.isPending()) { // Don't spam setbacks
             return false;
         }
         if (debug.getAsBoolean()) {
@@ -152,8 +152,8 @@ public final class SetbackPolicy {
     /** {@code ignoreUnchanged} skips the setback when the player barely moves in the engine's world. */
     public boolean executeTooHighLatencySetback(String cause, boolean ignoreUnchanged) {
         if (isExempt()) return false;
-        // Latency is measured by forwarded movement: a dead client's movement is never forwarded, and a client
-        // that has not accepted its placement teleport has no movement to send yet.
+        // Latency is measured by movement: a dead client stops sending it once LocalPlayer#tickDeath removes the
+        // player, and a client that has not accepted its placement teleport has no movement to send yet.
         if (player.compensatedEntities.getSelf().isDead || !gate.hasFullyLoaded()) return false;
         if (debug.getAsBoolean()) {
             LogUtil.warn("Setback sent to " + player.getName() + ", high latency, " + cause);
@@ -306,7 +306,7 @@ public final class SetbackPolicy {
         // if the player must move
         if (player.checkManager
                 .getSimulationProcessor()
-                .tryToAchievePointThree(new Vec3(player.x, player.y, player.z), player.xRot, player.yRot)
+                .predictStationaryTick(new Vec3(player.x, player.y, player.z), player.xRot, player.yRot)
                 .getFlags()
                 .isEmpty()) {
             return;

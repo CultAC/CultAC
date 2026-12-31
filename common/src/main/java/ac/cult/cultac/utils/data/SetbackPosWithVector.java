@@ -11,7 +11,7 @@ import lombok.Setter;
 @Getter
 @Setter
 public class SetbackPosWithVector {
-    private Vec3 pos;
+    private final Vec3 pos;
     private Vec3 vector;
     private final PredictionSetbackState profileState;
     // The entity this is a position of: the player, or the vehicle it rode.

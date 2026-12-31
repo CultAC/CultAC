@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.engine.SimFluidState;
 import ac.cult.blocksim.engine.SimItemStack;
@@ -19,24 +20,21 @@ import ac.cult.cultac.utils.inventory.ItemTypes;
 public record JavaCollisionState(
         double fallDistance, boolean walksOnPowderSnow, boolean descending, boolean fallingBlock, boolean strider) {
     private static final VoxelShape FALLING_SNOW = Shapes.create(0, 0, 0, 1, (double) 0.9F, 1);
-    /** LiquidBlock#SHAPE_STABLE, from 26.1 Strider#getLiquidCollisionShape. */
-    private static final VoxelShape STRIDER_LAVA = Shapes.create(0, 0, 0, 1, 0.5, 1);
-
+    // Strider#getLiquidCollisionShape, Block.column(16, 0, 8); before 26.1 the same LiquidBlock#STABLE_SHAPE.
+    private static final VoxelShape STRIDER_LIQUID = Shapes.create(0, 0, 0, 1, 0.5, 1);
     /** States with a +0.0 fall distance by {@link #flagIndex}. */
     private static final JavaCollisionState[] AT_REST = atRest();
 
     public static JavaCollisionState of(CultPlayer player, PacketEntity actor, double fallDistance) {
+        boolean self = actor == player.compensatedEntities.getSelf();
+        // Entity#isDescending is isShiftKeyDown: LocalPlayer's shift key, or another entity's shared flag 1.
+        boolean descending = self ? player.isSneaking : (actor.actionSharedFlags & 2) != 0;
         return of(
                 fallDistance,
                 walksOnPowderSnow(player, actor),
-                isDescending(player, actor),
+                descending,
                 actor.type == EntityTypeIds.FALLING_BLOCK,
-                actor.isStrider());
-    }
-
-    /** Whether a collision shape of {@code state} reads the entity that moves, besides its bottom. */
-    public static boolean readsActor(int state) {
-        return BlockIds.is(state, BlockIds.POWDER_SNOW) || BlockIds.is(state, BlockIds.LAVA);
+                actor.type == EntityTypeIds.STRIDER);
     }
 
     /** PowderSnowBlock#canEntityWalkOnPowderSnow: the walkable tag, or leather boots in a living entity's FEET slot. */
@@ -67,9 +65,33 @@ public record JavaCollisionState(
         return states;
     }
 
-    /** Entity#isDescending: LocalPlayer's shift key, or another entity's shared crouching flag. */
-    public static boolean isDescending(CultPlayer player, PacketEntity actor) {
-        return actor == player.compensatedEntities.getSelf() ? player.isSneaking : (actor.actionSharedFlags & 2) != 0;
+    /** Whether the state's collision shape reads these moving-entity inputs rather than only its bottom. */
+    public static boolean readsActor(int state) {
+        return BlockIds.is(state, BlockIds.POWDER_SNOW)
+                || BlockIds.is(state, BlockIds.SCAFFOLDING)
+                || isLiquidBlock(state);
+    }
+
+    /** Water and lava are the only LiquidBlocks. */
+    public static boolean isLiquidBlock(int state) {
+        return BlockIds.is(state, BlockIds.LAVA) || BlockIds.is(state, BlockIds.WATER);
+    }
+
+    /**
+     * LiquidBlock#getCollisionShape outside alwaysCollideWithFluid: a source block carries the moving mob's
+     * getLiquidCollisionShape when the mob's bottom is above it and LivingEntity#canStandOnFluid accepts its fluid with
+     * no fluid of the same type over it. Strider is the only mob with a non-empty shape and an accepting
+     * canStandOnFluid, which tests the client's lava tag.
+     */
+    public VoxelShape liquidShape(CultPlayer player, int state, int x, int y, int z, double entityBottom) {
+        if (!strider) return Shapes.empty();
+        // A LiquidBlock's fluid state is a source exactly at LEVEL 0.
+        SimFluidState fluid = SimFluidState.of(DataTables.defaults().registry().facts(state));
+        if (!fluid.isSource()
+                || !(entityBottom > y + 0.5 - 1.0E-5F)
+                || !ClientFluidQueries.is(player, fluid, FluidTags.LAVA)) return Shapes.empty();
+        SimFluidState above = ClientFluidQueries.fluidAt(player.compensatedWorld, new BlockPos(x, y + 1, z));
+        return above.isSame(fluid) ? Shapes.empty() : STRIDER_LIQUID;
     }
 
     public static JavaCollisionState current(CultPlayer player) {
@@ -77,18 +99,6 @@ public record JavaCollisionState(
         PacketEntity actor = player.compensatedEntities.getEntityInControl();
         PredictionCarry carry = player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
         return of(player, actor, JavaFallDistance.carried(carry, actor));
-    }
-
-    /**
-     * LiquidBlock#getCollisionShape for lava: a source has a shape for a strider whose bottom is above it, unless more
-     * lava is over it (EntityCollisionContext#canStandOnFluid, Strider#canStandOnFluid).
-     */
-    public VoxelShape lavaShape(CultPlayer player, int state, int x, int y, int z, double entityBottom) {
-        if (!strider || !(entityBottom > y + 0.5 - (double) 1.0E-5F)) return Shapes.empty();
-        SimFluidState fluid = ClientFluidQueries.modelFluid(state);
-        if (!fluid.isSource() || !ClientFluidQueries.is(player, fluid, FluidTags.LAVA)) return Shapes.empty();
-        SimFluidState above = ClientFluidQueries.fluidAt(player.compensatedWorld, new BlockPos(x, y + 1, z));
-        return above.isSame(fluid) ? Shapes.empty() : STRIDER_LAVA;
     }
 
     public VoxelShape powderSnowShape(int blockY, double entityBottom) {

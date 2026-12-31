@@ -1,5 +1,7 @@
 package ac.cult.cultac.utils.collisions;
 
+import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.bedrock.prediction.api.BedrockCollisionShapeQuery;
 import ac.cult.cultac.bedrock.prediction.geometry.BedrockCollisionOverrideCatalog;
@@ -18,6 +20,7 @@ import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.ComplexCollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.NoCollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.inventory.ItemTypes;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +40,7 @@ public final class BedrockClientBlockShapeMappings {
         ClientVersion catalogVersion = ClientVersion.fromProtocolVersion(artifact.javaProtocol());
         int[] mappings = BedrockServerStateMappings.create(
                 nativeModelProtocol,
-                ac.cult.blocksim.data.DataTables.defaults().registry().stateCount(),
+                DataTables.defaults().registry().stateCount(),
                 artifact.javaProtocol(),
                 artifact.javaStateCount());
         Snapshot snapshot = build(artifact.forServerStates(mappings), catalogVersion);
@@ -68,14 +71,13 @@ public final class BedrockClientBlockShapeMappings {
         if (entry == null) {
             return Optional.empty();
         }
-        if (entry.dynamicMovement()) {
+        // A shape its client derives from the blocks around it is built where it stands.
+        if (entry.dynamicMovement()
+                || player.bedrockState.derivesShapesFromNeighbours()
+                        && BedrockCollisionWorldBuilder.neighbourDependentMovement(state)) {
             return buildDynamicMovement(snapshot.catalog(), player, state, x, y, z);
         }
         return Optional.of(entry.movement().copy().offset(x, y, z));
-    }
-
-    static Optional<CollisionBox> visual(CultPlayer player, int state, int x, int y, int z) {
-        return Optional.empty();
     }
 
     static Snapshot build(BedrockCollisionOverrideCatalog catalog) {
@@ -84,35 +86,35 @@ public final class BedrockClientBlockShapeMappings {
 
     static Snapshot build(BedrockCollisionOverrideCatalog catalog, ClientVersion catalogVersion) {
         Map<Integer, Entry> entries = new HashMap<>();
-        for (int id = 0;
-                id < ac.cult.blocksim.data.DataTables.defaults().registry().stateCount();
-                id++) {
+        for (int id = 0; id < DataTables.defaults().registry().stateCount(); id++) {
             int javaStateId = id;
             Optional<BedrockCollisionOverrideShape> override = catalog.override(javaStateId);
-            // A shape that a hash of its position shifts is built where it stands, like an actor-dependent one.
+            // A shape that reads the player's client state is built per query, like an actor-dependent one.
             boolean dynamicMovement = BedrockCollisionWorldBuilder.dynamicMovement(javaStateId)
                     || BedrockCollisionWorldBuilder.positionDependentMovement(javaStateId);
             boolean clientComputedMovement = BedrockCollisionWorldBuilder.clientComputedMovement(javaStateId);
             if (dynamicMovement) {
-                entries.put(javaStateId, new Entry(null, true, clientComputedMovement));
+                entries.put(javaStateId, new Entry(null, true));
                 continue;
             }
-            if (clientComputedMovement) {
+            // A moving piston takes the engine world's model as well, never Java's moving-piston shape.
+            if (clientComputedMovement || BlockIds.is(javaStateId, BlockIds.MOVING_PISTON)) {
                 CollisionBox movement = bedrockMovement(catalog, javaStateId, BedrockCollisionShapeQuery.NONE);
-                entries.put(javaStateId, new Entry(movement, false, true));
+                entries.put(javaStateId, new Entry(movement, false));
                 continue;
             }
             Optional<CollisionBox> movement = override.map(shape -> fromLocalBoxes(shape.boxes()))
                     .or(() -> VersionedJavaBlockShapes.movement(catalogVersion, javaStateId, 0, 0, 0));
-            movement.ifPresent(shape -> entries.put(javaStateId, new Entry(shape, false, false)));
+            movement.ifPresent(shape -> entries.put(javaStateId, new Entry(shape, false)));
         }
-        return new Snapshot(Map.copyOf(entries), catalog.shapeCount(), catalog);
+        return new Snapshot(Map.copyOf(entries), catalog);
     }
 
     private static Optional<CollisionBox> buildDynamicMovement(
             BedrockCollisionOverrideCatalog catalog, CultPlayer player, int state, int x, int y, int z) {
         BlockPosition position = new BlockPosition(x, y, z);
-        BlockCollisionWorld world = new BedrockCollisionWorldBuilder(catalog, player.bedrockState.blockShapeFrame())
+        BlockCollisionWorld world = new BedrockCollisionWorldBuilder(
+                        catalog, player.bedrockState.blockShapeContext(player))
                 .build(Map.of(position, state), bedrockQuery(player));
         return Optional.of(world.blockAt(position)
                 .map(block -> fromWorldBoxes(block.collisionBoxes()))
@@ -140,7 +142,7 @@ public final class BedrockClientBlockShapeMappings {
 
     private static boolean wearingLeatherBoots(CultPlayer player) {
         SimItemStack boots = player.getInventory().getBoots();
-        return boots != null && boots.getItem() == ac.cult.cultac.utils.inventory.ItemTypes.LEATHER_BOOTS;
+        return boots != null && boots.getItem() == ItemTypes.LEATHER_BOOTS;
     }
 
     private static CollisionBox fromLocalBoxes(List<BlockAabb> boxes) {
@@ -176,9 +178,9 @@ public final class BedrockClientBlockShapeMappings {
         return new SimpleCollisionBox(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
     }
 
-    record Snapshot(Map<Integer, Entry> entries, int shapeCount, BedrockCollisionOverrideCatalog catalog) {
+    record Snapshot(Map<Integer, Entry> entries, BedrockCollisionOverrideCatalog catalog) {
         static Snapshot empty() {
-            return new Snapshot(Map.of(), 0, null);
+            return new Snapshot(Map.of(), null);
         }
 
         Entry entry(int stateId) {
@@ -204,17 +206,7 @@ public final class BedrockClientBlockShapeMappings {
             }
             return count;
         }
-
-        int clientComputedMovementCount() {
-            int count = 0;
-            for (Entry entry : entries.values()) {
-                if (entry.clientComputedMovement()) {
-                    count++;
-                }
-            }
-            return count;
-        }
     }
 
-    record Entry(CollisionBox movement, boolean dynamicMovement, boolean clientComputedMovement) {}
+    record Entry(CollisionBox movement, boolean dynamicMovement) {}
 }

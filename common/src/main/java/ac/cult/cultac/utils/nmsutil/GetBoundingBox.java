@@ -3,7 +3,6 @@ package ac.cult.cultac.utils.nmsutil;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.enums.Pose;
 
 public class GetBoundingBox {
     public static SimpleCollisionBox getCollisionBoxForPlayer(
@@ -61,13 +60,8 @@ public class GetBoundingBox {
     // Size while sleeping: 0.2 width 0.2 height
     public static SimpleCollisionBox getPlayerBoundingBox(
             CultPlayer player, double centerX, double minY, double centerZ) {
-        return getPlayerBoundingBox(player, player.pose, centerX, minY, centerZ);
-    }
-
-    public static SimpleCollisionBox getPlayerBoundingBox(
-            CultPlayer player, Pose pose, double centerX, double minY, double centerZ) {
-        float width = pose.width * player.dimensionScale;
-        float height = pose.height * player.dimensionScale;
+        float width = player.pose.width * player.dimensionScale;
+        float height = player.getBukkitHeight();
 
         return getBoundingBoxFromPosAndSize(centerX, minY, centerZ, width, height);
     }

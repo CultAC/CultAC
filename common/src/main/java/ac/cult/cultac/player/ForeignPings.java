@@ -6,18 +6,14 @@ final class ForeignPings {
     private static final int MASK = CAPACITY - 1;
     private static final int BUCKET_BITS = 12;
 
-    private int[] ids;
+    private final int[] ids = new int[CAPACITY];
     /** How many of {@link #ids} fall in each bucket; an empty bucket proves its ids absent without a scan. */
-    private short[] buckets;
+    private final short[] buckets = new short[1 << BUCKET_BITS];
     private int head;
     private int size;
 
     /** Records {@code id}, forgetting the oldest id when full. */
     void add(int id) {
-        if (ids == null) {
-            ids = new int[CAPACITY];
-            buckets = new short[1 << BUCKET_BITS];
-        }
         if (size == CAPACITY) {
             buckets[bucket(ids[head])]--;
             head = (head + 1) & MASK;
@@ -29,7 +25,7 @@ final class ForeignPings {
     }
 
     boolean contains(int id) {
-        if (size == 0 || buckets[bucket(id)] == 0) return false;
+        if (buckets[bucket(id)] == 0) return false;
         for (int i = 0; i < size; i++) {
             if (ids[(head + i) & MASK] == id) return true;
         }
@@ -38,7 +34,7 @@ final class ForeignPings {
 
     /** Forgets the oldest record of {@code id}; pongs arrive in ping order, so it is usually the head. */
     void remove(int id) {
-        if (size == 0 || buckets[bucket(id)] == 0) return;
+        if (buckets[bucket(id)] == 0) return;
         for (int i = 0; i < size; i++) {
             if (ids[(head + i) & MASK] != id) continue;
             for (int j = i; j > 0; j--) ids[(head + j) & MASK] = ids[(head + j - 1) & MASK];
