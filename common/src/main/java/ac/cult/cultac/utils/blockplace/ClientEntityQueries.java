@@ -29,6 +29,8 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityInteraction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySpider;
+import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import java.util.ArrayList;
 import java.util.List;
@@ -68,9 +70,46 @@ public final class ClientEntityQueries {
         if (player.gamemode != GameMode.SPECTATOR
                 && intersects(shape, new Box(local.minX, local.minY, local.minZ, local.maxX, local.maxY, local.maxZ)))
             return false;
+        var search = bounds(shape);
         return !any(
                 entity -> present(entity) && !spectator(entity) && blocksBuilding(entity),
-                box -> intersects(shape, box));
+                (entity, box) -> intersects(shape, box) && searchesSectionOf(search, entity, box));
+    }
+
+    private static Box bounds(VoxelShape shape) {
+        double minX = Double.POSITIVE_INFINITY, minY = minX, minZ = minX;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
+        for (Box box : shape.boxes()) {
+            minX = Math.min(minX, box.minX());
+            minY = Math.min(minY, box.minY());
+            minZ = Math.min(minZ, box.minZ());
+            maxX = Math.max(maxX, box.maxX());
+            maxY = Math.max(maxY, box.maxY());
+            maxZ = Math.max(maxZ, box.maxZ());
+        }
+        return new Box(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    /**
+     * EntitySectionStorage#forEachAccessibleNonEmptySection visits the sections within 2 blocks of the search, 4 below
+     * it and none above it, by the entity's position. An ender dragon's box reaches farther than that from its
+     * position. {@code box} holds the entity wherever the client may have it.
+     */
+    private boolean searchesSectionOf(Box search, PacketEntity entity, Box box) {
+        if (entity.type != EntityTypeIds.ENDER_DRAGON) return true;
+        double side = BoundingBoxSize.getWidth(player, entity) / 2.0;
+        double height = BoundingBoxSize.getHeight(player, entity);
+        return sectionWithin(box.minX() + side, box.maxX() - side, search.minX() - 2.0, search.maxX() + 2.0)
+                && sectionWithin(box.minY(), box.maxY() - height, search.minY() - 4.0, search.maxY())
+                && sectionWithin(box.minZ() + side, box.maxZ() - side, search.minZ() - 2.0, search.maxZ() + 2.0);
+    }
+
+    private static boolean sectionWithin(double from, double to, double min, double max) {
+        return section(to) >= section(min) && section(from) <= section(max);
+    }
+
+    private static int section(double coordinate) {
+        return CultMath.floor(coordinate) >> 4;
     }
 
     public boolean hasMinecartIn(Box box) {
@@ -81,8 +120,15 @@ public final class ClientEntityQueries {
     public boolean hasEntityIn(Box box) {
         if (player.gamemode != GameMode.SPECTATOR && box.intersects(localBox())) return true;
         Objects.requireNonNull(box);
-        if (player.compensatedEntities.entityMap.isEmpty()) return false;
-        return any(entity -> !spectator(entity), box::intersects);
+        if (!player.compensatedEntities.entityMap.isEmpty() && any(entity -> !spectator(entity), box::intersects))
+            return true;
+        Boolean display = player.compensatedEntities.displays.anyIn(box);
+        if (display == null) throw new SimWorldView.UndecidedQueryException("display on the move near the query");
+        if (display) return true;
+        // An ItemEntity counts, but the client moves it between the positions the server sends.
+        if (player.compensatedEntities.clientItems.mayIntersect(box))
+            throw new SimWorldView.UndecidedQueryException("dropped item near the query");
+        return false;
     }
 
     public boolean hasSittingCatAt(BlockPos pos) {
@@ -109,6 +155,22 @@ public final class ClientEntityQueries {
 
     /** Concrete compensated boxes selected by EntityGetter#getEntityCollisions for a player source. */
     public List<Box> playerCollisionBoxes(Box query) {
+        return playerCollisionBoxes(query, false, false);
+    }
+
+    /** Entity#isFree during local travel. At an unsent tick's end the earlier roots have already stepped. */
+    public boolean hasPlayerTravelCollision(SimpleCollisionBox box) {
+        var query = new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+        return !playerCollisionBoxes(query, !player.checkManager.isDispatchingTickEnd(), false).isEmpty();
+    }
+
+    /** {@link #hasPlayerTravelCollision} counting only entities that collide wherever the client may have them. */
+    public boolean mustHavePlayerTravelCollision(SimpleCollisionBox box) {
+        var query = new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+        return !playerCollisionBoxes(query, !player.checkManager.isDispatchingTickEnd(), true).isEmpty();
+    }
+
+    private List<Box> playerCollisionBoxes(Box query, boolean stepEarlierBoats, boolean certainOnly) {
         var result = new ArrayList<Box>();
         var search = query.inflate(1.0E-7);
         SimpleCollisionBox candidate = null;
@@ -118,13 +180,32 @@ public final class ClientEntityQueries {
             var entity = entities.get(e);
             if (!present(entity) || spectator(entity) || !collidable(entity)) continue;
             if (candidate == null) candidate = new SimpleCollisionBox();
+            int before = result.size();
+            boolean mayMiss = false;
             for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-                var bounds = entity.toBoundingBox(player, entity.possibleMovementCollisionBoxCandidate(i, candidate));
+                var position = entity.possibleMovementCollisionBoxCandidate(i, candidate);
+                // A boat retained across a same-level respawn ticks before the replacement LocalPlayer.
+                if (stepEarlierBoats
+                        && entity.isBoat()
+                        && count == 1
+                        && entity.getRiding() == null
+                        && entity.clientPhysicalPositionExact
+                        && entity.newPacketLocation != null
+                        && entity.newPacketLocation.interpolatesFromPhysicalAfterClientTick()
+                        && entity.getClientTickOrder() < player.compensatedEntities.getSelf().getClientTickOrder()
+                        && player.compensatedEntities.takesTick(entity)) {
+                    entity.stepForClientTick(player, position);
+                }
+                var bounds = entity.toBoundingBox(player, position);
                 Box.validateBounds(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);
-                if (!intersects(search, bounds)) continue;
+                if (!intersects(search, bounds)) {
+                    mayMiss = true;
+                    continue;
+                }
                 var box = new Box(bounds.minX, bounds.minY, bounds.minZ, bounds.maxX, bounds.maxY, bounds.maxZ);
                 if (!result.contains(box)) result.add(box);
             }
+            if (certainOnly && mayMiss) result.subList(before, result.size()).clear();
         }
         return List.copyOf(result);
     }
@@ -196,14 +277,6 @@ public final class ClientEntityQueries {
         if (entity.isBoat()) return true;
         if (entity.type == EntityTypeIds.SHULKER) return entity.actionAlive;
         return entity instanceof PacketEntityHappyGhast ghast && !ghast.isBaby && ghast.actionAlive && ghast.staysStill;
-    }
-
-    /**
-     * Entity#isPushable for {@code entity} at {@code bounds}, as AbstractBoat#canVehicleCollide reads it for a moving
-     * boat or minecart; EntitySelector.NO_SPECTATORS has already left out spectators.
-     */
-    public boolean pushableBy(PacketEntity entity, Box bounds) {
-        return present(entity) && !spectator(entity) && pushable(entity, bounds);
     }
 
     private boolean pushable(PacketEntity entity, Box bounds) {
@@ -315,9 +388,10 @@ public final class ClientEntityQueries {
                 || entity.type == EntityTypeIds.END_CRYSTAL;
     }
 
+    // Riders outside the local player's own riding tree have no simulated position.
     private boolean present(PacketEntity entity) {
         return (!(entity instanceof PacketEntityPlayer remote) || remote.actionPresent)
-                && (!player.isBedrockMovement() || !player.compensatedEntities.isUntrackedRider(entity));
+                && !player.compensatedEntities.isUntrackedRider(entity);
     }
 
     private boolean spectator(PacketEntity entity) {

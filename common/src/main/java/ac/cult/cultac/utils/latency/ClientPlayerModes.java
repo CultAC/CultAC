@@ -46,7 +46,11 @@ public final class ClientPlayerModes {
         update(packet, visibleModes, entities, (id, mode) -> {});
     }
 
-    public void update(ClientboundPlayerInfoUpdate packet, Set<UUID> visibleModes, Iterable<PacketEntity> entities,
+    /** {@code onModeChanged} runs for each profile whose mode the update changes, before the new mode is stored. */
+    public void update(
+            ClientboundPlayerInfoUpdate packet,
+            Set<UUID> visibleModes,
+            Iterable<PacketEntity> entities,
             BiConsumer<UUID, GameMode> onModeChanged) {
         var actions = packet.actions();
         if (actions.contains(ClientboundPlayerInfoUpdate.Action.ADD_PLAYER))
@@ -56,8 +60,6 @@ public final class ClientPlayerModes {
         for (var entry : packet.entries()) {
             var previous = profiles.get(entry.profileId());
             if (previous == null || !visibleModes.contains(entry.profileId())) continue;
-            // ClientPacketListener#applyPlayerInfoUpdate invokes the local callback BEFORE storing the mode.
-            // ADD_PLAYER creates a default SURVIVAL entry first, even when both actions share one packet.
             if (previous.mode() != entry.gameMode()) onModeChanged.accept(entry.profileId(), entry.gameMode());
             var next = new Entry(previous.identity(), entry.gameMode(), previous.name());
             profiles.put(entry.profileId(), next);

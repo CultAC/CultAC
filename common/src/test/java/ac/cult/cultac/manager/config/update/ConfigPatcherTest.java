@@ -41,6 +41,14 @@ class ConfigPatcherTest {
     }
 
     @Test
+    void textThatLooksLikeAnotherTypeStaysText() throws Exception {
+        for (String value : List.of("0x1F", "1_000", "010", "1e3", ".5", "2026-12-22", "12:30", "yes", "~", ".inf")) {
+            Map<String, Object> patched = insert("password: old\n", "user", value);
+            assertEquals(value, patched.get("user"));
+        }
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void aReplacedListKeepsTheCommentsAfterIt() throws Exception {
         String yaml = """
@@ -54,7 +62,7 @@ class ConfigPatcherTest {
                       - "1:1 [log]"
                 """;
         String patched =
-                replaceList(yaml, List.of("group", "checks"), List.of("Simulation", "NoFall", "Phase"));
+                replace(yaml, List.of("group", "checks"), List.of("Simulation", "NoFall", "Phase"));
         assertTrue(patched.contains("    # Threshold:Interval Command\n    #\n    commands:"), patched);
         Map<String, Object> group = (Map<String, Object>)
                 new Yaml().<Map<String, Object>>load(patched).get("group");
@@ -66,20 +74,59 @@ class ConfigPatcherTest {
     @SuppressWarnings("unchecked")
     void aListAtItsKeysIndentIsReplaced() throws Exception {
         String yaml = "group:\n  checks:\n  - Simulation\n  - NoFall\n  commands:\n  - \"1:1 [log]\"\n";
-        String patched = replaceList(yaml, List.of("group", "checks"), List.of("Simulation", "Phase"));
+        String patched = replace(yaml, List.of("group", "checks"), List.of("Simulation", "Phase"));
         Map<String, Object> group = (Map<String, Object>)
                 new Yaml().<Map<String, Object>>load(patched).get("group");
         assertEquals(List.of("Simulation", "Phase"), group.get("checks"));
         assertEquals(List.of("1:1 [log]"), group.get("commands"));
     }
 
-    private String replaceList(String yaml, List<String> path, List<String> value) throws Exception {
+    private String replace(String yaml, List<String> path, Object value) throws Exception {
         Path file = directory.resolve("punishments.yml");
         Files.writeString(file, yaml);
         ConfigPatcher patcher = new ConfigPatcher(file.toFile());
         patcher.applyChange(new ConfigPatcher.PendingChange(patcher.getNodePosition(path), value));
         patcher.save();
-        return Files.readString(file);
+        // The patcher writes the platform's line separator.
+        return Files.readString(file).replace("\r\n", "\n");
+    }
+
+    @Test
+    void aScalarReplacesAWholeBlockAndKeepsTheCommentsAroundIt() throws Exception {
+        String after = "# about other\nother: kept\n";
+        List<String> key = List.of("a");
+        assertEquals("a: x # why\n" + after, replace("a: # why\n  - \"1\"\n\n  - \"2\"\n" + after, key, "x"));
+        assertEquals("a: x\n" + after, replace("a:\n- 1\n- 2\n" + after, key, "x"));
+        assertEquals("a: x\n" + after, replace("a:\n  b:\n    c: 1\n" + after, key, "x"));
+        assertEquals("a: x\n" + after, replace("a: |\n  one\n  two\n" + after, key, "x"));
+        assertEquals("a: x\n" + after, replace("a:\n" + after, key, "x"));
+    }
+
+    @Test
+    void aListReplacesWhateverValueItsKeyHasAndKeepsTheCommentsAroundIt() throws Exception {
+        String after = "# about other\nother: kept\n";
+        List<String> key = List.of("a");
+        String listed = "a:\n  - x\n  - z\n" + after;
+        for (String value : List.of(
+                " null",
+                " ~",
+                "",
+                " old",
+                " 7",
+                " \"b # c\"",
+                " b#c",
+                " [1, 2]",
+                " [b#c]",
+                " |\n  one\n  two",
+                " one\n  two",
+                "\n  one",
+                "\n  b:\n    c: 1",
+                "\n  - 1\n  - 2")) {
+            assertEquals(listed, replace("a:" + value + "\n" + after, key, List.of("x", "z")), value);
+        }
+        assertEquals("a:  # why\n  - x\n" + after, replace("a: null # why\n" + after, key, List.of("x")));
+        assertEquals("a: &b\n  - x\nc: *b\n", replace("a: &b\n  - 1\nc: *b\n", key, List.of("x")));
+        assertEquals("a:\n" + after, replace("a: null\n" + after, key, List.of()));
     }
 
     private Map<String, Object> insert(String yaml, String path, Object value) throws Exception {

@@ -5,12 +5,12 @@ import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaTravelInputs;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
@@ -51,7 +51,8 @@ public class SprintJ extends Check implements PostPredictionListener, ClientTick
 
     @Override
     public boolean isApplicable() {
-        return JavaTravelInputs.reportsKeys(player);
+        // The client sends the PLAYER_INPUT keys its travel reads from 1.21.2.
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
     }
 
     @Override
@@ -112,7 +113,7 @@ public class SprintJ extends Check implements PostPredictionListener, ClientTick
      * while aiStep clears the flag, and the tick LocalPlayer#tickDeath removes the player in skips aiStep.
      */
     private boolean announcementCurrent() {
-        if (!player.localPlayerTicks()) return false;
+        if (!player.localPlayerTicks() || player.localPlayerRemovedThisTick()) return false;
         PacketEntitySelf self = player.compensatedEntities.getSelf();
         if (self.getRiding() != null) return player.packetStateData.clientTickVehicleMoveThisClientTick;
         return !self.inVehicle();

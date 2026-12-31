@@ -26,8 +26,22 @@ import org.jetbrains.annotations.Nullable;
  * on file the new ones would clash with. Words one page alone uses stay on that page in {@link LabelMenu}.
  */
 final class LabelLines {
-    static String javaOnly() {
-        return "The label menu needs a Java client on 1.21.6 or later. "
+    /** Why the label menu cannot be shown to a staff member. */
+    enum Unavailable {
+        /** CultAC holds no connection of theirs on this instance. */
+        NOT_HERE("The label menu cannot open: CultAC does not handle your connection on this server right now."),
+        BEDROCK("The label menu cannot be shown on a Bedrock client."),
+        NO_DIALOGS("The label menu needs a Java client on 1.21.6 or later.");
+
+        private final String reason;
+
+        Unavailable(String reason) {
+            this.reason = reason;
+        }
+    }
+
+    static String unavailable(Unavailable why) {
+        return why.reason + " "
                 + "Use " + CloudCommandService.command("label <player> <cheat> <high|extreme> <24h|3d|7d|30d> [note]")
                 + ", or " + CloudCommandService.command("label <player> clean <high|extreme> [note]") + ".";
     }
@@ -212,7 +226,7 @@ final class LabelLines {
         return "Label failed for " + player + ": " + reason;
     }
 
-    /** What a confirm labelled: {@code Labelled Notch cheating (KillAura), high (last 7 days)}. */
+    /** What a confirm labelled: {@code Labelled Notch cheating (AimAssist), high (last 7 days)}. */
     static String echo(
             String player, Verdict verdict, List<String> checks, boolean asksConfidence, String confidence, int days) {
         String what = verdict == Verdict.CLEAN

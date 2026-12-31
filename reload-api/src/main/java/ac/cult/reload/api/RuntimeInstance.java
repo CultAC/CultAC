@@ -75,6 +75,17 @@ public interface RuntimeInstance {
         return true;
     }
 
+    /**
+     * {@link #applyReload} for settings that changed without staff asking for a reload: players keep their punishment
+     * counts in every group {@code configuration} leaves as it is. A runtime from before this method starts them over.
+     *
+     * @param undo whether {@code configuration} is the one the last such call replaced, applied again because a runtime
+     *     refused the new one: every count goes back to where it was
+     */
+    default boolean applyReloadKeepingCounts(Object configuration, boolean undo) throws Exception {
+        return applyReload(configuration);
+    }
+
     default List<String> placeholders() {
         return List.of();
     }

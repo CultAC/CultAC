@@ -34,6 +34,7 @@ public class NettyScheduler {
     }
 
     private void watchdog() {
+        if (player.inLobby()) return;
         long now = System.nanoTime();
         // Watchdogs can author a correction and its surrounding proofs.
         // Keep that entire operation behind earlier outbound packets.

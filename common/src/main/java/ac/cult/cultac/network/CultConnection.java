@@ -9,8 +9,6 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.codec.entity.EntityPositionSyncCodec;
 import ac.cult.cultac.protocol.codec.entity.MoveEntityCodec;
-import ac.cult.cultac.protocol.data.ProtocolData;
-import ac.cult.cultac.protocol.data.RegistryNames;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
@@ -19,12 +17,9 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
-import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.*;
 import io.netty.util.concurrent.EventExecutor;
-import io.netty.util.concurrent.Future;
-import io.netty.util.concurrent.GenericFutureListener;
 import it.unimi.dsi.fastutil.ints.IntCollection;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import java.lang.reflect.Method;
@@ -34,24 +29,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.IntSupplier;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 /** Authoritative identity, player attachment and transport state for one channel. */
 public final class CultConnection
         implements CodecState, FrameLease.Source, MoveEntityCodec.Sink, EntityPositionSyncCodec.Sink {
-    private static final int CONTEXT_SLOTS = 256;
-
     private final Channel channel;
     private final PlatformConnection platform;
     /** The platform keeps {@link PlatformConnection#runInModel}'s default, which runs the task on the caller. */
     private final boolean modelRunsInline;
+
     boolean loginNotified;
     private volatile boolean disconnected;
     /** Preparation reached a final outcome without an inspected user: excluded, refused or failed open. */
@@ -71,6 +63,9 @@ public final class CultConnection
     private static final long LEVEL_GRACE_NANOS = TimeUnit.SECONDS.toNanos(10);
 
     private volatile ConnectionPhase serverbound = ConnectionPhase.HANDSHAKE, clientbound = ConnectionPhase.HANDSHAKE;
+    // System.nanoTime of the last forwarded configuration terminal of each kind; 0 before the first.
+    private volatile long startConfigurationSent, startConfigurationAcknowledged;
+    private volatile long finishConfigurationSent, finishConfigurationAcknowledged;
     /** The client has no level (login or configuration) and has not been sent the play login that gives it one. */
     private volatile boolean levelPending;
     /** When {@link #levelPending} last became true. */
@@ -81,15 +76,23 @@ public final class CultConnection
     /** A movement was forwarded since the last forwarded tick end, for a client that ends its ticks. Owner only. */
     private boolean midClientTick;
 
-    private final List<Runnable> afterClientTick = new ArrayList<>();
-
     private final ForwardHold forwardHold = new ForwardHold();
+    private final LobbyMode lobby = new LobbyMode(this);
+
+    private final List<Runnable> afterClientTick = new ArrayList<>();
 
     private volatile User user;
     private volatile CultPlayer player;
     // Owned by the outbound connection executor. The encoder opens a flush bundle with a
     // leading ping and closes it at the next actual Netty flush.
     private boolean flushBundleOpen;
+    // Bound for the lifetime of CultEncoder on this channel; readable on the channel loop outside prepare().
+    private java.util.function.IntSupplier encoderProvingPing;
+    // Channel-loop-only state while Velocity's backend read/readComplete runs ahead of readCompleted()'s flush.
+    private boolean coalescingBackendFlush;
+    private boolean endingBackendBurst;
+    private boolean backendFlushDeferred;
+    private boolean backendFlushSeen;
 
     /** The encoder has written the opening delimiter of a flush bundle and not yet closed it. */
     public boolean flushBundleOpen() {
@@ -110,8 +113,75 @@ public final class CultConnection
         return source != null && isPreparingWrites() ? source.getAsInt() : 0;
     }
 
-    public void flushPingSource(@Nullable IntSupplier source) {
+    /**
+     * The latest proving ping on the outbound encoder when read on the channel loop (with the channel loop owning
+     * packets), including outside {@link #isPreparingWrites()}; 0 otherwise.
+     */
+    public int currentProvingPing() {
+        if (owner() != channel.eventLoop() || !sendsOnChannelLoopNow()) return 0;
+        var source = isPreparingWrites() ? flushPingSource : encoderProvingPing;
+        return source != null ? source.getAsInt() : 0;
+    }
+
+    public void flushPingSource(@org.jetbrains.annotations.Nullable java.util.function.IntSupplier source) {
         flushPingSource = source;
+    }
+
+    public void encoderProvingPing(@org.jetbrains.annotations.Nullable java.util.function.IntSupplier source) {
+        encoderProvingPing = source;
+    }
+
+    /** True while a backend burst on this channel loop is about to end in the host's own flush. */
+    public boolean isCoalescingBackendFlush() {
+        return coalescingBackendFlush && sendsOnChannelLoopNow();
+    }
+
+    /** True while the host's backend readComplete flush is running on this channel loop. */
+    public boolean isEndingBackendBurst() {
+        return endingBackendBurst && sendsOnChannelLoopNow();
+    }
+
+    public void beginBackendBurstRead() {
+        if (sendsOnChannelLoopNow()) coalescingBackendFlush = true;
+    }
+
+    public void endBackendBurstRead() {
+        coalescingBackendFlush = false;
+    }
+
+    public void beginBackendBurstComplete() {
+        if (sendsOnChannelLoopNow()) {
+            endingBackendBurst = true;
+            backendFlushSeen = false;
+        }
+    }
+
+    public void endBackendBurstComplete() {
+        endingBackendBurst = false;
+        if (backendFlushSeen) {
+            backendFlushDeferred = false;
+            backendFlushSeen = false;
+        } else if (backendFlushDeferred) {
+            backendFlushDeferred = false;
+            if (removed == null && channel.isActive()) channel.flush();
+        }
+    }
+
+    public void flushDeferredBackendBurst() {
+        coalescingBackendFlush = false;
+        endingBackendBurst = false;
+        if (backendFlushDeferred) {
+            backendFlushDeferred = false;
+            if (removed == null && channel.isActive()) channel.flush();
+        }
+    }
+
+    public void markBackendFlushDeferred() {
+        backendFlushDeferred = true;
+    }
+
+    public void markBackendFlushSeen() {
+        if (endingBackendBurst) backendFlushSeen = true;
     }
 
     /** Takes over the ids of CultAC pings written for a player removed from this connection. */
@@ -177,16 +247,17 @@ public final class CultConnection
     private boolean ownerResolved, prepared;
     private Consumer<CultConnection> initializer = ignored -> {};
     private BiConsumer<Object, ChannelPromise> reentrantWriter;
-    private IntSupplier flushPingSource;
+    private java.util.function.IntSupplier flushPingSource;
     /** Ids of CultAC pings whose player was removed while the connection stays open; guarded by itself. */
     private final IntOpenHashSet retiredPings = new IntOpenHashSet(0);
+
     private volatile CompletableFuture<Void> removed;
     private volatile PacketLogObserver packetObserver = PacketLogObserver.NONE;
-    private GenericFutureListener<Future<? super Void>> closeListener;
+    private io.netty.util.concurrent.GenericFutureListener<io.netty.util.concurrent.Future<? super Void>> closeListener;
     private volatile ConnectionContinuation continuation;
     private volatile @Nullable Map<String, Object> dormant;
-    /** Codec contexts bound to this connection, by base identity; a slot holds one immutable context or none. */
-    private final ProtocolContext[] contexts = new ProtocolContext[CONTEXT_SLOTS];
+    /** Codec contexts bound to this connection, indexed by {@link ProtocolContext#bindingIndex()}. */
+    private final ProtocolContext[] contexts;
 
     private final FrameLease.Lender frameLender = new FrameLease.Lender();
     private final SunkMove sunkMove = new SunkMove();
@@ -210,7 +281,7 @@ public final class CultConnection
         }
     }
 
-    public void observePacket(PacketDirection direction, ConnectionPhase phase, ByteBuf frame) {
+    public void observePacket(PacketDirection direction, ConnectionPhase phase, io.netty.buffer.ByteBuf frame) {
         try {
             packetObserver.packet(direction, phase, frame);
         } catch (Throwable failure) {
@@ -251,10 +322,13 @@ public final class CultConnection
         this.dispatcher = Objects.requireNonNull(dispatcher);
         var version = platform == null ? null : platform.getObservedProtocol();
         var model = dispatcher.runtime();
-        var observed = version == null || version == model.data().version()
-                ? model
-                : model.forData(ProtocolData.load(version));
+        // A wire with the model's tables is the model's wire: it is decoded directly, not projected.
+        var observed =
+                version == null || version.tables() == model.data().version().tables()
+                        ? model
+                        : model.forVersion(version);
         packets = new ProjectedPackets(observed, model, () -> platform.packetValues(this));
+        contexts = new ProtocolContext[observed.bindingCount()];
         ownerResolver = Objects.requireNonNull(resolver);
         owner = channel.eventLoop();
     }
@@ -269,11 +343,11 @@ public final class CultConnection
 
     @Override
     public <T> T require(Class<T> type) {
-        if (type == ClientWorldRegistries.class) {
+        if (type == ac.cult.cultac.utils.latency.ClientWorldRegistries.class) {
             var attached = player;
             return attached == null ? null : type.cast(attached.getWorldRegistries());
         }
-        if (type == RegistryNames.class && platform != null)
+        if (type == ac.cult.cultac.protocol.data.RegistryNames.class && platform != null)
             return type.cast(platform.registryNames());
         return CodecState.EMPTY.require(type);
     }
@@ -389,10 +463,13 @@ public final class CultConnection
 
     @Override
     public ProtocolContext bind(ProtocolContext base) {
-        int slot = System.identityHashCode(base) & (CONTEXT_SLOTS - 1);
-        ProtocolContext bound = contexts[slot];
-        if (bound == null || !bound.binds(base, this)) contexts[slot] = bound = base.withState(this);
-        return bound;
+        int index = base.bindingIndex();
+        if (index >= 0 && index < contexts.length) {
+            ProtocolContext bound = contexts[index];
+            if (bound != null && bound.base() == base) return bound;
+            return contexts[index] = base.withState(this);
+        }
+        return base.withState(this);
     }
 
     /**
@@ -444,18 +521,46 @@ public final class CultConnection
         return dispatcher;
     }
 
+    /** Whether the player is on a lobby server, where only the lobby routes run. */
+    public LobbyMode lobby() {
+        return lobby;
+    }
+
+    /** The route of {@code type} for this connection, null when no handler wants it. */
+    public PacketDispatcher.Route route(PacketType<?> type) {
+        return takesLobbyRoutes(type.direction()) ? dispatcher.lobbyRoutes().get(type) : dispatcher.get(type);
+    }
+
+    /** {@link #route(PacketType)} for a canonical binding from the dispatcher's runtime. */
+    public PacketDispatcher.Route route(ProtocolRuntime.ResolvedPacket<?> binding) {
+        return takesLobbyRoutes(binding.type().direction())
+                ? dispatcher.lobbyRoutes().get(binding.slot())
+                : dispatcher.get(binding);
+    }
+
+    /** {@link #route(PacketType)} for the dispatcher runtime's packet {@code id}. */
+    public PacketDispatcher.Route route(PacketDirection direction, ConnectionPhase phase, int id) {
+        return takesLobbyRoutes(direction)
+                ? dispatcher.lobbyRoutes().get(direction, phase, id)
+                : dispatcher.get(direction, phase, id);
+    }
+
+    private boolean takesLobbyRoutes(PacketDirection direction) {
+        return lobby.active() && phase(direction) == ConnectionPhase.PLAY;
+    }
+
     public ProtocolRuntime runtime() {
         return packets.observed();
     }
 
     /** Packet IDs and schemas at this connection's actual observation point. */
-    public ProtocolVersion getObservedProtocol() {
+    public ac.cult.cultac.protocol.ProtocolVersion getObservedProtocol() {
         return packets.observed().data().version();
     }
 
     /** Original client identity; unknown before authentication must not become a model-version guess. */
-    @Nullable
-    public ProtocolVersion getClientProtocol() {
+    @org.jetbrains.annotations.Nullable
+    public ac.cult.cultac.protocol.ProtocolVersion getClientProtocol() {
         return platform == null ? null : platform.getClientProtocol();
     }
 
@@ -481,6 +586,18 @@ public final class CultConnection
 
     public CultPlayer player() {
         return player;
+    }
+
+    /**
+     * The System.nanoTime at which the last START_CONFIGURATION, CONFIGURATION_ACKNOWLEDGED or FINISH_CONFIGURATION
+     * {@code type} passed this connection; 0 when none has, or {@code type} is not one of them.
+     */
+    public long configurationTerminalNanos(PacketType<?> type) {
+        if (type == ClientboundPackets.START_CONFIGURATION) return startConfigurationSent;
+        if (type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED) return startConfigurationAcknowledged;
+        if (type == ClientboundPackets.FINISH_CONFIGURATION) return finishConfigurationSent;
+        if (type == ServerboundPackets.FINISH_CONFIGURATION) return finishConfigurationAcknowledged;
+        return 0;
     }
 
     public ConnectionPhase phase(PacketDirection direction) {
@@ -565,7 +682,7 @@ public final class CultConnection
     }
 
     public void execute(Runnable task) {
-        var host = RuntimeEnvironment.host();
+        var host = ac.cult.cultac.runtime.RuntimeEnvironment.host();
         if (host == null) {
             if (owner.inEventLoop()) runInModel(task);
             else owner.execute(() -> runInModel(task));
@@ -607,11 +724,30 @@ public final class CultConnection
         return writeMessage(new WriteTask(Objects.requireNonNull(task)));
     }
 
+    /** Like {@link #executeAfterWrites}, letting the host's upcoming end-of-burst flush send any written frames. */
+    public void executeAfterWritesDeferredFlush(WriteTask task) {
+        Objects.requireNonNull(task);
+        if (owner.inEventLoop() && reentrantWriter != null) {
+            reentrantWriter.accept(task, channel.newPromise());
+        } else if (sendsOnChannelLoopNow()) {
+            if (removed == null) {
+                channel.write(task, channel.newPromise());
+                backendFlushDeferred = true;
+            }
+        } else {
+            executeAfterWrites(task.action());
+        }
+    }
+
     public boolean isPreparingWrites() {
         return owner.inEventLoop() && reentrantWriter != null;
     }
 
-    public record WriteTask(Runnable action) {}
+    public record WriteTask(Runnable action, boolean flush) {
+        public WriteTask(Runnable action) {
+            this(action, true);
+        }
+    }
 
     public void reentrantWriter(BiConsumer<Object, ChannelPromise> writer) {
         reentrantWriter = writer;
@@ -659,6 +795,11 @@ public final class CultConnection
     public void forwarded(PacketType<?> type, Object packet) {
         serverbound = ConnectionLifecycle.nextPhase(PacketDirection.SERVERBOUND, serverbound, type, packet);
         clientbound = ConnectionLifecycle.nextPhase(PacketDirection.CLIENTBOUND, clientbound, type, packet);
+        if (type == ClientboundPackets.START_CONFIGURATION) startConfigurationSent = System.nanoTime();
+        else if (type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED)
+            startConfigurationAcknowledged = System.nanoTime();
+        else if (type == ClientboundPackets.FINISH_CONFIGURATION) finishConfigurationSent = System.nanoTime();
+        else if (type == ServerboundPackets.FINISH_CONFIGURATION) finishConfigurationAcknowledged = System.nanoTime();
         if (clientbound != ConnectionPhase.PLAY) levelLost();
         // Registry data is decoded whether or not a player is attached, so each configuration restarts its
         // received registries here for every connection, not only for inspected ones.
@@ -768,7 +909,8 @@ public final class CultConnection
      */
     public boolean handoffAtReconfiguration() {
         if (!owner.inEventLoop()) throw new IllegalStateException("Hand-off requires the packet owner");
-        var host = RuntimeEnvironment.host();
+        lobby.leave();
+        var host = ac.cult.cultac.runtime.RuntimeEnvironment.host();
         if (host != null && !host.platform().equals("velocity")) return true;
         var player = this.player;
         var user = this.user;
@@ -794,7 +936,7 @@ public final class CultConnection
         }
     }
 
-    public CompletionStage<Void> removeHandlers(Runnable remove) {
+    public java.util.concurrent.CompletionStage<Void> removeHandlers(Runnable remove) {
         if (!channel.eventLoop().inEventLoop() && !owner.inEventLoop())
             throw new IllegalStateException("Handler removal requires I/O or the packet owner");
         if (removed != null) return removed;
@@ -810,7 +952,8 @@ public final class CultConnection
         return removed;
     }
 
-    void closeListener(GenericFutureListener<Future<? super Void>> listener) {
+    void closeListener(
+            io.netty.util.concurrent.GenericFutureListener<io.netty.util.concurrent.Future<? super Void>> listener) {
         closeListener = listener;
         channel.closeFuture().addListener(listener);
     }

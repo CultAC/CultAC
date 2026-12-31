@@ -59,14 +59,16 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         if (player.isBedrockMovement() || complete.isTeleport()) return;
         jumpedThisTick = queued;
         PredictionResult result = complete.getPredictionResult();
-        boolean previous = JavaMovementMath.select(player, result.getInitialStartingVel());
-        try {
-            queued = !complete.isExempt() && !result.hasEffectiveFlags() && schedulesJump(result);
-            movedClientTick = player.packetStateData.acceptedClientTick;
-            possible = !provablyCannotFire(result);
-        } finally {
-            JavaMovementMath.restore(player, previous);
-        }
+        queued = !complete.isExempt() && !result.hasEffectiveFlags() && schedulesJump(result);
+        movedClientTick = player.packetStateData.acceptedClientTick;
+        possible = !provablyCannotFire(result);
+    }
+
+    /** A client tick that sent no position, simulated from the player's position under the movement exemption. */
+    public void onExemptNoPositionTick(PredictionResult result) {
+        if (player.isBedrockMovement()) return;
+        movedClientTick = player.packetStateData.acceptedClientTick;
+        possible = !provablyCannotFire(result);
     }
 
     boolean schedulesJump(PredictionResult result) {
@@ -92,8 +94,9 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         SimulationContext context = result.getSimulationContext();
         if (context == null) return false;
         if (BlockProperties.onHoneyBlock(
-                player, context.getWorldData().getMainSupportingBlockPos(), new Vec3(player.x, player.y, player.z)))
-            return true;
+                player,
+                context.getWorldData().getMainSupportingBlockPos(),
+                new Vec3(player.x, player.y, player.z))) return true;
         double margin = positionMargin();
         SimpleCollisionBox end =
                 GetBoundingBox.getCollisionBoxForPlayer(endScratch, player, player.x, player.y, player.z);
@@ -134,13 +137,13 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
                 Math.max(from.maxX, end.maxX) + reach,
                 end.maxY + margin + 1.0E-3,
                 Math.max(from.maxZ, end.maxZ) + reach);
-        if (!JavaAutoJumpGeometry.loaded(player, region) || JavaAutoJumpGeometry.hasEntityCollision(player, region))
-            return false;
-        return !JavaAutoJumpGeometry.anyBlockCollision(
-                player,
-                region,
-                (minY, maxY) ->
-                        grounds(minY, low, high, end.maxY, margin) || grounds(maxY, low, high, end.maxY, margin));
+        if (!JavaAutoJumpGeometry.loaded(player, region)
+                || JavaAutoJumpGeometry.anyBlockCollision(
+                        player,
+                        region,
+                        (minY, maxY) -> grounds(minY, low, high, end.maxY, margin)
+                                || grounds(maxY, low, high, end.maxY, margin))) return false;
+        return !JavaAutoJumpGeometry.hasEntityCollision(player, region);
     }
 
     private static double reach(PredictionResult candidate, double reach) {
@@ -193,7 +196,7 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         double moved = Math.hypot(player.x - start.x, player.z - start.z) + 2 * margin;
         double reach = moved
                 + Math.max(7 * speed, Math.max(moved, speed))
-                + player.pose.width * player.getScale() / 2
+                + player.pose.width * player.dimensionScale / 2
                 + margin
                 + 1.0E-3;
         double height = player.y + 0.51F;
@@ -205,10 +208,10 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
                 height + margin + 1.0E-3,
                 player.z + reach);
         if (!JavaAutoJumpGeometry.loaded(player, region)
-                || JavaAutoJumpGeometry.hasEntityCollision(
-                        player, entityScratch.set(region).expand(0, 1, 0))) return false;
-        return !JavaAutoJumpGeometry.anyBlockCollision(
-                player, region, (minY, maxY) -> minY < height + margin && maxY > height - margin);
+                || JavaAutoJumpGeometry.anyBlockCollision(
+                        player, region, (minY, maxY) -> minY < height + margin && maxY > height - margin))
+            return false;
+        return !JavaAutoJumpGeometry.hasEntityCollision(player, entityScratch.set(region).expand(0, 1, 0));
     }
 
     private static ClientSprintState.Outcome sprintOutcome(PredictionResult result) {
@@ -222,7 +225,8 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
             Vec3 move, ClientSprintState.Outcome sprint, Integer amplifier, MainSupportingBlockData support) {
         if (player.isSneaking
                 || player.inVehicle()
-                || BlockProperties.onHoneyBlock(player, support, new Vec3(player.x, player.y, player.z))) return false;
+                || BlockProperties.onHoneyBlock(player, support, new Vec3(player.x, player.y, player.z)))
+            return false;
         var keys = player.packetStateData.knownInput;
         Vec3 input = new Vec3(
                 (keys.left() ? 1 : 0) - (keys.right() ? 1 : 0),
@@ -230,7 +234,7 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
                 (keys.forward() ? 1 : 0) - (keys.backward() ? 1 : 0));
         if (input.horizontalDistanceSqr() == 0) return false;
         float yaw = player.xRot * ((float) Math.PI / 180.0F);
-        float sin = player.trigHandler.sin(yaw), cos = player.trigHandler.cos(yaw);
+        float sin = player.trigHandler.clientSin(yaw), cos = player.trigHandler.clientCos(yaw);
         float speed = (float) player.compensatedEntities.getMaxPlayerMovementSpeed(false, sprint);
         Vec3 begin = new Vec3(player.x, player.y, player.z);
         float dx = (float) move.x, dz = (float) move.z;
@@ -246,9 +250,11 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         }
         float inverse = org.joml.Math.invsqrt(distanceSq);
         Vec3 direction = diff.scale(inverse);
-        float pitchCos = player.trigHandler.cos(player.yRot * ((float) Math.PI / 180.0F));
-        if ((float) (player.trigHandler.sin(-yaw) * pitchCos * direction.x
-                        + player.trigHandler.cos(-yaw) * pitchCos * direction.z)
+        // Entity#getForward: Vec3#directionFromRotation of the player's rotation.
+        float forwardYaw = -player.xRot * ((float) Math.PI / 180.0F) - (float) Math.PI;
+        float pitchCos = -player.trigHandler.clientCos(-player.yRot * ((float) Math.PI / 180.0F));
+        if ((float) (player.trigHandler.clientSin(forwardYaw) * pitchCos * direction.x
+                        + player.trigHandler.clientCos(forwardYaw) * pitchCos * direction.z)
                 < -0.15F) return false;
         int ceilingX = (int) Math.floor(player.x),
                 ceilingY = (int) Math.floor(player.boundingBox.maxY),
@@ -260,7 +266,7 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         float jumpHeight = 1.2F;
         if (amplifier != null) jumpHeight += (amplifier + 1) * 0.75F;
         float lookAhead = Math.max(speed * 7.0F, 1.0F / inverse);
-        float width = player.pose.width * player.getScale(), height = player.getBukkitHeight();
+        float width = player.pose.width * player.dimensionScale, height = player.getBukkitHeight();
         Vec3 far = end.add(direction.scale(lookAhead));
         var query = new SimpleCollisionBox(begin.x, begin.y, begin.z, far.x, far.y + height, far.z)
                 .sort()

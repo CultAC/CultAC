@@ -7,14 +7,17 @@ import ac.cult.reload.host.HostLogs;
 import ac.cult.reload.host.LoaderVersions;
 import ac.cult.reload.host.VanillaChannelHook;
 import com.google.inject.Inject;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.text.Component;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.api.Server;
@@ -32,6 +35,7 @@ import org.spongepowered.api.event.lifecycle.StartingEngineEvent;
 import org.spongepowered.api.event.lifecycle.StoppingEngineEvent;
 import org.spongepowered.api.event.network.ServerSideConnectionEvent;
 import org.spongepowered.api.scheduler.Task;
+import org.spongepowered.api.service.permission.Subject;
 import org.spongepowered.api.util.Ticks;
 import org.spongepowered.plugin.PluginContainer;
 import org.spongepowered.plugin.builtin.jvm.Plugin;
@@ -119,7 +123,7 @@ public final class CultSpongePlugin {
         try {
             var paths = container.resource().paths();
             Path path = paths.isEmpty() ? null : paths.getFirst();
-            return path != null && java.nio.file.Files.isRegularFile(path) ? path : null;
+            return path != null && Files.isRegularFile(path) ? path : null;
         } catch (RuntimeException unknown) {
             return null;
         }
@@ -171,12 +175,12 @@ public final class CultSpongePlugin {
                     }
 
                     @Override
-                    public java.util.Optional<Component> shortDescription(CommandCause cause) {
-                        return java.util.Optional.of(Component.text("CultAC administration"));
+                    public Optional<Component> shortDescription(CommandCause cause) {
+                        return Optional.of(Component.text("CultAC administration"));
                     }
 
                     @Override
-                    public java.util.Optional<Component> extendedDescription(CommandCause cause) {
+                    public Optional<Component> extendedDescription(CommandCause cause) {
                         return shortDescription(cause);
                     }
 
@@ -194,8 +198,7 @@ public final class CultSpongePlugin {
     /** The game's command source for a Sponge cause: the source itself, the player behind it, or the console. */
     private static Object source(CommandCause cause) {
         if ((Object) cause instanceof CommandSourceStack stack) return stack;
-        if (cause.root() instanceof net.minecraft.server.level.ServerPlayer player)
-            return player.createCommandSourceStack();
+        if (cause.root() instanceof ServerPlayer player) return player.createCommandSourceStack();
         return ((MinecraftServer) Sponge.server()).createCommandSourceStack();
     }
 
@@ -211,9 +214,7 @@ public final class CultSpongePlugin {
         @Override
         public boolean hasPermission(Object sender, String node) {
             if (!(sender instanceof CommandSourceStack source) || source.getEntity() == null) return true;
-            return source.getPlayer() instanceof org.spongepowered.api.service.permission.Subject subject
-                    ? subject.hasPermission(node)
-                    : false;
+            return source.getPlayer() instanceof Subject subject ? subject.hasPermission(node) : false;
         }
 
         @Override

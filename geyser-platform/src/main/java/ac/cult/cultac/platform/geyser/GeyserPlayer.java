@@ -21,6 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.geysermc.geyser.session.GeyserSession;
 import org.jetbrains.annotations.Nullable;
 
@@ -87,7 +88,7 @@ final class GeyserPlayer implements PlatformPlayer {
 
     @Override
     public void kickPlayer(String reason) {
-        session.disconnect(net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+        session.disconnect(PlainTextComponentSerializer.plainText()
                 .serialize(LegacyComponentSerializer.legacySection().deserialize(reason)));
     }
 

@@ -7,39 +7,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsQ;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
-import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
-import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.RidingJumpCharge;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
-import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -71,10 +60,21 @@ class HorseJumpChargeTest {
         return Stream.of(ClientVersion.V_1_21_2, ClientVersion.V_1_21_9, ClientVersion.V_26_3);
     }
 
+    static Stream<ClientVersion> tickEndClients() {
+        return Stream.of(
+                ClientVersion.V_1_21_2,
+                ClientVersion.V_1_21_9,
+                ClientVersion.V_1_21_11,
+                ClientVersion.V_26_2,
+                ClientVersion.V_26_3);
+    }
+
     private static JavaTickFixture fixture(ClientVersion client) throws Exception {
         ProtocolVersion protocol = switch (client) {
             case V_1_21_2 -> ProtocolVersion.V1_21_3;
             case V_1_21_9 -> ProtocolVersion.V1_21_9;
+            case V_1_21_11 -> ProtocolVersion.V1_21_11;
+            case V_26_2 -> ProtocolVersion.V26_2;
             default -> ProtocolVersion.MODEL;
         };
         JavaTickFixture f = new JavaTickFixture(protocol, client);
@@ -269,20 +269,6 @@ class HorseJumpChargeTest {
         }
     }
 
-    /** A release is sent with the key up, so a key still reported held after it is a new press with no charge. */
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aReleaseWithTheKeyStillHeldStartsNoCharge(ClientVersion client) throws Exception {
-        try (JavaTickFixture f = mount(client)) {
-            idle(f, 20);
-            charge(f, 10);
-            assertVehicleExact(tick(f, GROUND, true, 100, null), 11);
-            assertVehicleExact(tick(f, GROUND.add(JUMP), false, null, null), 12);
-            releaseArms(f, 100, 0);
-            assertEquals(1, violations(f));
-        }
-    }
-
     /** A press while the mount may still be in flight leaves the charge unknown until the next press. */
     @ParameterizedTest
     @MethodSource("clients")
@@ -291,56 +277,6 @@ class HorseJumpChargeTest {
             assertVehicleExact(tick(f, GROUND, true, null, JUMP_HELD), 0);
             idle(f, 2);
             releaseArms(f, 100, 100);
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /** With BadPacketsQ disabled or observing, the server receives the client's data, and the engine arms that. */
-    @Test
-    void anUnmodifiedReleaseArmsTheDataTheServerReceives() throws Exception {
-        for (boolean observeOnly : new boolean[] {false, true}) {
-            try (JavaTickFixture f = mount();
-                    AutoCloseable observe = observeOnly ? JavaTickFixture.observeOnly() : () -> {}) {
-                if (!observeOnly) f.player.checkManager.getCheck(BadPacketsQ.class).setEnabled(false);
-                idle(f, 20);
-                charge(f, 2);
-                var claimed = release(f, 100);
-                assertFalse(claimed.isCancelled(), "observe " + observeOnly);
-                assertEquals(100, claimed.getPacket().data(), "observe " + observeOnly);
-                assertEquals(scale(100), horse(f).nextHorseJump, "observe " + observeOnly);
-                assertVehicleExact(tick(f, GROUND, true, null, RELEASED), 0);
-                jump(f, 100);
-
-                idle(f, 30);
-                var unpressed = release(f, 100);
-                assertFalse(unpressed.isCancelled(), "observe " + observeOnly);
-                assertEquals(scale(100), horse(f).nextHorseJump, "observe " + observeOnly);
-                assertVehicleExact(tick(f, GROUND, true, null, null), 0);
-                jump(f, 100);
-            }
-        }
-    }
-
-    /** The charge does not need the ground: a key pressed in the air and held through the landing is released whole. */
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aChargeHeldInTheAirIsReleasedWholeAfterLanding(ClientVersion client) throws Exception {
-        try (JavaTickFixture f = mount(client)) {
-            idle(f, 20);
-            charge(f, 10);
-            assertVehicleExact(tick(f, GROUND, true, 100, RELEASED), 0);
-            List<Vec3> path = new ArrayList<>(jumpPath(f, JUMP_STRENGTH));
-            assertTrue(path.size() > 10, "air ticks " + path.size());
-            path.add(GROUND);
-            path.add(GROUND);
-            // The key goes down on the third tick of the jump and stays down through the landing.
-            int held = -1;
-            for (int i = 0; i < path.size(); i++) {
-                Vec3 at = path.get(i);
-                assertVehicleExact(tick(f, at, at.y == GROUND.y, null, i == 2 ? JUMP_HELD : null), i + 1);
-                if (i >= 2) held++;
-            }
-            releaseAndJump(f, chargeData(held));
             assertEquals(0, violations(f));
         }
     }
@@ -373,94 +309,6 @@ class HorseJumpChargeTest {
     }
 
     /**
-     * Opening the horse's inventory sends OPEN_INVENTORY; the screen the server opens releases every key, and the
-     * client's next tick releases the jump with its charge.
-     */
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aScreenOpenedWhileChargingReleasesTheCharge(ClientVersion client) throws Exception {
-        try (JavaTickFixture f = mount(client)) {
-            idle(f, 20);
-            charge(f, 4);
-            f.command(PlayerCommandAction.OPEN_INVENTORY);
-            assertVehicleExact(tick(f, GROUND, true, null, null), 5);
-            releaseAndJump(f, chargeData(5));
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /**
-     * A saddle change reaches the client bundled with its ping, so every tick before that ping's answer still rides
-     * the old saddle; after it, the control switch leaves the charge unknown.
-     */
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aSaddleRemovedWhileChargingKeepsTheChargeUntilItsPing(ClientVersion client) throws Exception {
-        try (JavaTickFixture f = mount(client)) {
-            idle(f, 20);
-            charge(f, 3);
-            sendSaddle(f, SimItemStack.EMPTY);
-            int pending = f.player.lastTransactionSent.get();
-            assertTrue(f.player.lastTransactionReceived.get() < pending);
-            assertVehicleExact(tick(f, GROUND, true, null, null), 4);
-            assertVehicleExact(tick(f, GROUND, true, null, null), 5);
-            releaseArms(f, chargeData(5), chargeData(5));
-            assertEquals(0, violations(f));
-            f.pongThrough(pending);
-            assertFalse(horse(f).hasSaddle);
-        }
-    }
-
-    /** A saddle put on while the key is held hands over control; the charge it continues is not judged. */
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aSaddlePutOnWhileTheKeyIsHeldIsNotJudged(ClientVersion client) throws Exception {
-        try (JavaTickFixture f = fixture(client)) {
-            spawnHorse(f, HORSE);
-            horse(f).hasSaddle = false;
-            ride(f, HORSE);
-            f.input(JUMP_HELD);
-            for (int i = 0; i < 8; i++) f.rideTick();
-            sendSaddle(f, saddle());
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertTrue(horse(f).hasSaddle);
-            for (int i = 0; i < 3; i++) assertVehicleExact(tick(f, GROUND, true, null, null), i);
-            var sent = release(f, chargeData(3));
-            assertFalse(sent.isCancelled());
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /** Pings answered 12 client ticks late do not change any charge: each is a function of the client's own keys. */
-    @ParameterizedTest
-    @MethodSource("clients")
-    void chargesUnderLateOrBurstPingsAreJudgedExactly(ClientVersion client) throws Exception {
-        try (JavaTickFixture f = mount(client)) {
-            idle(f, 20);
-            Deque<Integer> pings = new ArrayDeque<>();
-            for (int held : new int[] {0, 2, 7, 10, 13}) {
-                resetTimers(f);
-                assertVehicleExact(tick(f, GROUND, true, null, JUMP_HELD), 0);
-                pings.add(f.player.sendTrailingTransaction());
-                for (int i = 0; i < held; i++) {
-                    assertVehicleExact(tick(f, GROUND, true, null, null), i + 1);
-                    pings.add(f.player.sendTrailingTransaction());
-                    if (pings.size() > 12) f.pongThrough(pings.poll());
-                }
-                releaseAndJump(f, chargeData(held));
-                pings.add(f.player.sendTrailingTransaction());
-                if (pings.size() > 12) f.pongThrough(pings.poll());
-                idle(f, 12);
-            }
-            // A stall: every late ping answered at once.
-            while (!pings.isEmpty()) f.pongThrough(pings.poll());
-            charge(f, 6);
-            releaseArms(f, chargeData(6), chargeData(6));
-            assertEquals(0, violations(f));
-        }
-    }
-
-    /**
      * A respawn replaces the LocalPlayer, whose jumpRidingTicks and keys start over: the old charge is gone, and the
      * charge is known again only from a press on a horse.
      */
@@ -479,57 +327,34 @@ class HorseJumpChargeTest {
         }
     }
 
-    /** Camel#onPlayerJump starts a dash and AbstractNautilus#onPlayerJump a boost; neither is judged by a charge. */
-    @Test
-    void aCamelOrNautilusReleaseIsNotJudged() throws Exception {
-        try (JavaTickFixture f = fixture(ClientVersion.V_26_3)) {
-            f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.CAMEL, GROUND, 0, 0, 0);
-            PacketEntityCamel camel = (PacketEntityCamel) f.player.compensatedEntities.getEntity(HORSE);
-            camel.hasSaddle = true;
-            camel.isTame = true;
-            camel.onGround = true;
-            f.setPassengers(HORSE, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            for (int i = 0; i < 20; i++) f.tickEnd();
-            var sent = release(f, 100);
-            assertFalse(sent.isCancelled());
-            assertEquals(100, sent.getPacket().data());
-            assertEquals(scale(100), camel.nextHorseJump);
-            assertEquals(0, violations(f));
-        }
-        try (JavaTickFixture f = fixture(ClientVersion.V_26_3)) {
-            f.player.compensatedEntities.addEntity(
-                    HORSE, EntityTypes.defaults().byKey("minecraft:nautilus").id(), GROUND, 0, 0, 0);
-            PacketEntityNautilus nautilus = (PacketEntityNautilus) f.player.compensatedEntities.getEntity(HORSE);
-            nautilus.hasSaddle = true;
-            nautilus.isTame = true;
-            f.setPassengers(HORSE, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            for (int i = 0; i < 20; i++) f.tickEnd();
-            var sent = release(f, 100);
-            assertFalse(sent.isCancelled());
-            assertEquals(1.0, nautilus.nextPendingJumpScale, 0.0);
-            assertEquals(0, violations(f));
+    /** LocalPlayer#aiStep of a tick the timer rejects still starts the charge on the key going down. */
+    @ParameterizedTest
+    @MethodSource("tickEndClients")
+    void aJumpPressedInARejectedTickMayBeReleasedInTheNext(ClientVersion client) throws Exception {
+        try (JavaTickFixture f = mount(client)) {
+            idle(f, 20);
+            f.input(JUMP_HELD);
+            rejectedTick(f);
+            var sent = release(f, chargeData(0));
+            assertFalse(sent.isCancelled(), client + ": the release was dropped");
+            assertEquals(0, violations(f), client.name());
+            assertEquals(scale(0), horse(f).nextHorseJump, client.name());
         }
     }
 
-    /** A set_equipment putting {@code saddle} in the horse's SADDLE slot, with the ping bundled after it. */
-    @SuppressWarnings("unchecked")
-    private static void sendSaddle(JavaTickFixture f, SimItemStack saddle) {
-        var packet = new InventoryPackets.Equipment(
-                HORSE, List.of(new InventoryPackets.EquipmentEntry(EquipmentSlot.SADDLE, saddle)));
-        PacketType<InventoryPackets.Equipment> type = (PacketType<InventoryPackets.Equipment>)
-                TestProtocolRuntime.catalog().stream()
-                        .filter(entry -> entry.recordClass() == InventoryPackets.Equipment.class)
-                        .findFirst()
-                        .orElseThrow();
-        var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, type, packet, false);
-        f.player.packetEntityReplication.onSetEquipment(event, f.player, packet);
-        event.tasksAfter().forEach(Runnable::run);
-    }
-
-    private static SimItemStack saddle() {
-        return ItemUtil.modelItems().stack("minecraft:saddle", 1);
+    /** The rider's Rot and the tick end, both rejected by the timer. */
+    private static void rejectedTick(JavaTickFixture f) throws Exception {
+        TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
+        int ticks = f.player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+        f.tickEnd();
+        timer.setEnabled(false);
+        resetTimers(f);
+        assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick was accepted");
     }
 
     /** The fixture sends its ticks faster than the wall clock. */

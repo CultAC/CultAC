@@ -21,6 +21,7 @@ configurations.configureEach {
 // The upstream end of the companion bridge, shared by the Velocity plugin and the Geyser extension.
 dependencies {
     implementation(project(":common"))
+    compileOnly(project(":reload-api"))
     compileOnly(libs.cult.internal.shims)
     testImplementation(libs.cult.internal.shims)
     compileOnly("io.netty:netty-handler:4.2.18.Final")

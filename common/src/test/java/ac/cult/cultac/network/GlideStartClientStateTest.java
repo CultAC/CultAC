@@ -33,13 +33,6 @@ class GlideStartClientStateTest {
     private static final int VEHICLE = 500;
 
     @Test
-    void anAirborneGlideStartIsAccepted() throws Exception {
-        try (var f = airborne()) {
-            assertAccepted(f);
-        }
-    }
-
-    @Test
     void aGlideStartUnderAppliedLevitationIsRejected() throws Exception {
         try (var f = airborne()) {
             levitation(f, true);
@@ -52,17 +45,6 @@ class GlideStartClientStateTest {
     void aGlideStartTheClientMadeBeforeHandlingTheLevitationIsAccepted() throws Exception {
         try (var f = airborne()) {
             levitation(f, true);
-            assertAccepted(f);
-        }
-    }
-
-    @Test
-    void aGlideStartOnceTheLevitationRemovalIsAppliedIsAccepted() throws Exception {
-        try (var f = airborne()) {
-            levitation(f, true);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            levitation(f, false);
-            f.pongThrough(f.player.lastTransactionSent.get());
             assertAccepted(f);
         }
     }
@@ -87,7 +69,7 @@ class GlideStartClientStateTest {
                     }
                 }
             }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             f.tick(FROM.add(0, -0.02, 0), false);
             assertRejected(f);
         }

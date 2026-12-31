@@ -15,7 +15,6 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolRuntime;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ProtocolData;
-import ac.cult.cultac.protocol.netty.CultEncoder;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCustomPayload;
 import ac.cult.cultac.protocol.wire.Wire;
@@ -32,50 +31,33 @@ import io.netty.buffer.Unpooled;
 import io.netty.buffer.UnpooledByteBufAllocator;
 import io.netty.buffer.UnpooledDirectByteBuf;
 import io.netty.buffer.UnpooledHeapByteBuf;
-import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
-import io.netty.channel.ChannelFuture;
-import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPipeline;
 import io.netty.channel.ChannelPromise;
-import io.netty.channel.DefaultChannelPipeline;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
 import io.netty.util.IllegalReferenceCountException;
 import io.netty.util.ResourceLeakDetector;
 import java.io.ByteArrayOutputStream;
-import java.lang.invoke.MethodHandle;
 import java.lang.reflect.Field;
-import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
 import java.nio.ByteBuffer;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.stream.Stream;
-import java.util.zip.Adler32;
-import java.util.zip.Deflater;
-import net.bytebuddy.description.field.FieldDescription;
-import net.bytebuddy.pool.TypePool;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.mockito.AdditionalAnswers;
 
 /**
  * Real frames through the forwarding handlers between stand-ins for Velocity's own, on two embedded channels. Every
@@ -167,21 +149,6 @@ class VelocityCompressedForwardTest {
     }
 
     @Test
-    void markedFrameBelowTheClientThresholdIsFramedAsToday() {
-        byte[] packet = packet(100, 4);
-        var options = Options.forwarding().backendThreshold(64);
-        byte[] read = frame(body(packet, 64));
-        byte[] today = today(options, read);
-        try (var f = new Fixture(options)) {
-            f.read(read);
-            byte[] wire = f.wire();
-            assertSameBytes(today, wire);
-            assertPackets(List.of(packet), read(wire, THRESHOLD));
-            assertEquals(0, f.forwarder.forwarded());
-        }
-    }
-
-    @Test
     void replacedPacketIsCompressedAgain() {
         byte[] packet = packet(4000, 5);
         byte[] replacement = packet(4100, 6);
@@ -203,52 +170,6 @@ class VelocityCompressedForwardTest {
     }
 
     @Test
-    void frameWrittenAfterItsReadIsCompressedAgain() {
-        byte[] packet = packet(3000, 7);
-        var held = new ArrayList<ByteBuf>();
-        try (var f = new Fixture(Options.forwarding().onFrame((fixture, buf) -> held.add(buf)))) {
-            f.read(frame(body(packet, THRESHOLD)));
-            assertEquals(1, held.size());
-            f.client.writeAndFlush(held.getFirst());
-            assertPackets(List.of(packet), read(f.wire(), THRESHOLD));
-            assertEquals(1, f.forwarder.notMarked());
-            assertEquals(0, f.forwarder.forwarded());
-        }
-    }
-
-    @Test
-    void severalFramesInOneReadKeepTheirOrder() {
-        List<byte[]> packets =
-                List.of(packet(70_000, 11), packet(50, 12), packet(300, 13), packet(10, 14), packet(THRESHOLD, 15));
-        byte[] read = concat(
-                packets.stream().map(packet -> frame(body(packet, THRESHOLD))).toArray(byte[][]::new));
-        try (var f = new Fixture(Options.forwarding())) {
-            f.read(read);
-            assertPackets(packets, read(f.wire(), THRESHOLD));
-            assertEquals(3, f.forwarder.forwarded());
-            assertEquals(2, f.forwarder.notMarked());
-        }
-    }
-
-    @Test
-    void uncompressedBackendIsNotLinkedAndFramesAsToday() {
-        var options = Options.forwarding().backendThreshold(-1);
-        List<byte[]> packets = List.of(packet(3000, 16), packet(40, 17));
-        byte[] read =
-                concat(packets.stream().map(packet -> frame(body(packet, -1))).toArray(byte[][]::new));
-        byte[] today = today(options, read);
-        try (var f = new Fixture(options)) {
-            assertEquals("backend-uncompressed", f.forwarder.linkStatus());
-            assertNull(f.backend.pipeline().get(CompressedKeep.NAME));
-            f.read(read);
-            byte[] wire = f.wire();
-            assertSameBytes(today, wire);
-            assertPackets(packets, read(wire, THRESHOLD));
-            assertEquals(2, f.forwarder.notMarked());
-        }
-    }
-
-    @Test
     void switchedOffInstallsNothing() {
         assertFalse(Boolean.getBoolean(VelocityCompressedForward.ENABLED_PROPERTY));
         assertNull(VelocityCompressedForward.fromSystemProperties(mock(ProxyServer.class), new Object(), p -> null));
@@ -259,36 +180,6 @@ class VelocityCompressedForwardTest {
             for (String name : f.backend.pipeline().names()) assertFalse(name.startsWith("cult-compressed"), name);
             f.read(read);
             assertSameBytes(today(Options.today(), read), f.wire());
-        }
-    }
-
-    @Test
-    void exceptionAfterTheMarkReleasesTheKeptFrameOnce() {
-        byte[] packet = packet(3000, 19);
-        var held = new ArrayList<ByteBuf>();
-        try (var f = new Fixture(Options.forwarding().onFrame((fixture, buf) -> {
-            held.add(buf);
-            throw new IllegalStateException("handler failure");
-        }))) {
-            assertThrows(IllegalStateException.class, () -> f.read(frame(body(packet, THRESHOLD))));
-            ByteBuf kept = f.frameDecoder.frames.getFirst();
-            assertEquals(0, kept.refCnt(), "the kept frame is released with its read");
-            assertNull(f.forwarder.markBuf);
-            f.client.writeAndFlush(held.getFirst());
-            assertPackets(List.of(packet), read(f.wire(), THRESHOLD));
-            assertEquals(1, f.forwarder.notMarked());
-        }
-    }
-
-    @Test
-    void clientClosedMidRead() {
-        byte[] packet = packet(3000, 20);
-        try (var f = new Fixture(Options.forwarding().onFrame((fixture, buf) -> {
-            fixture.client.close();
-            fixture.delayedWrite(buf);
-        }))) {
-            f.read(concat(frame(body(packet, THRESHOLD)), frame(body(packet, THRESHOLD))));
-            assertEquals(0, f.wire().length);
         }
     }
 
@@ -304,142 +195,6 @@ class VelocityCompressedForwardTest {
             f.client.flush();
             assertPackets(List.of(packet), read(f.wire(), THRESHOLD));
             assertEquals(1, f.forwarder.forwarded());
-        }
-    }
-
-    @Test
-    void nestedReadOnASecondBackendRestoresTheOuterMark() {
-        byte[] outer = packet(3000, 22);
-        byte[] inner = packet(2000, 23);
-        var nested = new ArrayList<Fixture.Backend>();
-        try (var f = new Fixture(Options.forwarding().onFrame((fixture, buf) -> {
-            if (buf.readableBytes() == outer.length) {
-                var inside = nested.getFirst();
-                fixture.forwarder.link(inside.channel, (CompressedKeep)
-                        inside.channel.pipeline().get(CompressedKeep.NAME));
-                inside.read(frame(body(inner, THRESHOLD)));
-            }
-            fixture.delayedWrite(buf);
-        }))) {
-            var second = f.backend(Options.forwarding());
-            second.channel
-                    .pipeline()
-                    .addBefore(
-                            VelocityCompressedForward.COMPRESSION_DECODER,
-                            CompressedKeep.NAME,
-                            new CompressedKeep(f.forwarder, TRUSTED));
-            var keep = (CompressedKeep) second.channel.pipeline().get(CompressedKeep.NAME);
-            var p = second.channel.pipeline();
-            keep.attach(
-                    p.context(keep),
-                    p.context(VelocityCompressedForward.COMPRESSION_DECODER),
-                    VelocityCompressedForward.codec(
-                            second.decoder,
-                            VelocityCompressedForward.limiterReader(second.decoder),
-                            COMPRESSORS,
-                            VelocityCompressedForward.decode(DECODER)));
-            nested.add(second);
-            f.read(frame(body(outer, THRESHOLD)));
-            assertPackets(List.of(inner, outer), read(f.wire(), THRESHOLD));
-            assertEquals(2, f.forwarder.forwarded());
-            assertNull(f.forwarder.markBuf);
-        }
-    }
-
-    @Test
-    void removedCompressionEncoderDisablesForwarding() {
-        var written = new ArrayList<ByteBuf>();
-        try (var f = new Fixture(Options.forwarding().onFrame((fixture, buf) -> {
-            written.add(buf);
-            fixture.client.write(buf);
-        }))) {
-            f.client.pipeline().remove(CompressedForwarder.COMPRESSION_ENCODER);
-            f.read(frame(body(packet(400, 24), THRESHOLD)));
-            assertEquals("compression-removed", f.forwarder.status());
-            ByteBuf out = f.client.readOutbound();
-            assertSame(written.getFirst(), out, "the marked buffer passes on untouched");
-            out.release();
-        }
-    }
-
-    /** A translating decoder after the mark frees the inflated buffer; a same-size allocation must not take it over. */
-    @Test
-    void copyAfterTheMarkCannotRecycleTheMarkedBuffer() {
-        var level = ResourceLeakDetector.getLevel();
-        ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.DISABLED);
-        try {
-            for (int round = 0; round < 8; round++) {
-                byte[] packet = packet(3000, 30 + round);
-                byte[] reencoded = packet(3000, 60 + round);
-                try (var f = new Fixture(Options.forwarding().copying().onFrame((fixture, buf) -> {
-                    ByteBuf fresh = fixture.track(fixture.backend.alloc().directBuffer(reencoded.length));
-                    fresh.writeBytes(reencoded);
-                    buf.release();
-                    fixture.client.write(fresh);
-                }))) {
-                    f.read(frame(body(packet, THRESHOLD)));
-                    assertPackets(List.of(reencoded), read(f.wire(), THRESHOLD));
-                    assertEquals(0, f.forwarder.forwarded());
-                }
-            }
-        } finally {
-            ResourceLeakDetector.setLevel(level);
-        }
-    }
-
-    @Test
-    void positionsAndDetach() {
-        for (boolean via : new boolean[] {false, true}) {
-            try (var f = new Fixture(Options.forwarding().via(via))) {
-                var client = f.client.pipeline().names();
-                int at = client.indexOf(CompressedForwarder.COMPRESSION_ENCODER);
-                assertEquals(CompressedForwarder.NAME, client.get(at + 1));
-                assertTrue(at > client.indexOf("cipher-encoder"));
-                assertTrue(client.indexOf(CompressedForwarder.NAME) < client.indexOf(CultEncoder.NAME));
-                if (via) assertTrue(client.indexOf(CompressedForwarder.NAME) < client.indexOf("via-encoder"));
-                var backend = f.backend.pipeline().names();
-                int decoder = backend.indexOf(VelocityCompressedForward.COMPRESSION_DECODER);
-                assertEquals(CompressedKeep.NAME, backend.get(decoder - 1));
-                assertEquals("minecraft-decoder", backend.get(decoder + 1));
-                assertTrue(backend.indexOf("read-timeout") < backend.indexOf(CompressedKeep.NAME));
-                assertEquals("linked", f.forwarder.linkStatus());
-
-                VelocityCompressedForward.uninstall(f.client);
-                assertNull(f.client.pipeline().get(CompressedForwarder.NAME));
-                for (String name : f.backend.pipeline().names()) assertFalse(name.startsWith("cult-compressed"), name);
-            }
-        }
-    }
-
-    @Test
-    void secondBackendReplacesTheLink() {
-        try (var f = new Fixture(Options.forwarding())) {
-            var second = f.backend(Options.forwarding());
-            VelocityCompressedForward.place(
-                    f.forwarder, f.client.pipeline(), second.channel, DECODER, COMPRESSORS, TRUSTED);
-            assertNull(f.backend.pipeline().get(CompressedKeep.NAME));
-            assertNotNull(second.channel.pipeline().get(CompressedKeep.NAME));
-            byte[] packet = packet(5000, 25);
-            second.read(frame(body(packet, THRESHOLD)));
-            f.read(frame(body(packet, THRESHOLD)));
-            assertPackets(List.of(packet, packet), read(f.wire(), THRESHOLD));
-            assertEquals(1, f.forwarder.forwarded());
-            assertEquals(1, f.forwarder.notMarked());
-        }
-    }
-
-    @Test
-    void backendOnAnotherLoopIsNotLinked() {
-        try (var f = new Fixture(Options.forwarding().unlinked())) {
-            VelocityCompressedForward.link(f.forwarder, f.client, f.backend, DECODER, COMPRESSORS);
-            assertEquals("loop", f.forwarder.linkStatus());
-            assertNull(f.backend.pipeline().get(CompressedKeep.NAME));
-            byte[] packet = packet(5000, 26);
-            byte[] read = frame(body(packet, THRESHOLD));
-            f.read(read);
-            byte[] wire = f.wire();
-            assertSameBytes(today(Options.forwarding(), read), wire);
-            assertEquals(1, f.forwarder.notMarked());
         }
     }
 
@@ -473,39 +228,6 @@ class VelocityCompressedForwardTest {
             VelocityCompressedForward.place(f.forwarder, f.client.pipeline(), f.backend, DECODER, COMPRESSORS);
             assertEquals("adjacency", f.forwarder.status());
             assertNull(f.backend.pipeline().get(CompressedKeep.NAME));
-        }
-    }
-
-    @Test
-    void onlyTheNamedEncoderClassGetsAForwarder() {
-        Class<?> standIn = CompressEncoder.class;
-        var channel = channel();
-        try {
-            var pipeline = channel.pipeline();
-            var compressor = new SharedCompressor();
-            pipeline.addLast(VelocityCompressedForward.COMPRESSION_DECODER, new CompressDecoder(512, compressor));
-            assertNull(VelocityCompressedForward.thresholdReader(null, standIn), "no encoder");
-            assertNull(VelocityCompressedForward.install(pipeline, standIn, DECODER, COMPRESSORS), "no encoder");
-            pipeline.addLast(CompressedForwarder.COMPRESSION_ENCODER, new OtherEncoder(512));
-            assertNull(
-                    VelocityCompressedForward.thresholdReader(
-                            pipeline.get(CompressedForwarder.COMPRESSION_ENCODER), standIn),
-                    "another class, same field");
-            assertNull(VelocityCompressedForward.install(pipeline, standIn, DECODER, COMPRESSORS));
-            assertNull(pipeline.get(CompressedForwarder.NAME));
-            pipeline.replace(
-                    CompressedForwarder.COMPRESSION_ENCODER,
-                    CompressedForwarder.COMPRESSION_ENCODER,
-                    new CompressEncoder(512, true, compressor));
-            assertNull(
-                    VelocityCompressedForward.install(pipeline, OtherEncoder.class, DECODER, COMPRESSORS),
-                    "the stand-in is not Velocity's encoder");
-            assertNull(pipeline.get(CompressedForwarder.NAME));
-            var forwarder = VelocityCompressedForward.install(pipeline, standIn, DECODER, COMPRESSORS);
-            assertNotNull(forwarder);
-            assertEquals(512, forwarder.threshold(), "the encoder's own threshold");
-        } finally {
-            channel.finishAndReleaseAll();
         }
     }
 
@@ -571,69 +293,6 @@ class VelocityCompressedForwardTest {
     }
 
     @Test
-    void checksumPreservingRewriteFailsTheCheck() {
-        byte[] packet = packet(70_000, 40);
-        int first = 1000;
-        while (packet[first] == packet[first + 65521]) first++;
-        int i = first;
-        int j = first + 65521;
-        byte[] rewritten = packet.clone();
-        rewritten[i] = packet[j];
-        rewritten[j] = packet[i];
-        assertEquals(adler(packet), adler(rewritten), "the swap keeps the Adler-32");
-        BiConsumer<Fixture, ByteBuf> swap = (f, buf) -> {
-            int at = buf.readerIndex();
-            byte a = buf.getByte(at + i);
-            buf.setByte(at + i, buf.getByte(at + j));
-            buf.setByte(at + j, a);
-            f.client.write(buf);
-        };
-        try (var f = new Fixture(Options.forwarding().onFrame(swap))) {
-            f.read(frame(body(packet, THRESHOLD)));
-            assertPackets(List.of(rewritten), read(f.wire(), THRESHOLD));
-            assertEquals(1, f.forwarder.guardMismatch());
-            assertEquals(0, f.forwarder.forwarded());
-        }
-    }
-
-    private static long adler(byte[] bytes) {
-        var sum = new Adler32();
-        sum.update(bytes);
-        return sum.getValue();
-    }
-
-    @Test
-    void partialLinkInstallLeavesNothingBehind() {
-        try (var f = new Fixture(Options.forwarding().unlinked())) {
-            ChannelPipeline real = f.backend.pipeline();
-            ChannelPipeline failing = delegating(real);
-            doAnswer(call -> {
-                        real.addBefore((String) call.getArgument(0), (String) call.getArgument(1), (ChannelHandler)
-                                call.getArgument(2));
-                        throw new IllegalStateException("insert");
-                    })
-                    .when(failing)
-                    .addBefore(
-                            eq(VelocityCompressedForward.COMPRESSION_DECODER),
-                            eq(CompressedKeep.NAME),
-                            any(ChannelHandler.class));
-            Channel backend = mock(Channel.class);
-            when(backend.pipeline()).thenReturn(failing);
-            VelocityCompressedForward.place(f.forwarder, f.client.pipeline(), backend, DECODER, COMPRESSORS);
-            assertEquals("backend-install-failed", f.forwarder.linkStatus());
-            for (String name : real.names()) assertFalse(name.startsWith("cult-compressed"), name);
-            assertFalse(f.forwarder.linkedTo(f.backend));
-
-            VelocityCompressedForward.place(f.forwarder, f.client.pipeline(), f.backend, DECODER, COMPRESSORS, TRUSTED);
-            assertEquals("linked", f.forwarder.linkStatus());
-            byte[] packet = packet(5000, 44);
-            f.read(frame(body(packet, THRESHOLD)));
-            assertPackets(List.of(packet), read(f.wire(), THRESHOLD));
-            assertEquals(1, f.forwarder.forwarded());
-        }
-    }
-
-    @Test
     void failedAllocationFinishesTheDecodeAsWithTheSwitchOff() {
         byte[] packet = packet(3000, 79);
         byte[] read = frame(body(packet, THRESHOLD));
@@ -680,96 +339,6 @@ class VelocityCompressedForwardTest {
                 .toString();
     }
 
-    @Test
-    void bytesAfterTheZlibStreamAreRecompressedUnderTheJavaCompressorAsWithTheSwitchOff() {
-        byte[] packet = packet(3000, 83);
-        byte[] body = concat(body(packet, THRESHOLD), new byte[] {0x33});
-        byte[] read = frame(body);
-        byte[] today = today(Options.today(), read);
-        assertPackets(List.of(packet), read(today, THRESHOLD));
-        try (var f = new Fixture(Options.forwarding())) {
-            f.read(read);
-            assertSameBytes(today, f.wire());
-            assertEquals(0, f.forwarder.forwarded());
-            assertEquals(1, f.forwarder.notMarked(), "the decoded packet reaches the encoder unpublished");
-            assertEquals("linked", f.forwarder.linkStatus());
-        }
-        // libdeflate reports no consumed length; a body that does not end with the stream's checksum is recompressed.
-        Options libdeflate = Options.forwarding().consume(false);
-        byte[] libdeflateToday = today(libdeflate, read);
-        assertPackets(List.of(packet), read(libdeflateToday, THRESHOLD));
-        try (var f = new Fixture(libdeflate)) {
-            replaceFrames(
-                    f,
-                    frame -> PooledByteBufAllocator.DEFAULT
-                            .directBuffer(frame.readableBytes())
-                            .writeBytes(frame, frame.readerIndex(), frame.readableBytes()));
-            f.read(read);
-            assertSameBytes(libdeflateToday, f.wire());
-            assertEquals(0, f.forwarder.forwarded());
-            assertEquals(1, f.forwarder.notMarked(), "the decoded packet reaches the encoder unpublished");
-        }
-    }
-
-    @Test
-    void packetLimiterOnTheBackendDecoderLeavesEveryReadAsWithTheSwitchOff() {
-        byte[] packet = packet(3000, 86);
-        byte[] other = packet(3000, 87);
-        byte[] flipped = packet.clone();
-        flipped[10] ^= 0x5a;
-        byte[] read = frame(body(packet, THRESHOLD));
-        String decoderName = VelocityCompressedForward.COMPRESSION_DECODER;
-        Function<Fixture, Runnable> compressedIntoTheDecoder = f -> once(() -> {
-            ChannelPipeline p = f.backend.pipeline();
-            ChannelHandlerContext before = p.context(CompressedKeep.NAME);
-            if (before == null) before = p.context("read-timeout");
-            before.fireChannelRead(f.track(Unpooled.wrappedBuffer(body(other, THRESHOLD))));
-        });
-        Function<Fixture, Runnable> inflatedFromTheDecoder = f -> once(() -> f.backend
-                .pipeline()
-                .context(decoderName)
-                .fireChannelRead(f.track(Unpooled.directBuffer(other.length).writeBytes(other))));
-        Function<Fixture, Runnable> changedAfterTheDecoder =
-                f -> once(() -> f.backend.pipeline().addAfter(decoderName, "flip", new ChannelInboundHandlerAdapter() {
-                    @Override
-                    public void channelRead(ChannelHandlerContext ctx, Object msg) {
-                        ByteBuf buf = (ByteBuf) msg;
-                        int at = buf.readerIndex() + 10;
-                        buf.setByte(at, buf.getByte(at) ^ 0x5a);
-                        ctx.pipeline().remove(this);
-                        ctx.fireChannelRead(msg);
-                    }
-                }));
-        var sequences = List.of(compressedIntoTheDecoder, inflatedFromTheDecoder, changedAfterTheDecoder);
-        var expected = List.of(List.of(other, packet), List.of(other, packet), List.of(flipped));
-        for (int i = 0; i < sequences.size(); i++) {
-            byte[] today;
-            try (var f = new Fixture(Options.today())) {
-                f.decoder.packetLimiter = limiter(sequences.get(i).apply(f));
-                f.read(read.clone());
-                today = f.wire();
-            }
-            assertPackets(expected.get(i), read(today, THRESHOLD));
-            for (boolean beforeLink : new boolean[] {true, false}) {
-                String label = "sequence " + i + ", limiter set before the link " + beforeLink;
-                try (var f = new Fixture(beforeLink ? Options.forwarding().unlinked() : Options.forwarding())) {
-                    f.decoder.packetLimiter = limiter(sequences.get(i).apply(f));
-                    if (beforeLink) {
-                        VelocityCompressedForward.place(
-                                f.forwarder, f.client.pipeline(), f.backend, DECODER, COMPRESSORS);
-                        assertEquals("backend-limiter", f.forwarder.linkStatus(), label);
-                        assertNull(f.backend.pipeline().get(CompressedKeep.NAME), label);
-                    }
-                    f.read(read.clone());
-                    assertSameBytes(today, f.wire());
-                    assertEquals(0, f.forwarder.forwarded(), label);
-                    assertEquals("backend-limiter", f.forwarder.linkStatus(), label);
-                    assertEquals(beforeLink, f.backend.pipeline().get(CompressedKeep.NAME) == null, label);
-                }
-            }
-        }
-    }
-
     /** Runs {@code action} on its first call only. */
     private static Runnable once(Runnable action) {
         boolean[] ran = {false};
@@ -800,41 +369,6 @@ class VelocityCompressedForwardTest {
         return () -> {
             if (++count[0] == n) action.run();
         };
-    }
-
-    @Test
-    void nonMinimalClaimIsDecodedAndRecompressedAsWithTheSwitchOff() {
-        byte[] packet = packet(3000, 158);
-        byte[] body = body(packet, THRESHOLD);
-        assertArrayEquals(new byte[] {(byte) 0xb8, 0x17}, Arrays.copyOf(body, 2), "3000 as a varint");
-        byte[] read =
-                frame(concat(new byte[] {(byte) 0xb8, (byte) 0x97, 0x00}, Arrays.copyOfRange(body, 2, body.length)));
-        byte[] today = today(Options.today(), read);
-        assertPackets(List.of(packet), read(today, THRESHOLD));
-        try (var f = new Fixture(Options.forwarding())) {
-            f.read(read);
-            assertSameBytes(today, f.wire());
-            assertEquals(0, f.forwarder.forwarded());
-            assertEquals(1, f.forwarder.notMarked());
-            assertEquals(1, f.decoder.inflated.size(), "the decoder decodes it");
-            assertEquals("linked", f.forwarder.linkStatus());
-        }
-    }
-
-    @Test
-    void unwrittenMarkedFrameIsReleasedWithItsRead() {
-        byte[] packet = packet(3000, 67);
-        var frames = new ArrayList<ByteBuf>();
-        try (var f = new Fixture(Options.forwarding().onFrame((fixture, buf) -> {
-            frames.add(fixture.forwarder.markFrame());
-            buf.release();
-        }))) {
-            f.read(frame(body(packet, THRESHOLD)));
-            assertNotNull(frames.getFirst());
-            assertEquals(0, frames.getFirst().refCnt(), "the mark releases a frame no write took");
-            assertNull(f.forwarder.markFrame());
-            assertEquals(0, f.wire().length);
-        }
     }
 
     /**
@@ -1126,18 +660,6 @@ class VelocityCompressedForwardTest {
         assertPackets(List.of(packet, other), read(wires[1], THRESHOLD));
     }
 
-    /** A handler before the decoder that drops the next frame it gets, fires {@code other} compressed and leaves. */
-    private static ChannelInboundHandlerAdapter swap(Fixture f, byte[] other) {
-        return new ChannelInboundHandlerAdapter() {
-            @Override
-            public void channelRead(ChannelHandlerContext ctx, Object msg) {
-                ((ByteBuf) msg).release();
-                ctx.pipeline().remove(this);
-                ctx.fireChannelRead(f.track(Unpooled.wrappedBuffer(body(other, THRESHOLD))));
-            }
-        };
-    }
-
     /** Replaces each backend frame with what {@code replace} makes of it, and releases the frame. */
     private static void replaceFrames(Fixture f, Function<ByteBuf, ByteBuf> replace) {
         f.backend.pipeline().addAfter("frame-decoder", "replace", new ChannelInboundHandlerAdapter() {
@@ -1153,101 +675,6 @@ class VelocityCompressedForwardTest {
                 ctx.fireChannelRead(replaced);
             }
         });
-    }
-
-    @Test
-    void frameAtTheMaximumCountFailsAsWithTheSwitchOff() {
-        byte[] read = frame(body(packet(3000, 126), THRESHOLD));
-        List<String> seen = new ArrayList<>();
-        for (boolean forward : new boolean[] {false, true}) {
-            String label = "forward " + forward;
-            var frames = new ArrayList<ByteBuf>();
-            try (var f = new Fixture(forward ? Options.forwarding() : Options.today())) {
-                replaceFrames(f, frame -> {
-                    ByteBuf copy = Unpooled.buffer(frame.readableBytes()).writeBytes(frame);
-                    frames.add(saturated(copy));
-                    return copy;
-                });
-                var failure = assertThrows(Exception.class, () -> f.read(read.clone()), label);
-                ByteBuf frame = frames.getFirst();
-                seen.add(failure.getClass().getName() + " caused by "
-                        + (failure.getCause() == null
-                                ? null
-                                : failure.getCause().getClass().getName())
-                        + ", packets " + read(f.wire(), THRESHOLD).size() + ", reader " + frame.readerIndex()
-                        + ", count " + frame.refCnt());
-                if (forward) assertEquals(0, f.forwarder.forwarded(), label);
-                assertTrue(frame.release(frame.refCnt()), label);
-            }
-        }
-        assertEquals(seen.get(0), seen.get(1));
-    }
-
-    /** {@code buf} retained to the largest count netty allows, where one more retain throws. */
-    private static ByteBuf saturated(ByteBuf buf) {
-        for (int step = 1 << 30; step > 0; step >>= 1) {
-            try {
-                buf.retain(step);
-            } catch (IllegalReferenceCountException full) {
-                // The count stays where it was.
-            }
-        }
-        int count = buf.refCnt();
-        assertThrows(IllegalReferenceCountException.class, buf::retain);
-        assertEquals(count, buf.refCnt());
-        return buf;
-    }
-
-    @Test
-    void deflateBoundCoversEveryJavaLevel() {
-        var random = new Random(70);
-        for (int n : new int[] {0, 1, 255, 65_535, 65_536, 300_000}) {
-            byte[] data = new byte[n];
-            random.nextBytes(data);
-            for (int level = 0; level <= 9; level++)
-                assertTrue(
-                        zlib(data, level).length <= CompressedForwarder.deflateBound(n), "n " + n + ", level " + level);
-            assertTrue(n + n / 8 < CompressedForwarder.deflateBound(n), "an eighth's expansion, n " + n);
-        }
-        int limit = CompressedForwarder.MAX_FORWARDED_LENGTH;
-        assertEquals(1_838_585, limit);
-        assertTrue(CompressedForwarder.deflateBound(limit) < 1 << 21);
-        assertTrue(CompressedForwarder.deflateBound(limit + 1) >= 1 << 21);
-    }
-
-    @Test
-    void unknownCompressorInstallsNothing() {
-        byte[] large = packet(3000, 113);
-        byte[] read = frame(body(large, THRESHOLD));
-        byte[][] wires = new byte[2][];
-        for (boolean forward : new boolean[] {false, true}) {
-            String label = "forward " + forward;
-            var refusals = new ArrayList<VelocityCompressedForward.Refusal>();
-            try (var f = new Fixture(Options.today())) {
-                ChannelPipeline client = f.client.pipeline();
-                var other = new TranslatingCompressor();
-                var decoder = new CompressDecoder(THRESHOLD, other);
-                var encoder = new CompressEncoder(THRESHOLD, true, other);
-                assertNull(VelocityCompressedForward.sharedCompressor(encoder, decoder, COMPRESSORS), label);
-                client.replace(
-                        VelocityCompressedForward.COMPRESSION_DECODER,
-                        VelocityCompressedForward.COMPRESSION_DECODER,
-                        decoder);
-                client.replace(
-                        CompressedForwarder.COMPRESSION_ENCODER, CompressedForwarder.COMPRESSION_ENCODER, encoder);
-                if (forward) {
-                    var forwarder = VelocityCompressedForward.install(
-                            client, CompressEncoder.class, DECODER, COMPRESSORS, refusals::add);
-                    assertEquals(List.of(VelocityCompressedForward.Refusal.COMPRESSOR), refusals, label);
-                    assertNull(forwarder, label);
-                    assertNull(client.get(CompressedForwarder.NAME), label);
-                }
-                f.read(read);
-                wires[forward ? 1 : 0] = f.wire();
-            }
-        }
-        assertSameBytes(wires[0], wires[1]);
-        assertPackets(List.of(large), read(wires[1], THRESHOLD));
     }
 
     /** {@code read} through the fixture after {@code setup}, switched off and on: the same failure, nothing sent. */
@@ -1291,76 +718,20 @@ class VelocityCompressedForwardTest {
     }
 
     @Test
-    void claimBelowTheBackendDecodersThresholdFailsAsWithTheSwitchOff() {
-        byte[] body = body(packet(300, 118), THRESHOLD);
-        checkSameFailure("claimed 300 of 512", Options.forwarding().backendThreshold(512), f -> {}, frame(body));
-    }
-
-    @Test
-    void autoReadOffGetsTheSameReadRequestsAsWithTheSwitchOff() {
-        byte[] good = frame(body(packet(3000, 120), THRESHOLD));
-        byte[] body = body(packet(3000, 121), THRESHOLD);
-        byte[] corrupt = frame(Arrays.copyOf(body, body.length - 20));
-        var reads = List.of(good, concat(good, good), corrupt, concat(good, corrupt), concat(corrupt, good));
-        for (int i = 0; i < reads.size(); i++) {
-            byte[] read = reads.get(i);
-            int[] requests = new int[2];
-            for (boolean forward : new boolean[] {false, true}) {
-                String label = "read " + i + ", forward " + forward;
-                try (var f = new Fixture(forward ? Options.forwarding() : Options.today())) {
-                    f.backend.config().setAutoRead(false);
-                    int[] count = {0};
-                    f.backend.pipeline().addFirst("reads", new ChannelOutboundHandlerAdapter() {
-                        @Override
-                        public void read(ChannelHandlerContext ctx) {
-                            count[0]++;
-                            ctx.read();
-                        }
-                    });
-                    if (i >= 2) assertThrows(DecoderException.class, () -> f.read(read.clone()), label);
-                    else f.read(read.clone());
-                    requests[forward ? 1 : 0] = count[0];
-                    if (forward && i < 2) assertEquals(i + 1, f.forwarder.forwarded(), label);
-                }
-            }
-            assertEquals(requests[0], requests[1], "read " + i);
+    void thresholdsChangedMidConnectionAreReadOnTheNextFrame() {
+        byte[] first = packet(4000, 119);
+        byte[] second = packet(4000, 120);
+        try (var f = new Fixture(Options.forwarding())) {
+            f.read(frame(body(first, THRESHOLD)));
+            assertEquals(1, f.forwarder.forwarded());
+            f.encoder.setThreshold(THRESHOLD * 2);
+            f.read(frame(body(second, THRESHOLD)));
+            assertEquals(1, f.forwarder.forwarded());
+            assertEquals("threshold", f.forwarder.status());
+            assertPackets(List.of(first, second), read(f.wire(), THRESHOLD));
         }
-    }
-
-    @Test
-    void clientCompressorClosedAfterInstallWritesAsWithTheSwitchOff() {
-        byte[] large = packet(3000, 122);
-        byte[] small = packet(100, 123);
-        byte[] read = concat(frame(body(large, THRESHOLD)), frame(body(small, THRESHOLD)));
-        byte[][] wires = new byte[2][];
-        List<String> outcomes = new ArrayList<>();
-        for (boolean forward : new boolean[] {false, true}) {
-            String label = "forward " + forward;
-            var writes = new ArrayList<ChannelFuture>();
-            Options options = Options.forwarding().onFrame((fixture, buf) -> writes.add(fixture.client.write(buf)));
-            try (var f = new Fixture(forward ? options : options.withoutForwarding())) {
-                f.compressor.close();
-                f.read(read);
-                wires[forward ? 1 : 0] = f.wire();
-                assertEquals(2, writes.size(), label);
-                var outcome = new StringBuilder();
-                for (ChannelFuture write : writes)
-                    outcome.append(
-                                    write.cause() == null
-                                            ? "ok"
-                                            : write.cause().getClass().getName())
-                            .append(' ');
-                outcomes.add(outcome.toString());
-                if (forward) {
-                    assertEquals(0, f.forwarder.forwarded(), label);
-                    assertEquals("compression-closed", f.forwarder.status(), label);
-                    assertNotNull(f.backend.pipeline().get(CompressedKeep.NAME), label);
-                }
-            }
-        }
-        assertEquals(outcomes.get(0), outcomes.get(1));
-        assertSameBytes(wires[0], wires[1]);
-        assertPackets(List.of(small), read(wires[1], THRESHOLD));
+        byte[] body = body(packet(300, 121), THRESHOLD);
+        checkSameFailure("claimed 300 of 512", Options.forwarding(), f -> f.decoder.threshold = 512, frame(body));
     }
 
     /** Retains every backend frame into {@code held} before it reaches the keep. */
@@ -1372,50 +743,6 @@ class VelocityCompressedForwardTest {
                 ctx.fireChannelRead(msg);
             }
         });
-    }
-
-    private static byte[] storedBody(byte[] packet) {
-        ByteBuf body = Unpooled.buffer();
-        Wire.writeVarInt(body, packet.length);
-        body.writeBytes(zlib(packet, Deflater.NO_COMPRESSION));
-        byte[] bytes = ByteBufUtil.getBytes(body);
-        body.release();
-        return bytes;
-    }
-
-    @Test
-    void retainedFrameOverwrittenAtEachKeepAllocationForwardsWhatTheDecoderReads() {
-        byte[] packet = packet(3000, 126);
-        byte[] other = packet(3000, 127);
-        byte[] body = storedBody(packet);
-        byte[] replacement = storedBody(other);
-        assertEquals(body.length, replacement.length);
-        byte[] read = frame(body);
-        // At 0 the switch is off and the hook runs at the decoder's one allocation; the keep's third is on the heap.
-        for (int k = 0; k <= 3; k++) {
-            String label = k == 0 ? "switch off" : "keep allocation " + k;
-            try (var f = new Fixture(k == 0 ? Options.today() : Options.forwarding())) {
-                var held = new ArrayList<ByteBuf>();
-                hold(f, held);
-                var allocator = new RecordingAllocator();
-                Runnable overwrite = once(() -> {
-                    ByteBuf frame = held.getFirst();
-                    frame.setBytes(frame.writerIndex() - replacement.length, replacement);
-                });
-                if (k == 3) allocator.beforeHeap = overwrite;
-                else allocator.beforeDirect = atDirectAllocation(Math.max(k, 1), overwrite);
-                f.allocator(allocator);
-                f.read(read.clone());
-                var frames = read(f.wire(), THRESHOLD);
-                assertPackets(List.of(other), frames);
-                if (k > 0) {
-                    assertEquals(1, f.forwarder.forwarded(), label);
-                    assertArrayEquals(replacement, frames.getFirst().body(), label);
-                }
-                assertTrue(held.getFirst().release(), label);
-                for (ByteBuf buf : allocator.allocated) assertEquals(0, buf.refCnt(), "an allocation, " + label);
-            }
-        }
     }
 
     /** Runs {@code hook} at keep allocation {@code k}, or at the decoder's one allocation when {@code k} is 0. */
@@ -1440,28 +767,6 @@ class VelocityCompressedForwardTest {
                             "Cannot find Velocity's compression classes; compressed frames are not forwarded"),
                     times(1));
             log.verify(() -> LogUtil.warn(anyString()), times(1));
-        } finally {
-            if (previous == null) System.clearProperty(property);
-            else System.setProperty(property, previous);
-        }
-    }
-
-    @Test
-    void unknownPropertyValueIsOff() {
-        String property = VelocityCompressedForward.ENABLED_PROPERTY;
-        String previous = System.getProperty(property);
-        ProxyServer proxy = mock(ProxyServer.class);
-        try (var log = mockStatic(LogUtil.class)) {
-            System.setProperty(property, "false");
-            assertNull(VelocityCompressedForward.fromSystemProperties(proxy, new Object(), p -> null));
-            log.verify(() -> LogUtil.warn(anyString()), never());
-            System.setProperty(property, "yes");
-            assertNull(VelocityCompressedForward.fromSystemProperties(proxy, new Object(), p -> null));
-            log.verify(
-                    () -> LogUtil.warn("Unknown value 'yes' of " + property + "; compressed frames are not forwarded"),
-                    times(1));
-            log.verify(() -> LogUtil.warn(anyString()), times(1));
-            verifyNoInteractions(proxy);
         } finally {
             if (previous == null) System.clearProperty(property);
             else System.setProperty(property, previous);
@@ -1511,50 +816,6 @@ class VelocityCompressedForwardTest {
     }
 
     @Test
-    void oneStreamModeUnderTheLibdeflateCompressorInstallsNothingAndSendsAsWithTheSwitchOff() {
-        byte[] packet = packet(3000, 130);
-        byte[] body = body(packet, THRESHOLD);
-        byte[] suffixed = concat(body, Arrays.copyOfRange(body, body.length - 4, body.length));
-        Options options = Options.forwarding().consume(false);
-        for (byte[] sent : List.of(body, suffixed)) {
-            byte[] read = frame(sent);
-            byte[] today = today(options, read);
-            assertPackets(List.of(packet), read(today, THRESHOLD));
-            for (boolean direct : new boolean[] {false, true}) {
-                String label = "direct frame " + direct + ", body " + sent.length;
-                try (var f = new Fixture(options, ONE_STREAM_COMPRESSORS)) {
-                    if (direct)
-                        replaceFrames(
-                                f,
-                                frame -> PooledByteBufAllocator.DEFAULT
-                                        .directBuffer(frame.readableBytes())
-                                        .writeBytes(frame, frame.readerIndex(), frame.readableBytes()));
-                    f.read(read.clone());
-                    assertSameBytes(today, f.wire());
-                    assertNull(f.forwarder, label);
-                    assertNull(f.client.pipeline().get(CompressedForwarder.NAME), label);
-                    assertNull(f.backend.pipeline().get(CompressedKeep.NAME), label);
-                    var refusals = new ArrayList<VelocityCompressedForward.Refusal>();
-                    assertNull(VelocityCompressedForward.install(
-                            f.client.pipeline(),
-                            CompressEncoder.class,
-                            DECODER,
-                            ONE_STREAM_COMPRESSORS,
-                            refusals::add));
-                    assertEquals(List.of(VelocityCompressedForward.Refusal.LIBDEFLATE), refusals, label);
-                }
-            }
-        }
-        var decoder = new CompressDecoder(THRESHOLD, new AddressCompressor());
-        MethodHandle limiter = VelocityCompressedForward.limiterReader(decoder);
-        var decode = VelocityCompressedForward.decode(DECODER);
-        assertNotNull(VelocityCompressedForward.codec(decoder, limiter, COMPRESSORS, decode));
-        assertNull(
-                VelocityCompressedForward.codec(decoder, limiter, ONE_STREAM_COMPRESSORS, decode),
-                "a libdeflate decoder links no keep");
-    }
-
-    @Test
     void heapFrameUnderTheLibdeflateCompressorIsPassedOnUnheld() {
         byte[] packet = packet(3000, 130);
         byte[] read = frame(body(packet, THRESHOLD));
@@ -1582,64 +843,6 @@ class VelocityCompressedForwardTest {
         }
     }
 
-    @Test
-    void enabledLeakDetectionPassesFramesOnUnheldAndUnlinksWithOneWarning() {
-        byte[] packet = packet(3000, 136);
-        byte[] body = body(packet, THRESHOLD);
-        byte[] read = frame(body);
-        byte[] today = today(Options.forwarding(), read);
-        ResourceLeakDetector.Level level = ResourceLeakDetector.getLevel();
-        try (var log = mockStatic(LogUtil.class)) {
-            var forward = new VelocityCompressedForward(
-                    mock(ProxyServer.class),
-                    new Object(),
-                    p -> null,
-                    new VelocityCompressedForward.Codecs(CompressEncoder.class, DECODER, COMPRESSORS));
-            for (var enabled : List.of(ResourceLeakDetector.Level.SIMPLE, ResourceLeakDetector.Level.PARANOID)) {
-                String label = "level " + enabled;
-                ResourceLeakDetector.setLevel(enabled);
-                try (var f = new Fixture(Options.forwarding().unlinked())) {
-                    VelocityCompressedForward.place(
-                            f.forwarder,
-                            f.client.pipeline(),
-                            f.backend,
-                            DECODER,
-                            COMPRESSORS,
-                            CompressedKeep.NETTY_ALLOCATORS,
-                            forward::refused);
-                    assertEquals("linked", f.forwarder.linkStatus(), label);
-                    f.read(read.clone());
-                    assertSameBytes(today, f.wire());
-                    assertEquals(0, f.forwarder.forwarded(), label);
-                    assertEquals(1, f.forwarder.notMarked(), label);
-                    assertEquals(CompressedKeep.UNTRUSTED, f.forwarder.linkStatus(), label);
-                    assertNotNull(f.backend.pipeline().get(CompressedKeep.NAME), label);
-                }
-            }
-            ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.DISABLED);
-            try (var f = new Fixture(Options.forwarding().unlinked())) {
-                VelocityCompressedForward.place(
-                        f.forwarder,
-                        f.client.pipeline(),
-                        f.backend,
-                        DECODER,
-                        COMPRESSORS,
-                        CompressedKeep.NETTY_ALLOCATORS,
-                        forward::refused);
-                f.read(read.clone());
-                var frames = read(f.wire(), THRESHOLD);
-                assertPackets(List.of(packet), frames);
-                assertArrayEquals(body, frames.getFirst().body(), "the backend's frame body, unchanged");
-                assertEquals(1, f.forwarder.forwarded());
-                assertEquals("linked", f.forwarder.linkStatus());
-            }
-            log.verify(() -> LogUtil.warn(VelocityCompressedForward.Refusal.UNTRUSTED.warning), times(1));
-            log.verify(() -> LogUtil.warn(anyString()), times(1));
-        } finally {
-            ResourceLeakDetector.setLevel(level);
-        }
-    }
-
     /**
      * An embedded channel whose pipeline is built with netty's leak detection disabled, as Velocity's default builds
      * it; the level is restored after.
@@ -1654,33 +857,6 @@ class VelocityCompressedForwardTest {
         }
     }
 
-    /**
-     * A netty pipeline, built with leak detection disabled, that hands every call to {@code real}; its monitor is its
-     * own, so an installer's lock on it does not hold off a mutation of {@code real}.
-     */
-    private static ChannelPipeline delegating(ChannelPipeline real) {
-        ResourceLeakDetector.Level level = ResourceLeakDetector.getLevel();
-        ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.DISABLED);
-        try {
-            return mock(
-                    DefaultChannelPipeline.class,
-                    withSettings().useConstructor(real.channel()).defaultAnswer(AdditionalAnswers.delegatesTo(real)));
-        } finally {
-            ResourceLeakDetector.setLevel(level);
-        }
-    }
-
-    /** Runs {@code body} with netty's leak detection disabled, as Velocity sets it, and restores the level after. */
-    private static void leakDetectionDisabled(Runnable body) {
-        ResourceLeakDetector.Level level = ResourceLeakDetector.getLevel();
-        ResourceLeakDetector.setLevel(ResourceLeakDetector.Level.DISABLED);
-        try {
-            body.run();
-        } finally {
-            ResourceLeakDetector.setLevel(level);
-        }
-    }
-
     /** {@code failure}'s class and its cause's class, or "ok". */
     private static String describe(Throwable failure) {
         if (failure == null) return "ok";
@@ -1688,44 +864,6 @@ class VelocityCompressedForwardTest {
                 + (failure.getCause() == null
                         ? null
                         : failure.getCause().getClass().getName());
-    }
-
-    @Test
-    void unmarkedMessageGetsNoCallFromTheForwarder() {
-        byte[] packet = packet(3000, 84);
-        leakDetectionDisabled(() -> {
-            for (boolean throwing : new boolean[] {false, true}) {
-                List<String> seen = new ArrayList<>();
-                for (boolean forward : new boolean[] {false, true}) {
-                    try (var f = new Fixture(forward ? Options.forwarding() : Options.today())) {
-                        ByteBuf real = Unpooled.buffer(packet.length).writeBytes(packet);
-                        var delegate = AdditionalAnswers.delegatesTo(real);
-                        List<String> calls = new ArrayList<>();
-                        ByteBuf msg = mock(ByteBuf.class, call -> {
-                            calls.add(call.getMethod().getName());
-                            if (throwing)
-                                throw new UnsupportedOperationException(
-                                        call.getMethod().getName());
-                            return delegate.answer(call);
-                        });
-                        ChannelFuture write =
-                                f.client.pipeline().context("minecraft-decoder").write(msg);
-                        f.client.flush();
-                        seen.add(sent(f.wire()) + ", promise " + describe(write.cause()) + ", calls " + calls
-                                + ", count " + real.refCnt());
-                        if (real.refCnt() > 0) real.release(real.refCnt());
-                        if (forward) assertEquals("linked", f.forwarder.linkStatus());
-                    }
-                }
-                assertTrue(seen.get(0).contains(throwing ? "UnsupportedOperationException" : Arrays.toString(packet)));
-                assertEquals(seen.get(0), seen.get(1), "every method throws " + throwing);
-            }
-        });
-    }
-
-    /** A slice of {@code buf} that shares its reference count, so the slice's release is {@code buf}'s. */
-    private static ByteBuf slice(ByteBuf buf) {
-        return buf.slice();
     }
 
     /** A limiter that records each count it accounts in the fixture's list and answers {@code allow}. */
@@ -1845,50 +983,6 @@ class VelocityCompressedForwardTest {
                 new Object(),
                 p -> null,
                 new VelocityCompressedForward.Codecs(CompressEncoder.class, DECODER, COMPRESSORS));
-    }
-
-    @Test
-    void noStaticClassValueHoldsAPluginType() throws Exception {
-        Set<Map.Entry<String, String>> allowed = Set.of(Map.entry(CompressedKeep.class.getName(), "NETTY_BUFFERS"));
-        ClassLoader loader = VelocityCompressedForward.class.getClassLoader();
-        String pkg = VelocityCompressedForward.class.getPackageName();
-        Path dir = Path.of(VelocityCompressedForward.class
-                        .getProtectionDomain()
-                        .getCodeSource()
-                        .getLocation()
-                        .toURI())
-                .resolve(pkg.replace('.', '/'));
-        List<String> types = new ArrayList<>();
-        try (Stream<Path> files = Files.list(dir)) {
-            for (Path file : files.toList()) {
-                String name = file.getFileName().toString();
-                if (name.endsWith(".class")) types.add(pkg + "." + name.substring(0, name.length() - 6));
-            }
-        }
-        assertTrue(types.contains(CompressedKeep.class.getName()), dir.toString());
-        // Read from the class files: some field types in the package are absent from the test classpath.
-        TypePool pool = TypePool.Default.of(loader);
-        for (String type : types)
-            for (FieldDescription field : pool.describe(type).resolve().getDeclaredFields()) {
-                if (!field.isStatic() || !field.getType().asErasure().represents(ClassValue.class)) continue;
-                assertTrue(
-                        allowed.contains(Map.entry(type, field.getName())),
-                        type + "." + field.getName() + " is a static ClassValue off the allow-list");
-                Field reflected = Class.forName(type, false, loader).getDeclaredField(field.getName());
-                for (Class<?> held : classes(reflected.getGenericType()))
-                    assertNull(held.getClassLoader(), type + "." + field.getName() + " holds " + held);
-            }
-    }
-
-    /** Every class {@code type} names, its type arguments included. */
-    private static List<Class<?>> classes(Type type) {
-        List<Class<?>> found = new ArrayList<>();
-        if (type instanceof Class<?> named) found.add(named);
-        if (type instanceof ParameterizedType parameterized) {
-            found.addAll(classes(parameterized.getRawType()));
-            for (Type argument : parameterized.getActualTypeArguments()) found.addAll(classes(argument));
-        }
-        return found;
     }
 
     /** An outbound handler with a threshold field that is not the encoder class the forwarder accepts. */

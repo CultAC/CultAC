@@ -38,8 +38,10 @@ import net.kyori.adventure.text.format.NamedTextColor;
  *
  * <p>The client's real-time span of a use contains the span observed here: it sent the use
  * before it arrived, and processes the server's stop after it was sent. Minecraft#runTick runs at
- * most 10 due ticks per frame and drops the rest, so one late frame at the end of a use is within
- * the default limit, while a client frozen during a use accrues real debt.
+ * most 10 due ticks per frame and drops the rest.
+ *
+ * <p>Like {@link DumbTimer} it raises no flag: a client that stalled for real owes the same time as one that withheld
+ * its ticks, so unpaid time sets the player back and writes a debug line, and counts no violation.
  */
 @RunsUnheld
 public final class ItemUseBurst extends Check implements PostPredictionListener, ClientTickEndListener {
@@ -88,14 +90,14 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
 
     @CultPacketHandler
     public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
-        use(packet.hand(), packet.sequence(), true);
+        use(packet.hand(), packet.sequence());
     }
 
     @CultPacketHandler
     public void onUseItemOn(
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
         // BrushItem#useOn starts using from a block interaction.
-        use(packet.hand(), packet.sequence(), false);
+        use(packet.hand(), packet.sequence());
     }
 
     @CultPacketHandler
@@ -112,11 +114,11 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         }
     }
 
-    @CultPacketHandler
+    /** A set_carried_item that reaches the server, before {@code serverSelectedSlot} takes it. */
     public void onSetCarriedItem(
             PacketReceiveEvent<ServerboundSetCarriedItem> event, CultPlayer player, ServerboundSetCarriedItem packet) {
         if (player.usesModernJavaItemUse())
-            view.selectSlot(packet.slot(), player.packetStateData.lastSlotSelected, now.getAsLong());
+            view.selectSlot(packet.slot(), player.packetStateData.serverSelectedSlot, now.getAsLong());
     }
 
     /** ClientboundSetHeldSlot, at send: the server's own selected slot changed. */
@@ -134,7 +136,27 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     /** Entity event 9 (Player#handleEntityEvent completes the use), at send, with its proof. */
     public void serverComplete(CultPlayer.TrackedTransaction proof) {
         if (!player.usesModernJavaItemUse()) return;
-        view.serverComplete(transaction(proof), now.getAsLong(), (long) (1_000_000_000D / sentTickRate));
+        view.serverComplete(transaction(proof), now.getAsLong());
+    }
+
+    /**
+     * The client handled entity event 9. {@code main} and {@code off} are the client-view hand stacks before it.
+     * Player#handleEntityEvent finishes the client's current use, so a use pressed before the event arrived loses a
+     * single item the server still uses.
+     */
+    public void clientCompleted(SimItemStack main, SimItemStack off) {
+        if (!player.usesModernJavaItemUse() || player.isObserveOnly()) return;
+        for (Hand hand : HANDS) {
+            int slot = storageSlot(hand);
+            SimItemStack server = player.getInventory().serverViewSlot(slot);
+            SimItemStack before = hand == Hand.OFF_HAND ? off : main;
+            if (server == null || server.isEmpty() || !server.itemKey().equals(before.itemKey())) continue;
+            SimItemStack held = player.getInventory().getHandItem(hand);
+            if (server.itemKey().equals(held.itemKey()) && !player.clientItemUse.possiblyEmpty(held)) continue;
+            if (!view.clientCompletedNext(hand == Hand.OFF_HAND)) continue;
+            player.getInventory().correctPlayerSlot(slot);
+            player.resyncItemUse();
+        }
     }
 
     /**
@@ -149,8 +171,10 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         if (!player.usesModernJavaItemUse() || item == null) return;
         boolean resync = false;
         for (Hand hand : HANDS) {
+            if (storageSlot != storageSlot(hand)) continue;
             String used = view.activeItem(hand == Hand.OFF_HAND);
-            if (used == null || storageSlot != storageSlot(hand)) continue;
+            if (item.isEmpty()) view.serverEmptiedHand(hand == Hand.OFF_HAND, now.getAsLong());
+            if (used == null) continue;
             if (!used.equals(item.itemKey())) {
                 view.serverTookItem("server sent slot " + storageSlot);
                 continue;
@@ -179,7 +203,7 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     }
 
     public void acknowledge(int transaction) {
-        view.acknowledge(transaction, now.getAsLong());
+        view.acknowledge(transaction);
     }
 
     public boolean tracking() {
@@ -221,9 +245,15 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         // client-view inventory mirrors its own clicks and drops, and server slots at their proofs.
         for (Hand hand : HANDS) {
             String used = view.activeItem(hand == Hand.OFF_HAND);
-            if (used != null)
-                view.clientHolds(
-                        used.equals(player.getInventory().getHandItem(hand).itemKey()));
+            if (used == null) continue;
+            SimItemStack held = player.getInventory().getHandItem(hand);
+            boolean holds = used.equals(held.itemKey());
+            view.clientHolds(holds);
+            SimItemStack server = player.getInventory().serverViewSlot(storageSlot(hand));
+            view.heldEffects(
+                    holds && server != null && used.equals(server.itemKey())
+                            ? Math.min(heldMultiplier(held), heldMultiplier(server))
+                            : Float.NaN);
         }
         var tickEvidence = evidenceTick == player.packetStateData.acceptedClientTick ? evidence : null;
         evidence = null;
@@ -241,20 +271,19 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         return String.format(Locale.ROOT, "balance=%.3f flagAbove=%.3f", balance.balance(), balance.maxDebt());
     }
 
-    private void use(Hand hand, int sequence, boolean useItem) {
+    private void use(Hand hand, int sequence) {
         if (!player.usesModernJavaItemUse()) return;
         view.period(period());
-        view.use(
-                hand == Hand.OFF_HAND,
-                sequence,
-                now.getAsLong(),
-                List.of(serverHandStack(hand)),
-                ServerItemUseView.clientCanStart(player.getInventory().getHandItem(hand), useItem));
+        view.use(hand == Hand.OFF_HAND, sequence, now.getAsLong(), List.of(serverHandStack(hand)));
     }
 
     private ServerItemUseView.Profile resolve(boolean offhand, List<SimItemStack> captured) {
+        Hand hand = offhand ? Hand.OFF_HAND : Hand.MAIN_HAND;
+        SimItemStack server = player.getInventory().serverViewSlot(storageSlot(hand));
+        // A flag the server sends, without a press, for a hand it holds nothing in is no use of an item.
+        if (captured.isEmpty() && server != null && server.isEmpty()) return ServerItemUseView.NOTHING;
         var stacks = new ArrayList<SimItemStack>(captured);
-        stacks.add(serverHandStack(offhand ? Hand.OFF_HAND : Hand.MAIN_HAND));
+        stacks.add(serverHandStack(hand));
         return ServerItemUseView.profile(stacks, player.getClientVersion());
     }
 
@@ -266,6 +295,10 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         SimItemStack local =
                 player.getInventory().inventory.getInventoryStorage().getItem(slot);
         return local == null ? SimItemStack.EMPTY : local;
+    }
+
+    private float heldMultiplier(SimItemStack stack) {
+        return ServerItemUseView.profile(List.of(stack), player.getClientVersion()).multiplier();
     }
 
     private int storageSlot(Hand hand) {
@@ -290,14 +323,16 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
     }
 
     private void punish(ServerItemUseView.Outcome outcome) {
-        if (flag(String.format(
+        if (!flagsApply()) return;
+        debug(() -> String.format(
                 Locale.ROOT,
                 "expected=%.2f,ticks=%d,unslowed=%d,debt=%.2f%s",
                 outcome.expected(),
                 outcome.ticks(),
                 outcome.unslowed(),
                 outcome.debt(),
-                outcome.inProgress() ? ",using" : ""))) setbackIfAboveSetbackVLNonSimulating();
+                outcome.inProgress() ? ",using" : ""));
+        player.getSetbackTeleportUtil().executeNonSimulatingSetback();
     }
 
     private void relay(ServerItemUseView.Outcome outcome, double before, boolean exceeded) {
@@ -316,7 +351,7 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
                         before,
                         after,
                         balance.maxDebt(),
-                        exceeded ? " flagged" : ""),
+                        exceeded ? " setback" : ""),
                 exceeded || outcome.debt() > 0 ? NamedTextColor.RED : NamedTextColor.GREEN));
     }
 

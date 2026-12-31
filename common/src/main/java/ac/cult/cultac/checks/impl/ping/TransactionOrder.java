@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.player.CultPlayer;
+import org.jetbrains.annotations.Nullable;
 
 /** Flags transaction responses that skip pending transactions. */
 @CheckData(
@@ -15,9 +16,10 @@ public class TransactionOrder extends Check implements CheckListener {
         super(player);
     }
 
-    public void skipped(int skipped) {
+    /** {@code detail} names the skipped pings, as {@code SkippedPings#describe} writes it; null when none is known. */
+    public void skipped(int skipped, @Nullable String detail) {
         if (skipped > 0) {
-            flag("skipped=" + skipped);
+            flag(detail == null ? "skipped=" + skipped : detail);
         }
     }
 }

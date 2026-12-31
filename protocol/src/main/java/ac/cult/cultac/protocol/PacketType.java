@@ -4,6 +4,7 @@ import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
+import io.netty.buffer.ByteBuf;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -24,6 +25,9 @@ public final class PacketType<R> {
     private final List<String> names;
     private final ProtocolVersion since;
     private final PacketCodec<R> codec;
+    private final boolean requiresModelValues;
+    private final boolean readsEntirePayload;
+    private final boolean checksForwardsUndecoded;
     private final Opaque opaque;
 
     /**
@@ -58,7 +62,21 @@ public final class PacketType<R> {
             throw new IllegalArgumentException("Wire names do not match codec variants: " + key);
         }
         this.opaque = recordClass == Opaque.class ? new Opaque((PacketType<Opaque>) this) : null;
+        this.requiresModelValues = codec.requiresModelValues();
+        this.readsEntirePayload = codec.readsEntirePayload();
+        this.checksForwardsUndecoded = overridesForwardsUndecoded(codec);
         this.index = INDICES.getAndIncrement();
+    }
+
+    private static boolean overridesForwardsUndecoded(PacketCodec<?> codec) {
+        try {
+            return codec.getClass()
+                            .getMethod("forwardsUndecoded", ByteBuf.class, int.class)
+                            .getDeclaringClass()
+                    != PacketCodec.class;
+        } catch (ReflectiveOperationException | SecurityException failure) {
+            return true;
+        }
     }
 
     /** Unique among the types this class has constructed, counting up from 0; an index into per-type arrays. */
@@ -92,6 +110,18 @@ public final class PacketType<R> {
 
     public PacketCodec<R> codec() {
         return codec;
+    }
+
+    public boolean requiresModelValues() {
+        return requiresModelValues;
+    }
+
+    public boolean readsEntirePayload() {
+        return readsEntirePayload;
+    }
+
+    public boolean checksForwardsUndecoded() {
+        return checksForwardsUndecoded;
     }
 
     public boolean isOpaque() {

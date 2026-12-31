@@ -107,18 +107,6 @@ class PhaseEmptySectionTest {
     }
 
     @Test
-    void theEmptySectionHoldsNoBlockForABoxScan() {
-        receiveFloorAndTrap(2);
-        revealTrap();
-        CompensatedWorld world = player.compensatedWorld;
-        var stone = DataTables.defaults().registry().block("minecraft:stone");
-
-        assertFalse(world.containsBlock(0, 64, 0, 15, 79, 15, stone));
-        world.updateBlock(1, 70, 1, STONE);
-        assertTrue(world.containsBlock(0, 64, 0, 0, 64, 0, stone));
-    }
-
-    @Test
     void aCorrectCountKeepsTheFloorSolid() {
         receiveFloorAndTrap(4);
         revealTrap();

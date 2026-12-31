@@ -33,6 +33,11 @@ public final class VanillaPlayerFactory extends AbstractPlatformPlayerFactory<Se
     }
 
     @Override
+    protected boolean wraps(PlatformPlayer player, ServerPlayer nativePlayer) {
+        return player.getNative() instanceof ServerPlayer known && VanillaPlayer.sameLogin(known, nativePlayer);
+    }
+
+    @Override
     protected UUID getPlayerUUID(@NotNull ServerPlayer nativePlayer) {
         return nativePlayer.getUUID();
     }

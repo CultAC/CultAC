@@ -11,10 +11,10 @@ import java.lang.invoke.VarHandle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
 import net.minecraft.network.Connection;
@@ -51,10 +51,10 @@ public final class VanillaCompanion {
     private final VanillaPlatform platform;
     private final VanillaActions actions;
     private final Predicate<Channel> serves;
-    /** Connections the handler was placed on or is about to be. Main thread only. */
-    private final Map<Connection, VanillaBridgeHandler> handlers = new WeakHashMap<>();
+    /** Open connections the handler was placed on or is about to be. Main thread only. */
+    private final Map<Connection, VanillaBridgeHandler> handlers = new HashMap<>();
     /** Each READY session's last reported level. Main thread only. */
-    private final Map<UUID, UUID> levels = new java.util.HashMap<>();
+    private final Map<UUID, UUID> levels = new HashMap<>();
 
     private volatile boolean stopped;
     private int ticks;
@@ -142,9 +142,10 @@ public final class VanillaCompanion {
     /** At the end of each server tick, on the server thread. */
     private void tick() {
         if (stopped) return;
+        handlers.keySet().removeIf(connection -> !channel(connection).isOpen());
         injectNew();
         for (VanillaBridgeHandler handler : handlers.values()) {
-            if (handler == null || handler.attachedOnce || handler.playerId() == null) continue;
+            if (handler.attachedOnce || handler.playerId() == null) continue;
             handler.attachedOnce = true;
             channel(handler.connection()).eventLoop().execute(handler::attached);
         }
@@ -152,8 +153,8 @@ public final class VanillaCompanion {
         actions.tickEnd();
         if (++ticks % STATS_INTERVAL_TICKS == 0) {
             service.sendPlayerFacts();
-            var any = service.anySession();
-            if (any != null) any.send(new ServerStats(platform.tps()));
+            var stats = new ServerStats(platform.tps());
+            for (BridgeSession session : service.readySessions()) session.send(stats);
         }
     }
 

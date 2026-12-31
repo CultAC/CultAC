@@ -1,0 +1,14 @@
+{
+  "server" : "duels-1",
+  "state" : "rolled-back",
+  "number" : 4,
+  "build" : "631",
+  "tookMillis" : 45,
+  "reasons" : {
+    "" : "The reload failed.",
+    "Simulation.threshold" : "It read back 0.001."
+  },
+  "skipped" : [ ],
+  "waiting" : { },
+  "kept" : [ ]
+}

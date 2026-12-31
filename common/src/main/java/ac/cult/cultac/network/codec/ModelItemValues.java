@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 
 /** Owned item values for every supported wire schema, including the native model version. */
 public final class ModelItemValues {
+    private static final NbtValue.Compound EMPTY_COMPOUND = new NbtValue.Compound(Map.of());
     private final WireValueDecoder decoder;
     private final ProtocolVersion version;
     private final WireValueDecoder.Registries registries;
@@ -87,8 +88,32 @@ public final class ModelItemValues {
         return decoder.item(version, input, registries, ModelNbtFactory.INSTANCE, later);
     }
 
-    /** The slot of the held stack {@code input} continues with, consumed, its count in {@code count}; -1 if none. */
-    private int held(ByteBuf input) {
+    /**
+     * As {@link #sentLater} for a reader of the item and count alone: the stack has no components, and those sent are
+     * stepped over without being decoded. Its held stacks are the cache's {@link ItemStackCache#itemsOnly}.
+     */
+    Supplier<SimItemStack> sentItemOnly(ByteBuf input) {
+        if (empty(input)) return new Pending(items.empty());
+        var itemsOnly = cache.itemsOnly();
+        itemsOnly.bind(decoder, version, items, generation.get());
+        int slot = held(itemsOnly, input);
+        if (slot >= 0) return new Pending(itemsOnly.stack(slot).copyWithCount(count));
+        int start = input.readerIndex();
+        var value = decoder.itemOnly(version, input);
+        if (value.count() <= 0) return new Pending(items.empty());
+        var stack = items.stack(key(value.id()), value.count(), ComponentPatch.EMPTY);
+        if (!stack.isEmpty()) {
+            int index = keyStart(input, start), end = input.readerIndex();
+            itemsOnly.put(input, index, end, stack.copy(), ItemStackCache.retained(end - index, null, null));
+        }
+        return new Pending(stack);
+    }
+
+    /**
+     * The slot of the stack held in {@code stacks} that {@code input} continues with, consumed, its count in {@code
+     * count}; -1 if none.
+     */
+    private int held(ItemStackCache stacks, ByteBuf input) {
         int start = input.readerIndex(), count = 0, index = start, next;
         do {
             if (index == input.writerIndex() || index - start == 5) return -1;
@@ -96,9 +121,9 @@ public final class ModelItemValues {
             count |= (next & 0x7f) << ((index++ - start) * 7);
         } while ((next & 0x80) != 0);
         if (count <= 0) return -1;
-        int slot = cache.find(input, index);
+        int slot = stacks.find(input, index);
         if (slot < 0) return -1;
-        input.readerIndex(index + cache.length(slot));
+        input.readerIndex(index + stacks.length(slot));
         this.count = count;
         return slot;
     }
@@ -127,7 +152,7 @@ public final class ModelItemValues {
         @Override
         public SimItemStack reuse(ByteBuf input) {
             if (empty(input)) return items.empty();
-            int slot = held(input);
+            int slot = held(cache, input);
             return slot < 0 ? null : cache.stack(slot).copyWithCount(count);
         }
 
@@ -155,7 +180,7 @@ public final class ModelItemValues {
         @Override
         public Supplier<SimItemStack> reuse(ByteBuf input) {
             if (empty(input)) return new Pending(items.empty());
-            int slot = held(input);
+            int slot = held(cache, input);
             if (slot < 0) return null;
             Object held = cache.held(slot);
             return new Counted(
@@ -399,37 +424,43 @@ public final class ModelItemValues {
     }
 
     public static ComponentPatch patch(WireValueDecoder.ItemValue value) {
-        var patch = ComponentPatch.fromNetwork(value.components(), value.componentLayouts());
-        if (value.componentEncodings().isEmpty()) return patch;
-        var encodings = new HashMap<String, ComponentWireEncoding>();
-        value.componentEncodings().forEach((key, encoding) -> encodings.put(key, encoding(encoding)));
-        return new ComponentPatch(patch.added().withWireEncodings(encodings), patch.removed());
+        byte[] components = value.components();
+        if (components == null) return ComponentPatch.EMPTY;
+        var rawEncodings = value.componentEncodings();
+        if (rawEncodings.isEmpty()) return ComponentPatch.fromNetwork(components, value.componentLayouts());
+        return ComponentPatch.fromNetwork(components, value.componentLayouts(), encodings(rawEncodings));
     }
 
     private static ComponentPatch patch(WireValueDecoder.DecodedItem<NbtValue> value) {
-        var patch = value.components() == null
-                ? ComponentPatch.EMPTY
-                : ComponentPatch.fromNbt(
-                        (NbtValue.Compound) value.components(),
-                        value.componentLayouts() == null
-                                ? new NbtValue.Compound(Map.of())
-                                : (NbtValue.Compound) value.componentLayouts());
-        if (value.componentEncodings().isEmpty()) return patch;
-        var encodings = new HashMap<String, ComponentWireEncoding>();
-        value.componentEncodings().forEach((key, encoding) -> encodings.put(key, encoding(encoding)));
-        return new ComponentPatch(patch.added().withWireEncodings(encodings), patch.removed());
+        if (value.components() == null) return ComponentPatch.EMPTY;
+        var layouts = value.componentLayouts() == null
+                ? EMPTY_COMPOUND
+                : (NbtValue.Compound) value.componentLayouts();
+        var rawEncodings = value.componentEncodings();
+        if (rawEncodings.isEmpty())
+            return ComponentPatch.fromNbt((NbtValue.Compound) value.components(), layouts);
+        return ComponentPatch.fromNbt((NbtValue.Compound) value.components(), layouts, encodings(rawEncodings));
+    }
+
+    private static Map<String, ComponentWireEncoding> encodings(
+            Map<String, WireValueDecoder.ComponentEncoding> raw) {
+        var encodings = HashMap.<String, ComponentWireEncoding>newHashMap(raw.size());
+        raw.forEach((key, encoding) -> encodings.put(key, encoding(encoding)));
+        return encodings;
     }
 
     private static ComponentWireEncoding encoding(WireValueDecoder.ComponentEncoding value) {
         if (value.items().isEmpty())
-            return ComponentWireEncoding.adopting(value.protocol(), value.bytes(), value.references(), Map.of());
-        var children = new HashMap<String, Map<String, ComponentWireEncoding>>();
+            return ComponentWireEncoding.adopting(
+                    value.protocol(), value.sharedBytes(), value.references(), Map.of());
+        var children = HashMap.<String, Map<String, ComponentWireEncoding>>newHashMap(value.items().size());
         value.items().forEach((slot, components) -> {
-            var encodings = new HashMap<String, ComponentWireEncoding>();
+            var encodings = HashMap.<String, ComponentWireEncoding>newHashMap(components.size());
             components.forEach((key, child) -> encodings.put(key, encoding(child)));
             children.put(slot, Map.copyOf(encodings));
         });
-        return ComponentWireEncoding.adopting(value.protocol(), value.bytes(), value.references(), children);
+        return ComponentWireEncoding.adopting(
+                value.protocol(), value.sharedBytes(), value.references(), Map.copyOf(children));
     }
 
     public SimItemStack item(WireValueDecoder.DecodedItem<NbtValue> value) {

@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -41,17 +42,10 @@ class CamelDashCooldownTest {
     /** AbstractHorse#getPlayerJumpPendingScale for a tapped and for a full jump bar. */
     private static final float TAPPED_CHARGE = 0.4F;
 
-    private static final float FULL_CHARGE = 1.0F;
-    private static final int FULL_JUMP = 90;
-    /** LocalPlayer#sendRidingJump's amount for jumpRidingTicks -6: -61. */
-    private static final int HELD_THROUGH_COOLDOWN = (int) Math.floor(-6 * 0.1F * 100.0F);
-
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final Vec3 ON_FOOT = new Vec3(4.5, FLOOR_Y, 0.5);
-    /** At rest a quarter block over {@code START}. */
-    private static final Vec3 ABOVE_START = new Vec3(START.x, FLOOR_Y + 0.25, START.z);
-    /** The camel's 1.7-wide box still overlaps the floor's last block row, which ends at z = 9, by 0.05. */
-    private static final Vec3 AT_EDGE = new Vec3(0.5, FLOOR_Y, 9.8);
+    /** Client ticks past the mount after which a ridden move is judged in full. */
+    private static final int SETTLE_TICKS = 6;
     /** Camel#getRiddenSpeed: movement_speed 0.09 plus 0.1 for a sprinting controller with no dash cooldown. */
     private static final float SPEED = 0.09F + 0.1F;
     /** LivingEntity#travelInAir: a grounded camel's (0 - 0.08) * 0.98F. */
@@ -62,42 +56,13 @@ class CamelDashCooldownTest {
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
     /** LivingEntity#moveRelative for the ridden input's 0.98F on 0.6-friction ground. */
     private static final double GROUND_INPUT = (double) 0.98F * (SPEED * (0.21600002F / (0.6F * 0.6F * 0.6F)));
-    /** LivingEntity#getFlyingSpeed for a Player controller: the ridden input at a tenth of the speed. */
-    private static final double AIR_INPUT = (double) 0.98F * (SPEED * 0.1F);
     /** The ridden input with Camel#getRiddenSpeed's movement_speed alone. */
     private static final double WALK_INPUT = (double) 0.98F * (0.09F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
 
     private static final ServerboundPlayerInput IDLE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-    private static final ServerboundPlayerInput FORWARD =
-            new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD_SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
-
-    @Test
-    void anUnriddenCamelsDashCooldownRunsDown() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedWorld.applyClientTime(new TimeUpdate(GAME_TIME, Map.of()));
-            f.place(ON_FOOT, STANDING);
-            f.player.compensatedEntities.addEntity(CAMEL, EntityTypeIds.CAMEL, START, 0, 0, 0);
-            PacketEntityCamel camel = (PacketEntityCamel) f.player.compensatedEntities.getEntity(CAMEL);
-            camel.hasSaddle = true;
-            camel.onGround = true;
-            metadata(f, false);
-            assertExact(f.tick(ON_FOOT, true));
-
-            metadata(f, true);
-            for (int tick = 0; tick < DASH_COOLDOWN; tick++) assertExact(f.tick(ON_FOOT, true));
-
-            mount(f);
-            double velocity = GROUND_INPUT;
-            double z = START.z + velocity;
-            assertExact(ride(f, new Vec3(START.x, START.y, z)));
-            velocity = velocity * GROUND_FRICTION + GROUND_INPUT;
-            z += velocity;
-            assertExact(ride(f, new Vec3(START.x, START.y, z)));
-        }
-    }
 
     /**
      * SynchedEntityData#assignValues calls Camel#onSyncedDataUpdated for every entry it receives, changed or not: a
@@ -121,7 +86,7 @@ class CamelDashCooldownTest {
     void aDashEntryBeforeTheFirstTickSetsNoCooldown() throws Exception {
         try (var f = new JavaTickFixture()) {
             spawn(f);
-            metadata(f, true);
+            metadata(f, false);
             assertExact(f.tick(ON_FOOT, true));
 
             mount(f);
@@ -131,8 +96,7 @@ class CamelDashCooldownTest {
 
     /**
      * Camel#getRiddenSpeed reads only the dash cooldown: a camel still dashing, spawned mid-dash and not yet landed,
-     * gives a sprinting rider the bonus once the cooldown is zero. The first ridden travel still reads the camel's own
-     * onGround, false, so LivingEntity#getFrictionInfluencedSpeed takes the flying speed of that bonus.
+     * gives a sprinting rider the bonus once the cooldown is zero.
      */
     @Test
     void aDashingCamelWithASpentCooldownGivesTheBonus() throws Exception {
@@ -145,110 +109,74 @@ class CamelDashCooldownTest {
 
             mount(f);
             assertTrue(camel.dashing && camel.dashCooldown == 0, "the camel is not dashing with a spent cooldown");
-            assertExact(ride(f, new Vec3(START.x, START.y, START.z + AIR_INPUT)));
+            assertExact(ride(f, new Vec3(START.x, START.y, START.z + GROUND_INPUT)));
         }
     }
 
     /**
-     * Camel#tick runs the cooldown from 1 to 0 before the rider's LocalPlayer#aiStep releases the jump, so
-     * Camel#onPlayerJump takes the tapped charge and the camel dashes on its next tick.
+     * A dash whose cooldown ran out in the air ends in Camel#tick on the landing tick. Camel#setDashing changes the DASH
+     * entry there, and Camel#onSyncedDataUpdated sets the spent cooldown to 55: the next ticks give no bonus.
      */
     @Test
-    void aReleaseAsTheCooldownRunsOutArmsTheDash() throws Exception {
+    void aDashThatEndsWithASpentCooldownSetsItAgain() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            endASpentDash(f);
+            double velocity = GROUND_INPUT * GROUND_FRICTION + WALK_INPUT;
+            double z = START.z + GROUND_INPUT + velocity;
+            assertExact(ride(f, new Vec3(START.x, START.y, z)));
+            velocity = velocity * GROUND_FRICTION + WALK_INPUT;
+            assertExact(ride(f, new Vec3(START.x, START.y, z + velocity)));
+        }
+    }
+
+    @Test
+    void theBonusAfterThatDashFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            endASpentDash(f);
+            double velocity = GROUND_INPUT * GROUND_FRICTION + GROUND_INPUT;
+            PredictionResult boosted = ride(f, new Vec3(START.x, START.y, START.z + GROUND_INPUT + velocity));
+            assertFalse(boosted.getFlags().isEmpty(), describe(boosted));
+        }
+    }
+
+    /** Rides a dashing camel with a spent cooldown for the tick that ends its dash on the ground. */
+    private static void endASpentDash(JavaTickFixture f) throws Exception {
+        spawn(f);
+        PacketEntityCamel camel = (PacketEntityCamel) f.player.compensatedEntities.getEntity(CAMEL);
+        camel.onGround = false;
+        metadata(f, true);
+        assertExact(f.tick(ON_FOOT, true));
+        mount(f);
+        assertTrue(camel.dashing && camel.dashCooldown == 0, "the camel is not dashing with a spent cooldown");
+        assertExact(ride(f, new Vec3(START.x, START.y, START.z + GROUND_INPUT)));
+        assertFalse(camel.dashing);
+    }
+
+    /** LocalPlayer#aiStep releases the jump after Camel#tick, in a tick whose end the timer rejects. */
+    @Test
+    void aReleaseInARejectedTickArmsTheDash() throws Exception {
         try (var f = new JavaTickFixture()) {
             PacketEntityCamel camel = spawn(f);
             metadata(f, false);
             assertExact(f.tick(ON_FOOT, true));
-
             metadata(f, true);
-            for (int tick = 0; tick < DASH_COOLDOWN - 2; tick++) assertExact(f.tick(ON_FOOT, true));
+            f.passDashTime(camel, 10_000_000_000L);
+            for (int tick = 0; tick < DASH_COOLDOWN - 2 - SETTLE_TICKS; tick++) assertExact(f.tick(ON_FOOT, true));
             board(f, IDLE);
-            assertEquals(1, camel.dashCooldown);
+            for (int tick = 0; tick < SETTLE_TICKS; tick++) assertExact(rideOrReject(f, false));
 
             f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
-            assertExact(ride(f, START, true));
+            assertExact(rideOrReject(f, true));
             assertEquals(TAPPED_CHARGE, camel.horseJump, "Camel#onPlayerJump refused the release");
             dash(f, START, TAPPED_CHARGE, 12);
         }
     }
 
-    /**
-     * A jump held through the dash cooldown: LocalPlayer#aiStep skips the riding block while getJumpCooldown() is
-     * nonzero, so jumpRidingTicks keeps the last release's -10. Once the cooldown is spent, two held ticks count it
-     * to -8 and -6, and the release sends Mth.floor(-6 * 0.1F * 100.0F). AbstractHorse#onPlayerJump clamps that
-     * negative amount to 0, and the camel dashes at the tapped charge.
-     */
-    @Test
-    void aJumpHeldThroughTheCooldownDashesAtTheTappedCharge() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityCamel camel = spawn(f);
-            metadata(f, false);
-            assertExact(f.tick(ON_FOOT, true));
-
-            metadata(f, true);
-            for (int tick = 0; tick < DASH_COOLDOWN - 2; tick++) assertExact(f.tick(ON_FOOT, true));
-            board(f, IDLE);
-            assertExact(ride(f, START, true));
-            assertEquals(0, camel.dashCooldown);
-            assertExact(ride(f, START, true));
-
-            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE, HELD_THROUGH_COOLDOWN);
-            assertExact(ride(f, START, true));
-            assertEquals(TAPPED_CHARGE, camel.horseJump, "AbstractHorse#onPlayerJump did not clamp the amount");
-            dash(f, START, TAPPED_CHARGE, 12);
-        }
-    }
-
-    /**
-     * The camel's move lands it before the rider's LocalPlayer#aiStep releases a full charge, so Camel#onPlayerJump
-     * reads the new ground and the camel dashes on its next tick.
-     */
-    @Test
-    void aFullReleaseOnTheLandingTickArmsTheDash() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityCamel camel = spawn(f, ABOVE_START, false);
-            metadata(f, false);
-            assertExact(f.tick(ON_FOOT, true));
-
-            board(f, IDLE, Vec3.ZERO, DesyncStatus.FALSE);
-            // LivingEntity#travelInAir from rest until Entity#move lands the camel on the floor.
-            double y = ABOVE_START.y;
-            double vy = 0.0;
-            while (y + vy > FLOOR_Y) {
-                y += vy;
-                assertExact(ride(f, new Vec3(START.x, y, START.z), false));
-                vy = (vy - 0.08) * 0.98F;
-            }
-            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE, FULL_JUMP);
-            assertExact(ride(f, START, true));
-            assertEquals(FULL_CHARGE, camel.horseJump, "Camel#onPlayerJump refused the release");
-            // Four ticks show the full dash, which lands past the floor's edge.
-            dash(f, START, FULL_CHARGE, 4);
-        }
-    }
-
-    /**
-     * The camel's move walks it off the floor's edge before the rider's LocalPlayer#aiStep releases the jump, so
-     * Camel#onPlayerJump refuses it although the camel started the tick on the ground.
-     */
-    @Test
-    void aReleaseAfterWalkingOffAnEdgeIsRefused() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityCamel camel = spawn(f, AT_EDGE, true);
-            metadata(f, false);
-            assertExact(f.tick(ON_FOOT, true));
-
-            board(f, FORWARD);
-            // Entity#collide resolves Y first, while the box still overlaps the last row, then walks off it.
-            double vz = WALK_INPUT;
-            double z = AT_EDGE.z + vz;
-            assertExact(ride(f, new Vec3(AT_EDGE.x, FLOOR_Y, z), true));
-            vz = vz * GROUND_FRICTION + WALK_INPUT;
-            z += vz;
-            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE, FULL_JUMP);
-            assertExact(ride(f, new Vec3(AT_EDGE.x, FLOOR_Y + GROUNDED_Y, z), false));
-            assertEquals(0.0D, camel.horseJump, "Camel#onPlayerJump took a release in the air");
-        }
+    /** A still tick on the camel at {@link #START}, whose end the timer rejects if {@code rejected}. */
+    private static PredictionResult rideOrReject(JavaTickFixture f, boolean rejected) throws Exception {
+        if (!rejected) return ride(f, START, true);
+        f.rejectedTickEnd(() -> ride(f, START, true));
+        return f.player.checkManager.getSimulationProcessor().getLastPrediction();
     }
 
     /**

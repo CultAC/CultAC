@@ -15,7 +15,6 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
     private boolean synthetic;
     private boolean acceptedTransactionResponse;
     private boolean teleportPositionResponse;
-    private boolean authoredTeleportResponse;
     private boolean answersTeleport;
     private boolean firstTeleportAcknowledgment;
     private boolean timerRejected;
@@ -53,7 +52,6 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
         releaseEvent();
         acceptedTransactionResponse = false;
         teleportPositionResponse = false;
-        authoredTeleportResponse = false;
         answersTeleport = false;
         firstTeleportAcknowledgment = false;
         timerRejected = false;
@@ -79,15 +77,6 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
 
     public void setTeleportPositionResponse(boolean response) {
         teleportPositionResponse = response;
-    }
-
-    /** A normally processed reply to a teleport CultAC emitted instead of the backend. */
-    public boolean isAuthoredTeleportResponse() {
-        return authoredTeleportResponse;
-    }
-
-    public void setAuthoredTeleportResponse(boolean response) {
-        authoredTeleportResponse = response;
     }
 
     /** An accept_teleportation that is the client's first answer to a player_position it was sent. */

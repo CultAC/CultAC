@@ -45,8 +45,9 @@ import org.jetbrains.annotations.Nullable;
  * cannot install builds answers {@value #OLD_LOADER}. With {@code --canary} the targeted proxy with the lowest id
  * other than the issuer installs first, and the others are sent the command only once it activated the build. Each
  * stage waits {@value #ACCEPT_MILLIS} ms for every instance to accept and at most {@value #STAGE_MILLIS} ms for the
- * install lines. A targeted issuer installs the build on itself only after the last stage's summary, as that install
- * retires the engine generation showing the stages.
+ * install lines, sending the command again within the accept window to the instances it has not heard from, as
+ * {@link NetCommands} does. A targeted issuer installs the build on itself only after the last stage's summary, as that
+ * install retires the engine generation showing the stages.
  */
 final class NetUpdates {
     static final String NAME = "update";
@@ -54,6 +55,8 @@ final class NetUpdates {
     static final String CANARY = "--canary";
     static final long ACCEPT_MILLIS = 10_000;
     static final long STAGE_MILLIS = 11 * 60_000;
+    /** How long an install keeps its engine after answering, so the repeats of its answer are sent. */
+    static final long HOLD_AFTER_ANSWER_MILLIS = NetCommands.REPEAT_MILLIS.getLast() + 1_000;
 
     static final String ACCEPTED = "update-accepted";
     static final String DONE = "update-done";
@@ -423,12 +426,11 @@ final class NetUpdates {
     }
 
     /**
-     * Runs a received update here: answers {@value #ACCEPTED} to {@code origin} at once, then completes with the install
-     * line once the loader's install ends. {@code by} is the sender's name.
+     * Runs a received update here: hands {@code accepted} the {@value #ACCEPTED} answer for {@code origin} at once, then
+     * completes with the install line once the loader's install ends. {@code by} is the sender's name.
      */
-    CompletionStage<Reply> run(String id, String origin, String by, List<String> args) {
-        return install(
-                args, by + " from " + origin, accepted -> service.send(origin, NetCommands.REPLY, accepted.toJson(id)));
+    CompletionStage<Reply> run(String origin, String by, List<String> args, Consumer<Reply> accepted) {
+        return install(args, by + " from " + origin, accepted);
     }
 
     /**
@@ -460,7 +462,7 @@ final class NetUpdates {
                         try {
                             result.complete(failure == null ? reply : refused(failure));
                         } finally {
-                            release.run();
+                            releaseAfterRepeats(release);
                         }
                     });
         } catch (RuntimeException | LinkageError failure) {
@@ -468,6 +470,19 @@ final class NetUpdates {
             result.complete(refused(failure));
         }
         return result;
+    }
+
+    /**
+     * Runs {@code release} once the repeats of the final answer have gone: they are sent from this engine, which stops
+     * once an update that activated another releases it.
+     */
+    private static void releaseAfterRepeats(Runnable release) {
+        try {
+            CompletableFuture.delayedExecutor(HOLD_AFTER_ANSWER_MILLIS, TimeUnit.MILLISECONDS)
+                    .execute(release);
+        } catch (RuntimeException rejected) {
+            release.run();
+        }
     }
 
     /** The answer for the loader's install {@code line} of build {@code number}. */
@@ -511,6 +526,8 @@ final class NetUpdates {
         String summary;
         /** Guarded by {@code this}. */
         final Set<String> heard = new TreeSet<>();
+        /** Each instance's last non-final answer, shown once; guarded by {@code this}. */
+        final Map<String, Reply> shown = new java.util.HashMap<>();
         /** Guarded by {@code this}. */
         final Map<String, Reply> finals = new TreeMap<>();
         /** Guarded by {@code this}. */
@@ -569,7 +586,30 @@ final class NetUpdates {
             }
             JsonObject body = body();
             for (String instance : expected) service.send(instance, NetCommands.CMD, body);
+            for (int i = 0; i < NetCommands.RESEND_MILLIS.size(); i++) {
+                long delay = NetCommands.RESEND_MILLIS.get(i);
+                if (delay >= ACCEPT_MILLIS) break;
+                int attempt = i + 2;
+                try {
+                    worker.schedule(() -> resend(body, attempt), delay, TimeUnit.MILLISECONDS);
+                } catch (RejectedExecutionException stopped) {
+                    break;
+                }
+            }
             return done;
+        }
+
+        /** Sends the command again to the instances not heard from, while it waits for them to accept. */
+        private void resend(JsonObject body, int attempt) {
+            List<String> silent = new ArrayList<>();
+            synchronized (this) {
+                if (finished || !accepting) return;
+                for (String instance : expected) if (!heard.contains(instance)) silent.add(instance);
+            }
+            if (silent.isEmpty()) return;
+            JsonObject again = body.deepCopy();
+            again.addProperty(NetCommands.ATTEMPT, attempt);
+            for (String instance : silent) service.send(instance, NetCommands.CMD, again);
         }
 
         /** Ends this stage unsent: the service is stopping. */
@@ -613,6 +653,7 @@ final class NetUpdates {
             synchronized (this) {
                 if (finished || !expected.contains(from) || finals.containsKey(from)) return;
                 heard.add(from);
+                if (!reply.last() && reply.equals(shown.put(from, reply))) return;
                 sender.sendMessage(NetCommands.line(sender, from, reply));
                 if (reply.last()) finals.put(from, reply);
                 complete = complete();

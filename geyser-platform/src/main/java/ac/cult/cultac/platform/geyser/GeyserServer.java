@@ -46,6 +46,16 @@ final class GeyserServer implements PlatformServer {
             public @Nullable BridgeSession session(@Nullable PlatformPlayer subject, ServerCapability capability) {
                 return subject instanceof GeyserPlayer player ? player.bridge(capability) : null;
             }
+
+            @Override
+            public boolean connected(UUID player) {
+                return GeyserApi.api().isBedrockPlayer(player);
+            }
+
+            @Override
+            public String serverOf(UUID player) {
+                return GeyserBridge.serverName();
+            }
         });
     }
 
@@ -70,9 +80,30 @@ final class GeyserServer implements PlatformServer {
     }
 
     @Override
+    public boolean routes(String command) {
+        return commands.routes(command);
+    }
+
+    @Override
+    public boolean reaches(String command, UUID player) {
+        return commands.reaches(command, player);
+    }
+
+    @Override
+    public CompletableFuture<CommandOutcome> runCommand(Sender sender, String command, UUID player) {
+        return commands.run(sender, command, player);
+    }
+
+    @Override
     public CompletableFuture<CommandOutcome> runCommand(
-            Sender sender, String command, @Nullable PlatformPlayer subject) {
-        return commands.run(sender, command, subject);
+            Sender sender,
+            String command,
+            UUID player,
+            @Nullable PlatformPlayer subject,
+            AbstractCheck check,
+            double violations,
+            String verbose) {
+        return commands.run(sender, command, player, subject, check, violations, verbose);
     }
 
     @Override

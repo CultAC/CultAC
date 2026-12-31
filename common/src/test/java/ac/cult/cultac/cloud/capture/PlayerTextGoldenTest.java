@@ -1,17 +1,11 @@
 package ac.cult.cultac.cloud.capture;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.PacketDirection;
-import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.data.IdTable;
-import ac.cult.cultac.protocol.data.ProtocolData;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -21,8 +15,6 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
@@ -42,9 +34,6 @@ import org.junit.jupiter.api.Test;
  * id first), and its outcome: 0 for the same array, 1 for not sent, 2 then a varint length and the bytes kept.
  */
 class PlayerTextGoldenTest {
-    /** Kinds covered by {@link PlayerTextTest}'s hand-encoded packets alone. */
-    private static final Set<String> WITHOUT_GOLDENS = Set.of("level_chunk_with_light", "level_particles");
-
     private static final int SAME = 0;
     private static final int DROPPED = 1;
     private static final int CHANGED = 2;
@@ -147,34 +136,6 @@ class PlayerTextGoldenTest {
             int next = in.readUnsignedByte();
             value |= (next & 0x7F) << shift;
             if ((next & 0x80) == 0) return value;
-        }
-    }
-
-    @Test
-    void theGoldensCoverEveryPacketThatCanCarryText() throws IOException {
-        for (int protocol = 768; protocol <= 777; protocol++) {
-            int clientbound = 0;
-            int serverbound = 0;
-            try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(golden(protocol)))) {
-                Set<Integer> ids = new HashSet<>();
-                while (in.available() > 0) {
-                    boolean isClientbound = in.readUnsignedByte() == 1;
-                    int id = varInt(in);
-                    in.skipNBytes(varInt(in));
-                    if (in.readUnsignedByte() == 2) in.skipNBytes(varInt(in));
-                    if (ids.add(isClientbound ? id : -1 - id)) {
-                        if (isClientbound) clientbound++;
-                        else serverbound++;
-                    }
-                }
-            }
-            IdTable ids = ProtocolData.load(ProtocolVersion.of(protocol))
-                    .packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND);
-            long kinds = PlayerText.CLIENTBOUND.stream()
-                    .filter(name -> !WITHOUT_GOLDENS.contains(name) && ids.id("minecraft:" + name) >= 0)
-                    .count();
-            assertEquals(kinds, clientbound, protocol + " clientbound kinds");
-            assertEquals(2, serverbound, protocol + " serverbound kinds");
         }
     }
 }

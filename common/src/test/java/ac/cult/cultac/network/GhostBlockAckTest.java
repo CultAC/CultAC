@@ -199,12 +199,10 @@ class GhostBlockAckTest {
                 setup.place(supports.get(i), i + 1);
                 setup.endTick();
             }
-            // The acknowledgements arrive together after the stall, with no block the server placed before them.
+            // The acknowledgements arrive together after the stall; the client has not answered their ping yet.
             setup.fixture.user.write(new ClientboundBlockChangedAck(10));
             List<Object> firstAck = setup.output();
-            for (int i = 0; i < supports.size(); i++) {
-                assertEquals(state(i < 10 ? "air" : "stone"), setup.world(supports.get(i).above()));
-            }
+            for (BlockPos support : supports) assertEquals(state("stone"), setup.world(support.above()));
 
             setup.confirm(firstAck);
             for (int i = 0; i < supports.size(); i++) {

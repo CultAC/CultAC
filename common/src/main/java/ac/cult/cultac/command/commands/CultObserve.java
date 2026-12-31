@@ -5,6 +5,8 @@ import static ac.cult.cultac.manager.config.BaseConfigManager.OBSERVE_ONLY_KEY;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.command.BuildableCommand;
 import ac.cult.cultac.manager.config.BaseConfigManager;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
+import ac.cult.cultac.manager.config.managed.RevisionStore;
 import ac.cult.cultac.manager.config.update.ConfigPatcher;
 import ac.cult.cultac.manager.config.update.ConfigPatcher.NodePosition;
 import ac.cult.cultac.manager.config.update.ConfigPatcher.PendingChange;
@@ -48,7 +50,7 @@ public class CultObserve implements BuildableCommand {
     }
 
     private void handleStatus(@NotNull CommandContext<Sender> context) {
-        String source = "from " + OBSERVE_ONLY_KEY + " in config.yml";
+        String source = fromWebsite() ? "from the cloud portal" : "from " + OBSERVE_ONLY_KEY + " in config.yml";
         context.sender().sendMessage(MessageUtil.miniMessage("%prefix% &f" + mode() + " &7(" + source + ")"));
     }
 
@@ -66,7 +68,7 @@ public class CultObserve implements BuildableCommand {
                         })));
     }
 
-    /** Writes {@code observe-only} and reloads. */
+    /** Writes {@code observe-only} and reloads with it as the newest word, over the website's. */
     static CompletableFuture<Outcome> switchTo(
             boolean observeOnly, File config, Supplier<CompletableFuture<Boolean>> reload) {
         Path path = config.toPath();
@@ -87,15 +89,20 @@ public class CultObserve implements BuildableCommand {
                 return CompletableFuture.completedFuture(restore(path, original, null));
             }
         }
+        Runnable websiteBack = RevisionStore.at(path.getParent()).staffSet(OBSERVE_ONLY_KEY, Long.MAX_VALUE);
         CompletableFuture<Boolean> reloaded;
         try {
             reloaded = reload.get();
         } catch (RuntimeException failure) {
             LogUtil.error("Failed to switch " + OBSERVE_ONLY_KEY + " in " + config, failure);
+            websiteBack.run();
             return CompletableFuture.completedFuture(restore(path, original, switched));
         }
-        return reloaded.exceptionally(throwable -> false)
-                .thenApply(ok -> ok ? Outcome.APPLIED : restore(path, original, switched));
+        return reloaded.exceptionally(throwable -> false).thenApply(ok -> {
+            if (ok) return Outcome.APPLIED;
+            websiteBack.run();
+            return restore(path, original, switched);
+        });
     }
 
     // A file left ahead of the live mode would put the next hot-swapped generation in the other mode. A file that no
@@ -140,6 +147,12 @@ public class CultObserve implements BuildableCommand {
         Path directory =
                 host == null ? CultAPI.INSTANCE.getGrimPlugin().getDataFolder().toPath() : host.directory();
         return directory.resolve("config.yml").toFile();
+    }
+
+    private static boolean fromWebsite() {
+        return CultAPI.INSTANCE.getConfigManager().getConfig() instanceof ConfigManagerFileImpl files
+                && files.managed() != null
+                && files.managed().settings().containsKey(OBSERVE_ONLY_KEY);
     }
 
     private static String mode() {

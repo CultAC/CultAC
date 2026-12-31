@@ -9,6 +9,7 @@ public class TickInventory implements Tickable {
     @Override
     public void tick() {
         for (CultPlayer player : CultAPI.INSTANCE.getPlayerDataManager().getEntries()) {
+            if (player.inLobby()) continue;
 
             CorrectingPlayerInventoryStorage correcting = (CorrectingPlayerInventoryStorage)
                     player.getInventory().inventory.getInventoryStorage();

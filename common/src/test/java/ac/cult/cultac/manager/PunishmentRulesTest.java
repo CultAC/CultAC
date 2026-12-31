@@ -10,6 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PunishmentRulesTest {
     @Test
@@ -29,6 +31,42 @@ class PunishmentRulesTest {
                 first.commands());
         assertEquals(60, first.removeViolationsAfter());
         assertEquals(300, rules.groups().get(1).removeViolationsAfter());
+    }
+
+    /** A build from before these entries reads the older files as if nobody had written them, and so does this one. */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3, 4, 5})
+    void entriesForOneCheckMeanSomethingOnlyInAFileThatMayHaveThem(int nameVersion) {
+        Map<String, Object> minimum = group(List.of("Alpha"), List.of("1:0 ban %player%"), 60);
+        minimum.put("minimum-checks", 2);
+        List<Object> groups = List.of(
+                group(List.of("=Alpha", "=cloud:AimAssist 1", "!Beta"), List.of("1:0 ban %player%"), null),
+                group(List.of("Alpha", "!=AlphaB"), List.of("1:0 ban %player%", "1:1 [alert]"), null),
+                group(List.of("Cloud", "!=cloud:AimAssist 1"), List.of("1:0 ban %player%"), null),
+                minimum,
+                group(List.of("Gamma"), List.of("1:0 kick %player%"), null));
+        PunishmentRules rules = PunishmentRules.parse(groups, nameVersion);
+        assertNull(rules.failure());
+        List<Integer> commands =
+                rules.groups().stream().map(group -> group.commands().size()).toList();
+        assertEquals(List.of(1, 2, 1, 1, 1), commands);
+        PunishmentRules.Group excluding = rules.groups().get(1);
+        PunishmentRules.Group cloud = rules.groups().get(2);
+        assertEquals(List.of("alpha", "!=alphab"), excluding.selectors());
+        boolean exact = nameVersion == 5;
+        assertEquals(exact ? 2 : 1, rules.groups().get(3).minimumChecks());
+        assertEquals(exact, rules.groups().getFirst().holds("alpha", null));
+        assertEquals(!exact, excluding.holds("alphab", null));
+        assertTrue(excluding.holds("alphabet", null));
+        assertEquals(!exact, cloud.holds("cloudcombat", null, "aimassist 1"));
+        assertEquals(exact, rules.groups().getFirst().holdsExactCloudChecks());
+        assertEquals(exact, rules.groups().getFirst().holds("cloudcombat", null, "aimassist 1"));
+        assertEquals(exact, rules.groups().getFirst().namesCloudCheck("aimassist 1"));
+        for (PunishmentRules.Group group : List.of(rules.groups().getFirst(), excluding, cloud))
+            assertEquals(exact, group.exact());
+        assertFalse(rules.groups().getLast().exact(), "it is the same group in every version");
+        minimum.put("minimum-checks", "many");
+        assertEquals(!exact, PunishmentRules.parse(groups, nameVersion).failure() == null);
     }
 
     @Test
@@ -61,6 +99,54 @@ class PunishmentRulesTest {
         assertFalse(PunishmentRules.holds(selectors, "alphab", null));
         assertTrue(PunishmentRules.holds(List.of("gamma"), "other", "gammaa"));
         assertFalse(PunishmentRules.holds(selectors, null, "alpha"));
+    }
+
+    @Test
+    void anEntryAfterAnEqualsSignMatchesOnlyThatWholeName() {
+        List<String> selectors = PunishmentRules.parse(List.of(group(List.of("=PlayerReach"), List.of(), null)))
+                .groups()
+                .getFirst()
+                .selectors();
+        assertTrue(PunishmentRules.holds(selectors, "playerreach", null));
+        assertFalse(PunishmentRules.holds(selectors, "bplayerreach", null));
+        assertFalse(PunishmentRules.holds(selectors, "playerreachb", null));
+        assertFalse(PunishmentRules.holds(selectors, "other", "playerreach"));
+        assertFalse(PunishmentRules.holds(List.of("reach", "!=playerreach"), "playerreach", null));
+        assertTrue(PunishmentRules.holds(List.of("reach", "!=playerreach"), "bplayerreach", null));
+        assertFalse(PunishmentRules.holds(List.of("="), "playerreach", null));
+    }
+
+    @Test
+    void anExclusionOfExactlyOneCheckRemovesItHoweverOftenItIsSelected() {
+        List<String> selectors = List.of("player", "reach", "!=playerreach");
+        assertFalse(PunishmentRules.holds(selectors, "playerreach", null));
+        assertTrue(PunishmentRules.holds(selectors, "bplayerreach", null));
+        assertTrue(PunishmentRules.holds(selectors, "entityreach", "playerreach"));
+        assertFalse(PunishmentRules.holds(List.of("!=playerreach", "=playerreach"), "playerreach", null));
+    }
+
+    @Test
+    void anEntryForExactlyOneCloudCheckMatchesOnlyFlagsOfIt() {
+        PunishmentRules.Group group = PunishmentRules.parse(
+                        List.of(group(List.of("=cloud:AimAssist 1", "Timer"), List.of(), null)))
+                .groups()
+                .getFirst();
+        assertTrue(group.holdsExactCloudChecks());
+        assertTrue(group.holds("cloudcombat", "unknown", "aimassist 1"));
+        assertFalse(group.holds("cloudcombat", "unknown", "aimassist 11"));
+        assertFalse(group.holds("cloudcombat", "unknown", null));
+        assertFalse(group.holds("cloudcombat", "unknown"));
+        assertFalse(group.holds("cloud:aimassist 1", null));
+        assertTrue(group.holds("timer", null));
+
+        PunishmentRules.Group rest = PunishmentRules.parse(
+                        List.of(group(List.of("Cloud", "!=cloud:AimAssist 1"), List.of(), null)))
+                .groups()
+                .getFirst();
+        assertFalse(rest.holdsExactCloudChecks());
+        assertTrue(rest.holds("cloudcombat", "unknown"));
+        assertTrue(rest.holds("cloudcombat", "unknown", "killaura 2"));
+        assertFalse(rest.holds("cloudcombat", "unknown", "aimassist 1"));
     }
 
     @Test

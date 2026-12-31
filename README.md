@@ -8,18 +8,19 @@ with a custom bytebuffer-based networking pipeline, replaces the 2.0 prediction 
 with the 3.0 simulation engine written by DefineOutside in early 2023, and adds a dedicated Bedrock simulation engine bridged
 through Geyser.
 
+This is a modified version of Grim (https://github.com/GrimAnticheat/Grim), changed by CultAC since September 1, 2026.
+
 Discord: https://discord.gg/nyeVp7UFau
 
 ## Compatibility
 
 
-* Java client support: 1.21.2 through 26.4
+* Java client support: 1.21.2 through 26.4.1
   * Older clients are not supported and are disconnected when they join (observe-only lets them join uninspected)
 * Paper 1.21.2, 1.21.11, 26.2, 26.3, or 26.4.
 * Velocity; see the [CultAC Companion](paper-companion/README.md) for backend servers behind the Velocity plugin or the
   Geyser extension (Paper, Fabric and Sponge)
-* Fabric 26.2, 26.3 or 26.4 dedicated servers, with Fabric API
-  (`fabric-bootstrap/build/libs/CultAC-fabric.jar` in `mods/`)
+* Fabric 26.2, 26.3 or 26.4 dedicated servers, with Fabric API (`fabric-bootstrap/build/libs/CultAC-fabric.jar` in `mods/`)
 * Sponge API 20 (SpongeVanilla 26.2 or 26.3; `sponge-bootstrap/build/libs/CultAC-sponge.jar` in `mods/`)
 * Any Geyser (Standalone, Spigot, Velocity, Fabric, ...) as a Geyser extension
   (`geyser-bootstrap/build/libs/CultAC-geyser-extension.jar` in Geyser's `extensions/`); it inspects Bedrock players only
@@ -77,6 +78,87 @@ migration schema names remain unchanged for compatibility.
 CultAC can upload captured play to an intake service for analysis. The upload is off until configured;
 [Cloud upload](docs/cloud-upload.md) says what it sends, how to configure it and what it costs.
 
+On a Velocity proxy, the companion's `lobby: true` turns off checks and simulation for players on its server;
+[Lobby servers](docs/lobby-servers.md) says what stops and what keeps running.
+
+Set `observe-only: true` in `config.yml` to flag and alert without changing gameplay: no kicks of CultAC's own, no
+setbacks, no cancelled or rewritten packets, no block or inventory resyncs and no health spoofing. The commands of
+`punishments.yml` and cloud bans have a switch of their own, `pause-punishments: true` or `/cult net all punish off`,
+and run in observe-only mode too.
+Teleports the server sends are left to the server, even when the client ends up elsewhere. A player who
+answers no ping within `max-transaction-time` is let go instead of disconnected, and on Velocity a client on
+an unsupported version, a Bedrock client without Geyser, or a player whose connection cannot be attached joins
+uninspected. The server receives every packet exactly as the client sent it: what a check, crash protection,
+movement integrity, `max-clicks-per-tick` or the plugin message limit would cancel, rewrite or drop is still
+inspected and flagged, then forwarded unchanged, and a client past `packet-spam-threshold` is logged once
+instead of disconnected. `/cult observe <on|off>` (`cult.observe`) writes the key and reloads;
+bare `/cult observe` shows the mode. Observe-only still does the following:
+
+* CultAC sends its own pings, bundled with the packets they follow, and withholds the pong that answers one;
+* a non-finite rotation from the server is sent as 0, and the player's own pose metadata is stripped;
+* the Bedrock movement bridge, including disconnecting a session whose bridge hooks fail;
+* while staff `/cult spectate`, their spectator game mode is hidden from the tab list, and staff
+  `/cult spectate` and `/cult debug` actions run;
+* clicks on CultAC's own menus, such as `/cult label`, are kept from the server;
+* on Velocity, client plugin messages on `cultac:bridge` are dropped, and while a bridge secret resolves each
+  player's backend connection is greeted on that channel once it reaches play; `bridge.enabled: false` sends
+  nothing on it.
+
+## Updating without a restart
+
+Install `bukkit/build/libs/CultAC-paper.jar` on Paper,
+`velocity-bootstrap/build/libs/CultAC-velocity.jar` on Velocity, or the Fabric, Sponge or Geyser jar above once to
+enable the loader.
+The native plugin stays loaded while each anticheat generation runs in its own classloader.
+
+1. Copy a compatible plugin release or runtime jar into the plugin data directory's `updates/` folder
+   (`plugins/CultAC/updates/` on Paper, `plugins/cultac/updates/` on Velocity, `config/cultac/updates/` on Fabric
+   and Sponge, `extensions/cultac/updates/` on Geyser).
+2. Run `/cult update <filename.jar>` with `cult.update` permission.
+3. Run `/cult runtimes` with `cult.runtimes` permission to see current and draining generations.
+
+### Numbered builds on Velocity
+
+Three branches publish builds, from most to least proven: `main`, `experimental` and `dev`. Their builds belong to the
+channels `stable`, `experimental` and `dev`: main's channel is called stable. Changes land on `dev`, are promoted to
+`experimental` as soon as they are approved and their tests pass, and later to `main`, by pull request. Every push to one of them is built as build N and published as the
+GitHub release `build-N`, with `cultac-velocity.jar`, `cultac-bukkit.jar`, `cultac-fabric.jar`, `cultac-sponge.jar`,
+`cultac-geyser-extension.jar`, the companions (`cultac-companion.jar` for Paper, `cultac-companion-fabric.jar`,
+`cultac-companion-sponge.jar`) and a signed `manifest.json`. The manifest and `/cult update <N>` cover the Velocity
+jar; install the others by hand. Stable builds are full releases, the newest marked latest; the others are prereleases.
+The version reads `0.1.0-b<N>-<channel>-<commit>`. From the proxy console, or with `cult.update` permission:
+
+* `/cult update <N>` installs build N without a restart;
+* `/cult update latest [channel]` installs the newest build of a channel, by default the channel of the jar the proxy started from;
+* `/cult update builds [channel]` lists the newest builds and marks the running one;
+* `/cult update <filename.jar>` still installs a jar from the `updates/` folder.
+
+The loader downloads the manifest and its Ed25519 signature from the release, verifies the signature, then downloads
+the jar from the same release, checking its size and sha256, and hot-swaps it. A build that needs another loader
+version is refused with "needs a proxy restart"; install its jar and restart. Each install ends in one console line,
+such as `b141 → b142 (stable abc1234), 3 players draining`. Players move to the new build on their next server switch or
+reconnect.
+
+The installed build number is kept in a state file. On the next start, the loader fetches and verifies that build
+before it activates a runtime, for at most 25 seconds, and starts the bundled build after one warning if that fails.
+Installing a jar with `/cult update <filename.jar>` forgets the number.
+
+The settings live in the `update` section of the plugin's `config.yml`. `CULTAC_UPDATE_TOKEN` wins over
+`update.token` when set and not blank.
+
+| Key | Default |
+| --- | --- |
+| `update.token` | none; sent only to `api.github.com`, which allows 60 anonymous requests an hour |
+| `update.webhook` | none; a Discord-style webhook that receives each install line |
+| `update.state-file` | `update-state.json` in the plugin data directory |
+| `update.build` | none; the build to start on boot while the state file names none, or `latest` / `latest:<channel>` to start the newest build of the bundled jar's channel, or of `<channel>`, on every boot whatever the state file names; a channel is its branch's name except main's `stable`, a boot never starts a build older than the bundled one, and a `/cult update` install lasts until the next boot (turning follow off later starts the last build it installed) |
+
+```yaml
+update:
+  webhook: ""
+  build: 142
+```
+
 ## Compiling From Source
 
 Install JDK 25 and Git, and set `JAVA_HOME` to the JDK 25 installation.
@@ -96,8 +178,7 @@ separately; [Geyser's mappings-generator](https://github.com/GeyserMC/mappings-g
     * Tridents, elytra, slime, honey, water, lava, bubble columns, etc. all match bedrock client
   * Machine generated based upon replaying bedrock packets sequences thousands of times, human validated
   * Listens to bedrock packets directly to increase accuracy
-  * Supports all client-sided bedrock vehicles such as boats and horses
-* Reach, hitbox, and visibility checks for bedrock players
+  * Supports client-sided bedrock vehicles such as boats and horses
 * Chunk section deduplication. Only one copy per unique chunk section is stored reducing memory usage in common areas.
   * Copy on write on shared chunk sections preserves packet-based blocks, version differences, and latency differences
   * Servers with many players in one area will see a substantial memory decrease
@@ -117,6 +198,10 @@ separately; [Geyser's mappings-generator](https://github.com/GeyserMC/mappings-g
 ## What's not done
 * Few additional checks compared to upstream Grim 2.0, the focus is on the bedrock and 3.0 simulation engine
 * Extensive bedrock validation
+* Some bedrock actions such as riptide aren't perfect, and some feature from the most recent versions of the game aren't implemented
+* Reach support for bedrock players. The basis is the same as Java, but Geyser and Bedrock clients change a bunch of small things.
+* Validation for non-latest bedrock versions.
+* Validation on a variety of bedrock platforms, the primary target was bedrock clients running on Android via Linux
 * Validation for bedrock block placing, breaking, interactions etc, especially on touchscreen
 
 ## Cult Supremacy
@@ -178,58 +263,3 @@ What makes Cult stand out against other anticheats?
 
 * All systems are designed to be highly secure and mathematically impossible to bypass
 * For example, the prediction engine knows all possible movements and cannot be bypassed
-
-## Updating without a restart
-
-Install `bukkit/build/libs/CultAC-paper.jar` on Paper,
-`velocity-bootstrap/build/libs/CultAC-velocity.jar` on Velocity, or the Fabric, Sponge or Geyser jar above once to
-enable the loader.
-The native plugin stays loaded while each anticheat generation runs in its own classloader.
-
-1. Copy a compatible plugin release or runtime jar into the plugin data directory's `updates/` folder
-   (`plugins/CultAC/updates/` on Paper, `plugins/cultac/updates/` on Velocity, `config/cultac/updates/` on Fabric
-   and Sponge, `extensions/cultac/updates/` on Geyser).
-2. Run `/cult update <filename.jar>` with `cult.update` permission.
-3. Run `/cult runtimes` with `cult.runtimes` permission to see current and draining generations.
-
-### Numbered builds on Velocity
-
-Three branches publish builds, from most to least proven: `main`, `experimental` and `dev`. Their builds belong to the
-channels `stable`, `experimental` and `dev`: main's channel is called stable. Changes land on `dev` and are promoted to
-`experimental`, then `main`. Every push to one of them is built as build N and published as the
-GitHub release `build-N`, with `cultac-velocity.jar`, `cultac-bukkit.jar`, `cultac-fabric.jar`, `cultac-sponge.jar`,
-`cultac-geyser-extension.jar`, the companions (`cultac-companion.jar` for Paper, `cultac-companion-fabric.jar`,
-`cultac-companion-sponge.jar`) and a signed `manifest.json`. The manifest and `/cult update <N>` cover the Velocity
-jar; install the others by hand. Stable builds are full releases, the newest marked latest; the others are prereleases.
-The version reads `0.1.0-b<N>-<channel>-<commit>`. From the proxy console, or with `cult.update` permission:
-
-* `/cult update <N>` installs build N without a restart;
-* `/cult update latest [channel]` installs the newest build of a channel, by default the channel of the jar the proxy started from;
-* `/cult update builds [channel]` lists the newest builds and marks the running one;
-* `/cult update <filename.jar>` still installs a jar from the `updates/` folder.
-
-The loader downloads the manifest and its Ed25519 signature from the release, verifies the signature, then downloads
-the jar from the same release, checking its size and sha256, and hot-swaps it. A build that needs another loader
-version is refused with "needs a proxy restart"; install its jar and restart. Each install ends in one console line,
-such as `b141 → b142 (stable abc1234), 3 players draining`. Players move to the new build on their next server switch or
-reconnect.
-
-The installed build number is kept in a state file. On the next start, the loader fetches and verifies that build
-before it activates a runtime, for at most 10 seconds, and starts the bundled build after one warning if that fails.
-Installing a jar with `/cult update <filename.jar>` forgets the number.
-
-The settings live in the `update` section of the plugin's `config.yml`. `CULTAC_UPDATE_TOKEN` wins over
-`update.token` when set and not blank.
-
-| Key | Default |
-| --- | --- |
-| `update.token` | none; sent only to `api.github.com`, which allows 60 anonymous requests an hour |
-| `update.webhook` | none; a Discord-style webhook that receives each install line |
-| `update.state-file` | `update-state.json` in the plugin data directory |
-| `update.build` | none; the build to start on boot while the state file names none, or `latest` / `latest:<channel>` to start the newest build of the bundled jar's channel, or of `<channel>`, on every boot whatever the state file names; a channel is its branch's name except main's `stable`, a boot never starts a build older than the bundled one, and a `/cult update` install lasts until the next boot (turning follow off later starts the last build it installed) |
-
-```yaml
-update:
-  webhook: ""
-  build: 142
-```

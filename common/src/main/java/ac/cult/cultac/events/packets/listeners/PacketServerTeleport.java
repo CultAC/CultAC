@@ -2,7 +2,6 @@ package ac.cult.cultac.events.packets.listeners;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
-import ac.cult.cultac.manager.player.setback.JavaTeleportTracker;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -16,17 +15,19 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
-import ac.cult.cultac.utils.data.TeleportData;
-import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 
 public class PacketServerTeleport {
-    private static final double MOVE_VEHICLE_SNAP_EPSILON = 1.0E-5F;
+    private static final double MOVE_VEHICLE_SNAP_EPSILON = 1.0E-5D;
     // Mth#RAD_TO_DEG: Entity#lookAt multiplies the double arctangent by this float.
     private static final float RAD_TO_DEG = 180.0F / (float) Math.PI;
 
@@ -41,10 +42,8 @@ public class PacketServerTeleport {
             // Geyser's Java acknowledgement does not prove Bedrock processed the teleport.
             return;
         }
-        TeleportData sent = player.getSetbackTeleportUtil().javaTeleports().takeTeleportAcknowledgment(ack.id());
-        event.setAuthoredTeleportResponse(sent != null && sent.isAuthored());
-        event.setFirstTeleportAcknowledgment(JavaTeleportTracker.firstAcknowledgment(sent));
-        player.getSetbackTeleportUtil().javaTeleports().teleportAnswered(ack.id(), ack.position() != null);
+        event.setFirstTeleportAcknowledgment(
+                player.getSetbackTeleportUtil().javaTeleports().teleportAnswered(ack.id(), ack.position() != null));
         // The wire packet is ID-only through 26.2 and carries position in
         // 26.3. The transport preserves the intercepted endpoint's wire format.
         if (ack.position() == null) {
@@ -69,6 +68,8 @@ public class PacketServerTeleport {
             event.replace(new ServerboundAcceptTeleportation(
                     ack.id(), new Vec3d(forwarded.x, forwarded.y, forwarded.z), ack.yaw(), ack.pitch()));
         }
+        if (accepted.isMatchedTeleportPosition()) player.compensatedEntities.onAcceptedPosition();
+        player.checkManager.getSimulationProcessor().getUnsentLook().teleportAnswered(accepted.getTeleportData());
         CheckManagerListener.applyTeleportResponse(player, accepted, ack.yaw(), ack.pitch());
     }
 
@@ -94,6 +95,9 @@ public class PacketServerTeleport {
         int transaction = proof == null ? player.lastTransactionSent.get() : proof.transaction();
         // The next Rot carries the look only if no client tick runs between the packet and its proof.
         if (proof != null && !event.isInsideBundle()) event.bundle();
+        Runnable followDisplay =
+                packet.atEntity() ? player.compensatedEntities.displays.follow(packet.entityId()) : null;
+        if (followDisplay != null) player.latencyUtils.addRealTimeTask(transaction, followDisplay);
         player.latencyUtils.addRealTimeTask(transaction, () -> applyLookAt(player, packet));
     }
 
@@ -103,15 +107,17 @@ public class PacketServerTeleport {
      * of it, and at the sent point when the client has none.
      */
     private static void applyLookAt(CultPlayer player, ClientboundPlayerLookAt packet) {
+        player.serverTurns++;
         player.horseMountLook.clear();
+        Vec3 from = player.pickPosition();
         double targetX = packet.x();
         double targetY = packet.y();
         double targetZ = packet.z();
         if (packet.atEntity()) {
             if (packet.entityId() == player.entityID) {
-                targetX = player.x;
-                targetY = player.y + (packet.toEyes() ? player.getEyeHeight() : 0.0);
-                targetZ = player.z;
+                targetX = from.x;
+                targetY = from.y + (packet.toEyes() ? player.getEyeHeight() : 0.0);
+                targetZ = from.z;
             } else {
                 PacketEntity entity = player.compensatedEntities.getEntity(packet.entityId());
                 if (entity != null) {
@@ -131,9 +137,9 @@ public class PacketServerTeleport {
                 }
             }
         }
-        double xd = targetX - player.x;
-        double yd = targetY - (player.y + (packet.fromEyes() ? player.getEyeHeight() : 0.0));
-        double zd = targetZ - player.z;
+        double xd = targetX - from.x;
+        double yd = targetY - (from.y + (packet.fromEyes() ? player.getEyeHeight() : 0.0));
+        double zd = targetZ - from.z;
         double sd = Math.sqrt(xd * xd + zd * zd);
         float pitch = CultMath.wrapDegrees((float) (-(VanillaMath.atan2(yd, sd) * RAD_TO_DEG)));
         float yaw = CultMath.wrapDegrees((float) (VanillaMath.atan2(zd, xd) * RAD_TO_DEG) - 90.0F);
@@ -211,8 +217,8 @@ public class PacketServerTeleport {
         float sourceYaw = player.xRot;
         float sourcePitch = player.yRot;
         float finalYaw = calculateRotation(sourceYaw, teleport.yaw(), flags, RelativeFlag.Y_ROT);
-        float absolutePitch = calculateRotation(sourcePitch, teleport.pitch(), flags, RelativeFlag.X_ROT);
-        float finalPitch = TeleportData.clientPitch(player.getClientVersion(), absolutePitch);
+        float finalPitch =
+                clamp(calculateRotation(sourcePitch, teleport.pitch(), flags, RelativeFlag.X_ROT), -90.0F, 90.0F);
         boolean initialSpawnTeleport = player.getSetbackTeleportUtil().getRequiredSetBack() == null;
 
         // This is the first packet sent to the client which we need to track
@@ -221,7 +227,6 @@ public class PacketServerTeleport {
             player.x = pos.x;
             player.y = pos.y;
             player.z = pos.z;
-            player.compensatedEntities.observeLocalPlayerPosition(pos);
             player.xRot = finalYaw;
             player.yRot = finalPitch;
 
@@ -244,7 +249,6 @@ public class PacketServerTeleport {
         }
         int lastTransactionSent = proof == null ? player.lastTransactionSent.get() : proof.transaction();
         event.getTasksAfterSend().add(player::sendTrailingTransaction);
-        player.checkManager.getFairReach().handleSelfTeleport(pos.x, pos.y, pos.z, flags);
 
         player.getSetbackTeleportUtil()
                 .javaTeleports()
@@ -258,8 +262,7 @@ public class PacketServerTeleport {
                         sourceYaw,
                         sourcePitch,
                         finalYaw,
-                        absolutePitch,
-                        event.isAuthored(),
+                        finalPitch,
                         teleport.yaw(),
                         teleport.pitch());
     }
@@ -295,8 +298,14 @@ public class PacketServerTeleport {
 
     private void handleMoveVehicle(
             PacketSendEvent<ClientboundMoveVehicle> event, CultPlayer player, ClientboundMoveVehicle vehicleMove) {
-        PacketEntity controlledRoot = clientVisibleVehicleCorrectionRoot(player);
-        if (controlledRoot == null) return;
+        // The client handles the add_entity and set_passengers written before this packet before it answers.
+        Integer unprovenVehicle = player.compensatedEntities.vehicles.unprovenServerVehicleOfFirstPassenger();
+        PacketEntity controlledRoot =
+                unprovenVehicle != null ? null : clientVisibleLocalAuthoritativeVehicleRoot(player);
+        if (unprovenVehicle == null && controlledRoot == null) {
+            if (player.getSetbackTeleportUtil().isSendingSetback()) endUnansweredCorrection(player);
+            return;
+        }
 
         Vec3 finalPos = new Vec3(
                 vehicleMove.position().x(),
@@ -304,8 +313,9 @@ public class PacketServerTeleport {
                 vehicleMove.position().z());
         float finalYaw = vehicleMove.yaw();
         float finalPitch = vehicleMove.pitch();
-        int rootVehicleId = controlledRoot.getEntityId();
-        Vec3 currentSerializedPosition = currentSerializedVehiclePosition(controlledRoot);
+        int rootVehicleId = unprovenVehicle != null ? unprovenVehicle : controlledRoot.getEntityId();
+        Vec3 currentSerializedPosition =
+                controlledRoot == null ? null : currentSerializedVehiclePosition(controlledRoot);
         boolean snaps = clientboundMoveVehicleSnaps(currentSerializedPosition, finalPos);
         Vec3 expectedResponsePosition =
                 snaps || currentSerializedPosition == null ? finalPos : currentSerializedPosition;
@@ -319,9 +329,8 @@ public class PacketServerTeleport {
         // shares an earlier ping. A setback's echo keeps the transaction of the setback it completes.
         int lastSent = player.lastTransactionSent.get();
         CultPlayer.TrackedTransaction response = player.appendResponseProofTransaction(event);
-        int proofTransaction = player.getSetbackTeleportUtil().isSendingSetback() || response == null
-                ? lastSent
-                : response.transaction();
+        boolean answeredBefore = response != null && !player.getSetbackTeleportUtil().isSendingSetback();
+        int proofTransaction = answeredBefore ? response.transaction() : lastSent;
         trackClientboundMoveVehicle(
                 player,
                 rootVehicleId,
@@ -330,6 +339,7 @@ public class PacketServerTeleport {
                 finalYaw,
                 finalPitch,
                 proofTransaction,
+                answeredBefore,
                 snaps);
     }
 
@@ -341,32 +351,80 @@ public class PacketServerTeleport {
             float finalYaw,
             float finalPitch,
             int proofTransaction,
+            boolean answeredBefore,
             boolean snaps) {
-        // Authority can change before the next carried-slot claim. Only the handler's non-tick echo proves that
-        // this correction was applied; a passive root ignores it even when the following ping is answered.
+        player.latencyUtils.addRealTimeTask(proofTransaction, () -> {
+            Integer currentServerVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
+            if (currentServerVehicle == null || currentServerVehicle != rootVehicleId) {
+                return;
+            }
+
+            PacketEntity controlledRoot = player.compensatedEntities.getEntity(rootVehicleId);
+            // A pig or strider whose rider holds no item at that moment is left alone, any other move was answered.
+            if (controlledRoot != null && player.compensatedEntities.vehicles.isSteeredWithItem(controlledRoot)) {
+                if (answeredBefore) {
+                    player.getSetbackTeleportUtil()
+                            .vehicleTeleports()
+                            .dropUnanswered(rootVehicleId, proofTransaction, expectedResponsePosition);
+                }
+                return;
+            }
+            if (controlledRoot != null) {
+                // The handler compares with the root as every earlier packet left it, which its proof shows.
+                if (player.compensatedEntities.vehicles.comparesMoveVehicleWithClientPosition()
+                        ? player.compensatedEntities.vehicles.moveVehicleSnaps(controlledRoot, finalPos)
+                        : snaps) {
+                    controlledRoot.setPositionRaw(
+                            GetBoundingBox.getPacketEntityBoundingBox(
+                                    player, finalPos.x, finalPos.y, finalPos.z, controlledRoot),
+                            finalYaw,
+                            finalPitch);
+                    if (controlledRoot instanceof PacketEntityTrackXRot yawTrackedRoot) {
+                        // ClientPacketListener#handleMoveVehicle snaps rotation with position.
+                        yawTrackedRoot.packetYaw = finalYaw;
+                        yawTrackedRoot.interpYaw = finalYaw;
+                        yawTrackedRoot.steps = 0;
+                    }
+                    // The snapped yaw is the one AbstractBoat#controlBoat turns in the client's next tick.
+                    PacketEntity riding = player.compensatedEntities.getSelf().getRiding();
+                    if (controlledRoot.isBoat() && controlledRoot == riding) {
+                        player.boatData.endWithheldTurn(player);
+                        player.boatYawBeforeTurn = finalYaw;
+                    }
+                }
+            }
+        });
+        // An unsnapped response serializes the current physical position.
         player.getSetbackTeleportUtil()
                 .vehicleTeleports()
-                .addVehicleTeleport(
-                        rootVehicleId,
-                        proofTransaction,
-                        expectedResponsePosition,
-                        // Entity#absSnapRotationTo keeps the yaw within one turn.
-                        VehicleTeleportData.correction(
-                                rootVehicleId, finalPos, finalYaw % 360.0F, finalPitch, snaps));
+                .addVehicleSnap(
+                        rootVehicleId, proofTransaction, expectedResponsePosition, finalYaw, MOVE_VEHICLE_SNAP_EPSILON);
+        player.getSetbackTeleportUtil()
+                .updateSafeVehiclePosition(rootVehicleId, proofTransaction, expectedResponsePosition);
     }
 
-    private PacketEntity clientVisibleVehicleCorrectionRoot(CultPlayer player) {
-        // ClientPacketListener#handleMoveVehicle moves the client's Entity#getRootVehicle as it handles the packet,
-        // after every set_passengers sent before it: a boat the server moved the player to is already that root.
-        var vehicles = player.compensatedEntities.vehicles;
-        PacketEntity root = vehicles.rootVehicleAsSent();
-        if (root == null) return null;
+    /** The client sends no answer from a seat that does not control the vehicle; the next pong shows it read the move. */
+    private static void endUnansweredCorrection(CultPlayer player) {
+        if (player.isBedrockMovement()) return;
+        int transaction = player.lastTransactionSent.get();
+        player.latencyUtils.addRealTimeTaskNext(
+                () -> player.getSetbackTeleportUtil().vehicleTeleports().correctionNeedsNoAnswer(transaction));
+    }
 
-        // The packet handler can already see a different held item before MultiPlayerGameMode claims its slot.
-        // This only queues a possible response; tick travel and passenger geometry still require proven control.
-        return vehicles.mayLocalPlayerControl(root) || vehicles.canClientEchoLocalAuthoritativeMoveVehiclePacket(root)
-                ? root
-                : null;
+    private PacketEntity clientVisibleLocalAuthoritativeVehicleRoot(CultPlayer player) {
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+        PacketEntity root = player.compensatedEntities.getSelf().getRiding();
+        PacketEntity serverVehicle = vehicles.serverVehicleEntity();
+        // The client reads the set_passengers of a mount already written before this move.
+        boolean mountsFirst = !player.isBedrockMovement()
+                && vehicles.serverPlayerVehicle != null
+                && vehicles.isServerPlayerPassengerOf(vehicles.serverPlayerVehicle)
+                && (serverVehicle == null
+                        || !serverVehicle.passengers.contains(player.compensatedEntities.getSelf()));
+        if (root == null || mountsFirst) root = serverVehicle;
+
+        // ClientPacketListener#handleMoveVehicle uses the client's root vehicle.
+        return player.compensatedEntities.vehicles.canClientEchoLocalAuthoritativeMoveVehiclePacket(root) ? root : null;
     }
 
     private static boolean clientboundMoveVehicleSnaps(Vec3 currentSerializedPosition, Vec3 packetPosition) {
@@ -376,9 +434,15 @@ public class PacketServerTeleport {
 
     private static Vec3 currentSerializedVehiclePosition(PacketEntity vehicle) {
         if (vehicle.newPacketLocation != null && vehicle.newPacketLocation.hasActiveInterpolationTarget()) {
-            return vehicle.newPacketLocation.targetPosition();
+            SimpleCollisionBox exactCurrent = vehicle.newPacketLocation.getExactMovementLocation();
+            return positionFromPacketEntityBox(
+                    exactCurrent == null ? vehicle.newPacketLocation.getTargetLocation() : exactCurrent);
         }
         return vehicle.clientPhysicalPosition != null ? vehicle.clientPhysicalPosition : vehicle.desyncClientPos;
+    }
+
+    private static Vec3 positionFromPacketEntityBox(SimpleCollisionBox box) {
+        return new Vec3((box.maxX - box.minX) / 2.0D + box.minX, box.minY, (box.maxZ - box.minZ) / 2.0D + box.minZ);
     }
 
     private static float calculateRotation(float current, float change, RelativeFlag flags, RelativeFlag relativeFlag) {

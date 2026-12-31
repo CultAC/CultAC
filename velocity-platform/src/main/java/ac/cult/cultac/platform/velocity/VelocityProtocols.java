@@ -13,7 +13,7 @@ import net.kyori.adventure.text.Component;
 final class VelocityProtocols {
     record Versions(ProtocolVersion observed, ProtocolVersion client) {}
 
-    static final ProtocolVersion NEWEST = ProtocolVersion.values()[ProtocolVersion.values().length - 1];
+    static final ProtocolVersion NEWEST = ProtocolVersion.NEWEST;
 
     private VelocityProtocols() {}
 

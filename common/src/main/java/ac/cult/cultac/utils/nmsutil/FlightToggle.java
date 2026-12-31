@@ -1,10 +1,8 @@
 package ac.cult.cultac.utils.nmsutil;
 
-import ac.cult.blocksim.data.FluidTags;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -38,7 +36,7 @@ public final class FlightToggle {
     /**
      * This client tick's flight stop is the toggle ahead of travel: a press that every timer value the client can
      * have arms, with no auto-jump or vehicle to block it. Player#updateSwimming never lets a flyer swim. The toggle
-     * runs once per aiStep, so after a flight start this tick the stop is the landing after travel.
+     * runs once per tick, so a stop after this tick's flight start is the landing after travel.
      */
     public static boolean stopsBeforeTravel(CultPlayer player) {
         PacketStateData data = player.packetStateData;
@@ -65,9 +63,9 @@ public final class FlightToggle {
         }
         data.jumpTriggerTimes = (times >>> 1) | (times & UNARMED);
         data.lastTickJump = data.knownInput.jump();
+        data.lastTickShift = data.knownInput.shift();
         data.autoJumpPossible = autoJumpCanFire(player);
-        data.eyeFluidContactBeforeTick =
-                player.checkManager.getSimulationProcessor().getLastWorldEyeFluidContact();
+        data.eyeInWaterBeforeTick = player.checkManager.getSimulationProcessor().isLastWorldEyeInWater();
     }
 
     /**
@@ -77,8 +75,9 @@ public final class FlightToggle {
     public static void reset(PacketStateData data, boolean keepEntityData) {
         data.jumpTriggerTimes = UNARMED;
         data.lastTickJump = false;
+        data.lastTickShift = false;
         data.autoJumpPossible = false;
-        data.eyeFluidContactBeforeTick = 0;
+        data.eyeInWaterBeforeTick = false;
         if (!keepEntityData) data.swimmingPossible = false;
     }
 
@@ -110,22 +109,19 @@ public final class FlightToggle {
     private static boolean swimmingPossible(CultPlayer player) {
         PacketStateData data = player.packetStateData;
         if (flyingBeforeAiStep(player) || player.inVehicle() || !player.sprintState.flagBeforeAiStep()) return false;
-        PredictionResult prediction =
-                player.checkManager.getSimulationProcessor().getLastPrediction();
+        PredictionResult prediction = player.checkManager.getSimulationProcessor().getLastPrediction();
         if (prediction == null) return true;
-        if (data.swimmingPossible)
-            return prediction.getSimulationContext().getWorldData().mayBeInWater();
+        if (!prediction.getSimulationContext().getWorldData().getInWater().getStates().contains(true)) return false;
+        if (data.swimmingPossible) return true;
         Vec3 start = prediction.getSimulationContext().getStart();
         // From 26.4 the start reads isEyeInFluid: the eye of the baseTick it runs in.
         boolean eye = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
                 ? prediction.getSimulationContext().getWorldData().isEyeInWater()
-                : ClientFluidQueries.eyeContactInWater(player, data.eyeFluidContactBeforeTick);
+                : data.eyeInWaterBeforeTick;
         return eye
-                && ClientFluidQueries.is(
-                        player,
-                        ClientFluidQueries.fluidAt(
-                                player.compensatedWorld, BlockPos.containing(start.x, start.y, start.z)),
-                        FluidTags.WATER);
+                && player.compensatedWorld.getWaterFluidLevelAt(
+                                (int) Math.floor(start.x), (int) Math.floor(start.y), (int) Math.floor(start.z))
+                        > 0;
     }
 
     // LocalPlayer#move runs updateAutoJump after the move, with the client option open.

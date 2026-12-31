@@ -2,7 +2,7 @@ package ac.cult.cultac.checks.impl.combat;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
-import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -18,7 +18,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.multiinteract.interact_at_position_changed",
         description = "Sent multiple entity interaction packets with different hit positions in one tick",
         experimental = true)
-public class MultiInteractB extends Check implements CheckListener {
+public class MultiInteractB extends Check implements RejectedTickListener {
     private static final Verbose V = Verbose.of("pos={f64}, {f64}, {f64}, lastPos={f64}, {f64}, {f64}");
 
     private Vec3d lastPos;
@@ -69,6 +69,11 @@ public class MultiInteractB extends Check implements CheckListener {
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             hasInteracted = false;
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        hasInteracted = false;
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick

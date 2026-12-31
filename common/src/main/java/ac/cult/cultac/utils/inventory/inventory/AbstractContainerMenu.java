@@ -110,6 +110,10 @@ public abstract class AbstractContainerMenu {
         return -1;
     }
 
+    public boolean isQuickCrafting() {
+        return quickcraftStatus != 0;
+    }
+
     /** AbstractContainerMenu#doClick ends a drag on any other click type, which then does nothing. */
     public boolean endQuickCraft() {
         if (quickcraftStatus == 0) return false;

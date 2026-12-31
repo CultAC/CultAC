@@ -65,8 +65,8 @@ public final class BlockSimulator {
     }
 
     /**
-     * The client Level for writes no player action makes, such as a received block event's PistonBaseBlock#triggerEvent,
-     * with {@code tags} deciding its shape updates' tag predicates as an action's input would.
+     * The client Level for writes no player action makes, such as a bed's onStopSleeping at a received wake-up, with
+     * {@code tags} deciding its shape updates' tag predicates as an action's input would.
      */
     public SimLevel level(SimWorldView world, HolderSets.Overlay tags, ac.cult.blocksim.engine.BlockSimClientVersion clientVersion) {
         if (!this.tags.equals(tags)) return withTags(tags).level(world, tags, clientVersion);

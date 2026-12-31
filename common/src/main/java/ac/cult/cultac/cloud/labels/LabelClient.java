@@ -28,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
@@ -269,7 +270,7 @@ public final class LabelClient {
     public static String unanswered(Throwable error) {
         Throwable cause = error;
         while (cause.getCause() != null && cause != cause.getCause()) cause = cause.getCause();
-        if (cause instanceof HttpTimeoutException) return "timed out";
+        if (cause instanceof HttpTimeoutException || cause instanceof TimeoutException) return "timed out";
         if (cause instanceof ConnectException || cause instanceof ClosedChannelException) return "could not connect";
         return cause.getClass().getSimpleName();
     }
@@ -278,7 +279,7 @@ public final class LabelClient {
      * What the service said in {@code body}, decoded: a JSON object's message, detail or error, a JSON string, or a
      * body that is not JSON; empty for any other JSON.
      */
-    static String said(String body) {
+    public static String said(String body) {
         if (body == null || body.isBlank()) return "";
         try {
             JsonElement parsed = JsonParser.parseString(body);

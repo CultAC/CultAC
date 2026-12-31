@@ -245,7 +245,8 @@ class RidingInteractTest {
                 try (var setup = new Setup(pairing)) {
                     setup.ride(type(mount), scale);
                     PacketEntity vehicle = setup.entity(MOUNT);
-                    var box = vehicle.getPositionCollisionBoxCandidates().getFirst();
+                    var box =
+                            vehicle.getPossibleMovementCollisionBoxCandidates().getFirst();
                     double eye = setup.feet().y + Pose.STANDING.eyeHeight * scale;
                     if (Math.abs(eye - box.maxY) < .02) continue;
                     boolean inside = eye <= box.maxY;
@@ -337,7 +338,7 @@ class RidingInteractTest {
             assertTrue(setup.route(MOUNT, InteractAction.INTERACT_AT).isCancelled());
             PacketEntity boat = setup.entity(MOUNT);
             SimpleCollisionBox box =
-                    boat.getPositionCollisionBoxCandidates().getFirst().copy();
+                    boat.getPossibleMovementCollisionBoxCandidates().getFirst().copy();
             // Lifted by 1, the boat's box holds the eye of the old seat.
             boat.setPositionRaw(box.offset(0, 1, 0));
             assertFalse(setup.route(MOUNT, InteractAction.INTERACT_AT).isCancelled());
@@ -394,10 +395,10 @@ class RidingInteractTest {
                 setup.entity(MOUNT, EntityTypeIds.HORSE, new Vec3(.5, 64.1, 0));
                 PacketEntity horse = setup.entity(MOUNT);
                 SimpleCollisionBox box =
-                        horse.getPositionCollisionBoxCandidates().getFirst();
+                        horse.getPossibleMovementCollisionBoxCandidates().getFirst();
                 // The horse's near face 0.08 beyond the eye, which lies between its bottom and top.
                 horse.setPositionRaw(box.copy().offset(0, 0, setup.player.z + .08 - box.minZ));
-                box = horse.getPositionCollisionBoxCandidates().getFirst();
+                box = horse.getPossibleMovementCollisionBoxCandidates().getFirst();
                 double eyeY = setup.player.y + setup.player.getEyeHeight();
                 assertTrue(box.minY < eyeY && eyeY < box.maxY, box.toString());
                 if (item) setup.hold("{\"max_reach\":0.1,\"hitbox_margin\":0}");
@@ -581,7 +582,7 @@ class RidingInteractTest {
                     riding,
                     self(),
                     player,
-                    riding.getPositionCollisionBoxCandidates().getFirst());
+                    riding.getPossibleMovementCollisionBoxCandidates().getFirst());
         }
 
         // The standing eye of the player on its seat.
@@ -591,7 +592,7 @@ class RidingInteractTest {
                     riding,
                     self(),
                     player,
-                    riding.getPositionCollisionBoxCandidates().getFirst());
+                    riding.getPossibleMovementCollisionBoxCandidates().getFirst());
             return seat.add(0, player.getEyeHeight(), 0);
         }
 

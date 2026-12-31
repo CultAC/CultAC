@@ -10,6 +10,7 @@ import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.player.CultPlayer;
 import ac.grim.grimac.api.AbstractCheck;
+import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -17,7 +18,6 @@ import java.util.function.ToDoubleFunction;
 import org.jetbrains.annotations.Nullable;
 
 final class VelocityServer implements PlatformServer {
-
     private final ProxyServer proxy;
     private final VelocitySenders senders;
     private final ToDoubleFunction<UUID> backendTps;
@@ -43,6 +43,19 @@ final class VelocityServer implements PlatformServer {
             public @Nullable BridgeSession session(@Nullable PlatformPlayer subject, ServerCapability capability) {
                 return subject instanceof VelocityPlayer player ? player.bridge(capability) : null;
             }
+
+            @Override
+            public boolean connected(UUID player) {
+                return proxy.getPlayer(player).isPresent();
+            }
+
+            @Override
+            public String serverOf(UUID player) {
+                return proxy.getPlayer(player)
+                        .flatMap(Player::getCurrentServer)
+                        .map(server -> server.getServerInfo().getName())
+                        .orElse("");
+            }
         });
     }
 
@@ -65,14 +78,19 @@ final class VelocityServer implements PlatformServer {
         commands.dispatch(sender, command, subject);
     }
 
-    /**
-     * Routes like {@link #dispatchCommand(Sender, String, PlatformPlayer)}. On the proxy, {@code false} from Velocity
-     * is an unknown command; on a backend, the companion's answer, and no answer in time means the command was sent.
-     */
     @Override
-    public CompletableFuture<CommandOutcome> runCommand(
-            Sender sender, String command, @Nullable PlatformPlayer subject) {
-        return commands.run(sender, command, subject);
+    public boolean routes(String command) {
+        return commands.routes(command);
+    }
+
+    @Override
+    public boolean reaches(String command, UUID player) {
+        return commands.reaches(command, player);
+    }
+
+    @Override
+    public CompletableFuture<CommandOutcome> runCommand(Sender sender, String command, UUID player) {
+        return commands.run(sender, command, player);
     }
 
     /**
@@ -89,6 +107,18 @@ final class VelocityServer implements PlatformServer {
             double violations,
             String verbose) {
         return commands.dispatch(sender, command, subject, check, violations, verbose);
+    }
+
+    @Override
+    public CompletableFuture<CommandOutcome> runCommand(
+            Sender sender,
+            String command,
+            UUID player,
+            @Nullable PlatformPlayer subject,
+            AbstractCheck check,
+            double violations,
+            String verbose) {
+        return commands.run(sender, command, player, subject, check, violations, verbose);
     }
 
     /** Only a backend plugin listening for CommandExecuteEvent gets a punishment command's verbose. */
@@ -117,7 +147,8 @@ final class VelocityServer implements PlatformServer {
     public double getTPS() {
         double total = 0;
         int measured = 0;
-        for (var connection : CultAPI.INSTANCE.getNetworkManager().connections()) {
+        for (var connection :
+                ac.cult.cultac.CultAPI.INSTANCE.getNetworkManager().connections()) {
             var ticks = connection.platform().backendTicks();
             double rate = ticks == null ? Double.NaN : ticks.ticksPerSecond();
             if (!Double.isNaN(rate)) {

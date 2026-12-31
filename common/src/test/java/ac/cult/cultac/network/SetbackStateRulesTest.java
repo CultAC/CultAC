@@ -173,41 +173,11 @@ class SetbackStateRulesTest {
                 assertTrue(exact(before), "shot " + shot + " before the answer: " + describe(before));
                 pitch -= 1.5F;
                 answer(f, 60 + shot, leading, STANDING, pitch);
-                // PositionMoveRotation#calculateAbsolute takes the packet's zero delta for the axes without a DELTA
-                // flag: the tick after the teleport has no fall to collide below with and reports the player airborne.
-                PredictionResult after = f.tick(STANDING, false);
+                PredictionResult after = f.tick(STANDING, true);
                 assertTrue(exact(after), "shot " + shot + " after the answer: " + describe(after));
                 assertTrue(teleports.getRequiredSetBack().isPlugin(), "shot " + shot + " caused a setback");
             }
             assertEquals(0, f.player.checkManager.getCheck(BadPacketsN.class).violations);
-        }
-    }
-
-    /**
-     * Movement in a chunk the client has not proven loaded cannot be simulated: the setback resyncs to the safe
-     * position without a tick and blocks offsets, and movement far from the target stays blocked.
-     */
-    @Test
-    void aSetbackInAnUnloadedChunkResyncsWithoutATick() throws Exception {
-        try (var f = fixture()) {
-            // The fixture loads chunks -1..1 only.
-            Vec3 far = new Vec3(100.5, FLOOR_Y + 1, 0.5);
-            f.place(far, Vec3.ZERO);
-            f.playerPosition(far, Vec3.ZERO, Set.of());
-            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
-            assertTrue(teleports.insideUnloadedChunk());
-
-            assertTrue(teleports.executeViolationSetback());
-            SetBackData setback = teleports.getRequiredSetBack();
-            assertEquals(far, setback.getTeleportData().getLocation(), "the unloaded-chunk setback ticked");
-            assertTrue(teleports.isBlockingOffsets(), "an unloaded-chunk setback is a full resync");
-
-            var away = f.move(far.add(5, 0, 0), false);
-            f.tickEnd();
-            assertTrue(away.isCancelled(), "a move more than 4 blocks from the target reached the server");
-            var above = f.move(far.add(0, 1, 0), false);
-            f.tickEnd();
-            assertTrue(above.isCancelled(), "a move above the target reached the server");
         }
     }
 

@@ -16,6 +16,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /** Geyser's downstream event loops, unchanged, except that each channel they register first passes {@code hook}. */
 final class HookedEventLoopGroup implements EventLoopGroup {
@@ -31,8 +33,7 @@ final class HookedEventLoopGroup implements EventLoopGroup {
         try {
             hook.accept(channel);
         } catch (Throwable failure) {
-            java.util.logging.Logger.getLogger("CultAC")
-                    .log(java.util.logging.Level.SEVERE, "CultAC downstream hook failed", failure);
+            Logger.getLogger("CultAC").log(Level.SEVERE, "CultAC downstream hook failed", failure);
         }
     }
 

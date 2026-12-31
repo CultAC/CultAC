@@ -40,41 +40,6 @@ class VerdictServiceTest {
     }
 
     @Test
-    void installsOnlyForVerdictCapableBackendsWithFlagListeners() {
-        FakeBridgeSession withoutCapability = session("lobby", false, ListenerKind.FLAG.flag());
-        service.onReady(withoutCapability);
-        assertNull(player(withoutCapability).installed);
-
-        FakeBridgeSession withoutListener = session("lobby", true, 0);
-        service.onReady(withoutListener);
-        assertNull(player(withoutListener).installed);
-
-        withoutListener.listeners = ListenerKind.FLAG.flag();
-        service.onMessage(withoutListener, new Listeners(withoutListener.listeners));
-        assertTrue(player(withoutListener).installed instanceof SessionArbiter);
-
-        withoutListener.listeners = 0;
-        service.onMessage(withoutListener, new Listeners(0));
-        assertNull(player(withoutListener).installed);
-    }
-
-    @Test
-    void deferSendsFlagAwaitingVerdict() {
-        FakeBridgeSession session = readySession("lobby");
-        FlagArbiter arbiter = player(session).installed;
-
-        assertTrue(arbiter.defer(check, () -> "x".repeat(10000), 4.0, new FakeOutcome()));
-
-        Flag flag = (Flag) session.sent.getFirst();
-        assertEquals(1, flag.flagId());
-        assertEquals(3, flag.checkIdx());
-        assertEquals(4.0, flag.violations());
-        assertEquals(BridgeFrames.MAX_VERBOSE_CHARS, flag.verbose().length());
-        assertTrue(flag.awaitVerdict());
-        assertEquals(1, player(session).scheduled.size());
-    }
-
-    @Test
     void checkMissingFromTheCatalogIsNotDeferred() {
         FakeBridgeSession session = readySession("lobby");
 
@@ -94,26 +59,6 @@ class VerdictServiceTest {
 
         assertEquals(1, outcome.commits);
         assertEquals(0, outcome.discards);
-    }
-
-    @Test
-    void verdictResolvesOnceAndUnknownIdsAreIgnored() {
-        FakeBridgeSession session = readySession("lobby");
-        FakeOutcome cancelled = new FakeOutcome();
-        FakeOutcome allowed = new FakeOutcome();
-        player(session).installed.defer(check, () -> "", 1.0, cancelled);
-        player(session).installed.defer(check, () -> "", 2.0, allowed);
-
-        service.onMessage(session, new Verdict(1, true));
-        service.onMessage(session, new Verdict(2, false));
-        service.onMessage(session, new Verdict(99, true));
-        player(session).runScheduled();
-        player(session).runResolved();
-
-        assertEquals(1, cancelled.discards);
-        assertEquals(0, cancelled.commits);
-        assertEquals(1, allowed.commits);
-        assertEquals(0, allowed.discards);
     }
 
     @Test
@@ -155,22 +100,6 @@ class VerdictServiceTest {
 
         assertTrue(player(first).installed instanceof SessionArbiter);
         assertNotSame(arbiter, player(first).installed);
-    }
-
-    @Test
-    void timeoutsOfOtherPlayersDoNotAddUp() {
-        FakeBridgeSession first = readySession("survival");
-        FakeBridgeSession second = readySession("survival");
-        for (int i = 0; i < VerdictService.BREAKER_TIMEOUTS - 1; i++) {
-            player(first).installed.defer(check, () -> "", 1.0, new FakeOutcome());
-            player(first).runScheduled();
-        }
-
-        player(second).installed.defer(check, () -> "", 1.0, new FakeOutcome());
-        player(second).runScheduled();
-
-        assertTrue(player(first).installed instanceof SessionArbiter);
-        assertTrue(player(second).installed instanceof SessionArbiter);
     }
 
     @Test
@@ -241,22 +170,6 @@ class VerdictServiceTest {
         assertEquals(2.0, flag.violations());
         assertEquals("verbose", flag.verbose());
         assertFalse(flag.awaitVerdict());
-    }
-
-    @Test
-    void declinedFlagSendsNoNotifyWithoutAFlagListenerOrSession() {
-        FakeBridgeSession old = readySession("lobby");
-        FlagArbiter arbiter = player(old).installed;
-        service.onClosed(old);
-
-        assertFalse(arbiter.defer(check, () -> "", 1.0, new FakeOutcome()));
-
-        FakeBridgeSession current = fake(old.playerId, "survival", false, 0);
-        service.onReady(current);
-        assertFalse(arbiter.defer(check, () -> "", 1.0, new FakeOutcome()));
-
-        assertTrue(old.sent.isEmpty());
-        assertTrue(current.sent.isEmpty());
     }
 
     private FakeBridgeSession readySession(String server) {

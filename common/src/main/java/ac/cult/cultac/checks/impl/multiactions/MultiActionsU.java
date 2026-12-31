@@ -19,7 +19,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
 // sets it only while no screen is open; a container screen set over it sends nothing, and closing that one sends its
 // container_close first.
 @CheckData(
-        name = "InventoryL",
+        name = "InventoryM",
         formerNames = @FormerName(name = "MultiActionsU", until = 2),
         stableKey = "cult.multiactions.inventory_pick_leave_bed",
         description = "Picked a block or left a bed while in an inventory",

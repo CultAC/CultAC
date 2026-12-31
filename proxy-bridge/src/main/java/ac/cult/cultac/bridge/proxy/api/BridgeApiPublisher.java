@@ -29,11 +29,13 @@ import ac.grim.grimac.api.event.events.FlagEvent;
 import ac.grim.grimac.api.event.events.GrimPlayerSetbackEvent;
 import ac.grim.grimac.api.event.events.GrimReloadEvent;
 import ac.grim.grimac.api.plugin.GrimPlugin;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -144,8 +146,7 @@ public final class BridgeApiPublisher implements BridgeMessageListener {
     public int checkIndex(BridgeSession session, AbstractCheck check) {
         Mirror mirror = mirrors.get(session.playerId());
         if (mirror == null || mirror.session != session) return -1;
-        Integer idx = mirror.checkIndex.get(check);
-        return idx == null ? -1 : idx;
+        return mirror.indexOf(check);
     }
 
     public void close() {
@@ -299,13 +300,15 @@ public final class BridgeApiPublisher implements BridgeMessageListener {
                 + 2;
     }
 
+    private static final AbstractCheck[] EMPTY_CATALOG = new AbstractCheck[0];
+
     /** One READY session's mirrored state; touched only on the player's event loop. */
     private final class Mirror {
         final BridgeSession session;
         final GrimUser user;
         final Executor loop;
         final Runnable refresh = this::refresh;
-        volatile Map<AbstractCheck, Integer> checkIndex = Map.of();
+        volatile AbstractCheck[] catalog = EMPTY_CATALOG;
         int transactionPing;
         double sensX;
         double sensY;
@@ -335,13 +338,11 @@ public final class BridgeApiPublisher implements BridgeMessageListener {
             Collection<? extends AbstractCheck> checks = user.getChecks();
             int size = Math.min(checks.size(), BridgeCodec.MAX_LIST_SIZE);
             List<CheckInfo> infos = new ArrayList<>(size);
-            // Keys each check and the reload host's cached outward handle for it, which FlagEvent handlers receive.
-            Map<AbstractCheck, Integer> index = new IdentityHashMap<>(size);
+            AbstractCheck[] indexed = new AbstractCheck[size];
             for (AbstractCheck check : checks) {
                 if (infos.size() == size) break;
                 int idx = infos.size();
-                index.put(check, idx);
-                index.put(RuntimeEnvironment.outwardCheck(check), idx);
+                indexed[idx] = check;
                 infos.add(new CheckInfo(
                         idx,
                         BridgeFrames.cap(check.getCheckName(), MAX_NAME_CHARS),
@@ -354,8 +355,43 @@ public final class BridgeApiPublisher implements BridgeMessageListener {
                         check.isExperimental(),
                         check.isEnabled()));
             }
-            checkIndex = index;
+            catalog = infos.size() == size ? indexed : Arrays.copyOf(indexed, infos.size());
             sendCatalogChunks(infos);
+        }
+
+        int indexOf(AbstractCheck check) {
+            if (check == null) return -1;
+            AbstractCheck[] checks = catalog;
+            for (int i = 0; i < checks.length; i++) {
+                if (checks[i] == check) return i;
+            }
+            Object unwrapped = RuntimeEnvironment.unwrap(check);
+            if (unwrapped != check) {
+                if (unwrapped == null) return -1;
+                for (int i = 0; i < checks.length; i++) {
+                    if (checks[i] == unwrapped) return i;
+                }
+                return -1;
+            }
+            // TODO(cultLoaderVersion>7): remove once every supported loader implements HostContext#unwrap.
+            // Compatibility with bootstrap jars that predate HostContext#unwrap: narrow by key and name before
+            // asking the host for the outward handle of a candidate check.
+            if (RuntimeEnvironment.host() == null || !Proxy.isProxyClass(check.getClass())) return -1;
+            try {
+                String stableKey = check.getStableKey();
+                String checkName = check.getCheckName();
+                for (int i = 0; i < checks.length; i++) {
+                    AbstractCheck candidate = checks[i];
+                    if (Objects.equals(candidate.getStableKey(), stableKey)
+                            && Objects.equals(candidate.getCheckName(), checkName)
+                            && RuntimeEnvironment.outwardCheck(candidate) == check) {
+                        return i;
+                    }
+                }
+            } catch (IllegalStateException detached) {
+                return -1;
+            }
+            return -1;
         }
 
         /** Splits the catalog in idx order; the companion starts a new catalog at the chunk holding idx 0. */
@@ -376,8 +412,8 @@ public final class BridgeApiPublisher implements BridgeMessageListener {
         }
 
         void sendFlag(AbstractCheck check, double violations, String verbose) {
-            Integer idx = checkIndex.get(check);
-            if (idx == null) return;
+            int idx = indexOf(check);
+            if (idx < 0) return;
             session.send(new Flag(BridgeFrames.NOTIFY_FLAG_ID, idx, violations, verbose, false));
         }
 

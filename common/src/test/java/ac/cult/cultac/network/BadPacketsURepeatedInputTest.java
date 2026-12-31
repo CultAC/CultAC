@@ -375,8 +375,8 @@ class BadPacketsURepeatedInputTest {
 
         private void input(ServerboundPlayerInput keys) {
             // Through the production check manager, which proves the handler's registration.
-            network.player.checkManager.dispatchEarlyReceive(
-                    new PacketReceiveEvent<>(network.user, ConnectionPhase.PLAY, ServerboundPackets.PLAYER_INPUT, keys));
+            network.player.checkManager.dispatchEarlyReceive(new PacketReceiveEvent<>(
+                    network.user, ConnectionPhase.PLAY, ServerboundPackets.PLAYER_INPUT, keys));
         }
 
         /** A respawn the client has not answered yet. */
@@ -415,7 +415,10 @@ class BadPacketsURepeatedInputTest {
         private PlayerSpawnInfo spawnInfo(String dimensionType) {
             return new PlayerSpawnInfo(
                     ModelRegistryNamesState.defaults().id("minecraft:dimension_type", dimensionType),
-                    network.player.compensatedWorld.getLastClientboundDimension().dimension(),
+                    network.player
+                            .compensatedWorld
+                            .getLastClientboundDimension()
+                            .dimension(),
                     GameMode.SURVIVAL);
         }
 

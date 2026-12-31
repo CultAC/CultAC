@@ -4,6 +4,10 @@
 # %group_flags% - the flags in the group's window by check, e.g. SprintD x15, Timer x2
 # %verbose% - extra information
 # %player% - player name
+# A command whose name contains "ban" (ban, tempban, ipban, litebans:ban ...) is a ban; unban never is,
+# and a message that mentions a ban (say, broadcast, kick ... banned) is none.
+# With the cloud upload on, each ban is reported with the group's flags by check.
+# For any other command that bans (cmi ban ...), put [ban] before it; the marker is removed before it runs.
 # [alert] - special command to alert
 # [alert:<key>] - [alert] with the message <key> from messages.yml instead of alerts-format,
 #                 e.g. [alert:alerts-format-suspected]
@@ -14,16 +18,19 @@ Punishments:
   Simulation:
     # After how many seconds should a violation be removed?
     remove-violations-after: 300
+    # Optional, "minimum-checks: 2": console commands run only when the flags come from 2 different checks
     # This section will match all checks with the name,
     # To exclude a check that would otherwise be matched, put an exclamation mark in front of the name
     # For example, !BadPacketsN
+    # "=Name" matches only the check with exactly that name, "!=Name" excludes only that one
+    # "=cloud:AimAssist 1" matches only the cloud flags of that check, named as the cloud panel names it
+    # "=Name", "!=Name", "=cloud:" and minimum-checks work only with punishment-check-name-version: 5
     checks:
       - "Simulation"
       - "BedrockMovement"
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     # Threshold:Interval Command
     #
     # N is the active violation count required to run the command.
@@ -113,6 +120,15 @@ Punishments:
       - "1:1 [log]"
       - "20:10 [webhook]"
       - "20:10 [proxy]"
+  Crystal:
+    remove-violations-after: 300
+    checks:
+      - "Crystal"
+    commands:
+      - "10:5 [alert]"
+      - "1:1 [log]"
+      - "20:10 [webhook]"
+      - "20:10 [proxy]"
   Combat:
     remove-violations-after: 300
     checks:
@@ -131,7 +147,7 @@ Punishments:
     commands:
       - "20:40 [alert]"
       - "1:1 [log]"
-  # Gladiator Cloud's findings, a violation each. Add your ban or kick command here to punish on them.
+  # Stable cloud flags can run commands. Experimental flags only count toward built-in notifications and logs.
   Cloud:
     remove-violations-after: 1800
     checks:
@@ -152,7 +168,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 6

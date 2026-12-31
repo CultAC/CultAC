@@ -23,7 +23,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
 // through 1.21.8 AnvilScreen#keyPressed does not return after the close of its Escape key, whose Screen#keyPressed
 // then closes the player inventory menu too, unless the name box consumes the key.
 @CheckData(
-        name = "InventoryM",
+        name = "InventoryN",
         formerNames = @FormerName(name = "MultiActionsV", until = 2),
         stableKey = "cult.multiactions.inventory_after_close",
         description = "Clicked in or closed an inventory again in the tick it closed one",

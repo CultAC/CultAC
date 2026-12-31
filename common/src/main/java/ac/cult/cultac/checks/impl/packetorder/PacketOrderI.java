@@ -2,7 +2,11 @@ package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.Feeds;
+import ac.cult.cultac.checks.impl.crystal.CrystalD;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.PostPredictionListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -22,12 +26,13 @@ import ac.grim.grimac.api.config.ConfigManager;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 import org.jetbrains.annotations.NotNull;
 
+@Feeds(CrystalD.class)
 @CheckData(
         name = "PacketOrderI",
         stableKey = "cult.packetorder.input_tick_order",
         description = "Sent combat, use, release, or digging packets in an invalid tick order",
         experimental = true)
-public class PacketOrderI extends Check implements PostPredictionListener {
+public class PacketOrderI extends Check implements PostPredictionListener, RejectedTickListener {
     private static final Verbose V = Verbose.of(
             "type={str}[, attacking={bool}][, rightClicking={bool}][, picking={bool}][, releasing={bool}], digging={bool}");
 
@@ -49,6 +54,7 @@ public class PacketOrderI extends Check implements PostPredictionListener {
     private BlockPos startedDiggingPos;
     private int startedDiggingState;
     private boolean digging;
+    private boolean dugBeforeCrystalAttack;
 
     @Override
     protected void onResume() {
@@ -132,7 +138,10 @@ public class PacketOrderI extends Check implements PostPredictionListener {
 
         if (player.packetOrderProcessor.isReleasing() || digging) {
             boolean releasing = player.packetOrderProcessor.isReleasing();
-            if (flag(write(TYPE_PLACE_USE, false, false, false, releasing, digging)) && shouldModifyPackets()) {
+            if (!releasing && !dugBeforeCrystalAttack && EndCrystals.attackedThisTick(player)) {
+                player.checkManager.getCheck(CrystalD.class).onUseWhileDigging(event);
+            } else if (flag(write(TYPE_PLACE_USE, false, false, false, releasing, digging))
+                    && shouldModifyPackets()) {
                 event.setCancelled(true);
                 player.onPacketCancel();
             }
@@ -173,20 +182,25 @@ public class PacketOrderI extends Check implements PostPredictionListener {
             }
 
             case START_DESTROY_BLOCK -> {
+                noteDig(player);
                 if (shouldCheckPlacingWhileDigging()) {
                     cancelledDigging = false; // we don't care about any cancels before this
                     startedDiggingPos = packet.position();
-                    startedDiggingState = player.compensatedWorld.getBlockStateIdAt(startedDiggingPos);
+                    startedDiggingState = player.packetStateData.startDestroyBlockState;
                 }
             }
 
             case ABORT_DESTROY_BLOCK -> {
                 if (!player.packetOrderProcessor.isTeleportAbort()) {
+                    noteDig(player);
                     cancelledDigging = shouldCheckPlacingWhileDigging();
                 }
             }
 
-            case STOP_DESTROY_BLOCK -> digging = shouldCheckPlacingWhileDigging();
+            case STOP_DESTROY_BLOCK -> {
+                noteDig(player);
+                digging = shouldCheckPlacingWhileDigging();
+            }
             default -> {}
         }
 
@@ -200,6 +214,11 @@ public class PacketOrderI extends Check implements PostPredictionListener {
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             resetDiggingState();
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        resetDiggingState();
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick
@@ -216,8 +235,12 @@ public class PacketOrderI extends Check implements PostPredictionListener {
         }
     }
 
+    private void noteDig(CultPlayer player) {
+        dugBeforeCrystalAttack |= !EndCrystals.attackedThisTick(player);
+    }
+
     private void resetDiggingState() {
-        cancelledDigging = digging = false;
+        cancelledDigging = digging = dugBeforeCrystalAttack = false;
         startedDiggingPos = null;
         startedDiggingState = 0;
     }

@@ -4,7 +4,8 @@ import ac.cult.blocksim.data.nbt.BinaryNbt;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.network.CultWrite;
-import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundShowDialog;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomClickAction;
@@ -34,76 +35,84 @@ public final class Dialogs {
     private static final Map<UUID, Shown> SHOWN = new ConcurrentHashMap<>();
     private static final AtomicInteger NEXT_ID = new AtomicInteger();
 
-    /** A dialog shown to {@code viewer}; a rejoin brings a new CultPlayer under the same UUID, which it never answers. */
-    record Shown(CultPlayer viewer, int id, Dialog dialog) {}
+    /**
+     * A dialog shown on {@code viewer}'s connection, whether CultAC checks it or not; a rejoin brings a new connection
+     * under the same UUID, which it never answers.
+     */
+    record Shown(User viewer, int id, Dialog dialog) {}
 
     private Dialogs() {}
 
     /** Whether {@code viewer}'s client draws dialogs: a Java client on 1.21.6 or later, as CultAC talks to it. */
-    public static boolean canShow(CultPlayer viewer) {
-        if (CultAPI.INSTANCE.getPlayerDataManager().isKnownBedrockPlayer(viewer.getUniqueId())) return false;
-        return viewer.user.getCultConnection().runtime().supports(ClientboundPackets.SHOW_DIALOG);
+    public static boolean canShow(User viewer) {
+        if (CultAPI.INSTANCE.getPlayerDataManager().isKnownBedrockPlayer(viewer.getUUID())) return false;
+        return viewer.getCultConnection().runtime().supports(ClientboundPackets.SHOW_DIALOG);
     }
 
-    /** {@code player} as a {@link DialogViewer}. */
-    public static DialogViewer viewer(CultPlayer player) {
-        return new PlayerViewer(player);
+    /** The connection of the player {@code uuid} on this instance; null when CultAC holds none for them. */
+    public static @Nullable User connection(UUID uuid) {
+        return CultAPI.INSTANCE.getNetworkManager().getUser(uuid);
     }
 
-    private record PlayerViewer(CultPlayer player) implements DialogViewer {
+    /** {@code user}'s connection as a {@link DialogViewer}. */
+    public static DialogViewer viewer(User user) {
+        return new ConnectionViewer(user);
+    }
+
+    private record ConnectionViewer(User user) implements DialogViewer {
         @Override
         public UUID id() {
-            return player.getUniqueId();
+            return user.getUUID();
         }
 
         @Override
         public void show(Dialog dialog) {
-            Dialogs.show(player, dialog);
+            Dialogs.show(user, dialog);
         }
 
         @Override
         public void close() {
-            Dialogs.close(player);
+            Dialogs.close(user);
         }
 
         @Override
         public void execute(Runnable task) {
-            player.runSafely(task);
+            user.execute(task);
         }
 
         @Override
         public boolean online() {
-            return CultAPI.INSTANCE.getPlayerDataManager().getPlayer(player.getUniqueId()) == player;
+            return !user.getCultConnection().disconnected();
         }
     }
 
     /** Shows {@code dialog} to {@code viewer} in place of any dialog of theirs, on their thread. */
-    public static void show(CultPlayer viewer, Dialog dialog) {
-        viewer.runSafely(() -> {
-            if (!viewer.canSendPlayPackets()
-                    || CultAPI.INSTANCE.getPlayerDataManager().getPlayer(viewer.getUniqueId()) != viewer) {
+    public static void show(User viewer, Dialog dialog) {
+        viewer.execute(() -> {
+            if (viewer.getEncoderState() != ConnectionPhase.PLAY
+                    || viewer.getCultConnection().disconnected()) {
                 LogUtil.debug("Dialog for " + viewer.getName() + " dropped: not in play");
                 return;
             }
             int id = NEXT_ID.incrementAndGet();
             byte[] nbt = BinaryNbt.write(DialogNbt.encode(dialog, clickPrefix(id)));
-            SHOWN.put(viewer.getUniqueId(), new Shown(viewer, id, dialog));
-            viewer.user.write(new CultWrite(ClientboundShowDialog.inline(nbt), true));
+            SHOWN.put(viewer.getUUID(), new Shown(viewer, id, dialog));
+            viewer.write(new CultWrite(ClientboundShowDialog.inline(nbt), true));
         });
     }
 
     /** Closes {@code viewer}'s dialog, whatever it is, on their thread. */
-    public static void close(CultPlayer viewer) {
-        viewer.runSafely(() -> {
-            SHOWN.computeIfPresent(viewer.getUniqueId(), (uuid, shown) -> shown.viewer() == viewer ? null : shown);
-            if (viewer.canSendPlayPackets()) {
-                viewer.user.write(new CultWrite(ClientboundPackets.CLEAR_DIALOG.opaqueValue(), true));
+    public static void close(User viewer) {
+        viewer.execute(() -> {
+            SHOWN.computeIfPresent(viewer.getUUID(), (uuid, shown) -> shown.viewer() == viewer ? null : shown);
+            if (viewer.getEncoderState() == ConnectionPhase.PLAY) {
+                viewer.write(new CultWrite(ClientboundPackets.CLEAR_DIALOG.opaqueValue(), true));
             }
         });
     }
 
     /** Forgets the dialog {@code viewer} was shown, once they left. */
-    public static void forget(UUID uuid, @Nullable CultPlayer viewer) {
+    public static void forget(UUID uuid, @Nullable User viewer) {
         SHOWN.computeIfPresent(uuid, (key, shown) -> shown.viewer() == viewer ? null : shown);
     }
 
@@ -111,9 +120,9 @@ public final class Dialogs {
      * Runs the button {@code click} names when it is on the dialog {@code viewer} was last shown. Called on their
      * thread; true for any click on a dialog this instance drew, which the server must not see.
      */
-    static boolean clicked(CultPlayer viewer, ServerboundCustomClickAction click) {
+    static boolean clicked(User viewer, ServerboundCustomClickAction click) {
         if (!click.id().startsWith(CLICK_PREFIX)) return false;
-        Dialog.Button button = pick(SHOWN.get(viewer.getUniqueId()), viewer, click.id());
+        Dialog.Button button = pick(SHOWN.get(viewer.getUUID()), viewer, click.id());
         Response response = response(click.payload().bytes());
         if (button == null || response == null) return true;
         try {
@@ -124,8 +133,8 @@ public final class Dialogs {
         return true;
     }
 
-    /** The button a click from {@code viewer} runs: one on the dialog last {@code shown} to that very player. */
-    static Dialog.@Nullable Button pick(@Nullable Shown shown, CultPlayer viewer, String clickId) {
+    /** The button a click from {@code viewer} runs: one on the dialog last {@code shown} on that very connection. */
+    static Dialog.@Nullable Button pick(@Nullable Shown shown, User viewer, String clickId) {
         if (shown == null || shown.viewer() != viewer) return null;
         return button(shown.dialog(), shown.id(), clickId);
     }

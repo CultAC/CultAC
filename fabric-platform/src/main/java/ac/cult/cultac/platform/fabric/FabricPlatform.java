@@ -8,6 +8,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.minecraft.server.MinecraftServer;
@@ -91,7 +92,7 @@ final class FabricPlatform extends VanillaLoader {
                         && parameters.length == 2
                         && parameters[1] == String.class
                         && !parameters[0].isPrimitive()
-                        && parameters[0] != java.util.UUID.class) methods.add(method);
+                        && parameters[0] != UUID.class) methods.add(method);
             }
             methods.sort((a, b) -> a.getParameterTypes()[0].isAssignableFrom(b.getParameterTypes()[0]) ? 1 : -1);
             return List.copyOf(methods);

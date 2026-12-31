@@ -9,24 +9,34 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.blockplace.SmoketestPredictionSafety;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.TraverseBlocks;
 import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 
 public class PlaceHandler {
-    /** The prediction applied to the simulation world, or {@code null} when none was made. */
+    /**
+     * The prediction applied to the simulation world, or {@code null} when none was made. MultiPlayerGameMode#useItem
+     * predicts in the ClientLevel, with the states only the client holds.
+     */
     public static @Nullable ClientBlockActions.Prediction handleQueuedUseItem(
             CultPlayer player, ServerboundUseItem place) {
-        return handleQueuedPlace(
-                player, true, place.yaw(), place.pitch(), place.sequence(), () -> handleUseItem(player, place));
+        Supplier<ClientBlockActions.Prediction> use = () -> inClientLevel(player, () -> handleUseItem(player, place));
+        return handleQueuedPlace(player, true, place.yaw(), place.pitch(), place.sequence(), use);
+    }
+
+    /** {@link #handleQueuedUseItem} within {@link CompensatedWorld#repeatPrediction}, which files its blocks. */
+    public static @Nullable ClientBlockActions.Prediction repeatUseItem(CultPlayer player, ServerboundUseItem place) {
+        return inClientLevel(
+                player,
+                () -> atClientPosition(player, true, place.yaw(), place.pitch(), () -> handleUseItem(player, place)));
     }
 
     /**
      * The prediction of a use the server does not receive, or {@code null} when none was made. The simulation world
-     * and the inventory keep the server's blocks and stacks.
+     * keeps the server's blocks; the hand holds the stack the use transformed it to until the correction.
      */
     public static @Nullable ClientBlockActions.Prediction handleWithheldUseItem(
             CultPlayer player, ServerboundUseItem place) {
@@ -40,9 +50,13 @@ public class PlaceHandler {
                         () -> ClientBlockActions.useWithheld(player, place.hand())));
     }
 
-    /** The prediction applied to the simulation world. */
+    /**
+     * The prediction applied to the simulation world. MultiPlayerGameMode#useItemOn predicts in the ClientLevel, with
+     * the states only the client holds.
+     */
     public static ClientBlockActions.Prediction handleQueuedUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
-        return handleQueuedPlace(player, false, 0, 0, place.sequence(), () -> handleUseItemOn(player, place));
+        Supplier<ClientBlockActions.Prediction> use = () -> inClientLevel(player, () -> handleUseItemOn(player, place));
+        return handleQueuedPlace(player, false, 0, 0, place.sequence(), use);
     }
 
     /**
@@ -58,7 +72,28 @@ public class PlaceHandler {
                         false,
                         0,
                         0,
-                        () -> ClientBlockActions.predictUseOn(
+                        () -> ClientBlockActions.useOnWithheld(
+                                player,
+                                createUseItemOnBlockPlace(
+                                        player, place, player.getInventory().getHandItem(place.hand())))));
+    }
+
+    /** {@link #handleQueuedUseItemOn} within {@link CompensatedWorld#repeatPrediction}, which files its blocks. */
+    public static ClientBlockActions.Prediction repeatUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
+        return inClientLevel(
+                player, () -> atClientPosition(player, false, 0, 0, () -> handleUseItemOn(player, place)));
+    }
+
+    /** A use-on whose answer the client has handled: its blocks are the server's again, its hand is not. */
+    public static void handleAnsweredUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
+        inClientLevel(
+                player,
+                () -> atClientPosition(
+                        player,
+                        false,
+                        0,
+                        0,
+                        () -> ClientBlockActions.useOnAnswered(
                                 player,
                                 createUseItemOnBlockPlace(
                                         player, place, player.getInventory().getHandItem(place.hand())))));
@@ -97,7 +132,7 @@ public class PlaceHandler {
         return atClientPosition(player, false, 0, 0, () -> {
             player.compensatedWorld.resumePredicting();
             try (SmoketestPredictionSafety.Scope ignored = SmoketestPredictionSafety.enter(player, "use-item-on")) {
-                return action.get();
+                return inClientLevel(player, action);
             } finally {
                 player.compensatedWorld.stopPredicting(sequence);
             }
@@ -113,17 +148,18 @@ public class PlaceHandler {
         float lastYRot = player.yRot;
         var lastBoundingBox = player.boundingBox;
 
-        player.x = player.packetStateData.clientSidePosition.x;
-        player.y = player.packetStateData.clientSidePosition.y;
-        player.z = player.packetStateData.clientSidePosition.z;
+        Vec3 reported = player.packetStateData.clientSidePosition;
+        Vec3 pick = player.compensatedWorld.pistons.pickPosition(reported);
+        player.x = pick.x;
+        player.y = pick.y;
+        player.z = pick.z;
 
         boolean riding = player.compensatedEntities.getSelf().getRiding() != null;
         if (riding) {
-            Vec3 posFromVehicle = BoundingBoxSize.getRidingOffsetFromVehicle(
-                    player.compensatedEntities.getSelf().getRiding(), player);
-            player.x = posFromVehicle.x;
-            player.y = posFromVehicle.y;
-            player.z = posFromVehicle.z;
+            Vec3 rider = player.compensatedEntities.riderActionPosition();
+            player.x = rider.x;
+            player.y = rider.y;
+            player.z = rider.z;
         }
 
         if (updateRotation) {
@@ -133,7 +169,8 @@ public class PlaceHandler {
 
         // A Java rider's boundingBox is its vehicle's, which the movement engine moves. Entity#positionRider gave the
         // rider its own box at the seat: EntityGetter#isUnobstructed and the placement CollisionContext read that one.
-        boolean ownBox = player.isBedrockMovement() || riding;
+        // A piston shove Entity#move made after the last movement packet moved the box as well.
+        boolean ownBox = player.isBedrockMovement() || riding || !pick.equals(reported);
         if (ownBox) {
             player.boundingBox = GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z);
         }

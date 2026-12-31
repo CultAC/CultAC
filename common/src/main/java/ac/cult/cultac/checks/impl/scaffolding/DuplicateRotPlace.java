@@ -41,7 +41,7 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
 
     @Override
     public void onPostFlyingBlockPlace(BlockPlace place) {
-        if (rotated && !player.vehicleTurnsRider()) {
+        if (rotated && !player.inVehicle()) {
             if (turns.place(deltaX, player.totalFlyingPacketsSent)) {
                 flag(V.write(verbose())
                         .f64(deltaX)

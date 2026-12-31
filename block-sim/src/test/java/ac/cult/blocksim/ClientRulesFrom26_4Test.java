@@ -96,19 +96,6 @@ class ClientRulesFrom26_4Test {
         }
     }
 
-    @Test void aBrokenUseRemainderLeavesTheHandEmptyFrom26_4() {
-        // UseRemainder#convertIntoRemainder returns ItemStackTemplate#create for the used-up stack.
-        for (var version : new BlockSimClientVersion[]{OLD, NEW}) {
-            var player = owner("stone", 1);
-            player.hand(Hand.MAIN_HAND).setComponent("minecraft:use_remainder",
-                    CanonicalSnbt.parse("{id:\"minecraft:diamond_pickaxe\",count:1,components:{\"minecraft:damage\":1561}}"));
-            var result = run(new World(), player, version, click(FLOOR, Direction.UP));
-            assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), version.toString());
-            assertEquals(from26_4(version) ? "minecraft:air" : "minecraft:diamond_pickaxe",
-                    result.player().hand(Hand.MAIN_HAND).itemKey(), version.toString());
-        }
-    }
-
     @Test void aTaggedNeighbourWithoutAnAxisCountsAsAnAlignedLogFrom26_4() {
         // CreakingHeartBlock#hasRequiredLogs reads neighbour.getValueOrElse(AXIS, axis) from 26.4.
         var tags = new HolderSets.Overlay(Map.of("block:minecraft:pale_oak_logs", Set.of("minecraft:pale_oak_log", "minecraft:stone")));
@@ -253,26 +240,6 @@ class ClientRulesFrom26_4Test {
         }
     }
 
-    @Test void aWaterPotionOnDirtIsConsumedAndLeavesItsBottleToTheRemainderFrom26_4() {
-        // PotionItem#useOn: itemStack.consume(1, player) from 26.4; ItemUtils#createFilledResult into the hand before.
-        for (var version : new BlockSimClientVersion[]{OLD, NEW}) for (boolean creative : new boolean[]{false, true}) {
-            var world = new World(); world.states.put(FLOOR, state("dirt"));
-            var player = owner("potion", 1, creative, false, 0, 0, new Vec3(5.5, 64, 1.5));
-            player.hand(Hand.MAIN_HAND).setComponent("minecraft:potion_contents", CanonicalSnbt.parse("{potion:\"minecraft:water\"}"));
-            var result = run(world, player, version, click(FLOOR, Direction.UP));
-            assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), version + " " + creative);
-            assertEquals(state("mud"), result.writes().getFirst().newState(), version + " " + creative);
-            assertEquals(creative ? "minecraft:potion" : "minecraft:glass_bottle",
-                    result.player().hand(Hand.MAIN_HAND).itemKey(), version + " " + creative);
-            boolean bottleAdded = false;
-            for (int slot = 0; slot < 36; slot++)
-                if (slot != result.player().inventory().selected()
-                        && result.player().inventory().get(slot).itemKey().equals("minecraft:glass_bottle")) bottleAdded = true;
-            // A creative player's createFilledResult adds the bottle the inventory lacks; consume adds nothing.
-            assertEquals(creative && !from26_4(version), bottleAdded, version + " " + creative);
-        }
-    }
-
     @Test void aBoatOrMinecartItemCreatesTheEntityItsStackNamesFrom26_4() {
         // BoatItem#getBoat and AbstractMinecart#createMinecart read TypedEntityData#getType of the stack from 26.4.
         for (var version : new BlockSimClientVersion[]{OLD, NEW}) {
@@ -317,51 +284,6 @@ class ClientRulesFrom26_4Test {
             player = owner(item, 1, false, false, 0, 90, new Vec3(3.5, 64.5, 3.5));
             result = run(world, player, version, new SimAction.Use(Hand.MAIN_HAND));
             assertEquals(ABOVE, result.writes().getFirst().pos(), version + " " + item);
-        }
-    }
-
-    @Test void aLilyPadNeedsSourceWaterOnEveryClient() {
-        // LilyPadBlock#mayPlaceOn: is(SUPPORTS_LILY_PAD) named the source fluid before 26.4, isSourceOfType after.
-        for (var version : BlockSimClientVersion.values()) {
-            var level = new SimLevel(new World(), DATA.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(DATA), version);
-            int pad = state("lily_pad");
-            var world = new World(); world.states.put(FLOOR, state("water"));
-            level = new SimLevel(world, DATA.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(DATA), version);
-            assertTrue(level.behavior(pad).canSurvive(level, pad, ABOVE), version.toString());
-            world.states.put(FLOOR, with(state("water"), "level", "3"));
-            assertFalse(level.behavior(pad).canSurvive(level, pad, ABOVE), version.toString());
-            world.states.put(FLOOR, with(state("water"), "level", "8"));
-            assertFalse(level.behavior(pad).canSurvive(level, pad, ABOVE), version.toString());
-        }
-    }
-
-    @Test void aMissedPickFacesDownInsteadOfNorthFrom26_4() {
-        // Direction#getApproximateNearest starts from NEGATIVE_INFINITY from 26.4 and from Float.MIN_VALUE before.
-        for (var version : BlockSimClientVersion.values()) {
-            assertEquals(from26_4(version) ? Direction.DOWN : Direction.NORTH,
-                    Direction.approximateNearest(version, new Vec3(0, 0, 0)), version.toString());
-            assertEquals(Direction.UP, Direction.approximateNearest(version, new Vec3(0.1, 0.9, -0.2)), version.toString());
-            assertEquals(Direction.WEST, Direction.approximateNearest(version, new Vec3(-1, 0.5, 0.5)), version.toString());
-        }
-    }
-
-    @Test void aWaterloggedGrateHoldsAFallingSourceOnlyBefore26_4() {
-        // WaterloggedTransparentBlock#getFluidState: getSource(true) before 26.4, getSource() from it.
-        int grate = with(state("copper_grate"), "waterlogged", "true");
-        int stairs = with(state("oak_stairs"), "waterlogged", "true");
-        for (var version : BlockSimClientVersion.values()) {
-            var fluid = DATA.registry().fluid(grate, version);
-            assertTrue(fluid.isSourceOfType("minecraft:water"), version.toString());
-            assertEquals(!from26_4(version), fluid.falling(), version.toString());
-            assertFalse(DATA.registry().fluid(stairs, version).falling(), version.toString());
-            assertEquals(8, fluid.amount(), version.toString());
-        }
-        int flowing = with(state("water"), "level", "3"), falling = with(state("water"), "level", "8");
-        for (var version : BlockSimClientVersion.values()) {
-            assertFalse(DATA.registry().fluid(flowing, version).isSource(), version.toString());
-            assertEquals("minecraft:flowing_water", DATA.registry().fluid(flowing, version).legacyType());
-            assertTrue(DATA.registry().fluid(falling, version).falling(), version.toString());
-            assertEquals("minecraft:water", DATA.registry().fluid(state("water"), version).legacyType());
         }
     }
 

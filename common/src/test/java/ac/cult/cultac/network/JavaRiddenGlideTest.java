@@ -14,6 +14,7 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
@@ -126,7 +127,6 @@ class JavaRiddenGlideTest {
             nautilus.isTame = true;
             nautilus.onGround = false;
             mount(f, NONE);
-            f.holdRiderInput();
             atRest(f);
 
             // LivingEntity#handleOnClimbable keeps the fall above -0.15F on the ladder.
@@ -155,7 +155,10 @@ class JavaRiddenGlideTest {
 
     /** Equips the root with an elytra, sets its fall flying flag, seats the player on it and holds {@code input}. */
     private static void mount(JavaTickFixture f, ServerboundPlayerInput input) {
-        f.equip(VEHICLE, EquipmentSlot.CHEST, OfflineCultTestBootstrap.item("minecraft:elytra"));
+        f.player.compensatedEntities.updateEntityEquipment(
+                VEHICLE,
+                List.of(new InventoryPackets.EquipmentEntry(
+                        EquipmentSlot.CHEST, OfflineCultTestBootstrap.item("minecraft:elytra"))));
         sharedFlags(f, (byte) 0x80);
         f.setPassengers(VEHICLE, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());

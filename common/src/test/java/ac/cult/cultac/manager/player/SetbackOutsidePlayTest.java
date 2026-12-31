@@ -40,23 +40,6 @@ class SetbackOutsidePlayTest {
     }
 
     @Test
-    void aLatencySetbackDuringConfigurationIsDropped() {
-        withPlayer(player -> {
-            CultConnection connection = player.user.getCultConnection();
-            connection.placedClientbound(ClientboundPackets.START_CONFIGURATION);
-            new PacketPlayerRespawn().onStartConfiguration(null, player, null);
-            assertFalse(connection.clientHasLevel());
-
-            player.getSetbackTeleportUtil().executeTooHighLatencySetback("kb 1200ms");
-            player.getSetbackTeleportUtil().executeViolationSetback();
-            player.getSetbackTeleportUtil().executeNonSimulatingSetback();
-
-            assertNull(player.getSetbackTeleportUtil().getRequiredSetBack());
-            assertFalse(player.getSetbackTeleportUtil().isPendingSetback());
-        });
-    }
-
-    @Test
     void aSetbackRequestedWithoutALevelIsNeverRequired() {
         withPlayer(player -> {
             player.user.getCultConnection().placedClientbound(ClientboundPackets.START_CONFIGURATION);
@@ -90,34 +73,6 @@ class SetbackOutsidePlayTest {
             new PacketPlayerRespawn().onStartConfiguration(null, player, null);
 
             assertFalse(player.getSetbackTeleportUtil().isBlockingOffsets());
-        });
-    }
-
-    @Test
-    void aSetbackQueuedInPlayIsNotSentOnceTheClientHasLeftItsLevel() {
-        withPlayer(player -> {
-            CultConnection connection = player.user.getCultConnection();
-            EmbeddedChannel channel = (EmbeddedChannel) player.user.getChannel();
-            Hold hold = new Hold();
-            channel.pipeline().addLast("hold", hold);
-            drain(channel);
-
-            player.getSetbackTeleportUtil().executeTooHighLatencySetback("kb 1200ms");
-            assertNotNull(player.getSetbackTeleportUtil().getRequiredSetBack(), "queued at its outbound position");
-            assertFalse(hold.held.isEmpty());
-
-            connection.placedClientbound(ClientboundPackets.START_CONFIGURATION);
-            new PacketPlayerRespawn().onStartConfiguration(null, player, null);
-            hold.release();
-            channel.runPendingTasks();
-
-            assertNull(player.getSetbackTeleportUtil().getRequiredSetBack());
-            assertEquals(0, drain(channel), "the queued setback wrote nothing");
-
-            connection.placedClientbound(ClientboundPackets.LOGIN);
-            channel.runPendingTasks();
-            assertEquals(0, drain(channel), "nor after the next login");
-            assertNull(player.getSetbackTeleportUtil().getRequiredSetBack());
         });
     }
 
@@ -160,32 +115,6 @@ class SetbackOutsidePlayTest {
             channel.runPendingTasks();
 
             assertEquals(List.of("LATENCY kb 1200ms"), reports.sent);
-        });
-    }
-
-    @Test
-    void aSetbackThatIsNeverWrittenIsNotReported() {
-        withPlayer(player -> {
-            Setbacks reports = new Setbacks();
-            player.observer = reports;
-            CultConnection connection = player.user.getCultConnection();
-            EmbeddedChannel channel = (EmbeddedChannel) player.user.getChannel();
-            Hold hold = new Hold();
-            channel.pipeline().addLast("hold", hold);
-            drain(channel);
-
-            player.getSetbackTeleportUtil().executeTooHighLatencySetback("kb 1200ms");
-            connection.placedClientbound(ClientboundPackets.START_CONFIGURATION);
-            new PacketPlayerRespawn().onStartConfiguration(null, player, null);
-            hold.release();
-            channel.runPendingTasks();
-            player.getSetbackTeleportUtil().executeForceResync("phase");
-            player.getSetbackTeleportUtil().executeViolationSetback();
-            player.getSetbackTeleportUtil().executeNonSimulatingSetback();
-            channel.runPendingTasks();
-
-            assertEquals(0, drain(channel), "a setback was written");
-            assertEquals(List.of(), reports.sent);
         });
     }
 

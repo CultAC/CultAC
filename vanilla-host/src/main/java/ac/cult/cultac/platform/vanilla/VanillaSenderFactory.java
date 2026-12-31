@@ -6,6 +6,9 @@ import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
 
 /** Command sources: a player's source while they run a command, the server's own source for the console. */
 public final class VanillaSenderFactory extends SenderFactory<CommandSourceStack> {
@@ -27,10 +30,10 @@ public final class VanillaSenderFactory extends SenderFactory<CommandSourceStack
         if (stack == null)
             stack = new CommandSourceStack(
                     server,
-                    net.minecraft.world.phys.Vec3.ZERO,
-                    net.minecraft.world.phys.Vec2.ZERO,
+                    Vec3.ZERO,
+                    Vec2.ZERO,
                     null,
-                    net.minecraft.server.permissions.LevelBasedPermissionSet.OWNER,
+                    LevelBasedPermissionSet.OWNER,
                     net.minecraft.network.chat.Component.literal("Server"),
                     server);
         return wrap(stack);

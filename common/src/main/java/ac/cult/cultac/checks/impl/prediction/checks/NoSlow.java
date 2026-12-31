@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.ReadsRide;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.player.CultPlayer;
@@ -11,6 +12,7 @@ import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.grim.grimac.api.config.ConfigManager;
 
 /** Only source-proven incorrect movement produces a flag. Desync policy owns no violations. */
+@ReadsRide
 public final class NoSlow extends Check implements PostPredictionListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("NoSlow")
@@ -61,7 +63,12 @@ public final class NoSlow extends Check implements PostPredictionListener {
         if (best.deterministic(threshold)) {
             if (flag("offset=" + best.legalOffset() + ",tick=" + best.state().tick() + ",proof="
                             + best.state().proof())
-                    && setbackIfAboveSetbackVL()) clearFlaggedUse();
+                    && setbackIfAboveSetbackVL()) {
+                clearFlaggedUse();
+                // The setback rejects this movement; the server's living flags settle the use the next ones travel
+                // with.
+                player.resyncItemUse();
+            }
         } else if (best.state().required() && best.slowedOffset() <= threshold) reward();
     }
 

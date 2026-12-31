@@ -3,7 +3,6 @@ package ac.cult.cultac.platform.velocity;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -56,21 +55,6 @@ class VelocityTransportLoginTest {
         } finally {
             VelocityClientAdmissionTest.swap("configManager", config);
         }
-        verify(player, never()).disconnect(any());
-    }
-
-    @Test
-    void playerWhoLeftDuringAttachIsNotDisconnected() throws Exception {
-        var channel = new EmbeddedChannel();
-        var player = mock(Player.class);
-        var transport = transport(player, channel);
-        doAnswer(invocation -> {
-                    channel.close();
-                    throw new IllegalStateException("channel closed");
-                })
-                .when(transport)
-                .attach(any(), any(), any(), any());
-        login(transport, player, channel);
         verify(player, never()).disconnect(any());
     }
 

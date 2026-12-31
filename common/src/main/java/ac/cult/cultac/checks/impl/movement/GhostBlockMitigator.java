@@ -60,6 +60,14 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
         // The movement holds only where a predicted block is not in the client's level.
         if (result.isServerStateWorld()) player.getSetbackTeleportUtil().executeForceResync("places");
 
+        // The movement meets a block the client holds where the server refused it and holds nothing to stand on.
+        var moved = result.getSimulationContext();
+        if (moved != null
+                && player.compensatedWorld.meetsRefusalUnderClient(
+                        moved.getStart(), moved.getEnd(), moved::getFromActualPose, moved::getToActualPose)) {
+            player.getSetbackTeleportUtil().executeForceResync("refused place");
+        }
+
         if (result.getFlagSeverity() > 0
                 && (player.isBedrockMovement() || !player.getSetbackTeleportUtil().resyncsClient())
                 && meetsPendingPlacement(
@@ -100,7 +108,7 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
     public boolean meetsPendingPlacement(Vec3 from, Vec3 to) {
         if (unknownStuff.isEmpty() && bucketUseLocations.isEmpty() && pseudoPlaces.isEmpty()) return false;
         // TODO: Support vehicle hitbox size...
-        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to).sort();
         movement.expandMax(0.33, 1.83, 0.33);
         movement.expandMin(-0.33, -0.03, -0.33);
         for (BlockPos used : bucketUseLocations.keySet()) {

@@ -87,6 +87,12 @@ public final class BridgeService extends BridgeHub {
      * @return whether sessions are enabled
      */
     public boolean start(PacketDispatcher dispatcher, ConfigManager config) {
+        boolean opened = open(dispatcher, config);
+        off = !opened;
+        return opened;
+    }
+
+    private boolean open(PacketDispatcher dispatcher, ConfigManager config) {
         registerStripRoutes(dispatcher);
         if (!config.getBooleanElse("bridge.enabled", true)) {
             logger.info("CultAC companion bridge off by configuration (bridge.enabled: false)");

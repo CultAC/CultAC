@@ -1,6 +1,13 @@
 package ac.cult.cultac.manager.config;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.cloud.CloudModule;
+import ac.cult.cultac.manager.ManagedPunishments;
+import ac.cult.cultac.manager.config.managed.ManagedConfig;
+import ac.cult.cultac.manager.config.managed.RevisionStore;
+import ac.cult.cultac.manager.config.managed.ServerFiles;
+import ac.cult.cultac.manager.config.update.ConfigPatcher;
+import ac.cult.cultac.manager.config.update.ConfigPatcher.PendingChange;
 import ac.cult.cultac.manager.config.update.ConfigUpdater;
 import ac.cult.cultac.manager.config.update.CultConfigSpecs;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
@@ -10,22 +17,27 @@ import ac.grim.grimac.api.config.ConfigManager;
 import alexh.weak.Dynamic;
 import github.scarsz.configuralize.DynamicConfig;
 import github.scarsz.configuralize.Language;
-import github.scarsz.configuralize.Provider;
 import github.scarsz.configuralize.Source;
+import github.scarsz.configuralize.Provider;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.Nullable;
+import org.yaml.snakeyaml.Yaml;
 
 public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
 
@@ -33,7 +45,12 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
     private boolean initialized = false;
     private final File snapshotDirectory;
     private final Path canonicalDirectory;
+    /** Each file of the server's folder as the snapshot took it; staff can save a newer one at any time. */
+    private final Map<String, byte[]> taken = new HashMap<>();
     private @Nullable Source legacyCultSource;
+    private volatile ServerFiles serverFiles = new ServerFiles(List.of(), List.of());
+    private volatile @Nullable ManagedConfig managed;
+    private volatile boolean raised;
 
     // reload() replaces this; a lookup stores into the cache it read first, so one racing a reload is discarded.
     private volatile Lookups lookups = new Lookups();
@@ -115,16 +132,21 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             LogUtil.warn("Cannot move " + ConfigUpdater.LEGACY_CULT_FILE + " into config.yml, so it is read after"
                     + " config.yml: " + e);
         }
-        if (snapshotDirectory != null) publishMergeBackup();
         try {
-            updater.updateAll(batch, langCode);
+            Map<File, ConfigUpdater.Result> results = updater.updateAll(batch, langCode);
+            // The Cult steps patch the current layout, which a file that failed its upgrade does not have.
             Map<File, ConfigUpdater.Spec> cultBatch = new LinkedHashMap<>();
-            batch.forEach((file, spec) -> cultBatch.put(file, CultConfigSpecs.cultConfig(spec.resourceDirectory)));
+            batch.forEach((file, spec) -> {
+                if (results.get(file).failure == null) {
+                    cultBatch.put(file, CultConfigSpecs.cultConfig(spec.resourceDirectory));
+                }
+            });
             cultBatch.put(getConfigFile("punishments.yml"), CultConfigSpecs.cultConfig("/punishments/"));
             updater.updateAll(cultBatch, langCode);
         } catch (Exception e) {
             LogUtil.warn("ConfigUpdater batch failed — loading on-disk files as-is: " + e);
         }
+        if (snapshotDirectory != null) publishUpgradeBackups();
     }
 
     @Override
@@ -141,7 +163,9 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
                     try {
                         if (Files.exists(source)) {
                             Files.createDirectories(target.getParent());
+                            // A copy has the mode of the file, which can hold keys and passwords.
                             Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+                            taken.put(name, Files.readAllBytes(target));
                         }
                     } catch (IOException failure) {
                         throw new IllegalStateException("Cannot snapshot configuration " + name, failure);
@@ -198,6 +222,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         // missing files. Idempotent on already-current configs. Versioned
         // backups (<name>.v<oldVersion>.bak) preserve operator-rollback
         // evidence across stacked migration steps.
+        boolean older = !configFresh && version() < CultConfigSpecs.APART;
         runConfigUpdates(configFresh);
         File legacyCult = getConfigFile(ConfigUpdater.LEGACY_CULT_FILE);
         if (legacyCult.isFile()) {
@@ -213,6 +238,151 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         } finally {
             lookups = new Lookups();
         }
+        managed = null;
+        serverFiles = new ServerFiles(trees(Provider::getValues), trees(Provider::getDefaults));
+        if (CloudModule.manages(this)) manageAsBefore();
+        else if (CloudModule.remoteConfig(this)) revisions().withdraw();
+        else revisions().forget();
+        boolean observed = older && getBooleanElse(BaseConfigManager.OBSERVE_ONLY_KEY, false);
+        // Where the website made this server observe-only, config.yml did not turn its punishments off yet.
+        if (observed && !getBooleanElse(BaseConfigManager.PAUSE_PUNISHMENTS_KEY, false)) {
+            if (version() >= CultConfigSpecs.APART && pausePunishments()) {
+                reload();
+            } else {
+                // The file cannot say it: observe-only still means there that nobody is punished.
+                put(BaseConfigManager.PAUSE_PUNISHMENTS_KEY, true);
+                lookups = new Lookups();
+            }
+        }
+        raised = older;
+    }
+
+    /** The version of config.yml on disk; 0 where it has none or does not read. */
+    private int version() {
+        try {
+            return new Yaml().load(Files.readString(getConfigFile("config.yml").toPath())) instanceof Map<?, ?> values
+                            && values.get("config-version") instanceof Integer version
+                    ? version
+                    : 0;
+        } catch (IOException | RuntimeException unreadable) {
+            return 0;
+        }
+    }
+
+    /** Turns the punishments off in config.yml; false when it cannot be written. */
+    private boolean pausePunishments() {
+        try {
+            ConfigPatcher patcher = new ConfigPatcher(getConfigFile("config.yml"));
+            patcher.applyChange(new PendingChange(
+                    patcher.getNodePosition(List.of(BaseConfigManager.PAUSE_PUNISHMENTS_KEY)), true));
+            patcher.save();
+            return true;
+        } catch (IOException | RuntimeException failure) {
+            LogUtil.warn("Cannot turn punishments off in config.yml: " + failure);
+            return false;
+        }
+    }
+
+    /** Whether the last reload raised config.yml from a version whose observe-only withheld punishments too. */
+    public boolean raised() {
+        return raised;
+    }
+
+    private RevisionStore revisions() {
+        return RevisionStore.at(canonicalDirectory == null ? getDataFolder().toPath() : canonicalDirectory);
+    }
+
+    /** Puts the config the website made for this server over the files just read. */
+    private void manageAsBefore() {
+        try {
+            ManagedConfig config = revisions().over(serverFiles);
+            if (config != null) manage(config);
+        } catch (ManagedConfig.Refused refused) {
+            throw new IllegalStateException("The config from the cloud does not fit this server's files", refused);
+        }
+    }
+
+    /** The loaded files' trees, or their defaults', in the order they answer in. */
+    private List<Map<?, ?>> trees(Function<Provider, Dynamic> of) {
+        List<Map<?, ?>> trees = new ArrayList<>();
+        for (Provider provider : config.getSources().values()) {
+            Map<String, Object> tree = tree(of.apply(provider));
+            if (tree != null) trees.add(new LinkedHashMap<>(tree));
+        }
+        return trees;
+    }
+
+    /**
+     * Runs {@code config} over the files, as last read, until the next {@link #reload}: every getter answers its settings
+     * as if the files on disk, which keep their own, had them.
+     */
+    public void manage(ManagedConfig config) {
+        config.settings().forEach(this::put);
+        managed = config;
+        lookups = new Lookups();
+    }
+
+    /** What the website set over the files; null when they alone decide. */
+    public @Nullable ManagedConfig managed() {
+        return managed;
+    }
+
+    /** The punishments the website gives this server; null when punishments.yml alone decides. */
+    public @Nullable ManagedPunishments managedPunishments() {
+        ManagedConfig config = managed;
+        return config == null ? null : config.punishments();
+    }
+
+    /**
+     * The command a ban without one of its own runs: the website's, else the one of punishments.yml; null when this
+     * server has none it can run.
+     */
+    public @Nullable String banCommand() {
+        ManagedConfig config = managed;
+        return config == null ? ManagedConfig.ban(serverFiles) : config.ban();
+    }
+
+    private void put(String key, Object value) {
+        String[] path = key.split("\\.");
+        Map<String, Object> section = holder(path[0]);
+        for (int i = 0; i < path.length - 1; i++) {
+            // YAML aliases share one map between keys, so each section on the way is copied before it changes.
+            Map<String, Object> copy = new LinkedHashMap<>();
+            if (section.get(path[i]) instanceof Map<?, ?> inner)
+                inner.forEach((name, item) -> copy.put(String.valueOf(name), item));
+            section.put(path[i], copy);
+            section = copy;
+        }
+        section.put(path[path.length - 1], value);
+    }
+
+    /** The loaded file that answers {@code name}: the first that has it, else its default's, else the first of all. */
+    private Map<String, Object> holder(String name) {
+        Map<String, Object> first = null;
+        Map<String, Object> shipped = null;
+        for (Provider provider : config.getSources().values()) {
+            Map<String, Object> values = tree(provider.getValues());
+            if (values == null) continue;
+            if (values.get(name) != null) return values;
+            if (first == null) first = values;
+            Map<String, Object> defaults = tree(provider.getDefaults());
+            if (shipped == null && defaults != null && defaults.containsKey(name)) shipped = values;
+        }
+        if (shipped != null) return shipped;
+        if (first == null) throw new IllegalStateException("No config file is loaded to hold " + name);
+        return first;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static @Nullable Map<String, Object> tree(@Nullable Dynamic loaded) {
+        return loaded != null && loaded.isPresent() && loaded.asObject() instanceof Map<?, ?> tree
+                ? (Map<String, Object>) tree
+                : null;
+    }
+
+    /** What the files say by themselves, as the last {@link #reload} read them. */
+    public ServerFiles serverFiles() {
+        return serverFiles;
     }
 
     /**
@@ -234,14 +404,29 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         return false;
     }
 
-    private void publishMergeBackup() {
-        var backup = getConfigFile(ConfigUpdater.CULT_MERGE_BACKUP).toPath();
-        var published = canonicalDirectory.resolve(ConfigUpdater.CULT_MERGE_BACKUP);
+    /** Copies the backups the updater wrote beside the snapshot, which is deleted with its generation. */
+    private void publishUpgradeBackups() {
+        for (var name : configurationNames()) {
+            var file = snapshotDirectory.toPath().resolve(name);
+            try (var backups = Files.newDirectoryStream(file.getParent(), file.getFileName() + ".{v,cult-v}*.bak")) {
+                for (var backup : backups) {
+                    publishBackup(snapshotDirectory.toPath().relativize(backup).toString());
+                }
+            } catch (IOException | DirectoryIteratorException failure) {
+                LogUtil.warn("Cannot list the backups of " + name + ": " + failure);
+            }
+        }
+    }
+
+    private void publishBackup(String name) {
+        var backup = getConfigFile(name).toPath();
+        var published = canonicalDirectory.resolve(name);
         try {
-            if (Files.exists(backup) && !Files.exists(published)) Files.copy(backup, published);
+            if (!Files.exists(backup) || Files.exists(published)) return;
+            Files.createDirectories(published.getParent());
+            Files.copy(backup, published);
         } catch (IOException failure) {
-            LogUtil.warn("Cannot copy " + ConfigUpdater.CULT_MERGE_BACKUP + " to " + canonicalDirectory + ": "
-                    + failure);
+            LogUtil.warn("Cannot copy " + name + " to " + canonicalDirectory + ": " + failure);
         }
     }
 
@@ -252,13 +437,25 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         return names;
     }
 
+    /**
+     * The files this load made or changed, for the loader to write into the server's folder, by name. None once staff
+     * saved one of those since: the next load makes the whole change again, on what they saved.
+     */
     public Map<String, byte[]> publication() throws IOException {
         if (snapshotDirectory == null) return Map.of();
         var files = new LinkedHashMap<String, byte[]>();
         for (var name : configurationNames()) {
             var path = snapshotDirectory.toPath().resolve(name);
-            if (Files.exists(path)) files.put(name, Files.readAllBytes(path));
+            if (!Files.exists(path)) continue;
+            byte[] file = Files.readAllBytes(path);
+            byte[] before = taken.get(name);
+            if (Arrays.equals(file, before)) continue;
+            var source = canonicalDirectory.resolve(name);
+            if (!Arrays.equals(before, Files.exists(source) ? Files.readAllBytes(source) : null)) return Map.of();
+            files.put(name, file);
         }
+        // Where it exists, the next load leaves cult.yml out: it must not come without the merged config.yml.
+        publishBackup(ConfigUpdater.CULT_MERGE_BACKUP);
         return files;
     }
 

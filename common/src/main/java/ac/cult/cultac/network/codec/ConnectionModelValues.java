@@ -54,8 +54,15 @@ public final class ConnectionModelValues {
                                         .getLastClientboundDimension()
                                         .dimension();
                     },
-                    stacks);
+                    stacks,
+                    entityId -> sentEntity(connection, entityId));
         return values;
+    }
+
+    /** Whether {@code entityId} is an entity the server sent the attached player. */
+    static boolean sentEntity(CultConnection connection, int entityId) {
+        var player = connection.player();
+        return player != null && player.compensatedEntities.isSentEntity(entityId);
     }
 
     /** Decoded stacks the server sent on this connection, for the decode the wire uses. */
@@ -86,7 +93,7 @@ public final class ConnectionModelValues {
      * binds its configuration tags against them. Nothing is published until {@link #publish}.
      */
     public Staged stage(ProtocolVersion decoded) {
-        if (decoded == ProtocolVersion.MODEL) return new Staged(names.staged(false), null);
+        if (decoded != null && decoded.isModel()) return new Staged(names.staged(false), null);
         var generation = names.staged(true);
         return new Staged(generation, values == null ? null : values.bindConfigurationTags(names.contentsReceived()));
     }

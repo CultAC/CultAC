@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** One eagerly validated runtime per exact server protocol. */
 public final class ProtocolRuntime {
@@ -23,6 +24,9 @@ public final class ProtocolRuntime {
 
     private final boolean[] supported;
     private final int[][] encodeIds;
+    private final int bindingCount;
+    /** The runtimes {@link #forVersion} derived from this one. */
+    private final Map<ProtocolVersion, ProtocolRuntime> derived = new ConcurrentHashMap<>();
 
     private ProtocolRuntime(ProtocolData data, List<PacketType<?>> catalog, int commandInputLimit) {
         this.data = data;
@@ -40,6 +44,7 @@ public final class ProtocolRuntime {
         int[] slots = new int[catalog.stream().mapToInt(PacketType::index).max().orElse(-1) + 1];
         Arrays.fill(slots, -1);
         boolean[] supported = new boolean[catalog.size()];
+        int bindingCount = 0;
         for (int slot = 0; slot < catalog.size(); slot++) {
             PacketType<?> type = catalog.get(slot);
             if (keys.put(type.key(), type) != null
@@ -76,7 +81,8 @@ public final class ProtocolRuntime {
                                     phase,
                                     name,
                                     commandInputLimit,
-                                    type.wireNames().indexOf(name)),
+                                    type.wireNames().indexOf(name),
+                                    bindingCount++),
                             slot);
                 }
             }
@@ -86,6 +92,7 @@ public final class ProtocolRuntime {
         this.byKey = Map.copyOf(keys);
         this.slots = slots;
         this.supported = supported;
+        this.bindingCount = bindingCount;
         encodeIds = new int[ConnectionPhase.values().length][catalog.size()];
         for (ConnectionPhase phase : ConnectionPhase.values()) {
             for (int slot = 0; slot < catalog.size(); slot++) {
@@ -142,6 +149,15 @@ public final class ProtocolRuntime {
         return other == data ? this : new ProtocolRuntime(other, catalog, commandInputLimit);
     }
 
+    /** {@link #forData} on {@code version}'s data, built once and shared by every caller of this runtime. */
+    public ProtocolRuntime forVersion(ProtocolVersion version) {
+        if (version == data.version()) return this;
+        var known = derived.get(version);
+        return known != null
+                ? known
+                : derived.computeIfAbsent(version, missing -> forData(ProtocolData.load(missing)));
+    }
+
     /** Every declared family, supported on this version or not. */
     public List<PacketType<?>> catalog() {
         return catalog;
@@ -156,7 +172,8 @@ public final class ProtocolRuntime {
         return slotOrAbsent(type) >= 0;
     }
 
-    private int slotOrAbsent(PacketType<?> type) {
+    /** Dense index of a catalog type in this runtime, or -1 when absent from the catalog. */
+    public int slotOrAbsent(PacketType<?> type) {
         int index = type.index();
         return index < slots.length ? slots[index] : -1;
     }
@@ -181,12 +198,33 @@ public final class ProtocolRuntime {
         return catalog.size();
     }
 
+    /** Number of distinct {@link ProtocolContext} bindings registered in this runtime. */
+    public int bindingCount() {
+        return bindingCount;
+    }
+
     public ResolvedPacket<?> binding(ConnectionPhase phase, PacketDirection direction, int id) {
         var table = bindings[phase.ordinal()][direction.ordinal()];
         return id >= 0 && id < table.length ? table[id] : null;
     }
 
-    public record ResolvedPacket<R>(PacketType<R> type, ProtocolContext context, int slot) {}
+    public record ResolvedPacket<R>(
+            PacketType<R> type,
+            ProtocolContext context,
+            int slot,
+            boolean requiresModelValues,
+            boolean readsEntirePayload,
+            boolean checksForwardsUndecoded) {
+        public ResolvedPacket(PacketType<R> type, ProtocolContext context, int slot) {
+            this(
+                    type,
+                    context,
+                    slot,
+                    type.requiresModelValues(),
+                    type.readsEntirePayload(),
+                    type.checksForwardsUndecoded());
+        }
+    }
 
     /** Decode an isolated view positioned after its packet ID. The view is consumed. */
     public Object decode(ConnectionPhase phase, PacketDirection direction, int id, ByteBuf input) {
@@ -196,6 +234,10 @@ public final class ProtocolRuntime {
     public Object decode(ConnectionPhase phase, PacketDirection direction, int id, ByteBuf input, CodecState state) {
         var bound = binding(phase, direction, id);
         if (bound == null) throw new ProtocolResolutionException("No consumed codec for " + direction + "/" + id);
+        return decode(bound, input, state);
+    }
+
+    public Object decode(ResolvedPacket<?> bound, ByteBuf input, CodecState state) {
         try {
             Object record = bound.type().codec().read(input, state.bind(bound.context()));
             if (record == null) {
@@ -206,7 +248,7 @@ public final class ProtocolRuntime {
             if (!bound.type().recordClass().isInstance(record)) {
                 throw new ProtocolResolutionException("Wrong decoded record for " + bound.type());
             }
-            if (bound.type().codec().readsEntirePayload() && input.isReadable()) {
+            if (bound.readsEntirePayload() && input.isReadable()) {
                 throw new MalformedPacketException("Trailing bytes on " + bound.type());
             }
             return record;

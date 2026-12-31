@@ -5,6 +5,9 @@ import static org.mockito.Mockito.mock;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.nbt.CanonicalSnbt;
+import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
@@ -21,8 +24,10 @@ import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
+import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -35,6 +40,7 @@ import org.junit.jupiter.api.Test;
 class FastBreakClientTickTest {
     private static final BlockPos TARGET = new BlockPos(0, 64, 2);
     private static final BlockPos ELSEWHERE = new BlockPos(1, 64, 2);
+    private static final int HORSE = 42;
     // A diamond pickaxe on obsidian needs 14 ticks at mining efficiency 100 and 2 ticks at 1024.
     private static final double EFFICIENCY_FOR_14_TICKS = 100.0;
     private static final double EFFICIENCY_FOR_2_TICKS = 1024.0;
@@ -45,6 +51,8 @@ class FastBreakClientTickTest {
     private static final double EFFICIENCY_V = 26.0;
     // A golden pickaxe adds 0.04F a tick to iron ore; the float sum reaches 1.0F at the 25th tick, not the 26th.
     private static final int GOLD_ON_IRON_TICKS = 25;
+    // A coal ore tool rule of 29.988 with the rider's Haste I, off the ground: 29.988 * 1.2 / 5 / 3 / 30 a tick.
+    private static final int MOUNTED_HASTE_I_COAL_TICKS = 13;
 
     @BeforeAll
     static void registerVerboseTags() {
@@ -223,6 +231,19 @@ class FastBreakClientTickTest {
         }
     }
 
+    @Test
+    void aRiderWithHasteBreaksInItsOwnHastedTickCount() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = new Fixture(0.0)) {
+            f.rideAndMineCoalWithHaste();
+            f.freshBreak(0, MOUNTED_HASTE_I_COAL_TICKS);
+            for (int i = 0; i < 20; i++) {
+                f.heldBreak(MOUNTED_HASTE_I_COAL_TICKS);
+            }
+            assertEquals(0, f.check.getViolations());
+        }
+    }
+
     private static final class Fixture implements AutoCloseable {
         final RecordReceiveFixture record = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final CultPlayer player = record.player;
@@ -251,6 +272,22 @@ class FastBreakClientTickTest {
 
         private static int state(String name) {
             return DataTables.defaults().registry().block(name).defaultState();
+        }
+
+        /** Player#getDestroySpeed reads the rider's own Haste; the skeleton horse it rides has none. */
+        void rideAndMineCoalWithHaste() {
+            SimItemStack pick = OfflineCultTestBootstrap.item("minecraft:wooden_pickaxe");
+            pick.setComponent(
+                    "minecraft:tool",
+                    CanonicalSnbt.parse("{rules:[{blocks:\"minecraft:coal_ore\",speed:29.988f,correct_for_drops:1b}],"
+                            + "default_mining_speed:1.0f,damage_per_block:1}"));
+            player.getInventory().inventory.setHeldItem(pick);
+            setBlock(state("minecraft:coal_ore"));
+            player.packetStateData.packetPlayerOnGround = false;
+            player.compensatedEntities.addEntity(HORSE, EntityTypeIds.SKELETON_HORSE, Vec3.ZERO, 0, 0, 0);
+            var self = player.compensatedEntities.getSelf();
+            self.mount(player.compensatedEntities.getEntity(HORSE));
+            self.addPotionEffect(MovementEffect.HASTE, 0);
         }
 
         void setBlock(int state) {

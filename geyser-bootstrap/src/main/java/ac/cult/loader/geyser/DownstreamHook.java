@@ -1,5 +1,6 @@
 package ac.cult.loader.geyser;
 
+import ac.cult.reload.integrations.GeyserDownstreams;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
@@ -74,7 +75,7 @@ final class DownstreamHook implements AutoCloseable {
                 GeyserSession owner = null;
                 for (GeyserSession session : pending) {
                     var downstream = session.getDownstream();
-                    if (downstream != null && downstream.getSession() == manager) {
+                    if (downstream != null && GeyserDownstreams.session(downstream) == manager) {
                         owner = session;
                         break;
                     }

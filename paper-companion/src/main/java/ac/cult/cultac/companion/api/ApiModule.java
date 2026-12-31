@@ -8,6 +8,7 @@ import ac.grim.grimac.api.GrimAbstractAPI;
 import ac.grim.grimac.internal.event.OptimizedEventBus;
 import ac.grim.grimac.internal.platform.bukkit.resolver.BukkitResolverRegistrar;
 import ac.grim.grimac.internal.plugin.resolver.GrimExtensionManager;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,7 +22,6 @@ import org.bukkit.permissions.Permission;
 import org.bukkit.permissions.PermissionDefault;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 import org.jetbrains.annotations.Nullable;
 
 /** Exposes the Grim API on the backend, fed by the bridge. */
@@ -30,7 +30,7 @@ public final class ApiModule {
 
     private static CompanionGrimAPI api;
     private static GrimApiEvents events;
-    private static BukkitTask listenerCheck;
+    private static ScheduledTask listenerCheck;
     private static ExecutorService legacyEvents;
     private static UserListener users;
 
@@ -58,7 +58,8 @@ public final class ApiModule {
                 bridge,
                 new LegacyEvents(ApiModule::callAsync),
                 System::currentTimeMillis,
-                (task, ticks) -> Bukkit.getScheduler().runTaskLater(plugin, task, ticks)::cancel,
+                (task, ticks) ->
+                        Bukkit.getGlobalRegionScheduler().runDelayed(plugin, scheduled -> task.run(), ticks)::cancel,
                 command -> dispatchConsole(plugin, command));
         users = new UserListener(api, events);
         Bukkit.getPluginManager().registerEvents(users, plugin);
@@ -77,8 +78,9 @@ public final class ApiModule {
         Bukkit.getServicesManager().register(GrimAbstractAPI.class, api, plugin, ServicePriority.High);
         api.markStarted();
         events.refreshListeners();
-        listenerCheck = Bukkit.getScheduler()
-                .runTaskTimer(plugin, events::refreshListeners, LISTENER_CHECK_TICKS, LISTENER_CHECK_TICKS);
+        listenerCheck = Bukkit.getGlobalRegionScheduler()
+                .runAtFixedRate(
+                        plugin, scheduled -> events.refreshListeners(), LISTENER_CHECK_TICKS, LISTENER_CHECK_TICKS);
     }
 
     public static void disable() {
@@ -104,7 +106,7 @@ public final class ApiModule {
     private static CompletableFuture<Boolean> dispatchConsole(JavaPlugin plugin, String command) {
         CompletableFuture<Boolean> dispatched = new CompletableFuture<>();
         try {
-            Bukkit.getScheduler().runTask(plugin, () -> {
+            Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
                 try {
                     dispatched.complete(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command));
                 } catch (Throwable failure) {

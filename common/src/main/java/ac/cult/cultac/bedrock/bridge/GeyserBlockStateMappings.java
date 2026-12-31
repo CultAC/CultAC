@@ -4,8 +4,6 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.bedrock.player.BedrockBlockLayers;
-import ac.cult.cultac.bedrock.prediction.api.BedrockBlockShapeContext;
-import ac.cult.cultac.bedrock.prediction.geometry.BedrockBlockConnections;
 import ac.cult.cultac.bedrock.prediction.geometry.BedrockServerStateMappings;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
@@ -19,7 +17,6 @@ import java.util.Map;
 import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
 import org.geysermc.geyser.registry.BlockRegistries;
 import org.geysermc.geyser.registry.type.BlockMappings;
-import org.geysermc.geyser.registry.type.GeyserBedrockBlock;
 
 /** Inverts the session palette through the same server-to-Geyser protocol mappings as collision shapes. */
 final class GeyserBlockStateMappings {
@@ -38,6 +35,8 @@ final class GeyserBlockStateMappings {
     private static Tables create(BlockMappings mappings) {
         int server = ProtocolVersion.MODEL.protocol();
         int geyser = GeyserBlockMappingsAccess.javaProtocolVersion();
+        // A Geyser whose Java version has the model's block states maps them as the model's own.
+        if (geyser != server && ProtocolVersion.of(geyser).isModel()) geyser = server;
         int serverStates = DataTables.defaults().registry().stateCount();
         int geyserStates = mappings.getJavaToBedrockBlocks().length;
         if (server == geyser) {
@@ -103,14 +102,10 @@ final class GeyserBlockStateMappings {
         private final BlockMappings mappings;
         private final Map<Integer, Integer> states = new HashMap<>();
         private final int[] sentDefinitions = new int[DataTables.defaults().registry().stateCount()];
-        private final int[] connectionRules = new int[sentDefinitions.length];
-        private final byte[] connectors = new byte[sentDefinitions.length];
 
         Inversion(BlockMappings mappings) {
             this.mappings = mappings;
             Arrays.fill(sentDefinitions, -1);
-            Arrays.fill(connectionRules, BedrockBlockConnections.NO_RULE);
-            Arrays.fill(connectors, (byte) BedrockBlockConnections.NO_CONNECTOR);
         }
 
         /** Records that server state {@code stateId} reaches Geyser as its state {@code javaId}. */
@@ -118,15 +113,7 @@ final class GeyserBlockStateMappings {
             var definition = mappings.getBedrockBlock(javaId);
             // Preserve the original registry lookup fallback for IDs outside the model.
             if (stateId < 0 || stateId >= sentDefinitions.length) stateId = BlockIds.AIR.defaultState();
-            else if (sentDefinitions[stateId] < 0) {
-                sentDefinitions[stateId] = definition.getRuntimeId();
-                if (definition instanceof GeyserBedrockBlock bedrock && bedrock.getState() != null) {
-                    String name = bedrock.getState().getString("name");
-                    var blockStates = bedrock.getState().getCompound("states");
-                    connectionRules[stateId] = BedrockBlockConnections.rule(name, blockStates);
-                    connectors[stateId] = (byte) BedrockBlockConnections.connectorType(name);
-                }
-            }
+            else if (sentDefinitions[stateId] < 0) sentDefinitions[stateId] = definition.getRuntimeId();
             int state = BedrockBlockLayers.dry(stateId);
             states.putIfAbsent(definition.getRuntimeId(), state);
             // Inventory holders deliberately send vanilla definitions even with custom overrides.
@@ -168,82 +155,7 @@ final class GeyserBlockStateMappings {
                                         BlockIds.PLAYER_WALL_HEAD.defaultState(), direction.get3DDataValue()));
                 }
             }
-            int[] sentStates = new int[sentDefinitions.length];
-            for (int state = 0; state < sentStates.length; state++) {
-                Integer resolved = sentDefinitions[state] < 0 ? null : states.get(sentDefinitions[state]);
-                sentStates[state] = resolved == null ? -1 : resolved;
-            }
-            return new Tables(
-                    Map.copyOf(states),
-                    sentStates,
-                    sentDefinitions,
-                    stairCornersSent(sentDefinitions),
-                    chorusConnectionsSent(sentDefinitions),
-                    fenceConnectionsSent(sentDefinitions),
-                    new BedrockBlockShapeContext.Connections(connectionRules, connectors),
-                    foreign);
-        }
-    }
-
-    /** Whether the session sends a fence's connections: two of an oak fence's states become different Bedrock blocks. */
-    private static boolean fenceConnectionsSent(int[] sentDefinitions) {
-        var fence = DataTables.defaults().registry().block("minecraft:oak_fence");
-        int first = fence.firstState();
-        for (int state = first; state < first + fence.stateCount(); state++) {
-            if (sentDefinitions[first] >= 0
-                    && sentDefinitions[state] >= 0
-                    && sentDefinitions[first] != sentDefinitions[state]) return true;
-        }
-        return false;
-    }
-
-    /** Whether the session sends a chorus plant's connections: two of its states become different Bedrock blocks. */
-    private static boolean chorusConnectionsSent(int[] sentDefinitions) {
-        int first = BlockIds.CHORUS_PLANT.defaultState();
-        for (int state = 0; state < sentDefinitions.length; state++) {
-            if (sentDefinitions[state] < 0 || !BlockIds.is(state, BlockIds.CHORUS_PLANT)) continue;
-            if (sentDefinitions[first] >= 0 && sentDefinitions[first] != sentDefinitions[state]) return true;
-        }
-        return false;
-    }
-
-    /** Whether the session sends a stair's corner: two Java shapes of one stair become different Bedrock blocks. */
-    private static boolean stairCornersSent(int[] sentDefinitions) {
-        for (int state = 0; state < sentDefinitions.length; state++) {
-            if (sentDefinitions[state] < 0 || !BlockProps.STAIRS_SHAPE.has(state)) continue;
-            int straight = BlockProps.STAIRS_SHAPE.with(state, 0);
-            if (sentDefinitions[straight] >= 0 && sentDefinitions[straight] != sentDefinitions[state]) return true;
-        }
-        return false;
-    }
-
-    /**
-     * @param palette the server state each Bedrock block resolves to, by runtime id
-     * @param sentStates for each server state, the state {@code palette} resolves the block Geyser sends for it to,
-     *     or -1 where Geyser has no block for it; a sent block resolving to the same state is its translation
-     * @param sentDefinitions for each server state, the runtime id of the block Geyser sends for it, or -1
-     * @param foreignStates the server states Geyser's Java version lacks
-     */
-    /** The session palette inverted, the state the client holds for each sent state, and whether stairs carry corners. */
-    record Tables(
-            Map<Integer, Integer> palette,
-            int[] sentStates,
-            int[] sentDefinitions,
-            boolean stairCorners,
-            boolean chorusConnections,
-            boolean fenceConnections,
-            BedrockBlockShapeContext.Connections connections,
-            BitSet foreignStates) {
-        Tables(Map<Integer, Integer> palette, int[] sentStates) {
-            this(
-                    palette,
-                    sentStates,
-                    new int[0],
-                    true,
-                    true,
-                    true,
-                    BedrockBlockShapeContext.Connections.NONE,
-                    new BitSet());
+            return new Tables(Map.copyOf(states), sentDefinitions, foreign);
         }
     }
 
@@ -251,5 +163,16 @@ final class GeyserBlockStateMappings {
         Integer state = definition == null ? null : palette.get(definition.getRuntimeId());
         if (state == null) throw new IllegalStateException("Unmapped Geyser block definition: " + definition);
         return state;
+    }
+
+    /**
+     * @param palette the server state each Bedrock block resolves to, by runtime id
+     * @param sentDefinitions for each server state, the runtime id of the block Geyser sends for it, or -1
+     * @param foreignStates the server states Geyser's Java version lacks, each sent as another block's state
+     */
+    record Tables(Map<Integer, Integer> palette, int[] sentDefinitions, BitSet foreignStates) {
+        Tables(Map<Integer, Integer> palette, int[] sentDefinitions) {
+            this(palette, sentDefinitions, new BitSet());
+        }
     }
 }

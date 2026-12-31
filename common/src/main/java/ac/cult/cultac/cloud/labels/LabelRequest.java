@@ -92,8 +92,8 @@ public record LabelRequest(
     }
 
     private static String knownCheat(String cheat) {
-        String c = cheat.toLowerCase(Locale.ROOT);
         LabelCatalog catalog = LabelCatalog.current();
+        String c = catalog.resolve(cheat.toLowerCase(Locale.ROOT));
         if (!catalog.pickable(c)) {
             throw new IllegalArgumentException(
                     "Unknown cheat '" + cheat + "'. One of: " + String.join(", ", catalog.ids()));

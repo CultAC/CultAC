@@ -56,7 +56,7 @@ final class CheckInfoLines {
         /** What {@code /cult info check} finds {@code entry} by under the name version of {@code config.yml}. */
         String query(CheckCatalog.Entry entry) {
             int nameVersion = nameVersion();
-            return CheckCatalog.query(entry.name(nameVersion), entry.name(), nameVersion);
+            return CheckCatalog.query(entry.name(nameVersion), entry.name(CheckNames.listed(nameVersion)), nameVersion);
         }
 
         @Nullable
@@ -149,11 +149,15 @@ final class CheckInfoLines {
         String name = entry.name(nameVersion);
         Map<String, List<Integer>> earlier = new LinkedHashMap<>();
         Map<String, List<Integer>> later = new LinkedHashMap<>();
-        for (CheckCatalog.Entry named : CheckCatalog.ENTRIES) {
-            if (!named.name(nameVersion).equals(name)) continue;
+        List<CheckCatalog.Entry> shown = CheckCatalog.ENTRIES.stream()
+                .filter(named -> named.name(nameVersion).equals(name))
+                .toList();
+        for (CheckCatalog.Entry named : shown) {
             for (int version = CheckNames.FIRST; version <= CheckNames.LATEST; version++) {
+                int there = version;
+                // A name that only some of these checks have there is listed with the others' names.
+                if (shown.stream().allMatch(each -> each.name(there).equalsIgnoreCase(name))) continue;
                 String other = named.name(version);
-                if (other.equalsIgnoreCase(name)) continue;
                 List<Integer> versions =
                         (version < nameVersion ? earlier : later).computeIfAbsent(other, ignored -> new ArrayList<>());
                 if (!versions.contains(version)) versions.add(version);
@@ -184,6 +188,7 @@ final class CheckInfoLines {
         for (Map.Entry<List<CheckCatalog.Entry>, List<Integer>> each : elsewhere.entrySet()) {
             Set<String> checks = new LinkedHashSet<>();
             for (CheckCatalog.Entry named : each.getKey()) checks.add(named.name(nameVersion));
+            if (checks.equals(Set.of(meant))) continue;
             lines.add(render(
                     sender,
                     view.template("info-name-elsewhere"),
@@ -233,11 +238,15 @@ final class CheckInfoLines {
     }
 
     static List<Component> overview(Sender sender, View view) {
+        return overview(sender, view, List.of(CheckCategory.values()));
+    }
+
+    static List<Component> overview(Sender sender, View view, List<CheckCategory> categories) {
         List<Component> lines = new ArrayList<>();
         lines.add(render(
                 sender,
                 view.template("info-groups-header")));
-        for (CheckCategory category : CheckCategory.values()) {
+        for (CheckCategory category : categories) {
             Map<String, Object> values = Map.of(
                     "category", view.texts().label(category),
                     "count", view.count(CheckCatalog.byCategory(category)));
@@ -254,6 +263,13 @@ final class CheckInfoLines {
     static List<Component> group(Sender sender, View view, CheckCategory category) {
         List<CheckCatalog.Entry> entries = CheckCatalog.byCategory(category);
         List<Component> lines = new ArrayList<>();
+        if (entries.isEmpty()) {
+            lines.add(render(
+                    sender,
+                    view.template("info-group-empty"),
+                    Map.of("category", view.texts().label(category))));
+            return lines;
+        }
         lines.add(render(
                 sender,
                 view.template("info-group-header"),
@@ -335,7 +351,7 @@ final class CheckInfoLines {
         actions.sort(Comparator.comparingInt(CheckPolicy.Action::threshold));
         Set<String> listed = new HashSet<>();
         for (CheckPolicy.Action action : actions) {
-            String name = commandName(view, action.command());
+            String name = commandName(view, action);
             if (listed.add(name))
                 byFlags.computeIfAbsent(action.threshold(), flags -> new ArrayList<>())
                         .add(name);
@@ -351,10 +367,10 @@ final class CheckInfoLines {
         return LabelLines.capitalized(String.join("&7, &f", parts));
     }
 
-    private static String commandName(View view, String command) {
-        if (command.contains("ban")) return view.template("info-punishment-ban");
-        if (command.contains("kick")) return view.template("info-punishment-kick");
-        return command;
+    private static String commandName(View view, CheckPolicy.Action action) {
+        if (action.bans()) return view.template("info-punishment-ban");
+        if (action.command().contains("kick")) return view.template("info-punishment-kick");
+        return action.command();
     }
 
     private static Component checkLinks(

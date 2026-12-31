@@ -14,7 +14,8 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Reads and writes unnamed model-version network NBT. */
@@ -144,21 +145,23 @@ public final class BinaryNbt {
                 int count = length(input, 1);
                 budget.consume(4L * count);
                 if (elementType == 0 && count > 0) throw new IOException("Missing NBT list element type");
-                var values = new ArrayList<NbtValue>(count);
-                for (int i = 0; i < count; i++) {
-                    var value = payload(input, elementType, depth + 1, budget);
-                    // Model ListTag.TYPE.load calls addAndUnwrap: a compound containing
-                    // only the empty-string marker represents one heterogeneous element.
-                    // Unwrap once, preserving a wrapped compound which itself has that key.
-                    if (value instanceof NbtValue.Compound compound && compound.values().size() == 1
-                            && compound.values().containsKey("")) value = compound.values().get("");
-                    values.add(value);
-                }
-                yield new NbtValue.Sequence(values);
+                yield new NbtValue.Sequence(switch (count) {
+                    case 0 -> List.of();
+                    case 1 -> List.of(element(input, elementType, depth, budget));
+                    case 2 -> {
+                        var first = element(input, elementType, depth, budget);
+                        yield List.of(first, element(input, elementType, depth, budget));
+                    }
+                    default -> {
+                        var values = new NbtValue[count];
+                        for (int i = 0; i < count; i++) values[i] = element(input, elementType, depth, budget);
+                        yield List.of(values);
+                    }
+                });
             }
             case 10 -> {
                 enter(depth);
-                var values = new LinkedHashMap<String, NbtValue>();
+                var values = new HashMap<String, NbtValue>();
                 int childType;
                 while ((childType = input.readUnsignedByte()) != 0) {
                     String name = input.readUTF();
@@ -166,10 +169,22 @@ public final class BinaryNbt {
                     var value = payload(input, childType, depth + 1, budget);
                     if (values.put(name, value) == null) budget.consume(36);
                 }
-                yield new NbtValue.Compound(values);
+                // Filled only by puts in first-read key order, as Compound's copy would be.
+                yield NbtValue.Compound.filledInOrder(values);
             }
             default -> throw new IOException("Invalid NBT tag type " + type);
         };
+    }
+
+    private static NbtValue element(DataInputStream input, int elementType, int depth, ReadBudget budget)
+            throws IOException {
+        var value = payload(input, elementType, depth + 1, budget);
+        // Model ListTag.TYPE.load calls addAndUnwrap: a compound containing
+        // only the empty-string marker represents one heterogeneous element.
+        // Unwrap once, preserving a wrapped compound which itself has that key.
+        if (value instanceof NbtValue.Compound compound && compound.values().size() == 1
+                && compound.values().containsKey("")) value = compound.values().get("");
+        return value;
     }
 
     private static int length(DataInputStream input, int elementSize) throws IOException {

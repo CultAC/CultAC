@@ -14,11 +14,9 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.grim.grimac.api.storage.history.HistoryService;
 import ac.grim.grimac.api.storage.history.SessionSummary;
-import ac.grim.grimac.api.storage.identity.NameResolver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -144,18 +142,9 @@ public class CultProfile implements BuildableCommand {
             "&bLast seen: &f%timeago% ago",
             "&7======================");
 
-    private static @Nullable UUID resolveUuid(String name) throws Exception {
-        try {
-            return UUID.fromString(name);
-        } catch (IllegalArgumentException ignored) {
-            // A name.
-        }
-        DataStoreLifecycle lifecycle = CultAPI.INSTANCE.getDataStoreLifecycle();
-        if (lifecycle == null || !lifecycle.isLoaded()) return null;
-        NameResolver resolver = lifecycle.nameResolver();
-        if (resolver == null) return null;
-        Optional<UUID> hit = resolver.resolveByName(name).toCompletableFuture().get(2, TimeUnit.SECONDS);
-        return hit.orElse(null);
+    private static @Nullable UUID resolveUuid(String name) {
+        UUID typed = TargetLookup.uuid(name);
+        return typed != null ? typed : ShownNames.known(name).join().orElse(null);
     }
 
     private static @Nullable SessionSummary lastSession(@Nullable UUID uuid) throws Exception {

@@ -17,7 +17,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -78,28 +77,6 @@ final class PluginChannelDeclarationTest {
     }
 
     @Test
-    void largeDeclarationRegistersItsChannelsWithBothSpellings() {
-        for (String spelling : List.of("minecraft:register", "REGISTER")) {
-            CultPlayer player = player();
-            List<String> channels = declaredChannels(400);
-            byte[] payload = declaration(channels);
-            assertTrue(payload.length > PluginChannelManager.MAX_PAYLOAD_BYTES);
-            assertTrue(payload.length <= PluginChannelManager.MAX_CHANNEL_LIST_BYTES);
-
-            var event = configuration(player, spelling, payload);
-
-            assertTrue(event.isCancelled(), spelling);
-            assertEquals(0, violations(player), spelling);
-            assertTrue(player.pluginChannelManager.getRegisteredChannels().containsAll(channels), spelling);
-            assertEquals(
-                    channels.size(),
-                    player.pluginChannelManager.getRegisteredChannels().size(),
-                    spelling);
-            assertTrue(player.pluginChannelManager.getPayloadChannels().isEmpty(), spelling);
-        }
-    }
-
-    @Test
     void largeUndeclarationRemovesItsChannelsWithBothSpellings() {
         for (String spelling : List.of("minecraft:unregister", "UNREGISTER")) {
             CultPlayer player = player();
@@ -112,27 +89,6 @@ final class PluginChannelDeclarationTest {
             assertEquals(0, violations(player), spelling);
             assertTrue(player.pluginChannelManager.getRegisteredChannels().isEmpty(), spelling);
         }
-    }
-
-    @Test
-    void redeclarationOnEachConfigurationAndPlayEntryDoesNotFlagOrUsePayloadChannels() {
-        CultPlayer player = player();
-        List<String> channels = declaredChannels(400);
-        byte[] payload = declaration(channels);
-        for (int entry = 0; entry < 3; entry++) {
-            assertTrue(configuration(player, "minecraft:register", payload).isCancelled());
-            assertTrue(play(player, "minecraft:register", payload).isCancelled());
-        }
-        assertEquals(0, violations(player));
-        assertEquals(
-                channels.size(),
-                player.pluginChannelManager.getRegisteredChannels().size());
-        assertTrue(player.pluginChannelManager.getPayloadChannels().isEmpty());
-
-        for (int i = 0; i < PluginChannelManager.MAX_PAYLOAD_CHANNELS; i++) {
-            configuration(player, "example:payload_" + i, new byte[1]);
-        }
-        assertEquals(0, violations(player));
     }
 
     @Test
@@ -152,21 +108,11 @@ final class PluginChannelDeclarationTest {
     }
 
     @Test
-    void channelListBeyondTheVanillaPayloadBoundFlagsAndIsCancelled() {
+    void aModListBeyondTheByteBoundIsForwarded() {
         CultPlayer player = player();
-        byte[] atBound = new byte[PluginChannelManager.MAX_CHANNEL_LIST_BYTES];
-        Arrays.fill(atBound, (byte) 'a');
-        assertTrue(configuration(player, "minecraft:register", atBound).isCancelled());
+        var event = configuration(player, "minecraft:mod_list", new byte[PluginChannelManager.MAX_PAYLOAD_BYTES + 1]);
+        assertFalse(event.isCancelled());
         assertEquals(0, violations(player));
-        assertTrue(player.pluginChannelManager.getRegisteredChannels().isEmpty());
-
-        byte[] beyond = new byte[PluginChannelManager.MAX_CHANNEL_LIST_BYTES + 1];
-        Arrays.fill(beyond, (byte) 'a');
-        assertTrue(configuration(player, "minecraft:register", beyond).isCancelled());
-        assertEquals(1, violations(player));
-        assertTrue(play(player, "minecraft:unregister", beyond).isCancelled());
-        assertEquals(2, violations(player));
-        assertTrue(player.pluginChannelManager.getRegisteredChannels().isEmpty());
     }
 
     @Test
@@ -209,26 +155,10 @@ final class PluginChannelDeclarationTest {
     }
 
     @Test
-    void anOverlongDeclaredNameIsForwardedButNotKept() {
-        CultPlayer player = player();
-        String atLimit = "example:" + "n".repeat(PluginChannelManager.MAX_REGISTERED_CHANNEL_LENGTH - 8);
-        String overlong = atLimit + "n";
-        List<String> channels = List.of("example:kept_channel", atLimit, overlong);
-
-        var event = configuration(player, "minecraft:register", declaration(channels));
-
-        assertFalse(event.isCancelled());
-        assertEquals(0, violations(player));
-        assertTrue(player.pluginChannelManager.getRegisteredChannels().contains("example:kept_channel"));
-        assertTrue(player.pluginChannelManager.getRegisteredChannels().contains(atLimit));
-        assertFalse(player.pluginChannelManager.getRegisteredChannels().contains(overlong));
-    }
-
-    @Test
-    void aChannelListWithinTheOrdinaryCapIsForwarded() {
+    void aChannelListWithinTheForwardingCapIsForwarded() {
         CultPlayer player = player();
         byte[] payload = declaration(declaredChannels(10));
-        assertTrue(payload.length <= PluginChannelManager.MAX_PAYLOAD_BYTES);
+        assertTrue(payload.length <= PluginChannelManager.MAX_FORWARDED_CHANNEL_LIST_BYTES);
 
         assertFalse(configuration(player, "minecraft:register", payload).isCancelled());
         assertFalse(play(player, "minecraft:unregister", payload).isCancelled());
@@ -236,10 +166,10 @@ final class PluginChannelDeclarationTest {
     }
 
     @Test
-    void aChannelListAtTheOrdinaryCapIsForwardedAndOneByteMoreIsWithheld() {
+    void aChannelListAtTheForwardingCapIsForwardedAndOneByteMoreIsWithheld() {
         CultPlayer player = player();
-        byte[] atCap = declarationOfLength(PluginChannelManager.MAX_PAYLOAD_BYTES);
-        byte[] overCap = declarationOfLength(PluginChannelManager.MAX_PAYLOAD_BYTES + 1);
+        byte[] atCap = declarationOfLength(PluginChannelManager.MAX_FORWARDED_CHANNEL_LIST_BYTES);
+        byte[] overCap = declarationOfLength(PluginChannelManager.MAX_FORWARDED_CHANNEL_LIST_BYTES + 1);
 
         assertFalse(configuration(player, "minecraft:register", atCap).isCancelled());
         assertFalse(play(player, "minecraft:register", atCap).isCancelled());

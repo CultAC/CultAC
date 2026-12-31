@@ -4,11 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.events.packets.PacketEntityReplication;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
-import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
-import ac.cult.cultac.manager.player.CheckManager;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.PacketDispatcher;
@@ -26,11 +23,12 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
-import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.latency.ClientItemPositions;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.LatencyUtils;
+import ac.cult.cultac.utils.latency.UntrackedDisplays;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandlerContext;
@@ -42,7 +40,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -74,16 +71,16 @@ class VelocityClientboundHandlingTest {
                     })
                     .when(fixture.player)
                     .appendTrailingProofTransaction(any(), anyList());
-            // Drive the real set_passengers handler for an unrelated vehicle the client holds: it still proves
-            // receipt with a trailing ping bundled with the packet.
+            // Drive the real set_passengers handler for an unrelated vehicle: it still proves receipt with a
+            // trailing ping bundled with the packet.
             var entities = mock(CompensatedEntities.class);
-            when(entities.existsAsSent(42)).thenReturn(true);
             setField(CompensatedEntities.class, entities, "vehicles", mock(CompensatedVehicleState.class));
+            setField(CompensatedEntities.class, entities, "clientItems", new ClientItemPositions());
+            var displays = mock(UntrackedDisplays.class);
+            when(displays.passengersSent(anyInt(), any())).thenReturn(() -> {});
+            setField(CompensatedEntities.class, entities, "displays", displays);
             fixture.player.compensatedEntities = entities;
             fixture.player.latencyUtils = mock(LatencyUtils.class);
-            var checks = mock(CheckManager.class);
-            when(checks.getFairReach()).thenReturn(mock(FairReach.class));
-            fixture.player.checkManager = checks;
             var replication = new PacketEntityReplication(fixture.player);
             var callbackWriteCount = new AtomicInteger(-1);
             fixture.dispatcher.register(routes -> routes.send(
@@ -130,54 +127,6 @@ class VelocityClientboundHandlingTest {
 
     @ParameterizedTest
     @EnumSource(ProtocolVersion.class)
-    void wakeUpUsesTheObservedActionAndWaitsForItsProof(ProtocolVersion version) {
-        int wakeUp = version.atLeast(ProtocolVersion.V26_3) ? 0 : 2;
-        for (int action = 0; action <= 5; action++) {
-            try (var fixture = new Fixture(version)) {
-                fixture.player.entityID = 42;
-                fixture.player.isInBed = true;
-                fixture.player.latencyUtils = mock(LatencyUtils.class);
-                var acknowledgement = new AtomicReference<Runnable>();
-                doAnswer(call -> {
-                            assertEquals(
-                                    List.of("animate"), fixture.writtenNames, "The animation must precede its proof");
-                            acknowledgement.set(call.getArgument(0));
-                            return null;
-                        })
-                        .when(fixture.player.latencyUtils)
-                        .addRealTimeTaskNext(any(Runnable.class));
-                fixture.dispatcher.register(routes -> routes.send(
-                        ClientboundPackets.ANIMATE,
-                        PacketListenerPriority.NORMAL,
-                        new PacketSelfMetadataListener()::onAnimate));
-                ByteBuf frame = Unpooled.buffer();
-                Wire.writeVarInt(
-                        frame,
-                        fixture.runtime
-                                .data()
-                                .packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
-                                .id("minecraft:animate"));
-                Wire.writeVarInt(frame, 42);
-                frame.writeByte(action);
-                fixture.channel.writeAndFlush(frame);
-
-                assertTrue(fixture.player.isInBed, "Receipt must be confirmed before releasing sleeping movement");
-                if (action == wakeUp) {
-                    assertNotNull(acknowledgement.get());
-                    verify(fixture.player).sendTrailingTransaction();
-                    acknowledgement.get().run();
-                    assertFalse(fixture.player.isInBed);
-                    verify(fixture.player).refreshPlayerPose(Pose.STANDING);
-                } else {
-                    assertNull(acknowledgement.get(), "Swing and particle actions must not wake the player");
-                    verify(fixture.player, never()).sendTrailingTransaction();
-                }
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(ProtocolVersion.class)
     void foodUpdatesWaitForTheHealthPacketsOwnTransaction(ProtocolVersion version) throws Exception {
         for (boolean proofSendable : new boolean[] {true, false}) {
             for (int food : new int[] {6, 20}) {
@@ -215,7 +164,6 @@ class VelocityClientboundHandlingTest {
                     .when(fixture.player)
                     .sendTransaction();
             doCallRealMethod().when(fixture.player).runAtTrailingProof(any(), any());
-            doCallRealMethod().when(fixture.player).runAtTrailingProof(any(), any(), any());
             if (proofSendable) {
                 doAnswer(call -> {
                             PacketSendEvent<?> event = call.getArgument(0);

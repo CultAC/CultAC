@@ -40,6 +40,7 @@ import ac.cult.reload.api.HostContext;
 import ac.cult.reload.host.SharedPlugin;
 import ac.grim.grimac.api.plugin.GrimPlugin;
 import io.netty.channel.Channel;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import org.geysermc.geyser.api.GeyserApi;
@@ -170,7 +171,7 @@ final class GeyserPlatform implements PlatformLoader {
             throw new IllegalArgumentException("Not a Geyser session");
         var manager = CultAPI.INSTANCE.getNetworkManager();
         if (manager.connection(view) != null) return;
-        if (GeyserProtocol.javaProtocol() < 768 || GeyserProtocol.javaProtocol() > ProtocolVersion.MODEL.protocol())
+        if (GeyserProtocol.javaProtocol() < 768 || GeyserProtocol.javaProtocol() > ProtocolVersion.NEWEST.protocol())
             throw new IllegalStateException("This Geyser speaks Java protocol " + GeyserProtocol.javaProtocol()
                     + ", which CultAC does not support");
         var adapter = new GeyserConnectionAdapter(session, players, view);
@@ -260,7 +261,7 @@ final class GeyserPlatform implements PlatformLoader {
 
             @Override
             public PlatformPlugin getPlugin(String name) {
-                var extension = GeyserApi.api().extensionManager().extension(name.toLowerCase(java.util.Locale.ROOT));
+                var extension = GeyserApi.api().extensionManager().extension(name.toLowerCase(Locale.ROOT));
                 return extension == null ? null : new Extension(extension);
             }
         };

@@ -1,7 +1,9 @@
 package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.DecodedPacketReceiveListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -26,7 +28,8 @@ import lombok.Getter;
 import org.jetbrains.annotations.Contract;
 
 @Getter
-public final class PacketOrderProcessor extends Check implements DecodedPacketReceiveListener {
+public final class PacketOrderProcessor extends Check
+        implements DecodedPacketReceiveListener, RejectedTickListener {
     public PacketOrderProcessor(final CultPlayer player) {
         super(player);
     }
@@ -42,13 +45,13 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     private boolean placing;
     private boolean using;
     private boolean picking;
-    private boolean quickMoveClicking;
-    private boolean pickUpClicking;
     private boolean leavingBed;
     private boolean startingToGlide;
     private boolean jumpingWithMount;
     private boolean stabbing;
     private int attackTarget;
+    private boolean attackingOnlyEndCrystals;
+    private boolean interactingOnlyHiddenEndCrystals;
 
     @Getter(AccessLevel.NONE)
     private boolean acceptedTeleport;
@@ -91,9 +94,11 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     public void onInteract(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
         if (packet.action() == InteractAction.ATTACK) {
-            attacking = true;
-            attackTarget = packet.entityId();
+            onAttack(player, packet.entityId());
         } else {
+            interactingOnlyHiddenEndCrystals = (!interacting || interactingOnlyHiddenEndCrystals)
+                    && EndCrystals.isEndCrystal(player, packet.entityId())
+                    && player.crystalOptimizer.isHidden(packet.entityId(), player.compensatedEntities.clientTicks());
             interacting = true;
         }
 
@@ -106,10 +111,17 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
             CultPlayer player,
             ServerboundSpectatorAction packet) {
         // Minecraft#startAttack sends an empty target when the spectator's hit result is a block or a miss
-        attacking |= packet.target().isPresent();
-        if (packet.target().isPresent()) attackTarget = packet.target().getAsInt();
+        if (packet.target().isPresent()) onAttack(player, packet.target().getAsInt());
 
         maybeReset(player, false);
+    }
+
+    private void onAttack(CultPlayer player, int target) {
+        boolean crystal = EndCrystals.isEndCrystal(player, target);
+        if (crystal) player.crystalOptimizer.onCrystalAttack(target, player.compensatedEntities.clientTicks());
+        attackingOnlyEndCrystals = (!attacking || attackingOnlyEndCrystals) && crystal;
+        attacking = true;
+        attackTarget = target;
     }
 
     @CultPacketHandler
@@ -173,12 +185,6 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
 
     @CultPacketHandler
     public void onContainerClick(PacketReceiveEvent<InventoryClick> event, CultPlayer player, InventoryClick packet) {
-        switch (packet.clickType()) {
-            case QUICK_MOVE -> quickMoveClicking = true;
-            case PICKUP, PICKUP_ALL -> pickUpClicking = true;
-            default -> {}
-        }
-
         maybeReset(player, false);
     }
 
@@ -193,6 +199,11 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     public void onMovePlayer(
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         maybeReset(player, !event.answersTeleport());
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        maybeReset(player, true);
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick
@@ -220,8 +231,6 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
             picking = false;
             sprinting = false;
             sneaking = false;
-            quickMoveClicking = false;
-            pickUpClicking = false;
             leavingBed = false;
             startingToGlide = false;
             jumpingWithMount = false;

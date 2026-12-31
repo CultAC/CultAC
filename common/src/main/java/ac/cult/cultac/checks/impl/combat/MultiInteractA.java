@@ -2,7 +2,10 @@ package ac.cult.cultac.checks.impl.combat;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
-import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.checks.Feeds;
+import ac.cult.cultac.checks.impl.crystal.CrystalC;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -15,12 +18,13 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundTeleportToEntity;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
+@Feeds(CrystalC.class)
 @CheckData(
         name = "MultiInteractA",
         stableKey = "cult.multiinteract.multiple_targets",
         description = "Interacted with multiple entities in the same tick",
         experimental = true)
-public class MultiInteractA extends Check implements CheckListener {
+public class MultiInteractA extends Check implements RejectedTickListener {
     private static final Verbose V =
             Verbose.of("lastEntity={sint}, entity={sint}, lastSneaking={bool}, sneaking={bool}");
 
@@ -28,6 +32,7 @@ public class MultiInteractA extends Check implements CheckListener {
     private boolean lastSneaking;
     private boolean sneakingKnown;
     private boolean hasInteracted = false;
+    private boolean onlyAttackedCrystals;
 
     public MultiInteractA(final CultPlayer player) {
         super(player);
@@ -41,9 +46,16 @@ public class MultiInteractA extends Check implements CheckListener {
     @CultPacketHandler
     public void onInteractEntity(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
-        boolean carriesSneaking = packet.action() != InteractAction.ATTACK
-                || player.getClientVersion().isOlderThan(ClientVersion.V_26_1);
-        onInteract(event, packet.entityId(), carriesSneaking ? packet.sneaking() : lastSneaking, carriesSneaking);
+        boolean attack = packet.action() == InteractAction.ATTACK;
+        boolean carriesSneaking = !attack || player.getClientVersion().isOlderThan(ClientVersion.V_26_1);
+        boolean crystal = EndCrystals.isEndCrystal(player, packet.entityId());
+        onInteract(
+                event,
+                packet.entityId(),
+                carriesSneaking ? packet.sneaking() : lastSneaking,
+                carriesSneaking,
+                attack && crystal,
+                !attack && crystal);
     }
 
     @CultPacketHandler
@@ -53,7 +65,7 @@ public class MultiInteractA extends Check implements CheckListener {
             ServerboundSpectatorAction packet) {
         // PacketEvents exposed an absent 26.2 spectator target as entity id 0.
         // Preserve that decoded-field contract instead of silently dropping the interaction.
-        onInteract(event, packet.target().orElse(0), lastSneaking, false);
+        onInteract(event, packet.target().orElse(0), lastSneaking, false, false, false);
     }
 
     @CultPacketHandler
@@ -62,7 +74,7 @@ public class MultiInteractA extends Check implements CheckListener {
             CultPlayer player,
             ServerboundTeleportToEntity packet) {
         if (player.user.getUUID().equals(packet.target())) {
-            onInteract(event, player.entityID, lastSneaking, false);
+            onInteract(event, player.entityID, lastSneaking, false, false, false);
         }
     }
 
@@ -73,6 +85,11 @@ public class MultiInteractA extends Check implements CheckListener {
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             hasInteracted = false;
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        hasInteracted = false;
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick
@@ -87,7 +104,13 @@ public class MultiInteractA extends Check implements CheckListener {
      * Minecraft#handleKeybinds sends every interaction of a tick with the same LocalPlayer#isShiftKeyDown. Its value is
      * compared between the tick's ServerboundInteractPacket packets, which below 26.1 include the attack.
      */
-    private void onInteract(PacketReceiveEvent event, int entity, boolean sneaking, boolean carriesSneaking) {
+    private void onInteract(
+            PacketReceiveEvent event,
+            int entity,
+            boolean sneaking,
+            boolean carriesSneaking,
+            boolean attacksCrystal,
+            boolean usesCrystal) {
         if (!player.cameraEntity.isSelf()) {
             hasInteracted = false;
         }
@@ -96,8 +119,12 @@ public class MultiInteractA extends Check implements CheckListener {
         }
 
         boolean sneakingChanged = carriesSneaking && sneakingKnown && sneaking != lastSneaking;
-        if (hasInteracted && (entity != lastEntity || sneakingChanged)) {
-            if (flag(V.write(verbose())
+        if (hasInteracted
+                && (entity != lastEntity || sneakingChanged)
+                && (sneakingChanged || !EndCrystals.optimizerRetargets(player, lastEntity, entity, attacksCrystal))) {
+            if (onlyAttackedCrystals && usesCrystal && !sneakingChanged) {
+                player.checkManager.getCheck(CrystalC.class).onInteractAfterAttack(event, lastEntity, entity);
+            } else if (flag(V.write(verbose())
                             .sint(lastEntity)
                             .sint(entity)
                             .bool(lastSneaking)
@@ -109,6 +136,7 @@ public class MultiInteractA extends Check implements CheckListener {
         }
 
         lastEntity = entity;
+        onlyAttackedCrystals = (!hasInteracted || onlyAttackedCrystals) && attacksCrystal;
         if (carriesSneaking) {
             lastSneaking = sneaking;
             sneakingKnown = true;

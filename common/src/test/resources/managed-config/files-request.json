@@ -1,0 +1,70 @@
+{
+  "server" : "duels-1",
+  "tier" : "backend",
+  "build" : "631",
+  "sha" : "17a8899be85258a0747c7dbd5bd9f98661c525a0c620f817f33acbe3ba75a233",
+  "fresh" : false,
+  "values" : {
+    "prefix" : "&bCultAC &8»",
+    "al:Timer" : 20,
+    "ae:Timer" : 40,
+    "al:CloudCombat" : 3,
+    "al:CloudCombatExperimental" : 7,
+    "cmd:ban" : "ban %player% Cheating",
+    "g:autobans:on" : true,
+    "g:autobans:name" : "AutoBans",
+    "g:autobans:win" : 600,
+    "g:autobans:mode" : "all",
+    "g:autobans:min" : 1,
+    "g:autobans:steps" : [ {
+      "at" : 5,
+      "cmd" : "ban %player% Cheating",
+      "every" : 0,
+      "do" : "ban"
+    } ],
+    "g:autobans+PlayerReach" : true,
+    "g:autobans+CloudCombat" : true,
+    "alerts.print-to-console" : true,
+    "Simulation.threshold" : 0.001,
+    "AirLiquidPlace.cancelvl" : 0,
+    "backtick-replacement-char" : "`",
+    "help" : [ "&7/cult alerts", "&7/cult history" ],
+    "ChatC.exempt-regex" : "",
+    "embed-color" : "#00FFFF",
+    "embed-image-url" : "https://crafthead.net/helm/%uuid%",
+    "cloud.uncaptured-servers" : [ "hub-1" ],
+    "client-brand.ignored-clients" : [ "^vanilla$" ],
+    "alerts.default-scope" : "server",
+    "update.build" : "latest",
+    "on:Timer" : true,
+    "dc:Timer" : 0,
+    "de:Timer" : 0,
+    "aw:Timer" : 300,
+    "hi:Timer" : true,
+    "tx:Timer" : "detected",
+    "nm:Timer" : "Game speed",
+    "ds:Timer" : "Moves faster than the game allows",
+    "cmd:kick" : "kick %player% Cheating",
+    "g:warnings:on" : true,
+    "g:warnings:name" : "Warnings",
+    "g:warnings:win" : 300,
+    "g:warnings:mode" : "each",
+    "g:warnings:min" : 1,
+    "g:warnings:steps" : [ {
+      "at" : 3,
+      "do" : "run",
+      "every" : 0,
+      "cmd" : "(set on the server)"
+    }, {
+      "at" : 10,
+      "do" : "kick",
+      "every" : 5,
+      "cmd" : ""
+    } ],
+    "g:warnings+Post" : true
+  },
+  "shared" : {
+    "al:Timer" : 12,
+    "ae:Timer" : 12
+  }
+}

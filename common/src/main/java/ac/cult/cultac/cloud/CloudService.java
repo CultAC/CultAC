@@ -3,8 +3,10 @@ package ac.cult.cultac.cloud;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.cloud.Cloud;
 import ac.cult.cultac.cloud.bans.StaffBans;
+import ac.cult.cultac.cloud.bans.reports.BanReporter;
 import ac.cult.cultac.cloud.capture.PlayerText;
 import ac.cult.cultac.cloud.capture.Sections;
+import ac.cult.cultac.cloud.config.CloudConfig;
 import ac.cult.cultac.cloud.diag.Diagnostics;
 import ac.cult.cultac.cloud.findings.Finding;
 import ac.cult.cultac.cloud.findings.FindingsLog;
@@ -13,6 +15,7 @@ import ac.cult.cultac.cloud.labels.LabelClient;
 import ac.cult.cultac.cloud.transport.CloudConnection;
 import ac.cult.cultac.cloud.transport.CloudConnections;
 import ac.cult.cultac.cloud.wire.IntakeWire;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.platform.api.Platform;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -95,8 +98,13 @@ public final class CloudService {
         LabelClient.refreshCatalogWhile(settings.enabled());
         String ownId = CloudServerIds.own(settings.serverIdTemplate(), settings.proxyId(), proxy);
         StaffBans.maxPerMinute(config.getIntElse("cloud.staff-ban.max-per-minute", StaffBans.DEFAULT_MAX_PER_MINUTE));
-        StaffBans.configure(settings, StaffBans.Commands.read(config), ownId, proxy);
-        CloudFlags.configure(settings, ownId);
+        StaffBans.Commands commands = StaffBans.Commands.read(config);
+        StaffBans.configure(settings, commands, ownId, proxy);
+        BanReporter.configure(settings, ownId);
+        boolean managed = CloudModule.manages(config);
+        CloudFlags.configure(
+                settings, ownId, managed, config instanceof ConfigManagerFileImpl files ? files.banCommand() : null);
+        CloudConfig.configure(settings, ownId, proxy, managed);
         CloudCapture.uplinks(UPLINKS);
         CloudCapture.uncaptured(UncapturedServers.of(config.getStringListElse("cloud.uncaptured-servers", List.of())));
         boolean on = UPLINKS.enabled();
@@ -233,7 +241,9 @@ public final class CloudService {
     static void shutdown() {
         LabelClient.refreshCatalogWhile(false);
         StaffBans.stop();
+        BanReporter.stop();
         CloudFlags.stop();
+        CloudConfig.stop();
         for (CloudCapture capture : INSTALLED) capture.detach();
         CONNECTIONS.closeAll();
         UPLINKS.clear();
@@ -246,6 +256,8 @@ public final class CloudService {
      * releases the capture here before the newer one installs its own. Does not block.
      */
     static void superseded(String drainSuffix) {
+        CloudConfig.supersede();
+        BanReporter.supersede();
         UPLINKS.drain(drainSuffix);
         reconfigureCaptures();
     }
@@ -263,6 +275,7 @@ public final class CloudService {
         if (!uncaptured.isEmpty()) lines.add("Not captured on backends " + uncaptured);
         lines.addAll(CONNECTIONS.summaries());
         lines.addAll(CONNECTIONS.diagnosticsSummaries());
+        if (!BanReporter.status().isEmpty()) lines.add(BanReporter.status());
         lines.add(CloudCapture.summary());
         lines.add(PlayerText.summary());
         lines.add("Sections: " + Sections.tooLarge.get() + " too large for a frame, " + Sections.startedOver.get()

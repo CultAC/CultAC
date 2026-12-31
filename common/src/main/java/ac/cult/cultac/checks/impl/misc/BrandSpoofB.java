@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.misc;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.ClientBrandText;
 import ac.cult.cultac.player.CultPlayer;
@@ -10,6 +11,7 @@ import ac.cult.cultac.player.CultPlayer;
         name = "BrandSpoofB",
         stableKey = "cult.misc.brand_spoof_b",
         description = "Reported different client brands")
+@RunsInLobby
 public final class BrandSpoofB extends Check implements CheckListener {
     private boolean reported;
 

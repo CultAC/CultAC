@@ -92,6 +92,12 @@ public final class FakeBridgeSession implements BridgeSession {
     }
 
     @Override
+    public CompletableFuture<@Nullable BridgeMessage> exchangeNow(
+            IntFunction<BridgeMessage> withRequestId, long timeoutMillis) {
+        return exchange(withRequestId, timeoutMillis);
+    }
+
+    @Override
     public boolean admitControl(boolean console) {
         admitRequests.add(console);
         if (admitted == 0) return false;

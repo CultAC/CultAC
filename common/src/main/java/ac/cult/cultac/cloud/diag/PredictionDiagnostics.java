@@ -7,6 +7,7 @@ import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.ServerFacts;
 import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -112,12 +113,20 @@ public final class PredictionDiagnostics {
                 player.getClientVersion().getReleaseName(),
                 player.getBrand(),
                 player.getTransactionPing(),
+                gamemode(player.gamemode, player.serverGamemode),
                 serverFields);
     }
 
-    static String header(String agent, String client, String brand, int ping, @Nullable String serverFields) {
-        return "agent " + agent + ", client " + client + ", brand " + brand + ", ping " + ping + " ms"
-                + (serverFields == null ? "" : ", " + serverFields);
+    static String header(
+            String agent, String client, String brand, int ping, String gamemode, @Nullable String serverFields) {
+        return "agent " + agent + ", client " + client + ", brand " + headerText(brand) + ", ping " + ping
+                + " ms, gamemode " + gamemode + (serverFields == null ? "" : ", " + serverFields);
+    }
+
+    /** The applied game mode, followed by {@code /<sent>} when the server last sent another. */
+    static String gamemode(@Nullable GameMode applied, @Nullable GameMode sent) {
+        String shown = applied == null ? "unknown" : applied.name();
+        return sent == null || sent == applied ? shown : shown + "/" + sent.name();
     }
 
     /**

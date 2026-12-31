@@ -3,10 +3,7 @@ package ac.cult.cultac.utils.data.packetentity;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.utils.math.VanillaMath;
 
-/**
- * Client ItemBasedSteering state, advanced on each client tick that runs tickRidden: the local controller's tick
- * produces a vehicle packet, and a remote controller's runs in the mount's own entity tick.
- */
+/** Client ItemBasedSteering state, advanced by a tick-produced vehicle packet. */
 public final class RideableBoostState {
     private boolean boosting;
     private int elapsed;
@@ -34,6 +31,11 @@ public final class RideableBoostState {
         lastClientTick = clientTick;
         // Vanilla compares the OLD time, then increments even on the expiry tick.
         if (boosting && elapsed++ > duration) boosting = false;
+    }
+
+    /** The next client tick advances the boost with the client tick count still at this one's. */
+    void onRejectedTickEnd() {
+        hasTicked = false;
     }
 
     public float factor(ClientVersion version) {

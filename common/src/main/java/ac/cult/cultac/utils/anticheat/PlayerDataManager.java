@@ -20,6 +20,7 @@ import ac.grim.grimac.api.event.events.GrimJoinEvent;
 import ac.grim.grimac.api.event.events.GrimQuitEvent;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,10 +38,18 @@ public class PlayerDataManager {
     // Enumeration only; each session owns its sole player attachment.
     private final Set<CultPlayer> activePlayers = ConcurrentHashMap.newKeySet();
     private final Set<CultPlayer> entries = Collections.unmodifiableSet(activePlayers);
+    // How often the config changed for the players; read and raised under the lock of activePlayers.
+    private int configChanges;
     // Exemption belongs to one connection, not to an identity. Two simultaneous
     // connections may legitimately present the same UUID; carrying an exemption
     // across them would let the replacement connection evade the anticheat.
     private final Set<User> exemptUsers = new CopyOnWriteArraySet<>();
+    private volatile boolean permissionChangesAnnounced;
+
+    /** Whether a permission change reaches {@link CultPlayer#updatePermissions}, as LuckPerms' events do. */
+    public void permissionChangesAnnounced(boolean announced) {
+        permissionChangesAnnounced = announced;
+    }
 
     public boolean isExemptUser(@Nullable User user) {
         return user != null && exemptUsers.contains(user);
@@ -86,7 +95,7 @@ public class PlayerDataManager {
         }
 
         // Match CultAC: permission state belongs to the exact Cult connection.
-        if (cultPlayer != null && cultPlayer.hasPermission("cult.exempt")) {
+        if (cultPlayer != null && cultPlayer.hasExemptPermission(permissionChangesAnnounced)) {
             exemptUser(user);
             return false;
         }
@@ -123,16 +132,22 @@ public class PlayerDataManager {
         var session = user.getCultConnection();
         DormancyController.wake(session);
         CultPlayer created = null;
+        boolean configChanged = false;
         synchronized (session) {
             if (session.disconnected() || session.player() != null) return;
             if (session.dormant() == null) {
+                int before = configChanges();
                 created = createPlayer(user);
                 session.player(created);
-                activePlayers.add(created);
+                synchronized (activePlayers) {
+                    activePlayers.add(created);
+                    configChanged = configChanges != before;
+                }
             }
         }
 
         if (created != null) {
+            if (configChanged) readAgain(created);
             var host = RuntimeEnvironment.host();
             if (host != null)
                 host.bindUser(
@@ -150,8 +165,19 @@ public class PlayerDataManager {
     }
 
     public boolean remove(final User user) {
-        if (user == null || user.getUUID() == null) {
+        if (detach(user) == null) {
             return false;
+        }
+        var host = RuntimeEnvironment.host();
+        if (host != null) host.unbindUser(user.getChannel());
+        return true;
+    }
+
+    /** Takes the player off its connection and returns it, still bound at the host; null when there was none. */
+    @Nullable
+    private CultPlayer detach(final User user) {
+        if (user == null || user.getUUID() == null) {
+            return null;
         }
 
         CultPlayer tracked;
@@ -162,13 +188,11 @@ public class PlayerDataManager {
             if (tracked != null) activePlayers.remove(tracked);
         }
         if (tracked == null) {
-            return false;
+            return null;
         }
         tracked.onRemove();
         CloudModule.playerRemoved(tracked.getUniqueId());
-        var host = RuntimeEnvironment.host();
-        if (host != null) host.unbindUser(user.getChannel());
-        return true;
+        return tracked;
     }
 
     /**
@@ -177,11 +201,13 @@ public class PlayerDataManager {
      * with the native connection.
      */
     public void detachDormant(final User user, boolean loginNotified) {
-        CultPlayer tracked = user.getCultPlayer();
-        if (remove(user)) {
+        CultPlayer tracked = detach(user);
+        if (tracked != null) {
             Channels.QUIT.fire(RuntimeEnvironment.outwardUser(tracked));
-            Dialogs.forget(user.getUUID(), tracked);
+            var host = RuntimeEnvironment.host();
+            if (host != null) host.unbindUser(user.getChannel());
         }
+        Dialogs.forget(user.getUUID(), user);
         if (loginNotified && user.getUUID() != null && CultAPI.INSTANCE.getDataStoreLifecycle() != null) {
             CultAPI.INSTANCE
                     .getDataStoreLifecycle()
@@ -269,8 +295,9 @@ public class PlayerDataManager {
 
         tracked.onRemove();
         clearExemptions(user);
-        Channels.QUIT.fire(RuntimeEnvironment.outwardUser(tracked));
-        if (RuntimeEnvironment.host() != null) RuntimeEnvironment.host().unbindUser(user.getChannel());
+        Channels.QUIT.fire(ac.cult.cultac.runtime.RuntimeEnvironment.outwardUser(tracked));
+        if (ac.cult.cultac.runtime.RuntimeEnvironment.host() != null)
+            ac.cult.cultac.runtime.RuntimeEnvironment.host().unbindUser(user.getChannel());
         releaseConnection(user, tracked, transferred);
     }
 
@@ -288,7 +315,7 @@ public class PlayerDataManager {
         PlatformPlayer quittingPlayer = user.getPlayer();
         if (!transferred) {
             CultAPI.INSTANCE.getAlertManager().handlePlayerQuit(quittingPlayer);
-            Dialogs.forget(uuid, tracked);
+            Dialogs.forget(uuid, user);
         }
         boolean currentPlayer = !transferred
                 && quittingPlayer != null
@@ -303,6 +330,29 @@ public class PlayerDataManager {
 
     public Collection<CultPlayer> getEntries() {
         return entries;
+    }
+
+    /**
+     * The players to hand the config that runs from here on. A player who read the one before it and is not among them
+     * reads again once they are.
+     */
+    public List<CultPlayer> configChanged() {
+        synchronized (activePlayers) {
+            configChanges++;
+            return List.copyOf(activePlayers);
+        }
+    }
+
+    private int configChanges() {
+        synchronized (activePlayers) {
+            return configChanges;
+        }
+    }
+
+    /** Gives a player the running config, whose counts of flags are theirs whichever kind of reload brought it. */
+    private static void readAgain(CultPlayer player) {
+        player.runSafely(() ->
+                player.reloadKeepingCounts(CultAPI.INSTANCE.getConfigManager().getConfig()));
     }
 
     public int size() {

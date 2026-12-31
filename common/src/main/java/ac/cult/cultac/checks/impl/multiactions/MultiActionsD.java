@@ -26,6 +26,8 @@ public class MultiActionsD extends Check implements CheckListener {
     public void onContainerClose(
             PacketReceiveEvent<ServerboundContainerClose> event, CultPlayer player, ServerboundContainerClose packet) {
         if (player.serverOpenedInventoryThisTick) return;
+        // The released input reaches the server only from LocalPlayer#tick, which runs once the client has loaded.
+        if (!player.localPlayerTicks()) return;
 
         boolean sprinting = MultiActionsC.isVerboseSprinting(player);
         boolean input = MultiActionsC.isVerboseInput(player);

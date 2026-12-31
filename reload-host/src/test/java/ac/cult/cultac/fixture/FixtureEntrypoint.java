@@ -96,6 +96,15 @@ public final class FixtureEntrypoint implements RuntimeEntrypoint, RuntimeInstan
     public CompletionStage<Void> disconnect(Object connection) {
         events.add(variant + ":disconnect:" + connection);
         host.unbindUser(connection);
+        if (controls.containsKey("late:" + connection)) {
+            for (Object user : users.values()) {
+                controls.put("late-user:" + connection, new WeakReference<>(user));
+                controls.put("late-handle:" + connection, host.wrap(user, user));
+                controls.put(
+                        "late-name:" + connection, ((GrimUser) controls.get("late-handle:" + connection)).getName());
+            }
+            users.clear();
+        }
         Object pending = controls.get("disconnect:" + connection);
         @SuppressWarnings("unchecked")
         var result = (CompletionStage<Void>) pending;
@@ -154,7 +163,18 @@ public final class FixtureEntrypoint implements RuntimeEntrypoint, RuntimeInstan
     }
 
     public boolean applyReload(Object next) {
-        events.add(variant + ":apply:" + next);
+        return apply("apply", next);
+    }
+
+    public boolean applyReloadKeepingCounts(Object next, boolean undo) throws Exception {
+        // An engine built before this method has only the interface's.
+        if (controls.containsKey("older:" + variant)) return RuntimeInstance.super.applyReloadKeepingCounts(next, undo);
+        return apply(undo ? "undo" : "keep", next);
+    }
+
+    private boolean apply(String kind, Object next) {
+        events.add(variant + ":" + kind + ":" + next);
+        if (next.equals("prepared") && controls.containsKey("refuse:" + variant)) return false;
         configuration = next;
         return true;
     }

@@ -4,16 +4,20 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 /**
- * NoFall's collisions directly below a destination and HorizontalAnalyzer's block-only scans within one Java prediction,
- * keyed on the raw bits of every argument that varies inside them. A hit is exact only while the unkeyed inputs (carry,
- * step height, sneaking, held item, border, world) stay fixed; the prediction writes profileCarry before the memo's
- * first entry and none of them after it.
+ * VanillaStepProof's collisions and HorizontalAnalyzer's block-only scans within one Java prediction, keyed on the raw
+ * bits of every argument that varies inside it. A hit is exact only while the unkeyed inputs (carry, step height,
+ * sneaking, held item, border, world) stay fixed; the prediction writes profileCarry before the memo's first entry and
+ * none of them after it.
  */
 public final class StepCollisionMemo {
     private static final int KEY_LONGS = 10;
+    private static final long STEP = 1L;
     private static final long BELOW = 2L;
+    private static final long Z_FIRST = 4L;
     private static final long ON_GROUND = 8L;
     private static final long FULL_BLOCK = 16L;
     private static final long EMPTY = 32L;
@@ -25,15 +29,45 @@ public final class StepCollisionMemo {
     private int[] table = new int[64];
     private int size;
     private boolean open;
+    private long window;
 
     public void open(boolean enabled) {
         clear();
         open = enabled;
+        window++;
     }
 
     public void close() {
         clear();
         open = false;
+        window++;
+    }
+
+    /** A value that changes each time the memo opens or closes, or -1 while it is closed. */
+    long window() {
+        return open ? window : -1L;
+    }
+
+    Collisions.SteppedCollision steppedCollision(
+            CultPlayer player,
+            SimpleCollisionBox box,
+            double desiredX,
+            double desiredY,
+            double desiredZ,
+            List<Collisions.Axis> order,
+            boolean onGroundForStep) {
+        if (!open) {
+            return Collisions.collideWithStepComparison(
+                    player, box, desiredX, desiredY, desiredZ, order, Collections.emptyList(), onGroundForStep);
+        }
+        long tag = STEP | (order.get(1) == Collisions.Axis.Z ? Z_FIRST : 0L) | (onGroundForStep ? ON_GROUND : 0L);
+        int found = find(tag, box, desiredX, desiredY, desiredZ);
+        if (found >= 0) return (Collisions.SteppedCollision) values[found];
+        Collisions.SteppedCollision collision = Collisions.collideWithStepComparison(
+                player, box, desiredX, desiredY, desiredZ, order, Collections.emptyList(), onGroundForStep);
+        int entry = insert(-found - 1);
+        values[entry] = collision;
+        return collision;
     }
 
     boolean collidesDirectlyBelow(CultPlayer player, SimpleCollisionBox box) {
@@ -109,8 +143,7 @@ public final class StepCollisionMemo {
         }
     }
 
-    /** Drops every entry, for a prediction that changes an unkeyed input; the memo stays open or closed. */
-    public void clear() {
+    private void clear() {
         if (size == 0) return;
         Arrays.fill(values, 0, size, null);
         Arrays.fill(table, 0);

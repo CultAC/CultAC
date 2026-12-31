@@ -2,6 +2,7 @@ package ac.cult.cultac.player;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.manager.player.setback.SetbackReason;
+import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
@@ -15,6 +16,12 @@ import java.util.function.Supplier;
 public interface PlayerObserver {
     /** A client tick ended, after every tick-end listener ran for it. */
     default void tickEnded() {}
+
+    /**
+     * The timer rejected the client's tick end: the client ended a tick, and no tick-end listener ran for it. Never
+     * called for the watchdog's synthetic tick end.
+     */
+    default void tickRejected() {}
 
     /** Server tick {@code serverTick} ended. Runs at the tick end's outbound position, before any ping it writes. */
     default void serverTickEnded(int serverTick) {}
@@ -55,6 +62,12 @@ public interface PlayerObserver {
 
     /** CultAC handled a serverbound packet; {@code cancelled} when it drops it before the server sees it. */
     default void received(ServerboundPacket packet, boolean cancelled) {}
+
+    /**
+     * Dispatching {@code packet} of {@code type} threw before {@link #received} could run, so it never will for this
+     * packet. Not called when {@link #received} itself threw.
+     */
+    default void receiveFailed(PacketType<?> type, ServerboundPacket packet) {}
 
     /** CultAC handled a clientbound packet the server sent that goes on to the client. */
     default void sent(Object packet) {}

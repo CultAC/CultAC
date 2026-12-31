@@ -1,0 +1,5 @@
+# The Geyser builds every reference into Geyser must link against: version, build and the SHA-256 that
+# https://download.geysermc.org/v2/projects/geyser/versions/<version>/builds/<build> gives for its standalone jar.
+# Keep the last build before each release that changed what CultAC calls, and a build of the newest release.
+2.12.2	1352	03b3dfa89d5440ceec5e1a5829f4a337848d923ece1967838f5f9a8792d7fabe
+2.13.0	1356	e51b6899e00c133a23ee223641d6bf6b3284000d6936ccc51dee3dbf5691d459

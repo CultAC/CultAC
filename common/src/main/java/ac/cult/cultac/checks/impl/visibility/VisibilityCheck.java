@@ -9,6 +9,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibility.Sight;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
@@ -22,6 +23,11 @@ abstract class VisibilityCheck extends Check implements CheckListener {
     }
 
     protected void reject(PacketReceiveEvent<?> event, String detail) {
+        // The client picked from where it rides on to until it takes the correction, and the engine holds the vehicle.
+        if (player.inVehicle() && player.getSetbackTeleportUtil().withholdsClientActions()) {
+            if (shouldModifyPackets()) event.setCancelled(true);
+            return;
+        }
         if (flag(detail) && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
@@ -51,6 +57,9 @@ abstract class VisibilityCheck extends Check implements CheckListener {
         ReachCheck reach = player.checkManager.getCheck(ReachCheck.owner(player, target.type));
         if (reach == null || !reach.enforcesReach(target)) return true;
         if (!reach.measuresBeyondReach(target)) return visibility.entityHidden(target, reach.measuredBox(target));
+        PacketEntity linear = target instanceof PacketEntityPlayer remote ? remote.linearTwin(player) : null;
+        if (linear != null && !reach.measuresBeyondReach(linear))
+            return visibility.entityHidden(linear, reach.measuredBox(linear));
         // A cancel this check can make stays here while reach may only flag.
         return shouldModifyPackets() && !reach.shouldModifyPackets();
     }

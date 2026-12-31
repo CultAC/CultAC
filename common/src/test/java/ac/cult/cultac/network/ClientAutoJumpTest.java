@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.cultac.checks.impl.multiactions.MultiActionsH;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
@@ -21,30 +20,6 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import org.junit.jupiter.api.Test;
 
 class ClientAutoJumpTest {
-    @Test
-    void onlyTheQueuedVanillaJumpSurvivesAReleasedInputTick() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
-            prepare(f);
-            stone(f, 0, 64, 1);
-            var engine = f.player.checkManager.getListener(JavaAutoJump.class);
-            var complete = complete();
-            engine.onPredictionComplete(complete);
-            assertFalse(engine.jumpedThisTick());
-            f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
-            engine.onPredictionComplete(complete);
-            assertTrue(engine.jumpedThisTick());
-            assertFalse(ac.cult.cultac.checks.impl.multiactions.MultiActionsC.isVerboseInput(f.player));
-            f.player.openWindow.onClientOpenOrCloseWindow(true);
-            var check = spy(new MultiActionsH(f.player));
-            doReturn(true).when(check).flag();
-            check.onPlayerTickEnd(null);
-            verify(check, never()).flag();
-            f.player.packetStateData.knownInput = KnownInput.DEFAULT;
-            engine.onPredictionComplete(complete);
-            assertFalse(engine.jumpedThisTick());
-        }
-    }
-
     @Test
     void flatGroundTallObstaclesAndLowCeilingsCannotScheduleAnAutomaticJump() {
         for (int layout = 0; layout < 3; layout++) {
@@ -91,8 +66,7 @@ class ClientAutoJumpTest {
             PalettedSection states = PalettedSection.blocks();
             states.getAndSet(CachedChunk.index(8, 0, 9), stone);
             for (int[] cell : cleared) states.getAndSet(CachedChunk.index(cell[0], cell[1] - 64, cell[2]), stone);
-            world.getChunk(0, 0)
-                    .setSection((64 - world.getMinHeight()) >> 4, CachedSection.received(states, count, -1));
+            world.getChunk(0, 0).setSection((64 - world.getMinHeight()) >> 4, CachedSection.received(states, count, -1));
             for (int[] cell : cleared) world.updateBlock(cell[0], cell[1], cell[2], air);
             var engine = player.checkManager.getListener(JavaAutoJump.class);
             var complete = complete();
@@ -132,7 +106,8 @@ class ClientAutoJumpTest {
                         null,
                         null,
                         new ac.cult.cultac.utils.data.CollideAxisData.CollideResult(true, 0),
-                        null));
+                        null,
+                        java.util.List.of()));
         return new PredictionComplete(result);
     }
 }

@@ -19,7 +19,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.anticheat.LogThrottle;
-import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
@@ -45,7 +44,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
         this.connection = connection;
         routed = type -> {
             probedType = type;
-            return (probed = connection.dispatcher().get(type)) != null;
+            return (probed = connection.route(type)) != null;
         };
     }
 
@@ -280,12 +279,54 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             connection.observePacket(PacketDirection.SERVERBOUND, phase, frame);
             PacketType<?> forwardedType = null;
             ServerboundPacket forwardedPacket = null;
-            var value = unknownPacket(phase, frame)
-                    ? null
-                    : connection.packets().readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+            var packets = connection.packets();
+            PacketDispatcher.Route route = null;
+            PacketType<?> valueType = null;
+            Object value = null;
+            PacketType<?> offered = null;
+            if (unknownPacket(phase, frame)) {
+                // Forwarded unread.
+            } else if (!packets.translated() && packets.observed() == connection.dispatcher().runtime()) {
+                if (packets.closed()) throw new IllegalStateException("Packet values are closed");
+                int readerIndex = frame.readerIndex();
+                boolean fallback = false;
+                try {
+                    int id = Wire.readVarInt(frame);
+                    var bound = packets.observed().binding(phase, PacketDirection.SERVERBOUND, id);
+                    if (bound != null) {
+                        offered = bound.type();
+                        route = connection.route(bound);
+                        if (route != null) {
+                            valueType = bound.type();
+                            value = packets.decodeBound(bound, frame, connection);
+                        }
+                    } else {
+                        PacketType<?> unbound = packets.type(phase, PacketDirection.SERVERBOUND, id);
+                        offered = unbound;
+                        if (unbound != null && connection.route(unbound) != null) fallback = true;
+                    }
+                } finally {
+                    frame.readerIndex(readerIndex);
+                }
+                if (fallback) {
+                    probedType = null;
+                    value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+                    route = probed;
+                    valueType = probedType;
+                    offered = probedType;
+                }
+            } else {
+                probedType = null;
+                value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+                route = probed;
+                valueType = probedType;
+                offered = probedType;
+            }
+            if (observed != null) {
+                if (phase != ConnectionPhase.PLAY) observed.leftPlay();
+                else if (offered != null) observed.receivedPlayPacket(offered);
+            }
             if (value != null) {
-                var route = probed;
-                var valueType = probedType;
                 var type = (PacketType<ServerboundPacket>) route.type();
                 var original = (ServerboundPacket) value;
                 originalType = type;
@@ -321,8 +362,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     }
                 }
                 // Observe-only forwards what the client sent; a pong answering CultAC's own ping and a client
-                // payload on the companion's bridge channel keep their cancel. Authored teleport replies are
-                // consumed as transport housekeeping below.
+                // payload on the companion's bridge channel keep their cancel.
                 if (observeOnly
                         && !(valueType == ServerboundPackets.PONG && event.isAcceptedTransactionResponse())
                         && !(original instanceof ServerboundCustomPayload payload
@@ -330,11 +370,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     packet = original;
                     cancelled = false;
                 }
-                // A proxy-authored teleport has no backend request to answer. Its exact receipt still ran
-                // compensation and checks above, but forwarding it can occupy a real movement slot or
-                // poison an older backend converter's pending teleport. This is transport housekeeping,
-                // including when observe-only starts while an authored receipt is in flight.
-                if (event.isAuthoredTeleportResponse() || cancelled) {
+                if (cancelled) {
                     recycle(route, event);
                     return false;
                 }
@@ -366,7 +402,8 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                         && connection.user().getBedrockBridgeConnection() != null) {
                     player.getSetbackTeleportUtil()
                             .bedrockTeleports()
-                            .setBedrockPaperVisiblePosition(new Vec3(move.x(), move.y(), move.z()));
+                            .setBedrockPaperVisiblePosition(
+                                    new ac.cult.cultac.utils.math.Vec3(move.x(), move.y(), move.z()));
                 }
                 forwardedType = type;
                 forwardedPacket = packet;

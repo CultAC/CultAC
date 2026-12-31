@@ -43,7 +43,7 @@ final class BridgeCommandHandler implements BridgeMessageListener {
     private static final List<String> LOADER_COMMANDS = List.of("update", "devswap", "runtimes");
 
     /** These act with the proxy's cloud key and data, which no backend may reach on behalf of anyone. */
-    private static final List<String> CLOUD_COMMANDS = List.of("cloud", "findings", "top", "label");
+    private static final List<String> CLOUD_COMMANDS = List.of("cloud", "findings", "top", "label", "capture");
 
     private static final Pattern WORD_BREAK = Pattern.compile("[\\p{javaWhitespace}\\p{Z}]+");
 

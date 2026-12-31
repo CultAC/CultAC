@@ -6,39 +6,18 @@ import ac.cult.cultac.platform.api.PlatformPlugin;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.ServerFacts;
 import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
-import java.util.Arrays;
-import java.util.List;
+import ac.cult.cultac.protocol.value.GameMode;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 class PredictionDiagnosticsHeaderTest {
-    private static final String SERVER_FIELDS =
-            "server Paper 1.21.11-123-main@abc1234 (MC: 1.21.11), plugins ViaVersion 5.5.1, GrimAC 2.3.70";
-
-    private static String header(String serverFields) {
-        return PredictionDiagnostics.header("0.1.0-HEAD-5611f5f", "1.21.11", "vanilla", 114, serverFields);
-    }
-
     @Test
-    void withoutServerFieldsTheHeaderIsUnchanged() {
-        assertEquals("agent 0.1.0-HEAD-5611f5f, client 1.21.11, brand vanilla, ping 114 ms", header(null));
-    }
-
-    @Test
-    void serverFieldsGoAfterPing() {
-        String header = header(SERVER_FIELDS);
-        assertEquals("agent 0.1.0-HEAD-5611f5f, client 1.21.11, brand vanilla, ping 114 ms, " + SERVER_FIELDS, header);
-        assertEquals(
-                List.of(
-                        "agent 0.1.0-HEAD-5611f5f",
-                        "client 1.21.11",
-                        "brand vanilla",
-                        "ping 114 ms",
-                        "server Paper 1.21.11-123-main@abc1234 (MC: 1.21.11)",
-                        "plugins ViaVersion 5.5.1",
-                        "GrimAC 2.3.70"),
-                Arrays.asList(header.split(", ")));
+    void theSentGameModeFollowsOnlyWhenItDiffers() {
+        assertEquals("SURVIVAL", PredictionDiagnostics.gamemode(GameMode.SURVIVAL, GameMode.SURVIVAL));
+        assertEquals("SURVIVAL", PredictionDiagnostics.gamemode(GameMode.SURVIVAL, null));
+        assertEquals("SURVIVAL/CREATIVE", PredictionDiagnostics.gamemode(GameMode.SURVIVAL, GameMode.CREATIVE));
+        assertEquals("unknown", PredictionDiagnostics.gamemode(null, null));
     }
 
     @Test

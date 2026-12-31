@@ -28,13 +28,15 @@ public class PacketDispatcher {
     private final PacketHandlerScanner scanner;
     private PacketRouteBuilder registrations;
     private volatile PacketRoutes snapshot;
+    private volatile PacketRoutes lobbySnapshot;
     private boolean registering;
 
     public PacketDispatcher(ProtocolRuntime runtime) {
         this.runtime = Objects.requireNonNull(runtime);
         scanner = new PacketHandlerScanner(runtime);
         registrations = newRouteBuilder();
-        snapshot = registrations.compile();
+        snapshot = registrations.compile(false);
+        lobbySnapshot = registrations.compile(true);
     }
 
     public ProtocolRuntime runtime() {
@@ -75,10 +77,13 @@ public class PacketDispatcher {
             next.own = own;
             Objects.requireNonNull(batch).accept(next);
             next.own = false;
-            var routes = next.compile();
+            next.scope(PacketRouteBuilder.Scope.EVERYWHERE);
+            var routes = next.compile(false);
+            var lobbyRoutes = next.compile(true);
             // Do not retain a mutable builder supplied to application code.
             registrations = next.copy();
             snapshot = routes;
+            lobbySnapshot = lobbyRoutes;
         } finally {
             registering = false;
         }
@@ -90,6 +95,16 @@ public class PacketDispatcher {
 
     public Route get(PacketType<?> type) {
         return snapshot.get(type);
+    }
+
+    /** Route for a canonical binding from {@link #runtime()}. */
+    public Route get(ProtocolRuntime.ResolvedPacket<?> binding) {
+        return getClass() == PacketDispatcher.class ? snapshot.get(binding.slot()) : get(binding.type());
+    }
+
+    /** The routes of a connection in {@link LobbyMode}. */
+    PacketRoutes lobbyRoutes() {
+        return lobbySnapshot;
     }
 
     /**
@@ -109,10 +124,10 @@ public class PacketDispatcher {
             PacketReceiveRoute<? super R> connection) {
         public <P extends R> void dispatch(PacketReceiveEvent<P> event, CultPlayer player) {
             var original = event.getOriginalPacket();
-            early.dispatch(event, player, original);
+            if (!early.isEmpty()) early.dispatch(event, player, original);
             if (event.isCancelled()) return;
-            ordinary.dispatch(event, player, original);
-            connection.dispatch(event, player, event.getPacket());
+            if (!ordinary.isEmpty()) ordinary.dispatch(event, player, original);
+            if (!connection.isEmpty()) connection.dispatch(event, player, event.getPacket());
         }
     }
 
@@ -120,6 +135,7 @@ public class PacketDispatcher {
         User user = event.getUser();
         if (user == null) return;
         if (!user.getPacketExecutor().inEventLoop()) throw new IllegalStateException("Receive outside packet owner");
+        CultPlayer dispatching = null;
         try {
             if (user.getBedrockBridgeConnection() != null
                     && event.getPhase() == ConnectionPhase.PLAY
@@ -128,14 +144,19 @@ public class PacketDispatcher {
             if (player != null
                     && event.getPacketType() == ServerboundPackets.CLIENT_TICK_END
                     && player.observer != null) player.clientTickEnds.incrementAndGet();
-            if (player == null) routes.connection().dispatch(event, null, event.getOriginalPacket());
-            else {
+            if (player == null) {
+                if (!routes.connection().isEmpty())
+                    routes.connection().dispatch(event, null, event.getOriginalPacket());
+            } else {
+                dispatching = player;
                 routes.dispatch(event, player);
+                dispatching = null;
                 PlayerObserver observer = player.observer;
                 if (observer != null) observer.received(event.getOriginalPacket(), event.isCancelled());
             }
         } catch (Throwable failure) {
             discardFailedDispatch(event, failure);
+            if (dispatching != null) receiveFailed(dispatching, event);
         }
     }
 
@@ -152,6 +173,17 @@ public class PacketDispatcher {
             } else route.dispatchConnection(event, event.getOriginalPacket());
         } catch (Throwable failure) {
             discardFailedDispatch(event, failure);
+        }
+    }
+
+    private static void receiveFailed(CultPlayer player, PacketReceiveEvent<?> event) {
+        PlayerObserver observer = player.observer;
+        if (observer == null) return;
+        try {
+            observer.receiveFailed(event.getPacketType(), event.getOriginalPacket());
+        } catch (Throwable failure) {
+            CultNetworkManager.reportFailure(
+                    "packet observer " + event.getPacketType().key(), failure);
         }
     }
 

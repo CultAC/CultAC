@@ -9,50 +9,77 @@ import ac.cult.cultac.bridge.protocol.ListenerKind;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
 import ac.cult.cultac.bridge.proxy.api.BridgeApiService;
 import ac.cult.cultac.platform.api.CommandOutcome;
+import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.grim.grimac.api.AbstractCheck;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Commands and validation blocks of a host in front of a backend: commands the host has run there, the others run on
- * the subject's backend console through its companion. Backs the matching {@code PlatformServer} methods.
+ * Commands and validation blocks of a proxy: commands it has run there, the others on a backend's console through its
+ * companion. Backs the matching {@link PlatformServer} methods.
  */
 public final class BackendCommands {
-    public static final long REQUEST_TIMEOUT_MILLIS = 2000;
+    private static final long REQUEST_TIMEOUT_MILLIS = 2000;
+    /** The most refusing backends a failed command names. */
+    private static final int SHOWN_REFUSALS = 3;
+    /** How long a backend that refused a command is not asked again about a player who is on it. */
+    private static final long REFUSED_NANOS = TimeUnit.MINUTES.toNanos(10);
 
-    /** What the host itself offers. */
+    /** What the proxy itself offers. */
     public interface Host {
-        /** Whether the host has a command with this lowercase root. */
+        /** Whether the proxy has a command with this lowercase root. */
         boolean hasCommand(String root);
 
-        /** Runs {@code command} on the host; completes with whether it ran. */
+        /** Runs {@code command} on the proxy; completes with whether it knew it, exceptionally when it threw. */
         CompletableFuture<Boolean> execute(Sender sender, String command);
 
         /** The subject's READY bridge session when it serves {@code capability}. */
         @Nullable
         BridgeSession session(@Nullable PlatformPlayer subject, ServerCapability capability);
+
+        /** Whether {@code player} is on this proxy, bridged or not. */
+        boolean connected(UUID player);
+
+        /** The {@link BridgeSession#serverName} of the backend {@code player} is on; empty while they are on none. */
+        String serverOf(UUID player);
     }
 
     private final Host host;
+    /** The backend that last ran a command, by the command's first word. */
+    private final Map<String, String> lastRan = new ConcurrentHashMap<>();
+    /** When a backend last refused a command, in {@link System#nanoTime}, by the backend and the command's first word. */
+    private final Map<Refused, Long> refused = new ConcurrentHashMap<>();
+
+    private record Refused(String server, String root) {}
 
     public BackendCommands(Host host) {
         this.host = host;
     }
 
     /**
-     * Commands the host does not know run on the subject's backend console when its companion allows it; without such
-     * a companion every command dispatches on the host, silently.
+     * Commands the proxy does not know run on the subject's backend console when its companion allows it; without such
+     * a companion every command dispatches on the proxy as on an unbridged proxy, silently.
      */
     public void dispatch(Sender sender, String command, @Nullable PlatformPlayer subject) {
         if (!dispatchRouted(sender, command, subject)) host.execute(sender, command);
     }
 
     /**
-     * Runs {@code command} on the host when it has the command, else on the subject's backend console through a READY
+     * Runs {@code command} on the proxy when it has the command, else on the subject's backend console through a READY
      * companion; false when neither is reachable now, so nothing was dispatched.
      */
     private boolean dispatchRouted(Sender sender, String command, @Nullable PlatformPlayer subject) {
@@ -72,35 +99,141 @@ public final class BackendCommands {
             return true;
         }
         LogUtil.error("Punishment command did not run: it is too long to forward to " + session.serverName()
-                + " and this server has no /" + root + " command: " + command);
+                + " and the proxy has no /" + root + " command: " + command);
         return true;
     }
 
+    /** {@link PlatformServer#routes}. */
+    public boolean routes(String command) {
+        return !host.hasCommand(root(command)) && !ProxyBridge.sessions().absent();
+    }
+
+    /** {@link PlatformServer#reaches}. */
+    public boolean reaches(String command, UUID player) {
+        if (!routes(command)) return true;
+        String root = root(command);
+        List<BridgeSession> backends = backends(root, player);
+        return !backends.isEmpty()
+                && !(here(player) && refusedLately(backends.getFirst().serverName(), root));
+    }
+
     /**
-     * Routes like {@link #dispatch(Sender, String, PlatformPlayer)}. On the host, its own answer; on a backend, the
-     * companion's answer, and no answer in time means the command was sent.
+     * On the proxy, {@code false} is an unknown command; on a backend, the companion's answer. A refusal
+     * asks the next backend, while no answer in time means that the command was sent and goes nowhere else.
      */
-    public CompletableFuture<CommandOutcome> run(Sender sender, String command, @Nullable PlatformPlayer subject) {
-        var session = host.session(subject, ServerCapability.CONSOLE_EXEC);
-        if (session == null || host.hasCommand(root(command))) {
+    public CompletableFuture<CommandOutcome> run(Sender sender, String command, UUID player) {
+        String root = root(command);
+        List<BridgeSession> backends = host.hasCommand(root) ? List.of() : backends(root, player);
+        if (backends.isEmpty() && routes(command) && here(player)) {
+            return CompletableFuture.completedFuture(
+                    new CommandOutcome(false, "the server they are on takes no commands now", true));
+        }
+        if (backends.isEmpty()) {
             return host.execute(sender, command).thenApply(CommandOutcome::of);
         }
+        return runOnFirst(backends.iterator(), root, command, player, here(player), new ArrayList<>());
+    }
+
+    /**
+     * A session to each backend that may run a {@code /root} about {@code player} and takes console commands. While
+     * they are on this proxy that is the one they are on alone; else the last one they were on, the one that last ran
+     * a {@code /root}, then the others, the one with the most players first. Frames travel on a player's connection, any
+     * player's, so a backend without players here has no session.
+     */
+    private List<BridgeSession> backends(String root, UUID player) {
+        BridgeSessions sessions = ProxyBridge.sessions();
+        BridgeSession own = sessions.current(player);
+        if (own != null && own.isReady() && own.has(ServerCapability.CONSOLE_EXEC)) return List.of(own);
+        Map<String, List<BridgeSession>> byServer = new HashMap<>();
+        for (BridgeSession session : sessions.ready()) {
+            if (session.has(ServerCapability.CONSOLE_EXEC)) {
+                byServer.computeIfAbsent(session.serverName(), name -> new ArrayList<>())
+                        .add(session);
+            }
+        }
+        if (here(player)) {
+            List<BridgeSession> theirs = byServer.get(host.serverOf(player));
+            return theirs == null ? List.of() : List.of(theirs.getFirst());
+        }
+        List<BridgeSession> ordered = new ArrayList<>();
+        for (String server : new String[] {sessions.lastServer(player), lastRan.get(root)}) {
+            List<BridgeSession> known = server == null ? null : byServer.remove(server);
+            if (known != null) ordered.add(known.getFirst());
+        }
+        byServer.values().stream()
+                .sorted(Comparator.comparingInt((List<BridgeSession> there) -> -there.size())
+                        .thenComparing(there -> there.getFirst().serverName()))
+                .forEach(there -> ordered.add(there.getFirst()));
+        return ordered;
+    }
+
+    private boolean here(UUID player) {
+        return ProxyBridge.sessions().current(player) != null || host.connected(player);
+    }
+
+    private boolean refusedLately(String server, String root) {
+        Long at = refused.get(new Refused(server, root));
+        return at != null && System.nanoTime() - at < REFUSED_NANOS;
+    }
+
+    /**
+     * Asks one backend after the other until one ran {@code command} or may have. One found for a player who was not
+     * {@code here} asks no further once they are.
+     */
+    private CompletableFuture<CommandOutcome> runOnFirst(
+            Iterator<BridgeSession> backends,
+            String root,
+            String command,
+            UUID player,
+            boolean here,
+            List<String> refusals) {
+        BridgeSession session = backends.next();
+        return runOn(session, root, command).thenCompose(outcome -> {
+            if (outcome.ok()) {
+                lastRan.put(root, session.serverName());
+                refused.remove(new Refused(session.serverName(), root));
+            }
+            if (outcome.ok() || !outcome.again()) return CompletableFuture.completedFuture(outcome);
+            refusals.add(outcome.message());
+            return backends.hasNext() && (here || !here(player))
+                    ? runOnFirst(backends, root, command, player, here, refusals)
+                    : CompletableFuture.completedFuture(new CommandOutcome(false, refused(refusals), true));
+        });
+    }
+
+    private static String refused(List<String> refusals) {
+        int more = refusals.size() - SHOWN_REFUSALS;
+        return String.join(", ", refusals.subList(0, Math.min(refusals.size(), SHOWN_REFUSALS)))
+                + (more > 0 ? " and " + more + " more" : "");
+    }
+
+    private CompletableFuture<CommandOutcome> runOn(BridgeSession session, String root, String command) {
         String server = session.serverName();
         if (!BridgeFrames.fits(new ConsoleExec(BridgeFrames.WORST_CASE_REQUEST_ID, command))) {
             return CompletableFuture.completedFuture(new CommandOutcome(false, "too long to forward to " + server));
         }
-        return session.exchange(requestId -> new ConsoleExec(requestId, command), REQUEST_TIMEOUT_MILLIS)
-                .thenApply(answer -> {
-                    if (answer == null) return CommandOutcome.SENT_TO_BACKEND;
-                    return answer instanceof Result result && result.success()
-                            ? new CommandOutcome(true, "ran on " + server)
-                            : new CommandOutcome(false, "did not run on " + server);
+        return session.exchangeNow(requestId -> new ConsoleExec(requestId, command), REQUEST_TIMEOUT_MILLIS)
+                .handle((answer, notSent) -> {
+                    if (notSent != null) return new CommandOutcome(false, "could not reach " + server, true);
+                    if (answer instanceof Result result && !result.success()) {
+                        long now = System.nanoTime();
+                        refused.values().removeIf(at -> now - at >= REFUSED_NANOS);
+                        refused.put(new Refused(server, root), now);
+                    }
+                    return answered(answer, server);
                 });
+    }
+
+    private static CommandOutcome answered(@Nullable BridgeMessage answer, String server) {
+        if (answer == null) return new CommandOutcome(true, "sent to " + server + ", no answer");
+        return answer instanceof Result result && result.success()
+                ? new CommandOutcome(true, "ran on " + server)
+                : new CommandOutcome(false, "did not run on " + server, true);
     }
 
     /**
      * Punishment commands bound for a backend that has CommandExecuteEvent listeners fire that event there first, so a
-     * backend plugin can cancel them; otherwise they take the {@link ConsoleExec} path. A command the host does not
+     * backend plugin can cancel them; otherwise they take the {@link ConsoleExec} path. A command the proxy does not
      * have is not dispatched while the subject has no READY companion.
      */
     public boolean dispatch(
@@ -135,6 +268,37 @@ public final class BackendCommands {
         return dispatchRouted(sender, command, subject);
     }
 
+    /** {@link PlatformServer#runCommand(Sender, String, UUID, PlatformPlayer, AbstractCheck, double, String)}. */
+    public CompletableFuture<CommandOutcome> run(
+            Sender sender,
+            String command,
+            UUID player,
+            @Nullable PlatformPlayer subject,
+            AbstractCheck check,
+            double violations,
+            String verbose) {
+        var session = commandExecuteSession(command, subject);
+        int checkIdx = session == null ? -1 : BridgeApiService.checkIndex(session, check);
+        String text = BridgeFrames.capVerbose(verbose);
+        if (checkIdx < 0
+                || !BridgeFrames.fits(
+                        new CommandExecute(BridgeFrames.WORST_CASE_REQUEST_ID, checkIdx, violations, text, command)))
+            return run(sender, command, player);
+        String server = session.serverName();
+        return session.exchangeNow(
+                        requestId -> new CommandExecute(requestId, checkIdx, violations, text, command),
+                        REQUEST_TIMEOUT_MILLIS)
+                .handle((answer, notSent) -> {
+                    if (notSent != null) return run(sender, command, player);
+                    return CompletableFuture.completedFuture(
+                            answer instanceof Result result && !result.success()
+                                    ? new CommandOutcome(
+                                            false, "a plugin on " + server + " cancelled it, or it did not run there")
+                                    : answered(answer, server));
+                })
+                .thenCompose(Function.identity());
+    }
+
     /** Only a backend plugin listening for CommandExecuteEvent gets a punishment command's verbose. */
     public boolean dispatchesVerbose(String command, @Nullable PlatformPlayer subject) {
         return commandExecuteSession(command, subject) != null;
@@ -149,25 +313,6 @@ public final class BackendCommands {
                         && !host.hasCommand(root(command))
                 ? session
                 : null;
-    }
-
-    /**
-     * Places a validation block through the companion on the player's backend.
-     *
-     * @throws UnsupportedOperationException when the player's backend has no companion that serves it
-     */
-    public void applyValidationBlock(PlatformPlayer player, int x, int y, int z, String state, Runnable applied) {
-        var session = host.session(player, ServerCapability.VALIDATION_BLOCK);
-        if (session == null) throw new UnsupportedOperationException("This server cannot mutate backend blocks");
-        session.request(requestId -> new ValidationBlock(requestId, x, y, z, state, false), REQUEST_TIMEOUT_MILLIS)
-                .whenComplete((success, failure) -> {
-                    if (Boolean.TRUE.equals(success)) {
-                        applied.run();
-                    } else {
-                        LogUtil.warn("Validation block " + state + " at " + x + "," + y + "," + z
-                                + " was not applied on " + session.serverName());
-                    }
-                });
     }
 
     private static String root(String command) {
@@ -189,5 +334,19 @@ public final class BackendCommands {
                 refused.run();
             }
         });
+    }
+
+    public void applyValidationBlock(PlatformPlayer player, int x, int y, int z, String state, Runnable applied) {
+        var session = host.session(player, ServerCapability.VALIDATION_BLOCK);
+        if (session == null) throw new UnsupportedOperationException("A proxy cannot mutate server blocks");
+        session.request(requestId -> new ValidationBlock(requestId, x, y, z, state, false), REQUEST_TIMEOUT_MILLIS)
+                .whenComplete((success, failure) -> {
+                    if (Boolean.TRUE.equals(success)) {
+                        applied.run();
+                    } else {
+                        LogUtil.warn("Validation block " + state + " at " + x + "," + y + "," + z
+                                + " was not applied on " + session.serverName());
+                    }
+                });
     }
 }

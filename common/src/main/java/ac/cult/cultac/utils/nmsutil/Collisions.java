@@ -4,12 +4,11 @@ import ac.cult.blocksim.data.BlockFamilies;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.BlockTags;
-import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
-import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UnknownCollisionProvider;
+import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -30,7 +29,6 @@ import ac.cult.cultac.utils.math.Vector3dm;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.IntPredicate;
@@ -43,6 +41,17 @@ public class Collisions {
     private static final Vec3 WEAVING_COBWEB_STUCK_SPEED = new Vec3(0.5, 0.25, 0.5);
     private static final Vec3 SWEET_BERRY_BUSH_STUCK_SPEED = new Vec3(0.800000011920929, 0.75, 0.800000011920929);
     private static final Vec3 POWDER_SNOW_STUCK_SPEED = new Vec3(0.8999999761581421, 1.5, 0.8999999761581421);
+    /** Every Entity#stuckSpeedMultiplier a block's entityInside gives the local player. */
+    public static final List<Vec3> PLAYER_STUCK_SPEEDS = List.of(
+            COBWEB_STUCK_SPEED, WEAVING_COBWEB_STUCK_SPEED, SWEET_BERRY_BUSH_STUCK_SPEED, POWDER_SNOW_STUCK_SPEED);
+
+    private static final boolean IS_FOURTEEN = true; // Current runtime is newer than 1.14.
+
+    /** Entity#move: the part of the {@code wanted} move it applies once collision left {@code collided} of it. */
+    public static Vec3 appliedMove(Vec3 wanted, Vec3 collided) {
+        double length = collided.lengthSqr();
+        return length > 1.0E-7D || wanted.lengthSqr() - length < 1.0E-7D ? collided : Vec3.ZERO;
+    }
 
     /** {@link #collide(CultPlayer, SimpleCollisionBox, double, double, double, boolean)} from the player's box. */
     public static Vec3 collide(
@@ -68,7 +77,8 @@ public class Collisions {
                 true,
                 box.minY,
                 null,
-                onGroundForStep);
+                onGroundForStep,
+                null);
     }
 
     /** {@link #collide(CultPlayer, SimpleCollisionBox, double, double, double, boolean)} with more colliders. */
@@ -90,7 +100,8 @@ public class Collisions {
                 true,
                 box.minY,
                 additionalCollisionBoxes,
-                onGroundForStep);
+                onGroundForStep,
+                null);
     }
 
     public static Vec3 collideWithAdditionalCollisionBoxes(
@@ -113,8 +124,38 @@ public class Collisions {
                 allowStepping,
                 box.minY,
                 additionalCollisionBoxes,
-                onGroundForStep);
+                onGroundForStep,
+                null);
     }
+
+    /** The stepping collision and the same query's pre-step result, which equals a non-stepping call. */
+    public static SteppedCollision collideWithStepComparison(
+            CultPlayer player,
+            SimpleCollisionBox box,
+            double desiredX,
+            double desiredY,
+            double desiredZ,
+            List<Axis> order,
+            List<SimpleCollisionBox> additionalCollisionBoxes,
+            boolean onGroundForStep) {
+        if (player.isBedrockMovement()) throw new IllegalStateException("Bedrock step queries depend on allowStepping");
+        Vec3[] withoutStep = new Vec3[1];
+        Vec3 movement = collide(
+                player,
+                box,
+                desiredX,
+                desiredY,
+                desiredZ,
+                order,
+                true,
+                box.minY,
+                additionalCollisionBoxes,
+                onGroundForStep,
+                withoutStep);
+        return new SteppedCollision(movement, withoutStep[0]);
+    }
+
+    public record SteppedCollision(Vec3 movement, Vec3 withoutStep) {}
 
     public static Vec3 collide(
             CultPlayer player,
@@ -126,7 +167,7 @@ public class Collisions {
             boolean allowStepping,
             boolean onGroundForStep) {
         return collide(
-                player, box, desiredX, desiredY, desiredZ, order, allowStepping, box.minY, null, onGroundForStep);
+                player, box, desiredX, desiredY, desiredZ, order, allowStepping, box.minY, null, onGroundForStep, null);
     }
 
     private static Vec3 collide(
@@ -139,14 +180,17 @@ public class Collisions {
             boolean allowStepping,
             double entityBottom,
             List<SimpleCollisionBox> additionalCollisionBoxes,
-            boolean onGroundForStep) {
+            boolean onGroundForStep,
+            Vec3[] withoutStep) {
         if (desiredX == 0 && desiredY == 0 && desiredZ == 0) {
+            if (withoutStep != null) withoutStep[0] = Vec3.ZERO;
             return Vec3.ZERO;
         }
 
         CollisionBoxPool pool = CollisionBoxPool.current();
         int mark = pool.mark();
         int boxMark = pool.markBoxes();
+        int listMark = pool.markLists();
         try {
             return collide(
                     player,
@@ -159,8 +203,10 @@ public class Collisions {
                     entityBottom,
                     additionalCollisionBoxes,
                     onGroundForStep,
+                    withoutStep,
                     pool);
         } finally {
+            pool.releaseLists(listMark);
             pool.release(mark);
             pool.releaseBoxes(boxMark);
         }
@@ -178,72 +224,10 @@ public class Collisions {
             double entityBottom,
             List<SimpleCollisionBox> additionalCollisionBoxes,
             boolean onGroundForStep,
+            Vec3[] withoutStep,
             CollisionBoxPool pool) {
-        return collide(
-                player,
-                box,
-                desiredX,
-                desiredY,
-                desiredZ,
-                order,
-                allowStepping,
-                entityBottom,
-                additionalCollisionBoxes,
-                onGroundForStep,
-                pool,
-                player.getMaxUpStep(),
-                CURRENT_ACTOR);
-    }
-
-    /** Entity#collide with the moving entity's own shape inputs and step attribute. */
-    public static Vec3 collideEntity(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            Vec3 delta,
-            boolean onGround,
-            double stepHeight,
-            JavaCollisionState actor,
-            List<SimpleCollisionBox> entityCollisions) {
-        if (delta.equals(Vec3.ZERO)) return Vec3.ZERO;
-        CollisionBoxPool pool = CollisionBoxPool.current();
-        int mark = pool.mark();
-        int boxMark = pool.markBoxes();
-        try {
-            return collide(
-                    player,
-                    box,
-                    delta.x,
-                    delta.y,
-                    delta.z,
-                    getAxisStepOrder(delta.x, delta.z),
-                    true,
-                    box.minY,
-                    entityCollisions,
-                    onGround,
-                    pool,
-                    stepHeight,
-                    actor);
-        } finally {
-            pool.release(mark);
-            pool.releaseBoxes(boxMark);
-        }
-    }
-
-    private static Vec3 collide(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<Axis> order,
-            boolean allowStepping,
-            double entityBottom,
-            List<SimpleCollisionBox> additionalCollisionBoxes,
-            boolean onGroundForStep,
-            CollisionBoxPool pool,
-            double stepUpHeight,
-            JavaCollisionState actor) {
         SimpleCollisionBox grabBoxesBB = pool.copyOf(box);
+        double stepUpHeight = player.getMaxUpStep();
         boolean separateStepQuery = !player.isBedrockMovement();
 
         if (desiredX == 0.0 && desiredZ == 0.0) {
@@ -266,8 +250,8 @@ public class Collisions {
             }
         }
 
-        List<SimpleCollisionBox> desiredMovementCollisionBoxes = new ArrayList<>();
-        getCollisionBoxes(player, grabBoxesBB, desiredMovementCollisionBoxes, false, entityBottom, actor, pool);
+        List<SimpleCollisionBox> desiredMovementCollisionBoxes = pool.list();
+        getCollisionBoxes(player, grabBoxesBB, desiredMovementCollisionBoxes, false, entityBottom, CURRENT_ACTOR, pool);
         addAdditionalCollisionBoxes(grabBoxesBB, desiredMovementCollisionBoxes, additionalCollisionBoxes);
 
         SimpleCollisionBox moved = pool.box();
@@ -281,6 +265,7 @@ public class Collisions {
                 SimpleCollisionBox.AxisEpsilon.JAVA,
                 moved,
                 separateStepQuery);
+        if (withoutStep != null) withoutStep[0] = collisionResult;
 
         // While running up stairs and holding space, the player activates the "lastOnGround" part without otherwise
         // being able to step
@@ -307,8 +292,8 @@ public class Collisions {
                 stepSearchBox.expandToCoordinate(0.0D, separateStepQuery ? -(double) 1.0E-5F : -1.0E-5D, 0.0D);
             }
 
-            List<SimpleCollisionBox> stepCollisionBoxes = new ArrayList<>();
-            getCollisionBoxes(player, stepSearchBox, stepCollisionBoxes, false, entityBottom, actor, pool);
+            List<SimpleCollisionBox> stepCollisionBoxes = pool.list();
+            getCollisionBoxes(player, stepSearchBox, stepCollisionBoxes, false, entityBottom, CURRENT_ACTOR, pool);
             addAdditionalCollisionBoxes(stepSearchBox, stepCollisionBoxes, additionalCollisionBoxes);
             for (double candidateHeight :
                     collectCandidateStepUpHeights(stepStartBox, stepCollisionBoxes, stepUpHeight, collisionResult.y)) {
@@ -347,6 +332,11 @@ public class Collisions {
         }
     }
 
+    /** The order {@code Direction#axisStepOrder} does not give, X and Z swapped. */
+    public static List<Axis> otherAxisStepOrder(double x, double z) {
+        return getAxisStepOrder(x, z) == Y_X_Z ? Y_Z_X : Y_X_Z;
+    }
+
     /** {@code Direction#axisStepOrder}. */
     public static List<Axis> getAxisStepOrder(Vec3 movement) {
         return getAxisStepOrder(movement.x, movement.z);
@@ -365,7 +355,7 @@ public class Collisions {
         float maxStepHeightFloat = (float) maxStepHeight;
         float stepHeightToSkipFloat = (float) stepHeightToSkip;
         for (SimpleCollisionBox collider : colliders) {
-            if (collider instanceof VoxelShapeCollisionBox voxel) {
+            if (collider instanceof ac.cult.cultac.utils.collisions.datatypes.VoxelShapeCollisionBox voxel) {
                 for (int i = 0; i < voxel.stepCoordinateCount(); i++)
                     heights.add(
                             (float) (voxel.stepCoordinateAt(i) - boundingBox.minY),
@@ -386,13 +376,13 @@ public class Collisions {
         void add(float height, float maxStepHeight, float stepHeightToSkip) {
             if (height < 0.0F || height > maxStepHeight || height == stepHeightToSkip) return;
             for (int i = 0; i < size; i++) if (values[i] == height) return;
-            if (size == values.length) values = Arrays.copyOf(values, size * 2);
+            if (size == values.length) values = java.util.Arrays.copyOf(values, size * 2);
             values[size++] = height;
         }
 
         float[] sorted() {
-            Arrays.sort(values, 0, size);
-            return size == values.length ? values : Arrays.copyOf(values, size);
+            java.util.Arrays.sort(values, 0, size);
+            return size == values.length ? values : java.util.Arrays.copyOf(values, size);
         }
     }
 
@@ -413,16 +403,66 @@ public class Collisions {
             Axis axis,
             SimpleCollisionBox.AxisEpsilon epsilon,
             boolean vanillaShapeIteration) {
-        for (int i = 0; i < colliders.size(); i++) {
-            if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
-            var collider = colliders.get(i);
-            distance = switch (axis) {
-                case X -> collider.collideX(actor, distance, epsilon);
-                case Y -> collider.collideY(actor, distance, epsilon);
-                case Z -> collider.collideZ(actor, distance, epsilon);
-            };
+        int size = colliders.size();
+        if (size == 0) return distance;
+        switch (axis) {
+            case X -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideX(actor, distance, epsilon);
+                }
+            }
+            case Y -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideY(actor, distance, epsilon);
+                }
+            }
+            case Z -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideZ(actor, distance, epsilon);
+                }
+            }
         }
         return distance;
+    }
+
+    /**
+     * The nearest of each collider's own clip of {@code distance} along {@code axis}: VoxelShape#collide for every shape
+     * the move may meet, before Shapes#collide's shape order decides whether a clip within 1.0E-7 of the box survives.
+     */
+    public static double collideAxisEachShape(
+            double distance,
+            SimpleCollisionBox actor,
+            List<SimpleCollisionBox> colliders,
+            Axis axis,
+            SimpleCollisionBox.AxisEpsilon epsilon) {
+        int size = colliders.size();
+        if (size == 0) return distance;
+        double result = distance;
+        boolean negative = distance < 0.0D;
+        switch (axis) {
+            case X -> {
+                for (int i = 0; i < size; i++) {
+                    double clipped = colliders.get(i).collideX(actor, distance, epsilon);
+                    if (negative ? clipped > result : clipped < result) result = clipped;
+                }
+            }
+            case Y -> {
+                for (int i = 0; i < size; i++) {
+                    double clipped = colliders.get(i).collideY(actor, distance, epsilon);
+                    if (negative ? clipped > result : clipped < result) result = clipped;
+                }
+            }
+            case Z -> {
+                for (int i = 0; i < size; i++) {
+                    double clipped = colliders.get(i).collideZ(actor, distance, epsilon);
+                    if (negative ? clipped > result : clipped < result) result = clipped;
+                }
+            }
+        }
+        return result;
     }
 
     public static boolean addWorldBorder(
@@ -603,6 +643,20 @@ public class Collisions {
     // Resolved to JavaCollisionState.current at the first block whose shape reads it (JavaCollisionState#readsActor).
     private static final JavaCollisionState CURRENT_ACTOR = new JavaCollisionState(0.0, false, false, false, false);
 
+    /**
+     * With a {@code pool}, native colliders come from it: the caller holds a mark on it and reads no collider added to
+     * {@code listOfBlocks} after releasing that mark.
+     */
+    public static boolean getCollisionBoxes(
+            CultPlayer player,
+            SimpleCollisionBox wantedBB,
+            List<SimpleCollisionBox> listOfBlocks,
+            boolean onlyCheckCollide,
+            double entityBottom,
+            CollisionBoxPool pool) {
+        return getCollisionBoxes(player, wantedBB, listOfBlocks, onlyCheckCollide, entityBottom, CURRENT_ACTOR, pool);
+    }
+
     public static boolean getCollisionBoxes(
             CultPlayer player,
             SimpleCollisionBox wantedBB,
@@ -650,7 +704,7 @@ public class Collisions {
             double entityZ) {
         boolean modernJava = !player.isBedrockMovement();
         if (modernJava)
-            Box.validateBounds(
+            ac.cult.blocksim.data.Box.validateBounds(
                     wantedBB.minX, wantedBB.minY, wantedBB.minZ, wantedBB.maxX, wantedBB.maxY, wantedBB.maxZ);
         boolean resolvedDirect = false;
         boolean direct = false;
@@ -678,11 +732,15 @@ public class Collisions {
 
         int minYIterate = Math.max(minBlock, minBlockY);
         int maxYIterate = Math.min(maxBlock, maxBlockY);
+        if (minYIterate > maxYIterate) return false;
 
-        int firstChunkX = Math.max(minChunkX, player.compensatedWorld.minViewChunkX());
-        int lastChunkX = Math.min(maxChunkX, player.compensatedWorld.maxViewChunkX());
-        int firstChunkZ = Math.max(minChunkZ, player.compensatedWorld.minViewChunkZ());
-        int lastChunkZ = Math.min(maxChunkZ, player.compensatedWorld.maxViewChunkZ());
+        int minSectionY = minYIterate >> 4;
+        int maxSectionY = maxYIterate >> 4;
+
+        int firstChunkX = minChunkX;
+        int lastChunkX = maxChunkX;
+        int firstChunkZ = minChunkZ;
+        int lastChunkZ = maxChunkZ;
         if (CompensatedWorld.isWideColumnWalk(firstChunkX, lastChunkX, firstChunkZ, lastChunkZ)) {
             int[] stored = player.compensatedWorld.storedChunkBounds();
             firstChunkX = Math.max(firstChunkX, stored[0]);
@@ -705,112 +763,134 @@ public class Collisions {
                 CachedChunk chunk = player.compensatedWorld.getChunk(currChunkX, currChunkZ);
                 if (chunk == null) continue;
 
-                for (int y = minYIterate; y <= maxYIterate; ++y) {
-                    int sectionIndex = (y >> 4) - minSection;
+                for (int sectionY = minSectionY; sectionY <= maxSectionY; ++sectionY) {
+                    CachedSection section = chunk.getSection(sectionY - minSection);
+                    if (section == null || (IS_FOURTEEN && section.isEmpty())) continue;
 
-                    CachedSection section = chunk.getSection(sectionIndex);
+                    int single = section.singleValue();
+                    if (single == 0) continue;
 
-                    if (section == null || section.isEmpty()) {
-                        // empty
-                        // skip to next section
-                        y = (y & ~(15)) + 15; // increment by 15: iterator loop increments by the extra one
-                        continue;
-                    }
-
-                    for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                        for (int currX = minX; currX <= maxX; ++currX) {
-                            int x = currX | chunkXGlobalPos;
+                    int startY = sectionY == minSectionY ? minYIterate : sectionY << 4;
+                    int endY = sectionY == maxSectionY ? maxYIterate : (sectionY << 4) + 15;
+                    for (int y = startY; y <= endY; ++y) {
+                        int yBase = (y & 0xF) << 8;
+                        int yEdge = (y == minBlockY || y == maxBlockY) ? 1 : 0;
+                        for (int currZ = minZ; currZ <= maxZ; ++currZ) {
                             int z = currZ | chunkZGlobalPos;
+                            int yzBase = yBase | (currZ << 4);
+                            int yzEdge = yEdge + ((z == minBlockZ || z == maxBlockZ) ? 1 : 0);
+                            for (int currX = minX; currX <= maxX; ++currX) {
+                                int data = single >= 0 ? single : section.getStateId(yzBase | currX);
+                                if (data == 0) continue;
+                                int x = currX | chunkXGlobalPos;
+                                // Thanks SpottedLeaf for this optimization, I took edgeCount from Tuinity
+                                int edgeCount = yzEdge + ((x == minBlockX || x == maxBlockX) ? 1 : 0);
+                                if (edgeCount == 3) continue;
+                                if (edgeCount == 2
+                                        && !BlockIds.is(
+                                                data, modernJava ? BlockIds.MOVING_PISTON : BlockIds.PISTON_HEAD)) {
+                                    continue;
+                                }
+                                VoxelShape directShape = ClientBlockGeometry.directStaticCollision(data);
+                                if (edgeCount == 1) {
+                                    var facts = registry.facts(data);
+                                    if (facts.has(StateFacts.AIR) || !facts.has(StateFacts.LARGE_COLLISION)) continue;
+                                } else if (directShape == null) {
+                                    if (registry.facts(data).has(StateFacts.AIR)) continue;
+                                }
 
-                            int data = section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
-                            var facts = registry.facts(data);
-                            if (facts.has(StateFacts.AIR)) continue;
-                            // Thanks SpottedLeaf for this optimization, I took edgeCount from Tuinity
-                            int edgeCount = ((x == minBlockX || x == maxBlockX) ? 1 : 0)
-                                    + ((y == minBlockY || y == maxBlockY) ? 1 : 0)
-                                    + ((z == minBlockZ || z == maxBlockZ) ? 1 : 0);
-
-                            if (edgeCount != 3
-                                    && (edgeCount != 1 || facts.has(StateFacts.LARGE_COLLISION))
-                                    && (edgeCount != 2
-                                            || BlockIds.is(
-                                                    data,
-                                                    modernJava ? BlockIds.MOVING_PISTON : BlockIds.PISTON_HEAD))) {
                                 // Scans that reach no shape lookup never read the client version.
                                 if (!resolvedDirect) {
                                     direct = !ClientBlockShapes.hasMovementAlternatives(player);
                                     resolvedDirect = true;
                                 }
-                                if (modernJava
-                                        && onlyCheckCollide
-                                        && ClientBlockShapes.hasStaticFullMovement(
-                                                player, data, x, y, z, entityBottom, direct)) {
-                                    // Paper's check-only scan: no collider, translation or query shape is needed.
-                                    if (wantedBB.minX < x + 1.0
-                                            && wantedBB.maxX > x
-                                            && wantedBB.minY < y + 1.0
-                                            && wantedBB.maxY > y
-                                            && wantedBB.minZ < z + 1.0
-                                            && wantedBB.maxZ > z) return true;
-                                    continue;
-                                }
-                                if (actor == CURRENT_ACTOR && JavaCollisionState.readsActor(data))
-                                    actor = JavaCollisionState.current(player);
-                                VoxelShape shape = null;
-                                Optional<CollisionBox> alternative = null;
                                 if (modernJava) {
-                                    shape = NativeBlockCollisionHelper.getCollisionShape(
-                                            player, data, x, y, z, entityBottom, actor);
-                                    if (!direct)
-                                        alternative = ClientBlockShapes.movementAlternative(
-                                                player, data, x, y, z, entityBottom);
-                                }
-                                if (modernJava && (direct || alternative.isEmpty())) {
-                                    // Must match NativeBlockCollisionHelper.getCollisionBox bit for bit.
-                                    if (shape.isEmpty()) continue;
-                                    boolean fullBlock = shape == Shapes.block();
-                                    if (fullBlock
-                                            ? !(wantedBB.minX < 1.0 + x
-                                                    && wantedBB.maxX > 0.0 + x
-                                                    && wantedBB.minY < 1.0 + y
-                                                    && wantedBB.maxY > 0.0 + y
-                                                    && wantedBB.minZ < 1.0 + z
-                                                    && wantedBB.maxZ > 0.0 + z)
-                                            : !shape.intersectsAabb(
-                                                    wantedBB.minX,
-                                                    wantedBB.minY,
-                                                    wantedBB.minZ,
-                                                    wantedBB.maxX,
-                                                    wantedBB.maxY,
-                                                    wantedBB.maxZ,
-                                                    x,
-                                                    y,
-                                                    z,
-                                                    true)) continue;
-                                    if (onlyCheckCollide) return true;
-                                    VoxelShapeCollisionBox collider = pool == null
-                                            ? new VoxelShapeCollisionBox(shape, fullBlock)
-                                            : pool.voxel(shape, fullBlock);
-                                    listOfBlocks.add(collider.offset(x, y, z));
+                                    if (onlyCheckCollide
+                                            && directShape == Shapes.block()
+                                            && (direct
+                                                    || ClientBlockShapes.movementAlternative(
+                                                                    player, data, x, y, z, entityBottom)
+                                                            .isEmpty())) {
+                                        // Paper's check-only scan: no collider, translation or query shape is needed.
+                                        if (wantedBB.minX < x + 1.0
+                                                && wantedBB.maxX > x
+                                                && wantedBB.minY < y + 1.0
+                                                && wantedBB.maxY > y
+                                                && wantedBB.minZ < z + 1.0
+                                                && wantedBB.maxZ > z) return true;
+                                        continue;
+                                    }
+                                    if (directShape == null
+                                            && actor == CURRENT_ACTOR
+                                            && JavaCollisionState.readsActor(data)) {
+                                        actor = JavaCollisionState.current(player);
+                                    }
+                                    VoxelShape shape = directShape != null
+                                            ? directShape
+                                            : NativeBlockCollisionHelper.getCollisionShape(
+                                                    player, data, x, y, z, entityBottom, actor);
+                                    Optional<CollisionBox> alternative = direct
+                                            ? null
+                                            : ClientBlockShapes.movementAlternative(
+                                                    player, data, x, y, z, entityBottom);
+                                    if (direct || alternative.isEmpty()) {
+                                        // Must match NativeBlockCollisionHelper.getCollisionBox bit for bit.
+                                        if (shape.isEmpty()) continue;
+                                        boolean fullBlock = shape == Shapes.block();
+                                        if (fullBlock
+                                                ? !(wantedBB.minX < 1.0 + x
+                                                        && wantedBB.maxX > 0.0 + x
+                                                        && wantedBB.minY < 1.0 + y
+                                                        && wantedBB.maxY > 0.0 + y
+                                                        && wantedBB.minZ < 1.0 + z
+                                                        && wantedBB.maxZ > 0.0 + z)
+                                                : !shape.intersectsAabb(
+                                                        wantedBB.minX,
+                                                        wantedBB.minY,
+                                                        wantedBB.minZ,
+                                                        wantedBB.maxX,
+                                                        wantedBB.maxY,
+                                                        wantedBB.maxZ,
+                                                        x,
+                                                        y,
+                                                        z,
+                                                        true)) continue;
+                                        if (onlyCheckCollide) return true;
+                                        VoxelShapeCollisionBox collider = pool == null
+                                                ? new VoxelShapeCollisionBox(shape, fullBlock)
+                                                : pool.voxel(shape, fullBlock);
+                                        listOfBlocks.add(collider.offset(x, y, z));
+                                        continue;
+                                    }
+                                    CollisionBox collisionBox = ClientBlockShapes.selectIfDifferent(
+                                            NativeBlockCollisionHelper.collider(player, shape, x, y, z), alternative);
+                                    if (collisionBox.isNull()) continue;
+                                    // Vanilla BlockCollisions filters the swept query before axis clipping
+                                    // or collecting step heights. The full-block path deliberately uses
+                                    // strict AABB intersection; other voxel shapes use Shapes AND.
+                                    if (!(collisionBox instanceof VoxelShapeCollisionBox voxel
+                                            ? voxel.intersectsQuery(wantedBB)
+                                            : collisionBox.isIntersected(wantedBB))) continue;
+                                    // Don't add to a list if we only care if the player intersects with the block
+                                    if (!onlyCheckCollide) {
+                                        collisionBox.downCastForMovement(listOfBlocks);
+                                    } else {
+                                        return true;
+                                    }
                                     continue;
                                 }
-                                CollisionBox collisionBox = alternative == null
-                                        ? ClientBlockShapes.movement(player, data, x, y, z, entityBottom, actor, direct)
-                                        : ClientBlockShapes.selectIfDifferent(
-                                                NativeBlockCollisionHelper.collider(player, shape, x, y, z),
-                                                alternative);
+                                if (directShape == null
+                                        && actor == CURRENT_ACTOR
+                                        && JavaCollisionState.readsActor(data)) {
+                                    actor = JavaCollisionState.current(player);
+                                }
+                                CollisionBox collisionBox = ClientBlockShapes.movement(
+                                        player, data, x, y, z, entityBottom, actor, direct);
                                 if (collisionBox.isNull()) continue;
-                                // Vanilla BlockCollisions filters the swept query before axis clipping
-                                // or collecting step heights. The full-block path deliberately uses
-                                // strict AABB intersection; other voxel shapes use Shapes AND.
-                                if (modernJava
-                                        && !(collisionBox instanceof VoxelShapeCollisionBox voxel
-                                                ? voxel.intersectsQuery(wantedBB)
-                                                : collisionBox.isIntersected(wantedBB))) continue;
                                 // Don't add to a list if we only care if the player intersects with the block
                                 if (!onlyCheckCollide) {
                                     collisionBox.downCastForMovement(listOfBlocks);
-                                } else if (modernJava || collisionBox.isIntersected(wantedBB)) {
+                                } else if (collisionBox.isIntersected(wantedBB)) {
                                     return true;
                                 }
                             }
@@ -908,21 +988,7 @@ public class Collisions {
 
     public static boolean isAboveGround(CultPlayer player, boolean lastOnGround, SimpleCollisionBox playerBB) {
         // https://bugs.mojang.com/browse/MC-2404
-        return lastOnGround
-                || !noCollision(player, feet(playerBB), playerBB.copy().offset(0.0, -player.getMaxUpStep(), 0.0));
-    }
-
-    /**
-     * CollisionGetter#noCollision for {@code box}, queried by the local player at {@code position}: no block shape,
-     * and no entity shape EntityGetter#getEntityCollisions gives the player.
-     */
-    private static boolean noCollision(CultPlayer player, Vec3 position, SimpleCollisionBox box) {
-        return isEmpty(player, box) && !UnknownCollisionProvider.hasEntityCollision(player, position, box);
-    }
-
-    /** The position of an entity whose bounding box is {@code box}. */
-    public static Vec3 feet(SimpleCollisionBox box) {
-        return new Vec3((box.maxX - box.minX) / 2 + box.minX, box.minY, (box.maxZ - box.minZ) / 2 + box.minZ);
+        return lastOnGround || !isEmpty(player, playerBB.copy().offset(0.0, -player.getMaxUpStep(), 0.0));
     }
 
     public static boolean isSlidingDown(CultPlayer player, int locationX, int locationY, int locationZ, Vec3 pos) {
@@ -1037,7 +1103,10 @@ public class Collisions {
 
         Vec3 stuckSpeed = null;
         SimpleCollisionBox stepFrom = fromAabb;
-        SimpleCollisionBox spare = null;
+        // A copy of a plain box is a plain box, which the scratch boxes reproduce.
+        PredictionScratch scratch =
+                fromAabb.getClass() == SimpleCollisionBox.class ? PredictionScratch.of(player) : null;
+        SimpleCollisionBox spare = scratch == null ? null : scratch.stuckStepA;
         // MCP-Reborn Entity#move stores the clipped delta plus the original movement.
         // Entity#checkInsideBlocks then replays the clipped delta one axis at a time
         // using Direction.axisStepOrder(originalMovement), so corner-only diagonal
@@ -1060,7 +1129,7 @@ public class Collisions {
             if (stepStuckSpeed != null) {
                 stuckSpeed = stepStuckSpeed;
             }
-            spare = stepFrom == fromAabb ? null : stepFrom;
+            spare = stepFrom != fromAabb ? stepFrom : scratch == null ? null : scratch.stuckStepB;
             stepFrom = stepTo;
         }
 
@@ -1106,44 +1175,15 @@ public class Collisions {
             boolean axisSteps,
             boolean nudgedTravel,
             StuckSpeedLookup lookup) {
+        LongSet visited = new LongOpenHashSet();
         Vec3[] result = new Vec3[1];
-        visitInsideBlocksBefore1Dot21Dot9(
-                fromAabb,
-                toAabb,
-                axisSteps ? boxCenter(toAabb).subtract(boxCenter(fromAabb)) : null,
-                nudgedTravel,
-                (from, to, pos, precise) -> {
-                    Vec3 speed = lookup.get(pos.getX(), pos.getY(), pos.getZ());
-                    if (speed == null) return false;
-                    result[0] = speed;
-                    return true;
-                });
-        return result[0];
-    }
-
-    /** The old inside-block traversal, shared by stuck-speed and tick-end bubble callbacks. */
-    public static void visitInsideBlocksBefore1Dot21Dot9(
-            SimpleCollisionBox fromAabb,
-            SimpleCollisionBox toAabb,
-            Vec3 originalMovement,
-            boolean nudgedTravel,
-            InsideBlockVisitor callback) {
-        visitInsideBlocksBefore1Dot21Dot9(
-                fromAabb, toAabb, originalMovement, nudgedTravel, new LongOpenHashSet(), callback);
-    }
-
-    /** One recorded movement; {@code visited} is Entity#visitedBlocks, shared by every movement of the pass. */
-    public static void visitInsideBlocksBefore1Dot21Dot9(
-            SimpleCollisionBox fromAabb,
-            SimpleCollisionBox toAabb,
-            Vec3 originalMovement,
-            boolean nudgedTravel,
-            LongSet visited,
-            InsideBlockVisitor callback) {
+        BlockVisitor visitor = (x, y, z) -> {
+            Vec3 speed = lookup.get(x, y, z);
+            if (speed != null && visited.add(BlockPos.asLong(x, y, z))) result[0] = speed;
+        };
         Vec3 delta = boxCenter(toAabb).subtract(boxCenter(fromAabb));
-        if (originalMovement != null && delta.lengthSqr() > 0.0) {
-            SimpleCollisionBox stepStart = fromAabb;
-            // Before 1.21.9 Entity#move records the collided axes, not the attempted axis order.
+        if (axisSteps && delta.lengthSqr() > 0.0) {
+            Vec3 remaining = delta;
             for (Axis axis : getAxisStepOrder(delta)) {
                 double amount = getAxisValue(delta, axis);
                 if (amount == 0.0) continue;
@@ -1152,26 +1192,14 @@ public class Collisions {
                     case Y -> new Vec3(0.0, amount, 0.0);
                     case Z -> new Vec3(0.0, 0.0, amount);
                 };
-                SimpleCollisionBox stepEnd = stepStart.move(step.x, step.y, step.z);
-                visitOldInsideBlockSegment(stepStart, stepEnd, step, nudgedTravel, visited, callback);
-                stepStart = stepEnd;
+                remaining = remaining.subtract(step);
+                SimpleCollisionBox stepEnd = toAabb.move(-remaining.x, -remaining.y, -remaining.z);
+                boxTraverseBlocks(step, stepEnd.deflate(1.0E-5F), nudgedTravel, visitor);
             }
         } else {
-            visitOldInsideBlockSegment(fromAabb, toAabb, delta, nudgedTravel, visited, callback);
+            boxTraverseBlocks(delta, toAabb.deflate(1.0E-5F), nudgedTravel, visitor);
         }
-    }
-
-    private static void visitOldInsideBlockSegment(
-            SimpleCollisionBox from,
-            SimpleCollisionBox to,
-            Vec3 movement,
-            boolean nudgedTravel,
-            LongSet visited,
-            InsideBlockVisitor callback) {
-        boxTraverseBlocks(movement, to.deflate(1.0E-5F), nudgedTravel, (x, y, z) -> {
-            // These clients mark a block visited before checking its precise inside shape.
-            if (visited.add(BlockPos.asLong(x, y, z))) callback.visit(from, to, new BlockPos(x, y, z), true);
-        });
+        return result[0];
     }
 
     /** The block traversal before 1.21.9: a movement shorter than 0.99999 visits only the end box. */
@@ -1305,6 +1333,21 @@ public class Collisions {
                         player, player.compensatedWorld.getBlockStateIdAt(x, y, z), powderSnowCanApply));
     }
 
+    /**
+     * {@code Entity#checkInsideBlocks}' stuck speed for an entity that is not a {@code LivingEntity}: a cobweb slows it
+     * unwoven and powder snow always, and a sweet berry bush not at all. A null {@code originalMovement} sweeps the move
+     * directly, as {@code Entity#applyEffectsFromBlocks} does for a move {@code Entity#move} did not record.
+     */
+    public static Vec3 checkNonLivingStuckSpeedAlongMovement(
+            CultPlayer player, SimpleCollisionBox fromAabb, SimpleCollisionBox toAabb, Vec3 originalMovement) {
+        if (!InsideBlockEffectScan.mayHaveEffects(player, fromAabb, toAabb, true)) return null;
+        return resolveOrderedStuckSpeed26Dot2(fromAabb, toAabb, originalMovement, (x, y, z) -> {
+            int state = player.compensatedWorld.getBlockStateIdAt(x, y, z);
+            if (BlockFamilies.WEB.test(state)) return getCobwebStuckSpeed(false, false);
+            return BlockFamilies.POWDER_SNOW.test(state) ? POWDER_SNOW_STUCK_SPEED : null;
+        });
+    }
+
     static Vec3 resolveOrderedStuckSpeed26Dot2(
             SimpleCollisionBox fromAabb, SimpleCollisionBox toAabb, Vec3 axisOrderMovement, StuckSpeedLookup lookup) {
         Vec3[] result = new Vec3[1];
@@ -1321,19 +1364,7 @@ public class Collisions {
     /** Entity#checkInsideBlocks: one visited set and iteration budget across the axis segments. */
     public static void visitInsideBlocks26Dot2(
             SimpleCollisionBox fromAabb, SimpleCollisionBox toAabb, Vec3 originalMovement, InsideBlockVisitor visitor) {
-        visitInsideBlocks26Dot2(fromAabb, toAabb, originalMovement, new LongOpenHashSet(), visitor);
-    }
-
-    /**
-     * One recorded movement with its own iteration budget; {@code visited} is Entity#visitedBlocks, shared by every
-     * movement of the pass.
-     */
-    public static void visitInsideBlocks26Dot2(
-            SimpleCollisionBox fromAabb,
-            SimpleCollisionBox toAabb,
-            Vec3 originalMovement,
-            LongSet visited,
-            InsideBlockVisitor visitor) {
+        LongSet visited = new LongOpenHashSet();
         int remaining = 16;
         Vec3 delta = boxCenter(toAabb).subtract(boxCenter(fromAabb));
         if (originalMovement != null && delta.lengthSqr() > 0.0) {
@@ -1632,6 +1663,35 @@ public class Collisions {
         boolean visit(BlockPos pos, int iteration);
     }
 
+    public static boolean canFullBlockAffectInsideBlockMovement(
+            SimpleCollisionBox fromAabb, SimpleCollisionBox toAabb, Vec3 axisOrderMovement, BlockPos pos) {
+        if (sweptFullBlockEntityInside(toAabb, toAabb, pos.getX(), pos.getY(), pos.getZ())) {
+            return true;
+        }
+
+        Vec3 movement = boxCenter(toAabb).subtract(boxCenter(fromAabb));
+        if (movement.lengthSqr() == 0.0D) {
+            return sweptFullBlockEntityInside(fromAabb, toAabb, pos.getX(), pos.getY(), pos.getZ());
+        }
+
+        SimpleCollisionBox stepFrom = fromAabb.copy();
+        for (Axis axis : getAxisStepOrder(axisOrderMovement)) {
+            double movementOnAxis = getAxisValue(movement, axis);
+            if (movementOnAxis == 0.0D) {
+                continue;
+            }
+
+            SimpleCollisionBox stepTo = stepFrom.copy();
+            offsetAlongAxis(stepTo, axis, movementOnAxis);
+            if (sweptFullBlockEntityInside(stepFrom, stepTo, pos.getX(), pos.getY(), pos.getZ())) {
+                return true;
+            }
+            stepFrom = stepTo;
+        }
+
+        return false;
+    }
+
     public static boolean sweptFullBlockEntityInside(
             SimpleCollisionBox fromAabb, SimpleCollisionBox toAabb, int x, int y, int z) {
         // Equivalent to MCP-Reborn Entity#collidedWithShapeMovingFrom for one axis
@@ -1918,7 +1978,7 @@ public class Collisions {
                 player.compensatedEntities.getPotionLevelForPlayer(MovementEffect.WEAVING) != null);
     }
 
-    public static Vec3 getCobwebStuckSpeed(boolean living, boolean weaving) {
+    static Vec3 getCobwebStuckSpeed(boolean living, boolean weaving) {
         return living && weaving ? WEAVING_COBWEB_STUCK_SPEED : COBWEB_STUCK_SPEED;
     }
 
@@ -1972,7 +2032,7 @@ public class Collisions {
     }
 
     public static boolean hasState(CultPlayer player, SimpleCollisionBox checkBox, StatePredicate searchingFor) {
-        return hasState(player, checkBox, state -> true, searchingFor);
+        return hasState(player, checkBox, null, searchingFor, null);
     }
 
     /** {@code searchingFor} sees only states passing {@code stateFilter} and must be false for every other state. */
@@ -1982,7 +2042,13 @@ public class Collisions {
     }
 
     public static boolean hasState(CultPlayer player, SimpleCollisionBox checkBox, StateAtPredicate searchingFor) {
-        return hasState(player, checkBox, state -> true, null, searchingFor);
+        return hasState(player, checkBox, null, null, searchingFor);
+    }
+
+    /** {@code searchingFor} sees only states passing {@code stateFilter} and must be false for every other state. */
+    public static boolean hasState(
+            CultPlayer player, SimpleCollisionBox checkBox, IntPredicate stateFilter, StateAtPredicate searchingFor) {
+        return hasState(player, checkBox, stateFilter, null, searchingFor);
     }
 
     /** Exactly one of {@code positioned} and {@code at} is non-null. */
@@ -2003,19 +2069,23 @@ public class Collisions {
         final int minBlock = minSection << 4;
         final int maxBlock = player.compensatedWorld.getMaxHeight() - 1;
 
+        int minYIterate = Math.max(minBlock, minBlockY);
+        int maxYIterate = Math.min(maxBlock, maxBlockY);
+        if (minYIterate > maxYIterate) return false;
+
         int minChunkX = minBlockX >> 4;
         int maxChunkX = maxBlockX >> 4;
 
         int minChunkZ = minBlockZ >> 4;
         int maxChunkZ = maxBlockZ >> 4;
 
-        int minYIterate = Math.max(minBlock, minBlockY);
-        int maxYIterate = Math.min(maxBlock, maxBlockY);
+        int minSectionY = minYIterate >> 4;
+        int maxSectionY = maxYIterate >> 4;
 
-        int firstChunkX = Math.max(minChunkX, player.compensatedWorld.minViewChunkX());
-        int lastChunkX = Math.min(maxChunkX, player.compensatedWorld.maxViewChunkX());
-        int firstChunkZ = Math.max(minChunkZ, player.compensatedWorld.minViewChunkZ());
-        int lastChunkZ = Math.min(maxChunkZ, player.compensatedWorld.maxViewChunkZ());
+        int firstChunkX = minChunkX;
+        int lastChunkX = maxChunkX;
+        int firstChunkZ = minChunkZ;
+        int lastChunkZ = maxChunkZ;
         if (CompensatedWorld.isWideColumnWalk(firstChunkX, lastChunkX, firstChunkZ, lastChunkZ)) {
             int[] stored = player.compensatedWorld.storedChunkBounds();
             firstChunkX = Math.max(firstChunkX, stored[0]);
@@ -2038,25 +2108,42 @@ public class Collisions {
                 CachedChunk chunk = player.compensatedWorld.getChunk(currChunkX, currChunkZ);
 
                 if (chunk == null) continue;
-                for (int y = minYIterate; y <= maxYIterate; ++y) {
-                    CachedSection section = chunk.getSection((y >> 4) - minSection);
+                for (int sectionY = minSectionY; sectionY <= maxSectionY; ++sectionY) {
+                    CachedSection section = chunk.getSection(sectionY - minSection);
 
-                    if (section == null || section.isEmpty()) {
-                        // empty
-                        // skip to next section
-                        y = (y & ~(15)) + 15; // increment by 15: iterator loop increments by the extra one
+                    if (section == null || (IS_FOURTEEN && section.isEmpty())) continue;
+                    if (stateFilter != null && !section.maybeHas(stateFilter)) continue;
+
+                    int single = section.singleValue();
+                    int startY = sectionY == minSectionY ? minYIterate : sectionY << 4;
+                    int endY = sectionY == maxSectionY ? maxYIterate : (sectionY << 4) + 15;
+                    if (single >= 0) {
+                        if (stateFilter != null && !stateFilter.test(single)) continue;
+                        for (int y = startY; y <= endY; ++y) {
+                            for (int currZ = minZ; currZ <= maxZ; ++currZ) {
+                                int z = currZ | chunkZGlobalPos;
+                                for (int currX = minX; currX <= maxX; ++currX) {
+                                    int x = currX | chunkXGlobalPos;
+                                    if (at != null
+                                            ? at.test(single, x, y, z)
+                                            : positioned.test(single, new BlockPos(x, y, z))) return true;
+                                }
+                            }
+                        }
                         continue;
                     }
-
-                    for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                        for (int currX = minX; currX <= maxX; ++currX) {
-                            int x = currX | chunkXGlobalPos;
+                    for (int y = startY; y <= endY; ++y) {
+                        int yBase = (y & 0xF) << 8;
+                        for (int currZ = minZ; currZ <= maxZ; ++currZ) {
                             int z = currZ | chunkZGlobalPos;
-
-                            int data = section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
-                            if (!stateFilter.test(data)) continue;
-                            if (at != null ? at.test(data, x, y, z) : positioned.test(data, new BlockPos(x, y, z)))
-                                return true;
+                            int yzBase = yBase | (currZ << 4);
+                            for (int currX = minX; currX <= maxX; ++currX) {
+                                int data = section.getStateId(yzBase | currX);
+                                if (stateFilter != null && !stateFilter.test(data)) continue;
+                                int x = currX | chunkXGlobalPos;
+                                if (at != null ? at.test(data, x, y, z) : positioned.test(data, new BlockPos(x, y, z)))
+                                    return true;
+                            }
                         }
                     }
                 }

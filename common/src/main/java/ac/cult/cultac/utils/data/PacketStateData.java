@@ -2,7 +2,7 @@ package ac.cult.cultac.utils.data;
 
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.math.Vec3;
-import java.util.List;
+import org.jetbrains.annotations.Nullable;
 
 // This is to keep all the packet data out of the main player class
 // Helps clean up the player class and makes devs aware they are sync'd to the netty thread
@@ -14,12 +14,10 @@ public class PacketStateData {
     public boolean teleportedThisClientTick = false;
     // Minecraft#tick sends ServerboundClientTickEndPacket after LocalPlayer#tick, proving whether movement happened.
     public boolean receivedMovementThisClientTick = false;
-    // This client tick's LocalPlayer#tick start has been applied, and whether LocalPlayer#tick ran in it.
-    public boolean localPlayerTickStarted = false;
-    public boolean localPlayerTickRan = false;
-    // Entity#noPhysics as the last Player#tick assigned it (isSpectator); the entities ticking before the player
-    // read it in Entity#push until this tick's Player#tick reassigns it.
-    public boolean localPlayerNoPhysics = false;
+    // The use_item_on packets of this client tick.
+    public int useItemOnsThisClientTick;
+    // The use_item packets of this client tick.
+    public int useItemsThisClientTick;
     // A flight stop LocalPlayer#aiStep may have sent after travel on landing; that tick still travelled flying.
     public boolean flyingStopAfterTravel = false;
     // A flight start LocalPlayer#aiStep sent this client tick, ahead of its player_input and move.
@@ -30,12 +28,14 @@ public class PacketStateData {
     public boolean autoJumpPossible = false;
     // The jump key of the last client tick LocalPlayer#aiStep ran.
     public boolean lastTickJump = false;
+    // The shift key of the last client tick LocalPlayer#aiStep ran, which its crouching check reads before input.tick.
+    public boolean lastTickShift = false;
     // Bit t: Player#jumpTriggerTime can be t at the next LocalPlayer#aiStep flight toggle check.
     public int jumpTriggerTimes = 1;
     // Entity#isSwimming can be true from the last client tick's baseTick on; the server's entity data overwrites it.
     public boolean swimmingPossible = false;
-    // Eye contact read at the next baseTick: 26.3 queries current tags on the cached raw holders.
-    public int eyeFluidContactBeforeTick = 0;
+    // Entity#wasEyeInWater at the next client tick's baseTick: the eye fluid at the last client tick's start.
+    public boolean eyeInWaterBeforeTick = false;
     // Geyser forwards each auth frame before its movement. A horse move
     // precedes the rider's rotation; tick-end closes frames without movement.
     public final BedrockTranslatedMovementGate bedrockTranslatedMovement = new BedrockTranslatedMovementGate();
@@ -45,10 +45,25 @@ public class PacketStateData {
     // ClientPacketListener#hasClientLoaded: cleared by login and respawn, set with ServerboundPlayerLoadedPacket.
     // LocalPlayer#tick only runs while it is set. A connection attached mid-session starts loaded.
     public boolean playerLoadedIntoLevel = true;
+    // The newest LocalPlayer's LevelLoadTracker left WaitingForServer: the client handled LEVEL_CHUNKS_LOAD_START.
+    public boolean levelChunksLoadStarted = false;
+    // acceptedClientTick when the client handled that LEVEL_CHUNKS_LOAD_START.
+    public int levelChunksLoadStartTick;
     // A tick end of a client tick that ran LocalPlayer#tick came since the last login or respawn. Java attacks before
     // it are cancelled: ServerGamePacketListenerImpl#hasClientLoaded drops them on vanilla.
     public boolean localPlayerTickedSinceSpawn = true;
+    // LocalPlayer#deathTime, which LocalPlayer#tickDeath advances each tick the player is dead; deathTime 20 removes
+    // the player, and ClientLevel#tickEntities skips it until login or respawn creates a new one.
+    public int localPlayerDeathTime;
+    public boolean localPlayerRemoved;
     public int lastSlotSelected;
+    // The server's selected hotbar slot: the last it sent, or took from a set_carried_item.
+    public int serverSelectedSlot;
+    // Block state MultiPlayerGameMode#startDestroyBlock reads for the last START_DESTROY_BLOCK, before its predicted break.
+    public int startDestroyBlockState;
+    // MultiPlayerGameMode#startDestroyBlock sent ABORT_DESTROY_BLOCK for the dig it replaces, whose destroyProgress its
+    // START still reads; Minecraft#handleKeybinds sends no START after stopDestroyBlock's ABORT in the same tick.
+    public boolean digAbortedThisClientTick;
     // Packet-ordered mirror of LocalPlayer's active item state.  Checks must not
     // read Bukkit's server-thread active item because the attack/use ordering is
     // decided on the Netty packet stream.
@@ -58,15 +73,17 @@ public class PacketStateData {
     // A respawned LocalPlayer's kept lastSentInput holds shift, which its KeyboardInput reads at the first aiStep.
     public boolean respawnShiftPending;
     public int riptideLevel = 0;
-    // Other riptide levels this tick's release may spin with: through 1.21.4 it releases whichever trident the last
-    // entity tick bound, which an unreported hotbar selection leaves open.
-    public List<Integer> riptideAlternativeLevels = List.of();
+    public int riptideAlternativeLevel = 0;
     public boolean riptideReleaseCertain = false;
     public int acceptedClientTick = 0;
-    public Boolean glidingBeforeClientAction;
     public int riptideUseStartClientTick = Integer.MIN_VALUE;
+    // The last use_item of the tracked hand, which starts no use while the client still holds one.
+    public int riptideLastUseClientTick = Integer.MIN_VALUE;
     public Hand riptideUseHand = null;
-    public boolean invalidRiptideRelease = false;
+    public int riptideUseSlot;
+    public int riptideSelectClientTick = Integer.MIN_VALUE;
+    public int riptideSlotBeforeSelect;
+    public int riptideFirstSelectSlot;
     public float serverTickRate = 20.0F;
     public boolean serverTicksFrozen = false;
     public int serverFrozenTickStepsRemaining = 0;
@@ -95,6 +112,8 @@ public class PacketStateData {
     public boolean vehicleMovedThisClientTick = false;
     // A MoveVehicle this client tick came from LocalPlayer#tick, checked or not.
     public boolean clientTickVehicleMoveThisClientTick = false;
+    // The root took this client tick's Entity#commonTick interpolation step.
+    public boolean rootInterpolatedThisClientTick = false;
     public boolean carriedItemChangedThisClientTick = false;
     public boolean carriedItemClaimedThisClientTick = false;
     // A player_input, player_command or player_abilities LocalPlayer#tick sent this client tick.
@@ -107,8 +126,10 @@ public class PacketStateData {
     public boolean vehicleMovementStartOnGround = false;
     // Original-client-reported ground, excluding fields synthesized by protocol translation.
     public boolean vehicleMovementOnGroundPresent = true;
-    // The root's Entity#onGround the vehicle move reported, when vehicleMovementOnGroundPresent.
-    public boolean vehicleMovementReportedOnGround = false;
+    /** The onGround of this client tick's vehicle move, if that move was withheld and reports one. */
+    @Nullable
+    public Boolean withheldVehicleGround;
+
     // Transaction observed at the last tick-end packet; used to prove tick-boundary state ordering.
     public int lastClientTickEndTransaction = Integer.MIN_VALUE;
     // Transaction observed at the last tick-end of a Java client tick whose LocalPlayer#tick or Entity#rideTick ran.
@@ -125,11 +146,6 @@ public class PacketStateData {
 
     public void stageDesiredOnGround(boolean onGround) {
         desiredOnGround = onGround;
-    }
-
-    /** The ground staged for the packet being handled, or {@code reported} when none is staged. */
-    public boolean desiredOnGroundOr(boolean reported) {
-        return desiredOnGround == null ? reported : desiredOnGround;
     }
 
     public Boolean consumeDesiredOnGround() {
@@ -181,8 +197,14 @@ public class PacketStateData {
         vehicleMovementFromClientTick = false;
     }
 
+    // For future checks
+    public float lastHealth, lastSaturation;
+    public int lastFood;
+
     // Client-visible login/game-event option used by the death/respawn state machine.
     public boolean showsDeathScreen = true;
+
+    public boolean lastServerTransWasValid = false;
 
     public void setSlowedByUsingItem(boolean slowedByUsingItem) {
         slowedByUsingItemSlot = slowedByUsingItem ? lastSlotSelected : Integer.MIN_VALUE;

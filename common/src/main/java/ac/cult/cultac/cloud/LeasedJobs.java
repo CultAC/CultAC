@@ -18,6 +18,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongFunction;
@@ -45,6 +47,9 @@ public abstract class LeasedJobs<J> {
     public static final long RESULT_RETRY_SECONDS = 10;
     /** How long a result is retried before it is given up. */
     public static final Duration MAX_OWED = Duration.ofHours(24);
+    /** How long a round's jobs may hold up the next round; an unfinished one still runs on and reports. */
+    static final Duration MAX_ROUND = Duration.ofSeconds(60);
+
     /** The most jobs one round claims; the rest wait for the next. */
     public static final int MAX_CLAIMS_PER_ROUND = 400;
 
@@ -98,6 +103,11 @@ public abstract class LeasedJobs<J> {
     /** The pending route's query string, from its {@code ?}. */
     protected abstract String pendingQuery();
 
+    /** The claim route's query string, from its {@code ?}; empty for none. */
+    protected String claimQuery() {
+        return "";
+    }
+
     /** A pending job; null when it is not usable. */
     protected abstract @Nullable J parse(JsonObject job);
 
@@ -139,7 +149,7 @@ public abstract class LeasedJobs<J> {
      * {@code seconds} moved by up to {@link #POLL_SPREAD} of itself either way, at {@code random} in [0, 1), rounded
      * to whole seconds and at least one.
      */
-    static long spread(long seconds, double random) {
+    public static long spread(long seconds, double random) {
         return Math.max(1, Math.round(seconds * (1 - POLL_SPREAD + 2 * POLL_SPREAD * random)));
     }
 
@@ -203,7 +213,17 @@ public abstract class LeasedJobs<J> {
                 }
             }
         }
-        return CompletableFuture.allOf(runs.toArray(CompletableFuture[]::new)).handle((done, error) -> next);
+        return CompletableFuture.allOf(runs.toArray(CompletableFuture[]::new))
+                .orTimeout(MAX_ROUND.toSeconds(), TimeUnit.SECONDS)
+                .handle((done, error) -> {
+                    if (error instanceof TimeoutException) {
+                        problem(
+                                "round overdue",
+                                kind.label() + ": a claimed job is still running after " + MAX_ROUND.toSeconds()
+                                        + " s; asking for more without waiting for it");
+                    }
+                    return next;
+                });
     }
 
     /** What {@link #due} gave for {@code job} when it is due and not handled yet; it is handled from here on. */
@@ -220,7 +240,7 @@ public abstract class LeasedJobs<J> {
         body.addProperty("server", serverId);
         CompletableFuture<LabelClient.Reply> sent;
         try {
-            sent = send(request("/api/v1/" + kind.route() + "/" + id(job) + "/claim")
+            sent = send(request("/api/v1/" + kind.route() + "/" + id(job) + "/claim" + claimQuery())
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString())));
         } catch (RuntimeException unsent) {
             unclaimed.run();
@@ -275,10 +295,20 @@ public abstract class LeasedJobs<J> {
 
     /** Owes the service {@code job}'s result until it takes it; completes after the first attempt. */
     protected final CompletableFuture<Void> report(J job, boolean ok, String message) {
+        return report(job, ok, message, false);
+    }
+
+    /** Reports a job nothing ran, which the service may hand out again; one that knows no {@code retry} ends it. */
+    protected final CompletableFuture<Void> reportUnrun(J job, String message) {
+        return report(job, false, message, true);
+    }
+
+    private CompletableFuture<Void> report(J job, boolean ok, String message, boolean retry) {
         JsonObject body = new JsonObject();
         body.addProperty("server", serverId);
         body.addProperty("ok", ok);
         body.addProperty("message", message);
+        if (retry) body.addProperty("retry", true);
         handled.owe(id(job));
         return deliver(id(job), body.toString());
     }
@@ -366,7 +396,7 @@ public abstract class LeasedJobs<J> {
         return value.getAsLong();
     }
 
-    private HttpRequest.Builder request(String path) {
+    protected HttpRequest.Builder request(String path) {
         return CloudHttp.request(base, path, apiKey);
     }
 

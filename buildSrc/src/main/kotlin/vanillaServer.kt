@@ -13,12 +13,17 @@ import java.util.zip.ZipFile
  */
 fun Project.vanillaServerClasspath(version: String): FileCollection {
     val root = rootProject.layout.projectDirectory.dir(".gradle/vanilla-server/$version").asFile
+    // Offline Bukkit builds configure every platform but never resolve the vanilla host classpath.
+    return files(providers.provider { vanillaServerJars(version, root) })
+}
+
+private fun vanillaServerJars(version: String, root: File): List<File> {
     val done = File(root, ".complete")
     if (!done.isFile) synchronized(VanillaServerLock) {
         if (!done.isFile) extractVanillaServer(version, root)
     }
-    return files(root.walkTopDown().filter { it.isFile && it.name.endsWith(".jar") && it.name != "server.jar" }
-        .sortedBy { it.path }.toList())
+    return root.walkTopDown().filter { it.isFile && it.name.endsWith(".jar") && it.name != "server.jar" }
+        .sortedBy { it.path }.toList()
 }
 
 private object VanillaServerLock

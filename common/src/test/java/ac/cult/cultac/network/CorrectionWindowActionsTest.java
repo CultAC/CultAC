@@ -11,6 +11,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityReach;
+import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
@@ -69,6 +70,7 @@ class CorrectionWindowActionsTest {
     private static final BlockPos BEHIND_WALL = new BlockPos(0, 64, 4);
     private static final BlockPos IN_FRONT = new BlockPos(0, 64, 1);
     private static final int COW = 42;
+    private static final int HORSE = 43;
 
     @BeforeAll
     static void registerVerboseTags() {
@@ -104,27 +106,33 @@ class CorrectionWindowActionsTest {
         }
     }
 
+    /**
+     * The client rides on until it takes a vehicle's correction and picks from there. The server holds the vehicle at
+     * the correction and gets none of the actions.
+     */
     @Test
-    void aWithheldEntityInteractionGivesBackTheSlotsTheClientCanHaveChanged() throws Exception {
+    void aRidersActionsWithheldForTheCorrectionAreNotJudgedFromWhereItsVehicleIsHeld() throws Exception {
         try (var s = new Setup()) {
-            s.holdBuckets(2);
-            s.serverSlot(Inventory.HOTBAR_OFFSET + 1, ItemUtil.modelItems().stack("minecraft:dirt", 5));
-            s.serverSlot(Inventory.HOTBAR_OFFSET + 2, SimItemStack.EMPTY);
-            s.player
-                    .getInventory()
-                    .inventory
-                    .getInventoryStorage()
-                    .setItem(Inventory.HOTBAR_OFFSET + 1, ItemUtil.modelItems().stack("minecraft:dirt", 5));
+            var digs = s.player.checkManager.getCheck(BreakVisibility.class);
+            var interactions = s.player.checkManager.getCheck(InteractEntityVisibility.class);
+            digs.setEnabled(true);
+            interactions.setEnabled(true);
+            s.player.compensatedEntities.addEntity(COW, EntityTypeIds.COW, new Vec3(.5, 64, 4.5), 0, 0, 0);
+            s.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.HORSE, new Vec3(.5, 64, .5), 0, 0, 0);
+            var rider = s.player.compensatedEntities.playerEntity;
+            rider.mount(s.player.compensatedEntities.getEntity(HORSE));
+            assertTrue(s.dig(BEHIND_WALL, Direction.NORTH).isCancelled());
+            assertTrue(s.interact().isCancelled());
+            double dug = digs.violations;
+            double interacted = interactions.violations;
+            assertTrue(dug > 0 && interacted > 0, "judged while nothing is withheld");
 
-            assertTrue(s.move(.5, 64, 3.5).isCancelled());
-            s.output();
-            assertTrue(s.interact(InteractAction.INTERACT).isCancelled());
-            List<InventoryPackets.Slot> slots = slots(s.output());
-            assertEquals(List.of(s.menuSlot(Inventory.HOTBAR_OFFSET), s.menuSlot(Inventory.HOTBAR_OFFSET + 2)),
-                    slots.stream().map(InventoryPackets.Slot::slot).toList());
-            assertEquals("minecraft:bucket", slots.get(0).item().itemKey());
-            assertEquals(2, slots.get(0).item().getCount());
-            assertTrue(slots.get(1).item().isEmpty());
+            SetbackFixtures.requireCorrection(s.player.getSetbackTeleportUtil(), correction(new Vec3(.5, 64, .5)));
+            assertTrue(s.player.getSetbackTeleportUtil().withholdsClientActions());
+            assertTrue(s.dig(BEHIND_WALL, Direction.NORTH).isCancelled());
+            assertTrue(s.interact().isCancelled());
+            assertEquals(dug, digs.violations);
+            assertEquals(interacted, interactions.violations);
         }
     }
 
@@ -143,51 +151,45 @@ class CorrectionWindowActionsTest {
         }
     }
 
+    // Minecraft#tick keeps running while the connection stalls, and the ticks it queued reach the server together,
+
+    // Minecraft#handleKeybinds repeats a held use once rightClickDelay runs out.
     @Test
-    void aWithheldEntityInteractionIsCorrectedAtTheClientTickEndWhenNoServerTickEnds() throws Exception {
+    void aStalledClientsHeldUseWithheldForTheCorrectionIsNoInvalidPacket() throws Exception {
         try (var s = new Setup()) {
-            s.holdBuckets(1);
-            assertTrue(s.move(.5, 64, 3.5).isCancelled());
-            setField(CultPlayer.class, s.player, "disabled", true);
-            s.output();
-            for (int i = 0; i < 2; i++) assertTrue(s.interact(InteractAction.INTERACT).isCancelled());
-            assertEquals(1, slots(s.output()).size());
-            s.endTick();
-            assertEquals(1, slots(s.output()).size());
+            s.pendCorrection();
+            for (int tick = 0; tick < 400; tick++) {
+                if (tick % 4 == 0) assertTrue(s.useItemOn(IN_FRONT).isCancelled());
+                assertTrue(s.move(.5, 64, .5).isCancelled());
+                s.endTick();
+            }
+            assertEquals(0, s.player.cancelledPackets.get());
         }
     }
 
     @Test
-    void theInteractionCorrectionFollowsTheServersHandlingOfEarlierActions() throws Exception {
+    void useItemOnsPastATicksClicksStillCountWhileACorrectionIsUnanswered() throws Exception {
         try (var s = new Setup()) {
-            s.holdBuckets(1);
-            assertFalse(s.dig(IN_FRONT, Direction.NORTH).isCancelled());
-            assertTrue(s.move(.5, 64, 3.5).isCancelled());
-            s.output();
-            assertTrue(s.interact(InteractAction.INTERACT).isCancelled());
-            assertTrue(slots(s.output()).isEmpty());
-            s.player.blockActionReconciler.serverAckSent(s.sequence);
-            assertEquals(List.of(s.menuSlot(Inventory.HOTBAR_OFFSET)),
-                    slots(s.output()).stream().map(InventoryPackets.Slot::slot).toList());
+            s.pendCorrection();
+            for (int use = 0; use < 111; use++) assertTrue(s.useItemOn(IN_FRONT).isCancelled());
+            assertEquals(111 - 2 * ReachCheck.ATTACKS_PER_TICK, s.player.cancelledPackets.get());
         }
     }
 
+    // A player pillaring through the stall clicks each block its previous, withheld, use placed.
     @Test
-    void aBlockUseWaitsWhileMovementIsWithheld() throws Exception {
+    void usesOnBlocksTheClientsWithheldUsesPlacedAreNoInvalidPackets() throws Exception {
         try (var s = new Setup()) {
-            SetbackFixtures.setBlockOffsets(s.player.getSetbackTeleportUtil(), true);
-            assertTrue(s.useItemOn(IN_FRONT).isCancelled());
-        }
-    }
-
-    @Test
-    void anAttackWaitsForTheCorrectionNextToAnUnloadedChunk() throws Exception {
-        try (var s = new Setup()) {
-            s.player.compensatedEntities.addEntity(COW, EntityTypeIds.COW, new Vec3(.5, 64, -18.5), 0, 0, 0);
-            SetbackFixtures.requireCorrection(s.player.getSetbackTeleportUtil(), correction(new Vec3(.5, 64, -15)));
-            s.player.z = s.player.lastZ = -17.5;
-            assertTrue(s.player.getSetbackTeleportUtil().insideUnloadedChunk());
-            assertTrue(s.interact(InteractAction.ATTACK).isCancelled());
+            s.holdStone();
+            s.pendCorrection();
+            for (int y = 64; y < 67; y++) {
+                var clicked = new BlockPos(0, y, 1);
+                if (y > 64) assertTrue(s.player.compensatedWorld.holdsBlockServerLacks(clicked));
+                assertTrue(s.useItemOn(clicked, Direction.UP).isCancelled());
+                assertTrue(s.move(.5, 64, .5).isCancelled());
+                s.endTick();
+            }
+            assertEquals(0, s.player.cancelledPackets.get());
         }
     }
 
@@ -202,15 +204,6 @@ class CorrectionWindowActionsTest {
             assertFalse(reach.onBedrockAttack(COW, null, 0));
             SetbackFixtures.setLoaded(s.player.getSetbackTeleportUtil(), false);
             assertTrue(reach.onBedrockAttack(COW, null, 0));
-        }
-    }
-
-    @Test
-    void aDisabledPlayersDigWaitsForTheCorrectionItsMovementWaitsFor() throws Exception {
-        try (var s = new Setup()) {
-            setField(CultPlayer.class, s.player, "disabled", true);
-            SetbackFixtures.requireCorrection(s.player.getSetbackTeleportUtil(), correction(new Vec3(.5, 64, .5)));
-            assertTrue(s.dig(IN_FRONT, Direction.NORTH).isCancelled());
         }
     }
 
@@ -297,14 +290,26 @@ class CorrectionWindowActionsTest {
             return event;
         }
 
-        void endTick() {
-            listener.processClientTickEndReceive(
-                    new PacketReceiveEvent<>(
-                            fixture.user,
-                            ConnectionPhase.PLAY,
-                            ServerboundPackets.CLIENT_TICK_END,
-                            ServerboundPackets.CLIENT_TICK_END.opaqueValue()),
-                    player);
+        PacketReceiveEvent<?> endTick() {
+            var event = new PacketReceiveEvent<>(
+                    fixture.user,
+                    ConnectionPhase.PLAY,
+                    ServerboundPackets.CLIENT_TICK_END,
+                    ServerboundPackets.CLIENT_TICK_END.opaqueValue());
+            listener.processClientTickEndReceive(event, player);
+            return event;
+        }
+
+        // Sends the attacks and use-ons one client tick can hold, and returns how many counted as invalid packets.
+        int countedInATicksClicks() {
+            int before = player.cancelledPackets.get();
+            for (int click = 0; click < ReachCheck.ATTACKS_PER_TICK; click++) {
+                assertTrue(interact(InteractAction.ATTACK).isCancelled());
+            }
+            for (int use = 0; use < 2 * ReachCheck.ATTACKS_PER_TICK; use++) {
+                assertTrue(useItemOn(IN_FRONT).isCancelled());
+            }
+            return player.cancelledPackets.get() - before;
         }
 
         // ClientPacketListener#handleMovePlayer answers with the position it took.
@@ -330,9 +335,33 @@ class CorrectionWindowActionsTest {
             return event;
         }
 
+        // A movement the engine sets back leaves the correction unanswered.
+        void pendCorrection() {
+            assertTrue(move(.5, 64, 3.5).isCancelled());
+            assertTrue(player.getSetbackTeleportUtil().isPendingSetback());
+            endTick();
+        }
+
+        void holdStone() {
+            SimItemStack stone = ItemUtil.modelItems().stack("minecraft:stone", 64);
+            serverSlot(Inventory.HOTBAR_OFFSET, stone);
+            player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET, stone);
+            player.getInventory().selectHotbarSlot(0);
+        }
+
         PacketReceiveEvent<ServerboundUseItemOn> useItemOn(BlockPos pos) {
+            return useItemOn(pos, Direction.SOUTH);
+        }
+
+        PacketReceiveEvent<ServerboundUseItemOn> useItemOn(BlockPos pos, Direction face) {
             var packet = new ServerboundUseItemOn(
-                    Hand.MAIN_HAND, pos, Direction.SOUTH, new Vec3d(.5, .5, 0), false, false, ++sequence);
+                    Hand.MAIN_HAND,
+                    pos,
+                    face,
+                    face == Direction.UP ? new Vec3d(.5, 1, .5) : new Vec3d(.5, .5, 0),
+                    false,
+                    false,
+                    ++sequence);
             var event = route(ServerboundPackets.USE_ITEM_ON, packet);
             if (!event.isCancelled()) listener.onUseItemOn(event, player, packet);
             return event;

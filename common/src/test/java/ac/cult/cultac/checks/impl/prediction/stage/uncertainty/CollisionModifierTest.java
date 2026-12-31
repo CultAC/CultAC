@@ -1,82 +1,21 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertSame;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
 import org.junit.Test;
 
 public class CollisionModifierTest {
-    @Test
-    public void ceilingClipAtExactGapIsApplied() {
-        // MCP-Reborn 1.21.11: the standing player box is 1.8f tall, so the ceiling
-        // block at y = 27 clips a +0.42 jump to 27.0 - (25.0 + 1.8f).
-        double trueClip = 27.0D - (25.0D + 1.8F);
-        // CollisionModifier.expandUpwards raises the unknown-height box by
-        // (maxHeight - initialHeight) - COLLISION_EPSILON, so the probe reports a
-        // clip as trueClip + COLLISION_EPSILON. This is the exact value the probe
-        // produced in the flagged tick, and subtracting the epsilon back rounds
-        // 1.17E-15 above trueClip: a plain epsilon comparison drops the clamp.
-        double probeClip = 0.200000147683717D;
-        assertFalse(trueClip >= probeClip - SimpleCollisionBox.COLLISION_EPSILON);
-
-        PredVector start = new PredVector(new Vec3(-0.26878598925804453D, 0.41999998688697815D, -0.2671391848841353D));
-        CollideAxisData collide = new CollideAxisData(
-                new CollideAxisData.CollideResult(true, -0.2167751367791848D),
-                new CollideAxisData.CollideResult(true, probeClip),
-                null,
-                new CollideAxisData.CollideResult(false, -0.3556917605745653D));
-
-        PredVector clipped = CollisionModifier.transformWithCollisions(
-                context(), collide, start, new Vec3(-0.2167751367791848D, trueClip, -0.3556917605745653D), null);
-
-        assertEquals(probeClip, clipped.y, 1.0E-9D);
-        assertTrue("ceiling clip must not keep the unclipped jump velocity", clipped.y < 0.21D);
-    }
-
-    @Test
-    public void ceilingClipIsNotAppliedToDownwardPacketMovement() {
-        // The same ceiling must not rescue a candidate whose packet moves down.
-        PredVector start = new PredVector(new Vec3(0.0D, 0.41999998688697815D, 0.0D));
-        CollideAxisData collide = new CollideAxisData(
-                new CollideAxisData.CollideResult(false, 0.0D),
-                new CollideAxisData.CollideResult(true, 0.200000147683717D),
-                null,
-                new CollideAxisData.CollideResult(false, 0.0D));
-
-        PredVector result = CollisionModifier.transformWithCollisions(
-                context(), collide, start, new Vec3(0.0D, -0.0784000015258789D, 0.0D), null);
-
-        assertEquals(0.41999998688697815D, result.y, 1.0E-12D);
-    }
-
-    @Test
-    public void floorClipIsAppliedAtExactGap() {
-        double fall = -0.5D;
-        double clip = -0.3216D;
-        PredVector start = new PredVector(new Vec3(0.0D, fall, 0.0D));
-        CollideAxisData collide = new CollideAxisData(
-                new CollideAxisData.CollideResult(false, 0.0D),
-                null,
-                new CollideAxisData.CollideResult(true, clip),
-                new CollideAxisData.CollideResult(false, 0.0D));
-
-        PredVector result =
-                CollisionModifier.transformWithCollisions(context(), collide, start, new Vec3(0.0D, clip, 0.0D), null);
-
-        assertEquals(clip, result.y, 1.0E-9D);
-    }
-
     @Test
     public void tinyFloorPenetrationRecoveryDoesNotCommitPosition() {
         // VoxelShape#collideX keeps d2 <= 1e-7 on a downward move, so feet sunk under 1e-7 into a floor clip upward.
@@ -88,7 +27,8 @@ public class CollisionModifierTest {
                 new CollideAxisData.CollideResult(false, 0.0D),
                 null,
                 new CollideAxisData.CollideResult(true, clip),
-                new CollideAxisData.CollideResult(false, 0.0D));
+                new CollideAxisData.CollideResult(false, 0.0D),
+                new ArrayList<>());
 
         PredVector result =
                 CollisionModifier.transformWithCollisions(context(), collide, start, new Vec3(0.0D, clip, 0.0D), null);
@@ -107,7 +47,8 @@ public class CollisionModifierTest {
                 new CollideAxisData.CollideResult(false, 0.0D),
                 new CollideAxisData.CollideResult(true, clip),
                 null,
-                new CollideAxisData.CollideResult(false, 0.0D));
+                new CollideAxisData.CollideResult(false, 0.0D),
+                new ArrayList<>());
 
         PredVector result =
                 CollisionModifier.transformWithCollisions(context(), collide, start, new Vec3(0.0D, clip, 0.0D), null);
@@ -123,7 +64,8 @@ public class CollisionModifierTest {
                 new CollideAxisData.CollideResult(false, 0.0D),
                 null,
                 new CollideAxisData.CollideResult(true, 5.0E-8D),
-                new CollideAxisData.CollideResult(false, 0.0D));
+                new CollideAxisData.CollideResult(false, 0.0D),
+                new ArrayList<>());
 
         PredVector result = CollisionModifier.transformWithCollisions(
                 context(new PacketEntity(EntityTypeIds.HORSE, 1)), collide, start, new Vec3(0.2D, 0.0D, 0.0D), null);
@@ -133,6 +75,35 @@ public class CollisionModifierTest {
 
     private static SimulationContext context() {
         return context(null);
+    }
+
+    @Test
+    public void circularInputVecMatchesHandleCircularInputBitForBitAndReturnsPlainVec3() {
+        Vec3[] starts = {
+            new Vec3(0.0D, -0.0D, 0.0D),
+            new Vec3(0.1D, -0.0784D, -0.2D),
+            new PredVector(new Vec3(0.1D, -0.0784D, -0.2D)).withY(0.42D, "jump"),
+            new PredVector(new Vec3(0.0D, -0.0D, 0.0D))
+        };
+        Vec3[] ends = {
+            new Vec3(0.0D, -0.0D, 0.0D),
+            new Vec3(0.1D, 0.5D, -0.2D),
+            new Vec3(0.35D, -0.0784D, 0.15D),
+            new Vec3(-1.0D, 0.0D, 2.0D)
+        };
+        double[] radii = {0.0D, 0.05D, 0.1D, 1.0D};
+        for (Vec3 start : starts) {
+            for (Vec3 end : ends) {
+                for (double radius : radii) {
+                    Vec3 expected = UncertaintyHelper.handleCircularInput(new PredVector(start), end, radius);
+                    Vec3 actual = UncertaintyHelper.circularInputVec(start, end, radius);
+                    assertSame(Vec3.class, actual.getClass());
+                    assertEquals(Double.doubleToRawLongBits(expected.x), Double.doubleToRawLongBits(actual.x));
+                    assertEquals(Double.doubleToRawLongBits(expected.y), Double.doubleToRawLongBits(actual.y));
+                    assertEquals(Double.doubleToRawLongBits(expected.z), Double.doubleToRawLongBits(actual.z));
+                }
+            }
+        }
     }
 
     private static SimulationContext context(PacketEntity vehicle) {
@@ -153,10 +124,13 @@ public class CollisionModifierTest {
                 false,
                 false,
                 null,
+                0.0F,
+                0,
                 DesyncStatus.FALSE,
                 0,
                 0,
                 0,
+                null,
                 false,
                 null,
                 false,

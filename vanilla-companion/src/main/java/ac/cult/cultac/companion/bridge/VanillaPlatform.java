@@ -11,6 +11,7 @@ import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import org.jetbrains.annotations.Nullable;
 
@@ -105,9 +106,7 @@ final class VanillaPlatform implements BridgePlatform {
 
     private static CloudFacts readCloudFacts(MinecraftServer server) {
         Map<String, String> settings = new LinkedHashMap<>();
-        settings.put(
-                "keepalive-interval-ms",
-                String.valueOf(net.minecraft.server.network.ServerCommonPacketListenerImpl.LATENCY_CHECK_INTERVAL));
+        settings.put("keepalive-interval-ms", String.valueOf(ServerCommonPacketListenerImpl.LATENCY_CHECK_INTERVAL));
         float rate = server.tickRateManager().tickrate();
         return new CloudFacts(rate > 0 ? Math.round(1_000_000f / rate) : 0, settings);
     }

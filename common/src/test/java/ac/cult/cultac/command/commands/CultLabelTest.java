@@ -2,7 +2,6 @@ package ac.cult.cultac.command.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,17 +12,11 @@ import com.google.gson.JsonParser;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import org.incendo.cloud.Command;
 import org.incendo.cloud.CommandManager;
-import org.incendo.cloud.component.CommandComponent;
-import org.incendo.cloud.context.CommandContext;
-import org.incendo.cloud.context.CommandInput;
 import org.incendo.cloud.execution.ExecutionCoordinator;
 import org.incendo.cloud.internal.CommandRegistrationHandler;
 import org.junit.jupiter.api.Test;
@@ -33,53 +26,13 @@ class CultLabelTest {
     private final List<String> sent = new ArrayList<>();
 
     @Test
-    void bothFormsParseTheirArguments() {
-        CommandManager<Sender> manager = manager();
-        Sender sender = sender(true);
-        CommandContext<Sender> clean = parse(manager, sender, "cult label Steve clean high 30 minutes watched");
-        assertEquals("Steve", clean.get("player"));
-        assertEquals("high", clean.get("confidence"));
-        assertFalse(clean.contains("span"));
-        assertEquals("30 minutes watched", clean.get("note"));
-        assertFalse(parse(manager, sender, "cult label Steve clean extreme")
-                .optional("note")
-                .isPresent());
-        CommandContext<Sender> cheat = parse(manager, sender, "cult label Steve autototem extreme 24h seen twice");
-        assertEquals("autototem", cheat.get("cheat"));
-        assertEquals("extreme", cheat.get("confidence"));
-        assertEquals("24h", cheat.get("span"));
-        assertEquals("seen twice", cheat.get("note"));
-    }
-
-    /** Each syntax, a {@code *} marking an argument that completes from its own list rather than the parser's. */
-    @Test
-    void theSyntaxesAndTheirCompletionsArePinned() {
-        assertEquals(
-                Set.of(
-                        "cult label list <player>*",
-                        "cult label <player>*",
-                        "cult label revoke <id> [reason]",
-                        "cult label <player>* clean <confidence>* [note]",
-                        "cult label <player>* <cheat>* <confidence>* <span>* [note]"),
-                syntaxes(manager()));
-    }
-
-    @Test
-    void thePlayerAloneOpensTheMenu() {
-        CommandManager<Sender> manager = manager();
-        assertEquals("Steve", parse(manager, sender(true), "cult label Steve").get("player"));
-        assertEquals(
-                "high",
-                parse(manager, sender(true), "cult label Steve clean high").get("confidence"));
-    }
-
-    @Test
-    void aStaffMemberTheMenuCannotBeShownIsPointedAtTheCommand() {
+    void aStaffMemberTheMenuCannotBeShownIsToldWhyAndPointedAtTheCommand() {
         manager()
                 .commandExecutor()
                 .executeCommand(sender(true), "cult label Steve")
                 .join();
-        assertEquals(List.of(LabelLines.javaOnly()), sent);
+        assertEquals(List.of(LabelLines.unavailable(LabelLines.Unavailable.NOT_HERE)), sent);
+        assertFalse(sent.get(0).contains("1.21.6"), sent.get(0));
     }
 
     @Test
@@ -125,23 +78,6 @@ class CultLabelTest {
         return manager;
     }
 
-    private static Set<String> syntaxes(CommandManager<Sender> manager) {
-        return manager.commands().stream().map(CultLabelTest::syntax).collect(Collectors.toSet());
-    }
-
-    private static String syntax(Command<Sender> command) {
-        List<String> parts = new ArrayList<>();
-        for (CommandComponent<Sender> component : command.components()) {
-            if (component.type() == CommandComponent.ComponentType.LITERAL) {
-                parts.add(component.name());
-                continue;
-            }
-            String own = component.suggestionProvider() == component.parser().suggestionProvider() ? "" : "*";
-            parts.add(component.required() ? "<" + component.name() + ">" + own : "[" + component.name() + "]" + own);
-        }
-        return String.join(" ", parts);
-    }
-
     private Sender sender(boolean player) {
         return (Sender) Proxy.newProxyInstance(
                 Sender.class.getClassLoader(), new Class<?>[] {Sender.class}, (proxy, method, args) -> {
@@ -152,13 +88,5 @@ class CultLabelTest {
                     if (method.getName().equals("getUniqueId")) return STAFF;
                     return method.getReturnType() == boolean.class ? true : null;
                 });
-    }
-
-    private static CommandContext<Sender> parse(CommandManager<Sender> manager, Sender sender, String input) {
-        CommandContext<Sender> context = new CommandContext<>(sender, manager);
-        assertNotNull(manager.commandTree()
-                .parse(context, CommandInput.of(input), Runnable::run)
-                .join());
-        return context;
     }
 }

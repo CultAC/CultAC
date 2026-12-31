@@ -53,6 +53,14 @@ public interface HostContext {
 
     Object wrap(Object value, Object user);
 
+    /**
+     * Unwraps a handle created by {@link #wrap}, returning the underlying object when the handle is live, {@code null}
+     * when the handle has been detached, or {@code value} when it is not a handle.
+     */
+    default Object unwrap(Object value) {
+        return value;
+    }
+
     CompletionStage<String> update(String filename);
 
     List<String> status();
@@ -69,5 +77,15 @@ public interface HostContext {
     /** The newest build number of {@code branch}: one GitHub API request. */
     default CompletionStage<Long> latestBuild(String branch) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException("this server does not list builds"));
+    }
+
+    /**
+     * Re-reads the configuration into every live runtime as {@code /cult reload} does, except that players keep their
+     * punishment counts in every group the settings leave as it was; see {@link
+     * RuntimeInstance#applyReloadKeepingCounts}. Completes with whether every runtime took the settings. Loaders built
+     * before this method existed lack it, so engines look it up before calling it.
+     */
+    default CompletionStage<Boolean> reloadKeepingCounts() {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("this server does not reload"));
     }
 }

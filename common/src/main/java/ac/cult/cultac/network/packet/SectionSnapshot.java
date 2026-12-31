@@ -8,6 +8,7 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.IntUnaryOperator;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -19,6 +20,10 @@ import org.jetbrains.annotations.ApiStatus;
  */
 public final class SectionSnapshot {
     private static final int COPIES = -1;
+    private static final int CANONICAL_BIOME_SLOTS = 128;
+    /** Immutable empty-air snapshots with canonical air blocks and a single canonical biome, indexed by biome & layout. */
+    private static final AtomicReferenceArray<SectionSnapshot> CANONICAL_AIR =
+            new AtomicReferenceArray<>(CANONICAL_BIOME_SLOTS * 4);
 
     private final short nonEmpty, fluids;
     /** The wire's fluid count (26.1+), else the fluid count of a pooled section's equal contents; -1 when neither. */
@@ -67,12 +72,31 @@ public final class SectionSnapshot {
         boolean wireFluids = version.atLeast(ProtocolVersion.V26_1);
         short fluids = wireFluids ? input.readShort() : 0;
         var blocks = PalettedSection.readCanonicalBlocksPooled(input, version, sourceStates, states, modelStates, pool);
-        return new SectionSnapshot(
-                nonEmpty,
-                fluids,
-                wireFluids ? fluids : blocks.pooledFluidCount(),
-                blocks.states(),
-                PalettedSection.readCanonicalBiomes(input, version, sourceBiomes, biomes, modelBiomes));
+        int knownFluids = wireFluids ? fluids : blocks.pooledFluidCount();
+        PalettedSection blockStates = blocks.states();
+        PalettedSection biomeStates = PalettedSection.readSharedBiomes(input, version, sourceBiomes, biomes, modelBiomes);
+        if (nonEmpty == 0
+                && fluids == 0
+                && (knownFluids == 0 || knownFluids == -1)
+                && blockStates.isCanonical()
+                && blockStates.singleValue() == 0
+                && biomeStates.isCanonical()) {
+            int biomeId = biomeStates.singleValue();
+            if (biomeId >= 0 && biomeId < CANONICAL_BIOME_SLOTS) {
+                int slot = (biomeId << 2) | (knownFluids == 0 ? 1 : 0) | (biomeStates.size() == 64 ? 0 : 2);
+                var held = CANONICAL_AIR.get(slot);
+                if (held != null
+                        && held.blocks == blockStates
+                        && held.biomes == biomeStates
+                        && held.knownFluids == knownFluids) {
+                    return held;
+                }
+                var created = new SectionSnapshot((short) 0, (short) 0, knownFluids, blockStates, biomeStates);
+                CANONICAL_AIR.set(slot, created);
+                return created;
+            }
+        }
+        return new SectionSnapshot(nonEmpty, fluids, knownFluids, blockStates, biomeStates);
     }
 
     public static SectionSnapshot readBiomes(
@@ -82,7 +106,7 @@ public final class SectionSnapshot {
                 (short) 0,
                 -1,
                 null,
-                PalettedSection.readCanonicalBiomes(input, version, sourceBiomes, biomes, modelBiomes));
+                PalettedSection.readSharedBiomes(input, version, sourceBiomes, biomes, modelBiomes));
     }
 
     /**
@@ -97,7 +121,7 @@ public final class SectionSnapshot {
         short fluids = input.readShort();
         var blocks = PalettedSection.readCanonicalBlocks(input, pool, counts);
         var snapshot = new SectionSnapshot(
-                nonEmpty, fluids, fluids, blocks, PalettedSection.readCanonicalBiomes(input, biomeRegistrySize));
+                nonEmpty, fluids, fluids, blocks, PalettedSection.readSharedBiomes(input, biomeRegistrySize));
         snapshot.heldCounts = counts.take();
         return snapshot;
     }
@@ -133,6 +157,12 @@ public final class SectionSnapshot {
     /** The biome of every cell when the palette holds a single entry; -1 otherwise. */
     public int uniformBiome() {
         return biomes.singleValue();
+    }
+
+    /** The decoded biome palette for read-only consumers; callers must never mutate it. */
+    @ApiStatus.Internal
+    public PalettedSection biomeSection() {
+        return biomes;
     }
 
     /** The biome of every cell in {@link PalettedSection#sharedValues}' array, which no caller may write. */

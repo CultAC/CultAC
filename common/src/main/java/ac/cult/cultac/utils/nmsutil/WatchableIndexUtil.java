@@ -1,6 +1,5 @@
 package ac.cult.cultac.utils.nmsutil;
 
-import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -17,35 +16,17 @@ public final class WatchableIndexUtil {
     public static final int LIVING_SLEEPING_POS = 14;
     public static final int MOB_FLAGS = 15;
     public static final int AGEABLE_BABY = 16;
-    public static final int ZOMBIE_BABY = 16;
-    public static final int ZOGLIN_BABY = 16;
-    public static final int PIGLIN_BABY = 17;
     public static final int PHANTOM_SIZE = 16;
+    public static final int ENDER_DRAGON_PHASE = 16;
     public static final int SHULKER_ATTACH_FACE = 16;
     public static final int SHULKER_PEEK = 17;
+    public static final int SALMON_TYPE = 17;
+    public static final int PUFFERFISH_PUFF_STATE = 17;
     public static final int FIREWORK_ATTACHED_TO_TARGET = 9;
     public static final int FISHING_HOOKED_ENTITY = 8;
     public static final int DISPLAY_POS_ROT_INTERPOLATION_DURATION = 10;
 
     private WatchableIndexUtil() {}
-
-    /**
-     * The index of the type's DATA_BABY_ID, or -1 without one. AgeableMob defines it for its subclasses; Zombie,
-     * Zoglin and Piglin each define their own, Piglin after AbstractPiglin's DATA_IMMUNE_TO_ZOMBIFICATION. 26.4's
-     * Frostbite is a Zombie.
-     */
-    public static int babyIndex(int type) {
-        if (EntityTypeUtil.isAgeable(type)) return AGEABLE_BABY;
-        if (type == EntityTypeIds.ZOMBIE
-                || type == EntityTypeIds.HUSK
-                || type == EntityTypeIds.DROWNED
-                || type == EntityTypeIds.ZOMBIE_VILLAGER
-                || type == EntityTypeIds.ZOMBIFIED_PIGLIN
-                || EntityTypeUtil.isType(type, "frostbite")) return ZOMBIE_BABY;
-        if (type == EntityTypeIds.ZOGLIN) return ZOGLIN_BABY;
-        if (type == EntityTypeIds.PIGLIN) return PIGLIN_BABY;
-        return -1;
-    }
 
     /**
      * Fields whose native inheritance or representation changed within the supported protocols. 26.4 moves none of
@@ -82,7 +63,7 @@ public final class WatchableIndexUtil {
             case V1_21_6, V1_21_7, V1_21_9 -> HAPPY_GHAST;
             case V1_21_11 -> NAUTILUS;
             case V26_1 -> AGE_LOCKED;
-            case V26_2, V26_3, V26_4 -> CUBE_MOB;
+            case V26_2, V26_3, V26_4, V26_4_1 -> CUBE_MOB;
         };
     }
     /** AgeableMob adds AGE_LOCKED in 26.1 before TamableAnimal's flags. */
@@ -100,8 +81,23 @@ public final class WatchableIndexUtil {
         return afterAgeableMob(version);
     }
 
+    /** Sniffer's DATA_STATE. */
+    public static int snifferState(ProtocolVersion version) {
+        return afterAgeableMob(version);
+    }
+
     private static int afterAgeableMob(ProtocolVersion version) {
         return version.atLeast(ProtocolVersion.V26_1) ? 18 : 17;
+    }
+
+    /** The DATA_BABY_ID of a type that has one, or -1. Piglin's follows AbstractPiglin's one field. */
+    public static int baby(int type) {
+        if (EntityTypeUtil.isAgeable(type)) return AGEABLE_BABY;
+        return switch (EntityTypeUtil.getKey(type).getPath()) {
+            case "zombie", "husk", "drowned", "zombie_villager", "zombified_piglin", "frostbite", "zoglin" -> 16;
+            case "piglin" -> 17;
+            default -> -1;
+        };
     }
 
     /** Whether {@link #getIndex} finds an entry. */

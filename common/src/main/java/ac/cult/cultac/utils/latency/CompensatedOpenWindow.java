@@ -40,6 +40,10 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
 
     @Getter
     private int ticksOpen;
+    // Client ticks the window has been open that ran LocalPlayer#tick: a turn made before the screen opened reaches the
+    // first of them, as LocalPlayer#tick sends no movement until ClientPacketListener#hasClientLoaded.
+    @Getter
+    private int localPlayerTicksOpen;
 
     public CompensatedOpenWindow(CultPlayer player) {
         this.player = player;
@@ -271,6 +275,19 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
         onClose();
     }
 
+    /**
+     * Minecraft#clearClientLevel, run by ClientPacketListener#handleConfigurationStart, replaces any screen with
+     * ServerReconfigScreen and sends no container_close; ClientPacketListener#handleLogin then starts a new
+     * LocalPlayer whose only menu is its closed inventory.
+     */
+    public void closeFromLogin() {
+        possibleOpenWindows.clear();
+        possibleOpenWindows.add(null);
+        closeTransaction = player.lastTransactionReceived.get();
+        signEditorOpen = false;
+        onClose();
+    }
+
     /** ClientPacketListener#startWaitingForNewLevel shows a LevelLoadingScreen in place of any screen. */
     public void onLocalPlayerCreated() {
         levelLoadingScreen = true;
@@ -298,6 +315,7 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     // A closed screen lets the client change its selected slot again before its next tick.
     private void onClose() {
         ticksOpen = 0;
+        localPlayerTicksOpen = 0;
         player.packetStateData.heldSlotSetWithScreenOpen = false;
     }
 
@@ -307,7 +325,13 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     }
 
     public void onClientTick() {
-        ticksOpen = mustBeOpen() ? ticksOpen + 1 : 0;
+        if (!mustBeOpen()) {
+            ticksOpen = 0;
+            localPlayerTicksOpen = 0;
+            return;
+        }
+        ticksOpen++;
+        if (player.localPlayerTicks()) localPlayerTicksOpen++;
     }
 
     public boolean mustBeOpen() {

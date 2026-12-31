@@ -1,8 +1,10 @@
 package ac.cult.cultac.protocol;
 
 import ac.cult.cultac.codec.PrivateCodecService;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /** Directly linked, relocated value codecs shared by the platform. */
@@ -35,6 +37,17 @@ public final class ProtocolCodecs {
             ProtocolVersion client,
             ProtocolVersion target) {
         return decoder().tags(registry, tags, source, client, target);
+    }
+
+    public static boolean projectedTagsEmpty(
+            String registry, Set<String> tagKeys, ProtocolVersion source, ProtocolVersion client) {
+        var current = decoder();
+        if (current instanceof PrivateCodecService service) {
+            return service.tagsEmpty(registry, tagKeys, source, client);
+        }
+        var emptyMembers = LinkedHashMap.<String, List<String>>newLinkedHashMap(tagKeys.size());
+        for (String key : tagKeys) emptyMembers.put(key, List.of());
+        return current.tags(registry, emptyMembers, source, client, client).isEmpty();
     }
 
     public static synchronized void close() {

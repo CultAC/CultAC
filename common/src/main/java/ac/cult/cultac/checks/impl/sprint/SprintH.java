@@ -59,8 +59,9 @@ public class SprintH extends Check implements PostPredictionListener, ClientTick
         return movementKeySent || player.packetStateData.knownInput.moving();
     }
 
+    // The known input is what LocalPlayer#tick last sent, and it moves the player only in a tick that runs.
     private void onTick() {
-        if (!moving()) return;
+        if (!player.localPlayerTicks() || !moving()) return;
         boolean sprinting = player.packetStateData.knownInput.sprint()
                         && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_9)
                 || MultiActionsC.isVerboseSprinting(player);

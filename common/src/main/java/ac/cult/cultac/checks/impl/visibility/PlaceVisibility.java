@@ -21,7 +21,7 @@ public final class PlaceVisibility extends VisibilityCheck {
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
         // A use on a block only the client holds stays at the proxy; the server's world holds no face of it.
         if (player.compensatedWorld.holdsBlockServerLacks(packet.blockPosition())) return;
-        if (visibility.blockFaceHidden(packet.blockPosition(), packet.blockFace()))
+        if (visibility.placeHidden(packet))
             reject(event, block(packet.blockPosition(), packet.blockFace()));
     }
 }

@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -32,10 +33,13 @@ class NetUpdatesTest {
             build -> "b149 → b" + build + " (dev abc1234), 0 players draining";
 
     private final AtomicLong clock = new AtomicLong(1_793_140_000_000L);
-    private final TestNetworks networks = new TestNetworks(new FakeBroker(), clock);
+    private final FakeBroker broker = new FakeBroker();
+    private final TestNetworks networks = new TestNetworks(broker, clock);
     private final Console console = new Console();
     private final List<String> installs = new CopyOnWriteArrayList<>();
     private final AtomicInteger lookups = new AtomicInteger();
+    /** When each proxy's loader was last let stop its engine, in nanoseconds. */
+    private final Map<String, CompletableFuture<Long>> released = new ConcurrentHashMap<>();
 
     private PlainPlaceholders placeholders;
 
@@ -101,6 +105,12 @@ class NetUpdatesTest {
             lookups.incrementAndGet();
             return CompletableFuture.completedFuture(150L);
         }
+
+        @Override
+        public Runnable hold() {
+            var release = released.computeIfAbsent(id, ignored -> new CompletableFuture<>());
+            return () -> release.complete(System.nanoTime());
+        }
     }
 
     private static final class Console implements Sender {
@@ -164,14 +174,19 @@ class NetUpdatesTest {
     }
 
     private NetworkService proxy(String id, LongFunction<String> line) {
+        return proxy(id, line, broker.transport());
+    }
+
+    private NetworkService proxy(String id, LongFunction<String> line, FakeBroker.FakeTransport transport) {
         return networks.service(id)
                 .platform(new Players().proxy(null))
                 .net(new Proxy(id, line))
+                .transport(transport)
                 .start();
     }
 
     private void update(NetworkService issuer, String target, String... args) throws Exception {
-        issuer.netCommands().issue(console, target, "update", List.of(args)).get(10, TimeUnit.SECONDS);
+        issuer.netCommands().issue(console, target, "update", List.of(args)).get(60, TimeUnit.SECONDS);
     }
 
     private boolean heard(String line) {
@@ -198,6 +213,27 @@ class NetUpdatesTest {
         assertTrue(othersDone >= 0 && issuerStarts > othersDone, lines.toString());
         assertTrue(lines.subList(othersDone, issuerStarts).stream().anyMatch(line -> line.endsWith("1 of 1 answered")));
         assertEquals("p3 » b149 → b150 (dev abc1234), 0 players draining", lines.get(lines.size() - 1));
+    }
+
+    @Test
+    void anUpdateLostOnTheWayIsSentAgainAndInstalledOnce() throws Exception {
+        FakeBroker.FakeTransport issuer = broker.transport();
+        NetworkService p3 = proxy("p3", ACTIVATES, issuer);
+        proxy("p5", ACTIVATES);
+        proxy("p7", ACTIVATES);
+        issuer.lose(1, text -> text.contains("\"type\":\"" + NetCommands.CMD + "\""));
+
+        update(p3, "p5,p7", "150");
+
+        assertEquals(2, installs.size(), installs.toString());
+        assertTrue(installs.containsAll(List.of("p5 b150 null Console from p3", "p7 b150 null Console from p3")));
+        assertEquals(
+                2,
+                console.plain().stream()
+                        .filter(line -> line.endsWith("updating to b150: downloading and verifying..."))
+                        .count(),
+                console.plain().toString());
+        assertTrue(heard("2 of 2 answered"), console.plain().toString());
     }
 
     @Test

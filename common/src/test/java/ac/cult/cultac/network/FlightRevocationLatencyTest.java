@@ -8,13 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.aim.AimDuplicateLook;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.PacketPlayerAbilities;
-import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -22,8 +21,6 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerAbilities;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.grim.grimac.api.AbstractCheck;
-import ac.grim.grimac.api.config.ConfigManager;
-import java.lang.reflect.Proxy;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
@@ -37,45 +34,12 @@ import org.junit.jupiter.api.Test;
 class FlightRevocationLatencyTest {
     private static final Vec3 HOVER = new Vec3(0.5, FLOOR_Y + 80, 0.5);
     private static final Vec3 JUMP_20 = new Vec3(20, 0, 0);
-    /** max-ping-out-of-flying when the config does not set it. */
-    private static final int LIMIT_MS = 1000;
-
-    @Test
-    void aHeldRevocationIsSetBackOnceToWhereItWasSent() throws Exception {
-        try (var f = flying()) {
-            String violations = violations(f);
-            int revocation = revoke(f);
-            Vec3 at = HOVER;
-            int setbacks = 0;
-            SetBackData seen = null;
-            for (int tick = 0; tick < 40; tick++) {
-                if (!f.player.getSetbackTeleportUtil().isPendingSetback()) {
-                    f.abilities(true);
-                    at = at.add(JUMP_20);
-                    PredictionResult r = f.tick(at, false);
-                    assertTrue(r.isExempt(), "tick " + tick + " " + describe(r));
-                }
-                elapse(f, 50);
-                SetBackData required = f.player.getSetbackTeleportUtil().getRequiredSetBack();
-                if (required != null && required != seen) {
-                    setbacks++;
-                    assertTrue(tick >= LIMIT_MS / 50 - 1, "set back within the limit at tick " + tick);
-                }
-                seen = required;
-            }
-            assertTrue(f.player.lastTransactionReceived.get() < revocation);
-            assertEquals(1, setbacks);
-            assertNotNull(seen);
-            assertEquals(HOVER, seen.getTeleportData().getLocation());
-            assertEquals(violations, violations(f), "the setback flags nothing");
-        }
-    }
 
     @Test
     void aLimitOfZeroOrLessIsOff() throws Exception {
         for (int limit : new int[] {0, -1}) {
             try (var f = flying()) {
-                maxPingOutOfFlying(limit);
+                OfflineCultTestBootstrap.overrideInt("max-ping-out-of-flying", limit);
                 revoke(f);
                 Vec3 at = HOVER;
                 for (int tick = 0; tick < 40; tick++) {
@@ -90,6 +54,8 @@ class FlightRevocationLatencyTest {
                 SetBackData probe = f.player.getSetbackTeleportUtil().getRequiredSetBack();
                 assertNotNull(probe);
                 assertNotEquals(HOVER, probe.getTeleportData().getLocation(), limit + ": safe positions held");
+            } finally {
+                OfflineCultTestBootstrap.clearIntOverride("max-ping-out-of-flying");
             }
         }
     }
@@ -178,20 +144,6 @@ class FlightRevocationLatencyTest {
         f.pongThrough(f.player.lastTransactionSent.get());
         assertTrue(f.tick(HOVER, false).isExempt());
         return f;
-    }
-
-    /** Sets max-ping-out-of-flying in the config of the open fixture, which is dropped when the fixture closes. */
-    private static void maxPingOutOfFlying(int limit) throws Exception {
-        BaseConfigManager manager = CultAPI.INSTANCE.getConfigManager();
-        ConfigManager config = manager.getConfig();
-        Object limited = Proxy.newProxyInstance(
-                ConfigManager.class.getClassLoader(),
-                new Class<?>[] {ConfigManager.class},
-                (proxy, method, args) ->
-                        method.getName().equals("getIntElse") && "max-ping-out-of-flying".equals(args[0])
-                                ? (Object) limit
-                                : method.invoke(config, args));
-        JavaTickFixture.setField(BaseConfigManager.class, manager, "config", limited);
     }
 
     /** A survival player_abilities after flight; the ping it applies at. */

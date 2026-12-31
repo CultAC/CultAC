@@ -403,7 +403,7 @@ final class VelocityCompressedForward {
                 inflateMethod = inflate;
             }
             boolean address = Compressors.is(compressor, compressors.libdeflate());
-            return new CompressedKeep.Codec(threshold, limiter, inflate.bindTo(compressor), address, decode);
+            return new CompressedKeep.Codec(decoder, threshold, limiter, inflate.bindTo(compressor), address, decode);
         } catch (Throwable failure) {
             return null;
         }
@@ -487,6 +487,7 @@ final class VelocityCompressedForward {
                 consume,
                 compressors.mode().value,
                 disposed,
+                compressor,
                 trustedAllocators,
                 deferred(pipeline.channel(), () -> refused.accept(Refusal.CLIENT_UNTRUSTED)));
         if (forwarder.threshold() < 0) {
@@ -575,6 +576,67 @@ final class VelocityCompressedForward {
             return getter.bindTo(codec);
         } catch (ReflectiveOperationException | RuntimeException failure) {
             return null;
+        }
+    }
+
+    /** {@code encoder}'s threshold, as {@code reader}, a {@link #thresholdReader} bound to it, reads it. */
+    static int encoderThreshold(Object encoder, MethodHandle reader) throws Throwable {
+        return encoder.getClass() == EncoderThreshold.TYPE
+                ? (int) EncoderThreshold.GETTER.invokeExact(encoder)
+                : (int) reader.invokeExact();
+    }
+
+    /** {@code decoder}'s threshold, as {@code reader}, a {@link #decoderThresholdReader} bound to it, reads it. */
+    static int decoderThreshold(Object decoder, MethodHandle reader) throws Throwable {
+        return decoder.getClass() == DecoderThreshold.TYPE
+                ? (int) DecoderThreshold.GETTER.invokeExact(decoder)
+                : (int) reader.invokeExact();
+    }
+
+    /** {@code compressor}'s disposed flag, as {@code reader}, a {@link #disposedReader} bound to it, reads it. */
+    static boolean disposed(Object compressor, MethodHandle reader) throws Throwable {
+        return compressor.getClass() == Disposed.TYPE
+                ? (boolean) Disposed.GETTER.invokeExact(compressor)
+                : (boolean) reader.invokeExact();
+    }
+
+    /** A getter for an object of its declaring class, typed with an {@code Object} receiver, or null. */
+    private static @Nullable MethodHandle erased(@Nullable MethodHandle getter) {
+        return getter == null ? null : getter.asType(getter.type().changeParameterType(0, Object.class));
+    }
+
+    // The getters resolved before a holder's first use, as constants the JIT inlines; an object of another class reads
+    // through its own bound getter.
+    private static final class EncoderThreshold {
+        private static final @Nullable MethodHandle GETTER;
+        private static final @Nullable Class<?> TYPE;
+
+        static {
+            MethodHandle getter = thresholdGetter;
+            GETTER = erased(getter);
+            TYPE = getter == null ? null : getter.type().parameterType(0);
+        }
+    }
+
+    private static final class DecoderThreshold {
+        private static final @Nullable MethodHandle GETTER;
+        private static final @Nullable Class<?> TYPE;
+
+        static {
+            MethodHandle getter = decoderThresholdGetter;
+            GETTER = erased(getter);
+            TYPE = getter == null ? null : getter.type().parameterType(0);
+        }
+    }
+
+    private static final class Disposed {
+        private static final @Nullable MethodHandle GETTER;
+        private static final @Nullable Class<?> TYPE;
+
+        static {
+            MethodHandle getter = disposedGetter;
+            GETTER = erased(getter);
+            TYPE = getter == null ? null : getter.type().parameterType(0);
         }
     }
 

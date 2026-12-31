@@ -41,8 +41,9 @@ public final class ProtocolData {
         this.registries = Map.copyOf(registries);
     }
 
+    /** {@code version}'s packet and registry tables, read from the index of the version it has them from. */
     public static ProtocolData load(ProtocolVersion version) {
-        String path = "/ac/cult/cultac/protocol/data/" + version.protocol() + "/index.tsv";
+        String path = "/ac/cult/cultac/protocol/data/" + version.tables().protocol() + "/index.tsv";
         try (InputStream input = ProtocolData.class.getResourceAsStream(path)) {
             if (input == null) {
                 throw new ProtocolResolutionException("Missing protocol data for " + version + ": " + path);
@@ -56,7 +57,8 @@ public final class ProtocolData {
 
     static ProtocolData readIndex(ProtocolVersion version, Reader input) throws IOException {
         BufferedReader reader = new BufferedReader(input);
-        String expected = "cult-protocol\t1\t" + version.protocol() + "\t" + version.minecraftVersion();
+        ProtocolVersion tables = version.tables();
+        String expected = "cult-protocol\t1\t" + tables.protocol() + "\t" + tables.minecraftVersion();
         if (!expected.equals(reader.readLine())) {
             throw new ProtocolResolutionException("Wrong data schema/version; expected " + expected);
         }

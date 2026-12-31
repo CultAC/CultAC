@@ -2,7 +2,7 @@ package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
-import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -17,7 +17,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
         stableKey = "cult.packetorder.interact_use_order",
         description = "Sent use item and entity interaction packets in an invalid order",
         experimental = true)
-public class PacketOrderM extends Check implements CheckListener {
+public class PacketOrderM extends Check implements RejectedTickListener {
     public PacketOrderM(final CultPlayer player) {
         super(player);
     }
@@ -70,6 +70,11 @@ public class PacketOrderM extends Check implements CheckListener {
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             usingWithoutInteract = interacting = false;
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        usingWithoutInteract = interacting = false;
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick

@@ -1,7 +1,7 @@
 # CultAC configuratie
-# Broncode: https://github.com/CultAC/CultAC
+# Broncode: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside en bijdragers, gelicentieerd onder GPLv3.
-# Gewijzigde binaire bestanden, of plugins met gekopieerde Cult code, moeten privé zijn,
+# Gewijzigde binaire bestanden, of plugins met gekopieerde Grim code, moeten privé zijn,
 # of met volledige broncode beschikbaar voor kopers zonder extra kosten.
 
 alerts:
@@ -41,6 +41,10 @@ spectators:
 # Hoe lang moeten spelers hebben voordat we ze schoppen voor timing-out? Standaard = 60 seconden
 max-transaction-time: 60
 
+# Zet een Java-speler één keer terug, zonder melding, als zijn beweging meer dan zoveel milliseconden na een ping aankomt
+# die hij nog niet heeft beantwoord. 0 of minder schakelt dit uit.
+max-pending-ping-ms: 0
+
 # Als CultAC zelf faalt (het kan zich niet aan een speler koppelen of de clientversie wordt niet ondersteund),
 # speelt de speler ongecontroleerd verder in plaats van verbroken te worden. Kicks voor pakketfloods,
 # crash-exploits en pings die niet binnen max-transaction-time worden beantwoord blijven gelden.
@@ -51,6 +55,9 @@ launch-safety:
 # This may improve compatibility with other anticheats. It may cause issues with packet limiters.
 # Do not enable this if you are not sure what you are doing.
 disable-pong-cancelling: false
+
+# Track display entities. Off saves CPU, but can affect checks while players ride display entities.
+track-display-entities: false
 
 # On a Velocity proxy, offer clients the 26.2-style linear entity interpolation that AntiStutter and Interpolation Fix
 # use, over the antistutter:linear_3 channel.
@@ -75,8 +82,8 @@ skip-unheld-checks: false
 # Set to -1 to disable.
 max-clicks-per-tick: 3
 
-# Flag and alert without acting: no punishment commands, setbacks, packet cancels or kicks. Client packets reach the server as sent.
-# /cult reload applies a change.
+# Flag and alert without changing gameplay: no setbacks, packet cancels or kicks. Client packets reach the server as sent.
+# Punishments have their own switch, pause-punishments. /cult reload applies a change.
 observe-only: false
 
 # CultAC checks no one and frees the memory checking uses.
@@ -85,7 +92,7 @@ dormant: false
 # Checks that neither flag nor set back, by name.
 checks-off: []
 
-# Withhold the punishment commands of punishments.yml; flags, alerts and setbacks keep running.
+# Punishments off: no punishment commands of punishments.yml and no cloud bans; flags, alerts and setbacks keep running.
 pause-punishments: false
 
 Simulation:
@@ -112,18 +119,6 @@ Simulation:
 Phase:
     setbackvl: 1 # Glitching in blokken kan muurklimmen mogelijk maken, plus deze controle is relatief stabiel
     decay: 0.005
-
-AirLiquidPlace:
-    cancelvl: 0
-
-FabricatedPlace:
-    cancelvl: 5
-
-FarPlace:
-    cancelvl: 5
-
-RotationPlace:
-    cancelvl: 5
 
 # Op voorspelling gebaseerde NoSlow-controle
 # Cult is verantwoordelijk voor buggy netcode hier... moeilijk om vals te spelen, zelfs als je met rechts klikt en de offhand-knop spamt
@@ -161,6 +156,9 @@ TimerA:
     setbackvl: 10
     # Milliseconden die de speler kan verzamelen om later te gebruiken als hij achterop raakt
     drift: 120
+    # Delen per miljoen die de klok van de client sneller mag lopen dan die van de server (kwartsklokken verschillen tot ~100).
+    # Elke tick kost 50 ms min dit deel, voor clientklokken die iets te snel lopen. 0 rekent volle ticks.
+    client-clock-tolerance-ppm: 200
 
 NegativeTimer:
     # Aantal milliseconden dat verloren gaat tijdens het bewegen voordat we moeten beginnen met flaggen
@@ -263,11 +261,17 @@ cloud:
   # punishments run there as everywhere else. On a server, a name matching proxy-id stops the capture on the whole
   # server. Empty captures every backend.
   uncaptured-servers: []
-  # When true, the upload sockets also report the UUID, name and portal role (viewer, moderator or admin) of
-  # players holding cult.portal.viewer, .moderator or .admin, and the stored role of synced players who are offline
+  # When true, the upload sockets also report the UUID, name, portal role (viewer, moderator or admin) and
+  # cult.portal.* permissions of players holding any, and the stored ones of synced players who are offline
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
+  # Sta instellingen toe als ze in het portaal zijn ingeschakeld. Gebruik false voor alleen lokale bestanden.
+  remote-config: true
+  # Wat deze server zelf bepaalt: instellingen (Simulation.threshold, alerts), on:<check> of punishments.
+  remote-config-keep: []
+  # Wat strafgroepen van het cloudportaal hier naast kicks en bans mogen uitvoeren ("*": alle, []: geen).
+  remote-config-commands: ["*"]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -278,6 +282,8 @@ cloud:
   # %reason%, %reason_label% and %staff% may hold spaces, so they are only safe last: put %reason% at the end.
   # On a Paper server, use the ban plugin's namespaced command, such as litebans:ban, so a server without the plugin
   # never runs minecraft:ban. Examples for common ban plugins: docs/cloud-upload.md in CultAC's source.
+  # Cloud bans run the ban command of your punishments instead: the one set in the portal, else the first in
+  # punishments.yml.
   staff-ban:
     # Runs every panel ban when it holds %duration% ("ban %silent% %uuid% %duration% %reason%" for LiteBans), else
     # permanent bans and bans whose length your server decides. Empty: temp-command runs those it can.
@@ -442,7 +448,6 @@ cult:
     strip-pattern: ' \(Velocity\)$'
 
   diagnostics:
-
     # Schrijf diagnostiek over teleportaties, positiecorrecties en hersynchronisatie naar de console.
     teleports: false
 
@@ -462,7 +467,6 @@ cult:
       # Minimale tijd tussen Bedrock-bewegingsrapporten per speler, in seconden.
       # Stel in op 0 om de wachttijd te verwijderen.
       cooldown-seconds: 10
-
 # The version of the check names this server uses outside punishments.yml: the names each check's
 # own settings are written under in this file (AttackEntityVisibility.setbackvl), the names in its
 # permission nodes (cult.exempt.attackentityvisibility), and the names alerts, logs, placeholders
@@ -475,8 +479,9 @@ cult:
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-check-name-version: 4
+check-name-version: 5
 
 config-flavor: V2
-config-version: 23
+config-version: 28

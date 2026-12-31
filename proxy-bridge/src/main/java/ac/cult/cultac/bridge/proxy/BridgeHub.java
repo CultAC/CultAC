@@ -15,6 +15,8 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCustomPayload;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import io.netty.buffer.Unpooled;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,6 +36,10 @@ import org.jetbrains.annotations.Nullable;
  * is ready and how frames reach it ({@link BridgeBackend}).
  */
 public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
+    private static final int MAX_LAST_SERVERS = 20_000;
+    /** How long after its start a proxy that met no companion yet still expects one. */
+    private static final long ABSENT_AFTER_NANOS = TimeUnit.MINUTES.toNanos(10);
+
     private static final long STATS_STALE_NANOS = TimeUnit.SECONDS.toNanos(5);
     public static final int MAX_LOGGED_REASON_CHARS = 256;
     /** A shorter configured secret can be guessed offline from a handshake the hub answers. */
@@ -48,6 +54,14 @@ public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
     private final LongSupplier nanoClock;
 
     private final Map<UUID, ProxyBridgeSession> sessions = new ConcurrentHashMap<>();
+    /** The backend of each player's last READY session, for the players seen last. */
+    private final Map<UUID, String> lastServers = new LinkedHashMap<>(16, 0.75F, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<UUID, String> eldest) {
+            return size() > MAX_LAST_SERVERS;
+        }
+    };
+
     private final List<BridgeMessageListener> listeners = new CopyOnWriteArrayList<>();
     private final Map<String, Stats> stats = new ConcurrentHashMap<>();
     private final Set<String> activeServers = ConcurrentHashMap.newKeySet();
@@ -61,12 +75,17 @@ public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
     private final Set<Integer> unknownTypes = ConcurrentHashMap.newKeySet();
     private volatile byte @Nullable [] secret;
     protected volatile boolean closed;
+    /** The host opens no sessions, so there are none. */
+    protected volatile boolean off;
+
+    private final long createdNanos;
 
     protected BridgeHub(Logger logger, long helloRetryMillis, long readyTimeoutMillis, LongSupplier nanoClock) {
         this.logger = logger;
         this.helloRetryMillis = helloRetryMillis;
         this.readyTimeoutMillis = readyTimeoutMillis;
         this.nanoClock = nanoClock;
+        createdNanos = nanoClock.getAsLong();
     }
 
     /** Sessions open from now on, authenticated with {@code secret}. */
@@ -195,6 +214,26 @@ public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
     }
 
     @Override
+    public Collection<? extends BridgeSession> ready() {
+        return sessions.values().stream().filter(BridgeSession::isReady).toList();
+    }
+
+    @Override
+    public @Nullable String lastServer(UUID player) {
+        synchronized (lastServers) {
+            return lastServers.get(player);
+        }
+    }
+
+    @Override
+    public boolean absent() {
+        if (off) return true;
+        return activeServers.isEmpty()
+                && !(missingServers.isEmpty() && rejections.isEmpty() && authFailures.isEmpty())
+                && nanoClock.getAsLong() - createdNanos >= ABSENT_AFTER_NANOS;
+    }
+
+    @Override
     public void addListener(BridgeMessageListener listener) {
         listeners.add(listener);
     }
@@ -241,6 +280,9 @@ public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
 
     void onReady(ProxyBridgeSession session) {
         String server = session.serverName();
+        synchronized (lastServers) {
+            lastServers.put(session.playerId(), server);
+        }
         missingServers.remove(server);
         rejections.remove(server);
         if (activeServers.add(server)) {
@@ -281,6 +323,13 @@ public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
         if (missingServers.add(session.serverName())) {
             logger.warning("No CultAC companion answered on " + session.serverName()
                     + "; server-side features stay off there until a later join reaches one");
+        }
+        for (var listener : listeners) {
+            try {
+                listener.onNoCompanion(session);
+            } catch (RuntimeException failure) {
+                logger.log(Level.WARNING, "Bridge listener failed on a missing companion", failure);
+            }
         }
     }
 

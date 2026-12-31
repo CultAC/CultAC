@@ -21,8 +21,12 @@ case "${1:-}" in
       local name="$1" minutes="$2" start rc=0
       shift 2
       start="$(date +%s)"
+      # The trusted host reads this log to tell the known combat-reach flakes from real failures.
+      set +e
       timeout -k 30s "${minutes}m" xvfb-run -a -s '-screen 0 1280x720x24' \
-        java "${java_common[@]}" "$@" || rc=$?
+        java "${java_common[@]}" "$@" 2>&1 | tee "$run_root/$name.log"
+      rc="${PIPESTATUS[0]}"
+      set -e
       printf '%s\t%d\t%d\n' "$name" "$(( $(date +%s) - start ))" "$rc" \
         >> "$run_root/section-times.tsv"
       if [[ "$rc" -ne 0 ]]; then status=1; fi
@@ -64,6 +68,7 @@ case "${1:-}" in
     fi
     python3 - <<'PYRUN'
 from pathlib import Path
+import json
 import subprocess
 
 current = Path('cultac/bukkit/build/libs/CultAC-paper.jar')
@@ -73,12 +78,18 @@ jars = [current] if current.is_file() else [
 ]
 if len(jars) != 1:
     raise SystemExit(f'Expected one Cult distributable, got {jars}')
-subprocess.run([
+result = subprocess.run([
     'python3', 'replay/scripts/run-movement-regressions.py',
     '--scenarios', 'scenarios/scenarios', '--cultac-jar', str(jars[0]),
     '--server-dir', 'server', '--artifacts', 'artifacts', '--seed', '42',
     '--replay-runtime-lock', 'replay/.ci-runtime-offline.json',
-], check=True)
+])
+suite = Path('artifacts/suite.json')
+if suite.is_file():
+    for scenario in json.loads(suite.read_text())['results']:
+        if not scenario['passed']:
+            print(f"FAILED {scenario['name']}: {scenario.get('failure', 'no message')}")
+raise SystemExit(result.returncode)
 PYRUN
     ;;
   *) echo 'Expected java or bedrock' >&2; exit 2 ;;

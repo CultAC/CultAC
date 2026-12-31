@@ -9,12 +9,12 @@ import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
 public class VanillaPlatformServer implements PlatformServer {
@@ -39,8 +39,7 @@ public class VanillaPlatformServer implements PlatformServer {
 
     /** On the server thread; an unknown root command is UNKNOWN, and what the command threw fails it. */
     @Override
-    public CompletableFuture<CommandOutcome> runCommand(
-            Sender sender, String command, @Nullable PlatformPlayer subject) {
+    public CompletableFuture<CommandOutcome> runCommand(Sender sender, String command, UUID player) {
         CommandSourceStack source = senders.unwrap(sender);
         var result = new CompletableFuture<CommandOutcome>();
         VanillaServer.onServerThread(() -> {
@@ -86,7 +85,7 @@ public class VanillaPlatformServer implements PlatformServer {
                 var parsed = BlockStateParser.parseForBlock(
                                 server.registryAccess().lookupOrThrow(Registries.BLOCK), state, false)
                         .blockState();
-                var level = ((ServerPlayer) player.getNative()).level();
+                var level = ((VanillaWorld) player.getWorld()).level();
                 level.setBlock(new BlockPos(x, y, z), parsed, 2);
                 applied.run();
             } catch (Exception failure) {

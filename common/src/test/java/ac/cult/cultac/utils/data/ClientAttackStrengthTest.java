@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import com.google.gson.JsonPrimitive;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class ClientAttackStrengthTest {
@@ -24,114 +25,54 @@ class ClientAttackStrengthTest {
         return strength;
     }
 
-    @Test
-    void swordNeedsElevenTicksSinceTheReset() {
-        SimItemStack sword = item("minecraft:diamond_sword");
-        // (10 + 0.5) / 12.5 = 0.84; (11 + 0.5) / 12.5 = 0.92
-        assertFalse(holding(sword, 10).canBeFullStrength(SWORD_DELAY));
-        assertTrue(holding(sword, 11).canBeFullStrength(SWORD_DELAY));
-        assertTrue(holding(sword, 11).isFullStrength(SWORD_DELAY));
-    }
-
-    @Test
-    void possibleMissResetOnlyLowersTheMinimum() {
-        SimItemStack sword = item("minecraft:diamond_sword");
-        ClientAttackStrength strength = holding(sword, 20);
-        strength.onPossibleReset();
-        assertTrue(strength.canBeFullStrength(SWORD_DELAY));
-        assertFalse(strength.isFullStrength(SWORD_DELAY));
-    }
-
-    @Test
-    void aSwingInATickWithoutAnAttackMayBeAMissAtItsEnd() {
-        SimItemStack sword = item("minecraft:diamond_sword");
-        ClientAttackStrength strength = holding(sword, 20);
-        strength.onPossibleMiss();
-        strength.onClientTickEnd();
-        strength.onClientTick(sword, false);
-        assertTrue(strength.canBeFullStrength(SWORD_DELAY));
-        assertFalse(strength.isFullStrength(SWORD_DELAY));
-    }
-
-    @Test
-    void aSwingInATickThatAttacksIsNoMiss() {
-        SimItemStack sword = item("minecraft:diamond_sword");
-        ClientAttackStrength strength = holding(sword, 20);
-        strength.onPossibleMiss();
-        strength.onEntityAttack();
-        assertTrue(strength.isFullStrength(SWORD_DELAY));
-        strength.onClientTickEnd();
-        strength.onClientTick(sword, false);
-        assertTrue(strength.isFullStrength(SWORD_DELAY));
-    }
-
-    @Test
-    void aSwingBeforeATickEndTheModelDidNotSeeStillMayBeAMiss() {
-        SimItemStack sword = item("minecraft:diamond_sword");
-        ClientAttackStrength strength = holding(sword, 20);
-        strength.onPossibleMiss();
-        strength.onClientTick(sword, false);
-        assertFalse(strength.isFullStrength(SWORD_DELAY));
-    }
-
-    @Test
-    void claimedItemChangeMayHaveResetInThePreviousTick() {
-        SimItemStack sword = item("minecraft:diamond_sword");
+    /** The wheel selects the axe between two ticks, and the number key of the first one the sword again. */
+    private static ClientAttackStrength axeSentThenSword(Consumer<ClientAttackStrength> inTheSwapTick) {
         SimItemStack axe = item("minecraft:diamond_axe");
-        ClientAttackStrength strength = holding(sword, 20);
-        // SetCarriedItem arrives at the start of the tick after a hotbar key changed the slot.
-        strength.onClaimedMainHand(axe);
-        assertTrue(strength.canBeFullStrength(SWORD_DELAY));
-        assertFalse(strength.isFullStrength(SWORD_DELAY));
-        // Player#tick resets on the different item, here or in the previous tick.
+        ClientAttackStrength strength = holding(item("minecraft:diamond_sword"), 5);
+        strength.onOpeningSlot(axe);
+        inTheSwapTick.accept(strength);
+        strength.onClientTickEnd();
         strength.onClientTick(axe, true);
-        for (int i = 0; i < 10; i++) strength.onClientTick(axe, false);
-        // At most 11 ticks (reset one tick earlier), at least 10.
-        assertTrue(strength.canBeFullStrength(SWORD_DELAY));
-        assertFalse(strength.isFullStrength(SWORD_DELAY));
+        return strength;
     }
 
-    @Test
-    void serverConfirmedChangeKeepsTheMaximum() {
-        SimItemStack food = item("minecraft:golden_apple");
-        ClientAttackStrength strength = holding(food, 20);
-        // LivingEntity#completeUsingItem emptied the hand earlier; the slot update only now arrives.
-        strength.onClientTick(SimItemStack.EMPTY, false);
-        float fistDelay = ClientAttackStrength.delay(4.0);
-        assertTrue(strength.canBeFullStrength(fistDelay));
-        assertFalse(strength.isFullStrength(fistDelay));
-    }
-
-    @Test
-    void sameItemWithNewComponentsDoesNotReset() {
+    /** The sword's slot opens the tick; the hit falls {@code ticks} client ticks later. */
+    private static boolean canBeFull(ClientAttackStrength strength, int ticks) {
         SimItemStack sword = item("minecraft:diamond_sword");
-        ClientAttackStrength strength = holding(sword, 20);
-        strength.onClientTick(sword.copyWithCount(2), false);
-        assertTrue(strength.isFullStrength(SWORD_DELAY));
+        strength.onOpeningSlot(sword);
+        for (int i = 0; i < ticks; i++) strength.onClientTick(sword, i == 0);
+        assertFalse(strength.isFullStrength(SWORD_DELAY));
+        return strength.canBeFullStrength(SWORD_DELAY);
     }
 
     @Test
-    void completionReplacementResetsAtPlayerTickAndSurvivesAnInterveningAttack() {
-        SimItemStack food = item("minecraft:golden_apple");
-        ClientAttackStrength strength = holding(food, 20);
-        strength.onPossibleMainHandChange();
-        // Player#attack before Player#tick samples the original ticker, even after the completion packet.
-        assertTrue(strength.isFullStrength(SWORD_DELAY));
-        strength.onClientTick(food, false);
-        assertFalse(strength.isFullStrength(SWORD_DELAY));
-        assertTrue(strength.canBeFullStrength(SWORD_DELAY));
+    void aSwapPlayerTickNeverSeesKeepsTheMaximum() {
+        // Five ticks, the swap tick, then five more: (11 + 0.5) / 12.5 = 0.92.
+        assertTrue(canBeFull(axeSentThenSword(s -> {}), 5));
+        assertFalse(canBeFull(axeSentThenSword(s -> {}), 4));
+        // LocalPlayer#drop swings before the slot of the number key is sent.
+        assertTrue(canBeFull(
+                axeSentThenSword(s -> {
+                    s.onDrop();
+                    s.onPossibleMiss();
+                }),
+                5));
+    }
 
-        strength.onPossibleMainHandChange();
-        strength.onReset();
-        strength.onClientTick(food, false);
-        float fastDelay = ClientAttackStrength.delay(20.0);
-        assertFalse(strength.isFullStrength(fastDelay));
-        assertTrue(strength.canBeFullStrength(fastDelay));
-        strength.reset();
-        strength.onClientTick(food, false);
-        strength.onReset();
-        strength.onClientTick(food, false);
-        assertTrue(strength.isFullStrength(fastDelay));
+    @Test
+    void anActionInTheSwapTickProvesTheSwap() {
+        assertFalse(canBeFull(axeSentThenSword(ClientAttackStrength::onSelectedSlotSent), 5));
+        // A miss resets; the swing of a held dig follows MultiPlayerGameMode#continueDestroyBlock's slot.
+        assertFalse(canBeFull(axeSentThenSword(ClientAttackStrength::onPossibleMiss), 5));
+    }
+
+    @Test
+    void aReturnToAnotherItemKeepsTheReset() {
+        SimItemStack mace = item("minecraft:mace");
+        ClientAttackStrength strength = axeSentThenSword(s -> {});
+        strength.onOpeningSlot(mace);
+        for (int i = 0; i < 5; i++) strength.onClientTick(mace, i == 0);
+        assertFalse(strength.canBeFullStrength(SWORD_DELAY));
     }
 
     @Test

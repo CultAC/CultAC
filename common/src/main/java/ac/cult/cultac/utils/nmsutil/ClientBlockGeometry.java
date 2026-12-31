@@ -2,8 +2,10 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.behavior.BehaviorRegistry;
 import ac.cult.blocksim.behavior.BlockBehavior;
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.engine.BlockPos;
 import ac.cult.blocksim.engine.BlockRaycast;
@@ -25,6 +27,7 @@ import ac.cult.cultac.utils.latency.CompensatedWorld;
 import com.google.gson.JsonElement;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.IntPredicate;
 
@@ -35,6 +38,7 @@ public final class ClientBlockGeometry {
         static final BehaviorRegistry BEHAVIORS = new BehaviorRegistry(DATA);
         static final ac.cult.blocksim.engine.Direction[] DIRECTIONS = ac.cult.blocksim.engine.Direction.values();
         static final boolean[] STATE_ONLY_COLLISION = stateOnlyCollision();
+        static final VoxelShape[] DIRECT_STATIC_COLLISION = directStaticCollisionTable();
 
         private static boolean[] stateOnlyCollision() {
             var blocks = DATA.registry().blocks();
@@ -48,6 +52,28 @@ public final class ClientBlockGeometry {
             }
             return result;
         }
+
+        private static VoxelShape[] directStaticCollisionTable() {
+            var registry = DATA.registry();
+            var shapes = registry.shapes();
+            int count = registry.stateCount();
+            var result = new VoxelShape[count];
+            for (int state = 0; state < count; state++) {
+                if (registry.facts(state).has(StateFacts.AIR)
+                        || BlockIds.is(state, BlockIds.POWDER_SNOW)
+                        || BlockIds.is(state, BlockIds.LAVA)
+                        || BlockIds.is(state, BlockIds.MOVING_PISTON)) {
+                    continue;
+                }
+                if (STATE_ONLY_COLLISION[registry.blockIndex(state)]
+                        || BlockIds.is(state, BlockIds.WATER)
+                        || BlockIds.is(state, BlockIds.BUBBLE_COLUMN)
+                        || BlockIds.is(state, BlockIds.PISTON_HEAD)) {
+                    result[state] = shapes.collision(state);
+                }
+            }
+            return result;
+        }
     }
 
     private final CompensatedWorld world;
@@ -55,10 +81,23 @@ public final class ClientBlockGeometry {
     // The level of the client the last query was for: a block's sturdy faces and support shape depend on it.
     private SimLevel level;
     private ClientVersion levelClient;
+    // The last moving-entity context; an immutable record, compared by its own fields, so any reader sees it whole.
+    private EntityCollisionContext entityContext;
 
     public ClientBlockGeometry(CompensatedWorld world) {
         this.world = world;
         view = new View(world);
+    }
+
+    /** A context equal to the moving entity's {@code new EntityCollisionContext(bottom, descending, 0, ...)}. */
+    public EntityCollisionContext entityContext(double bottom, boolean descending, String heldItem) {
+        EntityCollisionContext last = entityContext;
+        if (last != null
+                && Double.doubleToRawLongBits(last.bottom()) == Double.doubleToRawLongBits(bottom)
+                && last.descending() == descending
+                && Objects.equals(last.heldItem(), heldItem)) return last;
+        return entityContext =
+                new EntityCollisionContext(bottom, descending, 0, false, false, heldItem, false, false, false);
     }
 
     /**
@@ -79,11 +118,6 @@ public final class ClientBlockGeometry {
         return current;
     }
 
-    /** The compensated client world as a BlockGetter, which reads air at unloaded coordinates. */
-    public SimWorldView blockView() {
-        return view;
-    }
-
     public VoxelShape collision(int state, ac.cult.cultac.protocol.value.BlockPos pos, EntityCollisionContext context) {
         return collision(state, position(pos), context);
     }
@@ -98,6 +132,16 @@ public final class ClientBlockGeometry {
         return Rules.STATE_ONLY_COLLISION[Rules.DATA.registry().blockIndex(state)]
                 ? Rules.DATA.registry().shapes().collision(state)
                 : null;
+    }
+
+    /**
+     * Immutable movement collision shape for a non-air, non-actor, non-moving-piston state whose collision shape
+     * depends only on state when {@code alwaysCollideWithFluid} is false (including water, bubble column, and piston
+     * head); null when the caller must run air, actor, moving-piston, or dynamic behavior resolution.
+     */
+    static VoxelShape directStaticCollision(int state) {
+        VoxelShape[] table = Rules.DIRECT_STATIC_COLLISION;
+        return state >= 0 && state < table.length ? table[state] : null;
     }
 
     static boolean inheritsStateOnlyCollision(Class<?> type) {
@@ -127,7 +171,7 @@ public final class ClientBlockGeometry {
                 world.player, state, level.behavior(state).collisionShape(level, state, position(pos)));
     }
 
-    /** PistonMovingBlockEntity#getCollisionShape; {@code noClip} is PistonMovingBlockEntity#NOCLIP, or null. */
+    /** {@code noClip}: PistonMovingBlockEntity#NOCLIP, the movement of the piston shove being collided, or null. */
     public VoxelShape movingPiston(
             int movedState,
             ac.cult.cultac.protocol.value.BlockPos pos,
@@ -198,8 +242,7 @@ public final class ClientBlockGeometry {
                 new ac.cult.blocksim.engine.Vec3(to.x, to.y, to.z),
                 blocks,
                 (state, pos) -> pickFluid.test(state)
-                        ? ClientFluidQueries.raycastShape(
-                                world, new ac.cult.cultac.protocol.value.BlockPos(pos.x(), pos.y(), pos.z()), state)
+                        ? ClientFluidQueries.raycastShape(world.player, state)
                         : Shapes.empty());
     }
 

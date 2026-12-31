@@ -20,9 +20,20 @@ final class ArrayReadView extends DuplicatedByteBuf {
         super(buffer);
     }
 
-    /** {@code input.duplicate()}, reading into byte arrays without an NIO view when its buffer is direct. */
-    static ByteBuf of(ByteBuf input) {
+    /**
+     * {@code input.duplicate()} at {@code input}'s own indices. Netty can duplicate a slice onto its root buffer, at the
+     * root's indices, so positions read through a plain duplicate are not positions in {@code input}.
+     */
+    static ByteBuf duplicate(ByteBuf input) {
         ByteBuf duplicate = input.duplicate();
+        return duplicate.readerIndex() == input.readerIndex()
+                ? duplicate
+                : input.slice(0, input.capacity()).setIndex(input.readerIndex(), input.writerIndex());
+    }
+
+    /** {@link #duplicate}, reading into byte arrays without an NIO view when its buffer is direct. */
+    static ByteBuf of(ByteBuf input) {
+        ByteBuf duplicate = duplicate(input);
         if (!(duplicate instanceof DuplicatedByteBuf) || !duplicate.isDirect() || duplicate.hasMemoryAddress())
             return duplicate;
         // Built from a duplicate, it takes that duplicate's buffer, indices and marks.

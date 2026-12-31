@@ -59,7 +59,7 @@ public final class VanillaConnectionAdapter implements PlatformConnection {
         int protocol = ViaVersionUtil.isAvailable() ? ViaConnectionProtocol.originalProtocol(channel) : -1;
         if (protocol == -1) protocol = SharedConstants.getProtocolVersion();
         protocol = ProtocolVersion.canonical(protocol);
-        if (protocol < 768 || protocol > ProtocolVersion.MODEL.protocol()) return null;
+        if (protocol < 768 || protocol > ProtocolVersion.NEWEST.protocol()) return null;
         return ProtocolVersion.of(protocol);
     }
 
@@ -114,7 +114,7 @@ public final class VanillaConnectionAdapter implements PlatformConnection {
 
             @Override
             public boolean matches(Object candidate) {
-                return candidate == player;
+                return candidate instanceof ServerPlayer other && VanillaPlayer.sameLogin(other, player);
             }
 
             @Override

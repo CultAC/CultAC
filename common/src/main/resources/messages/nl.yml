@@ -78,9 +78,9 @@ help:
     - "/%command% verbose &f- &7Toont elke flag, zonder buffers"
     - "/%command% log [0-255] &f- &7Uploadt een debug-log voor voorspellings-flaggen"
     - "/%command% history <player> &f- &7Sessielijst (nieuwste eerst)"
-    - "/%command% history <player> page <N> &f- &7Spring naar pagina N van de sessielijst"
+    - "/%command% history <player> [page] <N> &f- &7Spring naar pagina N van de sessielijst"
     - "/%command% history <player> session <N|latest> [-d] [-v] &f- &7Sessiedetail (nieuwste overtredingen eerst)"
-    - "/%command% history <player> session <N|latest> page <N> [-d] [-v] &f- &7Sessiedetail, overtredingenpagina N"
+    - "/%command% history <player> session <N|latest> [page] <N> [-d] [-v] &f- &7Sessiedetail, overtredingenpagina N"
     - "/%command% cloud &f- &7Status van de cloud-upload: sockets, vastgehouden frames en tellers"
     - "/%command% findings <player> [count] &f- &7Nieuwste cloudbevindingen van een speler"
     - "/%command% top [check] [minutes] &f- &7Spelers met de zekerste cloudbevindingen"
@@ -179,8 +179,8 @@ net-reply: "&b%instance% &8» &f%line%"
 net-summary: "%prefix% &7%answered% of %expected% answered"
 net-no-answer: "%prefix% &cDid not answer: &f%instances%"
 net-older: "%prefix% &eOlder builds (cannot run network commands): &f%instances%"
-# One instance's status. %toggle% is checking or dormant, %observe% observe-only or enforcing, %punish% punishing or
-# punishments paused, %checks% the checks switched off. net-status-backends-line is a proxy's status for the players on
+# One instance's status. %toggle% is checking or dormant, %observe% observe-only or enforcing, %punish% punishments on
+# or punishments off, %checks% the checks switched off. net-status-backends-line is a proxy's status for the players on
 # %backends%, the backend servers named.
 net-status-line: "&f%build% &8· &7%role% &8· &f%players% &7players, &f%inspected% &7inspected, &f%dormant% &7dormant &8· &7%toggle% &8· &7%observe% &8· &7%punish% &8· &7checks off: &f%checks% &8· &f%prediction% &7ms/prediction &8· &7up &f%uptime% &7(engine &f%engine_uptime%&7, %generations% generations)"
 net-status-backends-line: "&f%build% &8· &7%role% &8· &7on &f%backends%&7: &f%players% &7players, &f%inspected% &7inspected, &f%dormant% &7dormant &8· &7%toggle% &8· &7%observe% &8· &7%punish% &8· &7checks off: &f%checks%"
@@ -233,4 +233,4 @@ findplayer-usage: "%prefix% &cTo search, type &f/%command% findplayer brand=luna
 
 # Schemamarkers — zie de header-comment in config.yml.
 config-flavor: V2
-config-version: 5
+config-version: 6

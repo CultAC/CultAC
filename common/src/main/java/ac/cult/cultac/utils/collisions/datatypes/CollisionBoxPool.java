@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.collisions.datatypes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
 import io.netty.util.concurrent.FastThreadLocal;
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Arrays;
 
 /**
@@ -11,6 +12,8 @@ import java.util.Arrays;
  */
 public final class CollisionBoxPool {
     private static final int RETAINED = 256;
+    private static final int RETAINED_LISTS = 8;
+    private static final int RETAINED_LIST_CAPACITY = 64;
 
     // Host-owned threads outlive a runtime generation, so their map holds only host-loaded types.
     private static final FastThreadLocal<WeakReference<CollisionBoxPool>> POOLS = new FastThreadLocal<>();
@@ -19,6 +22,9 @@ public final class CollisionBoxPool {
     private int used;
     private SimpleCollisionBox[] boxes = new SimpleCollisionBox[4];
     private int boxesUsed;
+    @SuppressWarnings("unchecked")
+    private final ArrayList<SimpleCollisionBox>[] lists = new ArrayList[RETAINED_LISTS];
+    private int listsUsed;
 
     private CollisionBoxPool() {}
 
@@ -91,5 +97,35 @@ public final class CollisionBoxPool {
             boxes = Arrays.copyOf(boxes, Math.min(RETAINED, boxesUsed * 2));
         int slot = boxesUsed++;
         return slot < boxes.length ? slot : -1;
+    }
+
+    public int markLists() {
+        return listsUsed;
+    }
+
+    /** Clears every list taken since {@code mark} and drops lists that grew past {@link #RETAINED_LIST_CAPACITY}. */
+    public void releaseLists(int mark) {
+        for (int i = Math.min(listsUsed, RETAINED_LISTS) - 1; i >= mark; i--) {
+            ArrayList<SimpleCollisionBox> list = lists[i];
+            if (list != null) {
+                if (list.size() > RETAINED_LIST_CAPACITY) lists[i] = null;
+                else list.clear();
+            }
+        }
+        listsUsed = mark;
+    }
+
+    /** An empty list valid until {@link #releaseLists} releases its mark. */
+    public ArrayList<SimpleCollisionBox> list() {
+        int slot = listsUsed++;
+        if (slot >= RETAINED_LISTS) return new ArrayList<>(32);
+        ArrayList<SimpleCollisionBox> list = lists[slot];
+        if (list == null) {
+            list = new ArrayList<>(32);
+            lists[slot] = list;
+        } else {
+            list.clear();
+        }
+        return list;
     }
 }

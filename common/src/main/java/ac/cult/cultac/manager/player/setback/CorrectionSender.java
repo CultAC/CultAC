@@ -6,6 +6,7 @@ import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehiclePredictionState;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredictionSetbackState;
 import ac.cult.cultac.checks.impl.prediction.runner.KnockbackHandler;
 import ac.cult.cultac.events.packets.patch.ResyncWorldUtil;
 import ac.cult.cultac.network.CultWrite;
@@ -19,7 +20,6 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.math.Vec3;
@@ -207,7 +207,8 @@ public class CorrectionSender {
                                 player.xRot,
                                 player.yRot,
                                 data.isExpectedOnGround(),
-                                transaction);
+                                transaction,
+                                data.getProfileState());
                     }
                 } else {
                     boolean vehicleRotation = !Float.isNaN(data.getVehicleYaw());
@@ -271,9 +272,14 @@ public class CorrectionSender {
             // Preserve the public packet-level and semantic setback signals from
             // the PacketEvents path after the teleport is tracked and emitted.
             long now = System.currentTimeMillis();
-            Channels.TELEPORT.fire(RuntimeEnvironment.outwardUser(player), teleportId, now);
+            Channels.TELEPORT.fire(ac.cult.cultac.runtime.RuntimeEnvironment.outwardUser(player), teleportId, now);
             Channels.PLAYER_SETBACK.fire(
-                    RuntimeEnvironment.outwardUser(player), teleportId, position.x, position.y, position.z, now);
+                    ac.cult.cultac.runtime.RuntimeEnvironment.outwardUser(player),
+                    teleportId,
+                    position.x,
+                    position.y,
+                    position.z,
+                    now);
 
             final KnockbackHandler knockbackHandler = player.checkManager.getKnockbackHandler();
             // A Java correction of the player carries its velocity in its player_position.
@@ -339,8 +345,20 @@ public class CorrectionSender {
 
     public void sendBedrockMovementCorrection(
             int vehicleId, Vec3 position, Vec3 velocity, float yaw, float pitch, boolean onGround, int transaction) {
+        sendBedrockMovementCorrection(vehicleId, position, velocity, yaw, pitch, onGround, transaction, null);
+    }
+
+    private void sendBedrockMovementCorrection(
+            int vehicleId,
+            Vec3 position,
+            Vec3 velocity,
+            float yaw,
+            float pitch,
+            boolean onGround,
+            int transaction,
+            PredictionSetbackState setback) {
         player.runSafely(() -> player.bedrockState.movementCorrections.request(
-                player, vehicleId, position, velocity, yaw, pitch, onGround, transaction));
+                player, vehicleId, position, velocity, yaw, pitch, onGround, transaction, setback));
     }
     /** Observe-only lets go of the held stand-in move. */
     public void dropPendingServerMove() {

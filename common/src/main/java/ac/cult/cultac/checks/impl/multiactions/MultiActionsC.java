@@ -29,13 +29,13 @@ public class MultiActionsC extends Check implements CheckListener {
 
     @Contract(pure = true)
     public static boolean isVerboseSprinting(@NotNull CultPlayer player) {
-        if (!player.isClientCertainlySprinting()) return false;
+        if (!player.isClientSprinting()) return false;
 
         PredictionResult last = player.checkManager.getSimulationProcessor().getLastPrediction();
         if (last == null || last.getSimulationContext() == null) return true;
 
         WorldData world = last.getSimulationContext().getWorldData();
-        return !(world.isInWater()
+        return !(world.getInWater().determineOptimistically()
                 && world.getLastOnGround().determineOptimistically());
     }
 
@@ -47,6 +47,8 @@ public class MultiActionsC extends Check implements CheckListener {
     @CultPacketHandler
     public void onContainerClick(PacketReceiveEvent<InventoryClick> event, CultPlayer player, InventoryClick packet) {
         if (player.serverOpenedInventoryThisTick) return;
+        // LocalPlayer sends the released input and sprint only once ClientPacketListener#hasClientLoaded.
+        if (!player.localPlayerTicks()) return;
 
         boolean sprinting = isVerboseSprinting(player);
         boolean input = isVerboseInput(player);

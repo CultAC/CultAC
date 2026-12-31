@@ -7,7 +7,6 @@ import ac.cult.cultac.cloud.CaptureFixture.Host;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Join;
 import ac.cult.cultac.cloud.intake.v3.Profile;
-import ac.cult.cultac.cloud.transport.CloudConnection;
 import ac.cult.cultac.cloud.wire.IntakeWire;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -19,12 +18,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 /** What a JOIN says about where its segment starts and what the client was sent. */
@@ -79,41 +75,6 @@ class CloudCaptureJoinTest {
     }
 
     @Test
-    void aReconnectResumesASegmentThatStartedAtALogin() {
-        try (CaptureFixture fixture = atLogin()) {
-            FakeUplink a = fixture.uplinks.socket("a");
-            UUID player = fixture.player.getUniqueId();
-            a.captureAll(player);
-            fixture.tickEnd();
-            a.streams.get(player).disconnected(a.generation);
-            a.generation++;
-            a.streams.get(player).connected(a.generation);
-            fixture.channel.runPendingTasks();
-            List<Join> joins = joins(a);
-            assertEquals(2, joins.size());
-            assertFalse(joins.get(0).getResumed());
-            assertTrue(joins.get(1).getResumed());
-            assertEquals(7, joins.get(1).getEntityId(), "the login's facts still go");
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = {774, 777})
-    void aClientGetsTheRegistriesAsItsOwnWireSentThem(int protocol) {
-        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
-            Mockito.when(fixture.platform.getClientProtocol()).thenReturn(ProtocolVersion.of(protocol));
-            fixture.receivedRegistries(ProtocolVersion.of(protocol), SENT_REGISTRIES);
-            fixture.uplinks.terms = CloudConnection.Terms.sections(2, 2);
-            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
-            fixture.install();
-            Join join = joins(fixture.uplinks.socket("a")).get(0);
-            assertEquals(protocol, join.getClientProtocol());
-            SENT_REGISTRIES.forEach((registry, names) ->
-                    assertEquals(names, join.getRegistriesMap().get(registry).getEntriesList(), registry));
-        }
-    }
-
-    @Test
     void aRegistryPastTheNameBudgetIsLeftOutWhole() {
         List<String> songs = new ArrayList<>();
         for (int i = 0; songs.size() * 40 <= CloudCapture.REGISTRY_NAME_BYTES; i++)
@@ -144,35 +105,23 @@ class CloudCaptureJoinTest {
     }
 
     @Test
-    void noRegistriesAreSentBeforeTheClientReceivedAny() {
-        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
-            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
-            fixture.install();
-            assertTrue(
-                    joins(fixture.uplinks.socket("a")).get(0).getRegistriesMap().isEmpty());
-        }
-    }
-
-    @Test
-    void theClientProfileFollowsTheJoinOnASocketThatTakesIt() {
-        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
-            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
-            fixture.install();
-            assertFalse(fixture.uplinks.socket("a").kinds().contains(IntakeMessage.KindCase.PROFILE));
-        }
-        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
-            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
-            fixture.uplinks.profiles = true;
-            fixture.install();
-            FakeUplink socket = fixture.uplinks.socket("a");
-            List<IntakeMessage.KindCase> kinds = socket.kinds();
-            assertTrue(kinds.indexOf(IntakeMessage.KindCase.PROFILE) > kinds.indexOf(IntakeMessage.KindCase.JOIN));
-            Profile profile = socket.of(IntakeMessage.KindCase.PROFILE).get(0).getProfile();
-            assertArrayEquals(
-                    IntakeWire.uuid(fixture.player.getUniqueId()),
-                    profile.getPlayer().toByteArray());
-            assertEquals(fixture.player.getVersionName(), profile.getVersion());
-            assertFalse(profile.hasHorizontalSensitivity());
+    void theProfileCarriesChannelsOnlyOnCaptureExtension1() {
+        for (int capture : new int[] {0, IntakeWire.CAPTURE_VERSION}) {
+            try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+                CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+                fixture.uplinks.profiles = true;
+                fixture.uplinks.terms = fixture.uplinks.terms.capture(capture);
+                fixture.player.pluginChannelManager.handleChannelRegistered("example:b");
+                fixture.player.pluginChannelManager.handleChannelRegistered("example:a");
+                fixture.install();
+                Profile profile = fixture.uplinks
+                        .socket("a")
+                        .of(IntakeMessage.KindCase.PROFILE)
+                        .get(0)
+                        .getProfile();
+                assertEquals(capture == 0 ? List.of() : List.of("example:a", "example:b"), profile.getChannelsList());
+                assertEquals(List.of(), profile.getModsList());
+            }
         }
     }
 

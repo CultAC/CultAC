@@ -8,56 +8,51 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.*;
 
+import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsG;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
+import ac.cult.cultac.checks.impl.chat.ChatE;
 import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
-import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
-import ac.cult.cultac.events.packets.PacketServerRegistries;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
-import ac.cult.cultac.network.CultConnection;
-import ac.cult.cultac.network.PlatformConnection;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
+import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
-import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
-import ac.cult.cultac.utils.data.ItemUseBurstBalance;
 import ac.cult.cultac.utils.data.KnownInput;
-import ac.cult.cultac.utils.data.ServerItemUseView;
 import ac.cult.cultac.utils.data.TrackerData;
-import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.OptionalInt;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 public final class PacketPlayerRespawnLifecycleTest {
@@ -69,30 +64,37 @@ public final class PacketPlayerRespawnLifecycleTest {
             player.packetStateData.javaLocalPlayerPresent = true;
             player.onGround = player.lastOnGround = player.packetStateData.packetPlayerOnGround = true;
             player.isSneaking = player.isGliding = player.isInBed = true;
-            player.clientItemUse.start(Hand.MAIN_HAND, OfflineCultTestBootstrap.item("minecraft:shield"), 72000, true);
+            player.clientItemUse.start(
+                    ac.cult.cultac.protocol.value.Hand.MAIN_HAND,
+                    OfflineCultTestBootstrap.item("minecraft:shield"),
+                    72000,
+                    true);
             player.packetStateData.setSlowedByUsingItem(true);
             var history = player.getItemUseDesync().history();
             history.add(true);
             history.add(false);
             Field balanceField = player.itemUseBurst.getClass().getDeclaredField("balance");
             balanceField.setAccessible(true);
-            var balance = (ItemUseBurstBalance) balanceField.get(player.itemUseBurst);
+            var balance = (ac.cult.cultac.utils.data.ItemUseBurstBalance) balanceField.get(player.itemUseBurst);
             assertFalse(balance.add(5));
             Field viewField = player.itemUseBurst.getClass().getDeclaredField("view");
             viewField.setAccessible(true);
-            var view = (ServerItemUseView) viewField.get(player.itemUseBurst);
+            var view = (ac.cult.cultac.utils.data.ServerItemUseView) viewField.get(player.itemUseBurst);
             long start = System.nanoTime();
-            view.use(false, 1, start, List.of(OfflineCultTestBootstrap.item("minecraft:shield")));
+            view.use(false, 1, start, java.util.List.of(OfflineCultTestBootstrap.item("minecraft:shield")));
             view.serverFlags(true, false, 1, start);
             assertTrue(view.tracking());
-            player.compensatedEntities.entityMap.put(99, mock(PacketEntity.class));
+            player.compensatedEntities.entityMap.put(
+                    99, mock(ac.cult.cultac.utils.data.packetentity.PacketEntity.class));
             player.compensatedEntities.serverPositionsMap.put(
-                    99, new TrackerData(0, 64, 0, 0, 0, EntityTypeIds.PLAYER, 0));
+                    99,
+                    new ac.cult.cultac.utils.data.TrackerData(
+                            0, 64, 0, 0, 0, ac.cult.blocksim.entity.EntityTypeIds.PLAYER, 0));
 
             var type = ClientboundPackets.FINISH_CONFIGURATION;
-            var terminal = new Opaque(type);
+            var terminal = new ac.cult.cultac.protocol.packet.Opaque(type);
             var finish = new PacketSendEvent<>(player.user, ConnectionPhase.CONFIGURATION, type, terminal, false);
-            var registries = new PacketServerRegistries();
+            var registries = new ac.cult.cultac.events.packets.PacketServerRegistries();
             registries.onFinishConfiguration(finish, player, terminal);
             assertTrue(
                     "Unwritten server packets cannot authorize replacement",
@@ -139,13 +141,13 @@ public final class PacketPlayerRespawnLifecycleTest {
         try {
             Field viewField = player.itemUseBurst.getClass().getDeclaredField("view");
             viewField.setAccessible(true);
-            var view = (ServerItemUseView) viewField.get(player.itemUseBurst);
+            var view = (ac.cult.cultac.utils.data.ServerItemUseView) viewField.get(player.itemUseBurst);
             var login = loginPacket(true);
             var event = sendEvent(player, ClientboundPackets.LOGIN, login);
             new PacketPlayerRespawn().onLogin(event, player, login);
             event.tasksAfter().forEach(Runnable::run);
             long start = System.nanoTime();
-            view.use(false, 1, start, List.of(OfflineCultTestBootstrap.item("minecraft:shield")));
+            view.use(false, 1, start, java.util.List.of(OfflineCultTestBootstrap.item("minecraft:shield")));
             view.serverFlags(true, false, 2, start);
             assertTrue(view.tracking());
             player.lastTransactionReceived.set(1);
@@ -164,8 +166,9 @@ public final class PacketPlayerRespawnLifecycleTest {
             player.packetStateData.javaLocalPlayerPresent = true;
             var connection = player.user.getCultConnection();
             for (int i = 0; i < 3; i++) {
-                connection.forwarded(ServerboundPackets.CONFIGURATION_ACKNOWLEDGED, null);
-                connection.forwarded(ServerboundPackets.FINISH_CONFIGURATION, null);
+                connection.forwarded(
+                        ac.cult.cultac.protocol.packet.ServerboundPackets.CONFIGURATION_ACKNOWLEDGED, null);
+                connection.forwarded(ac.cult.cultac.protocol.packet.ServerboundPackets.FINISH_CONFIGURATION, null);
             }
             assertTrue(player.packetStateData.javaLocalPlayerPresent);
         } finally {
@@ -283,6 +286,7 @@ public final class PacketPlayerRespawnLifecycleTest {
             CultPlayer player = offlineJavaPlayer();
             try {
                 player.packetStateData.javaLocalPlayerPresent = present;
+                player.isRiptidePose = true;
                 player.riptideSpinDamage = true;
                 ClientboundLogin login = loginPacket(true);
                 var event = sendEvent(player, ClientboundPackets.LOGIN, login);
@@ -291,10 +295,8 @@ public final class PacketPlayerRespawnLifecycleTest {
                 player.lastTransactionReceived.set(1);
                 player.latencyUtils.handleNettySyncTransaction(1);
 
-                assertEquals(
-                        "present " + present,
-                        present,
-                        player.riptideSpinDamage);
+                assertEquals("present " + present, present, player.riptideSpinDamage);
+                assertEquals("present " + present, present, player.isRiptidePose);
             } finally {
                 OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
             }
@@ -340,20 +342,17 @@ public final class PacketPlayerRespawnLifecycleTest {
                     PacketPlayerRespawn listener = new PacketPlayerRespawn();
                     ClientboundSetHealth lethal = new ClientboundSetHealth(0.0F, 20, 5.0F);
                     listener.onSetHealth(sendEvent(player, ClientboundPackets.SET_HEALTH, lethal), player, lethal);
-                    player.lastTransactionReceived.set(1);
-                    player.latencyUtils.handleNettySyncTransaction(1);
+                    acknowledge(player, player.lastTransactionSent.get() + 1);
                     assertFalse(label, player.compensatedEntities.getSelf().actionAlive);
 
                     ClientboundRespawn respawn = respawnPacket(kept);
                     listener.onRespawn(sendEvent(player, ClientboundPackets.RESPAWN, respawn), player, respawn);
-                    player.lastTransactionReceived.set(2);
-                    player.latencyUtils.handleNettySyncTransaction(2);
+                    acknowledge(player, player.lastTransactionSent.get() + 1);
 
                     boolean dead = !bedrock && (kept & ClientboundRespawn.KEEP_ENTITY_DATA) != 0;
                     var self = player.compensatedEntities.getSelf();
                     assertEquals(label, !dead, self.actionAlive);
                     assertEquals(label, dead, self.isDead);
-                    assertFalse(label, self.isRemovedFromLevel());
                 } finally {
                     OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
                 }
@@ -424,6 +423,34 @@ public final class PacketPlayerRespawnLifecycleTest {
             assertTrue(entities.serverPositionsMap.isEmpty());
             assertFalse(player.compensatedWorld.isRaining);
             assertSame(entities.getSelf(), entities.playerEntity);
+        } finally {
+            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+        }
+    }
+
+    /** Geyser's login dimension switch runs EntityCache#removeAllEntities, items the Java server never removed too. */
+    @Test
+    public void aBedrockLoginDropsTheDroppedItemsOfTheOldLevelAtItsPing() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        CultPlayer player = offlinePlayer(true);
+        try {
+            var items = player.compensatedEntities.clientItems;
+            var near = new Box(0, 64, 0, 2, 66, 2);
+            items.addSent(9, 1, 64, 1);
+            items.handled(9);
+            items.moveSent(9, 1, 64, 1, true);
+            items.handled(9);
+            assertTrue(items.mayIntersect(near));
+            ClientboundLogin login = loginPacket(true);
+            var loginEvent = sendEvent(player, ClientboundPackets.LOGIN, login);
+            int receipt = player.lastTransactionSent.get() + 1;
+            new PacketPlayerRespawn().onLogin(loginEvent, player, login);
+            loginEvent.tasksAfter().forEach(Runnable::run);
+            assertTrue("The client holds the item until the ping after LOGIN", items.mayIntersect(near));
+            player.lastTransactionReceived.set(receipt);
+            player.latencyUtils.handleNettySyncTransaction(receipt);
+            assertFalse(items.mayIntersect(near));
+            assertFalse(items.mayIntersect(new Box(1000, 0, 1000, 1001, 1, 1001)));
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }
@@ -504,21 +531,20 @@ public final class PacketPlayerRespawnLifecycleTest {
         }
     }
 
-    /**
-     * ClientPacketListener#handleRespawn copies the delta movement, which holds the boost FireworkRocketEntity#tick
-     * last gave, into the new level only with KEEP_ENTITY_DATA. The new ClientLevel holds none of the old level's
-     * rockets.
-     */
+    /** ClientPacketListener#handleRespawn copies the boosted delta movement into the new level with KEEP_ENTITY_DATA. */
     @Test
     public void aDimensionChangeKeepsTheLastBoostOnlyWithKeptEntityData() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        Vec3 boosted = new Vec3(0.4, 0.1, 1.2);
         for (byte kept : new byte[] {ClientboundRespawn.KEEP_ENTITY_DATA, 0}) {
             CultPlayer player = offlineJavaPlayer();
             try {
-                player.compensatedFireworks.addNewFirework(7);
-                SimulationProcessor simulation = player.checkManager.getListener(SimulationProcessor.class);
-                simulation.seedStartingVelocity(boosted);
+                player.compensatedFireworks.attachmentChanged(
+                        7, OptionalInt.of(player.entityID), player.lastTransactionSent.get() + 1);
+                SimulationContext gliding = mock(SimulationContext.class);
+                when(gliding.isGliding()).thenReturn(true);
+                PredictionResult tick = mock(PredictionResult.class);
+                when(tick.getSimulationContext()).thenReturn(gliding);
+                player.compensatedFireworks.onPredictionComplete(new PredictionComplete(tick));
                 assertEquals(1, player.compensatedFireworks.getMaxFireworksAppliedPossible());
 
                 var nether = new ClientboundRespawn(
@@ -533,11 +559,12 @@ public final class PacketPlayerRespawnLifecycleTest {
                 player.lastTransactionReceived.set(1);
                 player.latencyUtils.handleNettySyncTransaction(1);
 
-                assertEquals("kept " + kept, 0, player.compensatedFireworks.getMaxFireworksAppliedPossible());
                 assertEquals(
                         "kept " + kept,
-                        Set.of(kept != 0 ? boosted : Vec3.ZERO),
-                        simulation.getValidPlayerStartingVels());
+                        kept != 0 ? 1 : 0,
+                        player.compensatedFireworks.getMaxFireworksAppliedPossible());
+                player.compensatedFireworks.onPredictionComplete(new PredictionComplete(tick));
+                assertEquals(0, player.compensatedFireworks.getMaxFireworksAppliedPossible());
             } finally {
                 OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
             }
@@ -550,15 +577,14 @@ public final class PacketPlayerRespawnLifecycleTest {
         CultPlayer player = offlineJavaPlayer();
         try {
             int attachedAt = player.lastTransactionSent.get() + 1;
-            player.compensatedFireworks.addNewFirework(7);
-            player.compensatedFireworks.addNewFirework(8);
+            player.compensatedFireworks.attachmentChanged(7, OptionalInt.of(player.entityID), attachedAt);
+            player.compensatedFireworks.attachmentChanged(8, OptionalInt.of(player.entityID), attachedAt);
             SimulationContext gliding = mock(SimulationContext.class);
             when(gliding.isGliding()).thenReturn(true);
             PredictionResult tick = mock(PredictionResult.class);
             when(tick.getSimulationContext()).thenReturn(gliding);
             player.compensatedFireworks.onPredictionComplete(new PredictionComplete(tick));
-            player.latencyUtils.addRealTimeTask(
-                    player.lastTransactionSent.get() + 1, () -> player.compensatedFireworks.removeFirework(8));
+            player.compensatedFireworks.removalHandled(List.of(8), player.lastTransactionSent.get() + 1);
             ClientboundLogin login = loginPacket(true);
             var loginEvent = sendEvent(player, ClientboundPackets.LOGIN, login);
             int receipt = player.lastTransactionSent.get() + 1;
@@ -599,7 +625,6 @@ public final class PacketPlayerRespawnLifecycleTest {
         for (boolean bedrock : new boolean[] {false, true}) {
             CultPlayer player = offlinePlayer(bedrock);
             try {
-                player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
                 var entities = player.compensatedEntities;
                 entities.addEntity(7, EntityTypeIds.ZOMBIE, new Vec3(1, 64, 1), 0, 0, 0);
                 ClientboundRespawn respawn = respawnPacket();
@@ -669,6 +694,64 @@ public final class PacketPlayerRespawnLifecycleTest {
         }
     }
 
+    @Test
+    public void aBackendSwitchClosesTheScreenOfTheOldLevelButNotOneOpenedAfterTheLogin() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        CultPlayer player = offlineJavaPlayer();
+        try {
+            player.user.bind(mock(PlatformPlayer.class));
+            openScreen(player, 7);
+            assertTrue(player.openWindow.mustBeOpen());
+
+            var listener = new PacketPlayerRespawn();
+            listener.onStartConfiguration(null, player, null);
+            ClientboundLogin login = loginPacket(true);
+            var loginEvent = sendEvent(player, ClientboundPackets.LOGIN, login);
+            int receipt = player.lastTransactionSent.get() + 1;
+            listener.onLogin(loginEvent, player, login);
+            loginEvent.tasksAfter().forEach(Runnable::run);
+            acknowledge(player, receipt);
+
+            ChatE chat = spy(new ChatE(player));
+            var flags = new AtomicInteger();
+            player.setFlagArbiter((flagged, verbose, violations, outcome) -> flags.incrementAndGet() > 0);
+            doReturn(true).when(chat).shouldModifyPackets();
+            var command = new ServerboundChatCommand("spawn");
+            chat.onCommand(
+                    new PacketReceiveEvent<>(
+                            player.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command),
+                    player,
+                    command);
+            assertEquals(0, flags.get());
+            assertEquals(0, player.openWindow.getTicksOpen());
+
+            openScreen(player, 1);
+            chat.onCommand(
+                    new PacketReceiveEvent<>(
+                            player.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command),
+                    player,
+                    command);
+            assertEquals(1, flags.get());
+        } finally {
+            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+        }
+    }
+
+    private static void openScreen(CultPlayer player, int id) {
+        int sent = player.lastTransactionSent.get();
+        var packet = new ClientboundOpenScreen(id, "minecraft:generic_9x1");
+        var event = sendEvent(player, ClientboundPackets.OPEN_SCREEN, packet);
+        new PacketPlayerWindow().onOpenScreen(event, player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        acknowledge(player, sent + 1);
+        acknowledge(player, sent + 2);
+    }
+
+    private static void acknowledge(CultPlayer player, int transaction) {
+        player.lastTransactionReceived.set(transaction);
+        player.latencyUtils.handleNettySyncTransaction(transaction);
+    }
+
     private static ClientboundRespawn respawnPacket() {
         return respawnPacket((byte) 0);
     }
@@ -682,8 +765,8 @@ public final class PacketPlayerRespawnLifecycleTest {
         return new ClientboundLogin(1, showDeathScreen, respawnPacket().spawnInfo());
     }
 
-    private static <R extends ClientboundPacket> PacketSendEvent<R> sendEvent(
-            CultPlayer player, PacketType<R> type, R packet) {
+    private static <R extends ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket>
+            PacketSendEvent<R> sendEvent(CultPlayer player, PacketType<R> type, R packet) {
         return new PacketSendEvent<>(player.user, ConnectionPhase.PLAY, type, packet, false);
     }
 
@@ -718,14 +801,16 @@ public final class PacketPlayerRespawnLifecycleTest {
 
     private static CultPlayer offlinePlayer(boolean bedrock) {
         UUID playerId = UUID.fromString("9c5e440b-265d-435f-98f1-1f539659c002");
-        var platform = mock(PlatformConnection.class);
-        when(platform.initialWorldData()).thenReturn(ClientWorldRegistries.modelDefaults());
-        var connection = new CultConnection(
+        var platform = mock(ac.cult.cultac.network.PlatformConnection.class);
+        when(platform.initialWorldData())
+                .thenReturn(ac.cult.cultac.utils.latency.ClientWorldRegistries.modelDefaults());
+        var connection = new ac.cult.cultac.network.CultConnection(
                 platform,
                 new EmbeddedChannel(),
-                CultAPI.INSTANCE.getNetworkManager().dispatcher(),
+                ac.cult.cultac.CultAPI.INSTANCE.getNetworkManager().dispatcher(),
                 ignored -> null);
-        for (var direction : PacketDirection.values()) connection.phase(direction, ConnectionPhase.PLAY);
+        for (var direction : ac.cult.cultac.protocol.PacketDirection.values())
+            connection.phase(direction, ConnectionPhase.PLAY);
         User user = new User(new User.Profile(playerId, ".Respawn_Test"), connection);
         return bedrock
                 ? new CultPlayer(user, MovementPlatform.BEDROCK, new BedrockPlayerState(playerId))

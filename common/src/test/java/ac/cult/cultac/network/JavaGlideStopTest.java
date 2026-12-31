@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.manager.player.SetbackFixtures;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
-import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
@@ -29,8 +31,6 @@ class JavaGlideStopTest {
             var end = new Vec3(310.58527805685776, 82.33158785369419, -79.75710919209625);
             prepare(player, start, ClientVersion.V_26_3);
             player.isSprinting = true;
-            // The captured travel holds forward while sprinting; exact input prediction needs that packet state.
-            player.packetStateData.knownInput = new KnownInput(true, false, false, false, false, false, true);
             player.compensatedWorld.updateBlock(new BlockPos(310, 82, -81), BlockIds.SCAFFOLDING.defaultState());
             var runner = player.checkManager.getSimulationProcessor();
             runner.seedStartingVelocity(new Vec3(-0.11329486970119805, 0.11760000228881837, 0.13650000935792939));
@@ -80,7 +80,12 @@ class JavaGlideStopTest {
             var runner = player.checkManager.getSimulationProcessor();
             runner.seedStartingVelocity(Vec3.ZERO);
 
-            runner.onPlayerTickEnd(null);
+            // Production always dispatches a received (non-synthetic) tick end event.
+            runner.onPlayerTickEnd(new PacketReceiveEvent<>(
+                    player.user,
+                    ConnectionPhase.PLAY,
+                    ServerboundPackets.CLIENT_TICK_END,
+                    ServerboundPackets.CLIENT_TICK_END.opaqueValue()));
             assertFalse(player.isGliding);
             assertEquals(Pose.STANDING, player.pose);
         }
@@ -98,12 +103,14 @@ class JavaGlideStopTest {
                     .with(BlockIds.SCAFFOLDING.defaultState(), "waterlogged", "true");
             player.compensatedWorld.updateBlock(BlockPos.containing(start.x, start.y, start.z), wetScaffold);
             // Let the fixture's block-change timing uncertainty expire at client tick boundaries.
-            for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff();
+            for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             var runner = player.checkManager.getSimulationProcessor();
             runner.seedStartingVelocity(Vec3.ZERO);
 
             var result = runner.callPrediction(start, start, false, 0, 0);
-            assertEquals(true, result.getSimulationContext().getWorldData().isInWater());
+            assertEquals(
+                    DesyncStatus.TRUE,
+                    result.getSimulationContext().getWorldData().getInWater());
             assertFalse(result.getSimulationContext().stopsFallFlyingAfterTravel());
             assertTrue(player.isGliding);
         }

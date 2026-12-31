@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.elytra;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.type.PostPredictionListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -15,7 +16,7 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
 @CheckData(name = "ElytraB", stableKey = "cult.elytra.no_jump", description = "Started gliding without jumping")
-public class ElytraB extends Check implements PostPredictionListener {
+public class ElytraB extends Check implements PostPredictionListener, RejectedTickListener {
     private static final Verbose V = Verbose.of("[no release|no jump]");
 
     private boolean glide;
@@ -70,6 +71,11 @@ public class ElytraB extends Check implements PostPredictionListener {
     @CultPacketHandler
     public void onPong(PacketReceiveEvent<ServerboundPong> event, CultPlayer player, ServerboundPong packet) {
         if (!event.isAcceptedTransactionResponse()) return;
+        onUpdate();
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
         onUpdate();
     }
 

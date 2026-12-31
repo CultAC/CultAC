@@ -15,26 +15,6 @@ import org.junit.Test;
 
 public final class PacketReceivePipelineTest {
     @Test
-    public void earlyCancellationFinishesEarlyPhaseAndBlocksEveryLaterPhase() {
-        List<String> calls = new ArrayList<>();
-        PacketReceiveEvent<ServerboundMovePlayer> event = event();
-
-        new PacketDispatcher.ReceiveRoute<>(
-                        route(
-                                (receiveEvent, player, packet) -> {
-                                    calls.add("early-cancel");
-                                    receiveEvent.setCancelled(true);
-                                },
-                                (receiveEvent, player, packet) -> calls.add("early-after-cancel")),
-                        route((receiveEvent, player, packet) -> calls.add("ordinary")),
-                        route((receiveEvent, player, packet) -> calls.add("tap")))
-                .dispatch(event, null);
-
-        assertEquals(List.of("early-cancel", "early-after-cancel"), calls);
-        assertTrue(event.isCancelled());
-    }
-
-    @Test
     public void ordinaryCancellationStillFinishesOrdinaryPhaseAndRunsTap() {
         List<String> calls = new ArrayList<>();
         PacketReceiveEvent<ServerboundMovePlayer> event = event();

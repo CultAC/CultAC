@@ -28,7 +28,10 @@ public final class CheckNames {
     /** The names checks had before any was renamed. */
     public static final int FIRST = 1;
 
-    public static final int LATEST = 4;
+    public static final int LATEST = 5;
+
+    /** The first version whose files are listed by their own names, see {@link #listed}. */
+    private static final int LISTED_BY_ITSELF = 4;
 
     /**
      * {@code config.yml}: the version of the prefix of each check's own settings, of its permission nodes and of the
@@ -38,6 +41,16 @@ public final class CheckNames {
 
     /** {@code punishments.yml}: the version of the names its groups select checks by. */
     public static final String PUNISHMENTS_KEY = "punishment-check-name-version";
+
+    private static final int[] NO_VERSIONS = new int[0];
+    private static final String[] NO_NAMES = new String[0];
+    private static final ClassValue<@Nullable CheckNames> BY_CLASS = new ClassValue<>() {
+        @Override
+        protected @Nullable CheckNames computeValue(Class<?> type) {
+            CheckData data = type.getAnnotation(CheckData.class);
+            return data == null ? null : of(data);
+        }
+    };
 
     private final String latest;
     // Ascending by the last version each former name was held in.
@@ -51,7 +64,12 @@ public final class CheckNames {
     }
 
     public static @NotNull CheckNames of(@NotNull String latest) {
-        return new CheckNames(latest, new int[0], new String[0]);
+        return new CheckNames(latest, NO_VERSIONS, NO_NAMES);
+    }
+
+    /** Cached {@link CheckNames} for the {@link CheckData} annotation declared on {@code type}, or null. */
+    public static @Nullable CheckNames forClass(@NotNull Class<?> type) {
+        return BY_CLASS.get(type);
     }
 
     public static @NotNull CheckNames of(@NotNull CheckData data) {
@@ -93,6 +111,15 @@ public final class CheckNames {
             if (version <= lastVersions[i]) return formerNames[i];
         }
         return latest;
+    }
+
+    /**
+     * The version whose names tell the checks apart in a list of those a file of {@code version} names: version 4's for
+     * each file up to it, else the file's own. A check split off another in a later version is listed with it until the
+     * file takes that version.
+     */
+    public static int listed(int version) {
+        return Math.max(version, LISTED_BY_ITSELF);
     }
 
     /**

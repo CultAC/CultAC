@@ -10,11 +10,14 @@ import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.NoCollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.VoxelShapeCollisionBox;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.IntPredicate;
 
 final class VersionedJavaBlockShapes {
+    private static final int STATE_COUNT = DataTables.defaults().registry().stateCount();
     private static final BlockDefinition DRAGON_HEAD =
             DataTables.defaults().registry().block("minecraft:dragon_head");
     private static final List<ShapeOverride> MOVEMENT_OVERRIDES = List.of(
@@ -26,33 +29,106 @@ final class VersionedJavaBlockShapes {
             movement(DRAGON_HEAD, VersionedJavaBlockShapes::dragonHeadVisual),
             movement(BlockIds.PITCHER_CROP, VersionedJavaBlockShapes::pitcherCropVisual));
 
+    private static final long[][] MOVEMENT_CANDIDATES_BY_VERSION = buildCandidatesByVersion(MOVEMENT_OVERRIDES);
+    private static final long[][] VISUAL_CANDIDATES_BY_VERSION = buildCandidatesByVersion(VISUAL_OVERRIDES);
+
     private VersionedJavaBlockShapes() {}
 
+    static boolean hasMovementOverrides(ClientVersion shapeVersion) {
+        return MOVEMENT_CANDIDATES_BY_VERSION[shapeVersion.ordinal()] != null;
+    }
+
+    static long[] movementCandidateBits(ClientVersion shapeVersion) {
+        return MOVEMENT_CANDIDATES_BY_VERSION[shapeVersion.ordinal()];
+    }
+
     static Optional<CollisionBox> movement(CultPlayer player, int state, int x, int y, int z) {
-        if (!canUseVersionedJavaShape(player, state)) {
+        if (player == null || player.bedrockState != null) {
             return Optional.empty();
         }
         return movement(player.getClientVersion(), state, x, y, z);
     }
 
     static Optional<CollisionBox> visual(CultPlayer player, int state, int x, int y, int z) {
-        if (!canUseVersionedJavaShape(player, state)) {
+        if (player == null || player.bedrockState != null) {
             return Optional.empty();
         }
-        return firstMatch(VISUAL_OVERRIDES, player.getClientVersion(), state, x, y, z);
+        return visual(player.getClientVersion(), state, x, y, z);
+    }
+
+    static Optional<CollisionBox> visual(ClientVersion shapeVersion, int state, int x, int y, int z) {
+        if (state < 0 || state >= STATE_COUNT) {
+            return Optional.empty();
+        }
+        long[] bits = VISUAL_CANDIDATES_BY_VERSION[shapeVersion.ordinal()];
+        if (bits == null || (bits[state >>> 6] & (1L << state)) == 0L) {
+            return Optional.empty();
+        }
+        return firstMatch(VISUAL_OVERRIDES, shapeVersion, state, x, y, z);
     }
 
     // The same Java geometry rules serve Java clients and the sparse Bedrock catalog's baseline.
     // State remains in the server registry; only the requested shape version changes.
     static Optional<CollisionBox> movement(ClientVersion shapeVersion, int state, int x, int y, int z) {
+        if (state < 0 || state >= STATE_COUNT) {
+            return Optional.empty();
+        }
+        long[] bits = MOVEMENT_CANDIDATES_BY_VERSION[shapeVersion.ordinal()];
+        if (bits == null || (bits[state >>> 6] & (1L << state)) == 0L) {
+            return Optional.empty();
+        }
         return firstMatch(MOVEMENT_OVERRIDES, shapeVersion, state, x, y, z);
     }
 
-    private static boolean canUseVersionedJavaShape(CultPlayer player, int state) {
-        return player != null
-                && player.bedrockState == null
-                && state >= 0
-                && player.getClientVersion().isOlderThan(ClientVersion.V_26_3);
+    private static long[][] buildCandidatesByVersion(List<ShapeOverride> overrides) {
+        int[] matchedStates = matchedStates(overrides);
+        ClientVersion[] versions = ClientVersion.values();
+        long[][] byVersion = new long[versions.length][];
+        int wordCount = (STATE_COUNT + 63) >>> 6;
+        List<long[]> unique = new ArrayList<>();
+        for (ClientVersion version : versions) {
+            long[] bits = null;
+            for (int state : matchedStates) {
+                if (firstMatch(overrides, version, state, 0, 0, 0).isPresent()) {
+                    if (bits == null) {
+                        bits = new long[wordCount];
+                    }
+                    bits[state >>> 6] |= 1L << state;
+                }
+            }
+            if (bits != null) {
+                byVersion[version.ordinal()] = internBits(unique, bits);
+            }
+        }
+        return byVersion;
+    }
+
+    private static int[] matchedStates(List<ShapeOverride> overrides) {
+        int[] matched = new int[128];
+        int count = 0;
+        for (int state = 0; state < STATE_COUNT; state++) {
+            for (int i = 0, size = overrides.size(); i < size; i++) {
+                if (overrides.get(i).matches(state)) {
+                    if (count == matched.length) {
+                        matched = Arrays.copyOf(matched, count * 2);
+                    }
+                    matched[count++] = state;
+                    break;
+                }
+            }
+        }
+        return Arrays.copyOf(matched, count);
+    }
+
+    private static long[] internBits(List<long[]> unique, long[] candidate) {
+        for (int i = 0, size = unique.size(); i < size; i++) {
+            long[] existing = unique.get(i);
+            if (Arrays.equals(existing, candidate)) {
+                return existing;
+            }
+        }
+        unique.add(candidate);
+        return candidate;
     }
 
     private static Optional<CollisionBox> firstMatch(
@@ -79,7 +155,8 @@ final class VersionedJavaBlockShapes {
 
     private static Optional<CollisionBox> pitcherCropMovement(
             ClientVersion shapeVersion, int state, int x, int y, int z) {
-        if (!BlockProps.AGE_4.has(state)
+        if (shapeVersion.isNewerThanOrEquals(ClientVersion.V_1_21_5)
+                || !BlockProps.AGE_4.has(state)
                 || BlockProps.AGE_4.value(state) != 0
                 || !BlockProps.DOUBLE_BLOCK_HALF.has(state)
                 || BlockProps.DOUBLE_BLOCK_HALF.value(state) != 0) {
@@ -87,13 +164,13 @@ final class VersionedJavaBlockShapes {
         }
         // Vanilla PitcherCropBlock#getCollisionShape checks AGE first through 1.21.4;
         // from 1.21.5 it checks HALF first, so an upper age-zero crop has no collision.
-        return Optional.of(
-                shapeVersion.isOlderThan(ClientVersion.V_1_21_5)
-                        ? box(x, y, z, 5, -1, 5, 11, 3, 11)
-                        : NoCollisionBox.INSTANCE);
+        return Optional.of(box(x, y, z, 5, -1, 5, 11, 3, 11));
     }
 
     private static Optional<CollisionBox> dragonHeadVisual(ClientVersion shapeVersion, int state, int x, int y, int z) {
+        if (shapeVersion.isNewerThanOrEquals(ClientVersion.V_26_3)) {
+            return Optional.empty();
+        }
         // SkullBlock#getShape uses the ordinary 8-pixel skull through 26.2.
         // 26.3 adds the separate 8.5-pixel-high dragon outline, without changing collision.
         return Optional.of(box(x, y, z, 4, 0, 4, 12, 8, 12));

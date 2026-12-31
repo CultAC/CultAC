@@ -45,7 +45,6 @@ public class BedrockOwnRidingTreePoseCollisionTest {
             var entities = player.compensatedEntities;
             // The boat's box crosses the standing box at head height.
             entities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, AT.add(0, 1.2, 0), 0, 0, 0);
-            entities.getEntity(BOAT).bedrockCollidable = true;
             if (riding) {
                 entities.addEntity(PIG, EntityTypeIds.PIG, AT, 0, 0, 0);
                 entities.addEntity(STRIDER, EntityTypeIds.STRIDER, AT, 0, 0, 0);

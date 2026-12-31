@@ -2,20 +2,24 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.bedrock.prediction.BedrockVerticalCollisionVerdict;
-import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassAfterTravel;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRootGround;
-import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
+import ac.cult.cultac.utils.data.PistonPushes;
+import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
+import ac.cult.cultac.utils.math.Vec3;
 
 public class NoFall implements EngineCheck {
+    private static final VanillaStepProof STEP_PROOF = new VanillaStepProof();
+
     @Override
     public void handleResult(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         BedrockPredictionResult bedrockResult = result.getProfileResult(BedrockPredictionResult.class);
@@ -27,24 +31,32 @@ public class NoFall implements EngineCheck {
         CollideAxisData.CollideResult downCollide = result.getCollideAxisData().getYNeg();
         boolean canCollideDown = downCollide != null && downCollide.isLikelyCollide();
 
-        if (result.getSimulationContext().getVehicle() != null) {
-            handleVehicleResult(player, result);
-            return;
-        }
+        if (result.getSimulationContext().getVehicle() != null) return;
 
         boolean flaggedNoFall = false;
         final NoFallPseudo noFallPseudo = player.checkManager.getNoFallPseudo();
 
-        // From 26.3 the block-entity pass after the travel can hold the packet's last Entity#move, which sets onGround.
-        JavaPassAfterTravel pass = JavaMovementEngine.passAfterTravel(result);
-        boolean passEndsMove = pass != null && pass.result().moved();
-
-        // A forward move's Entity#move set onGround to its own verticalCollisionBelow (1.21.11 Entity.java:739-741),
-        // and sendPosition reports it. Before 1.21.2 the packet can close several unsent ticks.
-        JavaMoveCollision forward = result.getCollideAxisData() instanceof JavaMoveCollision move
-                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
-                ? move
-                : null;
+        PistonPushes pushes = result.getSimulationContext().getWorldData().getPistonPushes();
+        // From 26.3 the shulker box block shoves, and the piston shoves that reach the travel's end, are the packet's
+        // last Entity#move calls, and the last sets onGround; one without a downward move clears it.
+        boolean shoveMayEndMove = pushes != null
+                && (!pushes.getShulkerBoxPush().isEmpty() && !pushes.isShulkerBoxShoveBeforeTravel()
+                        || !pushes.getPistonPush().isEmpty()
+                                && pistonShoveMayClearGround(player, result));
+        ShulkerBoxShoveResult shoveEndsMove = null;
+        if (shoveMayEndMove && pushes.getShulkerBoxShovesAfterTravel() != null) {
+            // The prediction's trace holds what the shoves left, or nothing when none reached the player.
+            MovementTrace trace = result.getValidMovements().getClosestTrace();
+            shoveEndsMove = trace == null ? null : trace.shulkerBoxShove();
+            shoveMayEndMove = shoveEndsMove != null;
+        }
+        if (canCollideDown && !shoveMayEndMove && !result.getSimulationContext().isOnGround()) {
+            CompensatedWorldPistons.Shove pistonShove =
+                    JavaMovementEngine.pistonShoveAfterTravel(player, result, lastResult);
+            shoveMayEndMove = pistonShove != null && !pistonShove.onGround()
+                    || player.compensatedWorld.mayLidPushAfterTravel(
+                            result.getSimulationContext().getToActualPose());
+        }
 
         SimpleCollisionBox valid = result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
         double stuckSpeedY = result.getSimulationContext().getLastStuckSpeed().y;
@@ -53,30 +65,15 @@ public class NoFall implements EngineCheck {
         double travelY = result.getTarget().y - result.getPositionOnlyDelta().y / stuckSpeedY;
         boolean desiredOnGround = canCollideDown;
 
-        if (passEndsMove) {
+        if (shoveEndsMove != null) {
             boolean reported = result.getSimulationContext().isOnGround();
-            if (reported != pass.result().state().onGround()) {
+            if (reported != shoveEndsMove.onGround()) {
                 result.addFlag(noFallPseudo, () -> String.valueOf(reported), 0.1);
                 flaggedNoFall = true;
-            }
-        } else if (forward != null) {
-            boolean reported = result.getSimulationContext().isOnGround();
-            desiredOnGround = forward.verticalCollisionBelow();
-            if (reported != desiredOnGround) {
-                result.addFlag(noFallPseudo, () -> String.valueOf(reported), 0.1);
-                flaggedNoFall = true;
-            } else if (reported
-                    && !endsOnFloor(downCollide, travelY, stuckSpeedY)
-                    && !canStandAtDestination(player, result)) {
-                // The move that collided below ended on the floor it hit. A claim sent from above that floor is not
-                // that move's, and Entity#checkFallDamage would clear the server's fall distance for it.
-                result.addFlag(noFallPseudo, () -> "true", 0.1);
-                flaggedNoFall = true;
-                desiredOnGround = false;
             }
         } else if (result.getSimulationContext().isOnGround()
                 && !endsOnFloor(downCollide, travelY, stuckSpeedY)
-                && !canStandAtDestination(player, result)) {
+                && !STEP_PROOF.canStandAtDestination(player, result, lastResult)) {
             result.addFlag(noFallPseudo, () -> "true", 0.1);
             flaggedNoFall = true;
             desiredOnGround = false;
@@ -84,21 +81,26 @@ public class NoFall implements EngineCheck {
 
         // The player is off the ground and can collide to the ground
         if (!result.getSimulationContext().isOnGround()
-                && !passEndsMove
-                && forward == null
+                && !shoveMayEndMove
                 && canCollideDown
                 && valid.maxY + 0.001 < travelY // And their valid Y is below their actual movement
-                && downCollide.inMovementSpace(stuckSpeedY) + 0.001 >= travelY) { // And they recovered by colliding
+                && (downCollide.inMovementSpace(stuckSpeedY) + 0.001 >= travelY // And they recovered by colliding
+                        || stepsUpFromDownwardMove(result, valid))) {
             result.addFlag(noFallPseudo, () -> "false", 0.1);
             flaggedNoFall = true;
         }
 
         double validY = result.getAcceptedClosestToTarget().y;
         double targetY = result.getTarget().y;
-        // > 0 resets fall damage, we must protect against this
+        // > 0 resets fall damage, except for a player on a floor that rises by rounding alone, such as a floating boat.
+        double heldRise = desiredOnGround
+                        && result.getSimulationContext().isOnGround()
+                        && result.getSimulationContext().getLastOnGround() == DesyncStatus.TRUE
+                ? SimpleCollisionBox.COLLISION_EPSILON
+                : 0.0D;
         boolean sent = player.checkManager.getSimulationProcessor().isPredictingReportedMove();
         if (validY <= 0
-                && targetY > 0
+                && targetY > heldRise
                 && (sent || !result.getSimulationContext().isOnGround())) {
             result.addFlag(
                     noFallPseudo,
@@ -110,22 +112,30 @@ public class NoFall implements EngineCheck {
         }
 
         if (flaggedNoFall) {
-            result.setDesiredOnGround(passEndsMove ? pass.result().state().onGround() : desiredOnGround);
+            result.setDesiredOnGround(desiredOnGround);
         }
     }
 
     /**
-     * From 1.21.4 ServerboundMoveVehiclePacket#fromEntity reports the root's Entity#onGround after its tick, and
-     * ServerGamePacketListenerImpl#handleMoveVehicle applies it to the root's ground and fall damage.
+     * Whether a piston shove without a downward move may be the reported move's last. The travel ends at the reported
+     * end less the position-only shove, inside the movement threshold LocalPlayer#sendPosition withholds, and
+     * Player#tick sets the pose there before the shoves.
      */
-    private static void handleVehicleResult(CultPlayer player, PredictionResult result) {
-        if (!player.packetStateData.vehicleMovementOnGroundPresent) return;
-        Boolean moved = JavaRootGround.after(player, result);
-        if (moved == null) return;
-        boolean reported = player.packetStateData.vehicleMovementReportedOnGround;
-        if (reported == moved || VehiclePredictionRunner.groundFollowsClockLerpedBorder(player, result)) return;
-        result.addFlag(player.checkManager.getListener(NoFallPseudo.class), () -> String.valueOf(reported), 0.1);
-        result.setDesiredOnGround(moved);
+    public static boolean pistonShoveMayClearGround(CultPlayer player, PredictionResult result) {
+        Vec3 shoved = ExternalMovementUncertainty.shoveAfterTravel(player, result);
+        SimpleCollisionBox reported = ExternalMovementUncertainty.reportedBoxAfterTravel(player, result);
+        SimpleCollisionBox travelled = reported.copy().offset(-shoved.x, -shoved.y, -shoved.z).expand(-2.0E-4);
+        return player.compensatedWorld.pistons.shovesWithoutDownwardMove(travelled, reported);
+    }
+
+    /**
+     * A travel above the floor it could land on, and above every Y the player requested, that only Entity#collide's
+     * step-up explains. Every requested Y is downward, so the step follows a collision that stopped the downward move:
+     * Entity#move sets verticalCollisionBelow, then onGround, and Entity#checkFallDamage lands the fall. A client that
+     * reports this move airborne skips that landing on the server, which then resets the fall for the upward move.
+     */
+    private static boolean stepsUpFromDownwardMove(PredictionResult result, SimpleCollisionBox valid) {
+        return result.getValidMovements().isCanStep() && valid.maxY < 0.0D;
     }
 
     /**
@@ -149,14 +159,5 @@ public class NoFall implements EngineCheck {
             result.addFlag(
                     player.checkManager.getListener(NoFallPseudo.class), () -> "manufactured_non_collision", 0.1D);
         }
-    }
-
-    /** A block, or an entity at any position the client may hold it, directly under the destination box. */
-    private static boolean canStandAtDestination(CultPlayer player, PredictionResult result) {
-        SimpleCollisionBox destination = result.getSimulationContext().getToCubeCollision();
-        return player.checkManager
-                .getSimulationProcessor()
-                .getStepCollisionMemo()
-                .collidesDirectlyBelow(player, destination);
     }
 }

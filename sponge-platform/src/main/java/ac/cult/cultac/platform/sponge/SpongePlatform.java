@@ -7,6 +7,7 @@ import ac.cult.cultac.platform.vanilla.VanillaLoader;
 import ac.cult.cultac.platform.vanilla.VanillaPermissions;
 import ac.cult.reload.api.HostContext;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.server.MinecraftServer;
@@ -28,7 +29,7 @@ final class SpongePlatform extends VanillaLoader {
         @Override
         public @Nullable PlatformPlugin getPlugin(String name) {
             return Sponge.pluginManager()
-                    .plugin(name.toLowerCase(java.util.Locale.ROOT))
+                    .plugin(name.toLowerCase(Locale.ROOT))
                     .map(Entry::new)
                     .orElse(null);
         }

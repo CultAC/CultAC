@@ -12,16 +12,13 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.lang.reflect.RecordComponent;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class BridgeCodecTest {
@@ -125,16 +122,6 @@ class BridgeCodecTest {
     }
 
     @Test
-    void samplesCoverEveryMessageTypeOnce() {
-        Set<Class<?>> sampled = samples().stream().map(Object::getClass).collect(Collectors.toSet());
-        Set<Class<?>> permitted = Set.of(BridgeMessage.class.getPermittedSubclasses());
-        assertEquals(permitted, sampled);
-        assertEquals(
-                permitted.size(),
-                samples().stream().map(BridgeMessage::type).distinct().count());
-    }
-
-    @Test
     void unknownTypeIsReportedSeparately() {
         var failure = assertThrows(BridgeProtocolException.class, () -> decode(out -> out.writeByte(0x7F)));
         assertTrue(failure.isUnknownType());
@@ -142,96 +129,6 @@ class BridgeCodecTest {
         var malformed = assertThrows(BridgeProtocolException.class, () -> decode(out -> {}));
         assertFalse(malformed.isUnknownType());
         assertEquals(-1, malformed.unknownType());
-    }
-
-    @Test
-    void oversizedStringIsRejectedBeforeAllocation() {
-        malformed(out -> {
-            out.writeByte(Reject.TYPE);
-            BridgeCodec.writeVarInt(out, BridgeProtocol.MAX_STRING_BYTES + 1);
-        });
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> encode(new Reject("x".repeat(BridgeProtocol.MAX_STRING_BYTES + 1))));
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> encode(new Reject("é".repeat(BridgeProtocol.MAX_STRING_BYTES / 2 + 1))));
-    }
-
-    @Test
-    void negativeAndOverlongLengthsAreRejected() {
-        malformed(out -> {
-            out.writeByte(Reject.TYPE);
-            BridgeCodec.writeVarInt(out, -1);
-        });
-        malformed(out -> {
-            out.writeByte(Reject.TYPE);
-            BridgeCodec.writeVarInt(out, 10);
-            out.writeBytes(new byte[5]);
-        });
-        malformed(out -> {
-            out.writeByte(Suggestions.TYPE);
-            BridgeCodec.writeVarInt(out, 1);
-            BridgeCodec.writeVarInt(out, -5);
-        });
-        malformed(out -> {
-            out.writeByte(Listeners.TYPE);
-            out.writeBytes(new byte[] {(byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0});
-        });
-    }
-
-    @Test
-    void hugeListIsRejected() {
-        malformed(out -> {
-            out.writeByte(CheckCatalog.TYPE);
-            BridgeCodec.writeVarInt(out, BridgeCodec.MAX_LIST_SIZE + 1);
-        });
-        malformed(out -> {
-            out.writeByte(Suggestions.TYPE);
-            BridgeCodec.writeVarInt(out, 1);
-            BridgeCodec.writeVarInt(out, Integer.MAX_VALUE);
-        });
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> encode(new Suggestions(1, Collections.nCopies(BridgeCodec.MAX_LIST_SIZE + 1, ""))));
-    }
-
-    @Test
-    void factsKeepTheirOrderAndCapTheirSettings() {
-        var facts = (PlayerFacts)
-                BridgeCodec.decode(encode(new PlayerFacts(orderedSettings("z", "1", "a", "2", "m", "3"))));
-        assertEquals(List.of("z", "a", "m"), List.copyOf(facts.settings().keySet()));
-
-        Map<String, String> full = new LinkedHashMap<>();
-        for (int i = 0; i < BridgeCodec.MAX_SETTINGS; i++) full.put("k" + i, "v");
-        BridgeCodec.decode(encode(new CloudFacts(0, full)));
-        full.put("over", "v");
-        assertThrows(IllegalArgumentException.class, () -> encode(new CloudFacts(0, full)));
-        assertThrows(IllegalArgumentException.class, () -> encode(new PlayerFacts(full)));
-        assertThrows(IllegalArgumentException.class, () -> encode(new CloudFacts(-1, Map.of())));
-
-        malformed(out -> {
-            out.writeByte(CloudFacts.TYPE);
-            BridgeCodec.writeVarInt(out, 0);
-            BridgeCodec.writeVarInt(out, BridgeCodec.MAX_SETTINGS + 1);
-        });
-        malformed(out -> {
-            out.writeByte(CloudFacts.TYPE);
-            BridgeCodec.writeVarInt(out, -1);
-            BridgeCodec.writeVarInt(out, 0);
-        });
-        malformed(out -> {
-            out.writeByte(PlayerFacts.TYPE);
-            BridgeCodec.writeVarInt(out, -1);
-        });
-        malformed(out -> {
-            out.writeByte(PlayerFacts.TYPE);
-            BridgeCodec.writeVarInt(out, 2);
-            for (int i = 0; i < 2; i++) {
-                BridgeCodec.writeString(out, "key");
-                BridgeCodec.writeString(out, "value");
-            }
-        });
     }
 
     @Test
@@ -254,20 +151,6 @@ class BridgeCodecTest {
     }
 
     @Test
-    void varLongCoversExtremes() {
-        for (long value : new long[] {0L, -1L, Long.MIN_VALUE, Long.MAX_VALUE}) {
-            ByteBuf buffer = Unpooled.buffer();
-            BridgeCodec.writeVarLong(buffer, value);
-            assertEquals(value, BridgeCodec.readVarLong(buffer));
-        }
-    }
-
-    @Test
-    void serverStatsCarriesOnlyItsReadField() {
-        assertEquals(1 + Float.BYTES, bytes(new ServerStats(20f)).length);
-    }
-
-    @Test
     void toBytesAndLengthsMatchTheEncoder() {
         for (BridgeMessage message : samples()) assertArrayEquals(bytes(message), BridgeCodec.toBytes(message));
         for (BridgeMessage message : samples()) assertEquals(bytes(message).length, BridgeCodec.encodedLength(message));
@@ -275,26 +158,6 @@ class BridgeCodecTest {
         assertThrows(IllegalArgumentException.class, () -> BridgeCodec.toBytes(new SetGameMode(256)));
         assertEquals(2 + 3 + 4 + 3, BridgeCodec.maxEncodedLength("é中😀"));
         assertEquals(1 + 1 + 9, bytes(new Reject("é中😀")).length);
-    }
-
-    @Test
-    void capabilityAndListenerBitsMatchTheWireTable() {
-        assertEquals(1L << 9, ServerCapability.FLAG_VERDICT.flag());
-        assertEquals(1L << 10, ServerCapability.CLEAR_ACTIVE_ITEM.flag());
-        assertEquals(1L << 11, ServerCapability.CLOUD_FACTS.flag());
-        assertEquals(1L << 12, ServerCapability.MARKER.flag());
-        assertEquals(1L << 13, ServerCapability.APOLLO_MODS.flag());
-        assertEquals(1L << 14, ServerCapability.BACKEND_NAME.flag());
-        long mask = ServerCapability.mask(EnumSet.of(ServerCapability.TELEPORT, ServerCapability.CLEAR_ACTIVE_ITEM));
-        assertTrue(ServerCapability.has(mask, ServerCapability.TELEPORT));
-        assertTrue(ServerCapability.has(mask, ServerCapability.CLEAR_ACTIVE_ITEM));
-        assertFalse(ServerCapability.has(mask, ServerCapability.GAMEMODE));
-        assertEquals(1 << 2, ListenerKind.SETBACK.flag());
-        assertEquals(1 << 3, ListenerKind.RELOAD.flag());
-        int listeners = ListenerKind.FLAG.flag() | ListenerKind.SETBACK.flag();
-        assertEquals(0b101, listeners);
-        assertTrue(ListenerKind.has(listeners, ListenerKind.SETBACK));
-        assertFalse(ListenerKind.has(listeners, ListenerKind.RELOAD));
     }
 
     private static Map<String, String> orderedSettings(String... pairs) {

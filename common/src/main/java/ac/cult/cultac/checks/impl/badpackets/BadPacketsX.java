@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.type.CameraDetachListener;
 import ac.cult.cultac.checks.type.PostPredictionListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.packet.DecodedPacketReliability;
@@ -18,7 +19,8 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
         stableKey = "cult.badpackets.extra_input_actions",
         description = "Sent duplicate sneak or sprint input actions before the next movement packet",
         experimental = true)
-public class BadPacketsX extends Check implements PostPredictionListener, CameraDetachListener {
+public class BadPacketsX extends Check
+        implements PostPredictionListener, CameraDetachListener, RejectedTickListener {
     private boolean sprint;
     private boolean sneak;
     private int flags;
@@ -89,6 +91,11 @@ public class BadPacketsX extends Check implements PostPredictionListener, Camera
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             sprint = sneak = false;
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        sprint = sneak = false;
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick

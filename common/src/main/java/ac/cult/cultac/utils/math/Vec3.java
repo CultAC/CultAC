@@ -1,6 +1,5 @@
 package ac.cult.cultac.utils.math;
 
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.value.Direction;
 
 /**
@@ -16,6 +15,15 @@ public class Vec3 {
         this.x = x;
         this.y = y;
         this.z = z;
+    }
+
+    public static Vec3 of(double x, double y, double z) {
+        return (Double.doubleToRawLongBits(x)
+                        | Double.doubleToRawLongBits(y)
+                        | Double.doubleToRawLongBits(z))
+                == 0L
+                ? ZERO
+                : new Vec3(x, y, z);
     }
 
     public Vec3 add(Vec3 other) {
@@ -97,14 +105,17 @@ public class Vec3 {
         return new Vec3(x * cos + z * sin, y, z * cos - x * sin);
     }
 
-    /** Vec3's Mth rotations use the receiving Java client's lookup table. */
-    public Vec3 xRot(ClientVersion version, float radians) {
-        float cos = VanillaMath.cos(version, radians), sin = VanillaMath.sin(version, radians);
+    /** {@link #xRot(float)} through the Mth table of a Java client from 26.4, which rounds its index. */
+    public Vec3 xRot(float radians, boolean roundedMth) {
+        if (!roundedMth) return xRot(radians);
+        float cos = VanillaMath.roundedCos(radians), sin = VanillaMath.roundedSin(radians);
         return new Vec3(x, y * cos + z * sin, z * cos - y * sin);
     }
 
-    public Vec3 yRot(ClientVersion version, float radians) {
-        float cos = VanillaMath.cos(version, radians), sin = VanillaMath.sin(version, radians);
+    /** {@link #yRot(float)} through the Mth table of a Java client from 26.4, which rounds its index. */
+    public Vec3 yRot(float radians, boolean roundedMth) {
+        if (!roundedMth) return yRot(radians);
+        float cos = VanillaMath.roundedCos(radians), sin = VanillaMath.roundedSin(radians);
         return new Vec3(x * cos + z * sin, y, z * cos - x * sin);
     }
 

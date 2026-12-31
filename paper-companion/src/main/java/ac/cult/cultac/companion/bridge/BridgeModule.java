@@ -1,5 +1,6 @@
 package ac.cult.cultac.companion.bridge;
 
+import ac.cult.cultac.bridge.protocol.ServerCapability;
 import io.papermc.paper.configuration.GlobalConfiguration;
 import java.nio.charset.StandardCharsets;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -45,8 +46,18 @@ public final class BridgeModule {
                     .warning("The secret in plugins/CultAC-Companion/config.yml is shorter than " + MIN_SECRET_BYTES
                             + " bytes; use a long random value");
         }
-        PaperBridge bridge =
-                PaperBridge.start(plugin, key, plugin.getLogger(), config.getBoolean("debug", false), true);
+        boolean lobby = config.getBoolean("lobby", false);
+        if (lobby) {
+            plugin.getLogger()
+                    .info("This server is a lobby: the CultAC proxy does not simulate, check or record players here");
+        }
+        PaperBridge bridge = PaperBridge.start(
+                plugin,
+                key,
+                plugin.getLogger(),
+                config.getBoolean("debug", false),
+                true,
+                lobby ? ServerCapability.LOBBY.flag() : 0);
         if (bridge == null) return DISABLED;
         running = bridge;
         plugin.getLogger()

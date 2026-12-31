@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextReplacementConfig;
 import net.kyori.adventure.text.event.ClickEvent;
+import org.jetbrains.annotations.Nullable;
 
 /** Makes a check's name in an alert run {@code /cult info check} for it when clicked. */
 final class CheckNameLink {
@@ -25,22 +26,27 @@ final class CheckNameLink {
 
     /** {@code alert} with the check's shown name, wherever it stands as a word, linked to its explanation. */
     static Component link(Component alert, Check check) {
-        String latest = check.getLatestName();
-        String shown = check.getDisplayName();
-        if (latest == null || shown == null || shown.isBlank()) return alert;
-        String name = query(check, latest);
+        return link(alert, check, null);
+    }
+
+    /** {@link #link(Component, Check)} for an alert that names {@code cloudCheck}, an exact cloud check or null. */
+    static Component link(Component alert, Check check, @Nullable String cloudCheck) {
+        String name = query(check);
+        String shown = cloudCheck != null ? cloudCheck : check.getDisplayName();
+        if (name == null || shown == null || shown.isBlank()) return alert;
         Key key = new Key(name, shown, CloudCommandService.command("info check " + name));
         return LINKS.computeIfAbsent(key, CheckNameLink::replacement)
                 .map(replacement -> linkText(alert, replacement))
                 .orElse(alert);
     }
 
-    // Two checks an older name version names alike still each link to their own explanation.
-    private static String query(Check check, String latest) {
-        String name = check.getCheckName();
-        if (name == null) return latest;
+    // Two checks the file names alike and lists apart still each link to their own explanation.
+    private static @Nullable String query(Check check) {
         ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
-        return CheckCatalog.query(name, latest, CheckNames.version(config, CheckNames.CONFIG_KEY));
+        int nameVersion = CheckNames.version(config, CheckNames.CONFIG_KEY);
+        String name = check.getCheckName();
+        String listed = check.nameIn(CheckNames.listed(nameVersion));
+        return name == null || listed == null ? listed : CheckCatalog.query(name, listed, nameVersion);
     }
 
     private static Component linkText(Component component, TextReplacementConfig replacement) {

@@ -11,16 +11,19 @@ Punishments:
   Simulation:
     # ¿Después de cuantos segundos deberíamos quitar una violación?
     remove-violations-after: 300
+    # Opcional, "minimum-checks: 2": los comandos de consola solo se ejecutan si las violaciones vienen de 2 comprobaciones distintas
     # Esta sección incluirá todas las comprobaciones con el nombre
     # Para excluir una comprobación que de otro modo coincidiría, pon un signo de exclamación en frente del nombre
     # Por ejemplo: !BadPacketsN
+    # "=Nombre" incluye solo la comprobación con exactamente ese nombre, "!=Nombre" excluye solo esa
+    # "=cloud:AimAssist 1" incluye solo las flags de la nube de esa comprobación, con su nombre en el panel
+    # "=Nombre", "!=Nombre", "=cloud:" y minimum-checks solo funcionan con punishment-check-name-version: 5
     checks:
       - "Simulation"
       - "BedrockMovement"
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     # Límite:Intervalo Comando
     #
     # Por ejemplo, para expulsar al jugador con el mensaje "movimiento incorrecto!" después de 100 violaciones sin intervalo:
@@ -107,6 +110,15 @@ Punishments:
       - "1:1 [log]"
       - "20:10 [webhook]"
       - "20:10 [proxy]"
+  Crystal:
+    remove-violations-after: 300
+    checks:
+      - "Crystal"
+    commands:
+      - "10:5 [alert]"
+      - "1:1 [log]"
+      - "20:10 [webhook]"
+      - "20:10 [proxy]"
   Combat:
     remove-violations-after: 300
     checks:
@@ -146,7 +158,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 6

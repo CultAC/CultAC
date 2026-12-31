@@ -12,16 +12,19 @@ Punishments:
   Simulation:
     # Через скільки секунд порушення має бути видалене?
     remove-violations-after: 300
+    # Необов'язково, "minimum-checks: 2": консольні команди виконуються, лише якщо порушення від 2 різних перевірок
     # Ця секція охоплює всі перевірки, назва яких містить вказане ім'я.
     # Щоб виключити перевірку, яка інакше потрапила б сюди, поставте знак оклику перед її назвою
     # Наприклад, !BadPacketsN
+    # "=Назва" охоплює лише перевірку з точно такою назвою, "!=Назва" виключає лише її
+    # "=cloud:AimAssist 1" охоплює лише хмарні флаги цієї перевірки, названої як у хмарній панелі
+    # "=Назва", "!=Назва", "=cloud:" і minimum-checks працюють лише з punishment-check-name-version: 5
     checks:
       - "Simulation"
       - "BedrockMovement"
       - "GroundSpoof"
       - "Timer"
       - "NoFall"
-      - "Phase"
     # Поріг:Інтервал Команда
     #
     # N — кількість активних порушень, потрібна для виконання команди.
@@ -111,6 +114,15 @@ Punishments:
       - "1:1 [log]"
       - "20:10 [webhook]"
       - "20:10 [proxy]"
+  Crystal:
+    remove-violations-after: 300
+    checks:
+      - "Crystal"
+    commands:
+      - "10:5 [alert]"
+      - "1:1 [log]"
+      - "20:10 [webhook]"
+      - "20:10 [proxy]"
   Combat:
     remove-violations-after: 300
     checks:
@@ -129,7 +141,7 @@ Punishments:
     commands:
       - "20:40 [alert]"
       - "1:1 [log]"
-  # Знахідки Gladiator Cloud, кожна — одне порушення. Додайте сюди свою команду бану або кіку, щоб карати за них.
+  # Стабільні хмарні перевірки можуть запускати команди. Експериментальні лише надсилають сповіщення та ведуть журнал.
   Cloud:
     remove-violations-after: 1800
     checks:
@@ -150,7 +162,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 6

@@ -24,6 +24,10 @@ def collect(sandbox: Path, destination: Path, suite: str) -> None:
     }[suite]
     workspace = sandbox / 'workspace'
     destination.mkdir(parents=True, exist_ok=True)
+    # The trusted host's flake classification sits outside the container's mounts.
+    flakes = sandbox / 'smoketest-flakes.tsv'
+    if not flakes.is_symlink() and flakes.is_file() and flakes.stat().st_size <= MAX_FILE_BYTES:
+        shutil.copyfile(flakes, destination / flakes.name)
     count = total = 0
     for relative in roots:
         source = workspace / relative

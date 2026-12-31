@@ -34,6 +34,9 @@ it is installed on.
    without the companion is logged once as `No CultAC companion answered on <server>; server-side features stay off
    there until a later join reaches one`.
 
+`lobby: true` in the companion config marks the server as a [lobby](../docs/lobby-servers.md), where the proxy runs only
+its protection against crash and exploit packets. It is read at startup.
+
 `debug: true` in the companion config logs the bridge handshake and the bridge messages the backend receives.
 
 ## Behind the CultAC Geyser extension
@@ -58,7 +61,7 @@ opens one bridge session per Bedrock player each time the server puts that playe
 
 ## Fabric and Sponge
 
-`fabric-companion/build/libs/CultAC-companion-fabric.jar` (Fabric 26.2, 26.3 or 26.4 with Fabric API, in `mods/`) and
+`fabric-companion/build/libs/CultAC-companion-fabric.jar` (Fabric 26.2 or 26.3 with Fabric API, in `mods/`) and
 `sponge-companion/build/libs/CultAC-companion-sponge.jar` (Sponge API 20, in `mods/`) are the companion for those
 servers. They refuse to start next to the CultAC mod or plugin.
 
@@ -84,8 +87,8 @@ servers. They refuse to start next to the CultAC mod or plugin.
   CultAC commands as the proxy console (including `/cult reload` and `/cult sendalert`) or as any player connected to
   that backend with that player's proxy permissions, cancel flags and punishments for players on that backend, and
   see the checks and flags of those players. The loader's `/cult update`, `/cult devswap` and `/cult runtimes`, and
-  the cloud upload's `/cult cloud`, `/cult findings`, `/cult top` and `/cult label`, are refused from a backend for
-  every sender. Set a separate `bridge.secret` (step 2) to limit bridging to the
+  the cloud upload's `/cult cloud`, `/cult findings`, `/cult top`, `/cult label` and `/cult capture`, are refused
+  from a backend for every sender. Set a separate `bridge.secret` (step 2) to limit bridging to the
   backends you configure with it. Every backend the proxy connects to receives a handshake it can check guesses
   against offline, so that secret must be long and random; both sides warn when it is shorter than 16 bytes.
 - The proxy limits the rate of command, suggestion and alert-toggle messages from each bridged connection, with
@@ -100,12 +103,13 @@ servers. They refuse to start next to the CultAC mod or plugin.
 |---|---|---|
 | `/cult spectate` and `/cult stopspectating` (also across servers) | no | yes |
 | `/cult debug validationblock` (a real server block) | no | yes |
-| Punishment commands that only exist on the backend | no | yes (run on the backend console) |
+| Punishment commands that only exist on the backend | no | yes (run on the backend console; a ban of a player who left runs on another backend that has the command) |
 | `%tps%` in alerts | NaN | the backend's TPS |
 | Grim API for plugins on the backend | no | yes (see below) |
 | `/cult` from the backend console, RCON and plugins dispatching as the console | no | yes |
 | Backend plugins cancelling `FlagEvent` / `CommandExecuteEvent` | no | yes |
 | Staff commands find a player by the name the backend gives them | no | yes |
+| Skip checks on a [lobby server](../docs/lobby-servers.md) | no | with `lobby: true` |
 
 Block, inventory and item-use resyncs and NoSlow run on the proxy from the client's and backend's packets alone, with
 or without the companion. With it, a definite NoSlow flag also ends the item use on the backend.

@@ -33,6 +33,12 @@ import org.jetbrains.annotations.Nullable;
 
 /** One player's bridge to the companion on one backend connection; all mutable state is confined to its loop. */
 public final class ProxyBridgeSession implements BridgeSession {
+    /** An encoded message, and what to run when it is dropped before the connection took it. */
+    private record Frame(byte[] bytes, Runnable dropped) {}
+
+    /** For a frame whose sender does not ask whether it went out. */
+    private static final Runnable UNTOLD = () -> {};
+
     public static final long HELLO_RETRY_MILLIS = 500;
     /** HELLO resends after the first, each waiting twice as long as the one before. */
     public static final int HELLO_RETRIES = 3;
@@ -54,7 +60,7 @@ public final class ProxyBridgeSession implements BridgeSession {
     private final long readyTimeoutMillis;
     private final ArrayDeque<BridgeMessage> queue = new ArrayDeque<>();
     /** Encoded frames waiting for the client's tick end, in write order. */
-    private final ArrayDeque<byte[]> held = new ArrayDeque<>();
+    private final ArrayDeque<Frame> held = new ArrayDeque<>();
 
     private boolean releaseAtTickEnd;
     private @Nullable ScheduledFuture<?> holdTimeout;
@@ -192,8 +198,23 @@ public final class ProxyBridgeSession implements BridgeSession {
     @Override
     public CompletableFuture<@Nullable BridgeMessage> exchange(
             IntFunction<BridgeMessage> withRequestId, long timeoutMillis) {
+        return exchange(withRequestId, timeoutMillis, false);
+    }
+
+    @Override
+    public CompletableFuture<@Nullable BridgeMessage> exchangeNow(
+            IntFunction<BridgeMessage> withRequestId, long timeoutMillis) {
+        return exchange(withRequestId, timeoutMillis, true);
+    }
+
+    private CompletableFuture<@Nullable BridgeMessage> exchange(
+            IntFunction<BridgeMessage> withRequestId, long timeoutMillis, boolean now) {
         var future = new CompletableFuture<@Nullable BridgeMessage>();
         boolean accepted = onLoop(() -> {
+            if (now && !(state == State.READY && backend.inPlay())) {
+                future.completeExceptionally(notWritten());
+                return;
+            }
             if (state == State.CLOSED) {
                 future.complete(null);
                 return;
@@ -214,10 +235,26 @@ public final class ProxyBridgeSession implements BridgeSession {
                             timeoutMillis,
                             TimeUnit.MILLISECONDS);
             pending.put(id, new Pending(future, timeout));
-            send(message);
+            if (!now) {
+                send(message);
+                return;
+            }
+            flush();
+            write(message, () -> {
+                pending.remove(id);
+                timeout.cancel(false);
+                future.completeExceptionally(notWritten());
+            });
         });
-        if (!accepted) future.complete(null);
+        if (!accepted) {
+            if (now) future.completeExceptionally(notWritten());
+            else future.complete(null);
+        }
         return future;
+    }
+
+    private IllegalStateException notWritten() {
+        return new IllegalStateException("The bridge to " + serverName + " is not open");
     }
 
     @Override
@@ -353,12 +390,17 @@ public final class ProxyBridgeSession implements BridgeSession {
     }
 
     private void write(BridgeMessage message) {
+        write(message, UNTOLD);
+    }
+
+    private void write(BridgeMessage message, Runnable dropped) {
         byte[] frame;
         try {
             frame = BridgeCodec.toBytes(message);
         } catch (IllegalArgumentException unencodable) {
             service.warn("Dropping bridge message type " + message.type() + " for " + playerId + ": "
                     + unencodable.getMessage());
+            dropped.run();
             return;
         }
         if (frame.length > BridgeFrames.MAX_BACKEND_FRAME_BYTES) {
@@ -368,14 +410,15 @@ public final class ProxyBridgeSession implements BridgeSession {
                         + playerId + " on " + serverName + "; backends accept at most "
                         + BridgeFrames.MAX_BACKEND_FRAME_BYTES);
             }
+            dropped.run();
             return;
         }
-        if (held.isEmpty() && !backend.midClientTick()) writeFrame(frame);
-        else hold(frame);
+        if (held.isEmpty() && !backend.midClientTick()) writeFrame(new Frame(frame, dropped));
+        else hold(new Frame(frame, dropped));
     }
 
     /** Keeps {@code frame} for right after the client's tick end, and at most {@link #HOLD_MILLIS}. */
-    private void hold(byte[] frame) {
+    private void hold(Frame frame) {
         if (held.size() >= QUEUE_LIMIT) release();
         held.addLast(frame);
         if (holdTimeout == null) {
@@ -395,20 +438,25 @@ public final class ProxyBridgeSession implements BridgeSession {
         holdTimeout = null;
         while (!held.isEmpty()) {
             if (!backend.inPlay()) {
-                held.clear();
+                dropHeld();
                 return;
             }
             writeFrame(held.pollFirst());
         }
     }
 
-    private void writeFrame(byte[] frame) {
+    private void writeFrame(Frame frame) {
         try {
-            backend.write(frame);
+            backend.write(frame.bytes());
         } catch (IllegalStateException disconnected) {
-            held.clear();
+            frame.dropped().run();
+            dropHeld();
             closeNow(null);
         }
+    }
+
+    private void dropHeld() {
+        while (!held.isEmpty()) held.pollFirst().dropped().run();
     }
 
     /** {@code notify} non-null sends CLOSE when the companion has seen AUTH and the backend is still in PLAY. */
@@ -420,6 +468,11 @@ public final class ProxyBridgeSession implements BridgeSession {
         cancel(helloRetry);
         cancel(readyTimeout);
         queue.clear();
+        held.removeIf(frame -> {
+            if (frame.dropped() == UNTOLD) return false;
+            frame.dropped().run();
+            return true;
+        });
         for (var request : pending.values()) {
             request.timeout().cancel(false);
             request.future().complete(null);

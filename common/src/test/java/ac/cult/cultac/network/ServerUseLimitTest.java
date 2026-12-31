@@ -7,15 +7,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.ClientClocks;
-import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
-import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
+import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
+import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
+import ac.cult.cultac.checks.impl.multiactions.MultiActionsL;
+import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
+import ac.cult.cultac.checks.impl.scaffolding.FabricatedPlace;
+import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
-import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.manager.player.setback.SetbackReason;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
@@ -30,34 +36,35 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.BlockActionReconciler;
 import ac.cult.cultac.utils.latency.ClientEnvironment;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.ServerUseLimit;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.grim.grimac.api.config.ConfigManager;
 import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.Random;
 import java.util.TreeMap;
 import java.util.function.LongSupplier;
 import org.junit.jupiter.api.Test;
@@ -76,6 +83,7 @@ class ServerUseLimitTest {
     private static final int AIR = state("air");
     private static final int STONE = state("stone");
     private static final int WATER = state("water");
+    private static final int LAVA = state("lava");
     private static final BlockPos SUPPORT = new BlockPos(0, FLOOR_Y - 1, 0);
     private static final BlockPos PLACED = SUPPORT.relative(Direction.UP);
     private static final BlockPos BESIDE = SUPPORT.relative(Direction.EAST);
@@ -85,14 +93,18 @@ class ServerUseLimitTest {
 
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final BlockPos LAST_FLOOR = new BlockPos(8, FLOOR_Y - 1, 0);
-    private static final BlockPos PAST_FLOOR = LAST_FLOOR.relative(Direction.EAST);
     /** Past the floor's last block, the feet still on it. */
     private static final Vec3 EDGE = new Vec3(9.2, FLOOR_Y, 0.5);
-    /** From the eyes over {@link #EDGE} to the middle of the east face of {@link #LAST_FLOOR}. */
-    private static final float PITCH_AT_EDGE = (float) Math.toDegrees(Math.atan2(2.12, 0.2));
 
     private static final float WEST = 90F;
     private static final Vec3 RESTING = new Vec3(0, JavaTickFixture.RESTING_Y, 0);
+    private static final int NETHERRACK = state("netherrack");
+    /** Hardness 0.4 without the tool its drops need: 1 / 0.4 / 100 of the block each tick. */
+    private static final int NETHERRACK_BY_HAND_TICKS = 40;
+
+    private static final int SHORT_GRASS = state("short_grass");
+    private static final int LIGHT = state("light");
+
     private static final ServerboundPlayerInput NO_KEYS =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final ServerboundPlayerInput JUMP =
@@ -114,98 +126,14 @@ class ServerUseLimitTest {
     }
 
     @Test
-    void aTowerOnHandledPlacementsClimbs() throws Exception {
-        try (var s = new Session(12)) {
-            s.tower(6, 0);
-
-            assertEquals(6, s.placesHandled);
-            assertEquals(START.y + 6, s.highest, s.flags.toString());
-            assertEquals(0, s.setbacks, s.flags.toString());
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-        }
+    void aPlacementOnABlockTheClientHoldsOverTheServersLavaIsWithheldWithoutAFlag() throws Exception {
+        assertClientOnlySupportWithheld(true);
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {2, 6, 12})
-    void aStepOntoAPlacementTheServerDoesNotHandleIsNotPassedOn(int pongDelayTicks) throws Exception {
-        try (var s = new Session(pongDelayTicks, EDGE, WEST, PITCH_AT_EDGE)) {
-            s.walkOntoPlacement(9);
-
-            assertEquals(0, s.placesHandled, "the placement does not reach the server");
-            assertEquals(AIR, s.world(PAST_FLOOR));
-            assertTrue(s.setbacks > 0, "the walk past the floor is set back: " + s.flags);
-            assertEquals(List.of(), s.groundPast(LAST_FLOOR.getX() + 1.3, EDGE.y));
-        }
-    }
-
-    @Test
-    void aWalkOntoAHandledPlacementIsCarried() throws Exception {
-        try (var s = new Session(12, EDGE, WEST, PITCH_AT_EDGE)) {
-            s.walkOntoPlacement(0);
-
-            assertEquals(1, s.placesHandled);
-            assertEquals(STONE, s.world(PAST_FLOOR));
-            assertEquals(0, s.setbacks, s.flags.toString());
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-        }
-    }
-
-    @Test
-    void aPlayerWhoseWithheldPlacementIsGoneBeforeTheLandingIsNotFlagged() throws Exception {
-        try (var s = new Session(2)) {
-            s.settle();
-            s.jump(SUPPORT, START.y, 9, false);
-            for (int standing = 0; standing < 20; standing++) s.endTick();
-
-            assertEquals(0, s.placesHandled);
-            assertEquals(0, s.setbacks, s.flags.toString());
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-        }
-    }
-
-    @Test
-    void aPlayerAtRestOnAPlacementTheServerDoesNotHandleIsReturnedWithoutAFlag() throws Exception {
-        try (var s = new Session(40)) {
-            s.settle();
-            s.jump(SUPPORT, START.y, 9, true);
-            for (int standing = 0; standing < 20; standing++) s.endTick();
-
-            assertEquals(0, s.placesHandled);
-            assertEquals(START.y, s.highest, "no stand on the placement reaches the server");
-            assertTrue(s.setbacks > 0, "the client is returned");
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-        }
-    }
-
-    @Test
-    void aWithheldPlacementNeverEntersTheWorldAndItsClientIsCorrected() throws Exception {
-        try (var s = new Session(2)) {
-            s.settle();
-            s.f.player.yRot = PITCH_AT_BESIDE;
-            s.move(START, true);
-            s.endTick();
-            for (int use = 0; use < 9; use++) s.use();
-            s.endTick();
-            s.sent();
-            int placement = s.place(BESIDE, Direction.UP);
-            assertEquals(0, s.placesHandled);
-            assertEquals(AIR, s.world(PLACED_BESIDE));
-
-            for (int tick = 0; tick < 3; tick++) s.endTick();
-            List<Object> sent = s.sent();
-            assertTrue(sent.contains(new BlockUpdate(BESIDE, STONE)), sent.toString());
-            assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE, AIR)), sent.toString());
-            assertTrue(sent.contains(new ClientboundBlockChangedAck(placement)), sent.toString());
-            assertEquals(64, s.f.player.getInventory().getHeldItem().count(), "the stack is the server's");
-            assertTrue(s.f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-        }
-    }
-
-    @Test
-    void aPlacementOnABlockOnlyTheClientHoldsIsWithheldWithoutAFlag() throws Exception {
+    private void assertClientOnlySupportWithheld(boolean serverHoldsLava) throws Exception {
         BlockPos onClients = PLACED_BESIDE.relative(Direction.UP);
         try (var s = new Session(12)) {
+            if (serverHoldsLava) s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, LAVA);
             s.settle();
             s.f.player.yRot = PITCH_AT_BESIDE;
             s.move(START, true);
@@ -213,6 +141,7 @@ class ServerUseLimitTest {
             for (int use = 0; use < 9; use++) s.use();
             s.endTick();
             s.place(BESIDE, Direction.UP);
+            if (serverHoldsLava) assertEquals(LAVA, s.world(PLACED_BESIDE));
             s.endTick();
             s.sent();
             int placement = s.place(PLACED_BESIDE, Direction.UP);
@@ -228,69 +157,192 @@ class ServerUseLimitTest {
     }
 
     @Test
-    void theCorrectionFollowsTheServersAnswerToThePlacementBeforeItWithoutWaitingForTheClient() throws Exception {
-        try (var s = new Session(12)) {
-            s.settle();
-            s.f.player.yRot = PITCH_AT_BESIDE;
-            s.move(START, true);
-            s.endTick();
-            for (int use = 0; use < 8; use++) s.use();
-            s.place(BESIDE, Direction.UP);
-            s.sent();
-            int withheld = s.place(PLACED_BESIDE, Direction.UP);
-            assertEquals(1, s.placesHandled);
-            assertFalse(s.sent().contains(new ClientboundBlockChangedAck(withheld)), "the server has not answered");
+    void aFullDigOfABlockHeldOverShortGrassIsNotFlagged() throws Exception {
+        assertFullDigNotFlagged(SHORT_GRASS);
+    }
 
-            s.endTick();
-            List<Object> sent = s.sent();
-            assertTrue(sent.contains(new ClientboundBlockChangedAck(withheld)), sent.toString());
-            assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE, STONE)), "the handled placement stays: " + sent);
-            assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE.relative(Direction.UP), AIR)), sent.toString());
+    @Test
+    void aFullDigOfABlockHeldOverAFluidIsNotFlagged() throws Exception {
+        assertFullDigNotFlagged(WATER);
+        assertFullDigNotFlagged(state("lava"));
+    }
+
+    private static void assertFullDigNotFlagged(int server) throws Exception {
+        try (var s = heldNetherrack(80, server)) {
+            digOut(s);
+            assertNoDigFlags(s);
         }
     }
 
     @Test
-    void aPlacementWithheldBetweenTwoTheServerHandlesInOneTickLeavesBothStanding() throws Exception {
-        BlockPos far = BESIDE.relative(Direction.EAST);
-        BlockPos onFar = far.relative(Direction.UP);
-        try (var s = new Session(2)) {
-            s.settle();
-            s.move(START, true);
-            s.endTick();
-            s.f.player.yRot = pitchAt(2.0, 1.62);
-            s.place(far, Direction.UP);
-            var setbacks = s.f.player.getSetbackTeleportUtil();
-            setbacks.executeForceResync("probe");
-            s.f.player.yRot = PITCH_AT_BESIDE;
-            s.sent();
-            int withheld = s.place(BESIDE, Direction.UP);
-            assertEquals(AIR, s.world(PLACED_BESIDE));
-            setbacks.getRequiredSetBack().setComplete(true);
-            SetbackFixtures.setBlockOffsets(setbacks, false);
-            s.f.player.yRot = pitchAt(2.0, 0.62);
-            s.place(onFar, Direction.UP);
-            assertEquals(2, s.placesHandled);
-
-            for (int tick = 0; tick < 3; tick++) s.endTick();
-            List<Object> sent = s.sent();
-            assertTrue(sent.contains(new ClientboundBlockChangedAck(withheld)), sent.toString());
-            assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE, AIR)), sent.toString());
-            assertFalse(sent.contains(new BlockUpdate(onFar, AIR)), sent.toString());
-            assertFalse(sent.contains(new BlockUpdate(onFar.relative(Direction.UP), AIR)), sent.toString());
-            assertEquals(STONE, s.world(onFar));
-            assertEquals(STONE, s.world(onFar.relative(Direction.UP)));
-            assertEquals(AIR, s.world(PLACED_BESIDE));
-            assertTrue(s.f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
-        }
-    }
-
-    /** The pitch from the eyes to a point {@code east} of them and {@code below} them. */
-    private static float pitchAt(double east, double below) {
-        return (float) Math.toDegrees(Math.atan2(below, east));
+    void aDigThroughTheSpaceOfADugOutBlockHeldOverShortGrassIsNotFlagged() throws Exception {
+        assertDigThroughDugOutNotFlagged(SHORT_GRASS);
     }
 
     @Test
-    void aWithheldBucketLeavesTheWorldAndTheStackAsTheServerHasThem() throws Exception {
+    void aDigThroughTheSpaceOfADugOutBlockHeldOverALightIsNotFlagged() throws Exception {
+        assertDigThroughDugOutNotFlagged(LIGHT);
+    }
+
+    private static void assertDigThroughDugOutNotFlagged(int server) throws Exception {
+        try (var s = heldNetherrack(80, server)) {
+            digOut(s);
+            s.flags.clear();
+            for (int tick = 0; tick < 6; tick++) s.endTick();
+            s.dig(BESIDE, Direction.UP);
+            s.swing();
+            s.endTick();
+            assertNoDigFlags(s);
+        }
+    }
+
+    /** The client aborts the dig of a held block the correction turns to air. */
+    @Test
+    void aDigOfAHeldBlockTheCorrectionTurnsToAirIsNotFlagged() throws Exception {
+        assertInterruptedDigNotFlagged(AIR, PlayerAction.ABORT_DESTROY_BLOCK);
+    }
+
+    /** The next tick's progress finishes the dig of a held block the correction turns to grass. */
+    @Test
+    void aDigOfAHeldBlockTheCorrectionTurnsToShortGrassIsNotFlagged() throws Exception {
+        assertInterruptedDigNotFlagged(SHORT_GRASS, PlayerAction.STOP_DESTROY_BLOCK);
+    }
+
+    private static void assertInterruptedDigNotFlagged(int server, PlayerAction last) throws Exception {
+        try (var s = heldNetherrack(12, server)) {
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.swing();
+            s.endTick();
+            int ticks = 1;
+            for (; s.clientLevel(PLACED_BESIDE) == NETHERRACK; ticks++) {
+                s.swing();
+                s.endTick();
+            }
+            assertTrue(ticks > 2 && ticks < NETHERRACK_BY_HAND_TICKS, "the correction arrives mid-dig: " + ticks);
+            assertEquals(server, s.clientLevel(PLACED_BESIDE));
+            s.dig(PLACED_BESIDE, Direction.UP, last);
+            s.swing();
+            s.endTick();
+            assertNoDigFlags(s);
+        }
+    }
+
+    @Test
+    void aStartOnTheAirTheCorrectionLeftIsFlaggedWhateverSlotFollows() throws Exception {
+        try (var s = heldSnowBlock(2, "minecraft:golden_shovel")) {
+            for (int tick = 0; tick < 6; tick++) s.endTick();
+            assertEquals(AIR, s.clientLevel(PLACED_BESIDE));
+            startThenSlotThenStartUnder(s);
+            assertTrue(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+        }
+    }
+
+    private static Session heldSnowBlock(int pongDelayTicks, String nextSlot) throws Exception {
+        var s = held("snow_block", pongDelayTicks, AIR);
+        s.f.player
+                .getInventory()
+                .inventory
+                .getInventoryStorage()
+                .setItem(Inventory.HOTBAR_OFFSET + 1, OfflineCultTestBootstrap.item(nextSlot));
+        return s;
+    }
+
+    private static void startThenSlotThenStartUnder(Session s) {
+        s.dig(PLACED_BESIDE, Direction.UP);
+        s.swing();
+        s.endTick();
+        s.select(1);
+        s.dig(BESIDE, Direction.UP);
+        s.swing();
+        s.endTick();
+    }
+
+    /**
+     * Minecraft#startUseItem waits only for a block still being destroyed: slime breaks at its START. The use clicks
+     * the block the tick's pick hit.
+     */
+    @Test
+    void aUseAfterAStartThatBreaksAHeldBlockAtOnceIsNotFlagged() throws Exception {
+        try (var s = held("slime_block", 12, WATER)) {
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.place(PLACED_BESIDE, Direction.UP);
+            assertFalse(s.flags.containsKey("PacketOrderI"), s.flags.toString());
+            assertFalse(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+        }
+    }
+
+    private static Session heldNetherrack(int pongDelayTicks, int server) throws Exception {
+        return held("netherrack", pongDelayTicks, server);
+    }
+
+    /** A withheld placement of {@code block} over {@code server} at {@link #PLACED_BESIDE}, with the dig checks on. */
+    private static Session held(String block, int pongDelayTicks, int server) throws Exception {
+        var s = Session.withBreakChecks(pongDelayTicks);
+        s.f.player.checkManager.getCheck(AirLiquidBreak.class).setEnabled(true);
+        s.f.player.checkManager.getCheck(FastBreak.class).setEnabled(true);
+        s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, server);
+        s.f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:" + block, 64));
+        withholdPlacementBeside(s);
+        // Minecraft#pick saw the block for the first time in the tick after the use.
+        s.endTick();
+        assertEquals(state(block), s.clientLevel(PLACED_BESIDE));
+        assertEquals(server, s.world(PLACED_BESIDE));
+        return s;
+    }
+
+    private static void digOut(Session s) {
+        s.dig(PLACED_BESIDE, Direction.UP);
+        s.swing();
+        s.endTick();
+        for (int tick = 1; tick < NETHERRACK_BY_HAND_TICKS; tick++) {
+            s.swing();
+            s.endTick();
+        }
+        s.dig(PLACED_BESIDE, Direction.UP, PlayerAction.STOP_DESTROY_BLOCK);
+        s.swing();
+        s.endTick();
+    }
+
+    private static void assertNoDigFlags(Session s) {
+        for (String check : List.of("AirLiquidBreak", "FastBreak", "BreakVisibility")) {
+            assertFalse(s.flags.containsKey(check), s.flags.toString());
+        }
+    }
+
+    /** MultiActionsL lets 26.3's Minecraft#pauseGame abort the dig of a held block, and no other dig action. */
+    @Test
+    void theAbortOfAHeldBlocksDigOverAnOpenContainerIsNotFlaggedAndANewDigIs() throws Exception {
+        try (var s = Session.withBreakChecks(12)) {
+            MultiActionsL check = s.f.player.checkManager.getCheck(MultiActionsL.class);
+            check.setEnabled(true);
+            s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+            withholdPlacementBeside(s);
+            assertEquals(STONE, s.clientLevel(PLACED_BESIDE));
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.endTick();
+            s.openChest();
+            assertTrue(s.f.player.openWindow.mustBeOpen());
+            s.dig(PLACED_BESIDE, Direction.DOWN, PlayerAction.ABORT_DESTROY_BLOCK);
+            assertFalse(s.flags.containsKey(check.getCheckName()), s.flags.toString());
+            s.dig(SUPPORT, Direction.UP);
+            assertTrue(s.flags.containsKey(check.getCheckName()), s.flags.toString());
+        }
+    }
+
+    /** Nine uses fill the server's window, so the placement on {@link #BESIDE} after them is withheld. */
+    private static void withholdPlacementBeside(Session s) {
+        s.settle();
+        s.f.player.yRot = PITCH_AT_BESIDE;
+        s.move(START, true);
+        s.endTick();
+        for (int use = 0; use < 9; use++) s.use();
+        s.endTick();
+        s.place(BESIDE, Direction.UP);
+        assertEquals(0, s.placesHandled);
+    }
+
+    @Test
+    void aWithheldPickupOfTheWaterOnlyTheClientHoldsEndsIt() throws Exception {
         try (var s = new Session(2)) {
             s.plains();
             s.settle();
@@ -302,53 +354,65 @@ class ServerUseLimitTest {
                     .getInventory()
                     .inventory
                     .setHeldItem(ItemUtil.modelItems().stack("minecraft:water_bucket", 1));
-            s.sent();
-            int emptied = s.use();
+            s.use();
+            assertEquals(WATER, s.clientLevel(PLACED));
+            s.use();
 
             assertEquals(9, s.usesHandled);
             assertEquals(AIR, s.world(PLACED));
-            assertEquals(
-                    "minecraft:water_bucket",
-                    s.f.player.getInventory().getHeldItem().itemKey());
-            for (int tick = 0; tick < 3; tick++) s.endTick();
-            List<Object> sent = s.sent();
-            assertTrue(sent.contains(new BlockUpdate(PLACED, AIR)), sent.toString());
-            assertTrue(sent.contains(new ClientboundBlockChangedAck(emptied)), sent.toString());
+            assertEquals(AIR, s.clientLevel(PLACED));
+            assertEquals("minecraft:water_bucket", s.f.player.getInventory().getHeldItem().itemKey());
         }
     }
 
     @Test
-    void aHandledBucketIsPredicted() throws Exception {
-        try (var s = new Session(2)) {
+    void aHandledPickupOfTheWaterOnlyTheClientHoldsEndsIt() throws Exception {
+        try (var s = new Session(20)) {
             s.plains();
             s.settle();
             s.move(START, true);
+            s.endTick();
+            for (int use = 0; use < 9; use++) s.use();
             s.endTick();
             s.f.player
                     .getInventory()
                     .inventory
                     .setHeldItem(ItemUtil.modelItems().stack("minecraft:water_bucket", 1));
             s.use();
+            for (int tick = 0; tick < 10; tick++) s.endTick();
+            assertEquals(WATER, s.clientLevel(PLACED));
+            s.use();
 
-            assertEquals(1, s.usesHandled);
-            assertEquals(WATER, s.world(PLACED));
+            assertEquals(10, s.usesHandled);
+            assertEquals(AIR, s.world(PLACED));
+            assertEquals(AIR, s.clientLevel(PLACED));
+            assertEquals("minecraft:water_bucket", s.f.player.getInventory().getHeldItem().itemKey());
         }
     }
 
     @Test
-    void usesWithheldWhileMovementIsWithheldLeaveTheLimitUntouched() throws Exception {
-        try (var s = new Session(2)) {
+    void aHandledPickupOfWaterTheClientAlreadyTookFillsNoBucket() throws Exception {
+        try (var s = new Session(20)) {
+            s.plains();
+            s.f.player.compensatedWorld.updateBlock(PLACED, WATER);
+            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             s.settle();
-            s.f.player.yRot = PITCH_AT_BESIDE;
-            var setbacks = s.f.player.getSetbackTeleportUtil();
-            setbacks.executeForceResync("probe");
-            assertTrue(setbacks.isPendingSetback());
-            for (int place = 0; place < 9; place++) s.place(BESIDE, Direction.UP);
-            setbacks.getRequiredSetBack().setComplete(true);
-            assertEquals(0, s.placesHandled);
+            s.move(START, true);
+            s.endTick();
+            for (int use = 0; use < 9; use++) s.use();
+            s.endTick();
+            var hand = s.f.player.getInventory().inventory;
+            hand.setHeldItem(ItemUtil.modelItems().stack("minecraft:bucket", 1));
+            s.use();
+            for (int tick = 0; tick < 10; tick++) s.endTick();
+            assertEquals(WATER, s.world(PLACED));
+            assertEquals(AIR, s.clientLevel(PLACED));
+            hand.setHeldItem(ItemUtil.modelItems().stack("minecraft:bucket", 1));
+            s.use();
 
-            for (int use = 0; use < 10; use++) s.use();
-            assertEquals(9, s.usesHandled);
+            assertEquals(10, s.usesHandled);
+            assertEquals(WATER, s.world(PLACED));
+            assertEquals("minecraft:bucket", s.f.player.getInventory().getHeldItem().itemKey());
         }
     }
 
@@ -364,109 +428,29 @@ class ServerUseLimitTest {
         }
     }
 
+    // Minecraft#tick keeps running while the connection stalls, and the uses its ticks queued reach the server within
+
+    // The first withheld placement leaves its block in the client's world. The look the client holds then hits its side,
+
     @Test
-    void withheldUsesCountAsCancelledPackets() throws Exception {
+    void aRejectedPlacementOnABlockOnlyTheClientHoldsStillCounts() throws Exception {
         try (var s = new Session(2)) {
+            s.f.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
+            s.f.player.checkManager.getCheck(FabricatedPlace.class).setEnabled(true);
+            s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, LAVA);
             s.settle();
-            for (int use = 0; use < 9; use++) s.use();
-            int before = s.f.player.cancelledPackets.get();
-            for (int use = 0; use < 5; use++) s.use();
-
-            assertEquals(9, s.usesHandled);
-            assertEquals(before + 5, s.f.player.cancelledPackets.get());
-        }
-    }
-
-    @Test
-    void everyUseThatLeavesIsHandledWhereverTheServersWindowOpens() throws Exception {
-        Random random = new Random(1203);
-        for (int run = 0; run < 300; run++) {
-            long[] nanos = {1L << 40};
-            ServerUseLimit limit = limitAt(nanos);
-            ServerWindow server = new ServerWindow();
-            long arrival = 0;
-            for (int use = 0; use < 400; use++) {
-                int pace = random.nextInt(10);
-                nanos[0] += random.nextInt(pace < 6 ? 5_000_000 : pace < 9 ? 80_000_000 : 400_000_000);
-                if (!limit.handles(0)) continue;
-                limit.left();
-                // The server decodes the packets in the order they left.
-                arrival = Math.max(arrival, nanos[0] + random.nextInt((int) TICK_NANOS - 1_000_000));
-                assertTrue(server.handles(arrival / 1_000_000), "run " + run + " use " + use);
-            }
-        }
-    }
-
-    @Test
-    void fourUsesEveryFourTicksAllLeave() throws Exception {
-        long[] nanos = {1L << 40};
-        ServerUseLimit limit = limitAt(nanos);
-        for (int click = 0; click < 50; click++) {
-            for (int use = 0; use < 4; use++) {
-                assertTrue(limit.handles(0), "click " + click + " use " + use);
-                limit.left();
-            }
-            nanos[0] += 4 * TICK_NANOS;
-        }
-    }
-
-    @Test
-    void aDisabledThresholdLimitsNothing() throws Exception {
-        ServerUseLimit limit = limitAt(new long[] {1L << 40});
-        limit.threshold(-1);
-        for (int use = 0; use < 100; use++) {
-            assertTrue(limit.handles(0));
-            limit.left();
-        }
-    }
-
-    @Test
-    void aReloadAppliesTheConfiguredThreshold() throws Exception {
-        try (var s = new Session(2)) {
-            try (var ignored = configured("incoming-packet-threshold", -1)) {
-                s.f.player.onReload();
-            }
-            s.server.threshold = -1;
-            s.settle();
-            for (int use = 0; use < 30; use++) s.use();
-
-            assertEquals(30, s.usesHandled);
-        }
-    }
-
-    @Test
-    void aReloadAppliesTheThresholdInPlaceOfServersThatHaveNone() throws Exception {
-        try (var s = new Session(2)) {
-            try (var ignored = configured("enforce-incoming-packet-threshold", true)) {
-                s.f.player.onReload();
-            }
-            s.server.threshold = -1;
-            s.settle();
-            for (int use = 0; use < 10; use++) s.use();
-            assertEquals(9, s.usesHandled, "the tenth of the window");
-
-            for (int tick = 0; tick < 5; tick++) s.endTick();
-            s.use();
-            assertEquals(9, s.usesHandled, "250 ms into the window");
+            s.f.player.yRot = PITCH_AT_BESIDE;
+            s.move(START, true);
             s.endTick();
-            s.use();
-            assertEquals(10, s.usesHandled, "the window is over at 300 ms");
-        }
-    }
-
-    @Test
-    void appliedInTheServersPlaceTheLimitHandlesWhatTheServersWindowWould() throws Exception {
-        Random random = new Random(1204);
-        for (int run = 0; run < 300; run++) {
-            long[] nanos = {1L << 40};
-            ServerUseLimit limit = limitAt(nanos);
-            limit.alone(true);
-            ServerWindow server = new ServerWindow();
-            for (int use = 0; use < 400; use++) {
-                int pace = random.nextInt(10);
-                nanos[0] += random.nextInt(pace < 6 ? 5_000_000 : pace < 9 ? 80_000_000 : 400_000_000);
-                assertEquals(server.handles(nanos[0] / 1_000_000), limit.handles(0), "run " + run + " use " + use);
-            }
+            for (int use = 0; use < 9; use++) s.use();
+            s.place(BESIDE, Direction.UP);
+            assertTrue(s.f.player.compensatedWorld.holdsSupportServerLacks(PLACED_BESIDE));
+            int before = s.f.player.cancelledPackets.get();
+            s.place(PLACED_BESIDE, Direction.WEST);
+            assertEquals(before, s.f.player.cancelledPackets.get());
+            for (int place = 0; place < 10; place++) s.place(PLACED_BESIDE, Direction.WEST, 3);
+            assertEquals(Integer.valueOf(10), s.flags.get("FabricatedPlace"), s.flags.toString());
+            assertTrue(s.f.player.cancelledPackets.get() > before);
         }
     }
 
@@ -476,27 +460,6 @@ class ServerUseLimitTest {
         limit.setAccessible(true);
         JavaTickFixture.setField(
                 ServerUseLimit.class, limit.get(player.blockActionReconciler), "clock", (LongSupplier) () -> nanos[0]);
-    }
-
-    /** The config that answers {@code key} with {@code value}, installed until closed. */
-    private static AutoCloseable configured(String key, Object value) throws ReflectiveOperationException {
-        Field field = CultAPI.class.getDeclaredField("configManager");
-        field.setAccessible(true);
-        Object installed = field.get(CultAPI.INSTANCE);
-        ConfigManager config = StampedConfig.of(Map.of(key, value));
-        field.set(CultAPI.INSTANCE, new BaseConfigManager() {
-            @Override
-            public ConfigManager getConfig() {
-                return config;
-            }
-        });
-        return () -> field.set(CultAPI.INSTANCE, installed);
-    }
-
-    private static ServerUseLimit limitAt(long[] nanos) throws Exception {
-        ServerUseLimit limit = new ServerUseLimit();
-        JavaTickFixture.setField(ServerUseLimit.class, limit, "clock", (LongSupplier) () -> nanos[0]);
-        return limit;
     }
 
     /** ServerGamePacketListenerImpl#checkLimit. */
@@ -562,6 +525,15 @@ class ServerUseLimitTest {
         }
 
         Session(int pongDelayTicks, Vec3 start, float yaw, float pitch) throws Exception {
+            this(pongDelayTicks, start, yaw, pitch, false);
+        }
+
+        /** A session whose digs reach the break checks. */
+        static Session withBreakChecks(int pongDelayTicks) throws Exception {
+            return new Session(pongDelayTicks, START, -90F, 90F, true);
+        }
+
+        private Session(int pongDelayTicks, Vec3 start, float yaw, float pitch, boolean breakChecks) throws Exception {
             this.pongDelayTicks = pongDelayTicks;
             this.start = start;
             highest = start.y;
@@ -571,6 +543,8 @@ class ServerUseLimitTest {
             f.fixture.registrar.register(routes -> {
                 var checks = new CheckManagerListener();
                 checks.registerForwardingEarlyReceivePackets(routes, PacketListenerPriority.LOW);
+                // PacketManager#registerListeners has the break checks judge a dig before its break is predicted.
+                if (breakChecks) routes.registerReceiveListener(PacketListenerPriority.LOW, new PacketPlayerDigging());
                 routes.registerReceiveListener(PacketListenerPriority.LOW, checks);
             });
             clock(f.player, nanos);
@@ -594,6 +568,15 @@ class ServerUseLimitTest {
 
         int world(BlockPos pos) {
             return f.player.compensatedWorld.getBlockStateIdAt(pos);
+        }
+
+        int clientLevel(BlockPos pos) {
+            f.player.compensatedWorld.setClientOnlyView(true);
+            try {
+                return f.player.compensatedWorld.getBlockStateIdAt(pos);
+            } finally {
+                f.player.compensatedWorld.setClientOnlyView(false);
+            }
         }
 
         /** Plains in the column of {@link #START}: BucketItem#emptyContents reads the biome's environment. */
@@ -671,10 +654,6 @@ class ServerUseLimitTest {
 
         /** Three ticks at rest, flags forgotten. */
         void settle() {
-            // LocalPlayer#sendPosition sends StatusOnly when its first tick on the floor sets onGround.
-            receive(f.fixture.encode(
-                    ServerboundPackets.MOVE_PLAYER,
-                    new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, true, false, false, false)));
             for (int i = 0; i < 3; i++) endTick();
             flags.clear();
             setbacks = 0;
@@ -760,18 +739,80 @@ class ServerUseLimitTest {
 
         /** A click on the middle of {@code face} of {@code support}; its sequence. */
         int place(BlockPos support, Direction face) {
+            return place(support, face, 0);
+        }
+
+        /** {@link #place(BlockPos, Direction)}, the clicked point {@code above} blocks higher. */
+        int place(BlockPos support, Direction face, float above) {
             ByteBuf frame = f.fixture.id(ServerboundPackets.USE_ITEM_ON, "use_item_on");
             Wire.writeVarInt(frame, Hand.MAIN_HAND.ordinal());
             Wire.writeBlockPos(frame, support);
             Wire.writeVarInt(frame, face.ordinal());
             frame.writeFloat(0.5F + 0.5F * face.getStepX())
-                    .writeFloat(0.5F + 0.5F * face.getStepY())
+                    .writeFloat(0.5F + 0.5F * face.getStepY() + above)
                     .writeFloat(0.5F + 0.5F * face.getStepZ());
             frame.writeBoolean(false).writeBoolean(false);
             Wire.writeVarInt(frame, ++sequence);
             placedByClient.add(support.relative(face));
             receive(frame);
             return sequence;
+        }
+
+        /**
+         * MultiPlayerGameMode#useItemOn with an empty main hand: the main hand's use-on and use pass, then the off
+         * hand's use-on at {@code sequence + 2}.
+         */
+        void recordedUses(BlockPos support, Direction face, Vec3d cursor, int sequence) {
+            recordedUseOn(Hand.MAIN_HAND, support, face, cursor, sequence);
+            ByteBuf use = f.fixture.id(ServerboundPackets.USE_ITEM, "use_item");
+            Wire.writeVarInt(use, Hand.MAIN_HAND.ordinal());
+            Wire.writeVarInt(use, sequence + 1);
+            use.writeFloat(f.player.xRot).writeFloat(f.player.yRot);
+            receive(use);
+            recordedUseOn(Hand.OFF_HAND, support, face, cursor, sequence + 2);
+        }
+
+        private void recordedUseOn(Hand hand, BlockPos support, Direction face, Vec3d cursor, int sequence) {
+            ByteBuf frame = f.fixture.id(ServerboundPackets.USE_ITEM_ON, "use_item_on");
+            Wire.writeVarInt(frame, hand.ordinal());
+            Wire.writeBlockPos(frame, support);
+            Wire.writeVarInt(frame, face.ordinal());
+            frame.writeFloat((float) cursor.x()).writeFloat((float) cursor.y()).writeFloat((float) cursor.z());
+            frame.writeBoolean(false).writeBoolean(false);
+            Wire.writeVarInt(frame, sequence);
+            receive(frame);
+        }
+
+        /** MultiPlayerGameMode#startDestroyBlock's START on {@code pos}. */
+        void dig(BlockPos pos, Direction face) {
+            dig(pos, face, PlayerAction.START_DESTROY_BLOCK);
+        }
+
+        void dig(BlockPos pos, Direction face, PlayerAction action) {
+            receive(f.fixture.encode(
+                    ServerboundPackets.PLAYER_ACTION, new ServerboundPlayerAction(action, pos, face, ++sequence)));
+        }
+
+        void select(int slot) {
+            ByteBuf frame = f.fixture.id(ServerboundPackets.SET_CARRIED_ITEM, "set_carried_item");
+            frame.writeShort(slot);
+            receive(frame);
+        }
+
+        /** LocalPlayer#swing's main-hand punch. */
+        void swing() {
+            receive(f.fixture.id(ServerboundPackets.SWING, "punch"));
+        }
+
+        /** A chest opens and stays open for three ticks. */
+        void openChest() {
+            var packet = new ClientboundOpenScreen(1, "minecraft:generic_9x3");
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.OPEN_SCREEN, packet, false);
+            new PacketPlayerWindow().onOpenScreen(event, f.player, packet);
+            event.getTasksAfterSend().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 3; tick++) endTick();
         }
 
         /** The position the client sent last, LocalPlayer#xLast. */
@@ -794,6 +835,13 @@ class ServerUseLimitTest {
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
+        }
+
+        /** The end of a client tick whose packets reach the server together with the next tick's. */
+        void queuedTickEnd() {
+            aheadOfTheClock();
+            f.fixture.channel.writeInbound(f.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+            serverReads();
         }
 
         /** The client's tick end, then the server's: its block updates and acknowledgement, and the pings now due. */

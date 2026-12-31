@@ -44,7 +44,7 @@ final class SneakEdgeClient {
     private ServerboundPlayerInput keys;
     private boolean lastShift = true;
     private float itemUseMultiplier = 1.0F;
-    private double sentAtX = Double.NaN;
+    private float sneakingSpeed = 0.3F;
     private double faceX = Double.POSITIVE_INFINITY;
     private double faceZ = Double.POSITIVE_INFINITY;
 
@@ -65,6 +65,11 @@ final class SneakEdgeClient {
         return f;
     }
 
+    /** The sneaking_speed attribute's value, LocalPlayer#modifyInput's sneaking multiplier, from this tick on. */
+    void sneakingSpeed(float value) {
+        sneakingSpeed = value;
+    }
+
     /** The faces of blocks Entity#collide stops the box's +x and +z sides at. */
     void faces(double x, double z) {
         faceX = x;
@@ -80,25 +85,20 @@ final class SneakEdgeClient {
         return tick(keys, false, 0.0);
     }
 
-    /** Runs one client tick that sends {@code x} on x, wherever vanilla's move ends. */
-    PredictionResult tickTo(ServerboundPlayerInput keys, double x) {
-        sentAtX = x;
-        try {
-            return tick(keys, true, 0.0);
-        } finally {
-            sentAtX = Double.NaN;
-        }
-    }
-
     /** Runs one client tick; {@code past} moves the sent position that far beyond vanilla's along +x. */
     PredictionResult tick(ServerboundPlayerInput keys, boolean forceSend, double past) {
+        return tick(keys, forceSend, past, 0.0);
+    }
+
+    /** Runs one client tick; {@code pastX} and {@code pastZ} move the sent position that far beyond vanilla's. */
+    PredictionResult tick(ServerboundPlayerInput keys, boolean forceSend, double pastX, double pastZ) {
         if (keys != this.keys) f.input(keys);
         this.keys = keys;
         if (velocityX * velocityX + velocityZ * velocityZ < 9.0E-6) {
             velocityX = 0.0;
             velocityZ = 0.0;
         }
-        Vec3 input = input(keys, lastShift ? 0.3F : 1.0F);
+        Vec3 input = input(keys, lastShift ? sneakingSpeed : 1.0F);
         lastShift = keys.shift();
         double deltaX = velocityX + input.x;
         double deltaZ = velocityZ + input.z;
@@ -115,8 +115,8 @@ final class SneakEdgeClient {
             movedX = 0.0;
             movedZ = 0.0;
         }
-        x = Double.isNaN(sentAtX) ? x + movedX + past : sentAtX;
-        z += movedZ;
+        x += movedX + pastX;
+        z += movedZ + pastZ;
         positionReminder++;
         double fromSentX = x - sentX;
         double fromSentZ = z - sentZ;

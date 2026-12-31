@@ -13,13 +13,16 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import org.jetbrains.annotations.Nullable;
 
@@ -30,22 +33,25 @@ import org.jetbrains.annotations.Nullable;
  * Owner-thread only.
  */
 public final class BlockActionReconciler {
-    /** ServerGamePacketListenerImpl#restartClientLoadTimerAfterRespawn. */
-    private static final int CLIENT_LOADED_TIMEOUT_TICKS = 60;
     /** The sequence of a correction no client action carries, which writes no acknowledgement. */
     private static final int NO_SEQUENCE = Integer.MIN_VALUE;
+    /** ServerGamePacketListenerImpl#restartClientLoadTimerAfterRespawn. */
+    private static final int CLIENT_LOADED_TIMEOUT_TICKS = 60;
 
     private final CultPlayer player;
     private final ArrayDeque<Correction> pending = new ArrayDeque<>();
     private int lastForwarded = -1;
     private int lastServerAck = -1;
     private @Nullable BlockPos serverDestroyPos;
+    private final Set<Integer> rejectedInteractionSlots = new LinkedHashSet<>();
+    private int interactionCorrectionTick = -1;
+    /** Player storage slots whose placeable stack a use took from the client, until the server's answer is applied. */
+    private final Map<Integer, UsedStack> usedStacks = new HashMap<>();
+    private int stacksUsed;
     private boolean serverWaitingForRespawn;
     private boolean serverWonGame;
     private boolean serverAwaitingLoad;
     private int loadTimerStartTick;
-    private final Set<Integer> rejectedInteractionSlots = new LinkedHashSet<>();
-    private int interactionCorrectionTick = -1;
     private final ServerUseLimit useLimit = new ServerUseLimit();
     /** The uses Geyser wrote for a Bedrock client, counted as it writes them. */
     private final ServerUseLimit bridgeUseLimit = new ServerUseLimit();
@@ -200,6 +206,8 @@ public final class BlockActionReconciler {
         }
         ClientBlockActions.Prediction prediction = PlaceHandler.predictRejectedUseItemOn(player, packet);
         holdClientOnly(prediction, packet.sequence());
+        // ItemStack#useOn shrinks the client's stack until the correction restores it.
+        ClientBlockActions.applyInventory(player, prediction);
         enqueuePlace(packet, prediction);
     }
 
@@ -259,6 +267,54 @@ public final class BlockActionReconciler {
     }
 
     /**
+     * The stack a use-on of {@code hand} is judged with: the client's if it places something, else the one its uses
+     * took that the server may still place with, because it never received such a use or refused it.
+     */
+    public SimItemStack judgedHandItem(Hand hand) {
+        SimItemStack held = player.getInventory().getHandItem(hand);
+        if (BlockPlace.places(held)) return held;
+        UsedStack used = usedStacks.get(handSlot(hand));
+        return used == null ? held : used.stack();
+    }
+
+    /** A use of the client's changes {@code stack} in the player storage slot {@code storageSlot}. */
+    public void stackUsed(int storageSlot, SimItemStack stack) {
+        UsedStack earlier = usedStacks.get(storageSlot);
+        boolean places = BlockPlace.places(stack);
+        if (earlier == null && !places) return;
+        usedStacks.put(storageSlot, new UsedStack(places ? stack : earlier.stack(), ++stacksUsed));
+    }
+
+    /** The changes {@link #stackUsed} has seen; a slot value the server sends answers those before it. */
+    public int stacksUsed() {
+        return stacksUsed;
+    }
+
+    /** The client applied the server's value for {@code storageSlot}, sent after {@code through} changes. */
+    public void stackAnswered(int storageSlot, int through) {
+        usedStacks.computeIfPresent(storageSlot, (slot, used) -> used.change() <= through ? null : used);
+    }
+
+    /** The last placeable stack an unanswered use took from a slot, and the last use that changed the slot. */
+    private record UsedStack(SimItemStack stack, int change) {}
+
+    private int handSlot(Hand hand) {
+        return hand == Hand.MAIN_HAND
+                ? Inventory.HOTBAR_OFFSET + player.packetStateData.lastSlotSelected
+                : Inventory.SLOT_OFFHAND;
+    }
+
+    private void enqueue(Correction correction, Hand hand, ClientBlockActions.Prediction prediction) {
+        correction.slots.add(handSlot(hand));
+        trackWrites(correction, prediction);
+        prediction
+                .inventory()
+                .keySet()
+                .forEach(slot -> correction.slots.add(BlockSimulatorInventory.storageSlot(slot)));
+        enqueue(correction);
+    }
+
+    /**
      * An entity interaction withheld from the server: the player storage slots the client can have changed get the
      * server's values once the server has handled every action forwarded before it. ServerPlayer#tick broadcasts menu
      * changes once a tick, and these corrections are written at most once a tick; later ones wait for the end of the
@@ -285,19 +341,6 @@ public final class BlockActionReconciler {
         Correction correction = correction(NO_SEQUENCE);
         correction.slots.addAll(rejectedInteractionSlots);
         rejectedInteractionSlots.clear();
-        enqueue(correction);
-    }
-
-    private void enqueue(Correction correction, Hand hand, ClientBlockActions.Prediction prediction) {
-        correction.slots.add(
-                hand == Hand.MAIN_HAND
-                        ? Inventory.HOTBAR_OFFSET + player.packetStateData.lastSlotSelected
-                        : Inventory.SLOT_OFFHAND);
-        trackWrites(correction, prediction);
-        prediction
-                .inventory()
-                .keySet()
-                .forEach(slot -> correction.slots.add(BlockSimulatorInventory.storageSlot(slot)));
         enqueue(correction);
     }
 
@@ -409,8 +452,14 @@ public final class BlockActionReconciler {
                 player, correction.sequence, correction.sequence != NO_SEQUENCE, updates, slots);
     }
 
+    /** Whether the client is owed no correction of an action the server did not receive. */
+    public boolean idle() {
+        return pending.isEmpty() && rejectedInteractionSlots.isEmpty();
+    }
+
     public void reset() {
         pending.clear();
+        usedStacks.clear();
         rejectedInteractionSlots.clear();
         lastForwarded = -1;
         lastServerAck = -1;

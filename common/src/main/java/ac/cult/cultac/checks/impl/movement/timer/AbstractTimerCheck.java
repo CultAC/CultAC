@@ -8,11 +8,21 @@ import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.utils.math.CultMath;
+import java.util.function.LongSupplier;
 
 @RunsUnheld
 public abstract class AbstractTimerCheck extends Check implements CheckListener {
     protected static final long ONE_CLIENT_TICK = 50_000_000L;
+    private static final int DEFAULT_CLIENT_CLOCK_TOLERANCE_PPM = 200;
+    // Every timer judges the same client clock, so they share one tolerance.
+    static final String CLIENT_CLOCK_TOLERANCE_KEY = "TimerA.client-clock-tolerance-ppm";
     private final boolean serverSupportsClientTickEnd;
+    LongSupplier nanoTime = System::nanoTime;
+
+    // Every counted tick, Java or Bedrock, charges 50 ms less the tolerated rate difference between the two clocks.
+    // Shown for Java only: DeltaTracker.Timer paces ticks on the client's own clock, whose quartz may run fast.
+    long tickCharge = tickCharge(DEFAULT_CLIENT_CLOCK_TOLERANCE_PPM);
 
     long timerBalanceRealTime = 0;
 
@@ -28,6 +38,7 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
     private int movePacketsSinceLastClientTickEnd = 0;
     // Whether this tick's first movement, which charges the tick, was rejected and refunded.
     private boolean clientTickMovementRejected = false;
+    private boolean lastTickWithinRealTime = false;
 
     // Proof for this timer check
     // https://i.imgur.com/Hk2Wb6c.png
@@ -73,6 +84,15 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
         hasGottenMovementAfterTransaction = false;
         movePacketsSinceLastClientTickEnd = 0;
         clientTickMovementRejected = false;
+        lastTickWithinRealTime = false;
+    }
+
+    /** The client handled a packet sent at {@code clock}, as an answered ping proves, while this check counted nothing. */
+    public void clientReached(long clock) {
+        knownPlayerClockTime = Math.max(knownPlayerClockTime, clock);
+        lastMovementPlayerClock = Math.max(lastMovementPlayerClock, clock);
+        hasGottenMovementAfterTransaction = false;
+        timerBalanceRealTime = Math.max(timerBalanceRealTime, knownPlayerClockTime - clockDrift);
     }
 
     protected void recordModernMovePlayerPacket(PacketReceiveEvent event, boolean countClientTickMovement) {
@@ -149,7 +169,7 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
         if (!countClientTick) return false;
 
         hasGottenMovementAfterTransaction = true;
-        timerBalanceRealTime += ONE_CLIENT_TICK;
+        timerBalanceRealTime += tickCharge;
 
         return true;
     }
@@ -158,9 +178,15 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
         doCheckForPacketDecision(event);
     }
 
+    /** Whether real time had room for the last tick this check counted. */
+    public final boolean lastTickWithinRealTime() {
+        return lastTickWithinRealTime;
+    }
+
     private boolean doCheckForPacketDecision(final PacketReceiveEvent event) {
         boolean rejected = false;
-        long now = System.nanoTime();
+        long now = nanoTime.getAsLong();
+        lastTickWithinRealTime = timerBalanceRealTime <= now;
         if (timerBalanceRealTime > now) {
             if (flagBalance(timerBalanceRealTime - now, now - knownPlayerClockTime)) {
                 // Cancel the packet
@@ -176,7 +202,7 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
             }
 
             // Reset the violation by 1 movement
-            timerBalanceRealTime -= ONE_CLIENT_TICK;
+            timerBalanceRealTime -= tickCharge;
         }
 
         this.timerBalanceRealTime = Math.max(this.timerBalanceRealTime, this.knownPlayerClockTime - this.clockDrift);
@@ -226,5 +252,12 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
     public void reload() {
         super.reload();
         this.clockDrift = (long) (getConfig().getDoubleElse(getConfigName() + ".drift", 120.0) * 1e6);
+        this.tickCharge =
+                tickCharge(getConfig().getIntElse(CLIENT_CLOCK_TOLERANCE_KEY, DEFAULT_CLIENT_CLOCK_TOLERANCE_PPM));
+    }
+
+    // A tick charges a positive share of 50 ms and never more than all of it.
+    static long tickCharge(int tolerancePpm) {
+        return ONE_CLIENT_TICK - ONE_CLIENT_TICK / 1_000_000L * CultMath.clamp(tolerancePpm, 0, 999_999);
     }
 }

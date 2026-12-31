@@ -15,6 +15,7 @@ import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.crash.CrashH;
 import ac.cult.cultac.checks.impl.misc.GhostBlockMitigation;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.PacketPluginMessage;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
@@ -41,9 +42,9 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
-import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.inventory.InventoryClick;
@@ -53,7 +54,10 @@ import ac.cult.cultac.utils.latency.CompensatedEntities.EntityMap;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.UntrackedDisplays;
+import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
 import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
+import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
@@ -127,7 +131,55 @@ class ObserveOnlyTest {
     }
 
     @Test
-    void punishmentCommandsDoNotRunButAlertsDo() throws ReflectiveOperationException {
+    void violationSetbackAcceptsTheFlaggedMove() throws ReflectiveOperationException {
+        try (var ignored = observing(player, true)) {
+            when(player.shouldEnforceMovementSetbacks()).thenReturn(true);
+            SetbackTeleportUtil setbacks = new SetbackTeleportUtil(player);
+            SetbackFixtures.seedSafePosition(setbacks, new SetbackPosWithVector(Vec3.ZERO, Vec3.ZERO));
+            PredictionResult flagged = flaggedResult();
+
+            assertFalse(setbacks.executeViolationSetback(flagged));
+            assertTrue(flagged.isAcceptedInPlaceOfSetback());
+            assertFalse(setbacks.isPendingSetback());
+        }
+    }
+
+    @Test
+    void noMoveIsAcceptedWhereEnforcingWouldNotSetBack() throws ReflectiveOperationException {
+        try (var ignored = observing(player, true)) {
+            SetbackTeleportUtil unplaced = new SetbackTeleportUtil(player);
+            when(player.shouldEnforceMovementSetbacks()).thenReturn(true);
+            PredictionResult beforePlacement = flaggedResult();
+            assertFalse(unplaced.executeViolationSetback(beforePlacement));
+            assertFalse(beforePlacement.isAcceptedInPlaceOfSetback());
+
+            SetbackTeleportUtil placed = new SetbackTeleportUtil(player);
+            SetbackFixtures.seedSafePosition(placed, new SetbackPosWithVector(Vec3.ZERO, Vec3.ZERO));
+            when(player.shouldEnforceMovementSetbacks()).thenReturn(false);
+            PredictionResult unenforced = flaggedResult();
+            assertFalse(placed.executeViolationSetback(unenforced));
+            assertFalse(unenforced.isAcceptedInPlaceOfSetback());
+        }
+    }
+
+    @Test
+    void enforcingNeverAccepts() throws ReflectiveOperationException {
+        try (var ignored = observing(player, false)) {
+            when(player.shouldEnforceMovementSetbacks()).thenReturn(false);
+            SetbackTeleportUtil setbacks = new SetbackTeleportUtil(player);
+            SetbackFixtures.seedSafePosition(setbacks, new SetbackPosWithVector(Vec3.ZERO, Vec3.ZERO));
+            PredictionResult flagged = flaggedResult();
+            assertFalse(setbacks.executeViolationSetback(flagged));
+            assertFalse(flagged.isAcceptedInPlaceOfSetback());
+        }
+    }
+
+    private PredictionResult flaggedResult() {
+        return new PredictionResult(player, null, null, null, null, new ArrayList<>(), new ArrayList<>());
+    }
+
+    @Test
+    void punishmentCommandsRunUnlessPunishmentsAreOffAndAlertsAlways() throws ReflectiveOperationException {
         Check check = probe();
         doReturn(List.of(check)).when(player).getChecks();
         when(config.getBooleanElse("test-mode", false)).thenReturn(true);
@@ -145,12 +197,11 @@ class ObserveOnlyTest {
                     return cancelled;
                 });
         try {
-            // Observing only, then enforcing with punishments paused.
-            for (boolean observeOnly : new boolean[] {true, false}) {
+            for (boolean paused : new boolean[] {false, true}) {
                 PunishmentManager punishments = new PunishmentManager(player);
                 punishments.reload(config);
-                when(player.isPunishmentsPaused()).thenReturn(!observeOnly);
-                try (var ignored = observing(player, observeOnly)) {
+                when(player.isPunishmentsPaused()).thenReturn(paused);
+                try (var ignored = observing(player, true)) {
                     punishments.handleViolation(check);
                     punishments.handleAlert(player, "verbose", check);
                 }
@@ -159,15 +210,15 @@ class ObserveOnlyTest {
             CultAPI.INSTANCE.getEventBus().unregisterAllListeners(plugin);
         }
 
-        assertEquals(List.of("alert", "alert"), fired);
+        assertEquals(List.of("alert", "kick probe", "alert"), fired);
         verify(player, times(2)).sendMessage(any(Component.class));
     }
 
     @Test
-    void aNamedFormatAlertSendsItsMessageAndIsNotWithheld() throws ReflectiveOperationException {
+    void aNamedFormatAlertSendsItsMessage() throws ReflectiveOperationException {
         when(config.getStringElse(eq("staff-suspected"), any())).thenReturn("%check_name% suspected (x%vl%)");
         assertEquals(
-                List.of("ObserveOnlyProbe suspected (x1)"),
+                List.of("ObserveOnlyProbe suspected (x1)", "kick probe"),
                 alertsFired(List.of("1:0 [alert:staff-suspected]", "1:0 kick probe")));
         verify(player).sendMessage(any(Component.class));
     }
@@ -283,6 +334,8 @@ class ObserveOnlyTest {
             CultPlayer player = mock(CultPlayer.class);
             player.spoofHealth = true;
             player.compensatedEntities = mock(CompensatedEntities.class);
+            when(player.compensatedEntities.getTrackedEntity(99))
+                    .thenReturn(new TrackerData(0, 64, 0, 0, 0, EntityTypeIds.ZOMBIE, 0));
             User user = user(new EmbeddedChannel());
             EntityMetadata packet = new EntityMetadata(
                     99,
@@ -375,7 +428,7 @@ class ObserveOnlyTest {
             CompensatedInventory inventory = mock(CompensatedInventory.class);
             when(player.getInventory()).thenReturn(inventory);
             when(inventory.settledServerSlot(36)).thenReturn(OfflineCultTestBootstrap.item("minecraft:stone"));
-            CorrectingPlayerInventoryStorage storage = new CorrectingPlayerInventoryStorage(player, 46);
+            CorrectingPlayerInventoryStorage storage = new CorrectingPlayerInventoryStorage(player, 46, new UnsentSlotDrop());
             try (var ignored = observing(player, observeOnly)) {
                 assertEquals(true, sync.invoke(storage, 36));
             }
@@ -418,7 +471,6 @@ class ObserveOnlyTest {
             player.noModifyPacketPermission = mode[1];
             player.gamemode = GameMode.SURVIVAL;
             player.packetStateData = new PacketStateData();
-            set(player, "sprintState", new ClientSprintState());
             when(player.getSetbackTeleportUtil()).thenReturn(mock(SetbackTeleportUtil.class));
             when(player.getClientVersion()).thenReturn(ClientVersion.V_1_21_2);
             CompensatedEntities entities = mock(CompensatedEntities.class);
@@ -427,6 +479,7 @@ class ObserveOnlyTest {
             EntityMap entityMap = new EntityMap();
             entityMap.put(99, target);
             set(entities, "entityMap", entityMap);
+            set(entities, "displays", mock(UntrackedDisplays.class));
             when(entities.getSelf()).thenReturn(mock(PacketEntitySelf.class));
             player.compensatedEntities = entities;
             player.compensatedWorld = mock(CompensatedWorld.class);
@@ -461,6 +514,7 @@ class ObserveOnlyTest {
         set(player, "lastTransactionReceived", received);
         when(player.getClientVersion()).thenReturn(ClientVersion.V_1_21_2);
         when(player.canSendPlayPackets()).thenReturn(true);
+        player.trigHandler = new TrigHandler(player);
         CompensatedEntities entities = mock(CompensatedEntities.class);
         CompensatedVehicleState vehicles = new ObjenesisStd().newInstance(CompensatedVehicleState.class);
         if (mounted) vehicles.serverPlayerVehicle = 3;

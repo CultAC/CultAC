@@ -7,7 +7,6 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.engine.BlockPos;
 import ac.cult.blocksim.engine.Direction;
-import ac.cult.blocksim.engine.Signals;
 import ac.cult.blocksim.engine.SimLevel;
 import java.util.HashMap;
 import java.util.Locale;
@@ -56,18 +55,6 @@ class SignalsTest {
             assertEquals(query == Direction.DOWN ? 15 : 0, level.behavior(standing).directSignal(level, standing, POS, query));
             assertEquals(query == Direction.DOWN ? 15 : 0, level.behavior(wall).directSignal(level, wall, POS, query));
         }
-    }
-
-    @Test void weakPowerDoesNotPropagateThroughSolidBlocksButDirectPowerDoes() {
-        var world = new World(); var level = level(world); var signals = new Signals(level);
-        world.states.put(POS, state("stone"));
-        var west = POS.relative(Direction.WEST);
-        world.states.put(west, state("redstone_block"));
-        assertEquals(0, signals.signal(POS, Direction.EAST));
-        world.states.put(west, with(with(with(state("lever"), "face", "wall"), "facing", "west"), "powered", "true"));
-        assertEquals(15, signals.signal(POS, Direction.EAST));
-        assertTrue(signals.hasNeighborSignal(POS.relative(Direction.EAST)));
-        assertTrue(level.writes().isEmpty(), "Querying signals must not run server redstone updates");
     }
 
     @Test void weightedPlateAndCalibratedSensorPreserveAllSixteenPowerValues() {

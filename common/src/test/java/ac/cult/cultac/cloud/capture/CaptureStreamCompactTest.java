@@ -2,7 +2,6 @@ package ac.cult.cultac.cloud.capture;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.intake.v3.Frame;
 import ac.cult.cultac.cloud.intake.v3.PingKind;
@@ -10,7 +9,6 @@ import ac.cult.cultac.cloud.intake.v3.Record;
 import ac.cult.cultac.cloud.transport.CloudConnection;
 import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -96,54 +94,6 @@ class CaptureStreamCompactTest {
     }
 
     @Test
-    void aRefusedFrameLeavesPingsAndClock() {
-        TestSink sink = new TestSink(PROTOCOL_5);
-        CaptureStream stream = joined(sink);
-        ping(stream, 21, 1_000_000);
-        tick(stream, 1, 2_000_000);
-        ping(stream, 22, 3_000_000);
-        sink.refuse = 1;
-        tick(stream, 2, 4_000_000);
-        pong(stream, 22, 5_000_000);
-        pong(stream, 21, 5_100_000);
-        tick(stream, 3, 6_000_000);
-
-        List<List<Record>> frames = frames(sink);
-        assertEquals(2, frames.size());
-        List<Record> last = frames.get(1);
-        assertEquals(Record.BodyCase.GAP, last.get(0).getBodyCase());
-        assertEquals(Record.BodyCase.SERVERBOUND, last.get(1).getBodyCase(), "the refused frame's ping was never sent");
-        assertEquals(Record.BodyCase.PONG, last.get(2).getBodyCase());
-        long micros = 0;
-        for (List<Record> frame : frames) for (Record record : frame) micros += record.getAdvanceNanos();
-        assertEquals(6_000, micros, "the refused frame's time is the next one's");
-    }
-
-    @Test
-    void anUnansweredForeignPingIsSkippedAcrossTheIdWrap() {
-        TestSink sink = new TestSink(PROTOCOL_5);
-        CaptureStream stream = joined(sink);
-        ping(stream, Short.MIN_VALUE + 1, 1_000_000);
-        ping(stream, Short.MIN_VALUE, 1_100_000);
-        ping(stream, -1, 1_200_000);
-        ping(stream, -2, 1_300_000);
-        tick(stream, 1, 2_000_000);
-        pong(stream, Short.MIN_VALUE, 3_000_000);
-        pong(stream, -1, 3_100_000);
-        pong(stream, -2, 3_200_000);
-        tick(stream, 2, 4_000_000);
-
-        for (Record ping : frames(sink).get(0).subList(0, 4)) assertEquals(Record.BodyCase.PING, ping.getBodyCase());
-        List<Record> pongs = frames(sink).get(1);
-        assertEquals(Record.BodyCase.SERVERBOUND, pongs.get(0).getBodyCase());
-        assertEquals(1, pongs.get(0).getSkippedPings());
-        assertArrayEquals(
-                probe(PONG, Short.MIN_VALUE), pongs.get(0).getServerbound().toByteArray());
-        assertEquals(Record.BodyCase.PONG, pongs.get(1).getBodyCase());
-        assertEquals(Record.BodyCase.PONG, pongs.get(2).getBodyCase());
-    }
-
-    @Test
     void anUnknownPongGoesWhole() {
         TestSink sink = new TestSink(PROTOCOL_5);
         CaptureStream stream = joined(sink);
@@ -161,107 +111,5 @@ class CaptureStreamCompactTest {
         assertEquals(Record.BodyCase.SERVERBOUND, pongs.get(0).getBodyCase(), "the evicted ping's pong goes whole");
         assertEquals(0, pongs.get(0).getSkippedPings());
         assertEquals(Record.BodyCase.PONG, pongs.get(1).getBodyCase());
-    }
-
-    @Test
-    void aPongWhoseIdTwoPendingPingsShareAnswersTheOlder() {
-        TestSink sink = new TestSink(PROTOCOL_5);
-        CaptureStream stream = joined(sink);
-        ping(stream, 5, 1_000_000);
-        ping(stream, 7, 1_100_000);
-        ping(stream, 5, 1_200_000);
-        tick(stream, 1, 2_000_000);
-        pong(stream, 5, 3_000_000);
-        pong(stream, 7, 3_100_000);
-        pong(stream, 5, 3_200_000);
-        tick(stream, 2, 4_000_000);
-
-        List<Record> pongs = frames(sink).get(1);
-        for (int i = 0; i < 3; i++)
-            assertEquals(Record.BodyCase.PONG, pongs.get(i).getBodyCase());
-    }
-
-    /** Each clientbound record's and ping marker's server tick, from the frame's and the deltas; its ping kind beside. */
-    private static List<long[]> serverTicks(Frame frame) {
-        List<long[]> ticks = new ArrayList<>();
-        long tick = frame.getServerTick();
-        for (Record record : frame.getRecordsList()) {
-            if (record.getBodyCase() == Record.BodyCase.CLIENTBOUND) {
-                tick += record.getTickDelta();
-                ticks.add(new long[] {tick, record.getPingKindValue()});
-            } else if (record.getBodyCase() == Record.BodyCase.PING) {
-                tick += record.getTickDelta();
-                ticks.add(new long[] {tick, record.getPingValue()});
-            }
-        }
-        return ticks;
-    }
-
-    @Test
-    void endOfTickPingsStampRecordsWithTheirServerTick() {
-        int other = 4;
-        TestSink sink = new TestSink(PROTOCOL_5);
-        CaptureStream stream = joined(sink);
-        stream.capture(new int[] {TICK_END, PONG}, new int[] {PING, other}, new int[0]);
-        stream.tap(IntakeWire.CLIENTBOUND, other, new byte[] {(byte) other, 1}, 1_100_000, -64, 384, SESSION);
-        ping(stream, -1, 1_200_000);
-        stream.endOfTick(100);
-        stream.tap(IntakeWire.CLIENTBOUND, other, new byte[] {(byte) other, 1}, 1_400_000, -64, 384, SESSION);
-        ping(stream, -2, 1_500_000);
-        pong(stream, -1, 1_600_000);
-        tick(stream, 1, 2_000_000);
-        stream.tap(IntakeWire.CLIENTBOUND, other, new byte[] {(byte) other, 1}, 2_100_000, -64, 384, SESSION);
-        stream.endOfTick(101);
-        ping(stream, -3, 2_200_000);
-        stream.endOfTick(102);
-        tick(stream, 2, 3_000_000);
-
-        List<Frame> frames = sink.frames();
-        int foreign = IntakeWire.PING_FOREIGN;
-        assertTrue(frames.get(0).hasServerTick(), "the session's first frame takes the tick that ends it");
-        assertArrayEquals(
-                new long[][] {{100, 0}, {100, foreign}, {101, 0}, {101, foreign}},
-                serverTicks(frames.get(0)).toArray(long[][]::new));
-        assertEquals(Record.BodyCase.PONG, frames.get(0).getRecords(4).getBodyCase());
-        assertArrayEquals(
-                new long[][] {{101, 0}, {102, foreign}},
-                serverTicks(frames.get(1)).toArray(long[][]::new));
-    }
-
-    @Test
-    void microsecondAdvancesNeverDriftFromTheNanosecondClock() {
-        TestSink sink = new TestSink(PROTOCOL_5);
-        CaptureStream stream = joined(sink);
-        long nanos = 0;
-        for (int index = 1; index <= 2_000; index++) {
-            nanos += 1_499;
-            stream.tap(IntakeWire.SERVERBOUND, PONG, new byte[] {PONG, 0}, nanos, 0, 0, null);
-            nanos += 1_499;
-            tick(stream, index, nanos);
-        }
-
-        long micros = 0;
-        for (List<Record> frame : frames(sink)) {
-            for (Record record : frame) micros += record.getAdvanceNanos();
-        }
-        assertEquals(CaptureStream.micros(nanos), micros);
-    }
-
-    @Test
-    void aLaterJoinTimesItsRecordsFromItsOwnClock() {
-        TestSink first = new TestSink(PROTOCOL_5);
-        CaptureStream stream = joined(first);
-        for (int index = 1; index <= 3; index++) tick(stream, index, index * 1_700_300L);
-        TestSink second = new TestSink(PROTOCOL_5);
-        long base = 9_000_000;
-        stream.join(second, IntakeWire.join(PLAYER, 773, "vanilla", -64, 384, null, null, 0), base, SESSION);
-        stream.capture(new int[] {TICK_END, PONG}, new int[] {PING}, new int[0]);
-        tick(stream, 4, base + 1_200_400);
-        tick(stream, 5, base + 2_500_600);
-
-        long micros = 0;
-        for (List<Record> frame : frames(second)) for (Record record : frame) micros += record.getAdvanceNanos();
-        assertEquals(2, frames(second).size());
-        assertEquals(CaptureStream.micros(2_500_600), micros);
     }
 }

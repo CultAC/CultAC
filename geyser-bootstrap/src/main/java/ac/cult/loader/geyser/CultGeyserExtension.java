@@ -1,12 +1,16 @@
 package ac.cult.loader.geyser;
 
+import ac.cult.reload.api.RuntimeInstance;
 import ac.cult.reload.host.GenerationManager;
 import ac.cult.reload.host.HostBootstrap;
 import ac.cult.reload.host.HostEvents;
 import ac.cult.reload.host.HostLogs;
 import ac.cult.reload.host.LoaderVersions;
 import io.netty.channel.Channel;
+import java.net.URLClassLoader;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -73,7 +77,7 @@ public final class CultGeyserExtension implements Extension {
                     this,
                     geyserApi(),
                     log,
-                    getClass().getClassLoader() instanceof java.net.URLClassLoader own
+                    getClass().getClassLoader() instanceof URLClassLoader own
                             ? new ExtensionParent(own)
                             : getClass().getClassLoader(),
                     line -> logger().info(line),
@@ -137,7 +141,7 @@ public final class CultGeyserExtension implements Extension {
             running.runtimes().attach(view, session, true);
         } catch (Throwable failure) {
             logger().error("CultAC could not inspect " + session.bedrockUsername() + "; disconnecting", failure);
-            session.disconnect(ac.cult.reload.api.RuntimeInstance.CONNECTION_REFUSED);
+            session.disconnect(RuntimeInstance.CONNECTION_REFUSED);
         }
     }
 
@@ -175,7 +179,7 @@ public final class CultGeyserExtension implements Extension {
                         System.arraycopy(args, 0, full, 1, args.length);
                         int used = full.length;
                         while (used > 1 && full[used - 1].isEmpty()) used--;
-                        current.command(source, java.util.Arrays.copyOf(full, used));
+                        current.command(source, Arrays.copyOf(full, used));
                     })
                     .build());
         }
@@ -202,9 +206,9 @@ public final class CultGeyserExtension implements Extension {
         HostLogs.release();
     }
 
-    private java.nio.file.Path extensionJar() {
+    private Path extensionJar() {
         try {
-            return java.nio.file.Path.of(getClass()
+            return Path.of(getClass()
                     .getProtectionDomain()
                     .getCodeSource()
                     .getLocation()

@@ -68,18 +68,57 @@ class JavaClimbCarrySlowFallingTest {
         }
     }
 
-    /** A ladder column and its wall, the player slow falling against the plate at the climbable clamp. */
+    @Test
+    void theCarryKeepsGravityWhenSlowFallingArrivesAfterTheSlide() throws Exception {
+        try (var f = onALadder(false)) {
+            slide(f);
+            f.pongThrough(slowFalling(f));
+            PredictionResult result = carry(f, CARRY);
+            assertTrue(exact(result), describe(result));
+        }
+        try (var f = onALadder(false)) {
+            slide(f);
+            f.pongThrough(slowFalling(f));
+            PredictionResult result = carry(f, SLOW_FALLING_CARRY);
+            assertFalse(exact(result), describe(result));
+        }
+    }
+
+    @Test
+    void aSlowFallThroughOpenAirGainsOnlyItsOwnGravity() throws Exception {
+        double first = -0.01 * 0.98F;
+        assertTrue(exact(secondTickOfASlowFall(first, (first - 0.01) * 0.98F)), "slow falling");
+        assertFalse(exact(secondTickOfASlowFall(first, (first - 0.02) * 0.98F)), "a faster fall");
+        assertFalse(exact(secondTickOfASlowFall(first, first)), "a glide");
+    }
+
+    private static PredictionResult secondTickOfASlowFall(double first, double second) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.pongThrough(slowFalling(f));
+            Vec3 start = new Vec3(0.5, FLOOR_Y + 6, 0.5);
+            f.place(start, new Vec3(0, first, 0));
+            PredictionResult result = move(f, start.add(0, first, 0));
+            assertTrue(exact(result), describe(result));
+            return move(f, start.add(0, first + second, 0));
+        }
+    }
+
     private static JavaTickFixture onALadder() throws Exception {
+        return onALadder(true);
+    }
+
+    /** A ladder column and its wall, the player falling against the plate at the climbable clamp. */
+    private static JavaTickFixture onALadder(boolean slowFalling) throws Exception {
         var f = new JavaTickFixture();
         for (int y = FLOOR_Y; y < FLOOR_Y + 10; y++) {
             f.player.compensatedWorld.updateBlock(new BlockPos(0, y, 0), BlockIds.LADDER.defaultState());
             f.player.compensatedWorld.updateBlock(new BlockPos(0, y, 1), BlockIds.STONE.defaultState());
         }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.player.xRot = f.player.lastTickXRot = 0.0F;
         f.player.yRot = f.player.lastTickYRot = 0.0F;
-        f.pongThrough(slowFalling(f));
-        f.place(AT_LADDER, new Vec3(0, (SLIDE - 0.01) * 0.98F, 0));
+        if (slowFalling) f.pongThrough(slowFalling(f));
+        f.place(AT_LADDER, new Vec3(0, (SLIDE - (slowFalling ? 0.01 : 0.08)) * 0.98F, 0));
         f.input(FORWARD);
         return f;
     }

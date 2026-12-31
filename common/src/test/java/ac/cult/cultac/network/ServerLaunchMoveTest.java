@@ -1,0 +1,190 @@
+package ac.cult.cultac.network;
+
+import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ac.cult.blocksim.data.BlockIds;
+import ac.cult.cultac.checks.impl.crash.CrashF;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundInitializeBorder;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Test;
+
+/**
+ * ClientPacketListener#handleSetEntityMotion replaces the delta movement and Entity#move takes all of it, so a server
+ * launch moves the client the whole launch in one tick.
+ */
+class ServerLaunchMoveTest {
+    /** A self set_entity_motion an arena sent a standing player, followed in the same flush by the launch. */
+    private static final Vec3 NUDGE = new Vec3(0.021424647500457805, 0.010010376609900451, -0.014649331624244644);
+
+    private static final Vec3 LAUNCH = new Vec3(0, 36.47604223890618, 0);
+    private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
+
+    /** LivingEntity#travelInAir: gravity, then the 0.98 vertical drag. */
+    private static double fall(double y) {
+        return (y - 0.08) * (double) 0.98F;
+    }
+
+    @Test
+    void theClientMovesTheWholeLaunch() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            assertTrue(exact(f.tick(START, true)));
+            f.velocity(NUDGE);
+            f.pongThrough(f.velocity(LAUNCH));
+
+            double crashBefore = crashViolations(f);
+            Vec3 first = START.add(LAUNCH);
+            PredictionResult launch = f.tick(first, false);
+            assertTrue(exact(launch), describe(launch));
+
+            double second = fall(LAUNCH.y);
+            PredictionResult carry = f.tick(first.add(0, second, 0), false);
+            assertTrue(exact(carry), describe(carry));
+
+            PredictionResult next = f.tick(first.add(0, second + fall(second), 0), false);
+            assertTrue(exact(next), describe(next));
+            assertEquals(crashBefore, crashViolations(f));
+            assertEquals(0.0, f.player.checkManager.getKnockbackHandler().getViolations());
+        }
+    }
+
+    @Test
+    void aCarryFromRefusedLongMovesLengthensNoMove() throws Exception {
+        assertLongMovesRatchetNoMove(new Vec3(19.9, 0, 0), new Vec3(26.5, 0, 0));
+    }
+
+    @Test
+    void aCarryFromRefusedVerticalMovesLengthensNoMove() throws Exception {
+        assertLongMovesRatchetNoMove(new Vec3(0, 19.9, 0), new Vec3(0, 27.0, 0));
+    }
+
+    /** Flagged or desynced long moves with no server velocity, then a longer one. */
+    private static void assertLongMovesRatchetNoMove(Vec3 step, Vec3 last) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            assertTrue(exact(f.tick(START, true)));
+            Vec3 at = START;
+            PredictionResult committed = null;
+            for (int i = 0; i < 4; i++) {
+                at = at.add(step);
+                committed = f.tick(at, false);
+                assertTrue(committed.isExempt() || !committed.getFlags().isEmpty());
+            }
+            double crashBefore = crashViolations(f);
+            f.move(at.add(last), false);
+            f.tickEnd();
+            assertTrue(committed == f.player.checkManager.getSimulationProcessor().getLastPrediction());
+            assertTrue(crashViolations(f) > crashBefore);
+        }
+    }
+
+    @Test
+    void ignoringTheLaunchFlagsAntiKb() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            assertTrue(exact(f.tick(START, true)));
+            f.pongThrough(f.velocity(LAUNCH));
+            f.tick(START, true);
+            assertTrue(f.player.checkManager.getKnockbackHandler().getViolations() > 0.0);
+        }
+    }
+
+    /** A launch along the ground into the world border: Entity#collide stops the box at the border's edge. */
+    private static final Vec3 GROUND_LAUNCH = new Vec3(27.200634804370385, -0.07904535188915185, 36.81480803271684);
+    /** The ground launch's start, moved by whole chunks next to the fixture's origin. */
+    private static final Vec3 GROUND_START = new Vec3(7.3677368164062, FLOOR_Y, 5.97494506836);
+    /** The border's south edge, as far past the start as the launch's recorded stop. */
+    private static final double BORDER_EDGE_Z = 42.0;
+
+    @Test
+    void aGroundLaunchThatStopsShortOfAnyColliderFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            groundUnder(f);
+            f.place(GROUND_START, Vec3.ZERO);
+            assertTrue(exact(f.tick(GROUND_START, true)));
+            f.pongThrough(f.velocity(GROUND_LAUNCH));
+            PredictionResult launch = f.tick(new Vec3(GROUND_START.x + GROUND_LAUNCH.x, FLOOR_Y, BORDER_EDGE_Z - 0.3), true);
+            assertFalse(launch.isExempt(), describe(launch));
+            assertFalse(launch.getFlags().isEmpty(), describe(launch));
+        }
+    }
+
+    /** Two hits into the corner of a world border at (-4, -4), from the ground. */
+    private static final Vec3 CORNER_HIT_Z = new Vec3(-6.832082036257095, 0.39919428676066904, -29.329793078190807);
+    private static final Vec3 CORNER_START_Z = new Vec3(19.1913891367491, FLOOR_Y, 18.72615309493);
+    private static final Vec3 CORNER_HIT_X = new Vec3(-21.746200329609962, 0.40017090886895135, -20.839772935359825);
+    private static final Vec3 CORNER_START_X = new Vec3(16.4023494079436, FLOOR_Y, 17.21742764814);
+    private static final double CORNER_EDGE = -4.0;
+
+    @Test
+    void aHitIntoTheBorderCornerStopsAtItsNorthEdge() throws Exception {
+        Vec3 stop = new Vec3(CORNER_START_Z.x + CORNER_HIT_Z.x, FLOOR_Y + CORNER_HIT_Z.y, CORNER_EDGE + 0.3);
+        assertHitStopsAtTheBorderCorner(CORNER_START_Z, CORNER_HIT_Z, stop);
+    }
+
+    @Test
+    void aHitIntoTheBorderCornerStopsAtItsWestEdge() throws Exception {
+        Vec3 stop = new Vec3(CORNER_EDGE + 0.3, FLOOR_Y + CORNER_HIT_X.y, CORNER_START_X.z + CORNER_HIT_X.z);
+        assertHitStopsAtTheBorderCorner(CORNER_START_X, CORNER_HIT_X, stop);
+    }
+
+    private static void assertHitStopsAtTheBorderCorner(Vec3 start, Vec3 hit, Vec3 stop) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            for (int x = -1; x <= 2; x++) {
+                for (int z = -1; z <= 2; z++) f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+            }
+            for (int x = -4; x <= 24; x++) {
+                for (int z = -4; z <= 24; z++) {
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), BlockIds.STONE.defaultState());
+                }
+            }
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            initializeBorder(f, CORNER_EDGE + 100.0, CORNER_EDGE + 100.0, 200.0);
+            f.place(start, Vec3.ZERO);
+            assertTrue(exact(f.tick(start, true)));
+            f.pongThrough(f.velocity(hit));
+            double crashBefore = crashViolations(f);
+            PredictionResult launch = f.tick(stop, false);
+            assertTrue(exact(launch), describe(launch));
+            assertEquals(crashBefore, crashViolations(f));
+            assertEquals(0.0, f.player.checkManager.getKnockbackHandler().getViolations());
+        }
+    }
+
+    /** Stone under the ground launch's path and the chunks it crosses. */
+    private static void groundUnder(JavaTickFixture f) {
+        for (int x = 0; x <= 2; x++) {
+            for (int z = 0; z <= 3; z++) f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+        }
+        for (int x = 0; x <= 40; x++) {
+            for (int z = 0; z <= 45; z++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), BlockIds.STONE.defaultState());
+            }
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
+    private static void initializeBorder(JavaTickFixture f, double centerX, double centerZ, double size) {
+        var packet = new ClientboundInitializeBorder(centerX, centerZ, size, size, 0L, 29_999_984);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.INITIALIZE_BORDER, packet, false);
+        f.player.checkManager.getWorldBorder().onInitializeBorder(event, f.player, packet);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.sendTransaction();
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    private static double crashViolations(JavaTickFixture f) {
+        return f.player.checkManager.getListener(CrashF.class).getViolations();
+    }
+}

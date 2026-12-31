@@ -5,9 +5,12 @@ import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.*;
+import ac.grim.grimac.api.storage.verbose.Verbose;
 
 @CheckData(name = "ChatE", stableKey = "cult.chat.inventory", description = "Chatting while inventory is open")
 public class ChatE extends ChatMessageCheck {
+    private static final Verbose V = Verbose.of("[message|command]={str}");
+
     public ChatE(CultPlayer player) {
         super(player);
     }
@@ -16,7 +19,9 @@ public class ChatE extends ChatMessageCheck {
     public void onChat(PacketReceiveEvent<ServerboundChat> event, CultPlayer player, ServerboundChat packet) {
         if (player.openWindow.mustBeOpen()
                 && !matchesExemptMessage(packet.message())
-                && flag()
+                && flagRecording(
+                        V.write(verbose()).bool(true).str(ChatText.message(packet.message())),
+                        () -> ChatText.uploaded(packet.message(), false))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
@@ -30,7 +35,9 @@ public class ChatE extends ChatMessageCheck {
                 && !player.openWindow.mayShowBookDialog()
                 && !player.openWindow.mayShowServerDialog()
                 && !matchesExemptCommand(packet.command())
-                && flag()
+                && flagRecording(
+                        V.write(verbose()).bool(false).str(ChatText.command(packet.command())),
+                        () -> ChatText.uploaded(packet.command(), true))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
@@ -44,7 +51,9 @@ public class ChatE extends ChatMessageCheck {
             ServerboundChatCommandSigned packet) {
         if (player.openWindow.mustBeOpen()
                 && !matchesExemptCommand(packet.command())
-                && flag()
+                && flagRecording(
+                        V.write(verbose()).bool(false).str(ChatText.command(packet.command())),
+                        () -> ChatText.uploaded(packet.command(), true))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();

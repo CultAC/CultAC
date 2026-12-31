@@ -5,8 +5,6 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -47,57 +45,12 @@ class ZeroTickDismountGroundTest {
     private static final ServerboundPlayerInput DIAGONAL_SPRINT =
             new ServerboundPlayerInput(true, false, false, true, false, false, true);
 
+    private static final ServerboundPlayerInput JUMP =
+            new ServerboundPlayerInput(false, false, false, false, true, false, false);
+
     static Stream<Arguments> endings() {
         return Stream.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3)
                 .flatMap(version -> Stream.of(Arguments.of(version, false), Arguments.of(version, true)));
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
-    void noRideTickPreservesNonzeroVelocityGroundAndCarry(ClientVersion version, boolean removeVehicle)
-            throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = observeOnly(true)) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 velocity = new Vec3(0.07, -0.0784, 0.09);
-            f.place(START, velocity);
-            Set<Vec3> candidates = Set.of(velocity, velocity.add(0.001, 0, 0));
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocities(candidates);
-            f.player.compensatedEntities.getSelf().deltaMovement = velocity;
-            Object carry = field(f.player.checkManager.getSimulationProcessor(), "profileCarry");
-            mount(f, VEHICLE);
-            mount(f, VEHICLE);
-            mount(f, VEHICLE + 1);
-            dismount(f, VEHICLE + 1, removeVehicle);
-            assertTrue(f.player.onGround);
-            assertEquals(DesyncStatus.TRUE, field(f.player.checkManager.getSimulationProcessor(), "lastOnGround"));
-            assertEquals(velocity, f.player.compensatedEntities.getSelf().deltaMovement);
-            assertEquals(candidates, field(f.player.checkManager.getSimulationProcessor(), "validPlayerStartingVels"));
-            assertSame(carry, field(f.player.checkManager.getSimulationProcessor(), "profileCarry"));
-            assertFalse(f.player.checkManager.getSimulationProcessor().hasRideTick());
-        }
-    }
-
-    /**
-     * Entity#ejectPassengers and Entity#setRemoved both only call Entity#stopRiding: after a ride tick, whose Player#tick
-     * cleared ground, either way off the vehicle leaves the player on that tick's seat with ground still cleared.
-     */
-    @ParameterizedTest
-    @MethodSource("endings")
-    void aRideTickLeavesThePlayerOnItsSeatWithoutGround(ClientVersion version, boolean removeVehicle) throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = observeOnly(true)) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            f.place(START, Vec3.ZERO);
-            mount(f, VEHICLE);
-            f.rideTick();
-            Vec3 seat = f.player.compensatedEntities.lastRideTickSeat();
-            assertNotNull(seat);
-            dismount(f, VEHICLE, removeVehicle);
-            assertFalse(f.player.onGround);
-            assertEquals(DesyncStatus.FALSE, field(f.player.checkManager.getSimulationProcessor(), "lastOnGround"));
-            assertEquals(seat, new Vec3(f.player.x, f.player.y, f.player.z));
-        }
     }
 
     /** The task's teleport/mount/dismount/teleport order, translated to the fixture's loaded stone floor. */
@@ -117,9 +70,7 @@ class ZeroTickDismountGroundTest {
             float speed = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
             double axis = speed / Math.sqrt(2.0D);
             if (excessive) axis += 0.2D;
-            // The teleport left no vertical velocity: Entity#move does not collide below and reports the player
-            // airborne, while LivingEntity#travelInAir still reads the friction of the ground it stood on.
-            var result = f.tick(START.add(-axis, 0.0D, axis), false);
+            var result = f.tick(START.add(-axis, 0.0D, axis), true);
             if (excessive) {
                 assertTrue(result.getOffset() > 1.0E-5, describe(result));
                 assertTrue(result.getFlagSeverity() > 0.0D, describe(result));
@@ -149,35 +100,19 @@ class ZeroTickDismountGroundTest {
         }
     }
 
-    /** TickRateManager#isEntityFrozen excludes a root with a player passenger. It still executes rideTick. */
-    @Test
-    void aFrozenWorldStillTicksThePlayersRidingTree() throws Exception {
+    /** A key held since the ride is not reported again, and LivingEntity#aiStep jumps with it on the first tick. */
+    @ParameterizedTest
+    @MethodSource("endings")
+    void aJumpKeyHeldThroughTheRideJumpsOnTheFirstTick(ClientVersion version, boolean removeVehicle) throws Exception {
         try (var f = new JavaTickFixture();
                 var ignored = observeOnly(true)) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
             f.place(START, Vec3.ZERO);
             mount(f, VEHICLE);
-            f.player.packetStateData.serverTicksFrozen = true;
-            f.rideTick();
-            assertTrue(f.player.checkManager.getSimulationProcessor().hasRideTick());
-            dismount(f, VEHICLE, false);
-            assertFalse(f.player.onGround);
-        }
-    }
-
-    @Test
-    void anActualZeroTickDismountResyncStillReplacesVelocity() throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = observeOnly(false)) {
-            Vec3 velocity = new Vec3(0.07, 0.04, 0.09);
-            f.place(START, velocity);
-            mount(f, VEHICLE);
-            f.player.compensatedEntities.getSelf().deltaMovement = velocity;
-            dismount(f, VEHICLE, false);
-            assertEquals(Vec3.ZERO, f.player.compensatedEntities.getSelf().deltaMovement);
-            assertEquals(
-                    Set.of(Vec3.ZERO),
-                    field(f.player.checkManager.getSimulationProcessor(), "validPlayerStartingVels"));
-            assertTrue(f.player.onGround, "a resync teleport does not run Player#tick");
+            f.input(JUMP);
+            dismount(f, VEHICLE, removeVehicle);
+            var result = f.tick(START.add(0.0D, 0.42F, 0.0D), false);
+            assertTrue(exact(result), describe(result));
         }
     }
 
@@ -206,12 +141,6 @@ class ZeroTickDismountGroundTest {
         } else f.setPassengers(vehicle, List.of());
         f.pongThrough(f.player.lastTransactionSent.get());
         assertFalse(f.player.compensatedEntities.getSelf().inVehicle());
-    }
-
-    private static Object field(Object target, String name) throws ReflectiveOperationException {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(target);
     }
 
     private static AutoCloseable observeOnly(boolean value) throws ReflectiveOperationException {

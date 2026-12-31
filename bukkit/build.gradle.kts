@@ -155,6 +155,11 @@ bukkit {
             default = Permission.Default.FALSE
         }
 
+        register("cult.immune") {
+            description = "Checked as usual, but no punishment command runs"
+            default = Permission.Default.FALSE
+        }
+
         register("cult.verbose") {
             description = "Receive verbose alerts for violations"
             default = Permission.Default.OP
@@ -184,6 +189,11 @@ bukkit {
 
         register("cult.cloud.label") {
             description = "Label players in the cloud"
+            default = Permission.Default.OP
+        }
+
+        register("cult.capture") {
+            description = "Request on-demand captures of players from the cloud"
             default = Permission.Default.OP
         }
 
@@ -231,6 +241,7 @@ tasks.shadowJar {
     mergeServiceFiles()
     exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
     manifest.attributes["paperweight-mappings-namespace"] = "mojang"
+    bundleLicenseTexts()
 
 }
 tasks.register<ShadowJar>("devShadowJar") {

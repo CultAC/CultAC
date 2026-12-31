@@ -1,326 +1,336 @@
 package ac.cult.cultac.utils.data.packetentity;
 
-import ac.cult.blocksim.data.FluidTags;
+import ac.cult.blocksim.engine.EntityCollisionContext;
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.data.MainSupportingBlockData;
+import ac.cult.cultac.utils.data.ReachInterpolationData;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
-import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
+import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
+import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
+import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
+import org.jetbrains.annotations.Nullable;
 
 /**
- * A fishing hook, tracked only as far as FishingHook#pullEntity reads it: the pull adds (owner - hook) * 0.1 from the
- * client's own hook position. Once that hook has followed its hooked entity, the position is exact. Before then, and
- * whenever the hook may be BOBBING (which never follows), the client moved the hook itself, so the pull reads a bounded
- * region around where the server last put it instead of a replay of that flight.
+ * A {@code FishingHook}. While it flies, the client moves it every tick on its own delta movement, and its
+ * interpolation handler carries the lerp target along with that move where the moved target is free; a hooked entity
+ * stops it, and the tick after sets it on that entity. {@code FishingHook#pullEntity} pulls from wherever the client
+ * has the hook.
  */
 public class PacketEntityHook extends PacketEntity {
-    // FishingHook's 0.03 gravity under its 0.92 inertia never falls faster than this.
-    private static final double TERMINAL_FALL = 0.03 * 0.92 / (1 - 0.92);
-    // ProjectileUtil#getHitResultOnMoveVector widens a hook's target by at most 0.3.
-    private static final double HIT_MARGIN = 0.3;
-    // A hook that may be anywhere in more blocks than this may be in water; they are not scanned.
-    private static final int MAX_WATER_SCAN = 4096;
+    // FishingHook#tick subtracts the double 0.03 through 26.2; from 26.3 getDefaultGravity returns 0.03F.
+    private static final double GRAVITY = 0.03D;
+    private static final double GRAVITY_FLOAT = 0.03F;
+    private static final double INERTIA = 0.92D;
+    // Entity#checkBelowWorld discards an entity this far below the level's minimum y.
+    private static final int BELOW_WORLD = 64;
+    // Entity#move leaves an entity where it is when blocks take more than this off its move and leave less than this.
+    private static final double MIN_MOVE_SQR = 1.0E-7D;
+    // How far a BOBBING hook's height can be from the one half of FishingHook#tick's random share gives, per
+    // water block above the one that turned it BOBBING and per tick.
+    private static final double MAX_BOB = 1.55D;
+    private static final double MAX_BOB_PER_BLOCK_BELOW = 0.65D;
+    private static final int MAX_BLOCKS_BELOW = 5;
+    private static final double BOB_PER_TICK = 0.3D;
 
     public int owner;
     public int attached = -1;
-    private final PacketEntity clientOwner;
-    private PacketEntity hookedIn;
-    private boolean discarded;
-    // HOOKED_IN_ENTITY: the first tick that sees hookedIn enters it without moving the hook.
-    private boolean hookedState;
-    // Where the last HOOKED_IN_ENTITY tick put the hook, or null before one did.
-    private List<Vec3> followPositions;
-    // Offsets around a followed self position that a block-entity pass after travel left unproven.
-    private SimpleCollisionBox followRange;
-    // Offsets a block entity may have shoved the followed hook by before its next tick.
-    private SimpleCollisionBox pushOffsets;
-    private PacketEntity followTarget;
-    private boolean followsBeforeTarget;
-    // A FLYING hook enters BOBBING in water, and a BOBBING hook never follows a hooked entity.
-    private boolean mayBeBobbing;
-    // DATA_BITING drags a BOBBING hook further down.
-    private boolean bit;
-    // The fastest velocity the server has given the hook.
-    private double fastest;
-
-    /** Where FishingHook#pullEntity may read the hook: each position, and the offsets around it (null when exact). */
-    public record PullSource(List<Vec3> positions, SimpleCollisionBox range) {}
+    // FishingHook#currentState is FLYING until a hooked entity or water ends it.
+    private boolean flying = true;
+    // The ticks since water at its block turned the hook BOBBING, or -1. A BOBBING hook never moves to its entity.
+    private int bobbingTicks = -1;
+    // The water blocks above the one that turned the hook BOBBING, up to MAX_BLOCKS_BELOW.
+    private int blocksBelowSurface;
+    // A HOOKED_IN_ENTITY tick has set the hook on the hooked entity.
+    private boolean onAttached;
+    // Where the local player's own tick left the player before that tick, on which a teleport handled since has no
+    // part.
+    private @Nullable Vec3 attachedFeet;
+    // Entity#tickCount.
+    private int ticks;
+    // Whether the client's whole flight since the spawn is followed.
+    private boolean flightKnown;
+    // Entity#stuckSpeedMultiplier.
+    private @Nullable Vec3 stuckSpeed;
 
     public PacketEntityHook(CultPlayer player, int entityId, int type, double x, double y, double z, int owner) {
         super(player, entityId, type, x, y, z);
         this.owner = owner;
-        clientOwner = player.compensatedEntities.getEntity(owner);
-        // FishingHook#recreateFromPacket discards a hook whose owner is not a client-visible player.
-        discarded = clientOwner == null || clientOwner.type != EntityTypeIds.PLAYER;
+        this.flightKnown = modelsFlight(player);
     }
 
-    public void setAttached(CultPlayer player, int id) {
-        attached = id;
-        // onSyncedDataUpdated resolves the reference once, not when the missing entity later spawns.
-        hookedIn = player.compensatedEntities.getEntity(id);
-    }
-
-    /** onSyncedDataUpdated(DATA_BITING): the server sets it only from FishingHook#catchingFish, while BOBBING. */
-    public void setBiting(boolean biting) {
-        if (!biting) return;
-        mayBeBobbing = true;
-        bit = true;
-    }
-
-    public PacketEntity hookedIn() {
-        return discarded ? null : hookedIn;
-    }
-
-    public PacketEntity clientOwner(CultPlayer player) {
-        return discarded || player.compensatedEntities.getEntity(owner) != clientOwner ? null : clientOwner;
-    }
-
+    /** Entity#rideTick zeroes a passenger's delta and positionRider sets it on its seat, which this does not model. */
     @Override
-    protected boolean ignoresLerp(CultPlayer player) {
-        return !player.isBedrockMovement() && player.getClientVersion().isOlderThan(ClientVersion.V_1_21_5);
+    public void mount(PacketEntity vehicle) {
+        super.mount(vehicle);
+        flightKnown = false;
     }
 
-    @Override
-    protected boolean ticksInterpolation(CultPlayer player) {
-        return player.isBedrockMovement() || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_6);
+    /**
+     * The clients whose {@code FishingHook#tick} and 3-step position interpolation this models: the
+     * {@code InterpolationHandler} of 1.21.11, 26.1 and 26.2, and the {@code LinearInterpolationHandler} of 26.3 and
+     * 26.4.
+     */
+    public static boolean modelsFlight(CultPlayer player) {
+        if (player.isBedrockMovement()) return false;
+        ClientVersion version = player.getClientVersion();
+        return version.isNewerThanOrEquals(ClientVersion.V_1_21_11) && version.isOlderThan(ClientVersion.V_26_4_1);
     }
 
+    /**
+     * {@code FishingHook#tick} on the client after the interpolation step: a flying hook with a hooked entity stops
+     * and turns HOOKED_IN_ENTITY; otherwise {@code checkCollision} clips its delta movement, it falls by its gravity
+     * unless it is on the ground, moves, stops on the ground or against a wall and keeps 0.92 of the delta. Water at
+     * its block turns it BOBBING, which a random share draws to the surface.
+     * {@code InterpolationHandler#interpolate} through 26.2 and
+     * {@code AbstractInterpolationHandler#applyPredictedMovement} from 26.3 add the move to the lerp target when the
+     * target's box moved by it is free.
+     */
     @Override
-    public void onMovement(CultPlayer player) {
-        super.onMovement(player);
-        if (player.isBedrockMovement() || discarded) return;
-        if (clientOwner(player) == null) {
-            discarded = true;
+    public void onMovement(CultPlayer player, boolean tickingReliably) {
+        super.onMovement(player, tickingReliably);
+        ticks++;
+        if (!flying) {
+            if (attached >= 0) onAttached = true;
+            if (attached == player.entityID) attachedFeet = new Vec3(player.x, player.y, player.z);
             return;
         }
-        fastest = Math.max(fastest, deltaMovement.length());
-        if (!hookedState) {
-            // FLYING enters BOBBING in water, which may lie anywhere the client's flight reached.
-            if (!mayBeBobbing) mayBeBobbing = mayReachWater(player);
-            if (hookedIn == null) return;
-            // FLYING enters HOOKED_IN_ENTITY without moving. BOBBING never does; pullSource keeps both.
+        if (attached >= 0 && bobbingTicks < 0) {
             deltaMovement = Vec3.ZERO;
-            hookedState = true;
+            flying = false;
             return;
         }
-        if (hookedIn == null) return;
-        if (player.compensatedEntities.getEntity(hookedIn.getEntityId()) != hookedIn
-                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_9)
-                        && (hookedIn.isDead || !hookedIn.actionAlive
-                                || hookedIn == player.compensatedEntities.getSelf()
-                                        && player.gamemode == GameMode.SPECTATOR)) {
-            // FishingHook#tick drops the entity and flies again from where it followed it.
-            hookedIn = null;
-            hookedState = false;
-            followPositions = null;
+        if (!flightKnown) return;
+        Vec3 from = clientPhysicalPosition;
+        ReachInterpolationData interpolation = newPacketLocation;
+        if (!clientPhysicalPositionExact || oldPacketLocation != null) {
+            flightKnown = false;
             return;
         }
-        followTarget = hookedIn;
-        followsBeforeTarget = player.compensatedEntities.clientTickOrder(this)
-                < player.compensatedEntities.clientTickOrder(hookedIn);
-        // The local player's idle prediction has not run yet. Resolve its side after that prediction.
-        player.compensatedEntities.fishingPulls.followed(this);
-    }
-
-    /** HOOKED_IN_ENTITY puts the hook at its entity's X, Y(0.8) and Z, as that entity stands at the hook's tick. */
-    public void finishClientTick(CultPlayer player) {
-        if (followTarget == null) return;
-        var entities = player.compensatedEntities;
-        var prediction = player.checkManager.getSimulationProcessor().getLastPrediction();
-        var context = prediction == null ? null : prediction.getSimulationContext();
-        followRange = null;
-        pushOffsets = null;
-        if (followTarget == entities.getSelf()) {
-            Vec3 position = new Vec3(player.x, player.y, player.z);
-            float height = player.getBukkitHeight();
-            if (context != null && context.getVehicle() == null) {
-                if (followsBeforeTarget) {
-                    position = context.getStart();
-                    height = poseHeight(context.getPose(), context.getScale());
-                } else {
-                    var pass = JavaMovementEngine.passAfterTravel(prediction);
-                    position = pass == null ? context.getEnd() : pass.travel().position();
-                    followRange = pass == null ? null : travelEndRange(prediction, position);
-                }
-            }
-            followPositions = List.of(position.add(0, (double) height * 0.8, 0));
-        } else if (context != null && context.getVehicle() == followTarget) {
-            var pass = JavaMovementEngine.passAfterTravel(prediction);
-            Vec3 position = followsBeforeTarget ? context.getStart()
-                    : pass == null ? context.getEnd() : pass.travel().position();
-            followPositions = List.of(position.add(0, (double) BoundingBoxSize.getHeight(player, followTarget) * 0.8, 0));
+        if (from.y < player.compensatedWorld.getMinY() - BELOW_WORLD) {
+            flightKnown = false;
+            return;
+        }
+        // Fluid the hook's box touches pushes it in Entity#baseTick.
+        Vec3 delta = touchesFluid(player, box(player, from))
+                ? WaterCurrent.withNonPlayerCurrents(player, box(player, from), deltaMovement)
+                : deltaMovement;
+        int blockY = CultMath.floor(from.y);
+        double water =
+                player.compensatedWorld.getWaterFluidLevelAt(CultMath.floor(from.x), blockY, CultMath.floor(from.z));
+        if (bobbingTicks < 0 && water > 0.0D) {
+            deltaMovement = delta.multiply(0.3D, 0.2D, 0.3D);
+            bobbingTicks = 0;
+            blocksBelowSurface = waterBlocksAbove(player, from);
+            return;
+        }
+        if (bobbingTicks >= 0) {
+            bobbingTicks++;
+            double above = from.y + delta.y - blockY - water;
+            if (Math.abs(above) < 0.01D) above += Math.signum(above) * 0.1D;
+            delta = new Vec3(delta.x * 0.9D, delta.y - above * 0.1D, delta.z * 0.9D);
         } else {
-            long previous = entities.passTickedThroughOrder();
-            entities.beginMovementPositionReads();
-            entities.setPassTickedThroughOrder(entities.clientTickOrder(this) - 1);
-            try {
-                var positions = new ArrayList<Vec3>();
-                double height = (double) BoundingBoxSize.getHeight(player, followTarget) * 0.8;
-                for (var box : followTarget.getPossibleMovementCollisionBoxCandidates()) {
-                    Vec3 position = feet(box).add(0, height, 0);
-                    if (!positions.contains(position)) positions.add(position);
-                }
-                followPositions = positions;
-            } finally {
-                entities.setPassTickedThroughOrder(previous);
-                entities.endMovementPositionReads();
+            // A hook at rest takes no gravity, and a delta of zero keeps it on the ground.
+            if (onGround && delta.lengthSqr() == 0.0D) return;
+            BlockHit hit = clipBlock(player, from, delta);
+            if (hit != null) {
+                Vec3 met = new Vec3(
+                        hit.location().x(), hit.location().y(), hit.location().z());
+                // FishingHook#onHitBlock scales to HitResult#distanceTo, which is the distance squared.
+                if (!meetsEntity(player, from, met)) delta = delta.normalize().scale(from.distanceToSqr(met));
             }
         }
-        followTarget = null;
-    }
-
-    public PullSource pullSource(CultPlayer player) {
-        if (followPositions != null && !mayBeBobbing)
-            return new PullSource(followPositions, pushOffsets == null ? followRange : sum(followRange, pushOffsets));
-        SimpleCollisionBox region = followPositions == null ? flightRegion(player) : followedHull();
-        if (mayBeBobbing) region.union(bobRegion(player));
-        Vec3 centre = new Vec3((region.minX + region.maxX) / 2, (region.minY + region.maxY) / 2,
-                (region.minZ + region.maxZ) / 2);
-        return new PullSource(List.of(centre), region.offset(-centre.x, -centre.y, -centre.z));
-    }
-
-    /**
-     * Where block entities may shove a followed hook from before its next tick, or null when the pull does not read
-     * the followed positions exactly.
-     */
-    public SimpleCollisionBox followedPositions() {
-        if (followPositions == null || mayBeBobbing) return null;
-        return pushOffsets == null ? followedHull() : sum(followedHull(), pushOffsets);
-    }
-
-    /** A block entity may have shoved the followed hook by {@code movement}, or missed it. */
-    public void addPush(Vec3 movement) {
-        SimpleCollisionBox push = pushOffsets == null ? new SimpleCollisionBox(0, 0, 0, 0, 0, 0) : pushOffsets;
-        pushOffsets = push.copy().union(push.copy().offset(movement));
-    }
-
-    /** The farthest the hook flies in a tick: its fastest velocity, plus all that gravity adds under its inertia. */
-    private double travel() {
-        return fastest + TERMINAL_FALL;
-    }
-
-    /**
-     * Every position a FLYING hook may hold: around where the server last put it, and once the server hooked an entity,
-     * anywhere FishingHook#checkCollision may have met that entity, since the hook still flies the whole tick.
-     */
-    private SimpleCollisionBox flightRegion(CultPlayer player) {
-        Vec3 at = desyncClientPos;
-        var region = new SimpleCollisionBox(at.x, at.y, at.z, at.x, at.y, at.z);
-        if (hookedIn != null) region.union(targetBox(player).expand(HIT_MARGIN));
-        return region.expand(travel());
-    }
-
-    /** The hooked entity's boxes; the local player's from where its last tick started to where it ended. */
-    private SimpleCollisionBox targetBox(CultPlayer player) {
-        if (hookedIn != player.compensatedEntities.getSelf()) return hookedIn.getPossibleMovementCollisionBoxes();
-        return player.boundingBox.copy().expandToCoordinate(
-                player.lastX - player.x, player.lastY - player.y, player.lastZ - player.z);
-    }
-
-    /**
-     * Every position a BOBBING hook may hold. FishingHook#tick pulls its Y toward the water surface by Entity.random,
-     * whose seed the client never sends, so it settles about -0.29..+0.21 around the top; a bite drags it lower.
-     */
-    private SimpleCollisionBox bobRegion(CultPlayer player) {
-        Vec3 at = desyncClientPos;
-        double top = waterTop(player, at);
-        return new SimpleCollisionBox(at.x, Math.min(at.y, top) - (bit ? 3.0 : 0.35), at.z,
-                        at.x, Math.max(at.y, top) + 0.25, at.z)
-                .expand(travel(), 0, travel());
-    }
-
-    private SimpleCollisionBox followedHull() {
-        SimpleCollisionBox hull = null;
-        for (Vec3 position : followPositions) {
-            var point = new SimpleCollisionBox(position.x, position.y, position.z, position.x, position.y, position.z);
-            hull = hull == null ? point : hull.union(point);
+        if (water <= 0.0D && !onGround && attached < 0) delta = delta.add(0.0D, -gravity(player), 0.0D);
+        boolean stuck = stuckSpeed != null;
+        if (stuck) {
+            delta = delta.multiply(stuckSpeed.x, stuckSpeed.y, stuckSpeed.z);
+            stuckSpeed = null;
         }
-        return followRange == null ? hull : sum(hull, followRange);
+        Vec3 collided = collide(player, from, delta);
+        boolean againstWall = !CultMath.equal(delta.x, collided.x) || !CultMath.equal(delta.z, collided.z);
+        boolean clippedVertically = delta.y != collided.y;
+        // Entity#move leaves onGround of an entity without authority alone while its delta has no y.
+        if (delta.y != 0.0D) onGround = clippedVertically && delta.y < 0.0D;
+        Vec3 moved = collided.lengthSqr() > MIN_MOVE_SQR || delta.lengthSqr() - collided.lengthSqr() < MIN_MOVE_SQR
+                ? collided
+                : Vec3.ZERO;
+        Vec3 to = from.add(moved);
+        if (interpolation.hasActiveInterpolationTarget()) {
+            interpolation.shiftRootVehicleTargetIfCollisionFree(player, this, moved);
+            if (interpolation.getExactInterpolationStep() < 0) {
+                flightKnown = false;
+                return;
+            }
+            interpolation.setExactMovementLocation(box(player, to));
+        } else {
+            interpolation.offset(ignored -> moved);
+        }
+        clientPhysicalPosition = to;
+        stuckSpeed = Collisions.checkNonLivingStuckSpeedAlongMovement(
+                player, box(player, from), box(player, to), moved == collided ? delta : null);
+        if (stuck || bobbingTicks < 0 && (onGround || againstWall)) {
+            deltaMovement = Vec3.ZERO;
+            return;
+        }
+        // Entity#restituteMovementAfterCollisions of 26.2 leaves an entity without authority its delta at a wall.
+        if (againstWall && !player.getClientVersion().equals(ClientVersion.V_26_2)) {
+            delta = new Vec3(
+                    CultMath.equal(delta.x, collided.x) ? delta.x : 0.0D,
+                    delta.y,
+                    CultMath.equal(delta.z, collided.z) ? delta.z : 0.0D);
+        }
+        // Projectile#getMoveSimulationType lets the client restitute a hook's vertical collision from 26.3.
+        if (clippedVertically && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
+            delta = new Vec3(delta.x, 0.0D, delta.z);
+        }
+        float speedFactor =
+                BlockProperties.getEntityBlockSpeedFactor(player, new MainSupportingBlockData(null, onGround), to);
+        deltaMovement = delta.multiply(speedFactor, 1.0D, speedFactor).scale(INERTIA);
     }
 
-    /** {@code box} moved by every offset in {@code offsets}. */
-    private static SimpleCollisionBox sum(SimpleCollisionBox box, SimpleCollisionBox offsets) {
-        if (box == null) return offsets.copy();
-        return new SimpleCollisionBox(box.minX + offsets.minX, box.minY + offsets.minY, box.minZ + offsets.minZ,
-                box.maxX + offsets.maxX, box.maxY + offsets.maxY, box.maxZ + offsets.maxZ);
+    /**
+     * The positions {@code FishingHook#pullEntity} can pull from: this hook's possible positions while the client
+     * holds it where its flight and interpolation left it, or null once a HOOKED_IN_ENTITY tick has set it on the
+     * hooked entity, or when the flight is unknown.
+     */
+    public @Nullable SimpleCollisionBox pullPositions(CultPlayer player) {
+        if (onAttached || !flightKnown) return null;
+        SimpleCollisionBox box = player.compensatedEntities.currentMovementBox(this);
+        double half = BoundingBoxSize.getWidth(player, this) / 2.0D;
+        double height = BoundingBoxSize.getHeight(player, this);
+        double minX = box.minX + half;
+        double minZ = box.minZ + half;
+        return new SimpleCollisionBox(
+                minX,
+                box.minY,
+                minZ,
+                Math.max(minX, box.maxX - half),
+                Math.max(box.minY, box.maxY - height),
+                Math.max(minZ, box.maxZ - half));
     }
 
-    /** Whether the FLYING hook may have reached water: around the server's position, or past its hooked entity. */
-    private boolean mayReachWater(CultPlayer player) {
-        Vec3 at = desyncClientPos;
-        var around = new SimpleCollisionBox(at.x, at.y, at.z, at.x, at.y, at.z).expand(travel());
-        if (holdsWater(player, around)) return true;
-        return hookedIn != null && holdsWater(player, targetBox(player).expand(HIT_MARGIN + travel()));
+    /** How far above or below {@link #pullPositions} the client's random share may have brought a BOBBING hook. */
+    public double pullHeightReach() {
+        if (bobbingTicks < 0) return 0.0D;
+        return Math.min(MAX_BOB + MAX_BOB_PER_BLOCK_BELOW * blocksBelowSurface, BOB_PER_TICK * bobbingTicks);
     }
 
-    /** Whether a hook position in {@code region} may lie in water: FishingHook bobs where the fluid has height. */
-    private static boolean holdsWater(CultPlayer player, SimpleCollisionBox region) {
-        int minX = (int) Math.floor(region.minX), maxX = (int) Math.floor(region.maxX);
-        int minY = (int) Math.floor(region.minY), maxY = (int) Math.floor(region.maxY);
-        int minZ = (int) Math.floor(region.minZ), maxZ = (int) Math.floor(region.maxZ);
-        if ((double) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1) > MAX_WATER_SCAN) return true;
-        var world = player.compensatedWorld;
+    private static int waterBlocksAbove(CultPlayer player, Vec3 at) {
+        int x = CultMath.floor(at.x);
+        int y = CultMath.floor(at.y);
+        int z = CultMath.floor(at.z);
+        int blocks = 0;
+        while (blocks < MAX_BLOCKS_BELOW && player.compensatedWorld.getWaterFluidLevelAt(x, y + blocks + 1, z) > 0.0D)
+            blocks++;
+        return blocks;
+    }
+
+    /** The feet of the local player whose {@code Entity#getY(0.8)} the last tick set this hook on. */
+    public @Nullable Vec3 attachedFeet() {
+        return onAttached ? attachedFeet : null;
+    }
+
+    private static double gravity(CultPlayer player) {
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3) ? GRAVITY_FLOAT : GRAVITY;
+    }
+
+    /** Water or lava in a block of {@code box} deflated by 0.001, as Entity#updateFluidHeightAndDoFluidPushing scans. */
+    private static boolean touchesFluid(CultPlayer player, SimpleCollisionBox box) {
+        int minX = (int) Math.floor(box.minX + 0.001D);
+        int minY = (int) Math.floor(box.minY + 0.001D);
+        int minZ = (int) Math.floor(box.minZ + 0.001D);
+        int maxX = (int) Math.ceil(box.maxX - 0.001D) - 1;
+        int maxY = (int) Math.ceil(box.maxY - 0.001D) - 1;
+        int maxZ = (int) Math.ceil(box.maxZ - 0.001D) - 1;
+        if (!player.compensatedWorld.mayHaveFluid(minX, minY, minZ, maxX, maxY, maxZ)) return false;
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    var fluid = ClientFluidQueries.fluidAt(world, pos);
-                    if (!fluid.isEmpty() && ClientFluidQueries.is(player, fluid, FluidTags.WATER)
-                            && ClientFluidQueries.height(world, pos, fluid) > 0.0F) return true;
+                    if (player.compensatedWorld.getFluidLevelAt(x, y, z) > 0.0D) return true;
                 }
             }
         }
         return false;
     }
 
+    private SimpleCollisionBox box(CultPlayer player, Vec3 at) {
+        return toBoundingBox(player, GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this));
+    }
+
+    /** {@code ProjectileUtil#getHitResultOnMoveVector}'s block clip: ClipContext.Block.COLLIDER along the delta. */
+    private static @Nullable BlockHit clipBlock(CultPlayer player, Vec3 from, Vec3 delta) {
+        if (delta.lengthSqr() == 0.0D) return null;
+        EntityCollisionContext context = EntityCollisionContext.position(from.y);
+        return player.compensatedWorld
+                .geometry()
+                .clipBlocks(
+                        from,
+                        from.add(delta),
+                        (state, pos) -> NativeBlockCollisionHelper.getCollisionShape(
+                                player, state, pos, from.y, null, context));
+    }
+
     /**
-     * Where the other matching candidates of a ranged travel ended before the block-entity pass: the pass hid which
-     * one the client ran, and FishingHook#tick read that travel's end.
+     * {@code ProjectileUtil#getHitResult} prefers an entity in front of the block, which leaves the delta alone. A ray
+     * that starts inside an entity meets it nowhere.
      */
-    private static SimpleCollisionBox travelEndRange(PredictionResult prediction, Vec3 position) {
-        var origin = prediction.getInitialStartingVel() == null ? null : prediction.getInitialStartingVel().getRangeOrigin();
-        if (origin == null || prediction.getRealities() == null) return null;
-        SimpleCollisionBox range = null;
-        for (var other : prediction.getRealities()) {
-            if (other.getFlagSeverity() != 0.0 || other.getInitialStartingVel().getRangeOrigin() != origin) continue;
-            var pass = JavaMovementEngine.passAfterTravel(other);
-            if (pass == null) continue;
-            Vec3 end = pass.travel().position().subtract(position);
-            var box = new SimpleCollisionBox(end.x, end.y, end.z, end.x, end.y, end.z);
-            range = range == null ? box.union(new SimpleCollisionBox(0, 0, 0, 0, 0, 0)) : range.union(box);
+    private boolean meetsEntity(CultPlayer player, Vec3 from, Vec3 to) {
+        double margin = Math.max(0.0F, Math.min(0.3F, (ticks - 2) / 20.0F));
+        for (PacketEntity entity : player.compensatedEntities.entityMap.values()) {
+            if (!canHit(player, entity)) continue;
+            SimpleCollisionBox reach = entity == player.compensatedEntities.playerEntity
+                    ? player.boundingBox
+                    : player.compensatedEntities.currentMovementBox(entity);
+            if (reach.copy().expand(margin).clip(from, to).isPresent()) return true;
         }
-        return range;
+        return false;
     }
 
-    /** The surface the bobbing pulls toward: the top of the water column above the hook, or its air cell's floor. */
-    private static double waterTop(CultPlayer player, Vec3 at) {
-        BlockPos cell = BlockPos.containing(at.x, at.y, at.z);
-        var fluid = ClientFluidQueries.fluidAt(player.compensatedWorld, cell);
-        if (fluid.isEmpty()) return cell.getY();
-        while (true) {
-            BlockPos above = cell.above();
-            var next = ClientFluidQueries.fluidAt(player.compensatedWorld, above);
-            if (next.isEmpty() || above.getY() > cell.getY() + 64) break;
-            cell = above;
-            fluid = next;
+    /** {@code FishingHook#canHitEntity}: {@code Entity#canBeHitByProjectile}, or an item. */
+    private static boolean canHit(CultPlayer player, PacketEntity entity) {
+        if (!entity.actionAlive) return false;
+        if (entity == player.compensatedEntities.playerEntity) return player.gamemode != GameMode.SPECTATOR;
+        if (entity instanceof PacketEntityArmorStand stand) return !stand.actionMarker();
+        if (entity instanceof PacketEntityPlayer remote) {
+            return remote.profile == null || !remote.actionSpectator(player.compensatedEntities.clientPlayerModes);
         }
-        return cell.getY() + ClientFluidQueries.height(player.compensatedWorld, cell, fluid);
+        return entity.type == EntityTypeIds.ITEM
+                || entity.type != EntityTypeIds.INTERACTION && EntityTypeUtil.isPickable(entity.type);
     }
 
-    private static float poseHeight(Pose pose, float scale) {
-        return pose == Pose.SLEEPING || pose == Pose.DYING ? 0.2F : pose.height * scale;
-    }
-
-    public static Vec3 feet(SimpleCollisionBox box) {
-        return new Vec3((box.minX + box.maxX) * 0.5, box.minY, (box.minZ + box.maxZ) * 0.5);
+    /** {@code Entity#collide} without a step height: {@code collideBoundingBox} against blocks. */
+    private Vec3 collide(CultPlayer player, Vec3 from, Vec3 delta) {
+        SimpleCollisionBox box = box(player, from);
+        CollisionBoxPool pool = CollisionBoxPool.current();
+        int mark = pool.mark();
+        try {
+            List<SimpleCollisionBox> colliders = new ArrayList<>();
+            Collisions.getCollisionBoxes(
+                    player,
+                    box.copy().expandToCoordinate(delta.x, delta.y, delta.z),
+                    colliders,
+                    false,
+                    from.y,
+                    JavaCollisionState.of(player, this, 0.0D),
+                    pool,
+                    from.x,
+                    from.z);
+            return Collisions.collideBoundingBoxLegacy(delta, box, colliders, Collisions.getAxisStepOrder(delta));
+        } finally {
+            pool.release(mark);
+        }
     }
 }

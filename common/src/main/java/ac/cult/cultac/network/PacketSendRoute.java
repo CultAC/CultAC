@@ -11,6 +11,8 @@ public final class PacketSendRoute<R> {
     private final PacketSendHandler<? super R>[] handlers;
     /** The subset of {@link #handlers} that also runs for connections without a player. */
     private final PacketSendHandler<? super R>[] connectionHandlers;
+    /** Single-segment chain fast paths; null when empty, multi-segment, or chain cloning was unavailable. */
+    private final SendChain single, singleConnection;
     /** Run in order, call their arrays in order; null when empty or none could be built, and the loop runs them. */
     private final SendChain[] chain, connectionChain;
 
@@ -20,6 +22,8 @@ public final class PacketSendRoute<R> {
         this.connectionHandlers = connectionHandlers;
         chain = RouteChains.send(handlers);
         connectionChain = RouteChains.send(connectionHandlers);
+        single = chain != null && chain.length == 1 ? chain[0] : null;
+        singleConnection = connectionChain != null && connectionChain.length == 1 ? connectionChain[0] : null;
     }
 
     /** {@code connectionHandlers} must be a subset of {@code handlers}. */
@@ -37,7 +41,7 @@ public final class PacketSendRoute<R> {
     }
 
     public boolean isEmpty() {
-        return handlers.length == 0;
+        return this == EMPTY;
     }
 
     public boolean hasConnectionHandlers() {
@@ -46,6 +50,11 @@ public final class PacketSendRoute<R> {
 
     @SuppressWarnings({"rawtypes", "unchecked"})
     public void dispatch(PacketSendEvent<?> event, CultPlayer player, R packet) {
+        SendChain single = this.single;
+        if (single != null) {
+            single.dispatch(event, player, packet);
+            return;
+        }
         if (chain != null) {
             for (SendChain segment : chain) segment.dispatch(event, player, packet);
             return;
@@ -58,6 +67,11 @@ public final class PacketSendRoute<R> {
     /** Runs the connection handlers for a connection that has no player; they receive a null player. */
     @SuppressWarnings({"rawtypes", "unchecked"})
     public void dispatchConnection(PacketSendEvent<?> event, R packet) {
+        SendChain single = this.singleConnection;
+        if (single != null) {
+            single.dispatch(event, null, packet);
+            return;
+        }
         if (connectionChain != null) {
             for (SendChain segment : connectionChain) segment.dispatch(event, null, packet);
             return;

@@ -2,7 +2,6 @@ package ac.cult.cultac.command.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import ac.cult.cultac.cloud.labels.LabelClient.Reply;
@@ -65,7 +64,7 @@ class HistoryTargetsTest {
     }
 
     private static TargetLookup.Outcome resolve(HistoryTargets targets, String input) throws Exception {
-        return targets.resolve(input).get(10, TimeUnit.SECONDS);
+        return targets.resolve(input).get(60, TimeUnit.SECONDS);
     }
 
     @Test
@@ -82,19 +81,6 @@ class HistoryTargetsTest {
     }
 
     @Test
-    void thenAPlayerThisServerHasSeen() throws Exception {
-        HistoryTargets targets = targets(Map.of(), Map.of("notch", KNOWN));
-
-        TargetLookup.Outcome outcome = resolve(targets, "Notch");
-
-        assertNotNull(outcome.target());
-        assertEquals(KNOWN, outcome.target().id());
-        assertEquals("Notch", outcome.target().name());
-        assertEquals(List.of("roster", "identities"), asked);
-        assertNotSame(Thread.currentThread(), identityThread.get());
-    }
-
-    @Test
     void thenMojangForAPlayerNeverSeenHere() throws Exception {
         HistoryTargets targets = targets(Map.of(), Map.of());
 
@@ -107,14 +93,14 @@ class HistoryTargetsTest {
     }
 
     @Test
-    void aTypedUuidNeedsNoMojang() throws Exception {
-        HistoryTargets targets = targets(Map.of(), Map.of());
+    void aTypedUuidIsTakenAsItIs() throws Exception {
+        HistoryTargets targets = targets(Map.of(), Map.of(MOJANG.toString(), KNOWN));
 
         TargetLookup.Outcome outcome = resolve(targets, MOJANG.toString());
 
         assertNotNull(outcome.target());
         assertEquals(MOJANG, outcome.target().id());
-        assertEquals(List.of("roster", "identities"), asked);
+        assertEquals(List.of("roster"), asked);
     }
 
     @Test

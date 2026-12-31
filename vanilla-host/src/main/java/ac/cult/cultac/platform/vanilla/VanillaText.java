@@ -3,6 +3,7 @@ package ac.cult.cultac.platform.vanilla;
 import com.mojang.serialization.JsonOps;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.minecraft.network.chat.ComponentSerialization;
 
@@ -23,7 +24,6 @@ public final class VanillaText {
 
     /** A legacy section-coded string, as Bukkit's and Velocity's string messages take it. */
     public static net.minecraft.network.chat.Component toNative(String legacy) {
-        return toNative(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection()
-                .deserialize(legacy));
+        return toNative(LegacyComponentSerializer.legacySection().deserialize(legacy));
     }
 }

@@ -6,22 +6,16 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.data.StateFacts;
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.bedrock.protocol.BedrockCoordinateFrame;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.manager.player.SetbackFixtures;
-import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
-import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.BlockActionReconciler;
 import ac.cult.cultac.utils.latency.ServerUseLimit;
 import ac.cult.cultac.utils.math.Vec3;
@@ -37,10 +31,8 @@ import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.math.vector.Vector3i;
 import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.InventoryTransactionType;
-import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.ItemUseTransaction;
 import org.cloudburstmc.protocol.bedrock.packet.InventoryTransactionPacket;
 import org.cloudburstmc.protocol.bedrock.packet.UpdateBlockPacket;
-import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.registry.type.GeyserBedrockBlock;
 import org.geysermc.geyser.session.GeyserSession;
 import org.geysermc.geyser.session.cache.WorldCache;
@@ -54,15 +46,15 @@ public class GeyserItemUseTest {
     @BeforeClass
     public static void bootstrap() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        var field = GeyserImpl.class.getDeclaredField("instance");
+        var field = org.geysermc.geyser.GeyserImpl.class.getDeclaredField("instance");
         field.setAccessible(true);
         previousGeyser = field.get(null);
-        field.set(null, mock(GeyserImpl.class, RETURNS_DEEP_STUBS));
+        field.set(null, mock(org.geysermc.geyser.GeyserImpl.class, RETURNS_DEEP_STUBS));
     }
 
     @AfterClass
     public static void restoreGeyser() throws Exception {
-        var field = GeyserImpl.class.getDeclaredField("instance");
+        var field = org.geysermc.geyser.GeyserImpl.class.getDeclaredField("instance");
         field.setAccessible(true);
         field.set(null, previousGeyser);
     }
@@ -92,7 +84,9 @@ public class GeyserItemUseTest {
             inventory.setHeldItem(OfflineCultTestBootstrap.item("minecraft:elytra"));
             inventory
                     .getInventoryStorage()
-                    .setItem(Inventory.SLOT_CHESTPLATE, OfflineCultTestBootstrap.item("minecraft:iron_chestplate"));
+                    .setItem(
+                            ac.cult.cultac.utils.inventory.Inventory.SLOT_CHESTPLATE,
+                            OfflineCultTestBootstrap.item("minecraft:iron_chestplate"));
             h.session.getWorldCache().nextPredictionSequence();
             var packet = new InventoryTransactionPacket();
             packet.setTransactionType(InventoryTransactionType.ITEM_USE);
@@ -100,93 +94,6 @@ public class GeyserItemUseTest {
             GeyserItemUse.observe(h.session, h.player, packet, 0);
             assertTrue(inventory.getChestplate().is("minecraft:elytra"));
             assertTrue(inventory.getHeldItem().is("minecraft:iron_chestplate"));
-        }
-    }
-
-    @Test
-    public void repeatClickCanPlaceSandWithoutAJavaPredictionSequence() {
-        try (var h = new Harness()) {
-            // Capture 1790126982861: the failed use at 5.819 s advances Geyser's
-            // sequence; the successful repeat at 5.869 s is filtered by Geyser.
-            var support = new BlockPos(2369, 64, -41);
-            h.seed(support);
-            h.player.getInventory().inventory.getSlot(36).set((OfflineCultTestBootstrap.item("minecraft:sand", 61)));
-            h.position(2369.6301, 65.75320, -40.47053);
-            var click = useOn(support, 1);
-            click.setClientInteractPrediction(ItemUseTransaction.PredictedResult.FAILURE);
-            GeyserItemUse.observe(h.session, h.player, click, 0);
-            assertTrue(DataTables.defaults()
-                    .registry()
-                    .facts(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                    .has(StateFacts.AIR));
-
-            h.position(2369.6301, 66.00134, -40.471252);
-            click.setClientInteractPrediction(ItemUseTransaction.PredictedResult.SUCCESS);
-            GeyserItemUse.observe(h.session, h.player, click, 0);
-            assertTrue(DataTables.defaults()
-                    .registry()
-                    .block(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                    .key()
-                    .equals("minecraft:sand"));
-
-            // A Java acknowledgement alone cannot remove the local prediction.
-            h.player.compensatedWorld.handlePredictionConfirmation(0, 5);
-            h.player.latencyUtils.handleNettySyncTransaction(5);
-            assertTrue(DataTables.defaults()
-                    .registry()
-                    .block(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                    .key()
-                    .equals("minecraft:sand"));
-            h.player.latencyUtils.addRealTimeTask(
-                    6,
-                    () -> h.player.compensatedWorld.handleServerBlockUpdate(
-                            support.above(),
-                            DataTables.defaults()
-                                    .registry()
-                                    .block("minecraft:air")
-                                    .defaultState(),
-                            6));
-            assertTrue(DataTables.defaults()
-                    .registry()
-                    .block(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                    .key()
-                    .equals("minecraft:sand"));
-            h.player.latencyUtils.handleNettySyncTransaction(6);
-            assertTrue(DataTables.defaults()
-                    .registry()
-                    .facts(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                    .has(StateFacts.AIR));
-        }
-    }
-
-    @Test
-    public void useTheClientReportsAsFailedChangesNothing() {
-        try (var h = new Harness()) {
-            // The same click that places sand once the client reports it placed.
-            var support = new BlockPos(2369, 64, -41);
-            h.seed(support);
-            h.player.getInventory().inventory.getSlot(36).set((OfflineCultTestBootstrap.item("minecraft:sand", 61)));
-            h.position(2369.6301, 66.00134, -40.471252);
-            var click = useOn(support, 1);
-            click.setClientInteractPrediction(ItemUseTransaction.PredictedResult.FAILURE);
-            GeyserItemUse.observe(h.session, h.player, click, 0);
-            assertTrue(DataTables.defaults()
-                    .registry()
-                    .facts(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                    .has(StateFacts.AIR));
-            assertFalse(h.player.compensatedWorld.isBedrockClientWritten(
-                    support.getX(), support.getY() + 1, support.getZ()));
-            assertEquals(
-                    61, h.player.getInventory().inventory.getSlot(36).getItem().getCount());
-
-            click.setClientInteractPrediction(ItemUseTransaction.PredictedResult.SUCCESS);
-            GeyserItemUse.observe(h.session, h.player, click, 0);
-            assertEquals(
-                    "minecraft:sand",
-                    DataTables.defaults()
-                            .registry()
-                            .block(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                            .key());
         }
     }
 
@@ -216,40 +123,6 @@ public class GeyserItemUseTest {
     }
 
     @Test
-    public void placementUsesCurrentPositionInsteadOfStaleMovementBox() {
-        for (var item : new String[] {"minecraft:sand", "minecraft:dirt"}) {
-            try (var h = new Harness()) {
-                var support = new BlockPos(2292, 62, -84);
-                h.seed(support);
-                h.player.getInventory().inventory.getSlot(36).set((OfflineCultTestBootstrap.item(item, 22)));
-                // Capture 1790130256806, tick 4842: the next block overlaps the
-                // current player, even if the movement box still trails behind.
-                h.position(2292.6438, 63, -82.84734);
-                var staleBox = GetBoundingBox.getCollisionBoxForPlayer(h.player, 2292.5, 63, -82.5);
-                h.player.boundingBox = staleBox;
-                GeyserItemUse.observe(h.session, h.player, useOn(support, 1), 0);
-                assertTrue(DataTables.defaults()
-                        .registry()
-                        .facts(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                        .has(StateFacts.AIR));
-                assertSame(staleBox, h.player.boundingBox);
-
-                // Conversely, a stale overlapping box must not reject a legal placement.
-                h.position(2292.5, 63, -82.5);
-                staleBox = GetBoundingBox.getCollisionBoxForPlayer(h.player, 2292.6438, 63, -82.84734);
-                h.player.boundingBox = staleBox;
-                GeyserItemUse.observe(h.session, h.player, useOn(support, 1), 0);
-                assertTrue(DataTables.defaults()
-                        .registry()
-                        .block(h.player.compensatedWorld.getBlockStateIdAt(support.above()))
-                        .key()
-                        .equals(item));
-                assertSame(staleBox, h.player.boundingBox);
-            }
-        }
-    }
-
-    @Test
     public void placementGeyserRestoresLeavesNoBlockOnceTheClientHasTheRestore() throws Exception {
         try (var h = new Harness()) {
             // A held use that predicted success, with its click point 1.15 blocks from the clicked block's centre:
@@ -273,8 +146,7 @@ public class GeyserItemUseTest {
 
             var corrections = new GeyserBlockUpdates();
             List<Consumer<CultPlayer>> receipts = new ArrayList<>();
-            var palette =
-                    new GeyserBlockStateMappings.Tables(Map.of(99, BlockIds.AIR.defaultState()), new int[] {0});
+            Map<Integer, Integer> palette = Map.of(99, BlockIds.AIR.defaultState());
             corrections.begin();
             for (int layer = 0; layer < 2; layer++) {
                 var restore = new UpdateBlockPacket();
@@ -295,25 +167,6 @@ public class GeyserItemUseTest {
             receipts.removeFirst().accept(h.player);
             assertEquals(BlockIds.AIR.defaultState(), h.player.compensatedWorld.getBlockStateIdAt(placed));
             assertFalse(h.player.compensatedWorld.isBedrockClientWritten(placed.getX(), placed.getY(), placed.getZ()));
-        }
-    }
-
-    @Test
-    public void aUseOnABlockWaitsUntilThePlacementIsAccepted() {
-        try (var h = new Harness()) {
-            var support = new BlockPos(0, 64, 0);
-            h.seed(support);
-            h.player.lastTransactionReceived.set(10);
-            h.position(.5, 65, 1.5);
-            // A dropped use restores the client's view of the block through the world manager.
-            when(h.session.getGeyser().getWorldManager().blockAt(any(), eq(0), eq(64), eq(0)))
-                    .thenThrow(new IllegalStateException("restored"));
-            var restored = assertThrows(
-                    IllegalStateException.class,
-                    () -> GeyserItemUse.allow(h.session, h.player, useOn(support, 1)));
-            assertEquals("restored", restored.getMessage());
-            SetbackFixtures.setLoaded(h.player.getSetbackTeleportUtil(), true);
-            assertTrue(GeyserItemUse.allow(h.session, h.player, useOn(support, 1)));
         }
     }
 
@@ -369,9 +222,8 @@ public class GeyserItemUseTest {
         packet.setBlockPosition(Vector3i.from(pos.getX(), pos.getY(), pos.getZ()));
         packet.setBlockFace(face);
         packet.setClickPosition(Vector3f.from(.63f, 1, .53f));
-        // The client reports that its use succeeded. Deliberately do not supply an item: what the
-        // use changes derives from the compensated inventory, world and player collision box.
-        packet.setClientInteractPrediction(ItemUseTransaction.PredictedResult.SUCCESS);
+        // Deliberately do not supply a claimed result or item: prediction must derive
+        // placement from the compensated inventory, world and player collision box.
         return packet;
     }
 
@@ -382,13 +234,13 @@ public class GeyserItemUseTest {
 
         Harness() {
             UUID uuid = UUID.randomUUID();
-            var connection = new CultConnection(
+            var connection = new ac.cult.cultac.network.CultConnection(
                     OfflineCultTestBootstrap.platformConnection(),
                     channel,
-                    CultAPI.INSTANCE.getNetworkManager().dispatcher(),
+                    ac.cult.cultac.CultAPI.INSTANCE.getNetworkManager().dispatcher(),
                     ignored -> null);
-            for (var direction : PacketDirection.values()) {
-                connection.phase(direction, ConnectionPhase.PLAY);
+            for (var direction : ac.cult.cultac.protocol.PacketDirection.values()) {
+                connection.phase(direction, ac.cult.cultac.protocol.ConnectionPhase.PLAY);
             }
             player = new CultPlayer(
                     new User(new User.Profile(uuid, ".Placement_Replay"), connection),

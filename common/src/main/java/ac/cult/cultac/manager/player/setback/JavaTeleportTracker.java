@@ -2,21 +2,21 @@ package ac.cult.cultac.manager.player.setback;
 
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsN;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
+import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 /**
@@ -39,9 +39,6 @@ public final class JavaTeleportTracker {
     private final CultPlayer player;
     // Sync to netty
     private final ConcurrentLinkedDeque<TeleportData> pendingTeleports;
-    // PosRot may consume pendingTeleports before its ID arrives on 1.21.2/3. Keep the sent order for
-    // acknowledgments independently, including backend entries whose IDs can equal an authored ID.
-    private final ConcurrentLinkedDeque<TeleportData> javaTeleportAcknowledgments = new ConcurrentLinkedDeque<>();
     private final CorrectionState corrections;
     private final SafePositionTracker safePositions;
     private final TeleportAnswers answers;
@@ -69,7 +66,6 @@ public final class JavaTeleportTracker {
      */
     public void loginSent() {
         pendingTeleports.removeIf(JavaTeleportTracker::isJavaIdTeleport);
-        javaTeleportAcknowledgments.clear();
     }
 
     private static final float ROTATION_TELEPORT_EPSILON = 1.0E-4F;
@@ -148,28 +144,25 @@ public final class JavaTeleportTracker {
                 return completeMountedTeleport(teleportPos);
             }
 
-            double trueTeleportX = (teleportPos.isRelativeX() ? player.x : 0) + teleportPos.getLocation().x;
-            double trueTeleportY = (teleportPos.isRelativeY() ? player.y : 0) + teleportPos.getLocation().y;
-            double trueTeleportZ = (teleportPos.isRelativeZ() ? player.z : 0) + teleportPos.getLocation().z;
+            Vec3 shove = teleportPos.isRelativeX() || teleportPos.isRelativeY() || teleportPos.isRelativeZ()
+                    ? player.compensatedWorld.lastTickShulkerBoxShove()
+                    : Vec3.ZERO;
+            double trueTeleportX = (teleportPos.isRelativeX() ? player.x + shove.x : 0) + teleportPos.getLocation().x;
+            double trueTeleportY = (teleportPos.isRelativeY() ? player.y + shove.y : 0) + teleportPos.getLocation().y;
+            double trueTeleportZ = (teleportPos.isRelativeZ() ? player.z + shove.z : 0) + teleportPos.getLocation().z;
 
             // There seems to be a version difference in teleports past 30 million... just clamp the vector
             // I'm not sure how teleports work on 26.1
             Vec3 clamped = VectorUtils.clampVector(new Vec3(trueTeleportX, trueTeleportY, trueTeleportZ));
-            SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
-            JavaPredictionCarry.TeleportMatch pistonTeleport = player.getClientVersion() == ClientVersion.V_1_21_9
-                            && simulation.getCurrentPredictionCarry() instanceof JavaPredictionCarry carry
-                            && carry.actor() == player.compensatedEntities.getSelf()
-                    ? carry.matchRelativeTeleport(
-                            teleportPos, physicalFeetPosition, exactPosition ? 0 : player.getMovementThreshold())
-                    : null;
-            if (pistonTeleport != null && pistonTeleport.matched()) clamped = pistonTeleport.position();
 
+            // There was some previous claims that rounding was performed here, I see no evidence of this.
             // TODO: Investigate vehicle teleports working for players too on 26.1?
 
             double xDiff = Math.abs(clamped.x - physicalFeetPosition.x);
             double yDiff = Math.abs(clamped.y - physicalFeetPosition.y);
             double zDiff = Math.abs(clamped.z - physicalFeetPosition.z);
 
+            // idk why mojang just doesn't set the movement threshold to 0, but I'm not fighting over 0.0002
             boolean xPass =
                     xDiff <= (exactPosition ? 0 : teleportPos.isRelativeX() ? player.getMovementThreshold() : 0);
             boolean yPass =
@@ -181,16 +174,16 @@ public final class JavaTeleportTracker {
                 LogUtil.info("dx=" + xDiff + " dy=" + yDiff + " dz=" + zDiff + " | trans=" + receivedTransaction + " | "
                         + teleportPos.getTransaction());
 
-            boolean exactTeleportPosition =
-                    xPass && yPass && zPass && (pistonTeleport == null || pistonTeleport.matched());
+            boolean exactTeleportPosition = xPass && yPass && zPass;
             if (exactTeleportPosition
                     && (teleportPos.isPositionOnly()
                             || (receivedTransaction == teleportPos.getTransaction() && idSentAhead(teleportPos)))) {
                 pendingTeleports.poll();
-                if (pistonTeleport != null) simulation.acceptRelativePistonTeleport(pistonTeleport);
+                keepGroundOfLastShoves();
+                player.compensatedWorld.onClientPositionSet();
                 // The rotation this response replaces is the one the client handled the teleport with.
-                TeleportAcceptData accepted = answers.complete(
-                        teleportPos.resolvePositionRotation(player.xRot, player.yRot), clamped, true);
+                TeleportAcceptData accepted =
+                        answers.complete(teleportPos.resolvePositionRotation(player.xRot, player.yRot), clamped, true);
                 accepted.setForwardedPosition(clamped);
                 return accepted;
             } else if (teleportPos.isPositionOnly() && receivedTransaction <= teleportPos.getTransaction()) {
@@ -237,6 +230,19 @@ public final class JavaTeleportTracker {
         return teleportData;
     }
 
+    /** ClientPacketListener#handleMovePlayer replaces the position a shove left and keeps its Entity#onGround. */
+    private void keepGroundOfLastShoves() {
+        ShulkerBoxShoveResult shoves = player.compensatedWorld.lastTickShulkerBoxShoves();
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        if (shoves != null) {
+            simulation.setLastOnGround(DesyncStatus.fromBoolean(shoves.onGround()));
+        } else if (player.compensatedWorld.mayLidHavePushedSinceReport(
+                GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z),
+                simulation.getLastOnGround() == DesyncStatus.FALSE)) {
+            simulation.setLastOnGround(DesyncStatus.UNKNOWN);
+        }
+    }
+
     public TeleportAcceptData checkRotationTeleportQueue(float yaw, float pitch) {
         TeleportAcceptData teleportData = new TeleportAcceptData();
 
@@ -246,8 +252,13 @@ public final class JavaTeleportTracker {
                 return teleportData;
             }
 
+            // The client answers the rotation's leading ping before handleRotatePlayer runs, so every Rot before
+            // that pong is a tick's own.
+            boolean handled = player.lastTransactionReceived.get() >= teleportPos.getBundleTransaction();
+            if (!handled && teleportPos.getBundleTransaction() != Integer.MAX_VALUE) return teleportData;
+
             // The first Rot after a ping that handleRotatePlayer's bundle task answered first is its echo.
-            TeleportData resolved = player.lastTransactionReceived.get() >= teleportPos.getBundleTransaction()
+            TeleportData resolved = handled
                     ? teleportPos.resolvePlayerRotationEcho(yaw, pitch, player.xRot, player.yRot)
                     : teleportPos.resolvePlayerRotation(player.xRot, player.yRot);
             if (matchesRotationTeleport(resolved, yaw, pitch)) {
@@ -338,41 +349,13 @@ public final class JavaTeleportTracker {
                 sourcePitch,
                 finalYaw,
                 finalPitch,
-                false);
-    }
-
-    public void addSentTeleport(
-            Vec3 position,
-            Vec3 deltaMovement,
-            int transaction,
-            RelativeFlag flags,
-            boolean plugin,
-            int teleportId,
-            float sourceYaw,
-            float sourcePitch,
-            float finalYaw,
-            float finalPitch,
-            boolean authored) {
-        addSentTeleport(
-                position,
-                deltaMovement,
-                transaction,
-                flags,
-                plugin,
-                teleportId,
-                sourceYaw,
-                sourcePitch,
-                finalYaw,
-                finalPitch,
-                authored,
                 Float.NaN,
                 Float.NaN);
     }
 
     /**
-     * {@code authored}: Cult emitted the teleport instead of the backend. {@code packetYaw}/{@code packetPitch} are a
-     * player_position's own rotation, whose source the acceptance resolves; NaN keeps {@code sourceYaw}/{@code
-     * sourcePitch}.
+     * {@code packetYaw}/{@code packetPitch} are a player_position's own rotation, whose source the acceptance
+     * resolves; NaN keeps {@code sourceYaw}/{@code sourcePitch}.
      */
     public void addSentTeleport(
             Vec3 position,
@@ -385,10 +368,9 @@ public final class JavaTeleportTracker {
             float sourcePitch,
             float finalYaw,
             float finalPitch,
-            boolean authored,
             float packetYaw,
             float packetPitch) {
-        trackSentTeleport(
+        addSentTeleport(
                 position,
                 deltaMovement,
                 transaction,
@@ -399,7 +381,6 @@ public final class JavaTeleportTracker {
                 sourcePitch,
                 finalYaw,
                 finalPitch,
-                authored,
                 packetYaw,
                 packetPitch,
                 null);
@@ -412,8 +393,7 @@ public final class JavaTeleportTracker {
      */
     public void addSentCorrection(
             Vec3 position, Vec3 deltaMovement, int transaction, RelativeFlag flags, int teleportId, boolean onGround) {
-        // Cult emits its correction instead of the backend: its acknowledgment answers no backend teleport.
-        trackSentTeleport(
+        addSentTeleport(
                 position,
                 deltaMovement,
                 transaction,
@@ -424,13 +404,12 @@ public final class JavaTeleportTracker {
                 0.0F,
                 0.0F,
                 0.0F,
-                true,
                 Float.NaN,
                 Float.NaN,
                 onGround);
     }
 
-    private void trackSentTeleport(
+    private void addSentTeleport(
             Vec3 position,
             Vec3 deltaMovement,
             int transaction,
@@ -441,15 +420,13 @@ public final class JavaTeleportTracker {
             float sourcePitch,
             float finalYaw,
             float finalPitch,
-            boolean authored,
             float packetYaw,
             float packetPitch,
             Boolean sentOnGround) {
         TeleportData data = new TeleportData(
                 position, flags, deltaMovement, transaction, teleportId, sourceYaw, sourcePitch, finalYaw, finalPitch);
-        if (!player.isBedrockMovement()) data.configureJavaRotation(player.getClientVersion(), finalPitch);
+        data.setRoundedMth(player.trigHandler.roundsMth());
         data.setPacketRotation(packetYaw, packetPitch);
-        data.setAuthored(authored);
         data.setSentOnGround(sentOnGround);
         data.setSentWhileVehicle(player.compensatedEntities.vehicles.serverPlayerVehicle != null
                 || player.compensatedEntities.getSelf().inVehicle());
@@ -469,15 +446,6 @@ public final class JavaTeleportTracker {
                 flags.isSet(RelativeFlag.Z.getMask()) ? position.z + from.z : position.z);
 
         pendingTeleports.add(data);
-        if (!player.isBedrockMovement()
-                && player.user
-                        .getCultConnection()
-                        .packets()
-                        .observed()
-                        .supports(ServerboundPackets.ACCEPT_TELEPORTATION)) {
-            retireWithheldTeleportAcknowledgments();
-            javaTeleportAcknowledgments.add(data);
-        }
 
         data = data.copyWithLocation(safePosition);
         corrections.require(new SetBackData(data, player.xRot, player.yRot, null, false, plugin));
@@ -493,57 +461,14 @@ public final class JavaTeleportTracker {
     }
 
     /**
-     * Whether Cult emitted the teleport this ID acknowledges. The first sent occurrence of this ID owns its
-     * acknowledgment. A repeated ID is not evidence of origin, and a pre-proof reply cannot consume the outstanding
-     * occurrence.
-     */
-    public boolean takeAuthoredTeleportAcknowledgment(int teleportId) {
-        TeleportData sent = takeTeleportAcknowledgment(teleportId);
-        return sent != null && sent.isAuthored();
-    }
-
-    /**
-     * The sent teleport this ID acknowledges, as {@link #takeAuthoredTeleportAcknowledgment(int)} claims it; null
-     * when no teleport sent with this ID still awaits its acknowledgment.
-     */
-    public TeleportData takeTeleportAcknowledgment(int teleportId) {
-        retireWithheldTeleportAcknowledgments();
-        for (TeleportData sent : javaTeleportAcknowledgments) {
-            if (sent.getTeleportId() != teleportId) continue;
-            if (player.lastTransactionReceived.get() >= sent.getTransaction()) {
-                javaTeleportAcknowledgments.remove(sent);
-            }
-            return sent;
-        }
-        return null;
-    }
-
-    /**
-     * Whether this acknowledgment of {@code sent} is the client's first answer to a player_position it was sent. An ID
-     * no teleport was sent with, or a repeat of one already answered, answers nothing new.
-     */
-    public static boolean firstAcknowledgment(TeleportData sent) {
-        if (sent == null || !isJavaIdTeleport(sent) || sent.isAcknowledged()) return false;
-        sent.setAcknowledged(true);
-        return true;
-    }
-
-    /**
-     * ClientPacketListener#handleMovePlayer answers a teleport's ID while handling it, before it handles any ping sent
-     * after the teleport. Once such a ping is answered, an acknowledgment still owed was withheld and can never be
-     * claimed; a later reply with that ID belongs to the next occurrence.
-     */
-    private void retireWithheldTeleportAcknowledgments() {
-        if (javaTeleportAcknowledgments.isEmpty()) return;
-        int received = player.lastTransactionReceived.get();
-        javaTeleportAcknowledgments.removeIf(sent -> received > sent.getTransaction());
-    }
-
-    /**
      * ClientPacketListener#handleMovePlayer answers a teleport with its ID, carrying the position from 26.3 on and
      * followed by a PosRot before.
+     *
+     * <p>Returns whether this is the client's first answer to a player_position it was sent. An ID no pending teleport
+     * was sent with, a repeat of one already sent, or an answer withheld past a later ping
+     * ({@link #hasWithheldJavaTeleport}) answers nothing new.
      */
-    public void teleportAnswered(int teleportId, boolean carriesPosition) {
+    public boolean teleportAnswered(int teleportId, boolean carriesPosition) {
         awaitingPosRot = null;
         for (TeleportData pending : pendingTeleports) {
             if (isJavaIdTeleport(pending) && !pending.isAnswered() && pending.getTeleportId() == teleportId) {
@@ -552,9 +477,13 @@ public final class JavaTeleportTracker {
                 } else {
                     awaitingPosRot = pending;
                 }
-                return;
+                boolean first =
+                        !pending.isAcknowledged() && player.lastTransactionReceived.get() <= pending.getTransaction();
+                pending.setAcknowledged(true);
+                return first;
             }
         }
+        return false;
     }
 
     /** A PosRot from a client whose teleport answers carry no position. */
@@ -563,6 +492,11 @@ public final class JavaTeleportTracker {
             awaitingPosRot.setAnswered(true);
             awaitingPosRot = null;
         }
+    }
+
+    /** Whether the client was sent a teleport whose answer has not been matched yet. */
+    public boolean awaitsClient() {
+        return !pendingTeleports.isEmpty();
     }
 
     /**
@@ -610,6 +544,7 @@ public final class JavaTeleportTracker {
         int transaction = proofTransaction < 0 ? Integer.MAX_VALUE : proofTransaction;
         TeleportData data = new TeleportData(
                 position, flags, deltaMovement, transaction, 0, sourceYaw, sourcePitch, finalYaw, finalPitch);
+        data.setRoundedMth(player.trigHandler.roundsMth());
         data.setPositionOnly(true);
         pendingTeleports.addFirst(data);
     }
@@ -622,7 +557,7 @@ public final class JavaTeleportTracker {
             float sourcePitch,
             float finalYaw,
             float finalPitch,
-            ClientboundPlayerRotation rotation) {
+            ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation rotation) {
         int transaction = proofTransaction < 0 ? Integer.MAX_VALUE : proofTransaction;
         TeleportData data = new TeleportData(
                 Vec3.ZERO, flags, Vec3.ZERO, transaction, 0, sourceYaw, sourcePitch, finalYaw, finalPitch);

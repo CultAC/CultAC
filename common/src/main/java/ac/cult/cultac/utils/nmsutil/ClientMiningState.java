@@ -2,8 +2,10 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.interaction.MiningSpeed;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.MovementEffect;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 
 /** Player#getDestroySpeed's player inputs as this client last received them. */
@@ -22,9 +24,9 @@ public final class ClientMiningState {
                 self.miningEfficiency,
                 self.blockBreakSpeed,
                 self.submergedMiningSpeed,
-                amplifier(player, MovementEffect.HASTE),
-                amplifier(player, MovementEffect.CONDUIT_POWER),
-                amplifier(player, MovementEffect.MINING_FATIGUE));
+                amplifier(self, MovementEffect.HASTE),
+                amplifier(self, MovementEffect.CONDUIT_POWER),
+                amplifier(self, MovementEffect.MINING_FATIGUE));
     }
 
     /** {@link #of(CultPlayer)}'s values held in reusable fields; {@link #state()} builds the record from them. */
@@ -46,9 +48,9 @@ public final class ClientMiningState {
             efficiency = self.miningEfficiency;
             blockBreakSpeed = self.blockBreakSpeed;
             submergedSpeed = self.submergedMiningSpeed;
-            haste = amplifier(player, MovementEffect.HASTE);
-            conduitPower = amplifier(player, MovementEffect.CONDUIT_POWER);
-            fatigue = amplifier(player, MovementEffect.MINING_FATIGUE);
+            haste = amplifier(self, MovementEffect.HASTE);
+            conduitPower = amplifier(self, MovementEffect.CONDUIT_POWER);
+            fatigue = amplifier(self, MovementEffect.MINING_FATIGUE);
             return this;
         }
 
@@ -66,13 +68,28 @@ public final class ClientMiningState {
                 : BlockSimClientVersion.of(binding.client().protocol());
     }
 
-    private static int amplifier(CultPlayer player, MovementEffect effect) {
-        Integer level = player.compensatedEntities.getPotionLevelForPlayer(effect);
+    /** MobEffectUtil#hasDigSpeed and Player#hasEffect read the player's own effects, also while it rides. */
+    private static int amplifier(PacketEntity self, MovementEffect effect) {
+        Integer level = self.potionsMap == null ? null : self.potionsMap.get(effect);
         return level == null ? -1 : level;
     }
 
-    // GetBoundingBox#getBoundingBoxFromPosAndSize's bounds, sorted as SimpleCollisionBox#sort orders them.
+    /**
+     * Player#getDestroySpeed reads isEyeInFluid in Minecraft#handleKeybinds, before this tick's Entity#baseTick: the eye
+     * the last client tick left, sampled by its Entity#baseTick (in 26.1 to 26.3 also by LivingEntity#checkFallDamage's
+     * fluid interaction update in its travel).
+     */
+    private static boolean readsLastTickEye(CultPlayer player) {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+    }
+
     private static boolean eyeInWater(CultPlayer player) {
+        if (readsLastTickEye(player)) return player.checkManager.getSimulationProcessor().isLastWorldEyeInWater();
+        return eyeInWaterAtPosition(player);
+    }
+
+    // GetBoundingBox#getBoundingBoxFromPosAndSize's bounds, sorted as SimpleCollisionBox#sort orders them.
+    private static boolean eyeInWaterAtPosition(CultPlayer player) {
         float halfWidth = player.pose.width * player.dimensionScale / 2.0F;
         float height = player.pose.height * player.dimensionScale;
         double x = player.x, y = player.y, z = player.z;

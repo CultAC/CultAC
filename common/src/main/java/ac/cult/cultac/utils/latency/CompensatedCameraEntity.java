@@ -15,6 +15,10 @@ public class CompensatedCameraEntity extends Check {
     private int serverCamera = NO_SERVER_CAMERA;
     // The one possibility while entities holds exactly one, else null; every write to entities ends in refreshOnly.
     private PacketEntity only;
+    // Whether only is the player's own entity; refreshed whenever only or the own entity changes.
+    private boolean onlySelf;
+    // Whether a move of the client's shows that it handled the camera's return, whose ping it has not answered.
+    private boolean returnShown;
 
     public CompensatedCameraEntity(CultPlayer player) {
         super(player);
@@ -23,14 +27,17 @@ public class CompensatedCameraEntity extends Check {
 
     public void onSetCamera(int camera) {
         serverCamera = camera;
+        Runnable followDisplay = player.compensatedEntities.displays.follow(camera);
         player.sendTransaction();
 
         player.latencyUtils.addRealTimeTaskNow(() -> {
+            if (followDisplay != null) followDisplay.run();
             PacketEntity entity = player.compensatedEntities.getEntity(camera);
             if (entity != null) {
                 entities.add(entity);
                 refreshOnly();
             }
+            if (entity != player.compensatedEntities.getSelf()) returnShown = false;
         });
 
         player.latencyUtils.addRealTimeTaskNext(() -> {
@@ -46,8 +53,8 @@ public class CompensatedCameraEntity extends Check {
     }
 
     public boolean isSelf() {
+        if (only != null) return onlySelf;
         PacketEntity self = player.compensatedEntities.getSelf();
-        if (only != null) return only == self;
         for (PacketEntity entity : entities) {
             if (entity != self) {
                 return false;
@@ -55,6 +62,22 @@ public class CompensatedCameraEntity extends Check {
         }
 
         return true;
+    }
+
+    /**
+     * LocalPlayer#sendPosition ran, which sends only while LocalPlayer#isControlledCamera: where the client held another
+     * camera and its return is on the way, it has handled that return.
+     */
+    public void onOwnCameraMove() {
+        PacketEntity self = player.compensatedEntities.getSelf();
+        // A camera the client may still have to handle leaves the own one ahead of it.
+        boolean returnSent = serverCamera == player.entityID || serverCamera == NO_SERVER_CAMERA;
+        if (returnSent && !entities.isEmpty() && entities.peekFirst() != self) returnShown = true;
+    }
+
+    /** Whether another entity may be the camera, so that LocalPlayer#sendPosition sends nothing for a tick's travel. */
+    public boolean mayLeaveTicksUnreported() {
+        return !returnShown && !isSelf();
     }
 
     public boolean isServerCamera(int entityId) {
@@ -74,10 +97,17 @@ public class CompensatedCameraEntity extends Check {
     public void reset() {
         entities.clear();
         entities.add(player.compensatedEntities.getSelf());
+        returnShown = false;
+        refreshOnly();
+    }
+
+    /** CompensatedEntities replaced the player's own entity. */
+    public void selfReplaced() {
         refreshOnly();
     }
 
     private void refreshOnly() {
         only = entities.size() == 1 ? entities.peekFirst() : null;
+        onlySelf = only != null && only == player.compensatedEntities.getSelf();
     }
 }

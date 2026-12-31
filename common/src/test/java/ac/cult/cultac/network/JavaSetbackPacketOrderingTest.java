@@ -29,7 +29,6 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
-import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import io.netty.buffer.ByteBuf;
@@ -231,23 +230,24 @@ class JavaSetbackPacketOrderingTest {
         }
     }
 
-    /**
-     * A dying LocalPlayer travels and sends that movement, which the engine checks and Paper never receives. Once
-     * LocalPlayer#tickDeath removes it on its 20th dead tick it runs no client tick, so movement sent anyway cannot
-     * change the prediction anchor.
-     */
     @Test
-    void movementAfterLocalPlayerTickDeathCannotChangeThePredictionAnchor() throws Exception {
+    void deadMovementIsPredictedButNeverForwarded() throws Exception {
         try (var setup = new Setup(ProtocolVersion.MODEL)) {
-            PacketEntitySelf self = setup.player.compensatedEntities.getSelf();
-            self.isDead = true;
-            self.setHealth(0);
-            setup.player.packetStateData.playerLoadedIntoLevel = true;
-            for (int tick = 1; tick < 20; tick++) setup.endTick();
-            assertFalse(self.isRemovedFromLevel());
-            setup.endTick();
-            assertTrue(self.isRemovedFromLevel());
+            setup.player.compensatedEntities.getSelf().isDead = true;
+            assertTrue(setup.move(true, .5, 0).isCancelled());
+            assertFalse(setup.player
+                    .checkManager
+                    .getSimulationProcessor()
+                    .getLastMovementTime()
+                    .isEmpty());
+        }
+    }
 
+    @Test
+    void invalidBedMovementCannotChangeThePredictionAnchor() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
+            setup.player.isInBed = true;
+            setup.player.bedPosition = new Vec3(5, 64, 5);
             var reminder = setup.player.checkManager.getCheck(BadPacketsE.class);
             setField(BadPacketsE.class, reminder, "noReminderTicks", 19);
             assertTrue(setup.move(true, .6, 0).isCancelled());
@@ -267,7 +267,7 @@ class JavaSetbackPacketOrderingTest {
         try (var setup = new Setup(ProtocolVersion.MODEL)) {
             if (timer.equals("DumbTimer")) {
                 var dumb = setup.player.checkManager.getListener(DumbTimer.class);
-                setField(DumbTimer.class, dumb, "balance", (double) System.nanoTime() + 1_000_000_000L);
+                setField(DumbTimer.class, dumb, "balance", (double) System.nanoTime() + 60_000_000_000L);
             } else {
                 Check ignored = timer.equals("Timer")
                         ? setup.player.checkManager.getCheck(TickTimer.class)
@@ -287,7 +287,8 @@ class JavaSetbackPacketOrderingTest {
             assertTrue(setup.move(true, .6, 0).isCancelled());
             assertEquals(.5, setup.player.x, 1.0E-12);
             assertEquals(predictions, runner.getLastMovementTime().size());
-            assertEquals(19, intField(BadPacketsE.class, reminder, "noReminderTicks"));
+            // The tick's own movement restarts the client's reminder; a second one in its tick is none it sent.
+            assertEquals(timer.equals("DumbTimer") ? 0 : 19, intField(BadPacketsE.class, reminder, "noReminderTicks"));
         }
     }
 
@@ -311,10 +312,7 @@ class JavaSetbackPacketOrderingTest {
 
         Setup(ProtocolVersion version) throws Exception {
             services = new RecordConsumerServices(version);
-            // These fixtures use a 26.3 client on each host wire. Older hosts still dispatch
-            // model values, including the received registry/tag domain, in production.
-            fixture = RecordReceiveFixture.olderHost(version);
-            services.useNetwork(fixture.manager);
+            fixture = new RecordReceiveFixture(version);
             player = fixture.player;
             setField(CultPlayer.class, player, "resolvedClientVersion", ClientVersion.V_26_3);
             player.gamemode = GameMode.SURVIVAL;

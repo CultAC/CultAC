@@ -21,7 +21,6 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
-import java.util.List;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -36,6 +35,7 @@ public class BlockPlace {
     boolean replaceClicked;
 
     boolean isCancelled = false;
+    private boolean invalid;
 
     @Getter
     @Setter
@@ -65,8 +65,6 @@ public class BlockPlace {
     public final int sequence;
     /** The position the client claimed before this use; Minecraft#pick casts the use's ray from its eye. */
     public final Vec3 clientPosition;
-    /** The eye heights Minecraft#pick may have cast this use from, read when the client sent it. */
-    public final List<Double> eyeHeights;
 
     public BlockPlace(
             CultPlayer player,
@@ -92,8 +90,7 @@ public class BlockPlace {
         this.itemStack = itemStack;
         this.blockPosition = blockPosition == null ? null : blockPosition.immutable();
         this.sequence = sequence;
-        this.clientPosition = player.packetStateData.clientSidePosition;
-        this.eyeHeights = player.getPossibleEyeHeights();
+        this.clientPosition = player.compensatedWorld.pistons.pickPosition(player.packetStateData.clientSidePosition);
 
         BlockDefinition placedType = resolvePlacedType(itemStack.getItem());
         this.material = placedType == null ? BlockIds.FIRE : placedType;
@@ -101,6 +98,14 @@ public class BlockPlace {
 
         int clickedState = player.compensatedWorld.getBlockStateIdAt(getPlacedAgainstBlockLocation());
         this.replaceClicked = canBeReplaced(this.material, clickedState, face);
+    }
+
+    /** Whether a use-on with {@code item} is judged as a placement. */
+    public static boolean places(SimItemStack item) {
+        ItemDefinition definition = item.getItem();
+        return resolvePlacedType(definition) != null
+                || definition == ItemTypes.FIRE_CHARGE
+                || definition == ItemTypes.END_CRYSTAL;
     }
 
     private static BlockDefinition resolvePlacedType(ItemDefinition material) {
@@ -176,6 +181,8 @@ public class BlockPlace {
             // Here vanilla refers from
             // Set check can replace -> get block -> call block canBeReplaced -> check can replace boolean (default
             // true)
+            // uh... what?  I'm unsure what Mojang is doing here.  I think they just made a stupid mistake.
+            // as this code is quite old.
             boolean flag = getClickedLocation().getY() > 0.5D;
             Direction clickedFace = getDirection();
             if (slabType == 1) {
@@ -263,10 +270,33 @@ public class BlockPlace {
         return true;
     }
 
+    /** Cancels a placement a check rejects. */
     public void resync() {
+        isCancelled = true;
+        invalid = true;
+    }
+
+    /** Cancels a placement the server does not receive, which an unmodified client can make. */
+    public void withhold() {
         isCancelled = true;
     }
 
+    /** Whether a check rejected the placement. */
+    public boolean isInvalid() {
+        return invalid;
+    }
+
+    // All method with rants about mojang must go below this line
+
+    // MOJANG??? Why did you remove this from the damn packet.  YOU DON'T DO BLOCK PLACING RIGHT!
+    // You use last tick vector on the server and current tick on the client...
+    // You also have 0.03 for FIVE YEARS which will mess this up.  nice one mojang
+    // * 0.0004 as of 2/24/2022
+    // Fix your damn netcode
+    //
+    // You also have the desync caused by eye height as apparently tracking the player's ticks wasn't important to you
+    // No mojang, you really do need to track client ticks to get their accurate eye height.
+    // another damn desync added... maybe next decade it will get fixed and double the amount of issues.
     public Vector3dm getClickedLocation() {
         if (cursor != null) return new Vector3dm(cursor.x, cursor.y, cursor.z);
 

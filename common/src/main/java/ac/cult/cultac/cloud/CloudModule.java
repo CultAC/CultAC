@@ -1,8 +1,12 @@
 package ac.cult.cultac.cloud;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.cloud.bans.PunishmentBans;
 import ac.cult.cultac.cloud.diag.PredictionDiagnostics;
+import ac.cult.cultac.cloud.flags.CloudFlags;
 import ac.cult.cultac.cloud.settings.CloudStaffSettings;
+import ac.cult.cultac.manager.BanCause;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.manager.datastore.PlayerToggleStore;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
@@ -43,6 +47,24 @@ public final class CloudModule {
         PredictionDiagnostics.readServerFields();
     }
 
+    /**
+     * Whether {@code config}, the server's own files, lets the cloud portal set this server's config: also where they
+     * do not have the option, but not where its value is no yes or no.
+     */
+    public static boolean remoteConfig(ConfigManager config) {
+        boolean absent =
+                !(config instanceof ConfigManagerFileImpl files) || files.written("cloud.remote-config") == null;
+        return config.getBooleanElse("cloud.remote-config", absent);
+    }
+
+    /** Whether the cloud portal sets this server's config: its own files let it, and the upload is configured. */
+    public static boolean manages(ConfigManager config) {
+        return remoteConfig(config)
+                && config.getBooleanElse("cloud.enabled", true)
+                && !url(config).isEmpty()
+                && !apiKey(config, System::getenv).isEmpty();
+    }
+
     /** The service's address, {@code cloud.url}; empty is off. */
     static String url(ConfigManager config) {
         String value = config.getStringElse("cloud.url", "");
@@ -76,6 +98,13 @@ public final class CloudModule {
     /** {@code player}'s connection moves to a newer runtime; on the connection's packet owner. */
     public static void released(CultPlayer player) {
         if (loaded) CloudCapture.release(player);
+    }
+
+    /**
+     * {@code player} plays on a lobby server: nothing is captured until their next play login. On the packet owner.
+     */
+    public static void lobbyEntered(CultPlayer player) {
+        if (loaded) CloudCapture.lobbyEntered(player);
     }
 
     /** Staff member {@code player} joined: their staff settings in the cloud apply once read. */
@@ -135,6 +164,25 @@ public final class CloudModule {
     public static void superseded(String drainSuffix) {
         superseded = true;
         if (loaded) CloudService.superseded(drainSuffix);
+    }
+
+    /** {@code player} left this instance; a ban the cloud service sends for them later goes by what they were now. */
+    public static void left(CultPlayer player) {
+        if (loaded && CloudService.enabled()) CloudFlags.left(player);
+    }
+
+    /**
+     * Reports to the cloud service that a punishment group ran a ban command, while the upload is on. Reporting must
+     * never stop the command, so a failure here is dropped.
+     */
+    public static void banRan(
+            CultPlayer player, @Nullable String check, String key, String group, List<BanCause> causes) {
+        if (!loaded || !CloudService.enabled()) return;
+        try {
+            PunishmentBans.report(CloudService.settings(), player, check, key, group, causes);
+        } catch (RuntimeException | LinkageError unavailable) {
+            // The ban still ran; only its metric is lost.
+        }
     }
 
     /** The upload's current settings; null until a config names the upload. Any thread. */

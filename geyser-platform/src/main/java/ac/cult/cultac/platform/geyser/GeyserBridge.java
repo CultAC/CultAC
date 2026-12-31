@@ -41,6 +41,12 @@ final class GeyserBridge extends BridgeHub {
 
     /** @return whether sessions are enabled */
     boolean start(PacketDispatcher dispatcher, ConfigManager config) {
+        boolean opened = open(dispatcher, config);
+        off = !opened;
+        return opened;
+    }
+
+    private boolean open(PacketDispatcher dispatcher, ConfigManager config) {
         registerStripRoutes(dispatcher);
         if (!config.getBooleanElse("bridge.enabled", true)) {
             logger.info("CultAC companion bridge off by configuration (bridge.enabled: false)");
@@ -91,6 +97,12 @@ final class GeyserBridge extends BridgeHub {
         if (session != null) session.close();
     }
 
+    /** The one server behind Geyser, as its sessions name it. */
+    static String serverName() {
+        var remote = GeyserApi.api().defaultRemoteServer();
+        return remote.address() + ":" + remote.port();
+    }
+
     @Override
     public void close() {
         closeSessions("Geyser shutting down");
@@ -114,8 +126,7 @@ final class GeyserBridge extends BridgeHub {
 
         Backend(CultConnection connection) {
             this.connection = connection;
-            var remote = GeyserApi.api().defaultRemoteServer();
-            this.serverName = remote.address() + ":" + remote.port();
+            this.serverName = GeyserBridge.serverName();
         }
 
         @Override

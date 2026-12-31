@@ -1,23 +1,26 @@
 package ac.cult.cultac.checks.info;
 
+import static ac.cult.cultac.checks.info.CheckCategory.AIM;
 import static ac.cult.cultac.checks.info.CheckCategory.BUILDING;
-import static ac.cult.cultac.checks.info.CheckCategory.CHAT;
+import static ac.cult.cultac.checks.info.CheckCategory.CLICKING;
+import static ac.cult.cultac.checks.info.CheckCategory.CLIENT;
 import static ac.cult.cultac.checks.info.CheckCategory.CLOUD;
-import static ac.cult.cultac.checks.info.CheckCategory.COMBAT;
-import static ac.cult.cultac.checks.info.CheckCategory.CRASH;
-import static ac.cult.cultac.checks.info.CheckCategory.ELYTRA;
+import static ac.cult.cultac.checks.info.CheckCategory.EXPLOSIVES;
 import static ac.cult.cultac.checks.info.CheckCategory.INVENTORY;
+import static ac.cult.cultac.checks.info.CheckCategory.KNOCKBACK;
 import static ac.cult.cultac.checks.info.CheckCategory.MOVEMENT;
 import static ac.cult.cultac.checks.info.CheckCategory.PACKETS;
-import static ac.cult.cultac.checks.info.CheckCategory.VEHICLES;
+import static ac.cult.cultac.checks.info.CheckCategory.REACH;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.CheckNames;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.impl.aim.AimDuplicateLook;
 import ac.cult.cultac.checks.impl.aim.AimModulo360;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
+import ac.cult.cultac.checks.impl.autoclicker.AutoclickerThrow;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsA;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsC;
@@ -70,6 +73,8 @@ import ac.cult.cultac.checks.impl.cloud.CloudCombat;
 import ac.cult.cultac.checks.impl.cloud.CloudCombatExperimental;
 import ac.cult.cultac.checks.impl.cloud.CloudExploit;
 import ac.cult.cultac.checks.impl.cloud.CloudExploitExperimental;
+import ac.cult.cultac.checks.impl.combat.AutoCart;
+import ac.cult.cultac.checks.impl.combat.AutoCartCycle;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityHitboxes;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityReach;
 import ac.cult.cultac.checks.impl.combat.BedrockPlayerHitboxes;
@@ -93,6 +98,10 @@ import ac.cult.cultac.checks.impl.crash.CrashF;
 import ac.cult.cultac.checks.impl.crash.CrashG;
 import ac.cult.cultac.checks.impl.crash.CrashH;
 import ac.cult.cultac.checks.impl.crash.CrashI;
+import ac.cult.cultac.checks.impl.crystal.CrystalA;
+import ac.cult.cultac.checks.impl.crystal.CrystalB;
+import ac.cult.cultac.checks.impl.crystal.CrystalC;
+import ac.cult.cultac.checks.impl.crystal.CrystalD;
 import ac.cult.cultac.checks.impl.elytra.ElytraA;
 import ac.cult.cultac.checks.impl.elytra.ElytraB;
 import ac.cult.cultac.checks.impl.elytra.ElytraC;
@@ -139,7 +148,6 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsT;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsU;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsV;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderA;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderB;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderC;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderD;
@@ -153,6 +161,7 @@ import ac.cult.cultac.checks.impl.packetorder.PacketOrderK;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderL;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderM;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderN;
+import ac.cult.cultac.checks.impl.packetorder.PacketOrderO;
 import ac.cult.cultac.checks.impl.ping.PingA;
 import ac.cult.cultac.checks.impl.ping.TransactionOrder;
 import ac.cult.cultac.checks.impl.post.PostCheck;
@@ -164,6 +173,7 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.BoatPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.ElytraPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.HappyGhastPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InvalidStep;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoSneakSlow;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
@@ -189,7 +199,6 @@ import ac.cult.cultac.checks.impl.sprint.SprintE;
 import ac.cult.cultac.checks.impl.sprint.SprintF;
 import ac.cult.cultac.checks.impl.sprint.SprintG;
 import ac.cult.cultac.checks.impl.sprint.SprintH;
-import ac.cult.cultac.checks.impl.sprint.SprintI;
 import ac.cult.cultac.checks.impl.sprint.SprintJ;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
 import ac.cult.cultac.checks.impl.vehicle.VehicleD;
@@ -207,13 +216,9 @@ import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractPlayerVisibility;
 import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jetbrains.annotations.Nullable;
 
@@ -231,6 +236,9 @@ public final class CheckCatalog {
      * @param altName the second name punishments match; {@link CheckData#NO_ALTERNATIVE_NAME} for a {@code @CheckData}
      *     check without one, {@code null} for a {@code CheckInfo} check without one
      * @param stableKey the check's identity, the same under every name and in every build
+     * @param decay the check's {@code decay} where no file sets it
+     * @param setback the check's {@code setbackvl} where no file sets it
+     * @param onTrial whether its flags reach no alert and no punishment, as {@link CloudVerboseOnly} says
      */
     public record Entry(
             CheckNames names,
@@ -238,7 +246,10 @@ public final class CheckCatalog {
             @Nullable String altName,
             boolean experimental,
             CheckCategory category,
-            String stableKey) {
+            String stableKey,
+            double decay,
+            double setback,
+            boolean onTrial) {
         /** The check's name in the newest name version; {@code check-info/en.yml} explains the check under it. */
         public String name() {
             return names.latest();
@@ -259,39 +270,47 @@ public final class CheckCatalog {
     }
 
     public static final List<Entry> ENTRIES = List.of(
-            check(AimDuplicateLook.class, COMBAT),
-            check(AimModulo360.class, COMBAT),
-            check(ExplosionHandler.INFO, COMBAT),
-            check(KnockbackHandler.INFO, COMBAT),
-            check(AttackEntityVisibility.class, COMBAT),
-            check(AttackPlayerVisibility.class, COMBAT),
-            check(AutoclickerLimit.INFO, COMBAT),
-            check(BedrockAttackEntityVisibility.class, COMBAT),
-            check(BedrockAttackPlayerVisibility.class, COMBAT),
-            check(BedrockEntityHitboxes.class, COMBAT),
-            check(BedrockEntityReach.INFO, COMBAT),
-            check(BedrockPlayerHitboxes.class, COMBAT),
-            check(BedrockPlayerReach.INFO, COMBAT),
-            check(EntityHitboxes.class, COMBAT),
-            check(EntityReach.INFO, COMBAT),
-            check(FairReach.INFO, COMBAT),
-            check(InteractEntityVisibility.class, COMBAT),
-            check(InteractPlayerVisibility.class, COMBAT),
-            check(KeepSprint.INFO, COMBAT),
-            check(MultiActionsA.class, COMBAT),
-            check(MultiActionsE.class, COMBAT),
-            check(MultiActionsF.class, COMBAT),
-            check(MultiInteractA.class, COMBAT),
-            check(MultiInteractB.class, COMBAT),
-            check(PlayerHitboxes.class, COMBAT),
-            check(PlayerReach.INFO, COMBAT),
-            check(RidingInteract.class, COMBAT),
-            check(SelfInteract.class, COMBAT),
+            check(AimDuplicateLook.class, AIM),
+            check(AimModulo360.class, AIM),
+            check(ExplosionHandler.INFO, KNOCKBACK),
+            check(KnockbackHandler.INFO, KNOCKBACK),
+            check(AttackEntityVisibility.class, REACH),
+            check(AttackPlayerVisibility.class, REACH),
+            check(AutoclickerLimit.INFO, CLICKING),
+            check(AutoclickerThrow.class, CLICKING),
+            check(BedrockAttackEntityVisibility.class, REACH),
+            check(BedrockAttackPlayerVisibility.class, REACH),
+            check(BedrockEntityHitboxes.class, REACH),
+            check(BedrockEntityReach.INFO, REACH),
+            check(BedrockPlayerHitboxes.class, REACH),
+            check(BedrockPlayerReach.INFO, REACH),
+            check(EntityHitboxes.class, REACH),
+            check(EntityReach.INFO, REACH),
+            check(FairReach.INFO, REACH),
+            check(InteractEntityVisibility.class, REACH),
+            check(InteractPlayerVisibility.class, REACH),
+            check(KeepSprint.INFO, CLICKING),
+            check(MultiActionsA.class, CLICKING),
+            check(MultiActionsE.class, CLICKING),
+            check(MultiActionsF.class, CLICKING),
+            check(MultiInteractA.class, CLICKING),
+            check(MultiInteractB.class, PACKETS),
+            check(CrystalA.class, EXPLOSIVES),
+            check(CrystalB.class, EXPLOSIVES),
+            check(CrystalC.class, EXPLOSIVES),
+            check(CrystalD.class, EXPLOSIVES),
+            check(AutoCart.class, EXPLOSIVES),
+            check(AutoCartCycle.class, EXPLOSIVES),
+            check(PlayerHitboxes.class, REACH),
+            check(PlayerReach.INFO, REACH),
+            check(RidingInteract.class, PACKETS),
+            check(SelfInteract.class, PACKETS),
             check(Angle.INFO, MOVEMENT),
             check(BedrockMovement.INFO, MOVEMENT),
             check(GhostFriction.INFO, MOVEMENT),
             check(NoFallPseudo.INFO, MOVEMENT),
             check(InputKeys.INFO, MOVEMENT),
+            check(InvalidStep.INFO, MOVEMENT),
             check(ItemUseBurst.INFO, MOVEMENT),
             check(NoFallExecutor.INFO, MOVEMENT),
             check(NegativeTimerCheck.INFO, MOVEMENT),
@@ -309,34 +328,33 @@ public final class CheckCatalog {
             check(SprintE.class, MOVEMENT),
             check(SprintF.class, MOVEMENT),
             check(SprintG.class, MOVEMENT),
-            check(SprintH.class, MOVEMENT),
-            check(SprintI.class, MOVEMENT),
+            check(SprintH.class, INVENTORY),
             check(SprintJ.class, MOVEMENT),
             check(Strafe.INFO, MOVEMENT),
             check(TickTimer.class, MOVEMENT),
             check(TimerCheck.INFO, MOVEMENT),
             check(VerticalOffset.INFO, MOVEMENT),
-            check(ElytraPseudo.INFO, ELYTRA),
-            check(ElytraA.class, ELYTRA),
-            check(ElytraB.class, ELYTRA),
-            check(ElytraC.class, ELYTRA),
-            check(ElytraD.class, ELYTRA),
-            check(ElytraE.class, ELYTRA),
-            check(ElytraF.class, ELYTRA),
-            check(ElytraG.class, ELYTRA),
-            check(ElytraH.class, ELYTRA),
-            check(ElytraI.class, ELYTRA),
-            check(ElytraJ.class, ELYTRA),
-            check(BoatPseudo.INFO, VEHICLES),
-            check(HappyGhastPseudo.INFO, VEHICLES),
-            check(MultiActionsG.class, VEHICLES),
-            check(VehicleTimer.INFO, VEHICLES),
-            check(VehicleC.class, VEHICLES),
-            check(VehicleD.class, VEHICLES),
-            check(VehicleE.class, VEHICLES),
-            check(VehicleF.class, VEHICLES),
-            check(VehicleGround.class, VEHICLES),
-            check(VehicleOffset.INFO, VEHICLES),
+            check(ElytraPseudo.INFO, MOVEMENT),
+            check(ElytraA.class, MOVEMENT),
+            check(ElytraB.class, MOVEMENT),
+            check(ElytraC.class, MOVEMENT),
+            check(ElytraD.class, MOVEMENT),
+            check(ElytraE.class, MOVEMENT),
+            check(ElytraF.class, MOVEMENT),
+            check(ElytraG.class, MOVEMENT),
+            check(ElytraH.class, MOVEMENT),
+            check(ElytraI.class, MOVEMENT),
+            check(ElytraJ.class, MOVEMENT),
+            check(BoatPseudo.INFO, MOVEMENT),
+            check(HappyGhastPseudo.INFO, MOVEMENT),
+            check(MultiActionsG.class, MOVEMENT),
+            check(VehicleTimer.INFO, MOVEMENT),
+            check(VehicleC.class, MOVEMENT),
+            check(VehicleD.class, MOVEMENT),
+            check(VehicleE.class, MOVEMENT),
+            check(VehicleF.class, MOVEMENT),
+            check(VehicleGround.class, MOVEMENT),
+            check(VehicleOffset.INFO, MOVEMENT),
             check(AirLiquidBreak.class, BUILDING),
             check(AirLiquidPlace.class, BUILDING),
             check(BedrockBreakVisibility.class, BUILDING),
@@ -375,11 +393,11 @@ public final class CheckCatalog {
             check(MultiActionsT.class, INVENTORY),
             check(MultiActionsU.class, INVENTORY),
             check(MultiActionsV.class, INVENTORY),
-            check(ChatA.class, CHAT),
-            check(ChatB.class, CHAT),
-            check(ChatC.class, CHAT),
-            check(ChatD.class, CHAT),
-            check(ChatE.class, CHAT),
+            check(ChatA.class, CLIENT),
+            check(ChatB.class, CLIENT),
+            check(ChatC.class, INVENTORY),
+            check(ChatD.class, CLIENT),
+            check(ChatE.class, INVENTORY),
             check(BadPacketsA.class, PACKETS),
             check(BadPacketsB.class, PACKETS),
             check(BadPacketsC.class, PACKETS),
@@ -395,22 +413,21 @@ public final class CheckCatalog {
             check(BadPacketsM.class, PACKETS),
             check(BadPacketsN.class, PACKETS),
             check(BadPacketsO.class, PACKETS),
-            check(BadPacketsP.class, PACKETS),
+            check(BadPacketsP.class, INVENTORY),
             check(BadPacketsQ.class, PACKETS),
             check(BadPacketsR.class, PACKETS),
             check(BadPacketsT.class, PACKETS),
             check(BadPacketsU.class, PACKETS),
             check(BadPacketsV.class, PACKETS),
-            check(FreecamA.class, PACKETS),
-            check(BadPacketsVehicle.class, PACKETS),
+            check(FreecamA.class, MOVEMENT),
+            check(BadPacketsVehicle.class, MOVEMENT),
             check(BadPacketsW.class, PACKETS),
-            check(BadPacketsWindow.class, PACKETS),
+            check(BadPacketsWindow.class, INVENTORY),
             check(BadPacketsX.class, PACKETS),
             check(BadPacketsY.class, PACKETS),
             check(BadPacketsZ.class, PACKETS),
             check(ExploitF.class, PACKETS),
-            check(PacketOrderA.class, PACKETS),
-            check(PacketOrderB.class, PACKETS),
+            check(PacketOrderB.class, CLICKING),
             check(PacketOrderC.class, PACKETS),
             check(PacketOrderD.class, PACKETS),
             check(PacketOrderE.class, PACKETS),
@@ -418,29 +435,30 @@ public final class CheckCatalog {
             check(PacketOrderG.class, PACKETS),
             check(PacketOrderH.class, PACKETS),
             check(PacketOrderI.class, PACKETS),
-            check(PacketOrderJ.class, PACKETS),
-            check(PacketOrderK.class, PACKETS),
+            check(PacketOrderJ.class, CLICKING),
+            check(PacketOrderK.class, INVENTORY),
             check(PacketOrderL.class, PACKETS),
             check(PacketOrderM.class, PACKETS),
             check(PacketOrderN.class, PACKETS),
+            check(PacketOrderO.class, PACKETS),
             check(PingA.class, PACKETS),
             check(PostCheck.INFO, PACKETS),
-            check(SkinBlinker.class, PACKETS),
-            check(BrandSpoofA.class, PACKETS),
-            check(BrandSpoofB.class, PACKETS),
+            check(SkinBlinker.class, CLIENT),
+            check(BrandSpoofA.class, CLIENT),
+            check(BrandSpoofB.class, CLIENT),
             check(TransactionOrder.class, PACKETS),
-            check(CrashA.class, CRASH),
-            check(CrashB.class, CRASH),
-            check(CrashC.class, CRASH),
-            check(CrashD.class, CRASH),
-            check(CrashE.class, CRASH),
-            check(CrashF.class, CRASH),
-            check(CrashG.class, CRASH),
-            check(CrashH.class, CRASH),
-            check(CrashI.class, CRASH),
-            check(ExploitA.class, CRASH),
-            check(ExploitB.class, CRASH),
-            check(ExploitC.class, CRASH),
+            check(CrashA.class, PACKETS),
+            check(CrashB.class, PACKETS),
+            check(CrashC.class, PACKETS),
+            check(CrashD.class, PACKETS),
+            check(CrashE.class, PACKETS),
+            check(CrashF.class, PACKETS),
+            check(CrashG.class, PACKETS),
+            check(CrashH.class, PACKETS),
+            check(CrashI.class, PACKETS),
+            check(ExploitA.class, PACKETS),
+            check(ExploitB.class, PACKETS),
+            check(ExploitC.class, PACKETS),
             check(Cloud.class, CLOUD),
             check(CloudCombat.class, CLOUD),
             check(CloudCombatExperimental.class, CLOUD),
@@ -451,7 +469,7 @@ public final class CheckCatalog {
             check(CloudExploit.class, CLOUD),
             check(CloudExploitExperimental.class, CLOUD));
 
-    private record Query(String name, String latestName, int nameVersion) {}
+    private record Query(String name, String listedName, int nameVersion) {}
 
     // query runs for every alert; the catalog is searched once per name and name version.
     private static final Map<Query, String> QUERIES = new ConcurrentHashMap<>();
@@ -467,7 +485,10 @@ public final class CheckCatalog {
                 data.alternativeName(),
                 data.experimental(),
                 category,
-                data.stableKey());
+                data.stableKey(),
+                data.decay(),
+                data.setback(),
+                type.isAnnotationPresent(CloudVerboseOnly.class));
     }
 
     private static Entry check(CheckInfo info, CheckCategory category) {
@@ -477,7 +498,10 @@ public final class CheckCatalog {
                 info.getAltName(),
                 info.isExperimental(),
                 category,
-                info.getStableKey());
+                info.getStableKey(),
+                info.getDecay(),
+                info.getSetback(),
+                false);
     }
 
     /**
@@ -486,59 +510,48 @@ public final class CheckCatalog {
      */
     public static @Nullable Entry find(String query) {
         for (Entry entry : ENTRIES) {
-            if (hasName(entry, query, CheckNames.LATEST)) return entry;
+            if (entry.name().equalsIgnoreCase(query)
+                    || entry.configName().equalsIgnoreCase(query)
+                    || (hasAltName(entry) && entry.altName().equalsIgnoreCase(query))) return entry;
         }
         for (Entry entry : ENTRIES) {
             for (int version = CheckNames.FIRST; version < CheckNames.LATEST; version++) {
-                if (hasName(entry, query, version)) return entry;
+                if (entry.name(version).equalsIgnoreCase(query)
+                        || entry.configName(version).equalsIgnoreCase(query)) return entry;
             }
+        }
+        return null;
+    }
+
+    /** The check {@code typed} names, whatever its case: as {@link #find} finds it, else by its stable key. */
+    public static @Nullable Entry named(String typed) {
+        Entry found = find(typed);
+        if (found != null) return found;
+        for (Entry entry : ENTRIES) {
+            if (entry.stableKey().equalsIgnoreCase(typed)) return entry;
         }
         return null;
     }
 
     /**
      * Every check {@code typed} names, whatever its case, as name version {@code nameVersion} names checks: the checks
-     * {@link #find(String, int)} chooses among, else the checks named alike in the name version {@link #find(String)}
-     * finds one in, else the check whose stable key it is. Empty when it names none.
+     * {@link #find(String, int)} chooses among, else the checks the next later version with that name gives it, else
+     * those the first version with it does, else the check whose stable key it is. Empty when it names none. What a
+     * name means in a file therefore stays the same when a version is added.
      */
     public static List<Entry> named(String typed, int nameVersion) {
-        List<Entry> named = withName(typed, nameVersion);
-        if (!named.isEmpty()) return named;
-        Entry found = find(typed);
-        if (found != null) {
-            int version = CheckNames.LATEST;
-            if (!hasName(found, typed, version)) {
-                version = CheckNames.FIRST;
-                while (!hasName(found, typed, version)) version++;
-            }
-            return withName(typed, version);
+        for (int version = nameVersion; version <= CheckNames.LATEST; version++) {
+            List<Entry> named = withName(typed, version);
+            if (!named.isEmpty()) return named;
+        }
+        for (int version = CheckNames.FIRST; version < nameVersion; version++) {
+            List<Entry> named = withName(typed, version);
+            if (!named.isEmpty()) return named;
         }
         for (Entry entry : ENTRIES) {
             if (entry.stableKey().equalsIgnoreCase(typed)) return List.of(entry);
         }
         return List.of();
-    }
-
-    /**
-     * Names in name version {@code nameVersion} that {@link #named(String, int)} reads as exactly the checks of
-     * {@code stableKeys}, in their order and each once: a check's name there when every check the name names is among
-     * them, else its stable key. A key of no check of this build stays as it is.
-     */
-    public static List<String> names(Collection<String> stableKeys, int nameVersion) {
-        Set<String> keys = new HashSet<>(stableKeys);
-        Set<String> names = new LinkedHashSet<>();
-        for (String key : stableKeys) {
-            Entry entry = byStableKey(key);
-            if (entry == null) {
-                names.add(key);
-                continue;
-            }
-            String name = entry.name(nameVersion);
-            boolean whole = true;
-            for (Entry named : named(name, nameVersion)) whole &= keys.contains(named.stableKey());
-            names.add(whole ? name : key);
-        }
-        return List.copyOf(names);
     }
 
     /** The check whose stable key is {@code stableKey}; null when this build has none. */
@@ -554,24 +567,31 @@ public final class CheckCatalog {
      * that version names alike, the one whose newest name it is. Else the check {@link #find(String)} gives.
      */
     public static @Nullable Entry find(String query, int nameVersion) {
-        List<Entry> named = withName(query, nameVersion);
-        for (Entry entry : named) {
+        Entry named = null;
+        for (Entry entry : ENTRIES) {
+            if (!entry.name(nameVersion).equalsIgnoreCase(query)
+                    && !entry.configName(nameVersion).equalsIgnoreCase(query)
+                    && !(hasAltName(entry) && entry.altName().equalsIgnoreCase(query))) continue;
             if (entry.name().equalsIgnoreCase(query)) return entry;
+            if (named == null) named = entry;
         }
-        return named.isEmpty() ? find(query) : named.getFirst();
+        return named != null ? named : find(query);
     }
 
     /**
-     * What {@link #find(String, int)} finds the check named {@code latestName} by: {@code name}, its name in
-     * {@code nameVersion}, unless that finds another check there, else {@code latestName}.
+     * What {@link #find(String, int)} finds the check by that lists of a file of {@code nameVersion} name {@code
+     * listedName}, its name in {@link CheckNames#listed}: {@code name}, its name in {@code nameVersion}, unless that finds
+     * a check they name otherwise, else {@code listedName}.
      */
-    public static String query(String name, String latestName, int nameVersion) {
-        return QUERIES.computeIfAbsent(new Query(name, latestName, nameVersion), CheckCatalog::query);
+    public static String query(String name, String listedName, int nameVersion) {
+        return QUERIES.computeIfAbsent(new Query(name, listedName, nameVersion), CheckCatalog::query);
     }
 
     private static String query(Query query) {
         Entry found = find(query.name(), query.nameVersion());
-        return found != null && found.name().equals(query.latestName()) ? query.name() : query.latestName();
+        boolean same = found != null
+                && found.name(CheckNames.listed(query.nameVersion())).equals(query.listedName());
+        return same ? query.name() : query.listedName();
     }
 
     /** The checks whose name, config name or alternative name in {@code nameVersion} is {@code query}, in order. */

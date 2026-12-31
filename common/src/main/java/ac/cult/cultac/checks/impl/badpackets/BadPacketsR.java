@@ -2,8 +2,10 @@ package ac.cult.cultac.checks.impl.badpackets;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.ReadsRide;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
-import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -20,7 +22,9 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         description = "Stopped sending position updates while still responding to transactions",
         decay = 0.25,
         experimental = true)
-public class BadPacketsR extends Check implements CheckListener {
+@RunsUnheld
+@ReadsRide
+public class BadPacketsR extends Check implements RejectedTickListener {
     private static final Verbose V = Verbose.of("time={ulong}ms, lst={ulong}ms, positions={uint}");
     private static final int WINDOW_TICKS = 40;
     private static final int POSITION_REMINDER_TICKS = 20;
@@ -28,20 +32,13 @@ public class BadPacketsR extends Check implements CheckListener {
     private int positions = 0;
     private long clock = 0;
     private long lastTransTime;
+    private int oldTransId = 0;
     private long windowTickNanos = ItemUseBurst.periodNanos(20F, false);
     private int lastPositionTick;
     private boolean positionTickKnown;
 
     public BadPacketsR(final CultPlayer player) {
         super(player);
-    }
-
-    @Override
-    protected void onResume() {
-        positions = 0;
-        clock = 0;
-        lastTransTime = 0;
-        positionTickKnown = false;
     }
 
     // isTransaction: the legacy container-ack packet does not exist on 26.2
@@ -75,9 +72,11 @@ public class BadPacketsR extends Check implements CheckListener {
                 reward();
             }
 
+            player.compensatedWorld.removeInvalidPistonLikeStuff(oldTransId);
             positions = 0;
             clock = player.getPlayerClockAtLeast();
             lastTransTime = System.currentTimeMillis();
+            oldTransId = player.lastTransactionSent.get();
         }
     }
 
@@ -97,6 +96,14 @@ public class BadPacketsR extends Check implements CheckListener {
         if (player.inVehicle() || packet.hasPosition()) countPositionUpdate(player);
     }
 
+    @Override
+    public void onRejectedTickMovement() {}
+
+    @Override
+    public void onRejectedTickMovement(boolean hasPosition) {
+        if (hasPosition) countPositionUpdate(player);
+    }
+
     // From 26.3 ClientPacketListener#handleMovePlayer carries the teleport response's position in this packet and
     // sends no PosRot after it. PacketServerTeleport, registered ahead of the check listener, cancels one that answers
     // no pending teleport.
@@ -114,9 +121,8 @@ public class BadPacketsR extends Check implements CheckListener {
             positionSent(player);
             return;
         }
-        // LocalPlayer#sendChanges sends a passenger's Rot every tick, and a MoveVehicle only for the root vehicle it
-        // controls, so the Rot is the update of a passenger whose vehicle does not require one, such as a boat that
-        // itself rides a minecart.
+        // LocalPlayer#sendChanges sends a passenger's Rot every tick, and a MoveVehicle only for a vehicle it controls,
+        // so the Rot is the update of a passenger the vehicle does not require to move it.
         if (!player.compensatedEntities.vehicles.mustEchoMoveVehicle(
                 player.compensatedEntities.getSelf().getRiding())) {
             positionSent(player);

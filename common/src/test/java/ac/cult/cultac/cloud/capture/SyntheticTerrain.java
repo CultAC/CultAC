@@ -182,6 +182,11 @@ final class SyntheticTerrain implements Sections.Terrain {
         return out.toByteArray();
     }
 
+    /** The column's sections bottom to top, null for one of air. */
+    CachedSection[] sections(int x, int z) {
+        return column(x, z);
+    }
+
     /** A section's non-air blocks, or its blocks holding a fluid. */
     static int count(CachedSection section, boolean fluids) {
         if (section == null) return 0;

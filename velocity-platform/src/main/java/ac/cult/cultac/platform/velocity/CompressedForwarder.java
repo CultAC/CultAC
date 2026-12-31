@@ -51,10 +51,12 @@ final class CompressedForwarder extends ChannelDuplexHandler {
     private static final @Nullable VarHandle OWN_EXECUTOR = ownExecutorField();
 
     private final MethodHandle encoderThreshold;
+    private final Object encoder;
     private final int threshold;
     private final boolean consume;
     private final String mode;
     private final MethodHandle disposed;
+    private final Object compressor;
     private final Predicate<ByteBufAllocator> trustedAllocators;
     private final Runnable untrusted;
     private @Nullable ChannelHandlerContext compression;
@@ -80,9 +82,9 @@ final class CompressedForwarder extends ChannelDuplexHandler {
 
     /**
      * {@code encoderThreshold} reads {@code compression}'s threshold as {@code ()int}; {@code inbound} is the client's
-     * compression decoder, which shares the encoder's compressor; {@code disposed} reads that compressor's closed flag
-     * as {@code ()boolean}; a marked buffer is forwarded only while {@code trustedAllocators} accepts the client
-     * channel's allocator, and {@code untrusted} runs when it refuses; the status names {@code mode}.
+     * compression decoder, which shares the encoder's compressor; {@code disposed} reads that {@code compressor}'s
+     * closed flag as {@code ()boolean}; a marked buffer is forwarded only while {@code trustedAllocators} accepts the
+     * client channel's allocator, and {@code untrusted} runs when it refuses; the status names {@code mode}.
      */
     CompressedForwarder(
             MethodHandle encoderThreshold,
@@ -91,9 +93,11 @@ final class CompressedForwarder extends ChannelDuplexHandler {
             boolean consume,
             String mode,
             MethodHandle disposed,
+            Object compressor,
             Predicate<ByteBufAllocator> trustedAllocators,
             Runnable untrusted) {
         this.encoderThreshold = encoderThreshold;
+        this.encoder = compression.handler();
         this.trustedAllocators = trustedAllocators;
         this.untrusted = untrusted;
         this.threshold = encoderThreshold();
@@ -103,6 +107,7 @@ final class CompressedForwarder extends ChannelDuplexHandler {
         this.consume = consume;
         this.mode = mode;
         this.disposed = disposed;
+        this.compressor = compressor;
     }
 
     /** An upper bound on either compressor's zlib output for {@code n} bytes, a fast level's n/8 expansion included. */
@@ -207,7 +212,7 @@ final class CompressedForwarder extends ChannelDuplexHandler {
 
     private int encoderThreshold() {
         try {
-            return (int) encoderThreshold.invokeExact();
+            return VelocityCompressedForward.encoderThreshold(encoder, encoderThreshold);
         } catch (Throwable failure) {
             return Integer.MIN_VALUE;
         }
@@ -216,7 +221,7 @@ final class CompressedForwarder extends ChannelDuplexHandler {
     /** Whether the client's compressor is closed, or its flag cannot be read. */
     private boolean compressorClosed() {
         try {
-            return (boolean) disposed.invokeExact();
+            return VelocityCompressedForward.disposed(compressor, disposed);
         } catch (Throwable failure) {
             return true;
         }

@@ -22,6 +22,7 @@ import ac.cult.shaded.vialib.api.minecraft.data.StructuredDataKey;
 import ac.cult.shaded.vialib.api.minecraft.entitydata.EntityDataType;
 import ac.cult.shaded.vialib.api.minecraft.item.data.Instrument1_21_2;
 import ac.cult.shaded.vialib.api.minecraft.item.data.JukeboxPlayable;
+import ac.cult.shaded.vialib.api.minecraft.item.data.TooltipDisplay;
 import ac.cult.shaded.vialib.api.minecraft.item.data.trim.ArmorTrim1_20_5;
 import ac.cult.shaded.vialib.api.minecraft.item.data.trim.ArmorTrim26_3;
 import ac.cult.shaded.vialib.api.minecraft.item.data.trim.ArmorTrimMaterial1_20_5;
@@ -110,7 +111,8 @@ final class PlayerTextValues implements PlayerTextCodec {
         CONTAINER,
         STACKS,
         STACK,
-        POT_DECORATIONS
+        POT_DECORATIONS,
+        TOOLTIP_DISPLAY
     }
 
     private final ProtocolVersion version;
@@ -134,7 +136,7 @@ final class PlayerTextValues implements PlayerTextCodec {
         for (StructuredDataKey<?> key; (key = types.structuredData().key(known.size())) != null; ) known.add(key);
         this.keys = known.toArray(StructuredDataKey<?>[]::new);
         this.kinds = new Kind[keys.length];
-        for (int id = 0; id < keys.length; id++) kinds[id] = kind(Key.stripMinecraftNamespace(keys[id].identifier()));
+        for (int id = 0; id < keys.length; id++) kinds[id] = kind(keys[id]);
         this.entityData = types.entityDataTypes().values();
         var serializers = PrivateCodecService.metadataTypes(types);
         this.entityValues = new EntityValue[entityData.length];
@@ -175,8 +177,8 @@ final class PlayerTextValues implements PlayerTextCodec {
         return id >= 0 && id < entityValues.length ? entityValues[id] : EntityValue.UNKNOWN;
     }
 
-    private Kind kind(String component) {
-        return switch (component) {
+    private Kind kind(StructuredDataKey<?> key) {
+        return switch (Key.stripMinecraftNamespace(key.identifier())) {
             case "custom_name",
                     "item_name",
                     "custom_data",
@@ -205,6 +207,10 @@ final class PlayerTextValues implements PlayerTextCodec {
             case "bundle_contents", "charged_projectiles" -> Kind.STACKS;
             case "use_remainder", "sulfur_cube_content" -> Kind.STACK;
             case "pot_decorations" -> version.atLeast(ProtocolVersion.V26_3) ? Kind.POT_DECORATIONS : Kind.OTHER;
+            case "tooltip_display" ->
+                key.type() == TooltipDisplay.TYPE || key.type() == Components26_4.TOOLTIP_DISPLAY
+                        ? Kind.TOOLTIP_DISPLAY
+                        : Kind.OTHER;
             default -> Kind.OTHER;
         };
     }
@@ -405,6 +411,12 @@ final class PlayerTextValues implements PlayerTextCodec {
             case POT_DECORATIONS -> {
                 for (int side = 0; side < 4; side++) nested(input, cuts, stacks, matchers, true);
             }
+            case TOOLTIP_DISPLAY -> {
+                // 26.4 prepends split_lines before hide_tooltip.
+                input.skipBytes(keys[id].type() == Components26_4.TOOLTIP_DISPLAY ? 2 : 1);
+                int hidden = count(input, cuts);
+                for (int i = 0; i < hidden; i++) Wire.readVarInt(input);
+            }
             case OTHER -> keys[id].type().read(input);
         }
         return kind == Kind.GONE_NBT || kind == Kind.GONE_LORE || kind == Kind.GONE_ENTITY || kind == Kind.GONE;
@@ -422,8 +434,7 @@ final class PlayerTextValues implements PlayerTextCodec {
         }
         int dataStart = input.readerIndex();
         int dataEnd = dataStart + length;
-        ByteBuf data = input.duplicate();
-        data.writerIndex(dataEnd);
+        ByteBuf data = ArrayReadView.duplicate(input).writerIndex(dataEnd);
         Collected inside = new Collected(cuts);
         boolean drop = component(data, inside, id, kind, stacks, matchers);
         if (data.isReadable()) throw new MalformedPacketException("Trailing component data");
