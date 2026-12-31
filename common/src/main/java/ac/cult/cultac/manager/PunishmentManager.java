@@ -882,7 +882,8 @@ public class PunishmentManager implements ConfigReloadable {
                 if (withheld(player, command)) holdBack(group, command);
                 return false;
             }
-            if (violationCount < command.threshold) {
+            long reached = group.reached(command, violationCount);
+            if (reached < command.threshold) {
                 // Interval commands re-arm after the active rolling count
                 // cools below their threshold.
                 command.nextBoundary = command.threshold;
@@ -893,10 +894,10 @@ public class PunishmentManager implements ConfigReloadable {
                         + Math.ceilDiv(violationCount - command.threshold, command.interval) * command.interval;
             }
             command.executeCount++;
-            if (violationCount < command.nextBoundary) return false;
+            if (reached < command.nextBoundary) return false;
             boolean enough = fromEnoughChecks(group, command, null);
             if (!enough && !withheld(player, command)) return false;
-            advanceBoundary(command, violationCount);
+            command.nextBoundary = group.nextBoundary(command, reached);
             return enough;
         }
     }
@@ -1165,6 +1166,7 @@ public class PunishmentManager implements ConfigReloadable {
     public boolean mayRenderVerbose(Check check, @Nullable CloudCause cloud, int pending) {
         String cloudCheck = CloudCause.check(cloud);
         boolean verboseListeners = CultAPI.INSTANCE.getAlertManager().hasVerboseListeners(player);
+        long now = clock.getAsLong();
         for (PunishGroup listed : groups) {
             Toward toward = listed.toward(check, cloud);
             if (toward == null) continue;
@@ -1177,12 +1179,11 @@ public class PunishmentManager implements ConfigReloadable {
                     int violationCount =
                             group.violations.countAfter(command.withheldThrough, !command.builtin()) + pending;
                     if ((command.interval == 0
-                                    ? (command.executeCount == 0 || group.rearms(command, clock.getAsLong()))
+                                    ? (command.executeCount == 0 || group.rearms(command, now))
                                             && !command.claimed
                                             && violationCount >= command.threshold
                                     : violationCount >= command.threshold
-                                            && (violationCount >= command.nextBoundary
-                                                    || group.fellBack(command, violationCount)))
+                                            && group.mayReach(command, violationCount, pending, now))
                             && fromEnoughChecks(group, command, key)) return true;
                 }
             }
@@ -1201,10 +1202,6 @@ public class PunishmentManager implements ConfigReloadable {
         } catch (RuntimeException ignored) {
             return "";
         }
-    }
-
-    private static void advanceBoundary(ParsedCommand command, int violationCount) {
-        command.nextBoundary += ((violationCount - command.nextBoundary) / command.interval + 1) * command.interval;
     }
 
     public void handleViolation(Check check) {
@@ -1425,6 +1422,25 @@ class PunishGroup {
     }
 
     /**
+     * The count the recurring {@code command} goes by for the flag that brought it to {@code violationCount} in the
+     * window; the caller holds the window's lock.
+     */
+    long reached(ParsedCommand command, int violationCount) {
+        return violationCount;
+    }
+
+    /** The {@link #reached} count at which the recurring {@code command}, which runs at {@code reached}, runs again. */
+    long nextBoundary(ParsedCommand command, long reached) {
+        return command.nextBoundary
+                + ((reached - command.nextBoundary) / command.interval + 1) * command.interval;
+    }
+
+    /** Whether {@code pending} more flags, which make it {@code violationCount} with those held, may run it. */
+    boolean mayReach(ParsedCommand command, int violationCount, int pending, long now) {
+        return violationCount >= command.nextBoundary || fellBack(command, violationCount);
+    }
+
+    /**
      * Lets each one-time command of a managed group that ran a window ago run again for the flags from here on, as it
      * does for a player who leaves and joins again; the caller holds the window's lock.
      */
@@ -1509,7 +1525,10 @@ class ParsedCommand {
     // For M=0, the run that waits for a server able to run it.
     public @Nullable Delivery waiting;
     // For M>0, the next active violation count that should run this command.
-    public int nextBoundary;
+    public long nextBoundary;
+    // For M>0 in a ManagedGroup, the last PunishGroup#reached count, and the flags added to the window by then.
+    long counted;
+    long countedThrough;
     private final boolean builtin;
 
     public ParsedCommand(int threshold, int interval, String command) {
@@ -1536,6 +1555,8 @@ class ParsedCommand {
         runAgain(mark);
         waiting = null;
         nextBoundary = threshold;
+        counted = 0;
+        countedThrough = mark;
     }
 
     /** Lets a one-time command that ran run once more, for the flags after the window mark {@code mark}. */
