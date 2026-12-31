@@ -2,10 +2,8 @@ package ac.cult.cultac.utils.data;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import ac.cult.cultac.utils.inventory.ItemUtil;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class ServerItemUseViewTest {
@@ -47,24 +45,9 @@ class ServerItemUseViewTest {
             }
         }
 
-        /** ItemUseBurst#onPlayerTickEnd: whether the client-view hand holds the used item, then the tick. */
-        void holding(int count, boolean holds, ServerItemUseView.Evidence evidence) {
-            for (int i = 0; i < count; i++) {
-                now += TICK;
-                clock = now - TICK / 2;
-                if (view.activeItem(false) != null) view.clientHolds(holds);
-                view.tickEnd(evidence, clock, now);
-            }
-        }
-
         void start(int sequence) {
             view.use(false, sequence, now, List.of());
             view.serverFlags(true, false, 1, now + 1_000_000L);
-        }
-
-        ServerItemUseView.Outcome ticksThen(int count) {
-            ticks(count, UNSLOWED, false);
-            return last();
         }
 
         boolean traced(String fragment) {
@@ -76,324 +59,365 @@ class ServerItemUseViewTest {
         }
     }
 
-    /** A use with 10 slowed ticks, then no tick end for {@code stall} periods, then {@code burst} tick ends at once. */
-    private static Harness stalledUse(int stall, int burst, ServerItemUseView.Evidence evidence) {
+    @Test
+    void legitimateConsumptionPaysTheServerUseAndOnlyItsTailIsCredit() {
         var h = new Harness();
         h.start(1);
-        h.ticks(10, SLOWED, false);
-        h.now += stall * TICK;
-        for (int i = 0; i < burst; i++) h.view.tickEnd(evidence, 0, h.now);
-        h.view.release(h.now);
-        h.ticks(1, UNSLOWED, false);
-        return h;
-    }
-
-    private static final int STALL = 48;
-    private static final int BURST = 5;
-    private static final int SHORT_STALL = 10;
-    private static final int CONFIRMATION_DELAY = 60;
-    private static final int LONG_CONFIRMATION = 100;
-
-    /**
-     * {@link #stalledUse} whose use flag the server sends only after the release: {@code quiet} periods later,
-     * then {@code ticksAfter} tick ends after that.
-     */
-    private static Harness stalledUseConfirmedLate(
-            int stall, int burst, ServerItemUseView.Evidence evidence, int quiet, int ticksAfter) {
-        var h = new Harness();
-        h.view.use(false, 1, h.now, List.of());
-        h.ticks(10, SLOWED, false);
-        h.now += stall * TICK;
-        for (int i = 0; i < burst; i++) h.view.tickEnd(evidence, 0, h.now);
-        h.view.release(h.now);
-        h.now += quiet * TICK;
-        h.ticks(ticksAfter, SLOWED, false);
-        h.view.serverFlags(true, false, 1, h.now);
-        return h;
-    }
-
-    private static void assertSameOutcome(ServerItemUseView.Outcome expected, ServerItemUseView.Outcome actual) {
-        assertEquals(expected.expected(), actual.expected(), 1e-9);
-        assertEquals(expected.ticks(), actual.ticks());
-        assertEquals(expected.unslowed(), actual.unslowed());
-        assertEquals(expected.debt(), actual.debt(), 1e-9);
-    }
-
-    @Test
-    void aStallInAUseConfirmedPastTheEvidenceHistoryIsChargedByTheTicksSentForIt() {
-        var h = stalledUseConfirmedLate(STALL, BURST, SLOWED, 0, LONG_CONFIRMATION);
-        assertSameOutcome(stalledUse(STALL, BURST, SLOWED).last(), h.last());
-    }
-
-    @Test
-    void aGapCaughtUpWithinOneFrameInALateConfirmedUseIsNoStall() {
-        var h = stalledUseConfirmedLate(SHORT_STALL, 1, SLOWED, CONFIRMATION_DELAY, 0);
-        assertSameOutcome(stalledUse(SHORT_STALL, 1, SLOWED).last(), h.last());
-    }
-
-    /**
-     * A use the server completes inside a stall in the client's tick ends, then the held ticks with the client's
-     * release among them, before the client acknowledges the end.
-     */
-    private static Harness releasedInTheBurstAfterAnEndInTheStall(int usingTicks, ServerItemUseView.Evidence using) {
-        return stoppedInTheBurstAfterAnEndInTheStall(usingTicks, using, h -> h.view.release(h.now), 28);
-    }
-
-    private static Harness stoppedInTheBurstAfterAnEndInTheStall(
-            int usingTicks, ServerItemUseView.Evidence using, Consumer<Harness> stop, int unslowedAfter) {
-        var h = new Harness();
-        h.start(1);
-        h.ticks(2, SLOWED, false);
-        long stallFrom = h.now;
-        h.view.serverComplete(2, stallFrom + 30 * TICK);
-        h.now = stallFrom + 46 * TICK;
-        for (int i = 0; i < usingTicks; i++) h.view.tickEnd(using, 0, h.now);
-        stop.accept(h);
-        for (int i = 0; i < unslowedAfter; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
-        h.view.acknowledge(2, h.now);
-        return h;
-    }
-
-    private static void assertSameOutcome(ServerItemUseView.Outcome expected, Harness h) {
-        assertEquals(1, h.finished.size());
-        assertEquals(expected.expected(), h.last().expected(), 1e-9);
-        assertEquals(expected.ticks(), h.last().ticks());
-        assertEquals(expected.unslowed(), h.last().unslowed());
-        assertEquals(expected.debt(), h.last().debt(), 1e-9);
-    }
-
-    @Test
-    void anUnslowedUseHeldPastTheServersEndInAStallStillOwesItsTime() {
-        var h = releasedInTheBurstAfterAnEndInTheStall(32, UNSLOWED);
+        h.ticks(32, SLOWED, true);
+        h.view.serverComplete(2, h.now);
+        // LocalPlayer stays slowed until it processes entity event 9 and its proof.
+        h.ticks(2, SLOWED, true);
+        assertTrue(h.finished.isEmpty());
+        h.view.acknowledge(2);
         assertEquals(32, h.last().expected(), 1e-9);
         assertEquals(34, h.last().ticks());
-        assertEquals(32, h.last().unslowed());
-        assertEquals(30, h.last().debt(), 1e-9);
+        assertEquals(0, h.last().unslowed());
+        assertEquals(-2, h.last().debt(), 1e-9);
+        assertFalse(h.view.tracking());
     }
 
     @Test
-    void aReleaseAfterAStallThatEndedBeforeTheServersEndLeavesTheUseOpen() {
+    void stallingThroughConsumptionLeavesTheWholeServerUseUnpaid() {
         var h = new Harness();
         h.start(1);
-        h.ticks(10, SLOWED, false);
-        h.now += 48 * TICK;
-        h.view.tickEnd(SLOWED, 0, h.now);
-        h.ticks(5, SLOWED, false);
+        h.now += 32 * TICK;
         h.view.serverComplete(2, h.now);
-        h.ticks(1, UNSLOWED, false);
-        h.view.release(h.now);
-        assertTrue(h.finished.isEmpty());
+        h.view.acknowledge(2);
+        assertEquals(32, h.last().expected(), 1e-9);
+        assertEquals(0, h.last().ticks());
+        assertEquals(32, h.last().debt(), 1e-9);
     }
 
-    private static final int USING_TICKS = 10;
-
-    /**
-     * A use of 10 ticks on time, the first in the tick of its press, then a frame {@code late} periods after the last
-     * whose first tick releases, and {@code behind} unslowed tick ends of that frame, then ticks on time again.
-     */
-    private static Harness releasedInALateFrame(double late, int behind, ServerItemUseView.Evidence using) {
-        var h = pressed(using);
-        h.now += (long) (late * TICK);
-        h.view.release(h.now);
-        for (int i = 0; i < behind; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
-        h.ticks(2, UNSLOWED, false);
-        return h;
+    @Test
+    void theConfiguredChargeScalesTheExpectedTicks() {
+        var h = new Harness();
+        h.view.charge(0.95);
+        h.start(1);
+        h.now += 40 * TICK;
+        h.view.serverComplete(2, h.now);
+        h.view.acknowledge(2);
+        assertEquals(38, h.last().expected(), 1e-9);
+        assertThrows(IllegalArgumentException.class, () -> h.view.charge(-0.1));
     }
 
-    private static Harness pressed(ServerItemUseView.Evidence using) {
+    @Test
+    void halfRateTickingPaysHalfTheUse() {
         var h = new Harness();
         h.start(1);
-        h.view.tickEnd(using, 0, h.now);
-        h.ticks(USING_TICKS - 1, using, false);
-        return h;
+        for (int i = 0; i < 16; i++) {
+            h.now += 2 * TICK;
+            h.view.tickEnd(SLOWED, 0, h.now);
+        }
+        h.view.serverComplete(2, h.now);
+        h.view.acknowledge(2);
+        assertEquals(16, h.last().debt(), 1e-9);
     }
 
     @Test
-    void dueTicksThatNeverArriveStayOwed() {
-        assertEquals(7.5, releasedInALateFrame(8.5, 1, SLOWED).last().debt(), 1e-9);
-        assertEquals(7.5, releasedInALateFrame(8.5, 0, SLOWED).last().debt(), 1e-9);
+    void unslowedTicksDuringAServerUseAreNotPayment() {
+        // The client model can believe it is not using (a desynchronized item); the server still is.
+        var h = new Harness();
+        h.start(1);
+        h.ticks(32, UNSLOWED, true);
+        h.view.serverComplete(2, h.now);
+        h.view.acknowledge(2);
+        assertEquals(32, h.last().unslowed());
+        assertEquals(32, h.last().debt(), 1e-9);
     }
 
     @Test
-    void aLateFrameRunsAtMostTenTicks() {
-        for (int withheld = 1; withheld <= 40; withheld++) {
-            var h = releasedInALateFrame(withheld, withheld, SLOWED);
-            double unslowed = withheld <= 10 ? withheld - 1 - h.last().debt() : 0;
-            assertTrue(unslowed <= 9 + 1e-9);
-            var lagging = releasedInALateFrame(withheld, Math.min(withheld, 10), SLOWED);
-            assertEquals(lagging.last().debt(), h.last().debt(), 1e-9);
+    void crossbowChargeIsMeasuredUntilTheReleaseArrives() {
+        var cheat = new Harness();
+        cheat.profile = CROSSBOW;
+        cheat.start(1);
+        cheat.now += 25 * TICK;
+        cheat.view.release(cheat.now);
+        assertEquals(25, cheat.last().debt(), 1e-9);
+
+        var legit = new Harness();
+        legit.profile = CROSSBOW;
+        legit.start(1);
+        legit.ticks(25, SLOWED, true);
+        legit.view.release(legit.now);
+        assertEquals(0, legit.last().debt(), 1e-9);
+    }
+
+    @Test
+    void anAcknowledgementWithoutTheFlagRejectsTheUse() {
+        var h = new Harness();
+        h.view.use(false, 5, h.now, List.of());
+        h.ticks(3, UNSLOWED, true);
+        h.view.serverAck(5);
+        assertFalse(h.view.tracking());
+        // A later plugin start is bounded by its own observation, not the rejected packet.
+        h.now += 10 * TICK;
+        h.view.serverFlags(true, false, 1, h.now);
+        h.view.serverFlags(false, false, ServerItemUseView.NO_PROOF, h.now + 4 * TICK);
+        // Four periods, less the one a flag-started use leaves uncharged.
+        assertEquals(3, h.last().expected(), 1e-9);
+        assertEquals(0, h.last().ticks());
+    }
+
+    @Test
+    void aCompletionSoonerThanTheUseDurationEndsTheUse() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(2, SLOWED, true);
+        // A server behind on its ticks runs them back to back.
+        h.view.serverComplete(9, h.now);
+        h.view.acknowledge(9);
+        assertEquals(1, h.finished.size());
+        assertEquals(2, h.last().ticks());
+        assertNull(h.view.activeItem(false));
+    }
+
+    @Test
+    void ticksHeldBackThroughTheUseAndSentUnslowedAfterItPayNothing() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(1, SLOWED, false);
+        h.now += 31 * TICK;
+        h.view.serverComplete(2, h.now);
+        // The debt is known at the first of them, whenever the client answers the end.
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        assertEquals(1, h.finished.size());
+        for (int i = 0; i < 21; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.acknowledge(2);
+        assertEquals(1, h.finished.size());
+        assertEquals(32, h.last().expected(), 1e-9);
+        assertEquals(1, h.last().paid());
+        assertEquals(31, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aFlagStartedUseTheServerEndsWaitsForTheClientsAnswer() {
+        var h = new Harness();
+        h.view.serverFlags(true, false, 1, h.now);
+        // The client starts at the flag, a round trip behind its send, so its first ticks here are not slowed.
+        h.ticks(4, UNSLOWED, false);
+        h.ticks(6, SLOWED, false);
+        h.view.serverFlags(false, false, 2, h.now);
+        h.ticks(4, SLOWED, false);
+        assertTrue(h.finished.isEmpty());
+        h.view.acknowledge(2);
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aGapInTheTickEndsTakesNoTimeOutOfAUse() {
+        for (int gap : new int[] {5, 11, 48}) {
+            var h = new Harness();
+            h.start(1);
+            h.ticks(10, SLOWED, false);
+            h.now += gap * TICK;
+            h.view.tickEnd(SLOWED, 0, h.now);
+            h.view.release(h.now);
+            assertEquals(10 + gap, h.last().expected(), 1e-9);
+            assertEquals(gap - 1, h.last().debt(), 1e-9);
         }
     }
 
-    /**
-     * A use of 10 slowed ticks, then a stall of {@code stall} periods the server ends the use {@code end} periods into.
-     * The late frame processes that end, or only presses again, before its {@code burst} tick ends.
-     */
-    private static Harness endedByTheFirstPacketBehindAStall(int stall, int end, boolean pressesAgain, int burst) {
+    @Test
+    void aFlagStartedUseLeavesThePartOfAPeriodBetweenTwoTicksUncharged() {
+        var h = new Harness();
+        h.view.serverFlags(true, false, 1, h.now);
+        h.ticks(9, SLOWED, false);
+        h.now += 6 * TICK / 10;
+        h.view.release(h.now);
+        assertEquals(9, h.last().expected(), 1e-9);
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aFlagStartedUseLeavesAtMostOnePeriodUncharged() {
+        var h = new Harness();
+        h.view.serverFlags(true, false, 1, h.now);
+        h.ticks(9, UNSLOWED, false);
+        h.view.release(h.now);
+        assertEquals(8, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aPressedUseIsChargedInFull() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(9, SLOWED, false);
+        h.now += 6 * TICK / 10;
+        h.view.release(h.now);
+        assertEquals(9.6, h.last().expected(), 1e-9);
+    }
+
+    @Test
+    void aTickIsJudgedAtTheWeakerSlowdownOfTheStackTheHandHolds() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(5, SLOWED, false);
+        // The server sent the used item again with use effects that do not slow.
+        h.view.heldEffects(1F);
+        h.ticks(5, UNSLOWED, false);
+        h.view.heldEffects(Float.NaN);
+        h.ticks(5, UNSLOWED, false);
+        h.view.release(h.now);
+        assertEquals(15, h.last().ticks());
+        assertEquals(5, h.last().unslowed());
+    }
+
+    @Test
+    void anItemReturnedToADisturbedHandAsksForItsFlagsOnce() {
+        var h = new Harness();
+        h.start(1);
+        h.view.clientHolds(true);
+        h.ticks(3, SLOWED, false);
+        h.view.clientHolds(false);
+        assertTrue(h.view.serverReturnedItem("slot"));
+        assertFalse(h.view.serverReturnedItem("slot"));
+        h.view.serverTookItem("slot");
+        assertTrue(h.view.serverReturnedItem("slot"));
+    }
+
+    @Test
+    void aUseEndsWhenTheServerEmptiesItsHand() {
         var h = new Harness();
         h.start(1);
         h.ticks(10, SLOWED, false);
-        long stallFrom = h.now;
-        h.view.serverComplete(2, stallFrom + end * TICK);
-        h.now = stallFrom + stall * TICK;
-        if (pressesAgain) h.view.use(false, 2, h.now, List.of());
-        else h.view.acknowledge(2, h.now);
-        for (int i = 0; i < burst; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
-        return h;
-    }
-
-    private static double totalDebt(Harness h) {
-        return h.finished.stream().mapToDouble(ServerItemUseView.Outcome::debt).sum();
+        h.view.serverEmptiedHand(true, h.now);
+        assertTrue(h.finished.isEmpty());
+        h.view.serverEmptiedHand(false, h.now);
+        assertEquals(10, h.last().expected(), 1e-9);
+        assertEquals(0, h.last().debt(), 1e-9);
+        // The server's flag can stay set for the empty stack; the client's ticks behind it owe nothing.
+        h.ticks(40, UNSLOWED, false);
+        h.view.release(h.now);
+        assertEquals(1, h.finished.size());
     }
 
     @Test
-    void ticksWithheldUntilTheEndIsProcessedStillPayForTheStall() {
-        for (boolean pressesAgain : new boolean[] {false, true}) {
-            assertEquals(1 + 21, totalDebt(endedByTheFirstPacketBehindAStall(48, 22, pressesAgain, 48)), 1e-9);
-            assertEquals(1 + 5, totalDebt(endedByTheFirstPacketBehindAStall(48, 22, pressesAgain, 15)), 1e-9);
-        }
-    }
-
-    /** Milliseconds since the press, as nanoseconds. */
-    private static long ms(double millis) {
-        return Math.round(millis * 1_000_000D);
-    }
-
-    private static void tickEnds(Harness h, ServerItemUseView.Evidence evidence, double... millis) {
-        for (double at : millis) {
-            h.now = ms(at);
-            h.view.tickEnd(evidence, h.now - TICK, h.now);
-        }
-    }
-
-    /** Taps of one tick each. The server handles the press 0.4 periods before the next tick end. */
-    private static Harness taps(int count, boolean ackFirst, ServerItemUseView.Evidence pressed) {
+    void aUseNoPressBeganOwesNothingOnceTheServerEmptiesItsHand() {
         var h = new Harness();
-        h.profile = new ServerItemUseView.Profile(0.2F, 200, "minecraft:brush");
-        for (int i = 0; i < count; i++) {
-            int sequence = i + 1;
-            h.view.use(false, sequence, h.now, List.of());
-            h.view.tickEnd(pressed, 0, h.now);
-            long flagged = h.now + 6 * TICK / 10;
-            if (ackFirst) h.view.serverAck(sequence);
-            h.view.serverFlags(true, false, 2 * sequence, flagged);
-            if (!ackFirst) h.view.serverAck(sequence);
-            h.now += TICK;
-            h.view.release(h.now);
-            h.view.tickEnd(UNSLOWED, 0, h.now);
-            h.view.serverFlags(false, false, 2 * sequence + 1, h.now + TICK / 2);
-            h.ticks(3, UNSLOWED, false);
-            h.view.acknowledge(2 * sequence, h.now);
-            h.view.acknowledge(2 * sequence + 1, h.now);
-            h.ticks(1, UNSLOWED, false);
-        }
-        assertEquals(count, h.finished.size());
-        return h;
-    }
-
-    private static double debt(Harness h) {
-        return h.finished.stream().mapToDouble(ServerItemUseView.Outcome::debt).sum();
+        h.view.serverFlags(true, false, 1, h.now);
+        h.ticks(40, UNSLOWED, false);
+        h.view.serverEmptiedHand(false, h.now);
+        assertTrue(h.finished.isEmpty());
+        assertFalse(h.view.tracking());
     }
 
     @Test
-    void tapsAcknowledgedBeforeTheirFlagsArePaidByTheTicksOfTheirPresses() {
-        for (boolean ackFirst : new boolean[] {false, true})
-            assertEquals(0, debt(taps(30, ackFirst, SLOWED)), 1e-6, "acknowledged first: " + ackFirst);
-    }
-
-    /** An apple press the server acknowledges at sequence 5 before any flag. */
-    private static Harness acknowledgedPress(boolean offhand) {
+    void anEventThatFinishedTheClientsNextUseFindsThatUseOpen() {
         var h = new Harness();
-        h.view.use(offhand, 5, h.now, List.of(ItemUtil.modelItems().stack("minecraft:apple", 1)));
-        h.ticks(1, SLOWED, true);
-        h.view.serverAck(5);
-        return h;
-    }
-
-    private static void assertClientRestartsAtProof(Harness h, boolean offhand) {
-        h.view.serverFlags(true, offhand, 1, h.now);
-        assertTrue(h.traced("the client starts at proof 1"));
-        assertFalse(h.traced("still using its acknowledged press"));
-    }
-
-    private static void assertClientStillUsing(Harness h, boolean offhand) {
-        h.view.serverFlags(true, offhand, 1, h.now);
-        assertTrue(h.traced("still using its acknowledged press"));
-        assertFalse(h.traced("the client starts at proof 1"));
-    }
-
-    @Test
-    void aReleasedOrSwitchedPressDoesNotCarryIntoALaterFlag() {
-        List<Consumer<Harness>> stops = List.of(
-                h -> h.view.release(h.now),
-                h -> h.view.selectSlot(3, 0, h.now),
-                h -> h.view.swapHands(h.now),
-                h -> h.view.reset(),
-                // LivingEntity#updatingUsingItem stops on another item in the used hand.
-                h -> h.view.serverSentHand(false, "minecraft:stick"),
-                // LocalPlayer#onSyncedDataUpdated stops the use at a flag clear the client processes.
-                h -> {
-                    h.view.serverFlags(false, false, 9, h.now);
-                    h.view.acknowledge(9, h.now);
-                });
-        for (var stop : stops) {
-            var h = acknowledgedPress(false);
-            stop.accept(h);
-            assertClientRestartsAtProof(h, false);
-        }
+        assertFalse(h.view.clientCompletedNext(false));
+        h.start(1);
+        h.ticks(32, SLOWED, false);
+        h.view.serverComplete(2, h.now);
+        assertFalse(h.view.clientCompletedNext(false));
+        // Pressed while the event is under way: the server starts this use, the client finishes it at the event.
+        h.view.use(false, 2, h.now, List.of());
+        assertTrue(h.view.clientCompletedNext(false));
+        assertFalse(h.view.clientCompletedNext(true));
+        h.view.serverFlags(true, false, 3, h.now + 1_000_000L);
+        assertTrue(h.view.clientCompletedNext(false));
+        // A use the server started by itself is none the client pressed.
+        var plugin = new Harness();
+        plugin.view.serverFlags(true, false, 1, plugin.now);
+        assertFalse(plugin.view.clientCompletedNext(false));
     }
 
     @Test
-    void anAcknowledgedPressCarriesOnlyIntoItsOwnHandsFlag() {
-        assertClientStillUsing(acknowledgedPress(false), false);
-        assertClientRestartsAtProof(acknowledgedPress(false), true);
-        assertClientRestartsAtProof(acknowledgedPress(true), false);
-        var offhand = acknowledgedPress(true);
-        // A hotbar selection leaves the offhand use running.
-        offhand.view.selectSlot(3, 0, offhand.now);
-        assertClientStillUsing(offhand, true);
-        var sameItem = acknowledgedPress(false);
-        sameItem.view.serverSentHand(false, "minecraft:apple");
-        sameItem.view.serverSentHand(true, "minecraft:stick");
-        assertClientStillUsing(sameItem, false);
-    }
-
-    /**
-     * Two bow taps four ticks apart on a 260 ms round trip, each acknowledged before its flag. The first tap's
-     * clear is still unanswered at the second press, so the client processes it while drawing the second time.
-     * Times in milliseconds.
-     */
-    private static Harness pressedBeforeAnEarlierClear(boolean clearAnswered) {
+    void theClearFollowingAStopNeverEndsTheNextUse() {
         var h = new Harness();
-        h.profile = new ServerItemUseView.Profile(0.2F, 72000, "minecraft:bow");
-        h.view.charge(0.95);
-        var bow = List.of(ItemUtil.modelItems().stack("minecraft:bow", 1));
-        h.view.use(false, 41, ms(40), bow);
-        tickEnds(h, SLOWED, 45);
-        h.view.serverAck(41);
-        h.view.serverFlags(true, false, 2, ms(80));
-        tickEnds(h, SLOWED, 90, 140);
-        h.view.release(ms(190));
-        tickEnds(h, SLOWED, 195);
-        h.view.serverFlags(false, false, 3, ms(230));
-        if (clearAnswered) h.view.acknowledge(3, ms(235));
-        h.view.use(false, 42, ms(240), bow);
-        tickEnds(h, SLOWED, 245);
-        h.view.serverAck(42);
-        h.view.serverFlags(true, false, 4, ms(280));
-        tickEnds(h, SLOWED, 290);
-        tickEnds(h, UNSLOWED, 340);
-        h.view.release(ms(390));
-        return h;
+        h.profile = CROSSBOW;
+        h.start(1);
+        h.ticks(25, SLOWED, true);
+        h.view.release(h.now);
+        assertEquals(1, h.finished.size());
+        // The release's own flag clear, observed after the next use packet arrived.
+        h.view.use(false, 2, h.now, List.of());
+        h.view.serverFlags(false, false, 3, h.now + 1);
+        assertEquals(1, h.finished.size());
+        h.view.serverFlags(true, false, 4, h.now + 2);
+        h.ticks(10, SLOWED, true);
+        assertNotNull(h.view.activeItem(false));
+        h.view.release(h.now);
+        assertEquals(2, h.finished.size());
+        assertEquals(10, h.last().ticks());
     }
 
     @Test
-    void aPressSentBeforeTheClientProcessesAClearDoesNotCarryIntoItsFlag() {
-        var h = pressedBeforeAnEarlierClear(false);
-        assertTrue(h.traced("the client starts at proof 4"));
-        assertEquals(2, h.last().ticks());
-        assertEquals(1, h.last().unslowed());
-        assertEquals((390.0 - 330.0) * 0.95 / 50 - 1, h.last().debt(), 1e-6);
+    void aStartMergedWithThePreviousStopConsumesNoLaterClear() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(32, SLOWED, true);
+        h.view.serverComplete(2, h.now);
+        // ServerPlayer#completeUsingItem and the next use ran before one level tick: only the
+        // flag set is sent, so the next clear belongs to the new use.
+        h.view.use(false, 2, h.now, List.of());
+        assertEquals(1, h.finished.size());
+        h.view.serverFlags(true, false, 3, h.now + 1);
+        h.ticks(4, SLOWED, true);
+        h.view.serverFlags(false, false, 4, h.now);
+        h.view.acknowledge(4);
+        assertEquals(2, h.finished.size());
+        assertEquals(4, h.last().ticks());
+    }
+
+    @Test
+    void anUnfinishedUseIsSettledAgainstTheProvenClientClock() {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 72000, "minecraft:shield");
+        h.start(1);
+        // Transactions keep being acknowledged while no client tick is claimed.
+        h.clock = h.now + 20 * TICK;
+        h.settle = true;
+        h.view.tickEnd(SLOWED, h.clock, h.now);
+        assertEquals(1, h.progress.size());
+        assertEquals(20, h.progress.getLast().expected(), 1e-9);
+        assertEquals(1, h.progress.getLast().ticks());
+        // Settled debt is not charged again at the end.
+        h.view.release(h.clock);
+        assertEquals(0, h.last().expected(), 1e-9);
+        assertEquals(0, h.last().ticks());
+    }
+
+    @Test
+    void aSlotSwitchEndsMainHandUseAndItsLastLocalTickIsNotDebt() {
+        var h = new Harness();
+        h.view.selectSlot(0, 0, h.now);
+        h.start(1);
+        h.ticks(10, SLOWED, true);
+        h.ticks(1, UNSLOWED, true);
+        h.view.selectSlot(0, 0, h.now);
+        assertTrue(h.finished.isEmpty());
+        h.view.selectSlot(4, 0, h.now);
+        assertEquals(11, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+    }
+
+    @Test
+    void offhandUseSurvivesSlotSwitchesButNotHandSwaps() {
+        var h = new Harness();
+        h.view.use(true, 1, h.now, List.of());
+        h.view.serverFlags(true, true, 1, h.now);
+        h.ticks(3, SLOWED, true);
+        h.view.selectSlot(3, 0, h.now);
+        assertTrue(h.finished.isEmpty());
+        h.view.swapHands(h.now);
+        assertEquals(3, h.last().ticks());
+    }
+
+    @Test
+    void aStopBeforeTheConfirmingFlagClosesTheUseAtThatPacket() {
+        var h = new Harness();
+        h.profile = CROSSBOW;
+        h.view.use(false, 1, h.now, List.of());
+        h.ticks(5, SLOWED, true);
+        h.view.release(h.now);
+        h.ticks(3, UNSLOWED, true);
+        h.view.serverFlags(true, false, 1, h.now);
+        assertEquals(5, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertEquals(5, h.last().expected(), 1e-9);
+        // Its clear was owed and is consumed.
+        h.view.serverFlags(false, false, 2, h.now);
+        assertEquals(1, h.finished.size());
     }
 
     /** Ticks where the client view holds (or lost) the used item before each tick. */
@@ -405,14 +429,88 @@ class ServerItemUseViewTest {
     }
 
     @Test
-    void anUndisturbedHandNeedsNoUseFlags() {
+    void aLocalStopConfirmedByTheServerEndsTheUseAfterTheLastHeldTick() {
         var h = new Harness();
-        // Without a use, and for a slot that only repeats the held item.
-        assertFalse(h.view.serverReturnedItem("server sent slot"));
-        h.view.serverTookItem("server sent slot");
+        h.start(1);
+        ticks(h, 6, true, SLOWED);
+        // A click moved the apple out: the client is unslowed until the server's clear.
+        ticks(h, 3, false, UNSLOWED);
+        assertTrue(h.finished.isEmpty());
+        h.view.serverFlags(false, false, 5, h.now);
+        assertEquals(6, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertEquals(6, h.last().expected(), 1e-9);
+        assertFalse(h.view.tracking());
+    }
+
+    @Test
+    void theServerSendingTheItemBackRefutesALocalStop() {
+        var h = new Harness();
+        h.start(1);
+        ticks(h, 6, true, SLOWED);
+        ticks(h, 2, false, UNSLOWED);
+        // handleContainerClick corrected the rejected claim; the client does not resume using.
+        h.view.serverKeepsItem("server sent slot");
+        ticks(h, 24, false, UNSLOWED);
+        h.view.serverComplete(2, h.now);
+        h.view.acknowledge(2);
+        assertEquals(32, h.last().ticks());
+        assertEquals(26, h.last().unslowed());
+        assertEquals(26, h.last().debt(), 1e-9);
+        assertTrue(h.traced("t=6 client view lost minecraft:golden_apple: tentative local stop at +300.0ms"));
+        assertTrue(h.traced("server sent slot: server keeps minecraft:golden_apple, local stop refuted"));
+        assertTrue(h.traced("proof 2 acknowledged"));
+    }
+
+    @Test
+    void aRefutedLocalStopCannotBeConfirmedByALaterStop() {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(0.2F, 72000, "minecraft:shield");
+        h.start(1);
+        ticks(h, 4, true, SLOWED);
+        ticks(h, 1, false, UNSLOWED);
+        h.view.serverKeepsItem("server sent slot");
+        ticks(h, 40, false, UNSLOWED);
+        h.view.serverFlags(false, false, 7, h.now);
+        h.view.acknowledge(7);
+        assertEquals(45, h.last().ticks());
+        assertEquals(41, h.last().unslowed());
+    }
+
+    @Test
+    void completionRefutesALocalStop() {
+        var h = new Harness();
         h.start(1);
         ticks(h, 2, true, SLOWED);
-        assertFalse(h.view.serverReturnedItem("server sent slot"));
+        ticks(h, 30, false, UNSLOWED);
+        h.view.serverComplete(2, h.now);
+        h.view.acknowledge(2);
+        assertEquals(30, h.last().unslowed());
+    }
+
+    @Test
+    void aClientThatNeverHeldTheUsedItemCannotStopLocally() {
+        // A client-view inventory desynchronized before the use: the server uses the item regardless.
+        var h = new Harness();
+        h.start(1);
+        ticks(h, 32, false, UNSLOWED);
+        h.view.serverFlags(false, false, 3, h.now);
+        h.view.acknowledge(3);
+        assertEquals(32, h.last().unslowed());
+        assertEquals(32, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void regainingTheItemClientSideRefutesALocalStop() {
+        var h = new Harness();
+        h.start(1);
+        ticks(h, 3, true, SLOWED);
+        ticks(h, 1, false, UNSLOWED);
+        ticks(h, 5, true, UNSLOWED);
+        h.view.serverFlags(false, false, 4, h.now);
+        h.view.acknowledge(4);
+        assertEquals(9, h.last().ticks());
+        assertEquals(6, h.last().unslowed());
     }
 
     @Test
@@ -430,203 +528,108 @@ class ServerItemUseViewTest {
         assertEquals(1, h.finished.size());
     }
 
-    /** A crossbow use released, then the next use sent before the client processed its clear (proof 5). */
-    private static Harness afterReleaseWithStaleClear() {
+    @Test
+    void aSlowerTickRateLowersTheExpectation() {
+        var h = new Harness();
+        h.start(1);
+        h.view.period(2 * TICK);
+        h.now += 64 * TICK;
+        h.view.serverComplete(2, h.now);
+        h.view.acknowledge(2);
+        assertEquals(32, h.last().expected(), 1e-9);
+    }
+
+    @Test
+    void aUseWithoutSlowdownIsNeverCharged() {
+        var h = new Harness();
+        h.profile = new ServerItemUseView.Profile(1F, 72000, "minecraft:iron_spear");
+        h.start(1);
+        h.now += 40 * TICK;
+        h.view.release(h.now);
+        assertTrue(h.finished.isEmpty());
+    }
+
+    @Test
+    void usePacketsWhileTheServerIsUsingAreIgnored() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(4, SLOWED, true);
+        h.view.use(true, 2, h.now, List.of());
+        h.view.serverAck(2);
+        h.ticks(28, SLOWED, true);
+        h.view.serverComplete(3, h.now);
+        h.view.acknowledge(3);
+        assertEquals(32, h.last().ticks());
+    }
+
+    /** A use released and its flag clear sent {@code gap} ticks before the press of the next, which is confirmed. */
+    private static Harness pressedAfterAClear(int gap) {
         var h = new Harness();
         h.profile = CROSSBOW;
         h.start(1);
-        h.ticks(10, SLOWED, true);
+        h.ticks(6, SLOWED, true);
         h.view.release(h.now);
-        h.view.use(false, 2, h.now, List.of());
-        h.view.serverFlags(false, false, 5, h.now);
+        h.view.serverFlags(false, false, 2, h.now);
+        h.ticks(gap, SLOWED, true);
+        h.start(2);
         return h;
     }
 
-    /**
-     * The next use arrives three ticks after the release's clear (proof 5) was sent, and its
-     * confirming flag (proof 6) is sent with it; the client acknowledges the clear one tick later.
-     */
-    private static Harness pausedThreeTicksAfterTheClear(ServerItemUseView.Profile profile) {
-        var h = new Harness();
-        h.profile = profile;
-        h.start(1);
-        h.ticks(10, SLOWED, true);
-        h.view.release(h.now);
-        h.view.serverFlags(false, false, 5, h.now);
+    @Test
+    void aPressRightAfterAFlagClearIsNotChargedTheThreeTicksBeforeItsKeyPressesAgain() {
+        // The clear of the first use reaches the client after its second press and stops that use;
+        // the held key presses again four ticks after the press (Minecraft#startUseItem's rightClickDelay).
+        var h = pressedAfterAClear(1);
+        h.ticks(1, SLOWED, true);
+        h.ticks(3, UNSLOWED, true);
         h.ticks(3, SLOWED, true);
-        h.view.use(false, 2, h.now, List.of());
-        h.view.serverFlags(true, false, 6, h.now);
-        h.ticks(1, SLOWED, true);
-        h.view.acknowledge(5, h.now);
-        return h;
+        h.view.release(h.now);
+        assertEquals(7, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertEquals(0, h.last().debt(), 1e-9);
+        assertTrue(h.traced("a flag clear may have stopped the use"));
     }
 
-    /**
-     * A use of {@code before} ticks that a stale clear then pauses. No tick arrives for {@code gap} periods, and the next
-     * packet answers the confirming flag, sent {@code sendGap} periods after that clear.
-     */
-    private static Harness restartedBehindAGap(
-            int before, ServerItemUseView.Evidence using, int sendGap, double gap) {
+    @Test
+    void aClientStillUnslowedWhenItsHeldKeyHadPressedAgainIsCharged() {
+        var h = pressedAfterAClear(1);
+        h.ticks(1, SLOWED, true);
+        h.ticks(6, UNSLOWED, true);
+        h.view.release(h.now);
+        assertEquals(3, h.last().unslowed());
+        assertEquals(3, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aFlagClearCannotStopAUseInItsPressTick() {
+        // Minecraft#tick handles a tick's packets before its keys, so a clear that came first stops nothing.
+        var h = pressedAfterAClear(1);
+        h.ticks(1, UNSLOWED, true);
+        h.ticks(6, SLOWED, true);
+        h.view.release(h.now);
+        assertEquals(1, h.last().unslowed());
+    }
+
+    @Test
+    void aPressLongAfterTheLastFlagClearIsChargedEveryUnslowedTick() {
+        var h = pressedAfterAClear(ServerItemUseView.STALE_CLEAR_TICKS + 1);
+        h.ticks(1, SLOWED, true);
+        h.ticks(3, UNSLOWED, true);
+        h.ticks(3, SLOWED, true);
+        h.view.release(h.now);
+        assertEquals(3, h.last().unslowed());
+        assertEquals(3, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aFirstUseHasNoFlagClearToExcuseItsUnslowedTicks() {
         var h = new Harness();
         h.profile = CROSSBOW;
         h.start(1);
-        h.ticks(10, SLOWED, false);
-        h.view.release(h.now);
-        h.view.serverFlags(false, false, 5, h.now);
-        h.now += sendGap * TICK;
-        h.view.tickEnd(SLOWED, 0, h.now);
-        h.view.use(false, 2, h.now, List.of());
-        h.view.serverFlags(true, false, 6, h.now);
-        h.ticks(before, using, false);
-        h.view.acknowledge(5, h.now);
-        h.now += (long) (gap * TICK);
-        h.view.acknowledge(6, h.now);
-        return h;
-    }
-
-    private static void frame(Harness h, int ticks, ServerItemUseView.Evidence evidence) {
-        for (int i = 0; i < ticks; i++) h.view.tickEnd(evidence, 0, h.now);
-    }
-
-    private static ServerItemUseView.Outcome releasedIntoTheFrame(Harness h, int behind) {
-        h.view.release(h.now);
-        frame(h, behind, UNSLOWED);
-        return h.ticksThen(2);
-    }
-
-    @Test
-    void unslowedTicksBehindAStallInThePauseAreOwed() {
-        var h = restartedBehindAGap(9, SLOWED, 3, 20);
-        frame(h, 10, UNSLOWED);
-        assertTrue(releasedIntoTheFrame(h, 0).debt() >= 9);
-    }
-
-    /**
-     * A use of two ticks that a stale clear pauses behind a gap of {@code gap} periods. {@code inPause} tick ends arrive
-     * before the answer to the confirming flag, sent one period after that clear, and {@code behind} after it.
-     */
-    private static Harness tickedInThePauseBehindAGap(
-            double gap, int inPause, int behind, ServerItemUseView.Evidence evidence) {
-        var h = new Harness();
-        h.profile = CROSSBOW;
-        h.start(1);
-        h.ticks(10, SLOWED, false);
-        h.view.release(h.now);
-        h.view.serverFlags(false, false, 5, h.now);
-        h.now += TICK;
-        h.view.tickEnd(SLOWED, 0, h.now);
-        h.view.use(false, 2, h.now, List.of());
-        h.view.serverFlags(true, false, 6, h.now);
-        h.ticks(2, evidence, false);
-        h.now += (long) (gap * TICK);
-        h.view.acknowledge(5, h.now);
-        frame(h, inPause, UNSLOWED);
-        h.view.acknowledge(6, h.now);
-        frame(h, behind, evidence);
-        h.view.release(h.now);
-        h.ticks(3, UNSLOWED, false);
-        return h;
-    }
-
-    @Test
-    void aStallInThePauseExcludesNoTimeTwice() {
-        for (double gap : new double[] {9, 11, 12, 22, 60}) {
-            var paused = tickedInThePauseBehindAGap(gap, 1, 0, SLOWED).last();
-            assertEquals(gap <= 10 ? 2 + gap - 1 : 2, paused.expected(), 1e-9);
-        }
-    }
-
-    @Test
-    void aStaleClearBeforeTheConfirmingFlagPausesTheCandidate() {
-        var h = afterReleaseWithStaleClear();
         h.ticks(1, SLOWED, true);
-        h.view.acknowledge(5, h.now);
-        h.ticks(2, UNSLOWED, true);
-        h.view.serverFlags(true, false, 6, h.now);
-        h.view.acknowledge(6, h.now);
-        h.ticks(10, SLOWED, true);
+        h.ticks(3, UNSLOWED, true);
+        h.ticks(3, SLOWED, true);
         h.view.release(h.now);
-        assertEquals(11, h.last().ticks());
-        assertEquals(0, h.last().unslowed());
-        assertEquals(0, h.last().debt(), 1e-9);
-    }
-
-    /** A press the client's own stack starts no use at, confirmed by the server's flag at proof 7. */
-    private static Harness unstartedPress(ServerItemUseView.Profile profile) {
-        var h = new Harness();
-        h.profile = profile;
-        h.view.use(false, 1, h.now, List.of(), false);
-        h.view.serverFlags(true, false, 7, h.now + 1_000_000L);
-        return h;
-    }
-
-    private static final ServerItemUseView.Profile SHIELD =
-            new ServerItemUseView.Profile(0.2F, 72000, "minecraft:shield");
-
-    /**
-     * A press confirmed by the flag at proof 7, {@code ticks} unslowed ticks, then {@code end} ends the use with
-     * proof 11 before the client acknowledges 7.
-     */
-    private static ServerItemUseView.Outcome endedBeforeTheStart(
-            ServerItemUseView.Profile profile, boolean clientCanStart, int ticks, Consumer<Harness> end) {
-        var h = new Harness();
-        h.profile = profile;
-        h.view.use(false, 1, h.now, List.of(), clientCanStart);
-        h.view.serverFlags(true, false, 7, h.now + 1_000_000L);
-        h.ticks(ticks, UNSLOWED, true);
-        end.accept(h);
-        h.view.acknowledge(7, h.now);
-        h.view.acknowledge(11, h.now);
-        assertEquals(1, h.finished.size());
-        assertFalse(h.view.tracking());
-        return h.last();
-    }
-
-    @Test
-    void aUseTheServerEndsBeforeTheClientStartedIsChargedAtItsStart() {
-        Consumer<Harness> complete = h -> h.view.serverComplete(11, h.now);
-        Consumer<Harness> select = h -> {
-            h.view.selectSlot(3, 0, h.now);
-            h.view.serverFlags(false, false, 11, h.now);
-        };
-        Consumer<Harness> swap = h -> {
-            h.view.swapHands(h.now);
-            h.view.serverFlags(false, false, 11, h.now);
-        };
-        Consumer<Harness> clear = h -> h.view.serverFlags(false, false, 11, h.now);
-        // From the flag's send, a millisecond after the press, less the one period a flag-started use is not charged.
-        assertEquals(32, endedBeforeTheStart(FOOD, true, 32, complete).debt(), 1e-9);
-        assertEquals(30.98, endedBeforeTheStart(FOOD, false, 32, complete).debt(), 1e-9);
-        assertEquals(24, endedBeforeTheStart(CROSSBOW, true, 25, select).debt(), 1e-9);
-        assertEquals(23.98, endedBeforeTheStart(CROSSBOW, false, 25, select).debt(), 1e-9);
-        assertEquals(40, endedBeforeTheStart(SHIELD, true, 40, swap).debt(), 1e-9);
-        assertEquals(38.98, endedBeforeTheStart(SHIELD, false, 40, swap).debt(), 1e-9);
-        assertEquals(40, endedBeforeTheStart(SHIELD, true, 40, clear).debt(), 1e-9);
-        assertEquals(38.98, endedBeforeTheStart(SHIELD, false, 40, clear).debt(), 1e-9);
-    }
-
-    @Test
-    void aPressThatCannotStartLeavesAStaleClearPauseBoundedByTheSendGap() {
-        // Item#use of a stack without a use does not restart the client's use.
-        var h = pausedThreeTicksAfterTheClear(CROSSBOW);
-        h.view.use(false, 3, h.now, List.of(), false);
-        h.ticks(20, UNSLOWED, true);
-        h.view.selectSlot(1, 0, h.now);
-        assertEquals(18, h.last().expected(), 1e-9);
-        assertEquals(17, h.last().debt(), 1e-9);
-    }
-
-    @Test
-    void aClickOutOfTheHandAfterTheClientStartedEndsTheUseAtItsLastHeldTick() {
-        var h = unstartedPress(SHIELD);
-        h.holding(3, true, UNSLOWED);
-        h.view.acknowledge(7, h.now);
-        h.holding(20, true, SLOWED);
-        h.holding(1, false, UNSLOWED);
-        h.view.serverFlags(false, false, 11, h.now + 1_000_000L);
-        h.view.acknowledge(11, h.now + 30_000_000L);
-        assertEquals(20, h.last().ticks());
-        assertEquals(0, h.last().unslowed());
-        assertEquals(0, h.last().debt(), 1e-9);
+        assertEquals(3, h.last().unslowed());
     }
 }
