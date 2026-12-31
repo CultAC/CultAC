@@ -52,13 +52,18 @@ public final class BlockBreak {
         this.cancelled = true;
     }
 
-    public SimpleCollisionBox getCombinedBox() {
+    /** The boxes of the block's outline; none for a block without one. */
+    public List<SimpleCollisionBox> getBoxes() {
         CollisionBox placedOn =
                 HitboxData.getBlockHitbox(player, block, position.getX(), position.getY(), position.getZ());
 
         List<SimpleCollisionBox> boxes = new ArrayList<>();
         placedOn.downCast(boxes);
+        return boxes;
+    }
 
+    /** The part {@code boxes} share: each side is the one an eye has to be beyond to see any face of that side. */
+    public SimpleCollisionBox getCombinedBox(List<SimpleCollisionBox> boxes) {
         SimpleCollisionBox combined = new SimpleCollisionBox(position.getX(), position.getY(), position.getZ());
         for (SimpleCollisionBox box : boxes) {
             double minX = Math.max(box.minX, combined.minX);
