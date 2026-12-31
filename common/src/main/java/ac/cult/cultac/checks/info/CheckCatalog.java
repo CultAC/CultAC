@@ -168,7 +168,6 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.BoatPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.ElytraPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.HappyGhastPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
-import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InvalidStep;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoSneakSlow;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
@@ -194,6 +193,7 @@ import ac.cult.cultac.checks.impl.sprint.SprintE;
 import ac.cult.cultac.checks.impl.sprint.SprintF;
 import ac.cult.cultac.checks.impl.sprint.SprintG;
 import ac.cult.cultac.checks.impl.sprint.SprintH;
+import ac.cult.cultac.checks.impl.sprint.SprintI;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
 import ac.cult.cultac.checks.impl.vehicle.VehicleD;
 import ac.cult.cultac.checks.impl.vehicle.VehicleE;
@@ -303,7 +303,6 @@ public final class CheckCatalog {
             check(GhostFriction.INFO, MOVEMENT),
             check(NoFallPseudo.INFO, MOVEMENT),
             check(InputKeys.INFO, MOVEMENT),
-            check(InvalidStep.INFO, MOVEMENT),
             check(ItemUseBurst.INFO, MOVEMENT),
             check(NoFallExecutor.INFO, MOVEMENT),
             check(NoSlow.INFO, MOVEMENT),
@@ -321,6 +320,7 @@ public final class CheckCatalog {
             check(SprintF.class, MOVEMENT),
             check(SprintG.class, MOVEMENT),
             check(SprintH.class, INVENTORY),
+            check(SprintI.class, MOVEMENT),
             check(Strafe.INFO, MOVEMENT),
             check(TickTimer.class, MOVEMENT),
             check(TimerCheck.INFO, MOVEMENT),
