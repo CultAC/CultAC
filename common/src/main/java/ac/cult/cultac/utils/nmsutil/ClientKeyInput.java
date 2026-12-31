@@ -4,10 +4,12 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.KnownInput;
@@ -168,22 +170,43 @@ public final class ClientKeyInput {
                 || context.getWorldData().isSwimming()
                 || context.getVehicle() != null) return DesyncStatus.FALSE;
         Vec3 from = context.getStart();
+        double feet = poseCheckY(player.checkManager.getSimulationProcessor().getLastPrediction(), from);
         // LocalPlayer#aiStep also crouches without shift when standing does not fit. This precedes
         // Input#tick and Player#updatePlayerPose, so the starting pose can still be STANDING.
         boolean forced = !context.isLastSneaking();
         if (forced
                 && (player.isInBed
-                        || player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.STANDING, from.x, from.y, from.z))) {
+                        || player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.STANDING, from.x, feet, from.z))) {
             return DesyncStatus.FALSE;
         }
-        if (player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)) {
-            return forced && player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.STANDING, from.x, from.y, from.z)
+        if (player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, feet, from.z)) {
+            return forced && player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.STANDING, from.x, feet, from.z)
                     ? DesyncStatus.UNKNOWN
                     : DesyncStatus.TRUE;
         }
-        return player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)
+        return player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, feet, from.z)
                 ? DesyncStatus.UNKNOWN
                 : DesyncStatus.FALSE;
+    }
+
+    /**
+     * VoxelShape#collideX can end a downward move on an entity face even when the reported feet are just inside it.
+     * LocalPlayer#aiStep tests the pose where Entity#move placed the feet, before the next input.
+     */
+    public static double poseCheckY(PredictionResult last, Vec3 from) {
+        if (last == null
+                || !(last.getCollideAxisData() instanceof JavaMoveCollision move)
+                || !move.verticalCollisionBelow()
+                || !move.recordsMovement()
+                || move.entities().isEmpty()) return from.y;
+        var context = last.getSimulationContext();
+        if (context == null || context.getVehicle() != null || !from.equals(context.getEnd())) return from.y;
+        double feet = context.getStart().y + move.collided().y;
+        if (feet <= from.y || feet - from.y >= SimpleCollisionBox.COLLISION_EPSILON) return from.y;
+        for (SimpleCollisionBox box : move.entities()) {
+            if (box.maxY == feet) return feet;
+        }
+        return from.y;
     }
 
     /**

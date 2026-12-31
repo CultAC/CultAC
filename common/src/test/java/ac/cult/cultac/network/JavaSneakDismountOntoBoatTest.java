@@ -27,7 +27,6 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -103,7 +102,6 @@ class JavaSneakDismountOntoBoatTest {
     }
 
     /** A boat synced down each tick lowers its top away from the player, so the crouching pose still fits. */
-    @Disabled("Not ported: f1deb517")
     @Test
     void keepingFeetJustUnderTheTopOfABoatSyncedDownIsRejected() throws Exception {
         assertEachLaterTickRejected(new Vec3(0.0, -1.0E-10, 0.0), true);
@@ -188,7 +186,9 @@ class JavaSneakDismountOntoBoatTest {
      * {@code answered}, else between the sync's leading and trailing pings.
      */
     private static void assertEachLaterTickRejected(Vec3 step, boolean answered) throws Exception {
-        try (var f = new JavaTickFixture()) {
+        // Keep both reports observable. A setback for the first would exempt the next report.
+        try (var f = new JavaTickFixture();
+                var ignored = observeOnly()) {
             f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, BOAT_ON_FLOOR, 0, 0, 0);
             Vec3 start = BOAT_ON_FLOOR.add(0.0, BOAT_HEIGHT - 1.0E-9, 0.0);
             standOnBoat(f, start);

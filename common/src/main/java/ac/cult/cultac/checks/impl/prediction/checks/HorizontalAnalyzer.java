@@ -23,6 +23,7 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.OptifineFastMath;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
@@ -136,6 +137,7 @@ public class HorizontalAnalyzer implements EngineCheck {
 
         boolean isSlowed = result.getSimulationContext().isLastSneaking();
         Vec3 from = result.getSimulationContext().getStart();
+        double feet = isSlowed ? ClientKeyInput.poseCheckY(lastResult, from) : from.y;
 
         // The logic is that if the player has collisions above this, they will simply go into swimming position
         if (isSlowed) {
@@ -158,7 +160,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (isSlowed
                 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_14)
                 && pose != Pose.SWIMMING
-                && !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)) {
+                && !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, feet, from.z)) {
             isSlowed = false;
         }
         // LocalPlayer#aiStep crouches a player in water only when Entity#updateSwimming, which needs the sprint flag,
@@ -166,7 +168,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (isSlowed
                 && result.getSimulationContext().getWorldData().isInWater()
                 && (player.sprintState.flagBeforeAiStep()
-                        || !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z))) {
+                        || !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, feet, from.z))) {
             isSlowed = false;
         }
         // FluidPush grants the on-foot current as a radius around the prediction, which does not keep the residual
