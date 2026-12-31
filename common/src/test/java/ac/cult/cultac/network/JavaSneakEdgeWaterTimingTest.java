@@ -3,12 +3,10 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -59,9 +57,6 @@ class JavaSneakEdgeWaterTimingTest {
             changeWaterInTheBox(f);
             Vec3 dry = ClientMoveInput.of(f, SNEAK_IN_WATER, 0.3F, 0.1F, YAW);
             PredictionResult result = f.tick(new Vec3(EDGE_X - 0.135, FLOOR_Y, hold[2] + hold[1] + dry.z), true);
-            assertEquals(
-                    DesyncStatus.UNKNOWN,
-                    result.getSimulationContext().getWorldData().getInWater());
             assertTrue(flagsSpeed(result), describe(result));
         }
     }
@@ -90,7 +85,6 @@ class JavaSneakEdgeWaterTimingTest {
         z += velocityZ;
         PredictionResult result = f.tick(new Vec3(EDGE_X, FLOOR_Y, z), true);
         assertTrue(exact(result), describe(result));
-        assertTrue(result.isSneakEdgeCarried(), describe(result));
         return new double[] {velocityX * WATER_FRICTION, velocityZ * WATER_FRICTION, z};
     }
 

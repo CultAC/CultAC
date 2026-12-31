@@ -294,7 +294,7 @@ class DragonHeldFireballTest {
             double x,
             double y,
             double z) {
-        SimpleCollisionBox box = dragon.part(part, false);
+        SimpleCollisionBox box = dragon.part(part);
         assertNotNull(box, "part " + part);
         // Mth#sin is a table of 65536 steps.
         assertEquals(at.x + x - width / 2, box.minX, 2.0E-3, "part " + part);
@@ -314,7 +314,7 @@ class DragonHeldFireballTest {
             setup.metadata(DRAGON, WatchableIndexUtil.MOB_FLAGS, (byte) 1);
             setup.sync(DRAGON, new Vec3d(.5, 90, .5), 0);
             setup.clientTick();
-            assertEquals(64, setup.dragon().part(2, false).minY, 1.0E-9);
+            assertEquals(64, setup.dragon().part(2).minY, 1.0E-9);
         }
     }
 
@@ -331,11 +331,11 @@ class DragonHeldFireballTest {
             for (int tick = 0; tick < 2; tick++) {
                 setup.clientTick();
                 if (version.atLeast(ProtocolVersion.V26_3))
-                    assertEquals(90, setup.dragon().part(2, false).minY, 1.0E-9);
-                else assertNull(setup.dragon().part(2, false));
+                    assertEquals(90, setup.dragon().part(2).minY, 1.0E-9);
+                else assertNull(setup.dragon().part(2));
             }
             setup.clientTick();
-            assertEquals(90, setup.dragon().part(2, false).minY, 1.0E-9);
+            assertEquals(90, setup.dragon().part(2).minY, 1.0E-9);
         }
     }
 
@@ -346,7 +346,7 @@ class DragonHeldFireballTest {
         try (var setup = new Setup(version)) {
             setup.spawn(DRAGON, "minecraft:ender_dragon", LOW, Vec3d.ZERO, 0);
             setup.clientTick();
-            assertNotNull(setup.dragon().part(2, false));
+            assertNotNull(setup.dragon().part(2));
             setup.metadata(DRAGON, WatchableIndexUtil.LIVING_HEALTH, 0F);
             for (int tick = 0; tick < 20; tick++) setup.clientTick();
             setup.spawn(FIREBALL, "minecraft:fireball", new Vec3d(.5, 70, 0), new Vec3d(0, -1, 0), 0);
@@ -371,7 +371,7 @@ class DragonHeldFireballTest {
             assertEquals(67.05, setup.height(FIREBALL), 1.0E-6);
             for (int ping : pings) assertTrue(setup.player.addTransactionResponse(ping));
             for (int tick = 0; tick < 4; tick++) setup.clientTick();
-            assertEquals(80, setup.dragon().part(2, false).minY, 1.0E-9);
+            assertEquals(80, setup.dragon().part(2).minY, 1.0E-9);
         }
     }
 

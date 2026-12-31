@@ -30,15 +30,20 @@ import org.junit.jupiter.params.provider.MethodSource;
 class JavaSneakEdgeEntityPushTest {
     private static final ServerboundPlayerInput SHIFT =
             new ServerboundPlayerInput(false, false, false, false, false, true, false);
+
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     // JavaTickFixture's floor ends at x = 9; the player's box overhangs it by 0.299.
     private static final Vec3 EDGE = new Vec3(9.299, FLOOR_Y, 0.5);
+
     private static final double BEHIND = 0.5;
+
     /** Entity#push from {@link #BEHIND} blocks away along x. */
     private static final double PUSH = 0.05F * BEHIND / Math.sqrt(BEHIND);
 
     private static final float FRICTION = 0.989F * 0.91F;
+
     private static final int HELD_TICKS = 6;
 
     @Test
@@ -105,7 +110,7 @@ class JavaSneakEdgeEntityPushTest {
             f.place(position, Vec3.ZERO);
             // The first tick finds the ice that supports the player.
             f.tick(position, true);
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(velocity);
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(velocity.x, JavaTickFixture.RESTING_Y, velocity.z));
             f.player.compensatedEntities.addEntity(100, EntityTypeIds.ZOMBIE, zombie, 0, 0, 0);
             f.player.compensatedEntities.getEntity(100).setClientTickOrder(-1L);
             for (int tick = 0; tick < ticks; tick++) {
@@ -160,6 +165,9 @@ class JavaSneakEdgeEntityPushTest {
         try (var f = fixture(version)) {
             blueIce(f);
             f.place(EDGE, Vec3.ZERO);
+            // The first tick finds the ice that supports the player.
+            f.input(NONE);
+            f.tick(EDGE, true);
             if (pushed) {
                 f.player.compensatedEntities.addEntity(100, EntityTypeIds.ZOMBIE, EDGE.add(-BEHIND, 0.0, 0.0), 0, 0, 0);
                 f.player.compensatedEntities.getEntity(100).setClientTickOrder(-1L);
@@ -180,6 +188,8 @@ class JavaSneakEdgeEntityPushTest {
     private static double hold(JavaTickFixture f, double behind, int ticks) throws Exception {
         blueIce(f);
         f.place(EDGE, Vec3.ZERO);
+        f.input(NONE);
+        f.tick(EDGE, true);
         f.player.compensatedEntities.addEntity(100, EntityTypeIds.ZOMBIE, EDGE.add(-behind, 0.0, 0.0), 0, 0, 0);
         f.player.compensatedEntities.getEntity(100).setClientTickOrder(-1L);
         f.input(SHIFT);

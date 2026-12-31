@@ -42,20 +42,21 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
+import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.inventory.InventoryClick;
+import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
-import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedEntities.EntityMap;
+import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.UntrackedDisplays;
-import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
 import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
 import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
@@ -82,6 +83,7 @@ import org.objenesis.ObjenesisStd;
 
 class ObserveOnlyTest {
     private final ConfigManager config = mock(ConfigManager.class);
+
     private final CultPlayer player = mock(CultPlayer.class);
 
     ObserveOnlyTest() {
@@ -471,6 +473,7 @@ class ObserveOnlyTest {
             player.noModifyPacketPermission = mode[1];
             player.gamemode = GameMode.SURVIVAL;
             player.packetStateData = new PacketStateData();
+            set(player, "sprintState", new ClientSprintState());
             when(player.getSetbackTeleportUtil()).thenReturn(mock(SetbackTeleportUtil.class));
             when(player.getClientVersion()).thenReturn(ClientVersion.V_1_21_2);
             CompensatedEntities entities = mock(CompensatedEntities.class);

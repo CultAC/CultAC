@@ -27,6 +27,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -40,31 +41,47 @@ import org.mockito.Mockito;
  */
 class JavaSneakDismountOntoBoatTest {
     private static final int BOAT = 100;
+
     private static final int WATER_Y = 62;
+
     private static final ServerboundPlayerInput FORWARD_SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
+
     private static final ServerboundPlayerInput FORWARD_SHIFT_SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, true, true);
+
     private static final ServerboundPlayerInput SNEAK_FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
+
     private static final ServerboundPlayerInput SNEAK_LEFT =
             new ServerboundPlayerInput(false, false, true, false, false, true, false);
+
     private static final Vec3 BOAT_ON_FLOOR = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
+
     private static final double BOAT_HEIGHT = 0.5625;
+
     private static final double GROUNDED_Y = -0.0784000015258789;
+
     // LivingEntity#travel's horizontal friction on a 0.6 block.
     private static final double FRICTION = 0.6F * 0.91F;
+
     private static final float FAST = 0.2F;
+
     private static final float YAW = 35.476932525634766F;
+
     private static final float PITCH = 26.255720138549805F;
+
     private static final Vec3[] RIDE = {
         new Vec3(2.838495240926818, 62.52326431276243, 3.0357787142513644),
         new Vec3(2.592291762092941, 62.52326431276969, 3.3497303664815945),
         new Vec3(2.3442522511614925, 62.52326431277304, 3.6622878399856518)
     };
+
     // The server places the player on the boat's top, 0.5625 over the boat position of the client's middle move.
     private static final Vec3 SETBACK = RIDE[1];
+
     private static final Vec3 DISMOUNT = new Vec3(2.592291762092941, 63.08576431276969, 3.3497303664815945);
+
     private static final Vec3 FIRST_MOVE = new Vec3(2.57750455740927, 63.08576431276969, 3.3704805204223476);
 
     @Test
@@ -86,6 +103,7 @@ class JavaSneakDismountOntoBoatTest {
     }
 
     /** A boat synced down each tick lowers its top away from the player, so the crouching pose still fits. */
+    @Disabled("Not ported: f1deb517")
     @Test
     void keepingFeetJustUnderTheTopOfABoatSyncedDownIsRejected() throws Exception {
         assertEachLaterTickRejected(new Vec3(0.0, -1.0E-10, 0.0), true);

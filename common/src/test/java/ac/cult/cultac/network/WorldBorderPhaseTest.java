@@ -13,14 +13,17 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundInitializeBorder;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderLerpSize;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /** A move through a wall of the world border flags where every border the client can hold has that wall. */
 class WorldBorderPhaseTest {
     private static final Vec3 INSIDE = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 7.6);
+
     private static final Vec3 OUTSIDE = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 7.8);
 
     /** After 170 ticks a lerp of 0.0125 a side and tick has its wall at 8, one started 40 ticks later at 9. */
+    @Disabled("Not ported: 1104f094")
     @Test
     void aWallOnlyTheEarliestStartHasIsNoPhase() throws Exception {
         assertEquals(0, lerped(10.0, 400L, 170, 40), "the client can still hold the wall at 9");

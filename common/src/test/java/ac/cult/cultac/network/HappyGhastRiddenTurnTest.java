@@ -20,7 +20,6 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.EntityDelta;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.math.Vec3;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -91,52 +90,45 @@ class HappyGhastRiddenTurnTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("scenarios")
     void aTurningPlayerSteersTheGhastAlongItsTurnedYaw(Scenario s) throws Exception {
-        steer(s, -1);
-    }
-
-    /** The timer rejects the end of one tick, any of them, after which the ghast has its rider's keys all the same. */
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("scenarios")
-    void aRejectedTickHandsTheGhastItsRidersKeysAndTurn(Scenario s) throws Exception {
-        int ticks = s.settleTicks() + s.keylessTicks() + 1 + s.movingTicks();
-        for (int rejected = 0; rejected < ticks; rejected++) steer(s, rejected);
-    }
-
-    private static void steer(Scenario s, int rejected) throws Exception {
-        int settled = s.settleTicks();
-        int input = settled + s.keylessTicks();
         Vec3 seat = new Vec3(0.5, FLOOR_Y, 0.5);
         try (var f = new JavaTickFixture()) {
             f.place(seat, Vec3.ZERO);
             f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
             f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.HAPPY_GHAST, seat, s.ghastYaw(), 0, 0);
-            ((PacketEntityHappyGhast) f.player.compensatedEntities.getEntity(VEHICLE)).hasBodyArmor = true;
+            f.harness(VEHICLE);
             f.setPassengers(VEHICLE, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
 
             VanillaGhast ghast = new VanillaGhast(seat, s.ghastYaw());
             for (int tick = 0; tick < s.settleTicks(); tick++) {
                 ghast.tick(s.ghastYaw(), 0.0F);
-                PredictionResult result = clientTick(f, ghast, s.ghastYaw(), 0.0F, tick == rejected);
-                assertPredicted(result, s, "settle " + tick + ", rejected " + rejected);
+                assertPredicted(clientTick(f, ghast, s.ghastYaw(), 0.0F), s, "settle " + tick);
             }
             for (int tick = 0; tick < s.keylessTicks(); tick++) {
                 ghast.tick(s.riderYaw(), s.riderPitch());
-                PredictionResult result =
-                        clientTick(f, ghast, s.riderYaw(), s.riderPitch(), settled + tick == rejected);
-                assertPredicted(result, s, "keyless " + tick + ", rejected " + rejected);
+                assertPredicted(clientTick(f, ghast, s.riderYaw(), s.riderPitch()), s, "keyless " + tick);
             }
             f.input(s.keys());
             ghast.tick(s.riderYaw(), s.riderPitch());
             ghast.press(s.keys());
-            PredictionResult pressed = clientTick(f, ghast, s.riderYaw(), s.riderPitch(), input == rejected);
-            assertPredicted(pressed, s, "input tick" + ", rejected " + rejected);
+            assertPredicted(clientTick(f, ghast, s.riderYaw(), s.riderPitch()), s, "input tick");
             for (int tick = 0; tick < s.movingTicks(); tick++) {
                 ghast.tick(s.riderYaw(), s.riderPitch());
-                PredictionResult result =
-                        clientTick(f, ghast, s.riderYaw(), s.riderPitch(), input + 1 + tick == rejected);
-                assertPredicted(result, s, "moving " + tick + ", rejected " + rejected);
+                assertPredicted(clientTick(f, ghast, s.riderYaw(), s.riderPitch()), s, "moving " + tick);
             }
+        }
+    }
+
+    /**
+     * HappyGhast#getControllingPassenger is null while the ghast stays still for a player above it: its rider gets
+     * control when the server clears the flag, with the ghast on its steps.
+     */
+    @Test
+    void aGhastThatStopsStayingStillDuringItsStepsReportsTheirTarget() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
+                var ignored = JavaTickFixture.observeOnly()) {
+            mountDuringSteps(f, true);
+            assertRidesThroughTheSteps(f);
         }
     }
 
@@ -146,8 +138,9 @@ class HappyGhastRiddenTurnTest {
      */
     @Test
     void aGhastMountedDuringItsStepsTurnsFromTheYawTheyGiveIt() throws Exception {
-        try (var ignored = JavaTickFixture.observeOnly();
-                var f = mountedDuringSteps(false)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
+                var ignored = JavaTickFixture.observeOnly()) {
+            mountDuringSteps(f, false);
             assertRidesThroughTheSteps(f);
         }
     }
@@ -167,18 +160,38 @@ class HappyGhastRiddenTurnTest {
         }
     }
 
+    @Test
+    void aGhastMountedDuringItsStepsAlongTheRidersYawIsRejected() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
+                var ignored = JavaTickFixture.observeOnly()) {
+            mountDuringSteps(f, false);
+            VanillaGhast ghast = new VanillaGhast(GHAST_AT, 0.0F);
+            ghast.interpolateTo(GHAST_AT, STEP_YAW, 0.0F);
+            var keys = keys(true, false, false, true);
+            f.input(keys);
+            PredictionResult result = null;
+            for (int tick = 0; tick < 3; tick++) {
+                ghast.interpolate();
+                if (tick == 2) ghast.yaw = RIDER_YAW;
+                ghast.tick(RIDER_YAW, RIDER_PITCH);
+                if (tick == 0) ghast.press(keys);
+                result = clientTick(f, ghast, RIDER_YAW, RIDER_PITCH);
+            }
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
     /**
      * A harnessed ghast at rest at yaw 0, turned by the server in the bundle that gives the player its control: the
      * one that seats the player on it, or a later one that ends its {@code stayedStill}.
      */
-    private static JavaTickFixture mountedDuringSteps(boolean stayedStill) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
+    private static void mountDuringSteps(JavaTickFixture f, boolean stayedStill) throws Exception {
         f.player.checkManager.getCheck(VehicleOffset.class).setEnabled(true);
         f.place(GHAST_AT.add(3, 0, 0), Vec3.ZERO);
         f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
         f.addEntity(VEHICLE, "minecraft:happy_ghast", GHAST_AT);
         f.pongThrough(f.player.lastTransactionSent.get());
-        ((PacketEntityHappyGhast) f.player.compensatedEntities.getEntity(VEHICLE)).hasBodyArmor = true;
+        f.harness(VEHICLE);
         if (stayedStill) {
             stayStill(f, true);
             f.setPassengers(VEHICLE, List.of(f.player.entityID));
@@ -197,7 +210,6 @@ class HappyGhastRiddenTurnTest {
         f.pongThrough(f.player.lastTransactionSent.get());
         if (stayedStill) stayStill(f, false);
         assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
-        return f;
     }
 
     private static void stayStill(JavaTickFixture f, boolean still) {
@@ -216,15 +228,6 @@ class HappyGhastRiddenTurnTest {
         PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertTrue(result != null && result != before, "the tick committed no prediction");
         return result;
-    }
-
-    /** {@link #clientTick}, whose end the timer rejects if {@code rejected}. */
-    private static PredictionResult clientTick(
-            JavaTickFixture f, VanillaGhast ghast, float riderYaw, float riderPitch, boolean rejected)
-            throws Exception {
-        if (!rejected) return clientTick(f, ghast, riderYaw, riderPitch);
-        f.rejectedTickEnd(() -> clientTick(f, ghast, riderYaw, riderPitch));
-        return f.player.checkManager.getSimulationProcessor().getLastPrediction();
     }
 
     /** Exact, with the engine's closest movement equal to the client's, below any flag threshold. */

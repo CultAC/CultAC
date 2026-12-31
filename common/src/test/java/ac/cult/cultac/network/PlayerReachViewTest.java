@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class PlayerReachViewTest {
     private static final int STAND = 101;
+
     private static final int TARGET = 102;
 
     @ParameterizedTest

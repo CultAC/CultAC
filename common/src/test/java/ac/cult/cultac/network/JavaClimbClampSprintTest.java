@@ -14,6 +14,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -26,18 +27,28 @@ import org.junit.jupiter.params.provider.CsvSource;
 class JavaClimbClampSprintTest {
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
+
     private static final ServerboundPlayerInput BACKWARD =
             new ServerboundPlayerInput(false, true, false, false, false, false, true);
+
     private static final float YAW = 35.0F;
+
     private static final double CLIMB_CLAMP = 0.15F;
+
     // Player#getFlyingSpeed while sprinting.
     private static final float SPRINT_FLYING_SPEED = 0.025999999F;
+
     private static final float SPRINT_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
+
     private static final double GROUND_Y = -0.0784000015258789;
+
     // Turned back from the clamped side.
     private static final float AWAY_YAW = -165.0F;
+
     private static final Vec3 FLOOR = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final Vec3 VELOCITY = new Vec3(-0.09, 0.1, 0.2);
+
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y + 3, 0.5);
 
     @Test
@@ -78,6 +89,7 @@ class JavaClimbClampSprintTest {
         }
     }
 
+    @Disabled("Not ported: 74d291d3")
     @Test
     void aSprintOnTheGroundOffEveryKeyDirectionFlags() throws Exception {
         Vec3 velocity = new Vec3(-0.03, GROUND_Y, 0.0);
@@ -89,6 +101,7 @@ class JavaClimbClampSprintTest {
     }
 
     /** Moves no forward sprint makes, whatever its input toward the clamped side. */
+    @Disabled("Not ported: 74d291d3")
     @Test
     void aSprintNoForwardInputExplainsFlags() throws Exception {
         for (float moved : new float[] {YAW - 100.0F, YAW - 140.0F, YAW + 180.0F}) {

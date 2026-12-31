@@ -13,6 +13,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -22,12 +23,18 @@ import org.junit.jupiter.api.Test;
  */
 class JavaSneakGapDescentTest {
     private static final int X = 38;
+
     private static final int Z = -43;
+
     private static final double TOP = FLOOR_Y + 11.0 / 16.0;
+
     private static final float YAW = -144.0F;
+
     private static final double FRICTION = 0.6F * 0.91F;
+
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
+
     private static final ServerboundPlayerInput JUMP =
             new ServerboundPlayerInput(true, false, false, false, true, true, false);
 
@@ -36,6 +43,7 @@ class JavaSneakGapDescentTest {
         jumpAcross(0.0);
     }
 
+    @Disabled("Not ported: 7c154193")
     @Test
     void extraTravelWhileTheGapHoldsStillFlags() throws Exception {
         jumpAcross(0.005);

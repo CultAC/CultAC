@@ -19,13 +19,24 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class OmniSprintTest {
+    private static final ServerboundPlayerInput NONE = keys(false, false, false, false);
+
     private static final ServerboundPlayerInput FORWARD = keys(true, false, false, false);
+
     private static final ServerboundPlayerInput FORWARD_LEFT = keys(true, false, true, false);
+
+    private static final ServerboundPlayerInput FORWARD_RIGHT = keys(true, false, false, true);
+
     private static final ServerboundPlayerInput BACK = keys(false, true, false, false);
+
+    private static final ServerboundPlayerInput LEFT = keys(false, false, true, false);
+
     private static final ServerboundPlayerInput SNEAK_FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
+
     private static final ServerboundPlayerInput SNEAK_FORWARD_LEFT =
             new ServerboundPlayerInput(true, false, true, false, false, true, false);
+
     private static final float YAW = 30.0F;
 
     enum Medium {
@@ -54,6 +65,22 @@ class OmniSprintTest {
 
     @ParameterizedTest
     @EnumSource(Medium.class)
+    void sprintingForwardAndDiagonallyForwardWhileTurningIsExact(Medium medium) throws Exception {
+        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_26_3, ClientVersion.V_1_21_4}) {
+            try (var f = fixture(version)) {
+                var run = new Run(f, medium);
+                f.command(PlayerCommandAction.START_SPRINTING);
+                for (ServerboundPlayerInput keys :
+                        new ServerboundPlayerInput[] {FORWARD, FORWARD, FORWARD_LEFT, FORWARD_LEFT, FORWARD_RIGHT}) {
+                    run.assertExact(keys);
+                }
+                assertNotSetBack(f, medium + " " + version);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Medium.class)
     void sprintingBackwardIsSetBack(Medium medium) throws Exception {
         assertSetBack(medium, BACK);
     }
@@ -66,10 +93,27 @@ class OmniSprintTest {
                 var run = new Run(f, medium);
                 f.command(PlayerCommandAction.START_SPRINTING);
                 run.assertExact(FORWARD);
-                zombie(f, run.position.add(0.5, 0, 0));
+                run.pusher = run.position.add(0.5, 0, 0);
+                zombie(f, run.pusher);
                 run.assertExact(FORWARD_LEFT);
                 assertNotSetBack(f, medium + " " + version);
             }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Medium.class)
+    void releasingForwardStopsTheSprintBeforeTheMove(Medium medium) throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            var run = new Run(f, medium);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            run.assertExact(FORWARD);
+            run.assertExact(FORWARD);
+            f.command(PlayerCommandAction.STOP_SPRINTING);
+            run.assertExact(NONE);
+            run.assertExact(BACK);
+            run.assertExact(LEFT);
+            assertNotSetBack(f, medium.toString());
         }
     }
 
@@ -128,6 +172,7 @@ class OmniSprintTest {
         final Medium medium;
         Vec3 position;
         Vec3 velocity;
+        Vec3 pusher;
         float yaw = YAW;
         float slowdown = 1.0F;
 
@@ -142,6 +187,22 @@ class OmniSprintTest {
         PredictionResult tick(ServerboundPlayerInput keys) {
             f.player.xRot = yaw;
             f.input(keys);
+            // This zombie ticks before LocalPlayer, so LivingEntity#pushEntities adds Entity#push's impulse
+            // before the player's travel. The refactored engine models that write rather than a push radius.
+            double halfWidths = (double) 0.6F;
+            if (pusher != null
+                    && Math.abs(position.x - pusher.x) < halfWidths
+                    && Math.abs(position.z - pusher.z) < halfWidths
+                    && position.y < pusher.y + 1.95F
+                    && position.y + 1.8F > pusher.y) {
+                double x = position.x - pusher.x, z = position.z - pusher.z;
+                double largest = Math.max(Math.abs(x), Math.abs(z));
+                if (largest >= 0.01F) {
+                    double root = Math.sqrt(largest);
+                    double scale = Math.min(1.0 / root, 1.0);
+                    velocity = velocity.add(x / root * scale * 0.05F, 0, z / root * scale * 0.05F);
+                }
+            }
             float speed = f.player.isSprinting ? medium.sprintSpeed : medium.walkSpeed;
             Vec3 input = ClientMoveInput.of(f, keys, slowdown, speed, yaw);
             Vec3 move = new Vec3(velocity.x + input.x, velocity.y, velocity.z + input.z);

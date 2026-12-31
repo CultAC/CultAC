@@ -259,7 +259,7 @@ class JavaSpectatorStuckSpeedTest {
     }
 
     /** ClientboundPlayerInfoUpdate ADD_PLAYER and UPDATE_GAME_MODE for the local player. */
-    private static void playerInfoMode(JavaTickFixture f, GameMode mode) {
+    static void playerInfoMode(JavaTickFixture f, GameMode mode) {
         var info = new ClientboundPlayerInfoUpdate(
                 EnumSet.of(
                         ClientboundPlayerInfoUpdate.Action.ADD_PLAYER,

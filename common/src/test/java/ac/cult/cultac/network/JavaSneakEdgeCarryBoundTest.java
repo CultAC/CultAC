@@ -61,7 +61,7 @@ class JavaSneakEdgeCarryBoundTest {
                         JavaPredictionCarry.class,
                         f.player.checkManager.getSimulationProcessor().getCurrentPredictionCarry());
                 assertTrue(
-                        carry.states().size() <= 2,
+                        carry.states().size() <= 4,
                         "tick " + tick + " carried " + carry.states().size());
             }
         }

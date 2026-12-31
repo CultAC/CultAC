@@ -38,10 +38,75 @@ import org.mockito.Mockito;
  */
 class PassengerVehicleCorrectionTest {
     private static final int BOAT = 100;
+
     private static final int NEXT_BOAT = 101;
+
     private static final int DRIVER = 102;
+
     private static final Vec3 BOAT_AT = new Vec3(.5, FLOOR_Y, .5);
+
     private static final Vec3 NEXT_BOAT_AT = new Vec3(3.5, FLOOR_Y, .5);
+
+    private static final Vec3 STEP = new Vec3(0.2, 0, 0);
+
+    @Test
+    void aCorrectionOfAVehicleAnotherPassengerDrivesEndsUnanswered() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, DRIVER, f.player.entityID);
+            readSilently(f);
+            correct(f);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+
+            readSilently(f);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            driverLeaves(f, BOAT, BOAT_AT);
+        }
+    }
+
+    /** The client still drives the first boat when the correction is written, behind the hop onto the second. */
+    @Test
+    void aCorrectionBehindAHopToASecondSeatEndsUnanswered() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, f.player.entityID);
+            answerMoves(f);
+            passengers(f, BOAT);
+            passengers(f, NEXT_BOAT, DRIVER, f.player.entityID);
+            correct(f);
+
+            readSilently(f);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            driverLeaves(f, NEXT_BOAT, NEXT_BOAT_AT);
+        }
+    }
+
+    /** Behind a hop to the driver's seat the client answers the correction, for the boat it then drives. */
+    @Test
+    void aCorrectionBehindAHopToTheDriversSeatIsAnsweredFromThatBoat() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, f.player.entityID);
+            answerMoves(f);
+            passengers(f, BOAT);
+            passengers(f, NEXT_BOAT, f.player.entityID);
+            correct(f);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            answerMoves(f);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertFalse(tickMove(f, NEXT_BOAT_AT).isCancelled());
+        }
+    }
+
+    @Test
+    void aDriverThatIgnoresItsCorrectionStaysWithheld() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, f.player.entityID);
+            answerMoves(f);
+            correct(f);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertTrue(tickMove(f, BOAT_AT).isCancelled());
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
 
     /** The client reads the correction, then the hop behind it, and answers in that order. */
     @Test
@@ -57,6 +122,26 @@ class PassengerVehicleCorrectionTest {
         }
     }
 
+    @Test
+    void aCorrectionIgnoredAcrossAHopMovesNoOtherBoat() throws Exception {
+        try (var f = client()) {
+            ignoreCorrectionAcrossAHop(f, STEP, f.player.entityID);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(tickMove(f, NEXT_BOAT_AT).isCancelled());
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    @Test
+    void aCorrectionIgnoredAcrossAHopToASecondSeatStaysPending() throws Exception {
+        try (var f = client()) {
+            ignoreCorrectionAcrossAHop(f, STEP, DRIVER, f.player.entityID);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
     /**
      * A server's hop writes a player_position with its dismount, which is then the teleport the client has to accept in
      * place of the vehicle correction. The next boat gets no move for it, and its moves are judged.
@@ -64,7 +149,7 @@ class PassengerVehicleCorrectionTest {
     @Test
     void aCorrectionIgnoredAcrossAHopWithItsTeleportLeavesTheNextBoatJudged() throws Exception {
         try (var f = clientWithTeleports()) {
-            ignoreCorrectionAcrossAHop(f, f.player.entityID);
+            ignoreCorrectionAcrossAHop(f, Vec3.ZERO, f.player.entityID);
             acceptEveryTeleport(f);
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
 
@@ -76,7 +161,7 @@ class PassengerVehicleCorrectionTest {
     @Test
     void aCorrectionIgnoredAcrossAHopWithItsTeleportToASecondSeatEnds() throws Exception {
         try (var f = clientWithTeleports()) {
-            ignoreCorrectionAcrossAHop(f, DRIVER, f.player.entityID);
+            ignoreCorrectionAcrossAHop(f, Vec3.ZERO, DRIVER, f.player.entityID);
             acceptEveryTeleport(f);
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
             assertTrue(tickMove(f, NEXT_BOAT_AT.add(0.2, 0, 0)).isCancelled());
@@ -105,6 +190,32 @@ class PassengerVehicleCorrectionTest {
             f.fixture.channel.flush();
             f.fixture.channel.runPendingTasks();
             assertTrue(correctionTransaction(f) > sent, "the correction was not sent to the player");
+        }
+    }
+
+    /**
+     * The client reads a correction it answers nothing to, as from a mount it does not steer in that moment, and is
+     * seated on another boat. Its answer to that mount's move_vehicle stands where the server has it.
+     */
+    @Test
+    void aMountsAnswerEndsTheCorrectionOfTheVehicleBefore() throws Exception {
+        for (boolean leaves : new boolean[] {false, true}) {
+            for (int boat : new int[] {NEXT_BOAT, BOAT}) {
+                try (var f = client()) {
+                    passengers(f, BOAT, f.player.entityID);
+                    answerMoves(f);
+                    correct(f);
+                    readSilently(f);
+                    if (leaves) passengers(f, BOAT);
+                    if (boat == BOAT) passengers(f, BOAT, DRIVER, f.player.entityID);
+                    passengers(f, boat, f.player.entityID);
+                    answerMoves(f);
+                    Vec3 at = boat == BOAT ? BOAT_AT : NEXT_BOAT_AT;
+                    for (int tick = 0; tick < 5; tick++)
+                        assertFalse(tickMove(f, at).isCancelled(), boat + ", leaves " + leaves + ", tick " + tick);
+                    assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+                }
+            }
         }
     }
 
@@ -152,6 +263,17 @@ class PassengerVehicleCorrectionTest {
         check.onPong(event, f.player, packet);
     }
 
+    @Test
+    void aPassengersCorrectionWithholdsItsMovesUntilThePingBehindIt() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, DRIVER, f.player.entityID);
+            readSilently(f);
+            correct(f);
+            f.pongThrough(f.player.lastTransactionSent.get() - 1);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
     /** The driver leaves, the player moves up, and from then on the boat moves with it. */
     private static void driverLeaves(JavaTickFixture f, int boat, Vec3 at) {
         passengers(f, boat, f.player.entityID);
@@ -166,7 +288,7 @@ class PassengerVehicleCorrectionTest {
     }
 
     /** The client answers the pings behind the correction and not its move, then moves the old boat on. */
-    private static void ignoreCorrectionAcrossAHop(JavaTickFixture f, int... seats) {
+    private static void ignoreCorrectionAcrossAHop(JavaTickFixture f, Vec3 step, int... seats) {
         passengers(f, BOAT, f.player.entityID);
         answerMoves(f);
         correct(f);
@@ -180,7 +302,7 @@ class PassengerVehicleCorrectionTest {
         int correction = correctionTransaction(f);
 
         f.pongThrough(beforeHop);
-        tickMove(f, BOAT_AT.add(0.2, 0, 0));
+        tickMove(f, BOAT_AT.add(step));
         f.fixture.channel.flush();
         f.fixture.channel.runPendingTasks();
         var packets = f.fixture.data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND);

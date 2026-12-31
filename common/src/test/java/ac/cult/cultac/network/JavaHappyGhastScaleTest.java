@@ -9,8 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
@@ -50,9 +48,7 @@ class JavaHappyGhastScaleTest {
             scale(f, ghast, 4.0F);
 
             Vec3 above = new Vec3(0.5, FLOOR_Y + 4 * (unscaledTop - FLOOR_Y), 0.5);
-            // LivingEntity#travel's gravity after the last grounded move, which only a floor stops.
-            f.place(above, new Vec3(0, -0.0784000015258789, 0));
-            f.player.onGround = f.player.lastOnGround = true;
+            f.place(above, Vec3.ZERO);
             f.input(NONE);
             PredictionResult hover = f.tick(above, true);
             assertFalse(exact(hover), describe(hover));
@@ -60,11 +56,13 @@ class JavaHappyGhastScaleTest {
     }
 
     @Test
-    void aClientOlderThanHappyGhastsSeesTheWholeScale() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_5)) {
+    void aHappyGhastScaledBelowOneShrinks() throws Exception {
+        try (var f = new JavaTickFixture()) {
             PacketEntity ghast = ghast(f);
-            scale(f, ghast, 4.0F);
-            assertEquals(4.0F, ghast.scale);
+            double unscaledHeight = ghast.getPossibleMovementCollisionBoxes().maxY - FLOOR_Y;
+            scale(f, ghast, 0.5F);
+            assertEquals(0.5F, ghast.scale);
+            assertEquals(FLOOR_Y + unscaledHeight * 0.5, ghast.getPossibleMovementCollisionBoxes().maxY, 1.0E-6);
         }
     }
 
@@ -77,7 +75,8 @@ class JavaHappyGhastScaleTest {
     }
 
     private static void scale(JavaTickFixture f, PacketEntity ghast, float scale) {
-        ghast.onScale(scale);
+        ghast.onScale(scale, 0);
+        ghast.onSizeHandled(0);
         ghast.refreshDimensions(f.player);
     }
 }

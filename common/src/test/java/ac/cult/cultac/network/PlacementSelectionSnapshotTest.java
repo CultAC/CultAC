@@ -3,7 +3,10 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import ac.cult.blocksim.data.Components;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.nbt.NbtValue;
+import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
 import ac.cult.cultac.checks.impl.scaffolding.FabricatedPlace;
@@ -30,6 +33,8 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
+import com.google.gson.JsonPrimitive;
+import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -39,6 +44,35 @@ class PlacementSelectionSnapshotTest {
 
     static Stream<ProtocolVersion> clients() {
         return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL);
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void breakingAndPlacingUsesTheCachedSelectionButAppliesToTheChangedWorld(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
+            setup.block(TARGET, "short_grass");
+            setup.block(TARGET.below(), "dirt");
+            setup.breakTarget();
+            assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET));
+
+            var frame = setup.fixture.id(ServerboundPackets.USE_ITEM_ON, "use_item_on");
+            Wire.writeVarInt(frame, Hand.MAIN_HAND.ordinal());
+            Wire.writeBlockPos(frame, TARGET);
+            Wire.writeVarInt(frame, Direction.NORTH.ordinal());
+            frame.writeFloat(.5F)
+                    .writeFloat(.5F)
+                    .writeFloat(0)
+                    .writeBoolean(false)
+                    .writeBoolean(false);
+            Wire.writeVarInt(frame, 2);
+            setup.fixture.forward(frame);
+
+            assertEquals(0, setup.player.checkManager.getCheck(AirLiquidPlace.class).violations);
+            assertEquals(state("stone"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET));
+            assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET.north()));
+            assertEquals(2, setup.player.getInventory().getHeldItem().count());
+        }
     }
 
     @ParameterizedTest
@@ -109,6 +143,54 @@ class PlacementSelectionSnapshotTest {
             setup.player.checkManager.onBlockPlace(setup.place(Direction.NORTH, new Vec3(.5, 1.2, 0)));
             assertEquals(0, check.violations);
             assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void placeVisibilityUsesTheOpenShulkerLidWithoutChangingIt(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var player = setup.player;
+            var world = player.compensatedWorld;
+            var check = player.checkManager.getCheck(PlaceVisibility.class);
+            check.setEnabled(true);
+            player.y = 63.6;
+            setup.block(TARGET, "shulker_box[facing=up]");
+            world.applyPredictedBlockEntityData(
+                    TARGET,
+                    new BlockEntityData(
+                            "minecraft:shulker_box",
+                            new Components(Map.of(
+                                    "animation_status", new JsonPrimitive("OPENED"),
+                                    "progress", new JsonPrimitive(1.0F))),
+                            new NbtValue.Compound(Map.of())));
+            world.beginSelectionSnapshot();
+
+            assertFalse(setup.use(Direction.NORTH, new Vec3(.5, 1.2, 0)).isCancelled());
+            assertTrue(setup.use(Direction.UP, new Vec3(.5, 1.5, .5)).isCancelled());
+            assertEquals(1, check.violations, "The eye is above the closed top, below the open lid");
+            assertEquals(
+                    1.0F,
+                    world.getClientBlockEntityData(TARGET)
+                            .data()
+                            .get("progress")
+                            .getAsFloat());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aSlabSideClickIsDecidedByThePacketsCursor(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.block(TARGET, "stone_slab[type=bottom]");
+            setup.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:stone_slab", 3));
+            setup.player.y = TARGET.getY() + .8 - setup.player.getBukkitHeight();
+            setup.player.xRot = setup.player.yRot = 0;
+
+            assertTrue(setup.place(Direction.NORTH, null).isReplaceClicked(), "The stored look is at the upper half");
+            var place = setup.place(Direction.NORTH, new Vec3(.5, .25, 0));
+            assertFalse(place.isReplaceClicked());
+            assertEquals(TARGET.north(), place.getPlacedBlockPos());
         }
     }
 
@@ -197,8 +279,7 @@ class PlacementSelectionSnapshotTest {
 
         BlockPlace place(Direction face, Vec3 cursor) {
             var place = new BlockPlace(
-                    player, Hand.MAIN_HAND, TARGET, face, player.getInventory().getHeldItem(), null);
-            place.setCursor(cursor);
+                    player, Hand.MAIN_HAND, TARGET, face, player.getInventory().getHeldItem(), cursor);
             return place;
         }
 

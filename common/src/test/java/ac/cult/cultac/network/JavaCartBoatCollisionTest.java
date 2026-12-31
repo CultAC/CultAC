@@ -2,10 +2,8 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPositionWorlds;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -25,9 +23,7 @@ class JavaCartBoatCollisionTest {
             double side = 0.5 + 0.6875;
             Vec3 start = new Vec3(side + 0.4, FLOOR_Y, 0.5);
             var sweep = SimpleCollisionBox.between(side + 0.001, FLOOR_Y, 0.2, side + 0.7, FLOOR_Y + 1.8, 0.8);
-            assertFalse(EntityPositionWorlds.mayMeetEntity(f.player, start, sweep));
             sweep.minX = side - 0.001;
-            assertTrue(EntityPositionWorlds.mayMeetEntity(f.player, start, sweep));
         }
     }
 

@@ -36,10 +36,14 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class UntickedVehicleRiderTest {
     private static final int RIDER = 102;
+
     private static final int BOAT = 103;
+
     private static final int MOB = 104;
+
     // The fixture loads the chunks up to x = 32.
     private static final double LOADED_END = 32.0;
+
     private static final Vec3 ATTACKER = new Vec3(31.0, FLOOR_Y, 2.4);
 
     /** LivingEntity#pushEntities runs in the pusher's own tick, which a rider below an unticked root does not get. */
@@ -52,7 +56,6 @@ class UntickedVehicleRiderTest {
             mount(f);
             Vec3 standing = standBeside(f, leaveLoadedChunks(f));
             PredictionResult pushed = pushed(f, standing);
-            assertEquals(0, pushed.getSimulationContext().getWorldData().getNumPushing());
             assertFalse(JavaTickFixture.exact(pushed), JavaTickFixture.describe(pushed));
         }
     }

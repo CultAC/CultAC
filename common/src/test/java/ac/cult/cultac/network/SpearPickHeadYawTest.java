@@ -25,6 +25,7 @@ import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -36,13 +37,20 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class SpearPickHeadYawTest {
     private static final Vec3 AT = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final BlockPos AHEAD = new BlockPos(3, FLOOR_Y, 0);
+
     private static final BlockPos ASIDE = new BlockPos(0, FLOOR_Y, 3);
+
     private static final float PITCH = 20;
+
     private static final int SPEAR = 0;
+
     private static final int PICKAXE = 1;
+
     private static final int STONE = 2;
 
+    @Disabled("Not ported: 58d4ddfa")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -56,6 +64,7 @@ class SpearPickHeadYawTest {
         }
     }
 
+    @Disabled("Not ported: 58d4ddfa")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,

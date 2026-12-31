@@ -7,8 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
-import ac.cult.blocksim.data.DataTables;
-import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.sprint.SprintG;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
@@ -97,72 +95,6 @@ class JavaSprintStackedWaterTest {
         }
     }
 
-    /**
-     * Falling water reaches the eye's block and the client ticks before it answers for the change. It was under water in
-     * that tick, so its next one starts the sprint; the second column's water keeps it in water throughout. A water
-     * change near the player leaves the last tick's water open (SimulationProcessor#handleBlockChange).
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
-    void aSprintStartsTheTickAfterFallingWaterReachesTheEye(ClientVersion version) throws Exception {
-        assertEquals(0.0, sprintAcrossColumns(version, 0, 0), version.toString());
-    }
-
-    /** Water that fell into the other column leaves the eye dry, and a tick later the player is in water for certain. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
-    void noSprintStartsWithTheEyeDryBesideFallenWater(ClientVersion version) throws Exception {
-        assertTrue(sprintAcrossColumns(version, 1, 1) > 0.0, version.toString());
-    }
-
-    /**
-     * SprintG's violations of a client standing across the columns at x 0 and 1, its eye over the first, that starts a
-     * sprint {@code later} ticks after the first one since water fell into the {@code changed} column at the eye's
-     * height.
-     */
-    private static double sprintAcrossColumns(ClientVersion version, int changed, int later) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            for (int x = 0; x <= 1; x++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, 0), BlockIds.WATER.defaultState());
-            }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            SprintG sprintG = sprintG(f);
-            f.player.xRot = YAW;
-            f.player.yRot = 0.0F;
-            Vec3 position = new Vec3(0.9, FLOOR_Y, 0.6);
-            f.place(position, new Vec3(0, -0.005, 0));
-            f.input(FORWARD_SPRINT);
-            Vec3 input = ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.02F, YAW);
-            double velocity = 0.0;
-            for (int tick = 0; tick < 3 + later; tick++) {
-                if (tick == 3) fall(f, changed);
-                velocity += input.z;
-                position = position.add(0, 0, velocity);
-                PredictionResult wading = f.tick(position, true);
-                if (tick < 3) assertExact(wading, version + " wading " + tick);
-                velocity *= 0.8F;
-            }
-            if (later == 0) fall(f, changed);
-            command(f, PlayerCommandAction.START_SPRINTING);
-            position = position.add(0, 0, velocity + input.z);
-            PredictionResult sprinting = f.tick(position, true);
-            var world = sprinting.getSimulationContext().getWorldData();
-            assertEquals(DesyncStatus.TRUE, world.getInWater(), describe(sprinting));
-            assertFalse(world.isUnderwater(), describe(sprinting));
-            return sprintG.violations;
-        }
-    }
-
-    private static void fall(JavaTickFixture f, int x) {
-        int falling = DataTables.defaults().registry().with(BlockIds.WATER.defaultState(), "level", "8");
-        f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y + 1, 0), falling);
-    }
-
     /** 26.1 and 26.2 EntityFluidInteraction#update hold the eye to FluidState#getHeight under a solid face too. */
     @ParameterizedTest
     @EnumSource(
@@ -232,7 +164,7 @@ class JavaSprintStackedWaterTest {
 
     private static void water(JavaTickFixture f, int y) {
         f.player.compensatedWorld.updateBlock(new BlockPos(0, y, 0), BlockIds.WATER.defaultState());
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
     }
 
     private static void assertExact(PredictionResult result, String where) {

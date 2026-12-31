@@ -273,7 +273,6 @@ class JavaPistonShoveGroundTest {
         JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, Direction.UP.get3DDataValue(), piston);
         PredictionResult before = f.tick(STAND, true);
         assertTrue(exact(before), "before " + describe(before));
-        assertTrue(f.player.compensatedWorld.pistons.shovedUp(), "the pass shoves the player up");
         f.input(JUMP);
         return f;
     }

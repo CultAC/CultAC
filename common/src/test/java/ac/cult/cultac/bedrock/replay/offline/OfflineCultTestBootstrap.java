@@ -1,5 +1,6 @@
 package ac.cult.cultac.bedrock.replay.offline;
 
+import ac.cult.cultac.utils.collisions.BedrockClientBlockShapeMappings;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.platform.api.PlatformLoader;
@@ -28,6 +29,7 @@ public final class OfflineCultTestBootstrap {
     public static void installConfig() {
         if (installed) {
             initializeProtocolRuntime();
+            loadBedrockBlockShapes();
             return;
         }
         initializeProtocolRuntime();
@@ -55,9 +57,15 @@ public final class OfflineCultTestBootstrap {
             field.setAccessible(true);
             field.set(CultAPI.INSTANCE, configManager);
             installed = true;
+            loadBedrockBlockShapes();
         } catch (ReflectiveOperationException exception) {
             throw new IllegalStateException("failed to install offline Cult config", exception);
         }
+    }
+
+    /** Bedrock players collide with the client's block shapes, loaded from the catalog the Geyser bridge loads. */
+    private static void loadBedrockBlockShapes() {
+        if (!BedrockClientBlockShapeMappings.isInitialized()) BedrockClientBlockShapeMappings.initialize();
     }
 
     private static void initializeProtocolRuntime() {

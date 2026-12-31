@@ -19,6 +19,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -29,9 +30,12 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class JavaPistonLiftsAHorseTest {
     private static final int HORSE = 100;
+
     private static final float SPEED = 0.2F;
+
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
 
@@ -44,6 +48,7 @@ class JavaPistonLiftsAHorseTest {
         ONCE_MORE_AFTERWARDS
     }
 
+    @Disabled("Not ported: 569412f3")
     @ParameterizedTest
     @CsvSource({
         "V1_21_11, V_1_21_11, false", "V26_2, V_26_2, false", "V1_21_11, V_1_21_11, true", "V26_2, V_26_2, true"

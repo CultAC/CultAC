@@ -3,12 +3,15 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.SimAction;
+import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.nbt.CanonicalSnbt;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.InteractionKind;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.events.packets.blockplace.PlaceHandler;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
@@ -35,8 +38,7 @@ import org.mockito.Mockito;
 class VersionedBlockActionConsumerTest {
     private static final int[] PROTOCOLS = {768, 769, 770, 771, 772, 773, 774, 775, 776, 777};
     private static final List<Collisions.Axis> AXES = List.of(Collisions.Axis.Y, Collisions.Axis.X, Collisions.Axis.Z);
-    private static final ac.cult.blocksim.data.BlockRegistry REGISTRY =
-            DataTables.defaults().registry();
+    private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
 
     @Test
     void bedHeadCollisionStartsWhenTheClientActuallyPlacesTheHead() throws Exception {
@@ -74,6 +76,45 @@ class VersionedBlockActionConsumerTest {
     }
 
     @Test
+    void olderUseOnDoesNotInventRemaindersOrPreventTheNextPlacement() throws Exception {
+        for (int protocol : PROTOCOLS) {
+            try (var setup = new Setup(protocol)) {
+                var held = OfflineCultTestBootstrap.item("minecraft:stone", 1);
+                held.setComponent("minecraft:use_remainder", CanonicalSnbt.parse("{id:\"minecraft:bowl\",count:1}"));
+                held.setComponent("minecraft:use_cooldown", CanonicalSnbt.parse("{seconds:5.0f}"));
+                setup.fixture.player.getInventory().inventory.setHeldItem(held);
+                setup.apply(click(3, 63, 3), 0, 0);
+                assertEquals(
+                        protocol == 777 ? "minecraft:bowl" : "minecraft:air",
+                        setup.fixture.player.getInventory().getHeldItem().itemKey());
+                assertEquals(
+                        protocol == 777,
+                        !setup.fixture
+                                .player
+                                .checkManager
+                                .getCompensatedCooldown()
+                                .blockSimulatorSnapshot()
+                                .snapshot()
+                                .isEmpty());
+            }
+            try (var setup = new Setup(protocol)) {
+                var held = OfflineCultTestBootstrap.item("minecraft:stone", 2);
+                held.setComponent("minecraft:use_cooldown", CanonicalSnbt.parse("{seconds:5.0f}"));
+                setup.fixture.player.getInventory().inventory.setHeldItem(held);
+                setup.apply(click(3, 63, 3), 0, 0);
+                setup.apply(click(4, 63, 3), 0, 0);
+                assertEquals(
+                        protocol == 777 ? state("air") : state("stone"),
+                        setup.state(4, 64, 3),
+                        "Second placement: " + protocol);
+                assertEquals(
+                        protocol == 777 ? 1 : 0,
+                        setup.fixture.player.getInventory().getHeldItem().count());
+            }
+        }
+    }
+
+    @Test
     void signPacketCameraUsesTheClientDirectionMathForCollision() throws Exception {
         for (int protocol : PROTOCOLS)
             try (var setup = new Setup(protocol)) {
@@ -90,8 +131,7 @@ class VersionedBlockActionConsumerTest {
                         new BlockPos(3, 63, 3),
                         ac.cult.cultac.protocol.value.Direction.UP,
                         player.getInventory().getHeldItem(),
-                        null);
-                place.setCursor(new Vec3(.5, 1, .5));
+                        new Vec3(.5, 1, .5));
                 ClientBlockActions.useOn(player, place);
                 assertEquals(
                         protocol < 774 ? "north" : "east",
@@ -133,8 +173,11 @@ class VersionedBlockActionConsumerTest {
             var packet = new ServerboundUseItemOn(
                     Hand.OFF_HAND, new BlockPos(3, 63, 3), Direction.UP, new Vec3d(cursorX, 1, .3F), false, false, 1);
             player.compensatedWorld.advanceClientPredictionSequence(packet.sequence());
-            PlaceHandler.handleQueuedUseItemOn(player, packet);
+            var prediction = PlaceHandler.handleQueuedUseItemOn(player, packet);
 
+            assertEquals(
+                    westDoorFits ? InteractionKind.SUCCESS : InteractionKind.FAIL,
+                    prediction.result().interaction().kind());
             assertEquals(
                     westDoorFits ? 4 : 5,
                     player.getInventory().getHandItem(Hand.OFF_HAND).count());
@@ -199,6 +242,38 @@ class VersionedBlockActionConsumerTest {
             }
     }
 
+    @Test
+    void oldHarvestedBerryOutlineMovesTheNextBucketFluidTarget() throws Exception {
+        for (int protocol : PROTOCOLS)
+            try (var setup = new Setup(protocol)) {
+                setup.block(3, 64, 3, REGISTRY.with(state("sweet_berry_bush"), "age", "3"));
+                setup.held("air", 0);
+                var player = setup.fixture.player;
+                player.x = 3.03;
+                player.y = 64;
+                player.z = 1.5;
+                setup.apply(
+                        new SimAction.UseOn(
+                                ac.cult.blocksim.interaction.Hand.MAIN_HAND,
+                                new BlockHit(
+                                        new ac.cult.blocksim.engine.BlockPos(3, 64, 3),
+                                        ac.cult.blocksim.engine.Direction.NORTH,
+                                        new ac.cult.blocksim.engine.Vec3(3.03, 64.75, 3),
+                                        false)),
+                        0,
+                        30);
+                assertEquals(protocol < 773 ? "1" : "3", REGISTRY.value(setup.state(3, 64, 3), "age"));
+                setup.held("water_bucket", 1);
+                setup.apply(new SimAction.Use(ac.cult.blocksim.interaction.Hand.MAIN_HAND), 0, 30);
+                assertEquals(
+                        .8888888955116272,
+                        player.compensatedWorld.getWaterFluidLevelAt(3, 64, protocol < 773 ? 4 : 2),
+                        1e-12,
+                        "Water at client ray target: " + protocol);
+                assertEquals(0, player.compensatedWorld.getWaterFluidLevelAt(3, 64, protocol < 773 ? 2 : 4), 1e-12);
+            }
+    }
+
     private static int state(String key) {
         return REGISTRY.block("minecraft:" + key).defaultState();
     }
@@ -237,8 +312,7 @@ class VersionedBlockActionConsumerTest {
             world.ensureValidationChunkLoaded(0, 0);
             world.ensureValidationChunkLoaded(0, -1);
             var palettes = new int[world.getLastClientboundSectionCount()][64];
-            int plains = ac.cult.cultac.network.codec.ModelRegistryNamesState.defaults()
-                    .id("minecraft:worldgen/biome", "minecraft:plains");
+            int plains = ModelRegistryNamesState.defaults().id("minecraft:worldgen/biome", "minecraft:plains");
             for (var palette : palettes) Arrays.fill(palette, plains);
             world.applyClientBiomes("minecraft:overworld", 0, 0, palettes);
             world.applyClientBiomes("minecraft:overworld", 0, -1, palettes);

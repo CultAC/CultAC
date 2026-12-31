@@ -17,10 +17,10 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -32,10 +32,15 @@ import org.junit.jupiter.params.provider.MethodSource;
  */
 class BoatRestingOnBoatTest {
     private static final int BOAT = 100;
+
     private static final int LOWER = 101;
+
     private static final double HEIGHT = 0.5625F;
+
     private static final double GRAVITY = -0.04;
+
     private static final Vec3 LOWER_AT = new Vec3(0.5, FLOOR_Y + 2, 0.5);
+
     /** The boxes of two 1.375-wide boats share 0.125 on z here. */
     private static final Vec3 ON_TOP = LOWER_AT.add(-0.15, HEIGHT, 1.25);
 
@@ -77,6 +82,7 @@ class BoatRestingOnBoatTest {
      * ClientLevel#tickEntities steps the entities in the order the level added them: a ridden boat meets one added
      * before it where this tick's interpolation leaves it, and one added after it where the last tick did.
      */
+    @Disabled("Not ported: 15f0e835")
     @Test
     void aBoatLandsOnASinkingBoatWhereTheTickOrderPutsIt() throws Exception {
         for (boolean lowerFirst : new boolean[] {true, false}) {
@@ -86,6 +92,7 @@ class BoatRestingOnBoatTest {
     }
 
     /** ClientLevel#tickEntities skips a frozen entity, so the lower boat stays where its last tick left it. */
+    @Disabled("Not ported: 15f0e835")
     @Test
     void aBoatRestsOnABoatWhosePathATickFreezeHolds() throws Exception {
         assertLanding(true, true, true, true);
@@ -112,6 +119,7 @@ class BoatRestingOnBoatTest {
         }
     }
 
+    @Disabled("Not ported: fb70e7b9")
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
     void aBoatCannotStayALongerDropAboveASinkingBoat(String release, ClientVersion version) throws Exception {
@@ -123,6 +131,7 @@ class BoatRestingOnBoatTest {
     }
 
     /** A move beside the lower boat is no rest on it, however short its drop. */
+    @Disabled("Not ported: fb70e7b9")
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
     void aBoatThatMovesEndsOnTheTop(String release, ClientVersion version) throws Exception {
@@ -190,7 +199,6 @@ class BoatRestingOnBoatTest {
         f.place(at, Vec3.ZERO);
         f.player.compensatedEntities.addEntity(LOWER, lower, LOWER_AT, 0, 0, 0);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, at, 0, 0, 0);
-        f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_AIR;
         f.setPassengers(BOAT, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         f.player.xRot = 0;

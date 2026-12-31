@@ -18,6 +18,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -26,18 +27,30 @@ import org.junit.jupiter.api.Test;
  */
 class JavaStepWithoutJumpKeyTest {
     private static final double GRAVITY = 0.08D;
+
     private static final double AIR_DRAG = 0.98F;
+
     private static final double AIR_FRICTION = 0.91F;
+
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
+
     private static final double BED_TOP = 0.5625D;
+
     private static final double SLIDE = 0.3D;
+
     private static final double FALL = -0.5D;
+
     private static final double DROP = 0.1D;
+
     private static final double JUMP = 0.42F;
+
     private static final Vec3 GROUND = new Vec3(0.5D, FLOOR_Y, 0.5D);
+
     private static final int CAMERA = 200;
+
     private static final ServerboundPlayerInput NO_KEYS =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput JUMP_KEY =
             new ServerboundPlayerInput(false, false, false, false, true, false, false);
 
@@ -75,6 +88,7 @@ class JavaStepWithoutJumpKeyTest {
     }
 
     /** Before the first PLAYER_INPUT the held keys are unknown. */
+    @Disabled("Not ported: 77edc5a5")
     @Test
     void aJumpBeforeAnyReportedKeysIsClean() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {

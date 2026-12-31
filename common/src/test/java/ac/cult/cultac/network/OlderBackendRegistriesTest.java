@@ -2,12 +2,16 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import org.junit.jupiter.api.BeforeEach;
+import ac.cult.cultac.platform.api.PlatformServer;
+import ac.cult.cultac.manager.AlertManagerImpl;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.HolderSets;
 import ac.cult.blocksim.data.nbt.BinaryNbt;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.PaintingSize;
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsF;
 import ac.cult.cultac.events.packets.PacketModelRegistryNames;
@@ -15,12 +19,12 @@ import ac.cult.cultac.events.packets.PacketServerRegistries;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
-import ac.cult.cultac.manager.AlertManagerImpl;
+import ac.cult.cultac.network.codec.WireRegistryState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.RegistryTags;
 import ac.cult.cultac.network.packet.WorldPackets;
-import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
@@ -42,7 +46,6 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
-import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import ac.cult.cultac.utils.latency.PalettedSection;
 import ac.cult.cultac.utils.math.Vec3;
@@ -57,25 +60,22 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 /** An older backend's datapack biomes and paintings are real client state, carried through every consumer. */
 class OlderBackendRegistriesTest {
-    /** A failed registry generation alerts, which needs the server the running plugin has. */
-    @BeforeAll
-    static void alertsHaveAServer() throws ReflectiveOperationException {
-        var server = AlertManagerImpl.class.getDeclaredField("platformServer");
-        server.setAccessible(true);
-        if (server.get(null) == null)
-            server.set(null, Mockito.mock(PlatformServer.class, Mockito.RETURNS_DEEP_STUBS));
+    /** A failed generation tells the console, which no earlier test need have set up. */
+    @BeforeEach
+    void console() throws Exception {
+        JavaTickFixture.setField(AlertManagerImpl.class, null, "platformServer", Mockito.mock(PlatformServer.class, Mockito.RETURNS_DEEP_STUBS));
     }
 
     private static final ProtocolVersion HOST = ProtocolVersion.V1_21_11;
     private static final String BIOME = ClientWorldRegistries.BIOMES;
     private static final String PAINTING = ClientWorldRegistries.PAINTINGS;
     private static final String COLD = "example:cold_evaporating";
+    private static final String WARM = "example:warm";
     /** Enough appended biomes that the model's global biome palette needs another bit. */
     private static final int FILLERS = 70;
 
@@ -175,6 +175,150 @@ class OlderBackendRegistriesTest {
     }
 
     @Test
+    void datapackPaintingsSurviveTagsOnlyReconfiguration() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = RecordReceiveFixture.olderHost(HOST)) {
+            listen(fixture);
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(
+                    fixture,
+                    registry(
+                            fixture,
+                            PAINTING,
+                            List.of(
+                                    new Object[] {"example:mural", painting(1, 1)},
+                                    new Object[] {"example:wide", painting(3, 2)},
+                                    new Object[] {"minecraft:alban", null},
+                                    new Object[] {"minecraft:aztec", painting(2, 2)})));
+            send(fixture, tags(fixture, PAINTING, "minecraft:placeable", 0));
+            finishConfiguration(fixture);
+
+            var registries = fixture.player.getWorldRegistries();
+            assertEquals(new PaintingSize(1, 1), registries.initialPainting());
+            assertEquals(new PaintingSize(3, 2), registries.painting("example:wide"));
+            assertEquals(new PaintingSize(2, 2), registries.painting("minecraft:aztec"));
+            assertEquals(List.of(new PaintingSize(1, 1)), registries.placeablePaintings());
+
+            send(fixture, frame(fixture, ConnectionPhase.PLAY, "start_configuration"));
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(fixture, tags(fixture, PAINTING, "minecraft:placeable", 0));
+            finishConfiguration(fixture);
+            registries = fixture.player.getWorldRegistries();
+            assertEquals(new PaintingSize(3, 2), registries.painting("example:wide"));
+            assertEquals(new PaintingSize(2, 2), registries.painting("minecraft:aztec"));
+            assertEquals(List.of(new PaintingSize(1, 1)), registries.placeablePaintings());
+
+            var decoded = new ArrayList<EntityMetadata>();
+            fixture.registrar.register(routes -> routes.sendRoute(
+                    fixture.registrar.runtime().typeForKey("clientbound.set_entity_data"),
+                    PacketListenerPriority.NORMAL,
+                    (event, ignored, packet) -> decoded.add((EntityMetadata) packet)));
+            var metadata = frame(fixture, ConnectionPhase.PLAY, "set_entity_data");
+            Wire.writeVarInt(metadata, 44);
+            metadata.writeByte(8);
+            Wire.writeVarInt(metadata, paintingSerializer(HOST));
+            Wire.writeVarInt(metadata, 2); // Wire entry 1, example:wide.
+            metadata.writeByte(255);
+            send(fixture, metadata);
+            assertEquals(
+                    new PaintingSize(3, 2),
+                    decoded.getFirst().packedItems().getFirst().value());
+
+            var player = fixture.player;
+            player.gamemode = GameMode.SURVIVAL;
+            player.x = .5;
+            player.y = 64;
+            player.z = -2;
+            var world = player.compensatedWorld;
+            world.ensureValidationChunkLoaded(0, 0);
+            var wall = new BlockPos(1, 64, 1);
+            world.updateBlock(
+                    wall,
+                    DataTables.defaults().registry().block("minecraft:stone").defaultState());
+            hang(player, wall);
+            assertTrue(player.getInventory().getHeldItem().isEmpty(), "A placeable 1x1 mural fits one wall block");
+
+            send(fixture, frame(fixture, ConnectionPhase.PLAY, "start_configuration"));
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(fixture, tags(fixture, PAINTING, "minecraft:placeable", 1));
+            finishConfiguration(fixture);
+            assertEquals(
+                    List.of(new PaintingSize(3, 2)),
+                    fixture.player.getWorldRegistries().placeablePaintings());
+            hang(player, wall);
+            assertEquals(1, player.getInventory().getHeldItem().getCount(), "Only the 3x2 variant is placeable");
+        }
+    }
+
+    @Test
+    void withdrawnConnectionStartsEachConfigurationAfresh() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = RecordReceiveFixture.olderHost(HOST)) {
+            listen(fixture);
+            // An exempt or fail-open player is withdrawn but keeps its transport, which still decodes registries.
+            assertTrue(CultAPI.INSTANCE.getPlayerDataManager().remove(fixture.user));
+            var received = (WireRegistryState) fixture.connection
+                    .platform()
+                    .modelValues()
+                    .packetValues(HOST, fixture.connection)
+                    .sourceRegistries();
+            for (int configuration = 0; configuration < 3; configuration++) {
+                reconfigure(fixture);
+                send(fixture, registry(fixture, PAINTING, murals()));
+                finishConfiguration(fixture);
+                assertEquals(murals().size(), received.size(PAINTING));
+            }
+        }
+    }
+
+    @Test
+    void loginDiscardsThePreviousLevelAcrossARegistryReplacement() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = RecordReceiveFixture.olderHost(HOST)) {
+            listen(fixture);
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(
+                    fixture,
+                    registry(
+                            fixture,
+                            BIOME,
+                            List.of(
+                                    new Object[] {"minecraft:plains", null},
+                                    new Object[] {"example:warm", biome(1, 0.8F, false)},
+                                    new Object[] {COLD, biome(1, -0.5F, true)})));
+            finishConfiguration(fixture);
+            var player = fixture.player;
+            var world = player.compensatedWorld;
+            var overworld = player.getWorldRegistries().dimension("minecraft:overworld");
+            world.setLastClientboundDimension("minecraft:overworld", overworld.dimension());
+            world.setDimension("minecraft:overworld", overworld);
+            world.ensureValidationChunkLoaded(0, 0);
+            world.ensureValidationChunkLoaded(1, 0);
+            var names = fixture.connection.require(RegistryNames.class);
+            int previousCold = names.id(BIOME, COLD);
+            world.applyClientBiomes(
+                    "minecraft:overworld", 1, 0, uniform(world.getLastClientboundSectionCount(), previousCold));
+            var neighbour = new BlockPos(24, 64, 8);
+            assertEquals(COLD, world.clientBiomeKeyAt(neighbour));
+
+            reconfigure(fixture);
+            send(fixture, coldBiomes(fixture));
+            finishConfiguration(fixture);
+            names = fixture.connection.require(RegistryNames.class);
+            assertTrue(previousCold >= names.size(BIOME), "The previous generation's ID is out of range");
+
+            login(
+                    player,
+                    names.id(ClientWorldRegistries.DIMENSIONS, "minecraft:overworld"),
+                    "minecraft:overworld",
+                    GameMode.SURVIVAL);
+            assertNull(world.getChunk(1, 0), "The fresh client level has no previous columns");
+            assertNull(world.getChunk(0, 0));
+            assertEquals("minecraft:plains", world.clientBiomeKeyAt(neighbour));
+        }
+    }
+
+    @Test
     void oldLevelTasksDoNothingAfterLogin() throws Exception {
         try (var services = new RecordConsumerServices();
                 var fixture = RecordReceiveFixture.olderHost(HOST)) {
@@ -229,9 +373,6 @@ class OlderBackendRegistriesTest {
 
             assertNull(world.getChunk(1, 0), "An old level's column stays out of the new level");
             assertNull(player.compensatedEntities.getEntity(7), "An old level's spawn stays out of the new level");
-            assertFalse(
-                    world.hasRecentClientCollisionChanges(new SimpleCollisionBox(7, 63, 7, 10, 66, 10)),
-                    "An old level's block update leaves no collision change in the new level");
             assertEquals(
                     DataTables.defaults().registry().block("minecraft:air").defaultState(),
                     world.getBlockStateIdAt(new BlockPos(8, 64, 8)));
@@ -325,6 +466,182 @@ class OlderBackendRegistriesTest {
                     List.of(new PaintingSize(1, 1)), player.getWorldRegistries().placeablePaintings());
             hang(player, wall);
             assertTrue(player.getInventory().getHeldItem().isEmpty(), "The supplied 1x1 mural fits one wall block");
+        }
+    }
+
+    @Test
+    void configurationTagsBindAgainstTheCompletedContents() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = RecordReceiveFixture.olderHost(HOST)) {
+            listen(fixture);
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(fixture, registry(fixture, PAINTING, List.<Object[]>of(new Object[] {"minecraft:alban", null})));
+            send(fixture, registry(fixture, BIOME, List.<Object[]>of(new Object[] {"minecraft:plains", null})));
+            finishConfiguration(fixture);
+
+            reconfigure(fixture);
+            send(
+                    fixture,
+                    tags(
+                            fixture,
+                            new TagSet(PAINTING, "minecraft:placeable", 0),
+                            new TagSet(BIOME, "example:cold", 0)));
+            send(
+                    fixture,
+                    registry(fixture, PAINTING, List.of(new Object[] {"example:wide", painting(3, 2)}, new Object[] {
+                        "minecraft:alban", null
+                    })));
+            send(fixture, tags(fixture, new TagSet(PAINTING, "minecraft:placeable", 0, 2)));
+            send(fixture, registry(fixture, PAINTING, List.<Object[]>of(new Object[] {"example:mural", painting(1, 1)
+            })));
+            send(fixture, registry(fixture, BIOME, List.of(new Object[] {COLD, biome(1, -0.5F, true)}, new Object[] {
+                "minecraft:plains", null
+            })));
+            finishConfiguration(fixture);
+
+            var registries = fixture.player.getWorldRegistries();
+            assertEquals(List.of(new PaintingSize(3, 2), new PaintingSize(1, 1)), registries.placeablePaintings());
+            assertEquals(List.of(COLD), registries.snapshot().tags().get(BIOME).get("example:cold"));
+        }
+    }
+
+    @Test
+    void ignoredEmptyTagsPublishTheReceivedGeneration() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = RecordReceiveFixture.olderHost(HOST)) {
+            listen(fixture);
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(fixture, coldBiomes(fixture));
+            finishConfiguration(fixture);
+
+            reconfigure(fixture);
+            send(
+                    fixture,
+                    registry(
+                            fixture,
+                            BIOME,
+                            List.of(
+                                    new Object[] {"minecraft:plains", null},
+                                    new Object[] {WARM, biome(1, 0.8F, false)},
+                                    new Object[] {COLD, biome(1, -0.5F, true)})));
+            // 1.21.11 has no timeline registry; the client ignores this payload before looking one up.
+            send(
+                    fixture,
+                    tags(
+                            fixture,
+                            new TagSet(ClientWorldRegistries.TIMELINES, null),
+                            new TagSet(BIOME, "example:cold", 2)));
+            finishConfiguration(fixture);
+
+            var names = fixture.connection.require(RegistryNames.class);
+            int defaults = ClientWorldRegistries.modelDefaults()
+                    .registries()
+                    .get(BIOME)
+                    .size();
+            assertEquals(defaults, names.id(BIOME, WARM));
+            assertEquals(defaults + 1, names.id(BIOME, COLD));
+            var biomes = fixture.player.getWorldRegistries().snapshot();
+            assertEquals(WARM, biomes.registries().get(BIOME).get(defaults).key());
+            assertEquals(COLD, biomes.registries().get(BIOME).get(defaults + 1).key());
+            assertEquals(List.of(COLD), biomes.tags().get(BIOME).get("example:cold"));
+        }
+    }
+
+    @Test
+    void failedGenerationPublishesModelDefaults() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = RecordReceiveFixture.olderHost(HOST)) {
+            listen(fixture);
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(fixture, coldBiomes(fixture));
+            send(fixture, tags(fixture, BIOME, "example:cold", 1));
+            finishConfiguration(fixture);
+            int defaults = ClientWorldRegistries.modelDefaults()
+                    .registries()
+                    .get(BIOME)
+                    .size();
+            assertEquals(
+                    defaults, fixture.connection.require(RegistryNames.class).id(BIOME, COLD));
+
+            reconfigure(fixture);
+            send(
+                    fixture,
+                    registry(
+                            fixture,
+                            BIOME,
+                            List.of(
+                                    new Object[] {"minecraft:plains", null},
+                                    new Object[] {WARM, biome(1, 0.8F, false)},
+                                    new Object[] {COLD, biome(1, -0.5F, true)})));
+            send(fixture, tags(fixture, BIOME, "example:cold", 2));
+            // Members of a registry the 1.21.11 source cannot name: binding fails after the contents arrived.
+            send(fixture, tags(fixture, ClientWorldRegistries.TIMELINES, "example:any", 0));
+            var failures =
+                    sendReporting(fixture, frame(fixture, ConnectionPhase.CONFIGURATION, "finish_configuration"));
+            fixture.phase(ConnectionPhase.PLAY);
+            assertEquals(1, failures.size(), failures.toString());
+
+            var names = fixture.connection.require(RegistryNames.class);
+            assertEquals(defaults, names.size(BIOME));
+            assertTrue(names.id(BIOME, COLD) < 0);
+            var player = fixture.player;
+            var registries = player.getWorldRegistries();
+            assertEquals(
+                    ClientWorldRegistries.modelDefaults().registries().get(BIOME).stream()
+                            .map(ClientWorldRegistries.Definition::key)
+                            .toList(),
+                    registries.snapshot().registries().get(BIOME).stream()
+                            .map(ClientWorldRegistries.Definition::key)
+                            .toList());
+            assertNull(player.registryState.tagPayload(BIOME));
+
+            var updates = new ArrayList<Object>();
+            fixture.registrar.register(routes -> routes.sendRoute(
+                    fixture.registrar.runtime().typeForKey("clientbound.chunks_biomes"),
+                    PacketListenerPriority.NORMAL,
+                    (event, ignored, packet) -> updates.add(packet)));
+            var overworld = registries.dimension("minecraft:overworld");
+            player.compensatedWorld.setLastClientboundDimension("minecraft:overworld", overworld.dimension());
+            int sections = player.compensatedWorld.getLastClientboundSectionCount();
+            failures = sendReporting(fixture, biomeUpdate(fixture, sections, 2));
+            assertEquals(1, failures.size(), "The replaced entry resolves to nothing, not a stale biome");
+            assertEquals(List.of(), updates);
+        }
+    }
+
+    @Test
+    void aFailedTagsOnlyGenerationStopsResolvingABiomeItResolvedBefore() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = RecordReceiveFixture.olderHost(HOST)) {
+            listen(fixture);
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(fixture, coldBiomes(fixture));
+            finishConfiguration(fixture);
+            var player = fixture.player;
+            var registries = player.getWorldRegistries();
+            var overworld = registries.dimension("minecraft:overworld");
+            player.compensatedWorld.setLastClientboundDimension("minecraft:overworld", overworld.dimension());
+            int sections = player.compensatedWorld.getLastClientboundSectionCount();
+            var updates = new ArrayList<Object>();
+            fixture.registrar.register(routes -> routes.sendRoute(
+                    fixture.registrar.runtime().typeForKey("clientbound.chunks_biomes"),
+                    PacketListenerPriority.NORMAL,
+                    (event, ignored, packet) -> updates.add(packet)));
+            send(fixture, biomeUpdate(fixture, sections, 1));
+            assertEquals(1, updates.size());
+
+            reconfigure(fixture);
+            send(fixture, tags(fixture, ClientWorldRegistries.TIMELINES, "example:any", 0));
+            var failures =
+                    sendReporting(fixture, frame(fixture, ConnectionPhase.CONFIGURATION, "finish_configuration"));
+            fixture.phase(ConnectionPhase.PLAY);
+            assertEquals(1, failures.size(), failures.toString());
+            assertTrue(fixture.connection.require(RegistryNames.class).id(BIOME, COLD) < 0);
+
+            failures = sendReporting(fixture, biomeUpdate(fixture, sections, 1));
+            assertEquals(1, failures.size(), failures.toString());
+            assertTrue(failures.getFirst().contains("Unavailable older biome " + COLD), failures.toString());
+            assertEquals(1, updates.size());
         }
     }
 
@@ -544,8 +861,7 @@ class OlderBackendRegistriesTest {
     private static void hang(CultPlayer player, BlockPos wall) {
         var stack = OfflineCultTestBootstrap.item("minecraft:painting");
         player.getInventory().inventory.setHeldItem(stack);
-        var place = new BlockPlace(player, Hand.MAIN_HAND, wall, Direction.NORTH, stack, null);
-        place.setCursor(new Vec3(.5, .5, 0));
+        var place = new BlockPlace(player, Hand.MAIN_HAND, wall, Direction.NORTH, stack, new Vec3(.5, .5, 0));
         ClientBlockActions.useOn(player, place);
     }
 

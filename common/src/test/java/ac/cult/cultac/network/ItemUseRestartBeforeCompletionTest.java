@@ -10,9 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.bedrock.MovementPlatform;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
+import ac.cult.cultac.checks.impl.prediction.checks.NoSlow;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
@@ -60,65 +62,125 @@ class ItemUseRestartBeforeCompletionTest {
             new Vec3(KNOCKBACK, RESTING_Y, 0.0),
             new Vec3(0.0, RESTING_Y, -KNOCKBACK),
             new Vec3(0.0, RESTING_Y, KNOCKBACK));
+    /** Shares of a knockback a client may take instead of all of it. */
+    private static final double[] PART_TAKEN = {0.0, 0.5, 0.9};
     /** Item#getUseDuration of a golden apple: its consumable component's consume_seconds in ticks. */
     private static final int USE_DURATION = 32;
 
+    private static final Vec3 GLIDE_FROM = new Vec3(8.5, FLOOR_Y + 40, 8.5);
+    private static final Vec3 GLIDE_CARRIED = new Vec3(0.5, -0.1, 0.8);
     private static final int HORSE = 100;
 
     /** JavaTickFixture#useItem numbers its use_item sequences from 1; the first use here is sequence 0. */
     private int uses;
 
     @Test
-    void provenFullFoodRefusesTheNextMeal() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = afterUncertainMeal(f);
-            ItemUseTestSupport.ackTrailingProof(f.player, ItemUseTestSupport.health(f.player, 20));
-            f.useItem(Hand.MAIN_HAND, 0, 0);
-            assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
-        }
-    }
-
-    @Test
-    void retryAfterFullFoodCannotStillSlowByTheEarlierMeal() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = afterUncertainMeal(f);
-            f.useItem(Hand.MAIN_HAND, 0, 0);
-            assertExact(f, walk.next(WALK));
-            ItemUseTestSupport.ackTrailingProof(f.player, ItemUseTestSupport.health(f.player, 20));
-            // The full client never began eating. Holding use retries after the four-tick click delay.
-            for (int i = 1; i < 4; i++) assertExact(f, walk.next(WALK));
-            f.useItem(Hand.MAIN_HAND, 0, 0);
-            assertExact(f, walk.next(WALK));
-            var result = f.tick(walk.peek(SLOWED), true);
-            assertTrue(rejectsKeys(result), flags(result));
-            assertFalse(f.player.clientItemUse.possiblyUsing());
-        }
-    }
-
-    private static Walk afterUncertainMeal(JavaTickFixture f) {
-        var walk = new Walk();
-        f.player.xRot = 0;
-        f.place(walk.peek(0), new Vec3(0, RESTING_Y, 0));
-        f.player.food = 15;
-        var storage = f.player.getInventory().inventory.getInventoryStorage();
-        storage.setItem(Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:milk_bucket", 1));
-        storage.setItem(Inventory.HOTBAR_OFFSET + 1, ItemUtil.modelItems().stack("minecraft:bread", 3));
-        // A metadata start can bind to either stack. Only the bread would fill the player.
-        usingFlags(f, (byte) 1);
-        f.input(FORWARD);
-        assertExact(f, walk.next(SLOWED));
-        handleCompletion(f, sendCompletion(f));
-        assertTrue(f.player.clientItemUse.possiblyFull());
-        for (int i = 0; i < 15; i++) assertExact(f, walk.next(WALK));
-        f.selectHotbarSlot(1);
-        return walk;
-    }
-
-    @Test
     void theRestartedUseSlowsTheKeysUntilTheClientHandlesTheServersAnswer() throws Exception {
         try (var f = new JavaTickFixture()) {
             slowedThroughTheServersAnswer(f);
         }
+    }
+
+    /** The client may equally have handled the completion with its keys unslowed. */
+    @Test
+    void walkingUnslowedAfterTheCompletionStaysLegalDuringTheRestart() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = new Walk();
+            restart(f, walk, 1);
+            assertExact(f, walk.next(WALK));
+            assertNoFlags(f);
+        }
+    }
+
+    /** A vanilla client sends use_item only after it handled the completion; nothing extends its keys' slowdown. */
+    @Test
+    void aVanillaOrderChainEatIsPredictedFromTheUseItAlone() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = new Walk();
+            slowedWalk(f, walk, Hand.OFF_HAND);
+            int completion = sendCompletion(f);
+            assertExact(f, walk.next(SLOWED));
+            handleCompletion(f, completion);
+            assertFalse(f.player.clientItemUse.restartsBeforeCompletion());
+            assertExact(f, walk.next(WALK));
+            int next = useItem(f, Hand.OFF_HAND);
+            assertExact(f, walk.next(SLOWED));
+            answer(f, next, (byte) 3);
+            assertExact(f, walk.next(SLOWED));
+            assertNoFlags(f);
+        }
+    }
+
+    /** The cap counts the use duration as the server's LivingEntity#updateUsingItem counts it. */
+    @Test
+    void walkingAtTheUseSpeedOnceTheUseDurationHasPassedIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = new Walk();
+            int restart = restart(f, walk, 1);
+            answer(f, restart, (byte) -1);
+            for (int tick = 1; tick < USE_DURATION - 1; tick++) assertExact(f, walk.next(SLOWED));
+            assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
+        }
+    }
+
+    /**
+     * A use_item while the server has sent no completion, followed by the server stopping the held use: the use's speed
+     * lasts as after any ended use, not for the use_item's duration.
+     */
+    @Test
+    void walkingAtTheUseSpeedLongAfterAStopWithoutACompletionIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = new Walk();
+            slowedWalk(f, walk, Hand.OFF_HAND);
+            useItem(f, Hand.OFF_HAND);
+            assertFalse(f.player.clientItemUse.restartsBeforeCompletion());
+            usingFlags(f, (byte) 0);
+            for (int tick = 0; tick < 11; tick++) assertExact(f, walk.next(SLOWED));
+            assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
+        }
+    }
+
+    /** Once the server started the restarted use, the walking speed flags NoSlow as for a use held without a restart. */
+    @Test
+    void walkingAtTheWalkingSpeedWhileTheServerStartedUseIsHeldIsFlaggedAsWithoutARestart() throws Exception {
+        String held;
+        double heldViolations;
+        uses = 0;
+        try (var f = new JavaTickFixture()) {
+            var walk = new Walk();
+            slowedWalk(f, walk, Hand.OFF_HAND);
+            for (int tick = 0; tick < 3; tick++) assertExact(f, walk.next(SLOWED));
+            held = flags(f.tick(walk.peek(WALK), true));
+            heldViolations = f.player.checkManager.getCheck(NoSlow.class).violations;
+        }
+        uses = 0;
+        try (var f = new JavaTickFixture()) {
+            var walk = new Walk();
+            int restart = restart(f, walk, 1);
+            answer(f, restart, (byte) 3);
+            for (int tick = 0; tick < 2; tick++) assertExact(f, walk.next(SLOWED));
+            assertEquals(held, flags(f.tick(walk.peek(WALK), true)));
+            double violations = f.player.checkManager.getCheck(NoSlow.class).violations;
+            assertTrue(violations > 0);
+            assertEquals(heldViolations, violations);
+        }
+    }
+
+    /** LivingEntity#travelFallFlying adds no keys, so the restart changes nothing a glide decides. */
+    @ParameterizedTest
+    @EnumSource(value = Phase.class, names = "COMPLETED")
+    void aGlideDuringTheRestartIsJudgedAsWithoutIt(Phase phase) throws Exception {
+        assertSameDecision(phase, (f, walk) -> {
+            f.player
+                    .getInventory()
+                    .inventory
+                    .getInventoryStorage()
+                    .setItem(Inventory.SLOT_CHESTPLATE, OfflineCultTestBootstrap.item("minecraft:elytra"));
+            f.place(GLIDE_FROM, GLIDE_CARRIED);
+            f.command(PlayerCommandAction.START_FLYING_WITH_ELYTRA);
+            assertTrue(f.player.isGliding);
+            return f.tick(GLIDE_FROM.add(GLIDE_CARRIED.x, 0.0, GLIDE_CARRIED.z + 1.0), false);
+        });
     }
 
     /** LocalPlayer#modifyInput leaves a passenger's keys unscaled, so the restart changes nothing a ride decides. */
@@ -159,9 +221,62 @@ class ItemUseRestartBeforeCompletionTest {
         }
     }
 
+    /** Knockback the client did not take in full flags AntiKB, whichever input the restart allows it adds. */
+    @ParameterizedTest
+    @EnumSource(value = Phase.class, names = "COMPLETED")
+    void aKnockbackTheClientDidNotTakeInFullFlagsAntiKb(Phase phase) throws Exception {
+        for (Vec3 knockback : KNOCKBACKS) {
+            for (double input : new double[] {SLOWED, WALK}) {
+                for (double taken : PART_TAKEN) {
+                    assertKnockback(phase, knockback, walk -> knocked(walk, knockback, taken, input), true);
+                }
+                assertKnockback(phase, knockback, walk -> walk.peek(input), true);
+            }
+        }
+    }
+
+    /**
+     * The client releases and changes its slot before it has handled the completion, and takes a knockback sent before
+     * that completion at the release tick: its restarted use slows the keys through all of it.
+     */
+    @Test
+    void theRestartedUseSlowsTheKeysThroughAReleaseAndASlotChangeBeforeTheCompletionIsHandled() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var walk = new Walk();
+            var drift = new Drift();
+            int completion = releaseBeforeTheCompletion(f, walk);
+            walk.velocity = 0.0;
+            assertExact(f, drift.knocked(walk.next(SLOWED)));
+            assertExact(f, drift.next(walk.next(SLOWED)));
+            f.selectHotbarSlot(1);
+            assertExact(f, drift.next(walk.next(SLOWED)));
+            handleCompletion(f, completion);
+            for (int tick = 0; tick < 2; tick++) assertExact(f, drift.next(walk.next(SLOWED)));
+            f.releaseUsingItem();
+            for (int tick = 0; tick < 4; tick++) assertExact(f, drift.next(walk.next(SLOWED)));
+            assertExact(f, drift.next(walk.next(WALK)));
+            assertNoFlags(f);
+            assertEquals(0, antiKb(f));
+        }
+    }
+
     @Test
     void sprintingAtTheSprintingSpeedAfterASprintStartDuringTheRestartIsPredicted() throws Exception {
         assertExact(afterRestart(this::sprinting, walk -> walk.peek(SPRINT), true));
+    }
+
+    /** Bedrock movement models its item use apart from LocalPlayer and counts no Java completion. */
+    @Test
+    void aBedrockPlayerStartsNoRestart() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            slowedWalk(f, new Walk(), Hand.OFF_HAND);
+            f.player.movementPlatform = MovementPlatform.BEDROCK;
+            var packet = new ClientboundEntityEvent(f.player.entityID, (byte) 9);
+            var event = ItemUseTestSupport.sendEvent(f.player, ClientboundPackets.ENTITY_EVENT, packet);
+            f.player.packetEntityReplication.onEntityEvent(event, f.player, packet);
+            event.tasksAfter().forEach(Runnable::run);
+            assertFalse(f.player.clientItemUse.restartsBeforeCompletion());
+        }
     }
 
     /**
@@ -286,6 +401,22 @@ class ItemUseRestartBeforeCompletionTest {
     }
 
     /**
+     * A main-hand restart whose completion the server sent after a knockback; the client takes one slowed tick, sends
+     * RELEASE_USE_ITEM and handles the knockback, but not yet the completion. Returns the completion's ping.
+     */
+    private int releaseBeforeTheCompletion(JavaTickFixture f, Walk walk) {
+        f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET + 1, sword());
+        slowedWalk(f, walk, Hand.MAIN_HAND);
+        int knockback = f.velocity(new Vec3(KNOCKBACK, RESTING_Y, 0.0));
+        int completion = sendCompletion(f);
+        useItem(f, Hand.MAIN_HAND);
+        assertExact(f, walk.next(SLOWED));
+        f.releaseUsingItem();
+        f.pongThrough(knockback);
+        return completion;
+    }
+
+    /**
      * One tick from {@code tick} in two fresh fixtures, after a completion the client handled without a restart and
      * with one left open at {@code phase}: both decide the same and flag.
      */
@@ -371,6 +502,10 @@ class ItemUseRestartBeforeCompletionTest {
         return ItemUtil.modelItems().stack("minecraft:golden_apple", 3);
     }
 
+    private static SimItemStack sword() {
+        return ItemUtil.modelItems().stack("minecraft:diamond_sword", 1);
+    }
+
     private static void assertExact(JavaTickFixture f, Vec3 to) {
         assertExact(f.tick(to, true));
     }
@@ -383,12 +518,9 @@ class ItemUseRestartBeforeCompletionTest {
         return !result.getFlags().isEmpty();
     }
 
-    /**
-     * The travel adds exactly the input of the reported keys; a move short of it flags InputKeys, and what is left of a
-     * move flags Speed or Strafe.
-     */
+    /** The travel adds exactly the input of the reported keys; what is left of a move flags Speed or Strafe. */
     private static boolean rejectsKeys(PredictionResult result) {
-        return result.hasFlag(InputKeys.class) || result.hasFlag(Speed.class) || result.hasFlag(Strafe.class);
+        return result.hasFlag(Speed.class) || result.hasFlag(Strafe.class);
     }
 
     private static String flags(PredictionResult result) {
@@ -418,6 +550,24 @@ class ItemUseRestartBeforeCompletionTest {
 
         Vec3 peek(double input) {
             return new Vec3(0.5, FLOOR_Y, z + velocity + input);
+        }
+    }
+
+    /** The x of a walk the knockback pushed across; the walk keeps the horizontal velocity above aiStep's cutoff. */
+    private static final class Drift {
+        double x = 0.5;
+        double velocity;
+
+        Vec3 knocked(Vec3 at) {
+            x += KNOCKBACK;
+            velocity = KNOCKBACK * FRICTION;
+            return new Vec3(x, at.y, at.z);
+        }
+
+        Vec3 next(Vec3 at) {
+            x += velocity;
+            velocity *= FRICTION;
+            return new Vec3(x, at.y, at.z);
         }
     }
 }

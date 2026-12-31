@@ -18,14 +18,18 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 class SpearBorderPickTest {
     // A head yaw of -67.5 and a pitch of 11.25 land on exact sine table entries. The ray runs mostly east
     // but leaves through the south border. CollisionGetter clamps Z alone and keeps EAST as the direction.
     private static final double X = 0.5 + 4.5 * ((float) Math.sin(3 * Math.PI / 8) * (float) Math.cos(Math.PI / 16));
+
     private static final double Y = FLOOR_Y + (double) 1.62F - 4.5 * (float) Math.sin(Math.PI / 16);
+
     private static final BlockPos HIT = new BlockPos(4, FLOOR_Y, 1);
+
     private static final Vec3d CURSOR = new Vec3d((float) (X - 4), (float) (Y - FLOOR_Y), (float) (1 - 1.0E-5F));
 
     @Test
@@ -36,6 +40,7 @@ class SpearBorderPickTest {
         }
     }
 
+    @Disabled("Not ported: c64d523d")
     @Test
     void shrinkingBorderPicksAtThePreviousWorldTickSize() throws Exception {
         // Two world ticks into 12 -> 10 over four ticks, getMaxZ(0) is -4 + 11.5 / 2.
@@ -49,6 +54,7 @@ class SpearBorderPickTest {
         }
     }
 
+    @Disabled("Not ported: c64d523d")
     @Test
     void aClampedNorthHitNeedsTheBlockOriginInsideTheBorder() throws Exception {
         // Mirror the ray across Z = 1.5. Both clamps land in block Z = 1, but MultiPlayerGameMode

@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,14 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.events.packets.listeners.PacketBlockAction;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
@@ -25,16 +22,10 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
-import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 
 class JavaPistonSlimeLaunchTest {
-    /** The second tick of a fall at 0.1. */
-    private static final double SECOND_FALL = (-0.1 - 0.08) * 0.98F;
-
     private static final ServerboundPlayerInput SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
     private static final ServerboundPlayerInput JUMP =
@@ -76,7 +67,7 @@ class JavaPistonSlimeLaunchTest {
             f.player.compensatedWorld.updateBlock(
                     new BlockPos(0, FLOOR_Y + 1, 1),
                     REGISTRY.block("minecraft:slime_block").defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
 
             Vec3 position = new Vec3(0.5, FLOOR_Y, 0.2);
             double velocity = 0.1;
@@ -139,7 +130,7 @@ class JavaPistonSlimeLaunchTest {
             f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y + 1, 0), head);
             f.player.compensatedWorld.updateBlock(
                     new BlockPos(0, FLOOR_Y + 2, 0), REGISTRY.block("minecraft:stone").defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
 
             Vec3 position = new Vec3(1.0 + PLAYER_HALF_WIDTH, FLOOR_Y, 0.5);
             f.place(position, new Vec3(0, -FALL, 0));
@@ -161,89 +152,10 @@ class JavaPistonSlimeLaunchTest {
         }
     }
 
-    /**
-     * A sticky piston pulls the slime block a player falls through. The block's movement area lies below the player's
-     * feet, so nothing shoves it, but PistonMovingBlockEntity#moveCollidedEntities launches every entity inside the
-     * block too: the next travels end on the retracting head, half a block lower each.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void aPulledSlimeBlockLaunchesAPlayerInsideIt(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            fallThroughAPulledSlimeBlock(f, 0.5);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y + 1.5, 0.5), true));
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y + 1.0, 0.5), true));
-        }
-    }
-
-    /** The same fall along the block's face: AABB#intersects is strict, so the block launches nothing. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void aPulledSlimeBlockDoesNotLaunchAPlayerBesideIt(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            double x = 1.0 + PLAYER_HALF_WIDTH;
-            fallThroughAPulledSlimeBlock(f, x);
-            assertRejected(f.tick(new Vec3(x, FLOOR_Y + 2.7 - 0.1 + SECOND_FALL - 1.0, 0.5), false), "VerticalOffset");
-        }
-    }
-
-    /**
-     * A slime block pulled up off a crawling player's head launches no one: the crawling box ends below it. From 26.3
-     * a shove off the block's face could reach the same height.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2"})
-    void aSlimeBlockPulledOffACrawlingPlayerDoesNotLaunchIt(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            f.place(new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, -0.08 * 0.98F, 0));
-            f.player.refreshPlayerPose(Pose.SWIMMING);
-            BlockPos piston = new BlockPos(0, FLOOR_Y + 3, 0);
-            int base = extendedPiston(f, piston, "down", Direction.DOWN);
-            blockEvent(f, piston, 1, Direction.DOWN.get3DDataValue(), base);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5), true));
-            assertRejected(f.tick(new Vec3(0.5, FLOOR_Y + 0.9, 0.5), false), "VerticalOffset");
-        }
-    }
-
-    /** Two ticks of a fall, the second in the height of a slime block that a sticky piston starts to pull. */
-    private static void fallThroughAPulledSlimeBlock(JavaTickFixture f, double x) {
-        double y = FLOOR_Y + 2.7;
-        f.place(new Vec3(x, y, 0.5), new Vec3(0, -0.1, 0));
-        y -= 0.1;
-        assertExact(f.tick(new Vec3(x, y, 0.5), false));
-
-        BlockPos piston = new BlockPos(0, FLOOR_Y, 0);
-        int base = extendedPiston(f, piston, "up", Direction.UP);
-        blockEvent(f, piston, 1, Direction.UP.get3DDataValue(), base);
-        y += SECOND_FALL;
-        assertExact(f.tick(new Vec3(x, y, 0.5), false));
-    }
-
-    /** An extended sticky piston with a slime block at its head; returns the piston's state. */
-    private static int extendedPiston(JavaTickFixture f, BlockPos piston, String facing, Direction direction) {
-        int base = REGISTRY.with(REGISTRY.block("minecraft:sticky_piston").defaultState(), "facing", facing);
-        base = REGISTRY.with(base, "extended", "true");
-        int head = REGISTRY.with(REGISTRY.block("minecraft:piston_head").defaultState(), "facing", facing);
-        f.player.compensatedWorld.updateBlock(piston, base);
-        f.player.compensatedWorld.updateBlock(piston.relative(direction), REGISTRY.with(head, "type", "sticky"));
-        f.player.compensatedWorld.updateBlock(
-                piston.relative(direction).relative(direction),
-                REGISTRY.block("minecraft:slime_block").defaultState());
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-        return base;
-    }
-
     static void blockEvent(JavaTickFixture f, BlockPos pos, int action, int parameter, int state) {
         var packet = new ClientboundBlockEvent(pos, action, parameter, REGISTRY.blockIndex(state));
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.BLOCK_EVENT, packet, false);
-        new PacketBlockAction().onBlockEvent(event, f.player, packet);
         new PacketWorldReaderTwentySix().handleBlockEvent(f.player, event, packet);
         event.getTasksAfterSend().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());

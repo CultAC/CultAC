@@ -67,7 +67,7 @@ class OwnCrystalHitSlowTest {
     void anUnknownIdDampsNothing() throws Exception {
         try (var a = new Sprinter()) {
             a.attack(OWN);
-            assertRejected(a.tick(DAMPING), "InputKeys");
+            assertRejected(a.tick(DAMPING), "Speed");
         }
     }
 
@@ -76,23 +76,16 @@ class OwnCrystalHitSlowTest {
         try (var a = new Sprinter()) {
             a.f.player.clientSideCrystals.placed(SEQUENCE);
             a.attack(OWN);
-            assertRejected(a.tick(DAMPING * DAMPING), "InputKeys");
+            assertRejected(a.tick(DAMPING * DAMPING), "Speed");
         }
     }
 
     @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, 70, 2",
-        "V_1_21_11, 70, 5",
-        "V_1_21_11, -70, 1",
-        "V_1_21_11, -70, 5",
-        "V_26_3, 70, 2",
-        "V_26_3, -70, 5"
-    })
-    void hitsInOneTickMayDampTheVelocityOnce(ClientVersion version, int id, int hits) throws Exception {
+    @CsvSource({"V_1_21_11, 2", "V_1_21_11, 5", "V_26_3, 2"})
+    void hitsInOneTickMayDampTheVelocityOnce(ClientVersion version, int hits) throws Exception {
         for (int dampings = 0; dampings <= 1; dampings++) {
             try (var a = new Sprinter(version)) {
-                a.attackOwn(id, hits);
+                a.attackOwn(hits);
                 assertExact(a.tick(Math.pow(DAMPING, dampings)));
                 assertExact(a.tick(1.0));
             }
@@ -100,18 +93,12 @@ class OwnCrystalHitSlowTest {
     }
 
     @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, 70, 2",
-        "V_1_21_11, 70, 5",
-        "V_1_21_11, -70, 5",
-        "V_26_3, 70, 2",
-        "V_26_3, -70, 5"
-    })
-    void hitsInOneTickNeverDampTheVelocityTwice(ClientVersion version, int id, int hits) throws Exception {
+    @CsvSource({"V_1_21_11, 2", "V_1_21_11, 5", "V_26_3, 2"})
+    void hitsInOneTickNeverDampTheVelocityTwice(ClientVersion version, int hits) throws Exception {
         for (int dampings = 2; dampings <= hits; dampings++) {
             try (var a = new Sprinter(version)) {
-                a.attackOwn(id, hits);
-                assertRejected(a.tick(Math.pow(DAMPING, dampings)), "InputKeys");
+                a.attackOwn(hits);
+                assertRejected(a.tick(Math.pow(DAMPING, dampings)), "Speed");
             }
         }
     }
@@ -126,7 +113,7 @@ class OwnCrystalHitSlowTest {
                 for (int hit = 0; hit < hits; hit++) a.attack(IN_FLIGHT);
                 PredictionResult result = a.tick(Math.pow(DAMPING, dampings));
                 if (dampings <= 1) assertExact(result);
-                else assertRejected(result, "InputKeys");
+                else assertRejected(result, "Speed");
             }
         }
     }
@@ -135,7 +122,7 @@ class OwnCrystalHitSlowTest {
     @Test
     void aHitAfterTheChargeReturnedMayDampAgain() throws Exception {
         try (var a = new Sprinter()) {
-            a.attackOwn(OWN, 1);
+            a.attackOwn(1);
             assertExact(a.tick(DAMPING));
             for (int tick = 0; tick < 20; tick++) assertExact(a.tick(1.0));
             a.attack(OWN);
@@ -147,12 +134,10 @@ class OwnCrystalHitSlowTest {
     void anExpiredCrystalDampsNothing() throws Exception {
         try (var a = new Sprinter()) {
             a.f.player.clientSideCrystals.placed(SEQUENCE);
-            a.f.player.clientSideCrystals.serverAnswered(
-                    SEQUENCE,
-                    a.f.player.packetStateData.acceptedClientTick - ClientSideCrystals.TICKS_AFTER_ANSWER - 1,
-                    true);
+            a.f.player.clientSideCrystals.serverAnswered(SEQUENCE);
+            for (int tick = 0; tick <= ClientSideCrystals.TICKS_AFTER_ANSWER; tick++) assertExact(a.tick(1.0));
             a.attack(OWN);
-            assertRejected(a.tick(DAMPING), "InputKeys");
+            assertRejected(a.tick(DAMPING), "Speed");
         }
     }
 
@@ -166,7 +151,7 @@ class OwnCrystalHitSlowTest {
                 target.attack(a, 5);
                 PredictionResult result = a.tick(Math.pow(DAMPING, dampings));
                 if (dampings <= 1) assertExact(result);
-                else assertRejected(result, "InputKeys");
+                else assertRejected(result, "Speed");
             }
         }
     }
@@ -208,8 +193,7 @@ class OwnCrystalHitSlowTest {
 
         void attack(Sprinter a, int hits) {
             if (this == OWN_CRYSTAL) {
-                int tick = a.f.player.packetStateData.acceptedClientTick;
-                if (!a.f.player.clientSideCrystals.isShownCrystal(OWN, tick)) {
+                if (!a.f.player.clientSideCrystals.isShownCrystal(OWN)) {
                     a.f.player.clientSideCrystals.placed(SEQUENCE);
                 }
             } else if (a.f.player.compensatedEntities.getEntity(IN_FLIGHT) == null
@@ -261,9 +245,9 @@ class OwnCrystalHitSlowTest {
             f.player.combatAttributes.onServerSnapshot(new AttributeSnapshot(name, value, List.of()));
         }
 
-        void attackOwn(int id, int hits) {
+        void attackOwn(int hits) {
             f.player.clientSideCrystals.placed(SEQUENCE);
-            for (int hit = 0; hit < hits; hit++) attack(id);
+            for (int hit = 0; hit < hits; hit++) attack(OWN);
         }
 
         void attack(int id) {

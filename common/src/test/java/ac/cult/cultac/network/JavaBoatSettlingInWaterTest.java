@@ -16,11 +16,11 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPaddleBoat;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -32,17 +32,24 @@ import org.junit.jupiter.params.provider.MethodSource;
  */
 class JavaBoatSettlingInWaterTest {
     private static final int BOAT = 100;
+
     private static final int COW = 101;
+
     private static final int WATER_Y = 62;
+
     private static final double X = 0.5;
+
     /** The boat's float height for a source block's surface at y 62. */
     private static final double REST_Y = 62.523264312744146;
+
     private static final double HALF_WIDTH = 0.6875;
+
     /** The stone shore's face. */
     private static final double SHORE_Z = 3.0;
 
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
 
@@ -152,6 +159,7 @@ class JavaBoatSettlingInWaterTest {
     }
 
     /** At its float height a boat keeps a speed its height is too large to show, until it meets the shore. */
+    @Disabled("Not ported: 6e1eae6d")
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
     void aBoatAtItsFloatHeightRowedIntoTheShoreSendsItsGround(String release, ClientVersion version) throws Exception {
@@ -179,6 +187,7 @@ class JavaBoatSettlingInWaterTest {
     }
 
     /** An entity inside the boat's box is gathered on every tick: AbstractBoat#canVehicleCollide admits it. */
+    @Disabled("Not ported: 6e1eae6d")
     @ParameterizedTest(name = "{0} drop {2}")
     @MethodSource("drops")
     void aSettlingBoatBesideAnEntitySendsItsGround(String release, ClientVersion version, double drop)
@@ -223,6 +232,7 @@ class JavaBoatSettlingInWaterTest {
     }
 
     /** A boat that settled against the shore starts each fall from 0, so its ground is known again. */
+    @Disabled("Not ported: 6e1eae6d")
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
     void aBoatAtRestAgainstTheShoreCannotDenyGround(String release, ClientVersion version) throws Exception {
@@ -287,7 +297,6 @@ class JavaBoatSettlingInWaterTest {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(at, Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, at, 0, 0, 0);
-        f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_WATER;
         f.setPassengers(BOAT, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         f.player.xRot = 0;

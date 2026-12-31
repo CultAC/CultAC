@@ -21,6 +21,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -32,20 +33,29 @@ import org.junit.jupiter.api.Test;
 class JavaPistonSneakCarryTest {
     private static final ServerboundPlayerInput SHIFT =
             new ServerboundPlayerInput(false, false, false, false, false, true, false);
+
     private static final ServerboundPlayerInput RIGHT_SHIFT =
             new ServerboundPlayerInput(false, false, false, true, false, true, false);
+
     private static final ServerboundPlayerInput LEFT_SHIFT =
             new ServerboundPlayerInput(false, false, true, false, false, true, false);
+
     private static final ServerboundPlayerInput FORWARD_LEFT_SHIFT =
             new ServerboundPlayerInput(true, false, true, false, false, true, false);
+
     private static final ServerboundPlayerInput FORWARD_SHIFT =
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
+
     private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
+
     private static final double HALF_WIDTH = 0.6F / 2.0F;
+
     // LocalPlayer#modifyInput: the right key's strafe, scaled by 0.98F and the 0.3 sneaking speed.
     private static final double SNEAK_RIGHT = -1.0F * 0.98F * 0.3F;
+
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
 
+    @Disabled("Not ported: 1e53ea3b")
     @Test
     void theSpeedOffTheShovedAxisDecidesTheTravelInputThatCarries() throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -54,6 +64,7 @@ class JavaPistonSneakCarryTest {
         }
     }
 
+    @Disabled("Not ported: 1e53ea3b")
     @Test
     void aCarryOfMoreThanTheTravelInputStillFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -67,7 +78,7 @@ class JavaPistonSneakCarryTest {
         try (var f = new JavaTickFixture()) {
             fire(f, LEFT_SHIFT);
             double x = pushedPast(0.5 - SNEAK_RIGHT * 0.1F, 0.5) - 0.03;
-            assertRejected(f.tick(new Vec3(x, FLOOR_Y, 0.5), false), "NoSneakSlow");
+            assertRejected(f.tick(new Vec3(x, FLOOR_Y, 0.5), false), "Speed");
         }
     }
 
@@ -106,8 +117,10 @@ class JavaPistonSneakCarryTest {
     }
 
     private static final double REST = 0.15;
+
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
@@ -220,6 +233,7 @@ class JavaPistonSneakCarryTest {
         returnToHead(true, 0);
     }
 
+    @Disabled("Not ported: 4e1ab469")
     @Test
     void aTurnBeforeTheShoveKeepsTheApproachVelocity() throws Exception {
         returnToHead(false, 0);

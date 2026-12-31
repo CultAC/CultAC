@@ -19,6 +19,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -26,9 +27,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 class JavaPistonShoveScenesTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput JUMP =
             new ServerboundPlayerInput(false, false, false, false, true, false, false);
+
     private static final double SHOVE = 0.51;
+
     private static final double TOUCHING = 1.0 + (double) (0.6F / 2.0F);
 
     private enum Scene {
@@ -92,6 +96,7 @@ class JavaPistonShoveScenesTest {
      * Three piston heads side by side push a client north and one pushes it east while it steps to its right, off the
      * ground. Both parts of the step stay in deltaMovement, and the next travel on the ground starts from them.
      */
+    @Disabled("Not ported: 23661967")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -113,6 +118,7 @@ class JavaPistonShoveScenesTest {
         }
     }
 
+    @Disabled("Not ported: 23661967")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -129,9 +135,12 @@ class JavaPistonShoveScenesTest {
 
     private static final ServerboundPlayerInput RIGHT =
             new ServerboundPlayerInput(false, false, false, true, false, false, false);
+
     private static final float SOUTH_WEST = 120.0F;
+
     /** Where the client steps from, between the heads that end their stroke at x 0 and z 3. */
     private static final Vec3 BETWEEN = new Vec3(-0.1, FLOOR_Y, 2.9);
+
     /** Each push ends 0.01 past the head's face. */
     private static final Vec3 PUSHED =
             new Vec3(0.01 + (double) (0.6F / 2.0F), FLOOR_Y, 3.0 - 0.01 - (double) (0.6F / 2.0F));

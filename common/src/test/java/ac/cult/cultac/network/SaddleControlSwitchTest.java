@@ -19,6 +19,7 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -33,6 +34,7 @@ import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -59,11 +61,19 @@ class SaddleControlSwitchTest {
     private static final int DONKEY = 100;
 
     private static final double FAR = 0.5;
+
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
+
     /** 600/4096 blocks along x, interpolated over the donkey's three-tick update interval. */
     private static final short STEP = 600;
 
     private static final double PATH = STEP / 4096.0;
+
+    /**
+     * The passive root stood without velocity, and LivingEntity#travel moves before its gravity: the Entity#move of
+     * its first controlled tick does not collide below, so that tick alone reports it off the ground.
+     */
+    private static final int FIRST_CONTROLLED = 0;
 
     @Test
     void theRootFinishesTheServerPathItWasFollowing() throws Exception {
@@ -78,12 +88,22 @@ class SaddleControlSwitchTest {
         }
     }
 
-    /** Controlled ticks from interpolation step {@code first} of 3: no ridden input, so the path alone moves it. */
+    /**
+     * Controlled ticks from interpolation step {@code first} of 3: no ridden input, so the path alone moves it. The
+     * passive root carried no velocity, so the Entity#move of its first controlled travel does not collide below and
+     * reports it off the ground.
+     */
     private static void assertFinishesPath(JavaTickFixture f, int first) {
         for (int step = first; step <= 3; step++) {
             assertTrue(controls(f), "step " + step);
-            PredictionResult result = f.rideTick(START.add(PATH * step / 3, 0, 0), true);
+            // MoveVehicle.fromEntity reports the path target while interpolation is active.
+            PredictionResult result = f.rideTick(START.add(PATH, 0, 0), step != first);
             assertTrue(exact(result), "step " + step + ": " + describe(result));
+            assertEquals(
+                    START.x + PATH * ((float) step / 3.0F),
+                    f.player.compensatedEntities.getEntity(DONKEY).clientPhysicalPosition.x,
+                    1e-10,
+                    "the reported target must not replace the physical interpolation step");
         }
         PredictionResult settled = f.rideTick(START.add(PATH, 0, 0), true);
         assertTrue(exact(settled), describe(settled));
@@ -103,7 +123,7 @@ class SaddleControlSwitchTest {
             assertTrue(controls(f));
 
             for (int tick = 0; tick < 3; tick++) {
-                PredictionResult result = f.rideTick(START, true);
+                PredictionResult result = f.rideTick(START, tick != FIRST_CONTROLLED);
                 assertTrue(exact(result), "tick " + tick + ": " + describe(result));
             }
             saddle(f);
@@ -119,7 +139,7 @@ class SaddleControlSwitchTest {
         try (var f = ridden()) {
             BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
             saddle(f);
-            PredictionResult controlled = f.rideTick(START, true);
+            PredictionResult controlled = f.rideTick(START, false);
             assertTrue(exact(controlled), describe(controlled));
             openMountScreen(f, saddleItem());
             click(f, 0, 0, WindowClickType.PICKUP, Map.of(0, SimItemStack.EMPTY), saddleItem());
@@ -140,7 +160,7 @@ class SaddleControlSwitchTest {
             BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
             openMountScreen(f, SimItemStack.EMPTY);
             SaddleClick.SHIFT.perform(f);
-            PredictionResult controlled = f.rideTick(START, true);
+            PredictionResult controlled = f.rideTick(START, false);
             assertTrue(exact(controlled), describe(controlled));
 
             setSlot(f, 0, SimItemStack.EMPTY);
@@ -199,7 +219,12 @@ class SaddleControlSwitchTest {
 
         double velocity = onGround;
         double z = START.z + velocity;
-        assertExactTick(f, new Vec3(START.x + PATH * 2 / 3, START.y, z), false, "tick 1");
+        // The first controlled travel runs while the path is still active. Its own input is
+        // physical movement; ServerboundMoveVehiclePacket still reports the path's target.
+        assertExactTick(f, START.add(PATH, 0, 0), false, "tick 1");
+        var root = f.player.compensatedEntities.getSelf().getRiding();
+        assertEquals(START.x + PATH * (2.0F / 3.0F), root.clientPhysicalPosition.x, 1e-10);
+        assertEquals(z, root.clientPhysicalPosition.z, 1e-10, "the first input must remain in physical travel");
         velocity = velocity * groundFriction + inAir;
         z += velocity;
         assertExactTick(f, new Vec3(START.x + PATH, START.y, z), true, "tick 2");
@@ -271,31 +296,6 @@ class SaddleControlSwitchTest {
         return List.of(new EntityMetadata.Entry(index, (byte) flags, ByteBuffer.allocate(0)));
     }
 
-    /**
-     * AbstractNautilus#getControllingPassenger needs Mob#isSaddled, whose LivingEntity#isEquippableInSlot reads
-     * AbstractNautilus#canUseSlot: a live, adult, tamed nautilus. Entity data that ends any of those takes control
-     * from the rider without new equipment, so the client stops sending MoveVehicle.
-     */
-    @ParameterizedTest
-    @EnumSource(SaddleSlotLoss.class)
-    void aNautilusThatCanNoLongerUseItsSaddleHandsControlBack(SaddleSlotLoss loss) throws Exception {
-        try (var f = ridden("minecraft:nautilus", false)) {
-            CompensatedVehicleState vehicles = f.player.compensatedEntities.vehicles;
-            PacketEntity nautilus = f.player.compensatedEntities.getEntity(DONKEY);
-            // TamableAnimal's DATA_FLAGS_ID with its tame bit.
-            f.player.compensatedEntities.updateEntityMetadata(DONKEY, horseFlags(18, 0x04));
-            saddle(f);
-            assertTrue(vehicles.mustEchoMoveVehicle(nautilus));
-            f.player.packetStateData.acceptedClientTick += switchWindowTicks();
-            assertFalse(switchWindowOpen(f, DONKEY));
-
-            f.player.compensatedEntities.updateEntityMetadata(DONKEY, loss.entry);
-            assertFalse(((PacketEntityNautilus) nautilus).hasSaddle);
-            assertFalse(vehicles.mustEchoMoveVehicle(nautilus));
-            assertTrue(switchWindowOpen(f, DONKEY));
-        }
-    }
-
     enum SaddleSlotLoss {
         /** AgeableMob's DATA_BABY_ID. */
         BABY(new EntityMetadata.Entry(16, true, ByteBuffer.allocate(0))),
@@ -311,13 +311,25 @@ class SaddleControlSwitchTest {
         }
     }
 
-    /** SkeletonHorse#canUseSlot opens every slot from 1.21.11, so its saddle needs no tamed rider. */
+    /** 1.21.5's Mob#isSaddled is Mob#hasItemInSlot: any item in the slot saddles even an untamed mount. */
     @Test
-    void anUntamedSkeletonHorseTakesItsSaddle() throws Exception {
-        try (var f = ridden("minecraft:skeleton_horse", false)) {
-            saddle(f);
-            assertTrue(controls(f));
-            assertTrue(switchWindowOpen(f, DONKEY));
+    void aV1215SaddleSlotSaddlesWithAnyItem() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_5, ClientVersion.V_1_21_5)) {
+            f.place(START.add(0, 1, 0), Vec3.ZERO);
+            send(
+                    f,
+                    ClientboundPackets.ADD_ENTITY,
+                    new ClientboundAddEntity(
+                            DONKEY, "minecraft:donkey", new Vec3d(START.x, START.y, START.z), 0, 0, 0));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.setPassengers(DONKEY, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            sendSaddle(f, ItemUtil.modelItems().stack("minecraft:stick", 1));
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            PacketEntity donkey = f.player.compensatedEntities.getEntity(DONKEY);
+            assertTrue(((PacketEntityHorse) donkey).hasSaddle);
+            assertTrue(f.player.compensatedEntities.vehicles.mustEchoMoveVehicle(donkey));
         }
     }
 
@@ -541,5 +553,40 @@ class SaddleControlSwitchTest {
                     (InventoryPackets.Equipment) raw);
         }
         event.tasksAfter().forEach(Runnable::run);
+    }
+
+    /**
+     * AbstractNautilus#getControllingPassenger needs Mob#isSaddled, whose LivingEntity#isEquippableInSlot reads
+     * AbstractNautilus#canUseSlot: a live, adult, tamed nautilus. Entity data that ends any of those takes control
+     * from the rider without new equipment, so the client stops sending MoveVehicle.
+     */
+    @ParameterizedTest
+    @EnumSource(SaddleSlotLoss.class)
+    void aNautilusThatCanNoLongerUseItsSaddleHandsControlBack(SaddleSlotLoss loss) throws Exception {
+        try (var f = ridden("minecraft:nautilus", false)) {
+            CompensatedVehicleState vehicles = f.player.compensatedEntities.vehicles;
+            PacketEntity nautilus = f.player.compensatedEntities.getEntity(DONKEY);
+            // TamableAnimal's DATA_FLAGS_ID with its tame bit.
+            f.player.compensatedEntities.updateEntityMetadata(DONKEY, horseFlags(18, 0x04));
+            saddle(f);
+            assertTrue(vehicles.mustEchoMoveVehicle(nautilus));
+            f.player.packetStateData.acceptedClientTick += switchWindowTicks();
+            assertFalse(switchWindowOpen(f, DONKEY));
+
+            f.player.compensatedEntities.updateEntityMetadata(DONKEY, loss.entry);
+            assertFalse(((PacketEntityNautilus) nautilus).hasSaddle);
+            assertFalse(vehicles.mustEchoMoveVehicle(nautilus));
+            assertTrue(switchWindowOpen(f, DONKEY));
+        }
+    }
+
+    /** SkeletonHorse#canUseSlot opens every slot from 1.21.11, so its saddle needs no tamed rider. */
+    @Test
+    void anUntamedSkeletonHorseTakesItsSaddle() throws Exception {
+        try (var f = ridden("minecraft:skeleton_horse", false)) {
+            saddle(f);
+            assertTrue(controls(f));
+            assertTrue(switchWindowOpen(f, DONKEY));
+        }
     }
 }

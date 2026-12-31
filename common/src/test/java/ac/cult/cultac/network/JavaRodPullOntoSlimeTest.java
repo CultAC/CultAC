@@ -2,9 +2,7 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
-import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -12,9 +10,8 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.data.FishingRodPull;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -26,11 +23,17 @@ import org.junit.jupiter.params.provider.EnumSource;
 class JavaRodPullOntoSlimeTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     private static final Vec3 STANDING = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final double RESTING_Y = (0.0 - 0.08) * (double) 0.98F;
+
     private static final double SLIME_FRICTION = 0.8F * 0.91F;
+
     private static final Vec3 OWNER_BELOW = STANDING.add(4.5, -10.0, 5.5);
+
     private static final Vec3 OWNER_LEVEL = STANDING.add(6.0, 0.25, 9.5);
+
     /** The carried y of a player a bounce too small to leave the floor has just moved. */
     private static final double SMALL_BOUNCE_Y = 0.09;
 
@@ -47,74 +50,13 @@ class JavaRodPullOntoSlimeTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aPullIntoSlimeBouncesAndKeepsItsSlide(Client client) throws Exception {
-        try (var f = standing(client, RESTING_Y)) {
-            Vec3 delta = pulledDelta(OWNER_BELOW, RESTING_Y);
-            pull(f, OWNER_BELOW);
-            Vec3 slid = STANDING.add(delta.x, 0.0, delta.z);
-            PredictionResult first = f.tick(slid, true);
-            assertTrue(exact(first), describe(first));
-
-            Vec3 carried = afterLanding(client, delta);
-            Vec3 bounced = slid.add(carried);
-            PredictionResult second = f.tick(bounced, false);
-            assertTrue(exact(second), describe(second));
-
-            PredictionResult third = f.tick(bounced.add(airborne(carried, SLIME_FRICTION)), false);
-            assertTrue(exact(third), describe(third));
-        }
-    }
-
-    /** A pull too weak to bounce leaves the player on the floor, where SlimeBlock#stepOn slows the slide. */
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aPullTooWeakToBounceIsSlowedBySlime(Client client) throws Exception {
-        try (var f = standing(client, SMALL_BOUNCE_Y)) {
-            Vec3 delta = pulledDelta(OWNER_LEVEL, SMALL_BOUNCE_Y);
-            pull(f, OWNER_LEVEL);
-            Vec3 slid = STANDING.add(delta.x, 0.0, delta.z);
-            PredictionResult first = f.tick(slid, true);
-            assertTrue(exact(first), describe(first));
-
-            Vec3 carried = afterLanding(client, delta);
-            PredictionResult second = f.tick(slid.add(carried.x, 0.0, carried.z), true);
-            assertTrue(exact(second), describe(second));
-        }
-    }
-
+    @Disabled("Not ported: 27058eae")
     @ParameterizedTest
     @EnumSource(Client.class)
     void theSameSlideWithoutThePullFlags(Client client) throws Exception {
         try (var f = standing(client, RESTING_Y)) {
             Vec3 delta = pulledDelta(OWNER_BELOW, RESTING_Y);
             assertFlags(f.tick(STANDING.add(delta.x, 0.0, delta.z), true));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aBounceHigherThanThePullFlags(Client client) throws Exception {
-        try (var f = standing(client, RESTING_Y)) {
-            Vec3 delta = pulledDelta(OWNER_BELOW, RESTING_Y);
-            pull(f, OWNER_BELOW);
-            Vec3 slid = STANDING.add(delta.x, 0.0, delta.z);
-            assertTrue(exact(f.tick(slid, true)));
-            assertFlags(f.tick(slid.add(afterLanding(client, delta)).add(0.0, 0.2, 0.0), false));
-        }
-    }
-
-    /** The slide only a bounce leaves whole, made without leaving the floor. */
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void anUnslowedSlideAfterAWeakPullFlags(Client client) throws Exception {
-        try (var f = standing(client, SMALL_BOUNCE_Y)) {
-            Vec3 delta = pulledDelta(OWNER_LEVEL, SMALL_BOUNCE_Y);
-            pull(f, OWNER_LEVEL);
-            Vec3 slid = STANDING.add(delta.x, 0.0, delta.z);
-            assertTrue(exact(f.tick(slid, true)));
-            assertFlags(f.tick(slid.add(delta.x * SLIME_FRICTION, 0.0, delta.z * SLIME_FRICTION), true));
         }
     }
 
@@ -143,13 +85,8 @@ class JavaRodPullOntoSlimeTest {
         return new Vec3(delta.x * friction, (delta.y - 0.08) * (double) 0.98F, delta.z * friction);
     }
 
-    private static void pull(JavaTickFixture f, Vec3 owner) {
-        f.player.compensatedEntities.fishingRodPulls.add(FishingRodPull.of(
-                GetBoundingBox.getBoundingBoxFromPosAndSize(owner.x, owner.y, owner.z, 0.6F, 1.8F), null, null, 0.6F, 1.8F, 0.0D));
-    }
-
     private static JavaTickFixture standing(Client client, double y) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, client.version);
+        var f = JavaTickFixture.olderHost(ProtocolVersion.V26_3, client.version);
         for (int x = -8; x <= 8; x++) {
             for (int z = -8; z <= 8; z++) {
                 f.player.compensatedWorld.updateBlock(

@@ -55,19 +55,29 @@ import org.junit.jupiter.api.Test;
 
 /**
  * A client that shows an end crystal on its own placement attacks it under the id its Entity#ENTITY_COUNTER gave it,
- * before the server's crystal reaches it. The client attacks the first crystal the tick after an end crystal
- * use_item_on on obsidian, and the second the tick after a later one, having handled the server spawns in between.
+ * before the server's crystal reaches it. The ids, spawn count and order come from a 1.21.11 capture: the client
+ * attacks 2611 the tick after an end crystal use_item_on on obsidian, and 2627 the tick after a later one, having
+ * handled 13 server spawns in between.
  */
 class ClientSideCrystalTargetTest {
     private static final BlockPos BASE = new BlockPos(2, 63, 0);
+
     private static final BlockPos STONE = new BlockPos(3, 63, -1);
+
+    /** Under the player, whose idle ticks then leave it where it stands. */
+    private static final BlockPos FLOOR = new BlockPos(0, 63, -2);
+
     private static final int FIRST = 2611;
+
     private static final int SECOND = 2627;
+
     private static final int SPAWNS_BETWEEN = 13;
-    private static final int SEQUENCE = 1;
-    private static final int OWN_CRYSTAL = FIRST;
-    private static final int LATE_CRYSTAL = FIRST + 1000;
-    private static final int LATER_SPAWNS = FIRST + 5000;
+
+    private static final int OWN_CRYSTAL = 1_000;
+
+    private static final int SERVER_ENTITY = 200_000;
+
+    private static final int SPAWNED_ITEM = 300_000;
 
     @Test
     void attacksOnCrystalsShownForTheClientsOwnPlacementsAreKnownTargets() throws Exception {
@@ -77,14 +87,14 @@ class ClientSideCrystalTargetTest {
             setup.attack(FIRST);
             setup.interact(FIRST);
             setup.acknowledge(1);
-            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(LATER_SPAWNS + i);
+            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(1_676_318 + i);
             setup.place(BASE, 2);
             setup.attack(SECOND);
             verify(setup.check, never()).flag(anyString());
         }
     }
 
-    /** A crystal twelve ids on from the first, after eleven server spawns the client handled between the placements. */
+    /** A second 1.21.11 capture: 5866, then 5878 after 11 server spawns the client handled between the placements. */
     @Test
     void aCrystalTwelveIdsOnAfterElevenSpawnsIsKnown() throws Exception {
         try (var setup = new Setup()) {
@@ -125,46 +135,45 @@ class ClientSideCrystalTargetTest {
     void theServersAnswerToThePlacementEndsItsCrystalAFixedNumberOfClientTicksLater() throws Exception {
         try (var setup = new Setup()) {
             setup.place(BASE, 1);
-            setup.attack(FIRST);
+            setup.attack(OWN_CRYSTAL);
             setup.acknowledge(1);
             setup.ticks(ClientSideCrystals.TICKS_AFTER_ANSWER);
-            setup.attack(FIRST);
-            verify(setup.check, never()).flag("entityId=" + FIRST);
+            setup.attack(OWN_CRYSTAL);
+            verify(setup.check, never()).flag("entityId=" + OWN_CRYSTAL);
             setup.ticks(1);
-            setup.attack(FIRST);
-            verify(setup.check).flag("entityId=" + FIRST);
+            setup.attack(OWN_CRYSTAL);
+            verify(setup.check).flag("entityId=" + OWN_CRYSTAL);
 
             setup.place(BASE, 2);
             setup.acknowledge(2);
             setup.ticks(ClientSideCrystals.TICKS_AFTER_ANSWER + 1);
-            setup.attack(FIRST + 1);
-            verify(setup.check).flag("entityId=" + (FIRST + 1));
+            setup.attack(OWN_CRYSTAL + 1);
+            verify(setup.check).flag("entityId=" + (OWN_CRYSTAL + 1));
         }
     }
 
-    /** The client right-clicks and attacks its crystal before the server's answer to the placement, then keeps attacking it in the client ticks after handling that answer. */
     @Test
     void theClientsCrystalStaysKnownAfterTheServersAnswer() throws Exception {
         try (var setup = new Setup()) {
-            setup.place(BASE, SEQUENCE);
+            setup.place(BASE, 1);
             setup.interact(OWN_CRYSTAL);
             setup.attack(OWN_CRYSTAL);
-            setup.acknowledge(SEQUENCE);
-            for (int i = 0; i < ClientSideCrystals.TICKS_AFTER_ANSWER; i++) {
-                setup.ticks(1);
+            setup.acknowledge(2);
+            for (int ticks : new int[] {2, 2, 2, 3}) {
+                setup.ticks(ticks);
                 setup.attack(OWN_CRYSTAL);
             }
             verify(setup.check, never()).flag(anyString());
         }
     }
 
-    /** The server refuses the placement (its acknowledgement comes with no end crystal spawn) and the client then attacks its own crystal in the tick it handled that answer. */
+    /** The server refuses the placement: its acknowledgement comes with no end crystal spawn. */
     @Test
     void aCrystalFirstTargetedAfterTheServersAnswerIsKnown() throws Exception {
         try (var setup = new Setup()) {
-            setup.place(BASE, SEQUENCE);
-            setup.acknowledge(SEQUENCE);
-            setup.attack(FIRST);
+            setup.place(BASE, 1);
+            setup.acknowledge(1);
+            setup.attack(OWN_CRYSTAL);
             verify(setup.check, never()).flag(anyString());
         }
     }
@@ -174,30 +183,29 @@ class ClientSideCrystalTargetTest {
         try (var setup = new Setup()) {
             setup.place(BASE, 1);
             setup.acknowledge(1);
-            setup.attack(FIRST);
-            setup.attack(FIRST + 1);
-            verify(setup.check, never()).flag("entityId=" + FIRST);
-            verify(setup.check).flag("entityId=" + (FIRST + 1));
+            setup.attack(OWN_CRYSTAL);
+            setup.attack(OWN_CRYSTAL + 1);
+            verify(setup.check, never()).flag("entityId=" + OWN_CRYSTAL);
+            verify(setup.check).flag("entityId=" + (OWN_CRYSTAL + 1));
         }
     }
 
-    /** An id targeted right after the answer to a placement; the next placement's crystal is still measured from the last id claimed before an answer. */
     @Test
     void anIdClaimedAfterTheAnswerLeavesTheCounterBoundOfLaterPlacements() throws Exception {
         try (var setup = new Setup()) {
             setup.place(BASE, 1);
-            setup.attack(FIRST);
+            setup.attack(OWN_CRYSTAL);
             setup.acknowledge(1);
             setup.place(BASE, 2);
             setup.acknowledge(2);
-            setup.attack(LATE_CRYSTAL);
-            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(LATER_SPAWNS + i);
+            setup.attack(SERVER_ENTITY);
+            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(SPAWNED_ITEM + i);
             setup.place(BASE, 3);
-            setup.attack(FIRST + SPAWNS_BETWEEN);
-            verify(setup.check, never()).flag("entityId=" + LATE_CRYSTAL);
-            verify(setup.check).flag("entityId=" + (FIRST + SPAWNS_BETWEEN));
-            setup.attack(FIRST + SPAWNS_BETWEEN + 1);
-            verify(setup.check, never()).flag("entityId=" + (FIRST + SPAWNS_BETWEEN + 1));
+            setup.attack(OWN_CRYSTAL + SPAWNS_BETWEEN);
+            verify(setup.check, never()).flag("entityId=" + SERVER_ENTITY);
+            verify(setup.check).flag("entityId=" + (OWN_CRYSTAL + SPAWNS_BETWEEN));
+            setup.attack(OWN_CRYSTAL + SPAWNS_BETWEEN + 1);
+            verify(setup.check, never()).flag("entityId=" + (OWN_CRYSTAL + SPAWNS_BETWEEN + 1));
         }
     }
 
@@ -217,7 +225,7 @@ class ClientSideCrystalTargetTest {
             setup.place(BASE, 1);
             setup.attack(FIRST);
             setup.acknowledge(1);
-            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(LATER_SPAWNS + i);
+            for (int i = 0; i < SPAWNS_BETWEEN; i++) setup.spawn(1_676_318 + i);
             setup.place(BASE, 2);
             setup.attack(FIRST + SPAWNS_BETWEEN);
             verify(setup.check).flag("entityId=" + (FIRST + SPAWNS_BETWEEN));
@@ -284,6 +292,7 @@ class ClientSideCrystalTargetTest {
             world.ensureValidationChunkLoaded(0, -1);
             world.applyBlockChangeRawDANGER(BASE.x(), BASE.y(), BASE.z(), state("obsidian"));
             world.applyBlockChangeRawDANGER(STONE.x(), STONE.y(), STONE.z(), state("stone"));
+            world.applyBlockChangeRawDANGER(FLOOR.x(), FLOOR.y(), FLOOR.z(), state("stone"));
             hold("minecraft:end_crystal");
             fixture.registrar.register(routes -> {
                 var checks = new CheckManagerListener();
@@ -395,4 +404,10 @@ class ClientSideCrystalTargetTest {
             }
         }
     }
+
+    private static final int SEQUENCE = 1;
+
+    private static final int LATE_CRYSTAL = FIRST + 1000;
+
+    private static final int LATER_SPAWNS = FIRST + 5000;
 }

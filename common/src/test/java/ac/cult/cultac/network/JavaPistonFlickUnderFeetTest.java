@@ -12,6 +12,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -23,10 +24,14 @@ import org.junit.jupiter.api.Test;
  */
 class JavaPistonFlickUnderFeetTest {
     private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
+
     private static final BlockPos BASE = new BlockPos(0, FLOOR_Y + 1, 0);
+
     private static final Vec3 ON_THE_PISTON = new Vec3(0.5, FLOOR_Y + 2.0, 0.5);
+
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
+
     private static final Vec3 LIFTED = ON_THE_PISTON.add(0.0, 0.02, 0.0);
 
     @Test
@@ -39,6 +44,7 @@ class JavaPistonFlickUnderFeetTest {
         }
     }
 
+    @Disabled("Not ported: 0e809991")
     @Test
     void aWalkAfterTheLastLiftIsAirborne() throws Exception {
         try (var f = new JavaTickFixture()) {

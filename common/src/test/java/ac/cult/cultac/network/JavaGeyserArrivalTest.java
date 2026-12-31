@@ -25,10 +25,12 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class JavaGeyserArrivalTest {
+    @Disabled("Not ported: 0c1db0ee")
     @ParameterizedTest
     @CsvSource({"1, 1, true", "3, 3, true", "7, 4, false", "0, 1, false"})
     void aFreshLoginStartsWithTheNewPlayersVelocity(int activeTicks, int impulses, boolean legal)

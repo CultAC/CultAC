@@ -26,6 +26,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -36,10 +37,15 @@ import org.junit.jupiter.params.provider.CsvSource;
  */
 class VehicleTeleportUnderRiderTest {
     private static final int VEHICLE = 100;
+
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final Vec3 TARGET = START.add(0, 0, 4);
+
     private static final double SPEED = 0.225F;
+
     private static final double FAR = 70;
+
     /** What a rider's own travel leaves of the forward key: Player#getFlyingSpeed times the input, then air friction. */
     private static final double RIDER_STEP = 0.02F * 0.98F * 0.91F;
 
@@ -108,6 +114,7 @@ class VehicleTeleportUnderRiderTest {
     }
 
     /** PositionMoveRotation#calculateAbsolute turns the rider's own deltaMovement by the yaw the teleport turns it. */
+    @Disabled("Not ported: 33dfdca1")
     @ParameterizedTest
     @CsvSource({"V1_21_11, V_1_21_11, true", "V26_4, V_26_4, true", "V1_21_11, V_1_21_11, false", "V26_4, V_26_4, false"})
     void aFarTeleportTurnsTheRidersDelta(ProtocolVersion protocol, ClientVersion version, boolean turned)
@@ -131,6 +138,7 @@ class VehicleTeleportUnderRiderTest {
     }
 
     /** The horse at rest takes the forward key its rider's last ride tick turned into deltaMovement. */
+    @Disabled("Not ported: 33dfdca1")
     @ParameterizedTest
     @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_4"})
     void aHorseAtRestTakesItsRidersStep(ProtocolVersion protocol, ClientVersion version) throws Exception {

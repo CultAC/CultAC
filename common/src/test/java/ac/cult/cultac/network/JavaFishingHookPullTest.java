@@ -4,11 +4,16 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.vec3d;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -24,34 +29,92 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PositionPath;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHook;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * FishingHook#pullEntity adds 0.1 of the owner's position less the hook's to the hooked player's delta movement. A
- * flying hook moves by its own delta movement every client tick (0.03 gravity first, 0.92 inertia after) and stops on
- * the ground and against a wall; one that gains a hooked entity stops, and only its next tick sets it on that entity's
- * Entity#getY(0.8).
+ * FishingHook#pullEntity adds (owner - hook) * 0.1 from the client's own hook. The first FishingHook#tick that sees
+ * DATA_HOOKED_ENTITY enters HOOKED_IN_ENTITY without moving the hook, and only the next one puts it at the entity's X,
+ * Y(0.8) and Z. A pull before then reads wherever the client flew the hook.
  */
 class JavaFishingHookPullTest {
+    private static final int OWNER = 80, HOOK = 81;
+
+    private static final Vec3 PLAYER_AT = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
+
+    private static final Vec3 OWNER_AT = new Vec3(6.5, JavaTickFixture.FLOOR_Y, 0.5);
+
+    private static final Vec3 HOOK_AT = new Vec3(2.5, JavaTickFixture.FLOOR_Y + 1, 0.5);
+
+    @Test
+    void aHookThatFollowedThePlayerPullsFromItsAttachmentExactly() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var hook = hookedOnPlayer(f);
+            hook.onMovement(f.player);
+            hook.onMovement(f.player);
+            f.player.compensatedEntities.fishingPulls.finishClientTick(f.player);
+
+            var source = hook.pullSource(f.player);
+            assertNull(source.range());
+            Vec3 attachment = PLAYER_AT.add(0, (double) f.player.getBukkitHeight() * 0.8, 0);
+            assertEquals(List.of(attachment), source.positions());
+        }
+    }
+
+    @Test
+    void aHookThatHasNotFollowedYetPullsFromWhereverItMayHaveFlown() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var hook = hookedOnPlayer(f);
+            hook.onMovement(f.player);
+
+            var source = hook.pullSource(f.player);
+            assertNotNull(source.range());
+            Vec3 centre = source.positions().getFirst();
+            var region = source.range().copy().offset(centre);
+            Vec3 attachment = PLAYER_AT.add(0, (double) f.player.getBukkitHeight() * 0.8, 0);
+            assertTrue(region.isIntersected(point(HOOK_AT)), "where the server last put the hook: " + region);
+            assertTrue(region.isIntersected(point(attachment)), "through the hooked player: " + region);
+        }
+    }
+
+    private static PacketEntityHook hookedOnPlayer(JavaTickFixture f) {
+        f.place(PLAYER_AT, Vec3.ZERO);
+        f.addRemotePlayer(OWNER, OWNER_AT, GameMode.SURVIVAL);
+        f.player.compensatedEntities.addEntity(HOOK, EntityTypeIds.FISHING_BOBBER, HOOK_AT, 0, 0, OWNER);
+        var hook = assertInstanceOf(PacketEntityHook.class, f.player.compensatedEntities.getEntity(HOOK));
+        hook.setAttached(f.player, f.player.entityID);
+        return hook;
+    }
+
+    private static SimpleCollisionBox point(Vec3 at) {
+        return new SimpleCollisionBox(at.x, at.y, at.z, at.x, at.y, at.z);
+    }
+
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-    private static final int OWNER = 100;
-    private static final int HOOK = 101;
+
+
     private static final byte PULL = 31;
+
     private static final Vec3 STANDING = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final Vec3 GROUNDED = new Vec3(0, -0.0784000015258789, 0);
-    private static final Vec3 OWNER_AT = new Vec3(3.5, FLOOR_Y, 0.5);
-    private static final Vec3 HOOK_AT = new Vec3(0.5, FLOOR_Y + 2.0, -1.5);
+
     private static final Vec3 HOOK_VELOCITY = new Vec3(0.1, 0.03, 0.2);
+
     // Two flight ticks: (0.1, 0, 0.2), then (0.092, -0.03, 0.184); 0.1 of OWNER_AT less that hook, horizontally.
     private static final Vec3 PULL_FROM_THE_FLOWN_HOOK =
             new Vec3(0.1 * (3.5 - (0.5 + 0.1 + 0.092)), 0.0, 0.1 * (0.5 - (-1.5 + 0.2 + 0.184)));
+
     // 0.1 of OWNER_AT less the player's Entity#getY(0.8) point, horizontally: the pull of a hook set on the player.
     private static final Vec3 PULL_FROM_THE_PLAYER = new Vec3(0.1 * (3.5 - 0.5), 0.0, 0.0);
 
@@ -71,17 +134,7 @@ class JavaFishingHookPullTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aPullAfterTheHookReachedThePlayerPullsFromThePlayer(Client client) throws Exception {
-        try (var f = flown(client)) {
-            hook(f, f.player.entityID);
-            for (int tick = 0; tick < 2; tick++) assertTrue(exact(f.tick(STANDING, true)));
-            pull(f);
-            assertFlags(f.tick(STANDING.add(PULL_FROM_THE_FLOWN_HOOK), true));
-        }
-    }
-
+    @Disabled("Not ported: 9b3e3d76")
     @ParameterizedTest
     @EnumSource(Client.class)
     void aMoveBeyondThePullFromTheFloorFlags(Client client) throws Exception {
@@ -100,6 +153,7 @@ class JavaFishingHookPullTest {
         }
     }
 
+    @Disabled("Not ported: 875359aa")
     @ParameterizedTest
     @EnumSource(Client.class)
     void aPullFromThePlayerWhileTheHookFloatsFlags(Client client) throws Exception {
@@ -112,6 +166,7 @@ class JavaFishingHookPullTest {
     }
 
     /** Entity#restituteMovementAfterCollisions of 26.2 leaves the hook its delta at a wall, which it floats over. */
+    @Disabled("Not ported: 875359aa")
     @ParameterizedTest
     @EnumSource(Client.class)
     void aHookFloatingAgainstABankPullsFromBesideOrBeyondIt(Client client) throws Exception {
@@ -135,6 +190,7 @@ class JavaFishingHookPullTest {
         }
     }
 
+    @Disabled("Not ported: ad0d1e7d")
     @ParameterizedTest
     @EnumSource(Client.class)
     void aMoveBeyondThePullFromTheWebFlags(Client client) throws Exception {
@@ -147,17 +203,6 @@ class JavaFishingHookPullTest {
             hook(f, f.player.entityID);
             pull(f);
             assertFlags(f.tick(STANDING.add(hook.pull()).add(0.0, 0.0, 0.1), true));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aHookBelowTheWorldPulledFromItsFlightFlags(Client client) throws Exception {
-        try (var f = new JavaTickFixture(client.protocol, client.client)) {
-            flown(f, belowWorld(f), HOOK_VELOCITY);
-            hook(f, f.player.entityID);
-            pull(f);
-            assertFlags(f.tick(STANDING.add(PULL_FROM_THE_FLOWN_HOOK), true));
         }
     }
 

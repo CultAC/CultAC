@@ -61,7 +61,6 @@ public class GeyserInventoryActionsTest {
         transactions.set(player, new AtomicInteger());
         player.compensatedEntities = new CompensatedEntities(player);
         when(player.getInventory()).thenReturn(new CompensatedInventory(player));
-        when(player.isBedrockMovement()).thenReturn(true);
         return player;
     }
 
@@ -73,6 +72,17 @@ public class GeyserInventoryActionsTest {
         when(inventory.getItem(anyInt())).thenReturn(GeyserItemStack.EMPTY);
         when(inventory.getCursor()).thenReturn(GeyserItemStack.EMPTY);
         return session;
+    }
+
+    @Test
+    public void unchangedGeyserSlotsDoNotOverwriteCompensatedState() throws Exception {
+        var player = player();
+        var session = session();
+        player.getInventory().inventory.getSlot(9).set(ItemUtil.modelItems().stack("minecraft:diamond_sword", 1));
+        GeyserInventoryActions.translate(session, player, new MobEquipmentPacket(), () -> {});
+        assertEquals(
+                ItemUtil.modelItems().item("minecraft:diamond_sword"),
+                player.getInventory().inventory.getSlot(9).getItem().getItem());
     }
 
     @Test
@@ -149,6 +159,27 @@ public class GeyserInventoryActionsTest {
             assertEquals(0, packet.getItemStackRequest().getActions().length);
             assertTrue(packet.getInputData().contains(PlayerAuthInputData.PERFORM_ITEM_STACK_REQUEST));
         });
+    }
+
+    @Test
+    public void creativeRequestsNeedBothModelsInCreative() throws Exception {
+        var player = player();
+        var session = session();
+        var request = creativeElytraRequest(5);
+
+        player.gamemode = GameMode.CREATIVE;
+        var stale = requests(request);
+        GeyserInventoryActions.translate(session, player, stale, () -> {});
+        assertEquals(0, stale.getRequests().get(0).getActions().length);
+
+        when(session.getGameMode()).thenReturn(org.geysermc.mcprotocollib.protocol.data.game.entity.player.GameMode.CREATIVE);
+        var creative = requests(request);
+        GeyserInventoryActions.translate(session, player, creative, () -> {});
+        assertSame(request, creative.getRequests().get(0));
+
+        var unbound = requests(request);
+        GeyserInventoryActions.rejectCreativeRequests(session, null, unbound);
+        assertEquals(0, unbound.getRequests().get(0).getActions().length);
     }
 
     @Test

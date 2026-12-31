@@ -18,7 +18,6 @@ import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
-import ac.cult.cultac.checks.impl.visibility.AttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.AttackPlayerVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
@@ -28,11 +27,8 @@ import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.EntityPositionPath;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
-import ac.cult.cultac.player.ClientVersionFixtures;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -56,7 +52,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -66,6 +61,8 @@ import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
@@ -73,7 +70,7 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import java.nio.ByteBuffer;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -83,15 +80,61 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import java.util.function.ObjIntConsumer;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 class ReachInteractionRangeTest {
     // ServerPlayer#CREATIVE_ENTITY_INTERACTION_RANGE_MODIFIER
     private static final AttributeModifier CREATIVE =
             new AttributeModifier("minecraft:creative_mode_entity_range", 2.0, AttributeModifier.Operation.ADD_VALUE);
+    private static final String REACH = "{\"max_reach\":4.5,\"hitbox_margin\":0.125}";
     private static final String SPEAR = "{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}";
+
+    @Test
+    void attacksAreBoundedByTheEntityInteractionRangeAttribute() throws Exception {
+        try (var setup = new Setup()) {
+            assertFalse(setup.attack(2.5));
+            assertTrue(setup.attack(3.5));
+            setup.self().entityInteractionRange.replace(4.5, List.of());
+            assertFalse(setup.attack(3.5));
+            assertTrue(setup.attack(5.0));
+        }
+    }
+
+    @Test
+    void creativeReachComesFromTheServerModifierNotTheGameMode() throws Exception {
+        try (var setup = new Setup()) {
+            setup.player.gamemode = GameMode.CREATIVE;
+            setup.self().onGameModeChange(true);
+            assertTrue(setup.attack(4.5));
+            setup.self().entityInteractionRange.replace(3.0, List.of(CREATIVE));
+            assertFalse(setup.attack(4.5));
+            assertTrue(setup.attack(5.5));
+        }
+    }
+
+    @Test
+    void gameModeChangesKeepTheAttributeAndRespawnsDropOnlyModifiers() throws Exception {
+        try (var setup = new Setup()) {
+            setup.self().entityInteractionRange.replace(6.0, List.of(CREATIVE));
+            setup.self().onGameModeChange(false);
+            assertEquals(8.0, setup.self().getEntityInteractionRange());
+            setup.self().onRespawn(true, false);
+            assertEquals(8.0, setup.self().getEntityInteractionRange());
+            setup.self().onRespawn(false, false);
+            assertEquals(6.0, setup.self().getEntityInteractionRange());
+        }
+    }
+
+    @Test
+    void mainHandAttackRangeReplacesTheAttributeLimit() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("{\"max_reach\":6,\"hitbox_margin\":0.3}");
+            assertFalse(setup.attack(6.2));
+            assertTrue(setup.attack(6.5));
+            setup.self().entityInteractionRange.replace(10.0, List.of());
+            assertTrue(setup.attack(6.5));
+        }
+    }
 
     @Test
     void itemRaysHitWithinTheHitboxMargin() throws Exception {
@@ -104,11 +147,63 @@ class ReachInteractionRangeTest {
     }
 
     @Test
+    void anAttackBeyondReachInPlainSightIsPlayerReachsToFlag() throws Exception {
+        try (var setup = new Setup()) {
+            Check visibility = setup.player.checkManager.getCheck(AttackPlayerVisibility.class);
+            visibility.setEnabled(true);
+            var plain = setup.routedAttack(3.7);
+            assertEquals(List.of("PlayerReach"), plain.flagged());
+            assertTrue(plain.cancelled(), "PlayerReach cancels it");
+            assertEquals(0, visibility.violations);
+            setup.wall();
+            var walled = setup.routedAttack(3.7);
+            assertEquals(List.of("PlayerReach"), walled.flagged(), "Beyond every pick range reach owns it");
+            assertTrue(walled.cancelled(), "PlayerReach cancels it");
+            assertEquals(0, visibility.violations);
+            var near = setup.routedAttack(2.5);
+            assertEquals(List.of(), near.flagged(), "Visibility cancels an attack through blocks");
+            assertTrue(near.cancelled());
+            assertEquals(1, visibility.violations);
+        }
+    }
+
+    @Test
+    void anotherSelectionsItemRangeKeepsAnAttackThroughBlocksWithVisibility() throws Exception {
+        try (var setup = new Setup()) {
+            Check visibility = setup.player.checkManager.getCheck(AttackPlayerVisibility.class);
+            visibility.setEnabled(true);
+            setup.hold(0, "{\"min_reach\":2,\"max_reach\":4.5,\"hitbox_margin\":0.125}");
+            setup.hold(1, null);
+            setup.tickEnd();
+            setup.wall();
+            // Within the held weapon's range, beyond the hand's: the hotbar switch keeps both selections this tick.
+            setup.selectSlot(1);
+            var routed = setup.routedAttack(3.5);
+            assertTrue(routed.cancelled(), "The weapon's selection reaches it and every ray is blocked");
+            assertEquals(List.of(), routed.flagged());
+            assertEquals(1, visibility.violations);
+        }
+    }
+
+    @Test
+    void aDisabledReachLeavesTheDistanceToVisibility() throws Exception {
+        try (var setup = new Setup()) {
+            Check visibility = setup.player.checkManager.getCheck(AttackPlayerVisibility.class);
+            visibility.setEnabled(true);
+            setup.player.checkManager.getCheck(PlayerReach.class).setEnabled(false);
+            var routed = setup.routedAttack(3.7);
+            assertTrue(routed.cancelled());
+            assertEquals(1, visibility.violations);
+        }
+    }
+
+    @Test
     void aLowTargetOnlyTheEyeInsideGrassReachesStaysWithVisibility() throws Exception {
         for (String mode : new String[] {"plain", "grass", "grass+wall"}) {
             try (var setup = new Setup()) {
                 Check visibility = setup.player.checkManager.getCheck(AttackPlayerVisibility.class);
                 visibility.setEnabled(true);
+                setup.crawl();
                 // LocalPlayer#pick's block clip from the crawling eye inside the grass outline hits the grass.
                 if (!mode.equals("plain")) setup.block(0, 64, -2, "short_grass");
                 if (mode.endsWith("wall")) for (int y = 58; y <= 68; y++) setup.block(0, y, 0, "stone");
@@ -128,6 +223,85 @@ class ReachInteractionRangeTest {
     }
 
     @Test
+    void aStandingAttackerIsNotMeasuredFromTheCrouchingEye() throws Exception {
+        try (var setup = new Setup()) {
+            setup.look(0, 0, 11.5F, 0, 11.5F);
+            // Box y 62.9..64.7 with its near face 2.9 ahead: the look reaching its top edge from the crouching eye
+            // passes over it standing.
+            var routed = setup.routedAttack(EntityTypeIds.PLAYER, new Vec3(.5, 62.9, 1.7));
+            assertTrue(routed.cancelled());
+            assertEquals(List.of("PlayerHitboxes"), routed.flagged());
+        }
+    }
+
+    @Test
+    void aSneakingAttackerIsMeasuredFromTheCrouchingEye() throws Exception {
+        try (var setup = new Setup()) {
+            setup.player.isSneaking = true;
+            setup.player.refreshPlayerPose();
+            assertEquals(Pose.CROUCHING, setup.player.pose);
+            setup.look(0, 0, 11.5F, 0, 11.5F);
+            var routed = setup.routedAttack(EntityTypeIds.PLAYER, new Vec3(.5, 62.9, 1.7));
+            assertFalse(routed.cancelled());
+            assertEquals(List.of(), routed.flagged());
+        }
+    }
+
+    @Test
+    void anAttackKeepsTheEyeOfThePoseItWasSentFrom() throws Exception {
+        try (var setup = new Setup()) {
+            setup.crawl();
+            int id = setup.addTarget(EntityTypeIds.PLAYER, new Vec3(.5, 62.7, 1.7));
+            var routed = setup.routedAttack(id, () -> setup.player.refreshPlayerPose(Pose.STANDING));
+            assertFalse(routed.cancelled());
+            assertEquals(List.of(), routed.flagged());
+        }
+    }
+
+    @Test
+    void anInexactTargetBehindAWallJustBeyondItsPhysicalBoxStaysCancelled() throws Exception {
+        for (boolean walled : new boolean[] {false, true}) {
+            for (double face : new double[] {3.01, 3.025, 3.04}) {
+                try (var setup = new Setup()) {
+                    Check visibility = setup.player.checkManager.getCheck(AttackPlayerVisibility.class);
+                    visibility.setEnabled(true);
+                    if (walled) for (int y = 60; y <= 68; y++) setup.block(0, y, 0, "stone");
+                    int id = setup.addTarget(EntityTypeIds.PLAYER, new Vec3(.5, 64, -1.5 + face + .3));
+                    setup.player.compensatedEntities.getEntity(id).markPositionInexact();
+                    var routed = setup.routedAttack(id);
+                    String at = "face=" + face + " wall=" + walled;
+                    if (face > 3.03) {
+                        // The reach box, 0.03125 larger, is beyond range from every eye.
+                        assertEquals(List.of("PlayerReach"), routed.flagged(), at);
+                        assertTrue(routed.cancelled(), at);
+                        assertEquals(0, visibility.violations, at);
+                    } else if (walled) {
+                        assertEquals(List.of(), routed.flagged(), at);
+                        assertTrue(routed.cancelled(), at);
+                        assertEquals(1, visibility.violations, at);
+                    } else {
+                        assertEquals(List.of(), routed.flagged(), at);
+                        assertFalse(routed.cancelled(), "In sight and within reach of the reach box: " + at);
+                        assertEquals(0, visibility.violations, at);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void itemRaysLookWithTheYawTheLastTickEndedWith() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("{\"max_reach\":4.5,\"hitbox_margin\":0.125}");
+            setup.look(0, 0, -30, 90, 0);
+            assertFalse(setup.attack(4.0));
+            assertTrue(setup.attack(4.8));
+            setup.look(90, 0, -30, 90, 0);
+            assertTrue(setup.attack(4.0));
+        }
+    }
+
+    @Test
     void itemHitsNearerThanTheMinimumReachFlag() throws Exception {
         try (var setup = new Setup()) {
             setup.hold("{\"min_reach\":2,\"max_reach\":4.5,\"hitbox_margin\":0.125}");
@@ -136,6 +310,81 @@ class ReachInteractionRangeTest {
             setup.player.gamemode = GameMode.CREATIVE;
             setup.hold("{\"min_creative_reach\":1,\"max_reach\":4.5,\"hitbox_margin\":0.125}");
             assertFalse(setup.attack(1.0));
+        }
+    }
+
+    @Test
+    void piercingWeaponsGrantNoItemReach() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("{\"max_reach\":4.5,\"hitbox_margin\":0.125}");
+            assertFalse(setup.attack(4.5));
+            setup.hold(Map.of(
+                    "minecraft:attack_range",
+                    JsonParser.parseString("{\"max_reach\":4.5,\"hitbox_margin\":0.125}"),
+                    "minecraft:piercing_weapon",
+                    JsonParser.parseString("{}")));
+            assertTrue(setup.attack(4.5));
+            assertFalse(setup.attack(2.5));
+        }
+    }
+
+    @Test
+    void itemRaysTraceBackFromAMinimumBeyondTheMaximum() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}");
+            assertFalse(setup.attack(4.1));
+            assertTrue(setup.attack(5.1));
+        }
+    }
+
+    @Test
+    void knownMovementAlongTheLookShortensAReversedItemRay() throws Exception {
+        // ProjectileUtil#getHitEntitiesAlong: from 5 looks back to 4 plus the .5 the last tick left along the look.
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}");
+            assertEquals(.5, setup.drift(.55), 1.0E-3);
+            assertEquals(List.of(), setup.attackAlong(0, 4.1, 0));
+        }
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}");
+            setup.drift(.55);
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 3.6, 0));
+        }
+    }
+
+    @Test
+    void knownMovementAlongTheLookFlipsAReversedItemRayForward() throws Exception {
+        // From 4.5 to 4 plus .6 along the look runs forward to 4.6, entering a box at 4.55 but not one at 4.8.
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":4.5,\"max_reach\":4,\"hitbox_margin\":1}");
+            assertEquals(.6, setup.drift(.66), 1.0E-3);
+            assertEquals(List.of(), setup.attackAlong(0, 4.55, 0));
+        }
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":4.5,\"max_reach\":4,\"hitbox_margin\":1}");
+            setup.drift(.66);
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 4.8, 0));
+        }
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":4.5,\"max_reach\":4,\"hitbox_margin\":1}");
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 4.55, 0));
+        }
+    }
+
+    @Test
+    void aMotionHandledBeforeThePickReplacesTheKnownMovement() throws Exception {
+        // ClientPacketListener#handleSetEntityMotion sets the delta movement to 1 along the look: from 5 to 4 plus 1.
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}");
+            assertEquals(0, setup.drift(0));
+            setup.motion(1);
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 4.1, 0));
+        }
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}");
+            setup.drift(1.0989);
+            setup.motion(0);
+            assertEquals(List.of(), setup.attackAlong(0, 4.1, 0));
         }
     }
 
@@ -163,6 +412,26 @@ class ReachInteractionRangeTest {
     }
 
     @Test
+    void anExplosionAddsToTheMotionBeforeItAndAMotionReplacesTheExplosionBeforeIt() throws Exception {
+        // ClientPacketListener#handleAddEntityMotion adds .5 to the motion's .5: from 5 to 4 plus 1 leaves no segment.
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}");
+            setup.drift(0);
+            setup.motion(.5);
+            setup.explosion(.5);
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 4.1, 0));
+        }
+        // The motion after the push sets .5: from 5 back to 4.5 enters the box at 4.7.
+        try (var setup = new Setup()) {
+            setup.hold("{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}");
+            setup.drift(0);
+            setup.explosion(.5);
+            setup.motion(.5);
+            assertEquals(List.of(), setup.attackAlong(0, 4.1, 0));
+        }
+    }
+
+    @Test
     void oneFlushPingProvingAMotionAndAnExplosionKeepsTheirWireOrder() throws Exception {
         // ClientPacketListener handles the bundle in wire order: the push after the motion adds to it, from 5 to 4
         // plus 1 leaving no segment.
@@ -178,6 +447,30 @@ class ReachInteractionRangeTest {
             setup.drift(0);
             setup.sharedFlush(false, .5, .5);
             assertEquals(List.of(), setup.attackAlong(0, 4.1, 0));
+        }
+    }
+
+    @Test
+    void anAttackBeforeTheFirstTickAfterARespawnIsCancelledAfterAMotionAndAnUnloadedTickEnd() throws Exception {
+        try (var setup = new Setup()) {
+            setup.respawnFacing(0, SPEAR);
+            setup.motion(1);
+            setup.unloadedTickEnd();
+            setup.playerLoaded();
+            Vec3 to = new Vec3(setup.player.x, setup.player.y, setup.player.z + 1);
+            setup.assertCancelledAlong(0, 4.1, () -> {
+                setup.move(to);
+                setup.loadedTickEnd();
+            });
+            var result = setup.player.checkManager.getSimulationProcessor().getLastPrediction();
+            assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
+            // The first travel leaves the motion times the air drag .91: from 5 back to 4.91, past a box from 4.1 to
+            // 4.7.
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 4.1, () -> setup.fall(1)));
+            result = setup.exactTickAfter(result);
+            // The second leaves .91 of that: from 5 back to 4.17, inside a box from 4.5 to 5.1.
+            assertEquals(List.of(), setup.attackAlong(0, 4.5, () -> setup.fall(2)));
+            setup.exactTickAfter(result);
         }
     }
 
@@ -198,6 +491,72 @@ class ReachInteractionRangeTest {
     }
 
     @Test
+    void anAttackInThePlayerLoadedTickIsCancelled() throws Exception {
+        // Minecraft#tick sends ServerboundPlayerLoadedPacket before handleKeybinds and the LocalPlayer's first tick.
+        try (var setup = new Setup()) {
+            setup.respawnFacing(0, REACH);
+            setup.unloadedTickEnd();
+            setup.playerLoaded();
+            setup.assertCancelledAlong(0, 4.0, () -> {
+                setup.rotate(0);
+                setup.loadedTickEnd();
+            });
+            assertEquals(List.of(), setup.attackAlong(0, 4.0, 0));
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 4.8, 0));
+        }
+    }
+
+    @Test
+    void theRetainedViewHitIsBoundedByTheItemSelectedAfterThePick() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold(0, null);
+            setup.hold(1, "{\"min_reach\":2,\"max_reach\":4.5,\"hitbox_margin\":0.125}");
+            setup.rotate(90);
+            setup.tickEnd();
+            setup.selectSlot(1);
+            assertEquals(1, setup.player.getInventory().inventory.selected);
+            assertEquals(List.of("PlayerReach"), setup.attackAhead(1.7, 0));
+            assertEquals(List.of(), setup.attackAhead(2.1, 0));
+        }
+    }
+
+    @Test
+    void aTargetMovingAwayPastTheMinimumReachIsJudgedAtItsFarthestPosition() throws Exception {
+        try (var setup = new Setup()) {
+            setup.standOnAFloor();
+            setup.hold(0, null);
+            setup.hold(1, "{\"min_reach\":2,\"max_reach\":4.5,\"hitbox_margin\":0.125}");
+            setup.rotate(90);
+            setup.tickEnd();
+            setup.selectSlot(1);
+            assertEquals(List.of(), setup.attackAhead(1.5, .6, 0));
+            assertEquals(List.of("PlayerReach"), setup.attackAhead(1, .2, 0));
+        }
+    }
+
+    @Test
+    void aMarginOnlyHitIsJudgedAtTheFarthestCornerOfTheTargetBoxes() throws Exception {
+        try (var setup = new Setup()) {
+            setup.standOnAFloor();
+            setup.hold(0, "{\"max_reach\":4.5,\"hitbox_margin\":0.125}");
+            setup.hold(1, "{\"min_reach\":2,\"max_reach\":4.5,\"hitbox_margin\":0.125}");
+            setup.rotate(0);
+            setup.tickEnd();
+            assertEquals(List.of(), setup.attackAheadSelecting(.4, 1.5, .6, 1));
+            setup.selectSlot(0);
+            setup.tickEnd();
+            assertEquals(List.of(), setup.attackAheadSelecting(.4, 1.5, 0, 1));
+        }
+    }
+
+    @Test
+    void aCrouchingTargetBelowTheAttackerKeepsItsLegalMinimumReach() throws Exception {
+        try (var setup = new Setup()) {
+            assertEquals(List.of(), setup.attackBelow(EntityPose.CROUCHING));
+        }
+    }
+
+    @Test
     void aStandingTargetBelowTheAttackerHitTooCloseFlagsTheMinimumReach() throws Exception {
         try (var setup = new Setup()) {
             assertEquals(List.of("PlayerReach"), setup.attackBelow(EntityPose.STANDING));
@@ -212,70 +571,6 @@ class ReachInteractionRangeTest {
     }
 
     @Test
-    void aShulkerMovedAfterItShrankHasItsNewBoxAtOnce() throws Exception {
-        for (var version : List.of(
-                ProtocolVersion.V1_21_11,
-                ProtocolVersion.V26_1,
-                ProtocolVersion.V26_2,
-                ProtocolVersion.V26_3,
-                ProtocolVersion.V26_4)) {
-            try (var setup = new Setup(version)) {
-                Check visibility = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
-                visibility.setEnabled(true);
-                int id = setup.scaledAt(EntityTypeIds.SHULKER, new Vec3(.5, 65, 3.5), 3);
-                setup.answeredScale(id, 1);
-                setup.bundledPositionSync(id, new Vec3(.5, 65, 2.5));
-                assertEquals(true, setup.routedAttack(id).cancelled(), version::toString);
-                assertEquals(1, visibility.violations, version::toString);
-            }
-        }
-    }
-
-    @Test
-    void dataWhoseHandlerSizesTheEntityAppliesItsScaleAtOnce() throws Exception {
-        for (var version : List.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3)) {
-            try (var setup = new Setup(version)) {
-                int state = version == ProtocolVersion.V1_21_11 ? 17 : 18;
-                assertEquals(2F, setup.sizeAfterData("shulker", 16, Direction.UP));
-                assertEquals(1F, setup.sizeAfterData("shulker", 17, (byte) 0));
-                assertEquals(2F, setup.sizeAfterData("sniffer", state, 0));
-                assertEquals(1F, setup.sizeAfterData("sniffer", state + 1, 0));
-                assertEquals(2F, setup.sizeAfterData("salmon", 17, 0));
-                assertEquals(1F, setup.sizeAfterData("salmon", 16, false));
-            }
-        }
-    }
-
-    @Test
-    void aClientWithoutTickEndsMayShowEitherSizeUntilItsNextKnownTick() throws Exception {
-        for (double[] change : new double[][] {{1, 2}, {2, 1}}) {
-            try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
-                int id = setup.scaledAhead(3.5, change[0]);
-                ClientVersionFixtures.setClientVersion(setup.player, ClientVersion.V_1_21);
-                setup.answeredScale(id, change[1]);
-                assertEquals(List.of(), setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
-                assertEquals(
-                        change[1] == 2 ? List.of() : List.of("PlayerReach"),
-                        setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ProtocolVersion.class,
-            names = {"V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
-    void aRidersOwnScaleReachesThePickEyeOnlyAfterTheClientTicks(ProtocolVersion version) throws Exception {
-        try (var setup = new Setup(version)) {
-            setup.board(0);
-            setup.selfScale(2);
-            assertEquals(1F, setup.player.pickEyeScale());
-            setup.tickEnd();
-            assertEquals(2F, setup.player.pickEyeScale());
-        }
-    }
-
-    @Test
     void aMarginHitFromInsideTheGrownTargetBoxesIsJudgedAtItsFarthestProjection() throws Exception {
         try (var setup = new Setup()) {
             setup.standOnAFloor();
@@ -284,6 +579,18 @@ class ReachInteractionRangeTest {
             setup.rotate(0);
             setup.tickEnd();
             assertEquals(List.of(), setup.attackSelecting(new Vec3(0, 0, 3), new Vec3(1.1, 0, .5), 1, 0));
+        }
+    }
+
+    @Test
+    void aRayStartingWithinTheMarginPastEveryTargetBoxMisses() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold(0, "{\"min_reach\":2,\"max_reach\":4.5,\"hitbox_margin\":1}");
+            setup.hold(1, "{\"min_reach\":2,\"max_reach\":4.5,\"hitbox_margin\":1}");
+            setup.rotate(0);
+            setup.tickEnd();
+            assertEquals(
+                    List.of("PlayerHitboxes"), setup.attackSelecting(new Vec3(1, 0, 2.3), new Vec3(0, 0, 0), 1, 0));
         }
     }
 
@@ -313,6 +620,64 @@ class ReachInteractionRangeTest {
         }
     }
 
+    @Test
+    void firstBoatMountsTurnTheHeadToTheBoat() throws Exception {
+        try (var setup = new Setup()) {
+            setup.hold("{\"max_reach\":4.5,\"hitbox_margin\":0.125}");
+            setup.rotate(0);
+            setup.tickEnd();
+            setup.board(90);
+            assertEquals(List.of(), setup.attackAlong(90, 4.0, 90));
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(90, 4.8, 90));
+            setup.rotate(0);
+            setup.tickEnd();
+            setup.board(90);
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(90, 4.0, 0));
+        }
+    }
+
+    @Test
+    void aNewLocalPlayerIsJudgedWithTheHeadYawOfItsFirstTick() throws Exception {
+        // LivingEntity's constructor head yaw, between 0 and 2*PI degrees, holds only until the first tick.
+        try (var setup = new Setup()) {
+            setup.standOnAFloor();
+            setup.respawnFacing(90, REACH);
+            setup.unloadedTickEnd();
+            setup.playerLoaded();
+            setup.assertCancelledAlong(3, 4.0, () -> {
+                setup.rotate(90);
+                setup.loadedTickEnd();
+            });
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(3, 4.0, 90));
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAlong(20, 4.0, 90));
+            assertEquals(List.of(), setup.attackAlong(90, 4.0, 90));
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(90, 4.8, 90));
+        }
+    }
+
+    @Test
+    void playerAndEntityTargetsFlagTheirOwnReachAndHitboxChecks() throws Exception {
+        try (var setup = new Setup()) {
+            assertEquals(List.of("PlayerReach"), setup.attack(EntityTypeIds.PLAYER, .5, 3.5));
+            assertEquals(List.of("EntityReach"), setup.attack(EntityTypeIds.ZOMBIE, .5, 3.5));
+            assertEquals(List.of(), setup.attack(EntityTypeIds.ZOMBIE, .5, 2.5));
+            assertEquals(List.of("PlayerHitboxes"), setup.attack(EntityTypeIds.PLAYER, 2.5, 2.0));
+            assertEquals(List.of("EntityHitboxes"), setup.attack(EntityTypeIds.ZOMBIE, 2.5, 2.0));
+        }
+    }
+
+    // A Java client holds a target moved only by proven movements exactly where the server tracks it.
+    @Test
+    void aTargetMovedOnlyByBundledMovementsIsJudgedWithoutAMargin() throws Exception {
+        try (var setup = new Setup()) {
+            setup.standOnAFloor();
+            assertFalse(setup.attack(2.99));
+            assertTrue(setup.attack(3.01));
+            assertEquals(List.of(), setup.attackAfter(2.99, entity -> setup.moveAwayAndBack(entity, 4)));
+            assertEquals(List.of("EntityReach"), setup.attackAfter(3.01, entity -> setup.moveAwayAndBack(entity, 4)));
+        }
+    }
+
     // A folded queue samples the client's interpolation only approximately.
     @Test
     void aTargetWhoseQueueFoldedKeepsTheMargin() throws Exception {
@@ -333,16 +698,141 @@ class ReachInteractionRangeTest {
         }
     }
 
+    @Test
+    void aProvenSelfScaleReachesThePickEyeOnlyAfterTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(2F, setup.player.dimensionScale);
+            setup.selfScale(1);
+            assertEquals(1F, setup.player.getScale());
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aSelfScaleTheClientTickedThroughMovesThePickEye() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            setup.selfScale(1);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(1F, setup.player.dimensionScale);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aGrownSelfScaleReachesThePickEyeOnlyAfterTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            setup.selfScale(2);
+            assertEquals(1F, setup.player.dimensionScale);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
+            assertEquals(2F, setup.player.dimensionScale);
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aGrownSelfScaleReachesAHoveringPickEyeOnceTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.hover();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(2F, setup.player.dimensionScale);
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aGrownSelfScaleMissesAHoveringPickEyeBeforeTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.hover();
+            setup.selfScale(2);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aShrunkSelfScaleLowersAHoveringPickEyeOnceTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(2F, setup.player.dimensionScale);
+            setup.hover();
+            setup.selfScale(1);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(1F, setup.player.dimensionScale);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aShrunkSelfScaleKeepsAHoveringPickEyeBeforeTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            setup.hover();
+            setup.selfScale(1);
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
     private static void snapAwayAndBack(Setup setup, PacketEntity entity) {
         setup.moveAwayAndBack(entity, 2);
         Vec3 at = entity.newPacketLocation.targetPosition();
-        setup.bundledPositionSync(entity.getEntityId(), at.add(100, 0, 0));
-        setup.bundledPositionSync(entity.getEntityId(), at);
+        setup.positionSync(entity.getEntityId(), at.add(100, 0, 0));
+        setup.positionSync(entity.getEntityId(), at);
         setup.moveAwayAndBack(entity, 2);
+    }
+
+    // The client sets a far teleport's position at once, where the model interpolates toward it.
+    @Test
+    void aTargetTeleportedAwayAndBackKeepsTheMargin() throws Exception {
+        try (var setup = new Setup()) {
+            setup.bind();
+            int id = 101;
+            double z = 3.01 - 1.2;
+            setup.player.compensatedEntities.addEntity(id, EntityTypeIds.ZOMBIE, new Vec3(.5, 64, z), 0, 0, 0);
+            setup.teleport(id, new Vec3(.5, 64, z + 100));
+            setup.teleport(id, new Vec3(.5, 64, z - .02));
+            assertEquals(List.of(), setup.attackEntity(id, EntityTypeIds.ZOMBIE, () -> {}));
+        }
     }
 
     private static final List<ProtocolVersion> CODEC_BASE_VERSIONS =
             List.of(ProtocolVersion.MODEL, ProtocolVersion.V26_3, ProtocolVersion.V1_21_4);
+
+    // ClientPacketListener#handleTeleportEntity places the entity and keeps the base relative moves decode from.
+    @Test
+    void aRelativeMoveAfterATeleportDecodesFromTheBaseTheTeleportKept() throws Exception {
+        List<String> failures = new ArrayList<>();
+        for (ProtocolVersion version : CODEC_BASE_VERSIONS) {
+            try (var setup = new Setup(version)) {
+                int id = setup.spawn(new Vec3(.5, 64, 1));
+                setup.teleport(id, new Vec3(10.5, 64, 1));
+                setup.moveRelative(id, 0, 0, 1024);
+                PacketEntity entity = setup.player.compensatedEntities.getEntity(id);
+                Vec3 target = entity.newPacketLocation.targetPosition();
+                if (!target.equals(new Vec3(.5, 64, 1.25))) failures.add(version + ": " + target);
+            }
+        }
+        assertEquals(List.of(), failures);
+    }
 
     // The move lands a quarter block past the spawn, half a block beyond reach, though the teleport placed it in reach.
     @Test
@@ -353,7 +843,24 @@ class ReachInteractionRangeTest {
                         new Vec3(.5, 64, 2.05), (setup, id) -> {}, new Vec3(.5, 64, .8), List.of("EntityReach")));
     }
 
-    // From 1.21.5 a snap keeps the teleport's owed steps, which carry the zombie out of reach; before it, the zombie
+    // ClientPacketListener#handleEntityPositionSync sets the base that later teleports keep.
+    @Test
+    void aPositionSyncAfterATeleportResetsTheBase() throws Exception {
+        assertEquals(
+                List.of(),
+                teleportThenMoveFlags(
+                        new Vec3(.5, 64, 5.3),
+                        (setup, id) -> {
+                            setup.teleport(id, new Vec3(.5, 64, 8.3));
+                            // The teleport's steps end first; a sync landing on steps still owed would send the
+                            // zombie back along them.
+                            for (int tick = 0; tick < 6; tick++) setup.tickEnd();
+                            setup.sendPositionSync(id, new Vec3(.5, 64, 1.3));
+                            setup.pongThrough(setup.player.lastTransactionSent.get() + 1);
+                        },
+                        new Vec3(.5, 64, 11.3),
+                        List.of()));
+    }
 
     // ViaBackwards 26.3->26.2 sums a stepped move into the one delta handleMoveEntity decodes from the kept base.
     @Test
@@ -369,6 +876,19 @@ class ReachInteractionRangeTest {
                         (setup, id) -> setup.teleport(id, new Vec3(.5, 64, 10)),
                         steps,
                         new Vec3(.5, 64, 1.25)));
+    }
+
+    // ItemFrame#recalculateBoundingBox syncs the base on the Entity#setPos a hanging entity's teleport reaches.
+    @Test
+    void aRelativeMoveAfterAnItemFrameTeleportDecodesFromTheTeleport() throws Exception {
+        assertEquals(
+                List.of(),
+                trackedAfterAMove(
+                        () -> new Setup(ProtocolVersion.MODEL),
+                        "minecraft:item_frame",
+                        (setup, id) -> setup.teleport(id, new Vec3(.5, 64, 10)),
+                        new EntityDelta.Linear((short) 0, (short) 0, (short) 1024),
+                        new Vec3(.5, 64, 10.25)));
     }
 
     // ClientPacketListener#handleMinecartAlongTrack only queues lerp steps.
@@ -427,6 +947,37 @@ class ReachInteractionRangeTest {
         return failures;
     }
 
+    // A client that received an earlier movement late can be within 64 blocks of a sync the model snaps to.
+    @Test
+    void aFarSyncDoesNotProveASnap() throws Exception {
+        try (var setup = new Setup()) {
+            int id = 101;
+            setup.player.compensatedEntities.addEntity(id, EntityTypeIds.ZOMBIE, new Vec3(.5, 64, 1), 0, 0, 0);
+            PacketEntity entity = setup.player.compensatedEntities.getEntity(id);
+            entity.onPositionPath(EntityPositionPath.linear(new Vec3(1.5, 64, 1)), true, null, null, setup.player);
+            entity.onMovement(setup.player);
+            setup.positionSync(id, new Vec3(-63.3, 64, 1));
+            assertFalse(entity.newPacketLocation.hasExactPosition());
+        }
+    }
+
+    // A seat derived from a vehicle whose position is uncertain is uncertain too.
+    @Test
+    void aRiderSettledAtAnUncertainSeatKeepsTheMargin() throws Exception {
+        try (var setup = new Setup()) {
+            setup.player.compensatedEntities.addEntity(101, EntityTypeIds.OAK_BOAT, new Vec3(.5, 64, 1), 0, 0, 0);
+            setup.player.compensatedEntities.addEntity(102, EntityTypeIds.ZOMBIE, new Vec3(.5, 64, 1), 0, 0, 0);
+            PacketEntity boat = setup.player.compensatedEntities.getEntity(101);
+            PacketEntity rider = setup.player.compensatedEntities.getEntity(102);
+            rider.mount(boat);
+            boat.onBundleFirstTransaction(false, true, .56, 64, 1, setup.player);
+            assertFalse(boat.newPacketLocation.hasExactPosition());
+            setup.player.compensatedEntities.settleIfUntrackedRider(rider);
+            rider.eject();
+            assertFalse(rider.newPacketLocation.hasExactPosition());
+        }
+    }
+
     // A rider whose vehicle chain has no root gets no seat and no proof.
     @Test
     void aRiderOfAVehicleCycleKeepsTheMargin() throws Exception {
@@ -444,6 +995,34 @@ class ReachInteractionRangeTest {
         }
     }
 
+    // A rider seated before its ride tick is still at its spawn on the client, 2.99 away.
+    @Test
+    void aRiderMountedBeforeItsRideTickKeepsTheMargin() throws Exception {
+        try (var setup = new Setup()) {
+            setup.bind();
+            var entities = setup.player.compensatedEntities;
+            entities.addEntity(301, EntityTypeIds.OAK_BOAT, new Vec3(.5, 64, 1.81), 0, 0, 0);
+            entities.addEntity(302, EntityTypeIds.ZOMBIE, new Vec3(.5, 64, 1.79), 0, 0, 0);
+            PacketEntity rider = entities.getEntity(302);
+            setup.setPassengers(301, List.of(302));
+            assertFalse(rider.newPacketLocation.hasExactPosition());
+        }
+    }
+
+    // ServerGamePacketListenerImpl#handleAttack accepts attacks up to 3 past entity_interaction_range.
+    @Test
+    void boatsAreBoundedByTheEntityInteractionRange() throws Exception {
+        try (var setup = new Setup()) {
+            setup.standOnAFloor();
+            for (String key : List.of("oak_boat", "oak_chest_boat", "bamboo_raft", "bamboo_chest_raft")) {
+                int type = EntityTypes.defaults().byKey(key).id();
+                assertEquals(List.of(), setup.attackBoat(type, 2.9, 0), key);
+                assertEquals(List.of("EntityReach"), setup.attackBoat(type, 3.1, 0), key);
+                assertEquals(List.of("EntityReach"), setup.attackBoat(type, 5.5, 0), key);
+            }
+        }
+    }
+
     // AbstractBoat interpolates linearly to the last position the client may have received.
     @Test
     void aMovingBoatIsJudgedWhereverItsInterpolationMayHaveIt() throws Exception {
@@ -452,6 +1031,16 @@ class ReachInteractionRangeTest {
             assertEquals(List.of(), setup.attackBoat(EntityTypeIds.OAK_BOAT, 3.5, -1));
             assertEquals(List.of(), setup.attackBoat(EntityTypeIds.OAK_BOAT, 2.9, 1));
             assertEquals(List.of("EntityReach"), setup.attackBoat(EntityTypeIds.OAK_BOAT, 3.1, 1));
+        }
+    }
+
+    @Test
+    void aRiderAttackingItsOwnBoatIsInRange() throws Exception {
+        try (var setup = new Setup()) {
+            setup.board(0);
+            setup.rotate(0, 90);
+            setup.tickEnd();
+            assertEquals(List.of(), setup.attackEntity(Setup.BOAT, EntityTypeIds.OAK_BOAT, () -> setup.rotate(0, 90)));
         }
     }
 
@@ -522,12 +1111,12 @@ class ReachInteractionRangeTest {
                     player.compensatedWorld.updateBlock(new BlockPos(x, 63, z), BlockIds.STONE.defaultState());
                 }
             }
-            for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff();
             player.onGround = player.lastOnGround = true;
             player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
         }
 
-        ac.cult.cultac.utils.data.packetentity.PacketEntitySelf self() {
+        PacketEntitySelf self() {
             return player.compensatedEntities.getSelf();
         }
 
@@ -695,9 +1284,7 @@ class ReachInteractionRangeTest {
             assertEquals(ping, explosion.getLastSent().getTransaction());
             pongThrough(ping);
             assertNotNull(knockback.secondBread);
-            // A later set-motion replaces the push even when one pong confirms both packets.
-            if (motionFirst) assertNotNull(explosion.secondBread);
-            else assertNull(explosion.secondBread);
+            assertNotNull(explosion.secondBread);
         }
 
         // The fixture writes pings only to a bound player.
@@ -871,38 +1458,17 @@ class ReachInteractionRangeTest {
             return attackEntity(id, EntityTypeIds.PLAYER, () -> rotate(0, 0));
         }
 
-        // A player this far ahead at the attacker's height, which the client has ticked at this scale.
-        int scaledAhead(double distance, double base) {
-            return scaledAt(EntityTypeIds.PLAYER, new Vec3(player.x, player.y, player.z + distance), base);
-        }
-
-        int scaledAt(int type, Vec3 position, double base) {
-            int id = nextEntity++;
-            player.compensatedEntities.addEntity(id, type, position, 0, 0, 0);
-            answeredScale(id, base);
-            rotate(0, 0);
-            tickEnd();
-            return id;
-        }
-
-        // The scale of an entity's box once the client handled a scale of 2 and then this entry, before any tick.
-        float sizeAfterData(String type, int index, Object value) {
-            int id = scaledAt(EntityTypes.defaults().byKey("minecraft:" + type).id(), new Vec3(.5, 65, 5.5), 1);
-            answeredScale(id, 2);
-            player.compensatedEntities.updateEntityMetadata(
-                    id, List.of(new EntityMetadata.Entry(index, value, ByteBuffer.allocate(0))));
-            return player.compensatedEntities.getEntity(id).dimensionScale;
-        }
-
-        void answeredScale(int id, double base) {
-            scale(id, base);
-            pongThrough(player.lastTransactionSent.get());
-            assertEquals((float) base, player.compensatedEntities.getEntity(id).scale);
-        }
-
         // An update_attributes setting this entity's scale base.
         private void scale(int id, double base) {
             attribute(id, "minecraft:scale", base);
+        }
+
+        // The end of this entity's next LivingEntity#tick: refreshDirtyAttributes sizes its box by the scale attribute
+        // it holds by then, which until that tick was only dirty.
+        private PacketEntity refreshed(int id) {
+            PacketEntity entity = player.compensatedEntities.getEntity(id);
+            entity.refreshDimensions(player);
+            return entity;
         }
 
         // An update_attributes setting this base of this entity's attribute.
@@ -930,11 +1496,11 @@ class ReachInteractionRangeTest {
             scale(id, 2);
             assertNull(player.compensatedEntities.getEntity(id));
             pongThrough(player.lastTransactionSent.get() + 1);
-            PacketEntity horse = player.compensatedEntities.getEntity(id);
+            PacketEntity horse = refreshed(id);
             assertEquals(2F, horse.scale);
+            assertEquals(2F, horse.leastScale());
             rotate(0, 0);
             tickEnd();
-            assertEquals(2F, horse.leastScale());
             return attackEntity(id, EntityTypeIds.HORSE, () -> rotate(0, 0));
         }
 
@@ -1084,6 +1650,17 @@ class ReachInteractionRangeTest {
         }
 
         Routed routedAttack(int id) {
+            return routedAttack(id, () -> {});
+        }
+
+        // Player#updatePlayerPose under a block over the head: neither the standing nor the crouching box fits.
+        void crawl() {
+            block(0, 65, -2, "stone");
+            player.refreshPlayerPose();
+            assertEquals(Pose.SWIMMING, player.pose);
+        }
+
+        Routed routedAttack(int id, Runnable beforeTickEnd) {
             var packet = new ServerboundInteract(id, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
             var event =
                     new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, ServerboundPackets.INTERACT, packet);
@@ -1091,6 +1668,7 @@ class ReachInteractionRangeTest {
                     checks.stream().mapToDouble(check -> check.violations).toArray();
             player.checkManager.dispatchEarlyReceive(event);
             if (!event.isCancelled()) player.checkManager.dispatchReceiveHandlers(event);
+            beforeTickEnd.run();
             for (Check check : checks) {
                 if (check instanceof ReachCheck reach) reach.onPlayerTickEnd(null);
             }
@@ -1118,7 +1696,7 @@ class ReachInteractionRangeTest {
             }
             player.checkManager.getListener(ClientVisibilityProcessor.class).onPlayerTickEnd(null);
             assertMeasured(id, type);
-            List<String> flagged = new java.util.ArrayList<>();
+            List<String> flagged = new ArrayList<>();
             for (int i = 0; i < checks.size(); i++) {
                 if (checks.get(i).violations > before[i])
                     flagged.add(checks.get(i).getCheckName());
@@ -1149,18 +1727,39 @@ class ReachInteractionRangeTest {
             }
         }
 
+        // A position sync outside any bundle, its first and second transactions answered.
+        void positionSync(int id, Vec3 to) {
+            pongThrough(sendUnbundledPositionSync(id, to) + 1);
+        }
+
+        // Sends a position sync outside any bundle; returns its first transaction, unanswered.
+        int sendUnbundledPositionSync(int id, Vec3 to) {
+            bind();
+            useBundleDelimiter(false);
+            try {
+                sendPositionSync(id, to);
+                return player.lastTransactionSent.get();
+            } finally {
+                useBundleDelimiter(true);
+            }
+        }
+
+        private void useBundleDelimiter(boolean use) {
+            try {
+                Field field = player.packetEntityReplication.getClass().getDeclaredField("useReachBundleDelimiter");
+                field.setAccessible(true);
+                field.setBoolean(player.packetEntityReplication, use);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         void setPassengers(int vehicle, List<Integer> passengers) {
             var packet = new ClientboundSetPassengers(vehicle, passengers);
             var event = new PacketSendEvent<>(
                     fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
             player.packetEntityReplication.onSetPassengers(event, player, packet);
             event.tasksAfter().forEach(Runnable::run);
-            pongThrough(player.lastTransactionSent.get() + 1);
-        }
-
-        // A position sync in its own bundle, its proof answered.
-        void bundledPositionSync(int id, Vec3 to) {
-            sendPositionSync(id, to);
             pongThrough(player.lastTransactionSent.get() + 1);
         }
 

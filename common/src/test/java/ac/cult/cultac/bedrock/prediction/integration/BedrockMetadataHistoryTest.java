@@ -23,6 +23,26 @@ public final class BedrockMetadataHistoryTest {
     }
 
     @Test
+    public void oldCancellationUpdatesLivePoseWithoutReplayingMovement() {
+        var history = history(true, true);
+        var before = history.current().getFirst().state();
+        var earlier = history.frames().subList(0, 3);
+        assertEquals(Boolean.FALSE, history.metadata(1, glide(false)).gliding());
+        var after = history.current().getFirst().state();
+        assertFalse(after.gliding());
+        assertEquals(before.velocity(), after.velocity());
+        assertEquals(before.physicalFeetPosition(), after.physicalFeetPosition());
+        assertEquals(before.simulationTick(), after.simulationTick());
+        for (int i = 0; i < earlier.size(); i++) {
+            assertEquals(earlier.get(i).end(), history.frames().get(i).end());
+            assertEquals(earlier.get(i).beforeEvents(), history.frames().get(i).beforeEvents());
+        }
+        assertEquals(
+                glide(false), history.frames().getFirst().events().getFirst().value());
+        assertTrue(history.frames().getLast().events().isEmpty());
+    }
+
+    @Test
     public void historicalConfirmationDoesNotReviveNewerCancelledGlide() {
         var history = history(true, false);
         assertNull(history.metadata(1, glide(true)).gliding());
@@ -61,6 +81,19 @@ public final class BedrockMetadataHistoryTest {
         assertEquals(before.velocity(), after.velocity());
         assertEquals(before.physicalFeetPosition(), after.physicalFeetPosition());
         assertEquals(Boolean.FALSE, history.metadata(0, glide(false)).gliding());
+        assertFalse(history.current().getFirst().state().gliding());
+    }
+
+    @Test
+    public void expiredCorrectionStillCancelsWhenOldestFrameWasGliding() {
+        var history = new BedrockActorHistory();
+        for (var frame : BedrockActorHistoryTest.history(100, 103).frames()) {
+            var entries = frame.end().stream()
+                    .map(entry -> entry.withState(entry.state().withGliding(true)))
+                    .toList();
+            history.record(frame.withEnd(entries, entries, List.of()));
+        }
+        assertEquals(Boolean.FALSE, history.metadata(1, glide(false)).gliding());
         assertFalse(history.current().getFirst().state().gliding());
     }
 

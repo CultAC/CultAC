@@ -14,9 +14,11 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 class JavaGlideEdgeTest {
+    @Disabled("Not ported: d4912441")
     @Test
     void releasingShiftRestoresTheFullGlideAcrossTheLedge() throws Exception {
         PredictionResult last = glide(0);

@@ -7,30 +7,42 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameEventType;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
@@ -47,28 +59,105 @@ import org.mockito.Mockito;
 class InputKeysTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput BACK =
             new ServerboundPlayerInput(false, true, false, false, false, false, false);
+
+    private static final ServerboundPlayerInput BACK_LEFT =
+            new ServerboundPlayerInput(false, true, true, false, false, false, false);
+
     private static final ServerboundPlayerInput SNEAK =
             new ServerboundPlayerInput(false, false, false, false, false, true, false);
+
+    private static final ServerboundPlayerInput SNEAK_BACK =
+            new ServerboundPlayerInput(false, true, false, false, false, true, false);
+
     private static final ServerboundPlayerInput SPRINT_FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
+
     private static final ServerboundPlayerInput SPRINT_FORWARD_JUMP =
             new ServerboundPlayerInput(true, false, false, false, true, false, true);
+
     private static final Vec3 GROUNDED = new Vec3(0, -0.0784000015258789, 0);
+
+    // JavaTickFixture's floor ends at z = -8; a box centred here overhangs it by 0.299.
+    private static final double EDGE_Z = -8.299;
+
     private static final double WALK = (double) 0.98F * (double) 0.1F;
+
     private static final double SPRINT = (double) 0.98F * (double) 0.13F;
+
     private static final double FRICTION = 0.6F * 0.91F;
+
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput SNEAK_FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
+
+    private static final ServerboundPlayerInput SNEAK_SPRINT =
+            new ServerboundPlayerInput(false, false, false, false, false, true, true);
+
+    private static final ServerboundPlayerInput SNEAK_SPRINT_FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, true, true);
+
+    private static final ServerboundPlayerInput SNEAK_SPRINT_BACK =
+            new ServerboundPlayerInput(false, true, false, false, false, true, true);
+
     // Speed II raises the movement speed to 0.14, which a stone or slab block leaves unchanged on the ground.
     private static final double WALKING_WITH_SPEED = (double) 0.98F * (float) (0.1F * 1.4D);
+
     private static final double SNEAKING_WITH_SPEED = (double) (0.98F * 0.3F) * (float) (0.1F * 1.4D);
+
+    private static final double SNEAK_STEP = (double) (0.98F * 0.3F) * (double) 0.1F;
+
+    private static final Vec3 SHULKER_OVER_THE_HEAD = new Vec3(0.5, FLOOR_Y + 1, -2.5);
+
+    private static final Vec3 SHULKER_CLEAR_OF_THE_PLAYER = new Vec3(5.5, FLOOR_Y + 1, -2.5);
+
+    private static final ServerboundPlayerInput SPRINT_BACK =
+            new ServerboundPlayerInput(false, true, false, false, false, false, true);
+
+    private static final ServerboundPlayerInput SPRINT_FORWARD_LEFT =
+            new ServerboundPlayerInput(true, false, true, false, false, false, true);
+
     private static final float SPRINTING_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
+
+    /** The yaw of each tick of a ground run that keeps turning; the first is the tick before the judged ones. */
+    private static final float[] RUN_YAWS = {215.0F, 215.0F, 215.0F, 216.0F, 218.0F, 220.0F, 222.0F};
+
+    private static final Vec3 RUN_START = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final double MINECART_MIN_X = 0.01;
+
     private static final double MINECART_MAX_X = 0.99;
+
+    private static final double HALF_WIDTH = 0.6F / 2.0F;
+
+    @Test
+    void zeroHealthClearsTravelInputOnlyAfterItsReceipt() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 position = new Vec3(.5, FLOOR_Y, .5);
+            f.place(position, GROUNDED);
+            f.input(NONE);
+            assertExact(f.tick(position, true));
+            f.player.compensatedEntities.getSelf().setHealth(20);
+            int before = f.player.sendTransactionAndGetId();
+            int receipt = metadataHealth(f, 0);
+            f.pongThrough(before);
+            // The preceding ping does not prove metadata health. The client still travels on its keys.
+            f.input(BACK);
+            position = position.add(0, 0, -WALK);
+            assertExact(f.tick(position, true));
+            assertTrue(f.player.compensatedEntities.getSelf().actionAlive);
+
+            f.pongThrough(receipt);
+            f.place(position, GROUNDED);
+            assertFalse(f.player.compensatedEntities.getSelf().actionAlive);
+            // LivingEntity#aiStep clears xxa/zza after applyInput when health <= 0.
+            assertExact(f.tick(position, true));
+        }
+    }
 
     @Test
     void aDeadPlayerCannotMoveFromReportedKeys() throws Exception {
@@ -80,7 +169,54 @@ class InputKeysTest {
             f.pongThrough(metadataHealth(f, 0));
             f.input(BACK);
             PredictionResult moved = f.tick(position.add(0, 0, -WALK), true);
-            assertTrue(moved.hasFlag(InputKeys.class), describe(moved));
+            assertTrue(rejectsKeys(moved), describe(moved));
+        }
+    }
+
+    @Test
+    void zeroHealthStillCarriesPacketVelocityWithHeldKeys() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 position = new Vec3(.5, FLOOR_Y, .5);
+            f.place(position, GROUNDED);
+            f.input(NONE);
+            assertExact(f.tick(position, true));
+            f.pongThrough(metadataHealth(f, 0));
+            f.input(BACK);
+            f.pongThrough(f.velocity(new Vec3(.25, GROUNDED.y, 0)));
+            assertExact(f.tick(position.add(.25, 0, 0), true));
+        }
+    }
+
+    @Test
+    void metadataAndSetHealthWriteTheSameClientHealthState() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 position = new Vec3(.5, FLOOR_Y, .5);
+            f.place(position, GROUNDED);
+            f.input(NONE);
+            assertExact(f.tick(position, true));
+            f.pongThrough(metadataHealth(f, 0));
+            assertFalse(f.player.compensatedEntities.getSelf().actionAlive);
+            assertEquals(0, f.player.compensatedEntities.getSelf().getHealth());
+            f.input(BACK);
+            assertExact(f.tick(position, true));
+
+            f.pongThrough(health(f, 20));
+            assertTrue(f.player.compensatedEntities.getSelf().actionAlive);
+            assertTrue(rejectsKeys(f.tick(position, true)), "living keys must move the player again");
+        }
+    }
+
+    /**
+     * Player#tick clears a spectator's onGround every tick, and LocalPlayer#sendPosition sends nothing while another
+     * entity is the camera, so the first travel after the respawn teleport out of spectator adds the keys in the air.
+     */
+    @Test
+    void theFirstMoveAfterSpectatingTravelsInTheAir() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 respawn = respawnAfterSpectating(f);
+            Vec3 air = ClientMoveInput.of(f, SPRINT_FORWARD_JUMP, 1.0F, 0.025999999F, f.player.xRot);
+            PredictionResult moved = f.tick(respawn.add(air), false);
+            assertExact(moved);
         }
     }
 
@@ -136,16 +272,370 @@ class InputKeysTest {
     }
 
     private static int health(JavaTickFixture f, float health) {
-        var packet = new ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth(health, 20, 5);
+        var packet = new ClientboundSetHealth(health, 20, 5);
         var event = new PacketSendEvent<>(
-                f.fixture.user,
-                ConnectionPhase.PLAY,
-                ac.cult.cultac.protocol.packet.ClientboundPackets.SET_HEALTH,
-                packet,
-                false);
-        new ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn().onSetHealth(event, f.player, packet);
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_HEALTH, packet, false);
+        new PacketPlayerRespawn().onSetHealth(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
         return f.player.lastTransactionSent.get();
+    }
+
+    @Test
+    void safeWalkStandingStillAtTheEdgeWithoutShiftIsFlaggedAndSetBack() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(0.5, FLOOR_Y, EDGE_Z), GROUNDED);
+            f.input(NONE);
+            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, EDGE_Z), true));
+
+            // Without shift the client walks off the edge; Safe Walk backs the whole move off and sends no position.
+            f.input(BACK);
+            for (int tick = 0; tick < 12 && !f.player.getSetbackTeleportUtil().isPendingSetback(); tick++) {
+                f.tickEnd();
+            }
+
+            assertTrue(keyFlags(f) > 0, "the keys did not flag");
+            assertTrue(simulationFlags(f) > 0, "Simulation did not flag");
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "the stall was not set back");
+        }
+    }
+
+    @Test
+    void movingWithoutEverSendingThePlayerInputIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            // The keys stay at Input.EMPTY until the first PLAYER_INPUT, so withholding it cannot hide the input.
+            double z = -6;
+            f.place(new Vec3(0.5, FLOOR_Y, z), GROUNDED);
+            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
+
+            PredictionResult moved = f.tick(new Vec3(0.5, FLOOR_Y, z - WALK), true);
+
+            assertTrue(rejectsKeys(moved), describe(moved));
+        }
+    }
+
+    @Test
+    void sneakingBackOffAtTheEdgeIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(0.5, FLOOR_Y, EDGE_Z), GROUNDED);
+            f.input(SNEAK);
+            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, EDGE_Z), true));
+
+            f.input(SNEAK_BACK);
+            for (int tick = 0; tick < 8; tick++) f.tickEnd();
+            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, EDGE_Z), true));
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingStrafingAndReleasingTheKeysIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double z = 4.5;
+            f.place(new Vec3(0.5, FLOOR_Y, z), GROUNDED);
+            f.input(BACK);
+            double velocity = 0.0;
+            for (int tick = 0; tick < 5; tick++) {
+                z += velocity - WALK;
+                assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
+                velocity = (velocity - WALK) * FRICTION;
+            }
+
+            f.input(NONE);
+            while (Math.abs(velocity) >= 0.003) {
+                z += velocity;
+                assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
+                velocity *= FRICTION;
+            }
+            // LivingEntity#aiStep zeroes the delta under 0.003; the client then sends no position.
+            for (int tick = 0; tick < 5; tick++) f.tickEnd();
+
+            f.input(BACK_LEFT);
+            Vec3 diagonal = VelocityTransformer.getExactControllerModifiedInputStatic(new Vec3(1, 0, -1), 1.0F)
+                    .scale(0.1F);
+            assertExact(f.tick(new Vec3(0.5 + diagonal.x, FLOOR_Y, z + diagonal.z), true));
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingIntoAWallIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, -1), BlockIds.STONE.defaultState());
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            // The box's back face touches the wall at z = 0.
+            f.place(new Vec3(0.5, FLOOR_Y, 0.3), GROUNDED);
+            f.input(NONE);
+            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.3), true));
+
+            f.input(BACK);
+            for (int tick = 0; tick < 5; tick++) f.tickEnd();
+            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.3), true));
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingAlongAWallsEndWhilePushedIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y, -1), BlockIds.STONE.defaultState());
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            // The box's side touches the wall, whose end lies 0.01 into the box's z range.
+            Vec3 start = new Vec3(1.0 - 0.3F, FLOOR_Y, 0.29);
+            f.place(start, GROUNDED);
+            // A zombie ticking before the player pushes it by 0.05 / sqrt(0.5) * 0.5 along -z this tick.
+            f.player.compensatedEntities.addEntity(100, EntityTypeIds.ZOMBIE, start.add(0, 0, 0.5), 0, 0, 0);
+            f.player.compensatedEntities.entityMap.get(100).setClientTickOrder(-1L);
+            float yaw = 310.0F;
+            f.player.xRot = yaw;
+            var keys = new ServerboundPlayerInput(true, false, false, false, false, false, false);
+            f.input(keys);
+            Vec3 input = ClientMoveInput.of(f, keys, 1.0F, 0.1F, yaw);
+            // Direction#axisStepOrder moves the longer x first, into the wall; the shorter z then clears its end.
+            double z = input.z - 0.05 * 0.5 / Math.sqrt(0.5);
+            assertTrue(Math.abs(input.x) > Math.abs(z) && z > 0.01);
+            assertExact(f.tick(start.add(0, 0, z), true));
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingPastAShulkersCornerAlongItsSideIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.compensatedEntities.addEntity(100, EntityTypeIds.SHULKER, new Vec3(0.5, FLOOR_Y, 0.5), 0, 0, 0);
+            f.player.compensatedEntities.entityMap.get(100).setClientTickOrder(-1L);
+            Vec3 start = new Vec3(1.24, FLOOR_Y, (1.0 + (1.0 + 0.6F)) / 2);
+            double velocity = 0.04;
+            f.place(start, new Vec3(velocity, GROUNDED.y, 0));
+            float yaw = 150.0F;
+            f.player.xRot = yaw;
+            var keys = new ServerboundPlayerInput(true, false, false, true, false, false, false);
+            f.input(keys);
+            Vec3 input = ClientMoveInput.of(f, keys, 1.0F, 0.1F, yaw);
+            // Direction#axisStepOrder moves the longer z first, into the shulker's side; x then clears its corner.
+            assertTrue(Math.abs(input.z) > Math.abs(velocity + input.x) && start.x - 0.3F < 1.0);
+            assertExact(f.tick(start.add(velocity + input.x, 0, 0), true));
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void knockedUpAgainstASlabUnderALedgeIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var registry = DataTables.defaults().registry();
+            int slab = registry.with(registry.block("minecraft:stone_slab").defaultState(), "type", "bottom");
+            f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y, 0), slab);
+            // The cake's face, 1/16 past the slab's, stops the box once the step has lifted it onto the slab.
+            f.player.compensatedWorld.updateBlock(
+                    new BlockPos(1, FLOOR_Y + 1, 0),
+                    registry.block("minecraft:cake").defaultState());
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            // The box's side touches the slab.
+            double x = 1.0 - 0.3F;
+            f.place(new Vec3(x, FLOOR_Y, 0.5), GROUNDED);
+            // Only a respawn writes the player's lastOnGround.
+            f.player.lastOnGround = false;
+            var keys = new ServerboundPlayerInput(true, false, true, false, false, false, false);
+            f.input(keys);
+            // Without the knockback the keys alone step to the same height; its z tells the two apart.
+            f.pongThrough(f.velocity(new Vec3(0, 0.4, 0.2)));
+            Vec3 input = ClientMoveInput.of(f, keys, 1.0F, 0.1F, 0.0F);
+            assertExact(f.tick(new Vec3(1.0625 - 0.3F, FLOOR_Y + 0.5, 0.5 + 0.2 + input.z), false));
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void sprintingIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(0.5, FLOOR_Y, -4.5), GROUNDED);
+            f.player.isSprinting = true;
+            f.player.sprintState.onClientTick(true);
+            f.input(SPRINT_FORWARD);
+            double z = -4.5;
+            double velocity = 0.0;
+            for (int tick = 0; tick < 5; tick++) {
+                z += velocity + SPRINT;
+                assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
+                velocity = (velocity + SPRINT) * FRICTION;
+            }
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void sprintingBackwardIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Run run = startRun(f, SPRINT_BACK);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            for (int tick = 1; tick < RUN_YAWS.length; tick++) {
+                PredictionResult result = run.tick(RUN_YAWS[tick]);
+                assertTrue(result.hasFlag(OmniSprint.class), "tick " + tick + " " + describe(result));
+            }
+        }
+    }
+
+    @Test
+    void sprintingDiagonallyForwardIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.command(PlayerCommandAction.START_SPRINTING);
+            Run run = startRun(f, SPRINT_FORWARD_LEFT);
+            for (int tick = 1; tick < RUN_YAWS.length; tick++) {
+                assertExact(run.tick(RUN_YAWS[tick]));
+            }
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingSlowedByTheServersPowderSnowModifierIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(0.5, FLOOR_Y, 4.5), GROUNDED);
+            // LivingEntity#aiStep runs tryAddFrost only on the server, so the client walks at the speed the server's
+            // minecraft:powder_snow modifier leaves after leaving the snow.
+            f.player.compensatedEntities.updateAttributes(
+                    f.player.entityID,
+                    List.of(new AttributeSnapshot(
+                            "minecraft:movement_speed",
+                            0.1F,
+                            List.of(new AttributeModifier(
+                                    "minecraft:powder_snow", -0.02D, AttributeModifier.Operation.ADD_VALUE)))));
+            double slowed = (double) 0.98F * (double) (float) (0.1F - 0.02D);
+            f.input(BACK);
+            double z = 4.5;
+            double velocity = 0.0;
+            for (int tick = 0; tick < 3; tick++) {
+                z += velocity - slowed;
+                assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
+                velocity = (velocity - slowed) * FRICTION;
+            }
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingAt1214ReplacesTheServersPowderSnowModifierAfterTravel() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_1_21_4);
+            f.place(new Vec3(0.5, FLOOR_Y, 4.5), GROUNDED);
+            // Travel uses the server's modifier once; removeFrost runs afterwards, with zero frozen ticks here.
+            f.player.compensatedEntities.updateAttributes(
+                    f.player.entityID,
+                    List.of(new AttributeSnapshot(
+                            "minecraft:movement_speed",
+                            0.1F,
+                            List.of(new AttributeModifier(
+                                    "minecraft:powder_snow", -0.02D, AttributeModifier.Operation.ADD_VALUE)))));
+            f.input(BACK);
+            double z = 4.5;
+            double velocity = 0.0;
+            for (int tick = 0; tick < 3; tick++) {
+                double input = tick == 0 ? (double) 0.98F * (double) (float) (0.1F - 0.02D) : WALK;
+                z += velocity - input;
+                assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
+                velocity = (velocity - input) * FRICTION;
+            }
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingWhileUsingAnItemIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);
+            f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, food);
+            f.place(new Vec3(0.5, FLOOR_Y, 4.5), GROUNDED);
+            f.player.clientItemUse.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
+            // LocalPlayer#modifyInput scales the keys by 0.98F, then by the 0.2F of an item in use.
+            double slowed = (double) (0.98F * 0.2F) * (double) 0.1F;
+            f.input(BACK);
+            double z = 4.5;
+            double velocity = 0.0;
+            for (int tick = 0; tick < 5; tick++) {
+                z += velocity - slowed;
+                assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
+                velocity = (velocity - slowed) * FRICTION;
+            }
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingSlowedByAnItemUseThatMayHaveStartedIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);
+            f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, food);
+            f.place(new Vec3(0.5, FLOOR_Y, 4.5), GROUNDED);
+            f.input(BACK);
+            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 4.5 - WALK), true));
+            double velocity = -WALK * FRICTION;
+
+            // Minecraft#tick runs handleKeybinds, which starts the use, before LocalPlayer#aiStep reads the keys, so
+            // LocalPlayer#modifyInput already scales this tick by 0.2F. A possibly refused start leaves it uncertain.
+            f.player.clientItemUse.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), false);
+            double slowed = (double) (0.98F * 0.2F) * (double) 0.1F;
+            double z = 4.5 - WALK;
+            for (int tick = 0; tick < 3; tick++) {
+                z += velocity - slowed;
+                assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
+                velocity = (velocity - slowed) * FRICTION;
+            }
+
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void walkingOnTheTickAfterAGlideEndsIsSlowedLikeCrawling() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(0.5, FLOOR_Y, 4.5), GROUNDED);
+            f.input(BACK);
+            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 4.5 - WALK), true));
+            double velocity = -WALK * FRICTION;
+
+            // Player#updatePlayerPose runs after LocalPlayer#aiStep, so the tick after the glide ends still starts in
+            // the FALL_FLYING pose. LivingEntity#isVisuallySwimming counts that pose without fall flying, which makes
+            // LocalPlayer#isMovingSlowly scale the keys by the sneaking speed.
+            f.player.pose = Pose.FALL_FLYING;
+            double slowed = (double) (0.98F * 0.3F) * (double) 0.1F;
+            PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, 4.5 - WALK + velocity - slowed), true);
+
+            assertExact(result);
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void handFlagsProvenBeforeTheTickAfterAGlideKeepTheFallFlyingPose() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(0.5, FLOOR_Y, 4.5), GROUNDED);
+            f.input(BACK);
+
+            // The glide's last tick ended in the FALL_FLYING pose; the server's shared flags then stop the glide and
+            // its living-entity flags arrive, both read before the next tick. LivingEntity#onSyncedDataUpdated only
+            // swaps the used item for DATA_LIVING_ENTITY_FLAGS, so the pose stays until Player#updatePlayerPose.
+            f.player.isGliding = true;
+            f.player.refreshPlayerPose();
+            selfMetadata(f, WatchableIndexUtil.ENTITY_SHARED_FLAGS, (byte) 0);
+            selfMetadata(f, WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 2);
+            double slowed = (double) (0.98F * 0.3F) * (double) 0.1F;
+            PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, 4.5 - slowed), true);
+
+            assertFalse(result.hasEffectiveFlags(), result.getFlags().toString());
+            assertExact(result);
+            assertNoFlags(f);
+            assertEquals(Pose.STANDING, f.player.pose);
+        }
     }
 
     @Test
@@ -157,14 +647,19 @@ class InputKeysTest {
 
     /**
      * HappyGhast#canBeCollidedWith admits a player below the top of a ghast's box only while it stays still, and
-     * never admits a ghastling, so neither blocks the standing pose.
+     * never admits a ghastling, so neither blocks the standing pose. The ghast ticks after the LocalPlayer, and its
+     * LivingEntity#pushEntities pushes the player its box holds at the end of each tick.
      */
     private static void sprintUnderAHoveringHappyGhast(JavaTickFixture f, boolean baby) {
         f.player.compensatedEntities.addEntity(
                 100, EntityTypeIds.HAPPY_GHAST, new Vec3(0.5, FLOOR_Y + 1, 0.5), 0, 0, 0);
         var ghast = (PacketEntityHappyGhast) f.player.compensatedEntities.getEntity(100);
         ghast.isBaby = baby;
+        // AgeableMob#onSyncedDataUpdated resizes the box with the baby flag.
+        ghast.refreshDimensions(f.player);
         assertFalse(ghast.staysStill);
+        // HappyGhast's 4.0F box, scaled by 0.2375F for a ghastling.
+        double halfWidth = (baby ? 4.0F * 0.2375F : 4.0F) / 2.0;
         f.place(new Vec3(0.5, FLOOR_Y, -4.5), GROUNDED);
         f.player.isSprinting = true;
         f.player.sprintState.onClientTick(true);
@@ -175,12 +670,22 @@ class InputKeysTest {
             z += velocity + SPRINT;
             f.tick(new Vec3(0.5, FLOOR_Y, z), true);
             velocity = (velocity + SPRINT) * FRICTION;
+            if (z + HALF_WIDTH > 0.5 - halfWidth && z - HALF_WIDTH < 0.5 + halfWidth) velocity += push(0.5 - z);
         }
 
         assertNoFlags(f);
         var standing = new SimpleCollisionBox(0.2, FLOOR_Y, z - 0.3, 0.8, FLOOR_Y + 1.8, z + 0.3);
         assertTrue(ghast.getPossibleMovementCollisionBoxes().isIntersected(standing));
         assertEquals(Pose.STANDING, f.player.pose);
+    }
+
+    @Test
+    void walkingUnderAStillHappyGhastHoveringABlockUpIsSlowedLikeCrawling() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            walkUnderAStillHappyGhast(f, (double) (0.98F * 0.3F) * (float) (0.1F * 1.4D));
+            assertNoFlags(f);
+            assertEquals(Pose.SWIMMING, f.player.pose);
+        }
     }
 
     @Test
@@ -191,7 +696,7 @@ class InputKeysTest {
     }
 
     /**
-     * The InputKeys violations of a walk with Speed II along +x by {@code accel} under an adult happy ghast that stays
+     * The key violations of a walk with Speed II along +x by {@code accel} under an adult happy ghast that stays
      * still a block up. HappyGhast#canBeCollidedWith admits the player there, so neither the standing nor the crouching pose fits and
      * Player#updatePlayerPose falls back to the swimming pose, which LocalPlayer#isMovingSlowly counts as crawling.
      */
@@ -221,6 +726,28 @@ class InputKeysTest {
             velocity *= FRICTION;
         }
         return keyFlags(f);
+    }
+
+    @Test
+    void reversingWhileSneakingThroughAMinecartWithSpeedIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double x = -2.5;
+            startAlongX(f, x, FLOOR_Y);
+            addMinecart(f);
+            f.input(SNEAK_SPRINT);
+            assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), true));
+            f.input(SNEAK_SPRINT_FORWARD);
+            double velocity = 0.0;
+            for (int tick = 0; tick < 40; tick++) {
+                if (tick == 30) f.input(SNEAK_SPRINT_BACK);
+                velocity += tick < 30 ? SNEAKING_WITH_SPEED : -SNEAKING_WITH_SPEED;
+                x += velocity;
+                assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), true));
+                velocity *= FRICTION;
+            }
+
+            assertNoFlags(f);
+        }
     }
 
     @Test
@@ -265,27 +792,62 @@ class InputKeysTest {
     }
 
     @Test
+    void releasingShiftInsideAMinecartWalksAtTheWalkingSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double x = -3.5;
+            startAlongX(f, x, FLOOR_Y);
+            addMinecart(f);
+            f.input(SNEAK);
+            assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), true));
+            f.input(SNEAK_FORWARD);
+            double velocity = 0.0;
+            int released = -1;
+            for (int tick = 0; released < 0 || tick < released + 5; tick++) {
+                if (released < 0 && x > 0.0) {
+                    released = tick;
+                    f.input(FORWARD);
+                }
+                // LocalPlayer#aiStep reads the previous tick's shift, so the release tick still sneaks.
+                velocity += released < 0 || tick == released ? SNEAKING_WITH_SPEED : WALKING_WITH_SPEED;
+                x += velocity;
+                assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), true));
+                velocity *= FRICTION;
+            }
+
+            assertTrue(x - 0.3 < MINECART_MAX_X, "the box left the cart at " + x);
+            assertEquals(Pose.STANDING, f.player.pose);
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
+    void releasingShiftUnderAShulkerThatBlocksStandingKeepsTheSneakingSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            releaseShiftUnderAShulkerThatBlocksStanding(f, SNEAKING_WITH_SPEED, 8);
+            assertNoFlags(f);
+        }
+    }
+
+    @Test
     void releasingShiftUnderAShulkerThatBlocksStandingAndWalkingOnIsFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
-            releaseShiftUnderAShulkerThatBlocksStanding(f, WALKING_WITH_SPEED, 3, false);
+            releaseShiftUnderAShulkerThatBlocksStanding(f, WALKING_WITH_SPEED, 3);
             assertTrue(keyFlags(f) > 0);
         }
     }
 
     /**
      * Sneaks with Speed II along slabs under a shulker whose box overlaps the standing box there but not the crouching
-     * one, releases shift under it and then accelerates by {@code accel} for {@code ticks} ticks; {@code pressAgain}
-     * accelerates by it only on the last of them, which presses shift again. LocalPlayer#aiStep reads the previous
-     * tick's shift, so the release tick still sneaks.
+     * one, releases shift under it and then accelerates by {@code accel} for {@code ticks} ticks. LocalPlayer#aiStep
+     * reads the previous tick's shift, so the release tick still sneaks.
      */
-    private static void releaseShiftUnderAShulkerThatBlocksStanding(
-            JavaTickFixture f, double accel, int ticks, boolean pressAgain) {
+    private static void releaseShiftUnderAShulkerThatBlocksStanding(JavaTickFixture f, double accel, int ticks) {
         var registry = DataTables.defaults().registry();
         int slab = registry.with(registry.block("minecraft:stone_slab").defaultState(), "type", "bottom");
         for (int blockX = -5; blockX <= 3; blockX++) {
             f.player.compensatedWorld.updateBlock(new BlockPos(blockX, FLOOR_Y, 0), slab);
         }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
         f.player.compensatedEntities.addEntity(100, EntityTypeIds.SHULKER, new Vec3(0.5, FLOOR_Y + 2, 0.5), 0, 0, 0);
         double y = FLOOR_Y + 0.5;
         double x = -3.5;
@@ -300,16 +862,112 @@ class InputKeysTest {
                 released = tick;
                 f.input(FORWARD);
             }
-            boolean last = released >= 0 && tick == released + ticks;
-            if (pressAgain && last) f.input(SNEAK_FORWARD);
-            boolean sneaks = released < 0 || tick == released || pressAgain && !last;
-            velocity += sneaks ? SNEAKING_WITH_SPEED : accel;
+            velocity += released < 0 || tick == released ? SNEAKING_WITH_SPEED : accel;
             x += velocity;
             PredictionResult result = f.tick(new Vec3(x, y, 0.5), true);
             if (accel == SNEAKING_WITH_SPEED) assertExact(result);
             velocity *= FRICTION;
         }
         assertTrue(x - 0.3 < 1.0, "the box left the shulker at " + x);
+    }
+
+    @Test
+    void walkingSlowlyWithoutShiftBesideAShulkerThatMayCoverTheHeadIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            assertTrue(moveOnceWithoutShiftBesideAShulker(f, SHULKER_CLEAR_OF_THE_PLAYER, true, SNEAK_STEP) > 0);
+        }
+    }
+
+    @Test
+    void walkingWithoutShiftBesideAShulkerThatMayCoverTheHeadMovesAtTheWalkingSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            assertEquals(0, moveOnceWithoutShiftBesideAShulker(f, SHULKER_CLEAR_OF_THE_PLAYER, true, WALK));
+        }
+    }
+
+    /**
+     * The key violations of one move along +z by {@code accel} without shift from (0.5, FLOOR_Y, -2.5), beside a
+     * shulker spawned at {@code at}; one {@code moving} over the player's head has had the first ping of that move
+     * answered and so may be at either position. A shulker over the head overlaps both the crouching and the standing
+     * box, so in no world does LocalPlayer#aiStep crouch the player.
+     */
+    private static double moveOnceWithoutShiftBesideAShulker(JavaTickFixture f, Vec3 at, boolean moving, double accel) {
+        f.place(new Vec3(0.5, FLOOR_Y, -2.5), GROUNDED);
+        f.player.xRot = 0;
+        f.input(NONE);
+        f.tick(new Vec3(0.5, FLOOR_Y, -2.5), true);
+        f.player.compensatedEntities.addEntity(100, EntityTypeIds.SHULKER, at, 0, 0, 0);
+        if (moving) {
+            f.tick(new Vec3(0.5, FLOOR_Y, -2.5), true);
+            f.player
+                    .compensatedEntities
+                    .getEntity(100)
+                    .onBundleFirstTransaction(true, true, SHULKER_OVER_THE_HEAD.x - at.x, 0, 0, f.player);
+        }
+        f.input(FORWARD);
+        f.tick(new Vec3(0.5, FLOOR_Y, -2.5 + accel), true);
+        return keyFlags(f);
+    }
+
+    @Test
+    void releasingShiftWhereStandingFitsAndKeepingTheSneakingSpeedIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double x = -3.5;
+            startAlongX(f, x, FLOOR_Y);
+            f.input(SNEAK);
+            assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), true));
+            f.input(SNEAK_FORWARD);
+            double velocity = 0.0;
+            for (int tick = 0; tick < 10; tick++) {
+                if (tick == 5) f.input(FORWARD);
+                velocity += SNEAKING_WITH_SPEED;
+                x += velocity;
+                f.tick(new Vec3(x, FLOOR_Y, 0.5), true);
+                velocity *= FRICTION;
+            }
+
+            assertTrue(keyFlags(f) > 0);
+        }
+    }
+
+    @Test
+    void walkingOutFromAShulkerOverTheFeetWithShiftHeldMovesAtTheWalkingSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double x = -3.5;
+            startAlongX(f, x, FLOOR_Y);
+            f.input(SNEAK);
+            assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), true));
+            // Its box overlaps the swimming box and so the crouching one: LocalPlayer#aiStep does not crouch.
+            f.player.compensatedEntities.addEntity(100, EntityTypeIds.SHULKER, new Vec3(x, FLOOR_Y, 0.5), 0, 0, 0);
+            double shulker = x;
+            f.tick(new Vec3(x, FLOOR_Y, 0.5), true);
+            f.input(SNEAK_FORWARD);
+            double velocity = 0.0;
+            for (int tick = 0; tick < 4; tick++) {
+                velocity += WALKING_WITH_SPEED;
+                x += velocity;
+                f.tick(new Vec3(x, FLOOR_Y, 0.5), true);
+                velocity *= FRICTION;
+                // The shulker ticks after the LocalPlayer; its LivingEntity#pushEntities pushes the player its box holds.
+                if (x - HALF_WIDTH < shulker + 0.5) velocity += push(shulker - x);
+            }
+
+            assertEquals(0, keyFlags(f));
+        }
+    }
+
+    /**
+     * Entity#push(Entity): what a pusher {@code offset} from the player along one horizontal axis, and level with it
+     * on the other, adds to the player's deltaMovement on that axis.
+     */
+    private static double push(double offset) {
+        double distance = Math.abs(offset);
+        if (distance < (double) 0.01F) return 0.0;
+        distance = Math.sqrt(distance);
+        offset /= distance;
+        offset *= Math.min(1.0 / distance, 1.0);
+        offset *= (double) 0.05F;
+        return -offset;
     }
 
     /** Places the player grounded at {@code (x, y, 0.5)} facing +x with Speed II. */
@@ -348,8 +1006,17 @@ class InputKeysTest {
                 .orElseThrow();
     }
 
+    /**
+     * The violations of the checks that own a move the reported keys do not produce: the travel adds exactly the
+     * input of those keys, and what is left of the move flags Speed from the ground and Strafe in the air.
+     */
     private static double keyFlags(JavaTickFixture f) {
-        return f.player.checkManager.getListener(InputKeys.class).violations;
+        return f.player.checkManager.getCheck(Speed.class).violations
+                + f.player.checkManager.getCheck(Strafe.class).violations;
+    }
+
+    private static boolean rejectsKeys(PredictionResult result) {
+        return result.hasFlag(Speed.class) || result.hasFlag(Strafe.class);
     }
 
     private static double simulationFlags(JavaTickFixture f) {
@@ -363,5 +1030,36 @@ class InputKeysTest {
 
     private static void assertExact(PredictionResult result) {
         assertTrue(exact(result), describe(result));
+    }
+
+    /** A sprinting ground run of {@code keys}, one tick of it behind the player. */
+    private static Run startRun(JavaTickFixture f, ServerboundPlayerInput keys) {
+        f.player.xRot = RUN_YAWS[0];
+        Vec3 carried = ClientMoveInput.of(f, keys, 1.0F, SPRINTING_SPEED, RUN_YAWS[0]).scale(FRICTION);
+        f.place(RUN_START, new Vec3(carried.x, GROUNDED.y, carried.z));
+        f.input(keys);
+        return new Run(f, keys, carried);
+    }
+
+    private static final class Run {
+        private final JavaTickFixture f;
+        private final ServerboundPlayerInput keys;
+        private Vec3 carried;
+        private Vec3 at = RUN_START;
+
+        Run(JavaTickFixture f, ServerboundPlayerInput keys, Vec3 carried) {
+            this.f = f;
+            this.keys = keys;
+            this.carried = carried;
+        }
+
+        /** LivingEntity#travelInAir: the carried movement plus the keys' input, then the ground's friction. */
+        PredictionResult tick(float yaw) {
+            f.player.xRot = yaw;
+            Vec3 move = carried.add(ClientMoveInput.of(f, keys, 1.0F, SPRINTING_SPEED, yaw));
+            at = at.add(move.x, 0, move.z);
+            carried = move.scale(FRICTION);
+            return f.tick(at, true);
+        }
     }
 }

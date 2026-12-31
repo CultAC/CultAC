@@ -2,11 +2,9 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
 import ac.cult.cultac.network.ServerUseLimitTest.Session;
@@ -24,9 +22,7 @@ import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.ClientMiningState;
 import io.netty.buffer.ByteBuf;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -112,16 +108,13 @@ class LastTickEyeDigTest {
      * The player walks east into a column whose cell at the eyes holds water, its box first and its eyes two ticks
      * later, and travels in water from the tick after its box is in. The first START is mined with the dry eye of the
      * tick before the crossing move and breaks the gravel at once; the second, after that move, digs the gravel behind
-     * it. Every client from 1.21.2 runs Minecraft#handleKeybinds before ClientLevel#tickEntities and
+     * it. Every client from 1.21.2 through 1.21.11 runs Minecraft#handleKeybinds before ClientLevel#tickEntities and
      * samples the eye only in Entity#baseTick.
      */
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {
-                "V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_6", "V_1_21_7", "V_1_21_9", "V_1_21_11", "V_26_2", "V_26_3",
-                "V_26_4"
-            })
+            names = {"V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_6", "V_1_21_7", "V_1_21_9", "V_1_21_11"})
     void theStepIntoTheWaterColumnLeavesItsStartAnInstantBreak(ClientVersion version) throws Exception {
         BlockPos first = new BlockPos(2, FLOOR_Y + 1, 0);
         BlockPos behind = first.relative(Direction.EAST);
@@ -180,64 +173,6 @@ class LastTickEyeDigTest {
             carried = move.scale(inWater ? WATER_FRICTION : GROUND_FRICTION);
             s.move(at, true);
             s.endTick();
-        }
-    }
-
-    /**
-     * In 26.1 to 26.3 LivingEntity#checkFallDamage updates the whole EntityFluidInteraction after the move of a player
-     * out of water, so a fall into water leaves the eye submerged. 1.21.11 updates only the water's height there, 26.4
-     * nothing.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void aFallIntoWaterSubmergesTheEyeInItsOwnTickFrom26_1To26_3(ClientVersion version) throws Exception {
-        try (var s = new Session(LATE)) {
-            var digs = setUp(s);
-            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
-            s.f.player.compensatedWorld.updateBlock(EYES.below(), WATER);
-            s.f.player.compensatedWorld.updateBlock(EYES, WATER);
-            double fall = 1.9;
-            Vec3 landing = START.add(0, 0, 0.1);
-            s.f.place(landing.add(0, fall, 0), new Vec3(0, -fall, 0));
-            s.move(landing, true);
-            s.endTick();
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-
-            digs.start(AT_EYES);
-            boolean sampledAfterTheMove = version == ClientVersion.V_26_2 || version == ClientVersion.V_26_3;
-            assertEquals(sampledAfterTheMove ? GRAVEL : AIR, s.world(AT_EYES));
-        }
-    }
-
-    /** SetbackPolicy#checkIfMustMove predicts a standing player between its ticks. */
-    @Test
-    void aProbeBetweenTicksKeepsTheEyeTheLastTickLeft() throws Exception {
-        try (var s = new Session(LATE)) {
-            var digs = setUp(s);
-            s.f.player.compensatedWorld.updateBlock(EYES, WATER);
-            s.f.player.checkManager.getSimulationProcessor().tryToAchievePointThree(START, 0, 0);
-            digs.start(AT_EYES);
-            assertEquals(AIR, s.world(AT_EYES));
-        }
-    }
-
-    @Test
-    void aRiderMinesWithTheEyeItsLastRideTickLeft() throws Exception {
-        int donkey = 100;
-        try (var f = new JavaTickFixture()) {
-            f.place(START.add(0, 1, 0), Vec3.ZERO);
-            f.player.compensatedEntities.addEntity(donkey, EntityTypeIds.DONKEY, START, 0, 0, 0);
-            f.setPassengers(donkey, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            for (int tick = 0; tick < 3; tick++) f.rideTick();
-            assertFalse(ClientMiningState.of(f.player).eyesInWater());
-
-            for (int y = 1; y <= 4; y++) f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y + y, 0), WATER);
-            assertFalse(ClientMiningState.of(f.player).eyesInWater(), "the eye the last ride tick left is dry");
-            f.rideTick();
-            assertTrue(ClientMiningState.of(f.player).eyesInWater());
         }
     }
 

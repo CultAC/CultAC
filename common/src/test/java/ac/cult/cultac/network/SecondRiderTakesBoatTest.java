@@ -1,23 +1,25 @@
 package ac.cult.cultac.network;
 
+import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.vec3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PositionPath;
-import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -42,25 +44,23 @@ class SecondRiderTakesBoatTest {
     private static final double DRIVEN_Y = REST_Y + 1.0E-11;
     private static final double AIR_Y = 70.0;
 
-    /** The path's second step takes the boat past its resting height, so floatBoat sinks it from there on. */
     @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
-    void aBoatPastItsRestingHeightBeforeItsPathEndsIsOnTheGround(ProtocolVersion protocol, ClientVersion version)
-            throws Exception {
-        try (var f = new JavaTickFixture(protocol, version)) {
-            Vec3 end = takeOver(f, REST_Y - 1.0E-6, REST_Y + 6.0E-7, 0, true);
+    @CsvSource({"V_1_21_11, 0", "V_1_21_11, 1", "V_26_2, 0", "V_26_2, 1", "V_26_3, 0", "V_26_3, 1"})
+    void aBoatBesideTheDriverWhoGotOutIsOnTheGround(ClientVersion version, int ticksAfterSync) throws Exception {
+        try (var f = fixture(version)) {
+            Vec3 end = takeOver(f, DRIVEN_Y, LEFT_Y, ticksAfterSync, true);
             for (int tick = 0; tick < 5; tick++) {
-                f.rideTick(end, tick > 0);
+                PredictionResult result = f.rideTick(end, true);
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
                 assertEquals(0.0, groundViolations(f), "tick " + tick);
             }
         }
     }
 
     @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
-    void aFloatingBoatWithNothingNearItIsNotOnTheGround(ProtocolVersion protocol, ClientVersion version)
-            throws Exception {
-        try (var f = new JavaTickFixture(protocol, version)) {
+    @CsvSource({"V_1_21_11", "V_26_2", "V_26_3"})
+    void aFloatingBoatWithNothingNearItIsNotOnTheGround(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
             Vec3 end = takeOver(f, DRIVEN_Y, LEFT_Y, 1, false);
             f.rideTick(end, true);
             assertTrue(groundViolations(f) > 0.0);
@@ -68,14 +68,19 @@ class SecondRiderTakesBoatTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
-    void aFallingBoatBesideTheDriverWhoGotOutIsNotOnTheGround(ProtocolVersion protocol, ClientVersion version)
-            throws Exception {
-        try (var f = new JavaTickFixture(protocol, version)) {
+    @CsvSource({"V_1_21_11", "V_26_2", "V_26_3"})
+    void aFallingBoatBesideTheDriverWhoGotOutIsNotOnTheGround(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
             Vec3 end = takeOver(f, AIR_Y, AIR_Y, 1, true);
             f.rideTick(end, true);
             assertTrue(groundViolations(f) > 0.0);
         }
+    }
+
+    private static JavaTickFixture fixture(ClientVersion version) throws Exception {
+        var f = new JavaTickFixture();
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        return f;
     }
 
     /** The place the boat is left at, once the client has handled the packets that seat the player first. */
@@ -91,13 +96,11 @@ class SecondRiderTakesBoatTest {
                 }
             }
         }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
         Vec3 start = new Vec3(-0.5, drivenY, 0.5);
         f.place(start.add(0, 1, 0), Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, start, 0, 0, 0);
-        f.player.compensatedEntities.addEntity(DRIVER, EntityTypeIds.PLAYER, start, 0, 0, 0);
-        f.player.compensatedEntities.getEntity(BOAT).boatStatus =
-                drivenY == AIR_Y ? BoatEntityStatus.IN_AIR : BoatEntityStatus.IN_WATER;
+        f.addRemotePlayer(DRIVER, start, GameMode.SURVIVAL);
         f.setPassengers(BOAT, List.of(DRIVER, f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         f.input(NONE);

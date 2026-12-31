@@ -24,12 +24,19 @@ import org.junit.jupiter.api.Test;
 class JavaKnockbackRiseInsideBlocksTest {
     private static final ServerboundPlayerInput SPRINT =
             new ServerboundPlayerInput(false, false, false, false, false, false, true);
+
     private static final Vec3 KNOCKBACK = new Vec3(0.3785021058414211, 0.36080083012879194, -0.12934139046572668);
+
     private static final double START_X = 0.38389484694;
+
     private static final double WALL_X = 1 - 0.30000001192092896;
+
     private static final double Z = 0.30000001192092896;
+
     private static final double KNOCKED = 0.36080083012879527;
+
     private static final double SECOND = 0.27518481888206736;
+
     private static final double THIRD = 0.1912811262272811;
 
     @Test
@@ -65,7 +72,7 @@ class JavaKnockbackRiseInsideBlocksTest {
     }
 
     private static JavaTickFixture buried() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_1);
+        var f = JavaTickFixture.olderHost(ProtocolVersion.V26_3, ClientVersion.V_26_1);
         f.place(new Vec3(START_X, FLOOR_Y, Z), Vec3.ZERO);
         f.input(SPRINT);
         check(f, "standing", f.tick(new Vec3(START_X, FLOOR_Y, Z), true));
@@ -78,7 +85,7 @@ class JavaKnockbackRiseInsideBlocksTest {
     }
 
     private static JavaTickFixture underACeiling() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_1);
+        var f = JavaTickFixture.olderHost(ProtocolVersion.V26_3, ClientVersion.V_26_1);
         layer(f, 2);
         settle(f);
         f.place(new Vec3(START_X, FLOOR_Y, Z), Vec3.ZERO);

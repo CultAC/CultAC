@@ -29,7 +29,9 @@ import org.junit.jupiter.api.Test;
  */
 class PacketOrderJInteractionRangeTest {
     private static final Vec3 STAND = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final int TARGET = 9002;
+
     // A floor-attached shulker below and ahead: its closed box lies outside interaction range, its open shell inside.
     private static final Vec3 SHULKER = new Vec3(0, -2, 2.5);
 
@@ -123,10 +125,12 @@ class PacketOrderJInteractionRangeTest {
     /** The target's DATA_PEEK_ID and the ping after it; the ping's transaction. */
     private static int sendPeek(JavaTickFixture f, int peek) {
         int proof = f.player.lastTransactionSent.get() + 1;
-        f.player.compensatedEntities.updateEntityMetadata(
-                TARGET,
-                List.of(new EntityMetadata.Entry(WatchableIndexUtil.SHULKER_PEEK, (byte) peek, ByteBuffer.allocate(0))),
-                proof);
+        f.player.latencyUtils.addEntityDataTask(
+                proof,
+                new EntityMetadata(
+                        TARGET,
+                        List.of(new EntityMetadata.Entry(
+                                WatchableIndexUtil.SHULKER_PEEK, (byte) peek, ByteBuffer.allocate(0)))));
         assertEquals(proof, f.player.sendTrailingTransaction());
         return proof;
     }

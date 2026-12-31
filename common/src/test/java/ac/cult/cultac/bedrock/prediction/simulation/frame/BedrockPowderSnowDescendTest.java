@@ -1,6 +1,7 @@
 package ac.cult.cultac.bedrock.prediction.simulation.frame;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import ac.cult.cultac.bedrock.prediction.geometry.Vec3d;
@@ -14,20 +15,35 @@ import org.junit.Test;
 public final class BedrockPowderSnowDescendTest {
     @Test
     public void powderSnowBelowProducesPointFifteenDescendAction() {
-        BedrockInputFrame frame =
-                new BedrockInputFrame(1L, 0.0F, 0.0F, false, true, false, Set.of("WANT_DOWN", "START_SNEAKING"));
+        BedrockInputFrame frame = new BedrockInputFrame(
+                1L, 0.0F, 0.0F, false, true, false, Set.of("SNEAKING", "WANT_DOWN", "START_SNEAKING"));
         BedrockClimbState climb = BedrockClimbMovement.resolveActions(
                 state(),
                 frame,
                 frame.intent(),
                 BedrockClimbMovement.resolveSurface(
-                        new BedrockClimbableContact(false, false, true, false), false, false),
+                        new BedrockClimbableContact(false, false, false, true, false), false, false),
                 BedrockTravelInput.ScaffoldingVerticalBranch.DESCEND);
 
         BedrockScaffoldingAction action = BedrockScaffoldingAction.resolve(climb);
         assertTrue(climb.scaffolding().descendingThroughBlock());
         assertTrue(action.active());
         assertEquals(BedrockClimbMovement.SCAFFOLDING_DESCEND_VELOCITY, action.moveY(), 0.0D);
+    }
+
+    @Test
+    public void descentStopsWithoutAnExitCarryWhenBelowFlagClears() {
+        BedrockInputFrame frame = new BedrockInputFrame(1L, 0.0F, 0.0F, true, false, false, Set.of("START_JUMPING"));
+        BedrockClimbState climb = BedrockClimbMovement.resolveActions(
+                state(),
+                frame,
+                frame.intent(),
+                BedrockClimbMovement.resolveSurface(
+                        new BedrockClimbableContact(false, false, false, false, true), false, false),
+                BedrockTravelInput.ScaffoldingVerticalBranch.SOURCE);
+
+        assertFalse(climb.scaffolding().descendingThroughBlock());
+        assertFalse(BedrockScaffoldingAction.resolve(climb).active());
     }
 
     private static BedrockMovementState state() {

@@ -25,21 +25,27 @@ import org.junit.jupiter.api.Test;
  */
 class ItemSteeredRideWallTest {
     private static final int PIG = 100;
+
     private static final double HALF_WIDTH = 0.9F / 2.0;
+
     /** The gap the pig's box leaves to the wall before its first move. */
     private static final double GAP = 0.001;
+
     /** Pig#getRiddenSpeed, its movement_speed of 0.25 times 0.225, through getFrictionInfluencedSpeed on stone. */
     private static final float INPUT = (float) (0.25 * 0.225) * (0.21600002F / (0.6F * 0.6F * 0.6F));
 
     private static final float GROUND_FRICTION = 0.6F * 0.91F;
+
     /** LivingEntity#travelInWater: moveRelative's 0.02F and the pig's getWaterSlowDown. */
     private static final float WATER_INPUT = 0.02F;
 
     private static final float WATER_FRICTION = 0.8F;
+
     /** A yaw this far off the wall's normal leaves an along-wall move below Entity#move's setPos guard. */
     private static final float SKEW = 0.05F;
 
     private static final int STANDING_TICKS = 40;
+
     private static final int WALKING_TICKS = 5;
 
     @Test
@@ -71,7 +77,8 @@ class ItemSteeredRideWallTest {
             // The closing move commits; the clipped z velocity is zeroed, the along-wall x velocity is kept.
             double velocityX = alongWall;
             Vec3 wall = seat.add(velocityX, 0, GAP);
-            assertNoFlags(f.rideTick(wall, true), 0);
+            // The pig starts its first controlled travel with no velocity: Entity#move does not collide below.
+            assertNoFlags(f.rideTick(wall, false), 0);
             for (int tick = 1; tick <= STANDING_TICKS; tick++) {
                 velocityX = velocityX * friction + alongWall;
                 PredictionResult result = f.rideTick(wall, true);
@@ -111,7 +118,8 @@ class ItemSteeredRideWallTest {
 
     /** The first move closes the gap, the pig then stands at the wall, and the rider turns it away. */
     private static void standThenWalkOff(JavaTickFixture f, Vec3 wall, float away, float input, float friction) {
-        PredictionResult closing = f.rideTick(wall, true);
+        // The pig starts its first controlled travel with no velocity: Entity#move does not collide below.
+        PredictionResult closing = f.rideTick(wall, false);
         assertTrue(exact(closing), describe(closing));
         for (int tick = 1; tick <= STANDING_TICKS; tick++) {
             assertVehicleExact(f.rideTick(wall, true), tick);
@@ -157,6 +165,6 @@ class ItemSteeredRideWallTest {
     }
 
     private static void settle(JavaTickFixture f) {
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
     }
 }

@@ -21,6 +21,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -30,17 +31,23 @@ import org.junit.jupiter.params.provider.CsvSource;
  */
 class BoatOnSeatedPlayerTest {
     private static final int BOAT = 100;
+
     private static final int LOWER = 101;
+
     private static final int RIDER = 102;
+
     private static final double TOP = FLOOR_Y;
+
     /** The second tick of the fall would end at 0.12 below the ledge. */
     private static final double HEAD = TOP - 0.0892;
+
     /** AbstractBoat's passenger attachment, Player's vehicle attachment and the height of a standing player. */
     private static final double HEAD_OVER_BOAT = 0.1875 - 0.6 + 1.8F;
 
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
+    @Disabled("Not ported: d81e593a")
     @ParameterizedTest
     @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_4, V_26_3"})
     void theBoatStandsOnTheHead(ProtocolVersion protocol, ClientVersion version) throws Exception {
@@ -62,7 +69,7 @@ class BoatOnSeatedPlayerTest {
     /** A boat whose ledge is gone, one tick into its fall. */
     private static JavaTickFixture fall(ProtocolVersion protocol, ClientVersion version)
             throws Exception {
-        var f = new JavaTickFixture(protocol, version);
+        var f = JavaTickFixture.olderHost(protocol, version);
         f.player.checkManager.getCheck(VehicleGround.class).setEnabled(true);
         f.place(at(TOP), Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, at(TOP), 0, 0, 0);

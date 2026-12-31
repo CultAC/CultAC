@@ -10,6 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -28,23 +30,31 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Captured 1.21.11 and 26.3 clients that keep LocalPlayer#modifyInput's use multiplier after the server's completion (entity event
- * 9) or their own release_use_item ended the use: the reported keys still move them at the use's speed. Moves that the
- * ended use's multiplier does not produce still flag.
+ * Captured 1.21.11 and 26.3 clients whose main-hand use ends, by the server's completion (entity event 9), the server's
+ * living flags or their own release_use_item, and whose reported keys go on moving them at the use's speed: with a
+ * shield in the off hand Minecraft#handleKeybinds raises it in the tick the first use ends, and without one the clients
+ * keep LocalPlayer#modifyInput's multiplier for a few ticks. Moves that neither speed produces flag.
  */
 class ItemUseEndedInputKeysTest {
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput SPRINT_KEY =
             new ServerboundPlayerInput(false, false, false, false, false, false, true);
+
     private static final ServerboundPlayerInput SPRINT_KEY_FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
+
     private static final double FRICTION = 0.6F * 0.91F;
+
     private static final double WALK = (double) 0.98F * (double) 0.1F;
-    private static final double SPRINT_FACTOR = 1.0 + (double) 0.3F;
+
     private static final double SLOWED = (double) (0.98F * 0.2F) * (double) 0.1F;
 
     // Recorded moves: x, z and yaw of each move; the floor is y 63.
@@ -64,8 +74,11 @@ class ItemUseEndedInputKeysTest {
         {1131.4058375325758, 2090.5773970391365, -832.4568},
         {1131.4457402608048, 2090.5609888009303, -833.50696},
     };
+
     private static final double COMPLETED_SHIFT_X = -1131;
+
     private static final double COMPLETED_SHIFT_Z = -2090;
+
     private static final int COMPLETED_EVENT_ROW = 5;
 
     // Recorded moves: x, z and yaw of each move; the floor is y 62.
@@ -77,7 +90,9 @@ class ItemUseEndedInputKeysTest {
         {-3125.589583967303, -166.08071455061065, -313.86353},
         {-3125.6148983537573, -166.06413907983602, -314.07074},
     };
+
     private static final double RELEASED_SHIFT_X = 3125.5;
+
     private static final double RELEASED_SHIFT_Z = 166;
 
     // Recorded moves: x, z and yaw of each move; the floor is y 65.
@@ -98,24 +113,33 @@ class ItemUseEndedInputKeysTest {
         {692.6402583265872, -724.3445541831796, -648.7849},
         {692.6035285356631, -724.318470668949, -648.7849},
     };
+
     private static final double LAST_STACK_SHIFT_X = -692;
+
     private static final double LAST_STACK_SHIFT_Z = 724;
+
     private static final int LAST_STACK_FIRST_SEQ = 8646;
+
     private static final ServerboundPlayerInput SPRINT_KEY_FORWARD_LEFT =
             new ServerboundPlayerInput(true, false, true, false, false, false, true);
 
     private int sequence = 200;
 
     /**
-     * The client sends use_item again before it handles entity event 9 for its last stack, the server never
-     * confirms that use, and the client keeps moving its forward keys at the use's speed after the completion.
+     * The client sends use_item again before it handles entity event 9 for its last stack, raises its shield in the
+     * tick it handles the event, and keeps moving its forward keys at a use's speed.
      */
-    @Test
-    void walkingAtTheUseSpeedAfterTheCompletionIsNotFlagged() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void walkingAtTheUseSpeedAfterTheCompletionIsNotFlagged(boolean raisesShield) throws Exception {
         try (var f = new JavaTickFixture()) {
             startCompletedRun(f);
             for (int row = COMPLETED_EVENT_ROW; row < COMPLETED_RUN.length; row++) {
-                if (row == COMPLETED_EVENT_ROW + 1) usingFlags(f, (byte) 0);
+                if (row == COMPLETED_EVENT_ROW && raisesShield) {
+                    holdShield(f);
+                    use(f, Hand.OFF_HAND);
+                }
+                if (row == COMPLETED_EVENT_ROW + 1) usingFlags(f, (byte) (raisesShield ? 3 : 0));
                 PredictionResult result = replay(f, COMPLETED_RUN[row], COMPLETED_SHIFT_X, COMPLETED_SHIFT_Z);
                 assertTrue(exact(result), "seq " + (12918 + row) + " " + flags(result));
             }
@@ -124,15 +148,17 @@ class ItemUseEndedInputKeysTest {
     }
 
     /**
-     * The client restarts the use, releases it in the next tick, and moves its forward keys at the use's
-     * speed on that tick and the next, when it handles entity event 9 and the server's stop.
+     * The client restarts the use, releases it in the next tick with its shield raised in its place, and moves its
+     * forward keys at a use's speed on that tick and the next, when it handles entity event 9.
      */
-    @Test
-    void walkingAtTheUseSpeedAfterTheClientsReleaseIsNotFlagged() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void walkingAtTheUseSpeedAfterTheClientsReleaseIsNotFlagged(boolean raisesShield) throws Exception {
         try (var f = new JavaTickFixture()) {
             f.player.food = 10;
             f.player.getInventory().inventory.getInventoryStorage()
                     .setItem(Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:baked_potato", 26));
+            if (raisesShield) holdShield(f);
             use(f, Hand.MAIN_HAND);
             usingFlags(f, (byte) 1);
             double[] from = RELEASED_RUN[0];
@@ -146,25 +172,29 @@ class ItemUseEndedInputKeysTest {
             use(f, Hand.MAIN_HAND);
             assertExactRow(f, RELEASED_RUN[3], RELEASED_SHIFT_X, RELEASED_SHIFT_Z, 12825);
             release(f);
+            if (raisesShield) use(f, Hand.OFF_HAND);
             f.input(SPRINT_KEY_FORWARD);
             assertExactRow(f, RELEASED_RUN[4], RELEASED_SHIFT_X, RELEASED_SHIFT_Z, 12826);
             complete(f);
-            usingFlags(f, (byte) 0);
+            if (raisesShield) use(f, Hand.OFF_HAND);
+            usingFlags(f, (byte) (raisesShield ? 3 : 0));
             assertExactRow(f, RELEASED_RUN[5], RELEASED_SHIFT_X, RELEASED_SHIFT_Z, 12827);
             assertNoFlags(f);
         }
     }
 
     /**
-     * A 1.21.11 client eats its last apple, sends no use_item for that hand again, and keeps moving its
-     * forward-left keys at the use's speed after entity event 9 and the server's stop.
+     * A 1.21.11 client eats its last apple, sends no use_item for that hand again, raises its shield in the tick it
+     * handles entity event 9, and keeps moving its forward-left keys at a use's speed.
      */
-    @Test
-    void walkingAtTheUseSpeedAfterTheLastStackIsCompletedIsNotFlagged() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void walkingAtTheUseSpeedAfterTheLastStackIsCompletedIsNotFlagged(boolean raisesShield) throws Exception {
         try (var f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             f.player.food = 10;
             f.player.getInventory().inventory.getInventoryStorage()
                     .setItem(Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:apple", 1));
+            if (raisesShield) holdShield(f);
             use(f, Hand.MAIN_HAND);
             usingFlags(f, (byte) 1);
             double[] from = LAST_STACK_RUN[0];
@@ -176,9 +206,11 @@ class ItemUseEndedInputKeysTest {
             f.input(SPRINT_KEY_FORWARD_LEFT);
             for (int row = 2; row < LAST_STACK_RUN.length; row++) {
                 int seq = LAST_STACK_FIRST_SEQ + row;
-                if (seq == 8651) complete(f);
-                if (seq == 8652) usingFlags(f, (byte) 0);
-                if (seq == 8655) use(f, Hand.OFF_HAND);
+                if (seq == 8651) {
+                    complete(f);
+                    if (raisesShield) use(f, Hand.OFF_HAND);
+                }
+                if (seq == 8652) usingFlags(f, (byte) (raisesShield ? 3 : 0));
                 if (seq == 8659) f.input(SPRINT_KEY_FORWARD);
                 assertExactRow(f, LAST_STACK_RUN[row], LAST_STACK_SHIFT_X, LAST_STACK_SHIFT_Z, seq);
             }
@@ -186,7 +218,7 @@ class ItemUseEndedInputKeysTest {
         }
     }
 
-    /** The use's speed stays a reality for a bounded run of client ticks after the completion, not for good. */
+    /** The use's speed stays possible for a bounded run of client ticks after the completion, not for good. */
     @Test
     void walkingAtTheUseSpeedLongAfterTheCompletionIsFlagged() throws Exception {
         try (var f = completedStraightWalk()) {
@@ -199,21 +231,40 @@ class ItemUseEndedInputKeysTest {
                 result = f.tick(new Vec3(0.5, FLOOR_Y, z - 6.0), true);
                 if (tick < 11) assertTrue(exact(result), "tick " + tick + " " + flags(result));
             }
-            assertTrue(result.hasFlag(InputKeys.class), flags(result));
+            assertTrue(rejectsKeys(result), flags(result));
         }
     }
 
-    /** Sprinting at the ended use's multiplier is slower than the sprint; anything between the two is neither. */
+    /** The server refuses a use the client goes on with: its flags show none, and the client sends no release. */
     @Test
-    void sprintingAtTheUseSpeedAfterTheCompletionIsNotFlagged() throws Exception {
-        double sprint = SPRINT_FACTOR * (double) 0.1F * (double) 0.98F;
-        for (double multiplier : new double[] {(double) 0.2F, 0.6}) {
-            try (var f = completedStraightWalk()) {
-                f.command(PlayerCommandAction.START_SPRINTING);
-                double z = steadySlowedVelocity() + sprint * multiplier - 6.0;
+    void walkingAtTheUseSpeedAfterTheServerRefusesTheUseIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 2);
+            f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET, food);
+            f.player.xRot = 0;
+            f.place(new Vec3(0.5, FLOOR_Y, -6.0), new Vec3(0, -0.0784000015258789, 0));
+            f.input(FORWARD);
+            use(f, Hand.MAIN_HAND);
+            double z = -6.0;
+            double velocity = 0.0;
+            for (int tick = 0; tick < 4; tick++) {
+                if (tick == 1) usingFlags(f, (byte) 2);
+                z += velocity + SLOWED;
+                velocity = (velocity + SLOWED) * FRICTION;
                 PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
-                assertEquals(multiplier == 0.6, result.hasFlag(InputKeys.class), multiplier + " " + flags(result));
+                assertTrue(exact(result), "tick " + tick + " " + flags(result));
             }
+            assertNoFlags(f);
+        }
+    }
+
+    /** Keys moving the player faster than they can after a refused use. */
+    @Test
+    void walkingFasterThanTheKeysAfterTheServerRefusesTheUseIsFlagged() throws Exception {
+        try (var f = completedStraightWalk()) {
+            double velocity = steadySlowedVelocity();
+            PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, velocity + WALK * 1.2 - 6.0), true);
+            assertTrue(rejectsKeys(result), flags(result));
         }
     }
 
@@ -222,13 +273,14 @@ class ItemUseEndedInputKeysTest {
      * the window never ranks a worse candidate above the one the client ran.
      */
     @Test
-    void aMoveTheUseSpeedDoesNotExplainKeepsItsWalkingOffsetAfterTheCompletion() throws Exception {
+    void aMoveNeitherSpeedExplainsAfterTheCompletionIsFlagged() throws Exception {
         try (var f = completedStraightWalk()) {
             double velocity = steadySlowedVelocity();
             PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, velocity + WALK * 0.5 - 6.0), true);
-            PredictionResult.Flag keys = result.getFlag(InputKeys.class);
+            PredictionResult.Flag keys = result.getFlag(Speed.class);
             assertTrue(keys != null, flags(result));
-            assertEquals(WALK * 0.5, keys.getSeverity(), 1.0E-9, flags(result));
+            // Speed's severity is what the nearer input leaves of the move, past its 1.0E-5 of rounding.
+            assertEquals(WALK * 0.5 - SLOWED - 1.0E-5, keys.getSeverity(), 1.0E-9, flags(result));
         }
     }
 
@@ -277,6 +329,14 @@ class ItemUseEndedInputKeysTest {
         double velocity = 0.0;
         for (int tick = 0; tick < 6; tick++) velocity = (velocity + SLOWED) * FRICTION;
         return velocity;
+    }
+
+    private static void holdShield(JavaTickFixture f) {
+        f.player
+                .getInventory()
+                .inventory
+                .getInventoryStorage()
+                .setItem(Inventory.SLOT_OFFHAND, ItemUtil.modelItems().stack("minecraft:shield", 1));
     }
 
     private void use(JavaTickFixture f, Hand hand) {
@@ -329,8 +389,31 @@ class ItemUseEndedInputKeysTest {
         return text.toString();
     }
 
+    /** The travel adds exactly the input of the reported keys; what is left of a move flags Speed or Strafe. */
+    private static boolean rejectsKeys(PredictionResult result) {
+        return result.hasFlag(Speed.class) || result.hasFlag(Strafe.class);
+    }
+
     private static void assertNoFlags(JavaTickFixture f) {
-        assertEquals(0, f.player.checkManager.getListener(InputKeys.class).violations);
+        assertEquals(0, f.player.checkManager.getCheck(Speed.class).violations);
+        assertEquals(0, f.player.checkManager.getCheck(Strafe.class).violations);
         assertEquals(0, f.player.checkManager.getCheck(OffsetHandler.class).violations);
+    }
+
+    private static final double SPRINT_FACTOR = 1.0 + (double) 0.3F;
+
+    /** Sprinting at the ended use's multiplier is slower than the sprint; anything between the two is neither. */
+    @Disabled("Not ported: bfb8e7f6")
+    @Test
+    void sprintingAtTheUseSpeedAfterTheCompletionIsNotFlagged() throws Exception {
+        double sprint = SPRINT_FACTOR * (double) 0.1F * (double) 0.98F;
+        for (double multiplier : new double[] {(double) 0.2F, 0.6}) {
+            try (var f = completedStraightWalk()) {
+                f.command(PlayerCommandAction.START_SPRINTING);
+                double z = steadySlowedVelocity() + sprint * multiplier - 6.0;
+                PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+                assertEquals(multiplier == 0.6, result.hasFlag(InputKeys.class), multiplier + " " + flags(result));
+            }
+        }
     }
 }

@@ -6,13 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
@@ -23,6 +26,7 @@ import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
@@ -52,6 +56,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
@@ -59,6 +64,7 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
@@ -74,6 +80,7 @@ import org.mockito.Mockito;
 /** A 26.3 survival client over a stone floor at {@link #FLOOR_Y}, fed packets through the receive listeners. */
 final class JavaTickFixture implements AutoCloseable {
     static final int FLOOR_Y = 64;
+    /** The vertical velocity of a player at rest on the ground. */
     static final double RESTING_Y = (0.0 - 0.08) * (double) 0.98F;
 
     final RecordConsumerServices services;
@@ -122,32 +129,10 @@ final class JavaTickFixture implements AutoCloseable {
             }
         }
         // Let the block-change timing uncertainty expire at client tick boundaries.
-        for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff();
     }
 
     /** Gives the timer checks ten seconds of client ticks ahead of the wall clock. */
-    /** Lets {@code nanos} more pass since {@code mount}'s dash cooldown started. */
-    void passDashTime(PacketEntity mount, long nanos) throws Exception {
-        Field clock = mount.getClass().getDeclaredField("dashClock");
-        clock.setAccessible(true);
-        Object dashClock = clock.get(mount);
-        Field startedAt = dashClock.getClass().getDeclaredField("startedAt");
-        startedAt.setAccessible(true);
-        startedAt.setLong(dashClock, startedAt.getLong(dashClock) - nanos);
-    }
-
-    /** Runs {@code tick}, whose tick end is over TimerCheck's budget and below the violations that set back. */
-    void rejectedTickEnd(Runnable tick) throws Exception {
-        TimerCheck timer = player.checkManager.getCheck(TimerCheck.class);
-        int ticks = player.packetStateData.acceptedClientTick;
-        timer.setEnabled(true);
-        setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
-        tick.run();
-        timer.setEnabled(false);
-        resetTimerBalances();
-        assertEquals(ticks, player.packetStateData.acceptedClientTick, "the tick end was accepted");
-    }
-
     void resetTimerBalances() throws Exception {
         // These synchronous fixtures exercise packet ordering, not wall-clock pacing.
         setField(
@@ -171,7 +156,10 @@ final class JavaTickFixture implements AutoCloseable {
         player.onGround = onGround;
         player.lastOnGround = onGround;
         player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(onGround));
-        player.checkManager.getSimulationProcessor().seedStartingVelocity(velocity);
+        // A player standing on the floor carries the gravity its last LivingEntity#travel left: (0 - 0.08) * 0.98F.
+        // With no vertical velocity Entity#move would not collide below and the client would report itself airborne.
+        Vec3 seeded = onGround && velocity.y == 0.0 ? new Vec3(velocity.x, RESTING_Y, velocity.z) : velocity;
+        player.checkManager.getSimulationProcessor().seedStartingVelocity(seeded);
     }
 
     /** Adds a remote player whose PlayerInfo gives it {@code mode}. */
@@ -192,6 +180,25 @@ final class JavaTickFixture implements AutoCloseable {
         var event = event(ServerboundPackets.PLAYER_INPUT, input);
         steer.onPlayerInput(event, player, input);
         CheckManagerListener.receiveGeneric(event, player);
+    }
+
+    /**
+     * Leaves the local player's LivingEntity xxa, zza and jumping as its last LocalPlayer#applyInput stored them with
+     * the keys last sent held and no slowdown: what a root it rides reads in its next getRiddenInput.
+     */
+    void holdRiderInput() throws Exception {
+        var simulation = player.checkManager.getSimulationProcessor();
+        Field field = simulation.getClass().getDeclaredField("passengerRideTick");
+        field.setAccessible(true);
+        Object ride = field.get(simulation);
+        var keys = player.packetStateData.knownInput;
+        Vec3 raw = new Vec3(keys.strafeImpulse(), 0.0, keys.forwardImpulse());
+        Vec3 stored = player.getClientVersion().isOlderThan(ClientVersion.V_1_21_5)
+                ? new Vec3((float) raw.x * 0.98F, 0.0, (float) raw.z * 0.98F)
+                : VelocityTransformer.getExactControllerModifiedInputStatic(raw, 1.0F);
+        setField(ride.getClass(), ride, "observedSelf", player.compensatedEntities.getSelf());
+        setField(ride.getClass(), ride, "movementInputs", List.of(stored));
+        setField(ride.getClass(), ride, "jumping", keys.jump());
     }
 
     /** One client tick that sends a position: the move and the tick end; the prediction it committed. */
@@ -249,11 +256,22 @@ final class JavaTickFixture implements AutoCloseable {
     }
 
     void setPassengers(int vehicle, List<Integer> passengers) {
+        if (player.compensatedEntities.serverPositionsMap.containsKey(vehicle)) passengers.forEach(this::knowSent);
         var packet = new ClientboundSetPassengers(vehicle, passengers);
         var event = new PacketSendEvent<>(
                 fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
         player.packetEntityReplication.onSetPassengers(event, player, packet);
         event.tasksAfter().forEach(Runnable::run);
+    }
+
+    /** The server's record of an entity a test put straight into the client's level. */
+    private void knowSent(int id) {
+        CompensatedEntities entities = player.compensatedEntities;
+        PacketEntity entity = id == player.entityID ? null : entities.getEntity(id);
+        if (entity == null || entities.serverPositionsMap.containsKey(id)) return;
+        Vec3 at = entity.clientPhysicalPosition == null ? Vec3.ZERO : entity.clientPhysicalPosition;
+        entities.serverPositionsMap.put(
+                id, new TrackerData(at.x, at.y, at.z, 0, 0, entity.type, player.lastTransactionSent.get()));
     }
 
     void addEntity(int id, String type, Vec3 position) {
@@ -262,6 +280,17 @@ final class JavaTickFixture implements AutoCloseable {
                 fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, packet, false);
         player.packetEntityReplication.onAddEntity(event, player, packet);
         event.tasksAfter().forEach(Runnable::run);
+    }
+
+    /** ClientPacketListener#handleSetEquipment putting {@code item} in {@code slot} of {@code entity}. */
+    void equip(int entity, EquipmentSlot slot, SimItemStack item) {
+        player.compensatedEntities.updateEntityEquipment(
+                entity, List.of(new InventoryPackets.EquipmentEntry(slot, item)));
+    }
+
+    /** A vanilla harness in {@code ghast}'s EquipmentSlot.BODY. */
+    void harness(int ghast) {
+        equip(ghast, EquipmentSlot.BODY, OfflineCultTestBootstrap.item("minecraft:white_harness"));
     }
 
     /**
@@ -315,7 +344,7 @@ final class JavaTickFixture implements AutoCloseable {
                 }
             }
         }
-        for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff();
     }
 
     void tickEnd() {
@@ -424,21 +453,6 @@ final class JavaTickFixture implements AutoCloseable {
         assertFalse(event.isCancelled(), "the teleport acceptance was rejected");
     }
 
-    void abilities(boolean flying) {
-        var packet = new ServerboundPlayerAbilities(flying);
-        var event = event(ServerboundPackets.PLAYER_ABILITIES, packet);
-        CheckManagerListener.receiveGeneric(event, player);
-    }
-
-    void command(PlayerCommandAction action) {
-        command(action, 0);
-    }
-
-    void command(PlayerCommandAction action, int data) {
-        var packet = new ServerboundPlayerCommand(player.entityID, action, data);
-        new PacketEntityAction().onPlayerCommand(event(ServerboundPackets.PLAYER_COMMAND, packet), player, packet);
-    }
-
     /** ServerboundUseItem through PacketPlayerDigging, then the check listeners, in the production route order. */
     void useItem(Hand hand, float yaw, float pitch) {
         var packet = new ServerboundUseItem(hand, ++useSequence, yaw, pitch);
@@ -447,7 +461,15 @@ final class JavaTickFixture implements AutoCloseable {
         listener.onUseItem(event, player, packet);
     }
 
-    /** ServerboundPlayerAction RELEASE_USE_ITEM through PacketPlayerDigging, then the check listeners. */
+    /** ServerboundSetCarriedItem through PacketPlayerDigging, then the check listeners. */
+    void selectHotbarSlot(int slot) {
+        var packet = new ServerboundSetCarriedItem(slot);
+        var event = event(ServerboundPackets.SET_CARRIED_ITEM, packet);
+        digging.onSetCarriedItem(event, player, packet);
+        listener.onSetCarriedItem(event, player, packet);
+    }
+
+    /** MultiPlayerGameMode#releaseUsingItem's RELEASE_USE_ITEM through PacketPlayerDigging, then the check listeners. */
     void releaseUsingItem() {
         var packet =
                 new ServerboundPlayerAction(PlayerAction.RELEASE_USE_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
@@ -475,12 +497,19 @@ final class JavaTickFixture implements AutoCloseable {
         listener.onUseItemOn(event(ServerboundPackets.USE_ITEM_ON, packet), player, packet);
     }
 
-    /** ServerboundSetCarriedItem through PacketPlayerDigging, then the check listeners. */
-    void selectHotbarSlot(int slot) {
-        var packet = new ServerboundSetCarriedItem(slot);
-        var event = event(ServerboundPackets.SET_CARRIED_ITEM, packet);
-        digging.onSetCarriedItem(event, player, packet);
-        listener.onSetCarriedItem(event, player, packet);
+    void abilities(boolean flying) {
+        var packet = new ServerboundPlayerAbilities(flying);
+        var event = event(ServerboundPackets.PLAYER_ABILITIES, packet);
+        CheckManagerListener.receiveGeneric(event, player);
+    }
+
+    void command(PlayerCommandAction action) {
+        command(action, 0);
+    }
+
+    void command(PlayerCommandAction action, int data) {
+        var packet = new ServerboundPlayerCommand(player.entityID, action, data);
+        new PacketEntityAction().onPlayerCommand(event(ServerboundPackets.PLAYER_COMMAND, packet), player, packet);
     }
 
     /** The client answers every ping up to {@code transaction}. */
@@ -520,7 +549,8 @@ final class JavaTickFixture implements AutoCloseable {
 
     /** VehicleOffset's own comparison: the reported move against the closest simulated one, input included. */
     static void assertVehicleExact(PredictionResult result, int tick) {
-        double offset = result.getTarget().subtract(result.getAcceptedClosestToTarget()).length();
+        double offset =
+                result.getTarget().subtract(result.getAcceptedClosestToTarget()).length();
         StringBuilder report =
                 new StringBuilder("tick " + tick + " vehicle offset " + offset + " ").append(describe(result));
         for (PredictionResult.Flag flag : result.getFlags()) {
@@ -539,11 +569,6 @@ final class JavaTickFixture implements AutoCloseable {
         return () -> field.setBoolean(manager, original);
     }
 
-    /** Sets {@code track-display-entities} for this fixture's players. */
-    void trackDisplays(boolean on) throws Exception {
-        setField(BaseConfigManager.class, CultAPI.INSTANCE.getConfigManager(), "trackDisplayEntities", on);
-    }
-
     static Vec3d vec3d(Vec3 position) {
         return new Vec3d(position.x, position.y, position.z);
     }
@@ -558,5 +583,22 @@ final class JavaTickFixture implements AutoCloseable {
     public void close() throws Exception {
         fixture.close();
         services.close();
+    }
+
+    /** Sets {@code track-display-entities} for this fixture's players. */
+    void trackDisplays(boolean on) throws Exception {
+        setField(BaseConfigManager.class, CultAPI.INSTANCE.getConfigManager(), "trackDisplayEntities", on);
+    }
+
+    /** Runs {@code tick}, whose tick end is over TimerCheck's budget and below the violations that set back. */
+    void rejectedTickEnd(Runnable tick) throws Exception {
+        TimerCheck timer = player.checkManager.getCheck(TimerCheck.class);
+        int ticks = player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        tick.run();
+        timer.setEnabled(false);
+        resetTimerBalances();
+        assertEquals(ticks, player.packetStateData.acceptedClientTick, "the tick end was accepted");
     }
 }

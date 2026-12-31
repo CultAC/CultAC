@@ -1,6 +1,8 @@
 package ac.cult.cultac.bedrock.bridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.nbt.BinaryNbt;
@@ -16,6 +18,7 @@ import ac.cult.cultac.protocol.WireValueDecoder.RegistryEntry;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import ac.cult.cultac.utils.latency.ClientWorldView.Heights;
+import ac.cult.cultac.utils.latency.CompensatedWorld.ClientboundDimensionData;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -70,6 +73,31 @@ class GeyserWorldViewTest {
     }
 
     @Test
+    void vanillaLevelsHaveTheirBedrockDimensionsHeights() {
+        var view = new GeyserWorldView(() -> GEYSER);
+        var dimensions = vanilla();
+        assertEquals(new Heights(-64, 320), view.heights(type("minecraft:overworld", dimensions), dimensions));
+        assertEquals(new Heights(-64, 320), view.heights(type("minecraft:overworld_caves", dimensions), dimensions));
+        assertEquals(new Heights(0, 128), view.heights(type("minecraft:the_nether", dimensions), dimensions));
+        assertEquals(new Heights(0, 256), view.heights(type("minecraft:the_end", dimensions), dimensions));
+    }
+
+    @Test
+    void overworldSpansTheFirstLoginsOverworldLikeTypesWithinGeysersBounds() {
+        var view = new GeyserWorldView(() -> GEYSER);
+        var dimensions = with(
+                definition("earth:tall", custom(-128, 768, null)),
+                // A nether-like type does not extend the overworld.
+                definition("earth:deep", custom(-2032, 4064, "none")));
+        var tall = type("earth:tall", dimensions);
+        assertEquals(new Heights(-128, 512), view.heights(tall, dimensions));
+        assertEquals(new Heights(-128, 512), view.heights(type("minecraft:overworld", dimensions), dimensions));
+        assertEquals(new Heights(0, 128), view.heights(type("earth:deep", dimensions), dimensions));
+        // GeyserSession#connect runs once; a later configuration does not resize the Bedrock overworld.
+        assertEquals(new Heights(-128, 512), view.heights(type("minecraft:overworld", vanilla()), vanilla()));
+    }
+
+    @Test
     void geysersNetherOptionSendsNetherLikeLevelsAsTheEnd() {
         var rules = new GeyserWorldRules(true, GEYSER.biomes(), GEYSER.paintings(), KEBAB, true);
         var view = new GeyserWorldView(() -> rules);
@@ -99,6 +127,15 @@ class GeyserWorldViewTest {
                 () -> new GeyserWorldRules(false, GEYSER.biomes(), GEYSER.paintings(), KEBAB, false));
         assertEquals("minecraft:ocean", older.biome("test:unmapped", type("minecraft:the_nether", dimensions)));
         assertEquals("minecraft:ocean", older.biome("test:unmapped", type("test:end_like", dimensions)));
+    }
+
+    @Test
+    void bedrockBiomesKeepTheModelsDefinition() {
+        var view = new GeyserWorldView(() -> GEYSER);
+        var ocean = ClientWorldDefaults.defaults().resolve(ClientWorldRegistries.BIOMES, "minecraft:ocean");
+        var plains = ClientWorldDefaults.defaults().resolve(ClientWorldRegistries.BIOMES, "minecraft:plains");
+        assertSame(plains, view.biomeDefinition("minecraft:plains", ocean));
+        assertSame(ocean, view.biomeDefinition("test:only_received", ocean));
     }
 
     @Test
@@ -145,5 +182,15 @@ class GeyserWorldViewTest {
         String biome = world.biome("test:unmapped", tall);
         assertEquals("minecraft:ocean", biome);
         assertTrue(world.canRain(biome, new BlockPos(0, 64, 0), 63));
+    }
+
+    @Test
+    void clientHoldsOnlySectionsWithinItsHeights() {
+        var nether = new ClientboundDimensionData("minecraft:the_nether", 0, 256, 0, 128);
+        assertEquals(16, nether.sectionCount());
+        assertTrue(nether.clientHoldsSection(7));
+        assertFalse(nether.clientHoldsSection(8));
+        var java = new ClientboundDimensionData("minecraft:the_nether", 0, 256);
+        assertTrue(java.clientHoldsSection(15));
     }
 }

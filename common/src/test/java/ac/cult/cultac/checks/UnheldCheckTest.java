@@ -1,24 +1,41 @@
 package ac.cult.cultac.checks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.bedrock.replay.offline.OfflinePlayers;
-import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsA;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsZ;
+import ac.cult.cultac.checks.impl.prediction.checks.Phase;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
 import ac.cult.cultac.checks.type.CameraDetachListener;
+import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.DecodedPacketReceiveListener;
 import ac.cult.cultac.checks.type.PostFlyingBlockBreakListener;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.checks.type.RotationListener;
 import ac.cult.cultac.checks.type.VehicleListener;
+import ac.cult.cultac.manager.PunishmentManager;
 import ac.cult.cultac.manager.player.CheckManager;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -27,6 +44,8 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
@@ -44,17 +63,24 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 class UnheldCheckTest {
     private static final Vec3 SAFE = new Vec3(4, 64, 2);
+    private static final ServerboundPlayerInput INPUT =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final List<String> LOOPS = List.of(
             "decoded",
             "camera",
@@ -75,12 +101,67 @@ class UnheldCheckTest {
     }
 
     @Test
-    void theCheckThatPrunesPistonsByTransactionRunsUnheld() {
+    void anUnheldCheckRecordsNoFlagAndItsHandlersDoNotRun() {
         withJavaPlayer(player -> {
+            player.setExperimentalChecks(true);
+            List<Check> flagged = observeFlags(player);
             skipUnheld(player);
-            BadPacketsR check = player.checkManager.getCheck(BadPacketsR.class);
+            BadPacketsZ check = player.checkManager.getCheck(BadPacketsZ.class);
             check.setEnabled(false);
+
+            assertFalse(check.runs());
+            input(player);
+            input(player);
+            assertEquals(0, check.getViolations());
+            assertFalse(check.flag("direct"));
+            assertEquals(0, check.getViolations());
+            assertFalse(flagged.contains(check));
+
+            check.setEnabled(true);
+            input(player);
+            assertEquals(0, check.getViolations(), "an unheld input reached the handler");
+            input(player);
+            assertEquals(1, check.getViolations());
+            assertTrue(flagged.contains(check));
+        });
+    }
+
+    @Test
+    void aHeldCheckRunsAndRecordsItsFlags() {
+        withJavaPlayer(player -> {
+            player.setExperimentalChecks(true);
+            List<Check> flagged = observeFlags(player);
+            skipUnheld(player);
+            BadPacketsZ check = player.checkManager.getCheck(BadPacketsZ.class);
+            check.setEnabled(true);
+
+            assertTrue(check.isEnabled());
             assertTrue(check.runs());
+            input(player);
+            assertEquals(0, check.getViolations());
+            input(player);
+            assertEquals(1, check.getViolations());
+            assertEquals(1, flagged.stream().filter(check::equals).count());
+        });
+    }
+
+    @Test
+    void aCheckOtherLogicReadsRunsUnheldAndRecordsNothing() {
+        withJavaPlayer(player -> {
+            List<Check> flagged = observeFlags(player);
+            skipUnheld(player);
+            BadPacketsA check = player.checkManager.getCheck(BadPacketsA.class);
+            check.setEnabled(false);
+
+            assertTrue(check.runs());
+            carry(player, 5);
+            assertEquals(5, check.carriedIndex());
+            assertFalse(carry(player, 5));
+            assertEquals(5, check.carriedIndex());
+            assertEquals(1, check.getViolations());
+            assertFalse(flagged.contains(check));
+            carry(player, 2);
+            assertEquals(2, check.carriedIndex());
         });
     }
 
@@ -98,6 +179,105 @@ class UnheldCheckTest {
             assertNotNull(player.getSetbackTeleportUtil().getRequiredSetBack());
             assertTrue(flagged.isEmpty());
         });
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void aPunishmentsReloadHoldsAndReleasesChecksBothWays() {
+        CultPlayer player = mock(CultPlayer.class);
+        player.checkManager = mock(CheckManager.class);
+        Check first = probe(player, "FirstProbe");
+        Check second = probe(player, "SecondProbe");
+        doReturn(List.of(first, second)).when(player).getChecks();
+        List<Object> groups = new ArrayList<>();
+        ConfigManager config = mock(ConfigManager.class);
+        when(config.getBooleanElse(anyString(), anyBoolean())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getIntElse(anyString(), anyInt())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getDoubleElse(anyString(), anyDouble())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getStringElse(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getStringListElse(eq("Punishments"), any())).thenAnswer(invocation -> List.copyOf(groups));
+        when(config.getBooleanElse(eq(Check.SKIP_UNHELD_KEY), anyBoolean())).thenReturn(true);
+        first.reload(config);
+        second.reload(config);
+        PunishmentManager punishments = new PunishmentManager(player);
+
+        groups.add(group("firstprobe"));
+        punishments.reload(config);
+        assertTrue(first.isEnabled() && first.runs());
+        assertFalse(second.isEnabled() || second.runs());
+
+        groups.set(0, group("secondprobe"));
+        punishments.reload(config);
+        assertFalse(first.isEnabled() || first.runs());
+        assertTrue(second.isEnabled() && second.runs());
+
+        groups.clear();
+        punishments.reload(config);
+        assertFalse(first.runs() || second.runs());
+
+        groups.add(group("firstprobe"));
+        groups.add(group("secondprobe"));
+        punishments.reload(config);
+        assertTrue(first.runs() && second.runs());
+    }
+
+    @Test
+    void withTheSwitchOffAnUnheldCheckRunsAndRecordsItsFlags() {
+        withJavaPlayer(player -> {
+            player.setExperimentalChecks(true);
+            List<Check> flagged = observeFlags(player);
+            BadPacketsZ check = player.checkManager.getCheck(BadPacketsZ.class);
+            check.setEnabled(false);
+
+            assertTrue(check.runs());
+            assertTrue(check.canRecordFlags());
+            input(player);
+            assertEquals(0, check.getViolations());
+            input(player);
+            assertEquals(1, check.getViolations());
+            assertTrue(flagged.contains(check));
+        });
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void aReloadTurnsTheSwitchOnAndOff() {
+        CultPlayer player = mock(CultPlayer.class);
+        CheckManager checks = mock(CheckManager.class);
+        player.checkManager = checks;
+        Check held = probe(player, "KeptProbe");
+        Check unheld = probe(player, "OtherProbe");
+        doReturn(List.of(held, unheld)).when(player).getChecks();
+        AtomicBoolean skip = new AtomicBoolean();
+        ConfigManager config = mock(ConfigManager.class);
+        when(config.getBooleanElse(anyString(), anyBoolean())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getBooleanElse(eq(Check.SKIP_UNHELD_KEY), anyBoolean())).thenAnswer(invocation -> skip.get());
+        when(config.getIntElse(anyString(), anyInt())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getDoubleElse(anyString(), anyDouble())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getStringElse(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getStringListElse(eq("Punishments"), any())).thenAnswer(invocation -> List.of(group("keptprobe")));
+        PunishmentManager punishments = new PunishmentManager(player);
+        Runnable reload = () -> {
+            held.reload(config);
+            unheld.reload(config);
+            punishments.reload(config);
+        };
+
+        reload.run();
+        assertTrue(unheld.runs() && unheld.canRecordFlags());
+        verify(checks, never()).skipUnheld(anyBoolean());
+
+        skip.set(true);
+        reload.run();
+        assertFalse(unheld.runs() || unheld.canRecordFlags());
+        assertTrue(held.runs() && held.canRecordFlags());
+        verify(checks).skipUnheld(true);
+
+        skip.set(false);
+        reload.run();
+        assertTrue(unheld.runs() && unheld.canRecordFlags());
+        assertTrue(held.runs() && held.canRecordFlags());
+        verify(checks).skipUnheld(false);
     }
 
     @Test
@@ -129,6 +309,59 @@ class UnheldCheckTest {
     }
 
     @Test
+    void anAlwaysBedrockSupportedCheckHasARouteGateOnlyWhileTheSwitchIsOn() {
+        withJavaPlayer(player -> {
+            Phase phase = player.checkManager.getCheck(Phase.class);
+            assertNull(routeGate(player, phase));
+
+            skipUnheld(player);
+            BooleanSupplier gate = routeGate(player, phase);
+            assertNotNull(gate);
+            phase.hold(false, true);
+            assertFalse(gate.getAsBoolean());
+            phase.hold(true, true);
+            assertTrue(gate.getAsBoolean());
+
+            player.punishmentManager.reload(withSkipUnheld(false));
+            assertNull(routeGate(player, phase));
+        });
+    }
+
+    @Test
+    void aHoldFromAnotherThreadStartsAndStopsTheCheckOnItsOwner() throws InterruptedException {
+        CultPlayer player = mock(CultPlayer.class);
+        List<Runnable> owner = new ArrayList<>();
+        doAnswer(invocation -> owner.add(invocation.getArgument(0)))
+                .when(player)
+                .runSafely(any());
+        List<Thread> stopped = new ArrayList<>();
+        Check check =
+                new Check(
+                        player,
+                        CheckInfo.builder()
+                                .name("OwnerProbe")
+                                .stableKey("cult.test.ownerprobe")
+                                .build()) {
+                    @Override
+                    protected void onStop() {
+                        stopped.add(Thread.currentThread());
+                    }
+                };
+        check.hold(true, true);
+
+        Thread other = new Thread(() -> check.setEnabled(false));
+        other.start();
+        other.join();
+        assertTrue(stopped.isEmpty());
+        assertTrue(check.isEnabled() && check.runs());
+        assertEquals(1, owner.size());
+
+        owner.get(0).run();
+        assertEquals(List.of(Thread.currentThread()), stopped);
+        assertFalse(check.isEnabled() || check.runs());
+    }
+
+    @Test
     void flagsCountedUnheldDoNotCarryIntoAHold() {
         OfflinePlayers.withSafePlayer(SAFE, player -> {
             Check check = new RunsUnheldProbe(player);
@@ -142,6 +375,29 @@ class UnheldCheckTest {
             check.hold(true, false);
             assertEquals(1, check.getViolations());
         });
+    }
+
+    @Test
+    void anUnreadablePunishmentGroupStopsNoCheck() {
+        CultPlayer player = mock(CultPlayer.class);
+        player.checkManager = mock(CheckManager.class);
+        Check held = probe(player, "KeptProbe");
+        Check unheld = probe(player, "OtherProbe");
+        doReturn(List.of(held, unheld)).when(player).getChecks();
+        ConfigManager config = mock(ConfigManager.class);
+        when(config.getBooleanElse(anyString(), anyBoolean())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(config.getBooleanElse(eq(Check.SKIP_UNHELD_KEY), anyBoolean())).thenReturn(true);
+        when(config.getStringElse(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
+        LinkedHashMap<String, Object> unreadable =
+                new LinkedHashMap<>(Map.of("checks", List.of("nothing"), "commands", List.of("unreadable")));
+        when(config.getStringListElse(eq("Punishments"), any()))
+                .thenAnswer(invocation -> List.of(group("keptprobe"), unreadable));
+        PunishmentManager punishments = new PunishmentManager(player);
+
+        punishments.reload(config);
+        verify(player.checkManager, never()).skipUnheld(anyBoolean());
+        assertTrue(held.runs() && held.canRecordFlags());
+        assertTrue(unheld.runs() && unheld.canRecordFlags());
     }
 
     /** Stands in for the listeners a loop has besides the probe. */
@@ -187,6 +443,17 @@ class UnheldCheckTest {
             pseudo.hold(held, skip);
             place.hold(held, skip);
         };
+    }
+
+    /** {@code check}'s route gate as the player's routes are built now; null where none. */
+    private static BooleanSupplier routeGate(CultPlayer player, CheckListener check) {
+        try {
+            Method gate = CheckManager.class.getDeclaredMethod("dispatchGate", CheckListener.class);
+            gate.setAccessible(true);
+            return (BooleanSupplier) gate.invoke(player.checkManager, check);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private interface Probes {
@@ -364,6 +631,10 @@ class UnheldCheckTest {
                         .build()) {};
     }
 
+    private static LinkedHashMap<String, Object> group(String check) {
+        return new LinkedHashMap<>(Map.of("checks", List.of(check), "commands", List.of("1:0 [alert]")));
+    }
+
     private static void withJavaPlayer(Consumer<CultPlayer> body) {
         OfflinePlayers.installConfig();
         User user = TestUsers.create(new User.Profile(UUID.randomUUID(), "Unheld_Test"), new EmbeddedChannel());
@@ -398,6 +669,20 @@ class UnheldCheckTest {
             }
         };
         return flagged;
+    }
+
+    private static void input(CultPlayer player) {
+        receive(
+                player,
+                new PacketReceiveEvent<>(player.user, ConnectionPhase.PLAY, ServerboundPackets.PLAYER_INPUT, INPUT));
+    }
+
+    private static boolean carry(CultPlayer player, int slot) {
+        var packet = new ServerboundSetCarriedItem(slot);
+        var event = new PacketReceiveEvent<>(
+                player.user, ConnectionPhase.PLAY, ServerboundPackets.SET_CARRIED_ITEM, packet);
+        receive(player, event);
+        return event.isCancelled();
     }
 
     private static void receive(CultPlayer player, PacketReceiveEvent<?> event) {

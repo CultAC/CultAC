@@ -32,6 +32,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -43,27 +44,36 @@ import org.junit.jupiter.params.provider.CsvSource;
  */
 class HorseShallowWaterStepTest {
     private static final int HORSE = 100;
+
     private static final double MUD = 0.875;
+
     private static final Vec3 BEFORE = new Vec3(0.25, FLOOR_Y + MUD, 0.1917);
+
     private static final double SPEED = 0.295F;
+
     /** LivingEntity#travelInWater's acceleration and slowdown. */
     private static final double WATER_INPUT = 0.98F * 0.02F;
 
     private static final double WATER_DRAG = 0.8F;
+
     /** Entity#updateFluidHeightAndDoFluidPushing's water scale, times the normalized flow away from the higher mud. */
     private static final double CURRENT = 0.014;
+
     /** The travels before the one that brings the horse's front past the higher mud's face, in each water. */
     private static final int FLOWING_WADES = 7;
 
     private static final int STILL_WADES = 3;
 
     private static final double WALL_GAP = 0.1;
+
     /** A horse is 1.3964844F wide; the wall's face is at z = 1. */
     private static final Vec3 AT_WALL = new Vec3(0.5, FLOOR_Y, 1 - WALL_GAP - 1.3964844F / 2);
+
     /** START_JUMPING_WITH_HORSE's charge and AbstractHorse#onPlayerJump's scale for it. */
     private static final int JUMP_CHARGE = 82;
 
     private static final float JUMP_SCALE = 0.4F + 0.4F * JUMP_CHARGE / 90.0F;
+
     /** The z of the server's move onto the wall, in 1/4096 blocks. */
     private static final short STEP_Z = 1200;
 
@@ -100,6 +110,7 @@ class HorseShallowWaterStepTest {
      * The flow leaves open whether LivingEntity#jumpOutOfFluid ran, and Entity#move leaves a horse whose rising move
      * steps up off the ground.
      */
+    @Disabled("Not ported: c36c85d8")
     @Test
     void anAirborneClaimOnTheStepOutOfFlowingWaterIsPossible() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);

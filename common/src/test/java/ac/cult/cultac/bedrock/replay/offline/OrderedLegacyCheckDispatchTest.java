@@ -7,6 +7,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 
+import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
@@ -30,12 +32,14 @@ import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.LegacyPacketEventSemantics;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
+import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundKeepAlive;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundKeepAlive;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
@@ -58,6 +62,7 @@ import com.google.common.collect.ClassToInstanceMap;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.UUID;
@@ -69,10 +74,7 @@ public final class OrderedLegacyCheckDispatchTest {
     public void streamChecksUseTickBoundaryHandlers() {
         CultPlayer player = offlineJavaPlayer();
         try {
-            var records = ac.cult.cultac.CultAPI.INSTANCE
-                    .getNetworkManager()
-                    .dispatcher()
-                    .scanner();
+            var records = CultAPI.INSTANCE.getNetworkManager().dispatcher().scanner();
             assertTrue(records.hasReceiveHandlerDeclaration(MultiActionsE.class));
             assertTrue(records.hasReceiveHandlerDeclaration(PacketOrderB.class));
         } finally {
@@ -86,11 +88,8 @@ public final class OrderedLegacyCheckDispatchTest {
         player.setDisabled(true);
         try {
             MultiActionsE check = player.checkManager.getListener(MultiActionsE.class);
-            ServerboundPlayerAction drop = new ServerboundPlayerAction(
-                    PlayerAction.DROP_ITEM,
-                    new ac.cult.cultac.protocol.value.BlockPos(0, 0, 0),
-                    ac.cult.cultac.protocol.value.Direction.DOWN,
-                    0);
+            ServerboundPlayerAction drop =
+                    new ServerboundPlayerAction(PlayerAction.DROP_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
             player.checkManager.dispatchEarlyReceive(receiveEvent(player, drop));
             assertTrue(booleanField(check, "dropping"));
 
@@ -145,11 +144,8 @@ public final class OrderedLegacyCheckDispatchTest {
             ServerboundMovePlayer movement = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, false);
             player.checkManager.dispatchReceiveHandlers(receiveEvent(player, movement));
 
-            ServerboundPlayerAction action = new ServerboundPlayerAction(
-                    PlayerAction.DROP_ITEM,
-                    new ac.cult.cultac.protocol.value.BlockPos(0, 0, 0),
-                    ac.cult.cultac.protocol.value.Direction.DOWN,
-                    0);
+            ServerboundPlayerAction action =
+                    new ServerboundPlayerAction(PlayerAction.DROP_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
             player.checkManager.dispatchReceiveHandlers(receiveEvent(player, action));
             assertTrue(objectField(check, "post") != null);
 
@@ -186,7 +182,7 @@ public final class OrderedLegacyCheckDispatchTest {
         try {
             TickTimer tickTimer = player.checkManager.getListener(TickTimer.class);
             assertTrue(player.checkManager.getListener(DumbTimer.class) != null);
-            assertTrue(ac.cult.cultac.CultAPI.INSTANCE
+            assertTrue(CultAPI.INSTANCE
                     .getNetworkManager()
                     .dispatcher()
                     .scanner()
@@ -220,10 +216,10 @@ public final class OrderedLegacyCheckDispatchTest {
                     player,
                     BlockPos.ZERO,
                     Direction.DOWN,
-                    ac.cult.cultac.protocol.value.Direction.DOWN.get3DDataValue(),
+                    Direction.DOWN.get3DDataValue(),
                     PlayerAction.START_DESTROY_BLOCK,
                     7,
-                    ac.cult.blocksim.data.BlockIds.STONE.defaultState());
+                    BlockIds.STONE.defaultState());
             check.onBlockBreak(blockBreak);
             assertTrue(intField(check, "lastSequence") == 7);
         } finally {
@@ -364,9 +360,7 @@ public final class OrderedLegacyCheckDispatchTest {
             setLongField(vehicleTimer, "lastMovementPlayerClock", now - 2_000_000_000L);
             initial = longField(vehicleTimer, "timerBalanceRealTime");
             vehicleTimer.onClientTickEnd(
-                    RecordReceiveTestEvents.tickEnd(player),
-                    player,
-                    ac.cult.cultac.protocol.packet.ServerboundPackets.CLIENT_TICK_END.opaqueValue());
+                    RecordReceiveTestEvents.tickEnd(player), player, ServerboundPackets.CLIENT_TICK_END.opaqueValue());
             player.compensatedEntities.getSelf().mount(new PacketEntity(EntityTypeIds.OAK_BOAT, 99));
             ServerboundPlayerInput input = new ServerboundPlayerInput(true, false, false, false, false, false, false);
             player.checkManager.dispatchPrePredictionReceive(RecordReceiveTestEvents.input(player, input));
@@ -434,8 +428,7 @@ public final class OrderedLegacyCheckDispatchTest {
             // Same-item slot changes stop the SERVER main-hand obligation, but
             // LivingEntity.updatingUsingItem preserves the client's local use.
             player.clientItemUse.claimedSlotChanged(0);
-            player.clientItemUse.prepare(
-                    0, 0, player.getClientVersion(), food, food, java.util.Collections.nCopies(9, food));
+            player.clientItemUse.prepare(0, 0, player.getClientVersion(), food, food, Collections.nCopies(9, food));
             assertTrue(invokeBoolean(check, "isActivelyUsingItem"));
             assertFalse(player.clientItemUse.hasObligation());
 
@@ -447,20 +440,12 @@ public final class OrderedLegacyCheckDispatchTest {
             assertTrue(invokeBoolean(check, "isActivelyUsingItem"));
             assertTrue(player.clientItemUse.hasObligation());
             player.clientItemUse.prepare(
-                    1,
-                    0,
-                    player.getClientVersion(),
-                    food,
-                    ac.cult.blocksim.engine.SimItemStack.EMPTY,
-                    java.util.Collections.nCopies(9, food));
+                    1, 0, player.getClientVersion(), food, SimItemStack.EMPTY, Collections.nCopies(9, food));
             assertFalse(invokeBoolean(check, "isActivelyUsingItem"));
             assertTrue(player.clientItemUse.hasObligation());
 
             ServerboundPlayerAction release = new ServerboundPlayerAction(
-                    PlayerAction.RELEASE_USE_ITEM,
-                    new ac.cult.cultac.protocol.value.BlockPos(0, 0, 0),
-                    ac.cult.cultac.protocol.value.Direction.DOWN,
-                    0);
+                    PlayerAction.RELEASE_USE_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
             player.actionManager.onPlayerAction(receiveEvent(player, release), player, release);
             assertFalse(player.isClientUsingItem());
             assertFalse(player.clientItemUse.hasObligation());
@@ -509,8 +494,7 @@ public final class OrderedLegacyCheckDispatchTest {
         return RecordReceiveTestEvents.keepAlive(player, packet);
     }
 
-    private static PacketReceiveEvent<ac.cult.cultac.protocol.packet.serverbound.ServerboundPong> receiveEvent(
-            CultPlayer player, ServerboundPong packet) {
+    private static PacketReceiveEvent<ServerboundPong> receiveEvent(CultPlayer player, ServerboundPong packet) {
         return RecordReceiveTestEvents.pong(player, packet.id());
     }
 
@@ -570,8 +554,7 @@ public final class OrderedLegacyCheckDispatchTest {
     private static CultPlayer offlineJavaPlayer() {
         OfflineCultTestBootstrap.installConfig();
         UUID playerId = UUID.randomUUID();
-        User user = ac.cult.cultac.network.TestUsers.create(
-                new User.Profile(playerId, ".Ordered_Check_Test"), new EmbeddedChannel());
+        User user = TestUsers.create(new User.Profile(playerId, ".Ordered_Check_Test"), new EmbeddedChannel());
         return new CultPlayer(user);
     }
 }

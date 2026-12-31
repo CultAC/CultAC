@@ -18,6 +18,8 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * A 26.1 client sliding over a slime floor. Entity#move bounces the landing velocity, LivingEntity#travelInAir applies
@@ -28,12 +30,33 @@ import org.junit.jupiter.api.Test;
 class JavaSlimeStepOnTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     private static final ServerboundPlayerInput SPRINT_JUMP =
             new ServerboundPlayerInput(true, false, false, false, true, false, true);
+
     private static final Vec3 SLID = new Vec3(0.3, 0.0, -0.2);
+
     /** The landing's -0.0784 bounced to 0.0784 by SlimeBlock#bounceUp, then (0.0784 - 0.08) * 0.98F. */
     private static final double STEP_ON =
             0.4 + Math.abs((-((0.0 - 0.08) * (double) 0.98F) - 0.08) * (double) 0.98F) * 0.2;
+
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {
+            "V_26_1", "V_26_2"})
+    void theReportedTickAlreadyCarriesSlimeStepOn(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            slide(f, version);
+            double y = version.isNewerThanOrEquals(ClientVersion.V_26_2)
+                    ? -0.08 * (double) 0.98F
+                    : (-((0.0 - 0.08) * (double) 0.98F) - 0.08) * (double) 0.98F;
+            double scale = 0.4 + Math.abs(y) * 0.2;
+            double friction = (double) (0.8F * 0.91F);
+            Vec3 expected = new Vec3(SLID.x * friction * scale, y, SLID.z * friction * scale);
+            var carried = f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels();
+            assertTrue(carried.stream().anyMatch(v -> v.distanceTo(expected) < 1e-12),
+                    "stepOn belongs to the reported tick: " + carried);
+        }
+    }
 
     @Test
     void theNextTickMovesByTheStepOnScaledVelocity() throws Exception {
@@ -53,7 +76,9 @@ class JavaSlimeStepOnTest {
         try (var f = new JavaTickFixture()) {
             Vec3 slid = slide(f);
             Vec3 carried = carried(scale, scale);
-            return exact(f.tick(slid.add(carried), true));
+            // LivingEntity#aiStep zeroes the carried fall, which is under 0.003, so Entity#move collides with nothing
+            // below and leaves onGround false.
+            return exact(f.tick(slid.add(carried), false));
         }
     }
 
@@ -74,14 +99,18 @@ class JavaSlimeStepOnTest {
 
     /** Places the client on the slime with {@link #SLID} and returns where the first tick's slide ends. */
     private static Vec3 slide(JavaTickFixture f) throws Exception {
-        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_1);
+        return slide(f, ClientVersion.V_26_1);
+    }
+
+    private static Vec3 slide(JavaTickFixture f, ClientVersion version) throws Exception {
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         for (int x = -8; x <= 8; x++) {
             for (int z = -8; z <= 8; z++) {
                 f.player.compensatedWorld.updateBlock(
                         new BlockPos(x, FLOOR_Y - 1, z), BlockIds.SLIME_BLOCK.defaultState());
             }
         }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
         Vec3 start = new Vec3(0.5, FLOOR_Y, 0.5);
         f.place(start, new Vec3(SLID.x, (0.0 - 0.08) * (double) 0.98F, SLID.z));
         f.player.xRot = 0.0F;

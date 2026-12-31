@@ -10,7 +10,6 @@ import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.events.packets.listeners.PacketBlockAction;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -41,6 +40,77 @@ class JavaShulkerBoxShoveCollisionTest {
     private static final double HALF_WIDTH = (double) (0.6F / 2.0F);
     private static final double EPSILON = 1.0E-7;
 
+    /**
+     * Stone at y=67 over a box at y=64: from progress 0.3F the shove's Entity#move clips at the ceiling, and its
+     * vertical collision zeroes the vertical velocity (26.1 Block#updateEntityMovementAfterFallOn, 26.3
+     * Entity#restituteMovementAfterCollisions), so the rider hovers there until the lid stops shoving.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_1", "V_26_3"})
+    void aShoveTheCeilingClipsStopsTheRidersFall(ClientVersion version) throws Exception {
+        Scenario ceiling = new Scenario(version, 16);
+        ceiling.stones.add(new BlockPos(0, FLOOR_Y + 3, 0));
+        ceiling.run();
+    }
+
+    /**
+     * A box facing down over a standing player shoves it down into the floor, where the shove's vertical collision
+     * below lands it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_1", "V_26_3"})
+    void aShulkerBoxFacingDownShovesItsRiderIntoTheFloor(ClientVersion version) throws Exception {
+        Scenario down = new Scenario(version, 13);
+        down.boxes.set(0, new Lid(new BlockPos(0, FLOOR_Y + 2, 0), "down"));
+        down.startY = FLOOR_Y;
+        down.run();
+    }
+
+    /**
+     * A box facing down over a player standing on the floor, or falling to 0.1016 above it where the first shove lands
+     * it: while the lid opens, whenever the packet's last Entity#move, the travel's or a shove's, collides below,
+     * Entity#onGround is true and a packet reporting it false on the listed ticks is rejected.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_26_1, 0, 0 1 2 3 4 5 6 7 8 9 10",
+        "V_26_3, 0, 0 1 2 3 4 8 9 10"
+    })
+    void aPlayerTheShoveLeavesOnTheFloorCannotReportItselfInTheAir(ClientVersion version, double height, String ticks)
+            throws Exception {
+        Scenario honest = downOntoTheFloor(version, height);
+        honest.run();
+        int grounded = 0;
+        // The lid opens over ticks 0 to 9; a client before 26.3 reports each tick's shoves in the next packet.
+        for (String each : ticks.split(" ")) {
+            int tick = Integer.parseInt(each);
+            if (!honest.grounds.get(tick)) continue;
+            Scenario fake = downOntoTheFloor(version, height);
+            fake.fake(tick, 0.0, 0.0);
+            fake.fakeOnGround = false;
+            PredictionResult result = fake.run();
+            assertNotNull(result);
+            assertTrue(!result.isExempt() && !result.getFlags().isEmpty(), tick + ": " + describe(result));
+            grounded++;
+        }
+        assertTrue(grounded > 0, "no grounded tick");
+    }
+
+    private static Scenario downOntoTheFloor(ClientVersion version, double height) {
+        Scenario down = new Scenario(version, 13);
+        down.boxes.set(0, new Lid(new BlockPos(0, FLOOR_Y + 2, 0), "down"));
+        down.startY = FLOOR_Y + height;
+        if (height > 0.0) {
+            down.startVelocityY = 0.0;
+            down.startOnGround = false;
+        }
+        return down;
+    }
+
     /** A sideways shove into a slab steps up onto it from the onGround the player's last Entity#move left. */
     @ParameterizedTest
     @EnumSource(
@@ -50,6 +120,18 @@ class JavaShulkerBoxShoveCollisionTest {
         Scenario step = sideways(version, FLOOR_Y, 9);
         step.slabs.add(new BlockPos(2, FLOOR_Y, 0));
         step.run();
+    }
+
+    /** A box at head height shoves a standing player sideways into the wall, where Entity#collide clips it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_1", "V_26_3"})
+    void aHeadHeightSidewaysShoveMovesItsRiderIntoTheWall(ClientVersion version) throws Exception {
+        Scenario wall = sideways(version, FLOOR_Y + 1, 8);
+        wall.stones.add(new BlockPos(2, FLOOR_Y, 0));
+        wall.stones.add(new BlockPos(2, FLOOR_Y + 1, 0));
+        wall.run();
     }
 
     /**
@@ -63,6 +145,23 @@ class JavaShulkerBoxShoveCollisionTest {
         crouch.stones.add(new BlockPos(0, FLOOR_Y + 3, 0));
         crouch.shiftFrom = shiftFrom;
         crouch.run();
+    }
+
+    /**
+     * Level#tickBlockEntities ticks in the order LevelChunk#updateBlockEntityTicker added the block entities, not the
+     * order they started opening.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_1", "V_26_3"})
+    void boxesShoveTheirRiderInTheOrderTheyWerePlaced(ClientVersion version) throws Exception {
+        Scenario order = new Scenario(version, 6);
+        Lid placedFirst = new Lid(new BlockPos(1, FLOOR_Y, 0), "up");
+        placedFirst.openTick = 1;
+        order.boxes.add(0, placedFirst);
+        order.startX = 1.0;
+        order.run();
     }
 
     /**
@@ -93,24 +192,6 @@ class JavaShulkerBoxShoveCollisionTest {
         return landing;
     }
 
-    /**
-     * Before 26.3 the last progress step's shove belongs to the packet after the silent tick that took it: a client
-     * that reports it on that tick, reports none, or reports more is rejected.
-     */
-    @ParameterizedTest
-    @CsvSource({"9, 0.11", "10, -0.11", "10, 0.05"})
-    void aStillPlayerCannotMoveTheLastShoveOfAnOpeningLid(int tick, double dx) throws Exception {
-        Scenario still = new Scenario(ClientVersion.V_1_21_11, 12);
-        still.boxes.set(0, new Lid(new BlockPos(0, FLOOR_Y + 1, 0), "east"));
-        still.startX = 2.2631072998047;
-        still.startY = FLOOR_Y;
-        still.silentWhileStill = true;
-        still.fake(tick, dx, 0.0);
-        PredictionResult result = still.run();
-        assertNotNull(result);
-        assertTrue(!result.isExempt() && !result.getFlags().isEmpty(), tick + ": " + describe(result));
-    }
-
     /** A box at {@code boxY} facing east, a player standing against its east face. */
     private static Scenario sideways(ClientVersion version, int boxY, int ticks) {
         Scenario scenario = new Scenario(version, ticks);
@@ -139,13 +220,15 @@ class JavaShulkerBoxShoveCollisionTest {
         }
     }
 
-    /** A client ShulkerBoxBlockEntity, opened at {@code openTick}. */
+    /** A client ShulkerBoxBlockEntity, opened at {@code openTick} and closed at {@code closeTick}. */
     private static final class Lid {
         final BlockPos pos;
         final String facing;
         final int[] step;
         int openTick;
+        int closeTick = -1;
         boolean opening;
+        boolean closing;
         float progress;
         float progressOld;
 
@@ -313,9 +396,14 @@ class JavaShulkerBoxShoveCollisionTest {
             velocityX *= friction;
         }
 
-        /** ShulkerBoxBlockEntity#updateAnimation while OPENING, with moveCollidedEntities. */
+        /** ShulkerBoxBlockEntity#updateAnimation while OPENING, with moveCollidedEntities, or CLOSING, without. */
         void tickBlockEntities() {
             for (Lid lid : lids) {
+                if (lid.closing) {
+                    lid.progressOld = lid.progress;
+                    lid.progress = Math.max(lid.progress - 0.1F, 0.0F);
+                    continue;
+                }
                 if (!lid.opening) continue;
                 lid.progressOld = lid.progress;
                 if (lid.progress >= 1.0F) continue;
@@ -347,9 +435,10 @@ class JavaShulkerBoxShoveCollisionTest {
         double fakeX;
         double fakeY;
         Boolean fakeOnGround;
-        boolean silentWhileStill;
-        int silentTicks;
+        // Whether a tick whose position LocalPlayer#sendPosition would withhold ends without one.
+        boolean withholdIdle;
         final List<Boolean> grounds = new ArrayList<>();
+        final List<Integer> withheld = new ArrayList<>();
 
         Scenario(ClientVersion version, int ticks) {
             this.version = version;
@@ -367,8 +456,9 @@ class JavaShulkerBoxShoveCollisionTest {
         }
 
         /**
-         * Opens every box at its open tick and reports each tick the stepper reaches, asserting it exact, except at the
-         * fake tick, whose result it returns with the reported position moved by the fake offset.
+         * Opens every box at its open tick, closes it at its close tick, and reports each tick the stepper reaches,
+         * asserting it exact, except at the fake tick, whose result it returns with the reported position moved by the
+         * fake offset. With {@code withholdIdle} a tick whose position would be withheld ends without one.
          */
         PredictionResult run() throws Exception {
             try (var f = new JavaTickFixture()) {
@@ -415,7 +505,7 @@ class JavaShulkerBoxShoveCollisionTest {
                             new BlockPos(piston.getX() + 1, piston.getY(), piston.getZ()),
                             REGISTRY.block("minecraft:stone").defaultState());
                 }
-                for (int i = 0; i < 3; i++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                for (int i = 0; i < 3; i++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
                 stepper.x = startX;
                 stepper.y = startY;
                 stepper.velocityY = startVelocityY;
@@ -426,14 +516,23 @@ class JavaShulkerBoxShoveCollisionTest {
                 stepper.travel();
                 f.input(NONE);
                 assertExact(f.tick(new Vec3(stepper.x, stepper.y, stepper.z), stepper.onGround));
-                double sentX = stepper.x, sentY = stepper.y;
+                ServerboundPlayerInput sentInput = NONE;
+                Vec3 sent = new Vec3(stepper.x, stepper.y, stepper.z);
                 boolean sentOnGround = stepper.onGround;
+                int positionReminder = 0;
 
                 for (int tick = 0; tick < ticks; tick++) {
                     for (int i = 0; i < boxes.size(); i++) {
-                        if (boxes.get(i).openTick != tick) continue;
-                        blockEvent(f, boxes.get(i).pos, 1, 1, states.get(i));
-                        boxes.get(i).opening = true;
+                        Lid lid = boxes.get(i);
+                        if (lid.openTick == tick) {
+                            blockEvent(f, lid.pos, 1, 1, states.get(i));
+                            lid.opening = true;
+                        }
+                        if (lid.closeTick == tick) {
+                            blockEvent(f, lid.pos, 1, 0, states.get(i));
+                            lid.opening = false;
+                            lid.closing = true;
+                        }
                     }
                     // PistonBaseBlock#triggerEvent EXTEND toward east (Direction#get3DDataValue 5).
                     if (tick == pistonTick) blockEvent(f, piston, 0, 5, pistonState);
@@ -441,28 +540,34 @@ class JavaShulkerBoxShoveCollisionTest {
                     stepper.travel();
                     stepper.updatePlayerPose(shift);
                     if (stepper.shoveAfterTravel) stepper.tickBlockEntities();
-                    f.input(new ServerboundPlayerInput(false, false, false, false, false, shift, false));
+                    var input = new ServerboundPlayerInput(false, false, false, false, false, shift, false);
+                    // LocalPlayer#tick sends the input only when it changed.
+                    if (!withholdIdle || !input.equals(sentInput)) f.input(input);
+                    sentInput = input;
                     if (tick == fakeTick) {
                         return f.tick(
                                 new Vec3(stepper.x + fakeX, stepper.y + fakeY, stepper.z),
                                 fakeOnGround == null ? stepper.onGround : fakeOnGround);
                     }
-                    if (silentWhileStill && stepper.x == sentX && stepper.y == sentY && stepper.onGround == sentOnGround) {
-                        // LocalPlayer#sendPosition sends nothing for a tick that changed neither position, rotation nor
-                        // onGround before its 20-tick position reminder; the scenario keeps its rotation and stays
-                        // under 20 ticks.
-                        PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-                        f.tickEnd();
-                        PredictionResult silent = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-                        assertTrue(silent != before, tick + ": the tick end committed no prediction");
-                        assertExact(silent);
-                        silentTicks++;
+                    Vec3 at = new Vec3(stepper.x, stepper.y, stepper.z);
+                    // LocalPlayer#sendPosition: a position within 2.0E-4 of the last sent one waits for the reminder.
+                    boolean move = at.distanceToSqr(sent) > 2.0E-4 * 2.0E-4 || ++positionReminder >= 20;
+                    if (!withholdIdle || move) {
+                        assertExact(f.tick(at, stepper.onGround));
+                        sent = at;
+                        positionReminder = 0;
                     } else {
-                        assertExact(f.tick(new Vec3(stepper.x, stepper.y, stepper.z), stepper.onGround));
-                        sentX = stepper.x;
-                        sentY = stepper.y;
-                        sentOnGround = stepper.onGround;
+                        PredictionResult before =
+                                f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                        if (stepper.onGround != sentOnGround) f.statusTick(stepper.onGround, false);
+                        else f.tickEnd();
+                        PredictionResult idle =
+                                f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                        assertTrue(idle != before, tick + ": the withheld travel committed no prediction");
+                        assertExact(idle);
+                        withheld.add(tick);
                     }
+                    sentOnGround = stepper.onGround;
                     grounds.add(stepper.onGround);
                     if (!stepper.shoveAfterTravel) stepper.tickBlockEntities();
                 }
@@ -476,7 +581,6 @@ class JavaShulkerBoxShoveCollisionTest {
         var packet = new ClientboundBlockEvent(pos, action, parameter, REGISTRY.blockIndex(state));
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.BLOCK_EVENT, packet, false);
-        new PacketBlockAction().onBlockEvent(event, f.player, packet);
         new PacketWorldReaderTwentySix().handleBlockEvent(f.player, event, packet);
         event.getTasksAfterSend().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());

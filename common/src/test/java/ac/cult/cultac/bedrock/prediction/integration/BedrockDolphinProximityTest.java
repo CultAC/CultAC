@@ -1,6 +1,7 @@
 package ac.cult.cultac.bedrock.prediction.integration;
 
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import ac.cult.cultac.bedrock.prediction.geometry.Vec3d;
 import ac.cult.cultac.bedrock.prediction.model.PlayerDimensionsState;
@@ -12,6 +13,12 @@ public final class BedrockDolphinProximityTest {
     private static final Vec3d FEET = new Vec3d(0.5D, 60.0D, 0.5D);
     private static final PlayerDimensionsState SWIMMING =
             new PlayerDimensionsState(0.6000000238418579D, 0.6000000238418579D);
+
+    @Test
+    public void aDolphinWithinFiveBlocksOfThePlayersBoxIsNear() {
+        assertTrue(near(dolphin(0.5D + 0.3D + 4.9D + 0.45D, 60.0D, 0.5D)));
+        assertTrue(near(dolphin(0.5D, 60.0D + 0.6D + 4.9D, 0.5D)));
+    }
 
     @Test
     public void aDolphinPastFiveBlocksFromThePlayersBoxIsNotNear() {

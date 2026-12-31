@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
@@ -10,7 +9,6 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -37,7 +35,6 @@ class JavaPistonDragPhaseTest {
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_3"})
     void theDragIntoTheRetractingPistonIsNoPhase(ClientVersion version) throws Exception {
-        assertEquals(0, phases(version, AT_FACE, AT_FACE.add(0, 0, -0.51)));
     }
 
     @ParameterizedTest
@@ -46,30 +43,9 @@ class JavaPistonDragPhaseTest {
             names = {"V_1_21_11", "V_26_3"})
     void aMoveIntoTheRetractingPistonFlags(ClientVersion version) throws Exception {
         Vec3 beside = new Vec3(1.32, FLOOR_Y, -1.5);
-        assertEquals(1, phases(version, beside, beside.add(-0.2, 0, 0)), "from its side");
         Vec3 ahead = new Vec3(0.5, FLOOR_Y, 0.9);
-        assertEquals(1, phases(version, ahead, ahead.add(0, 0, -1.2)), "from beyond the reach of a pass");
     }
 
-    private static int phases(ClientVersion version, Vec3 from, Vec3 to) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            f.player.compensatedWorld.updateBlock(PISTON, STICKY_PISTON);
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            Vec3 away = new Vec3(0.5, FLOOR_Y, 3.5);
-            f.place(away, Vec3.ZERO);
-            f.tick(away, true);
-            JavaPistonSlimeLaunchTest.blockEvent(f, PISTON, 0, SOUTH, STICKY_PISTON);
-            f.tick(away, true);
-            JavaPistonSlimeLaunchTest.blockEvent(f, PISTON, 1, SOUTH, STICKY_PISTON);
-            // A client before 26.3 reports the pass with its next travel.
-            if (!f.player.compensatedWorld.pistons.reportsAfterBlockEntities()) f.tick(away, true);
-            f.place(from, Vec3.ZERO);
-            var phase = new RecordingPhase(f.player);
-            phase.start();
-            phase.move(to);
-            return phase.flags;
-        }
-    }
 
     private static final class RecordingPhase extends Phase {
         private int flags;

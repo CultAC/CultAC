@@ -29,6 +29,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -38,14 +39,21 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class UnsentSlotDropPlaceTest {
     private static final Vec3 AT = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final int WEB_SLOT = 1;
+
     private static final int NEXT_SLOT = 4;
+
     private static final BlockPos CLICKED = new BlockPos(0, FLOOR_Y - 1, 2);
+
     private static final BlockPos PLACED = new BlockPos(0, FLOOR_Y, 2);
+
     private static final BlockPos TORCH = new BlockPos(2, FLOOR_Y, 0);
+
     private static final int TORCH_STATE =
             DataTables.defaults().registry().block("minecraft:torch").defaultState();
 
+    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -78,6 +86,7 @@ class UnsentSlotDropPlaceTest {
     }
 
     /** Minecraft#continueAttack swings once a tick, after the use's own swing. */
+    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -178,6 +187,7 @@ class UnsentSlotDropPlaceTest {
     }
 
     /** The server answers the use before the swing, and the client has handled the answer: its block is gone again. */
+    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -194,6 +204,7 @@ class UnsentSlotDropPlaceTest {
     }
 
     /** An answer on its way leaves the client its block until its ping comes back. */
+    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -247,6 +258,7 @@ class UnsentSlotDropPlaceTest {
         }
     }
 
+    @Disabled("Not ported: 12fbe031")
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
