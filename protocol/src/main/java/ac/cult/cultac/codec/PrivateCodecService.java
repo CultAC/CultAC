@@ -700,11 +700,12 @@ public final class PrivateCodecService implements WireValueDecoder {
     }
 
     @Override
-    public ItemValue hashedItem(ProtocolVersion version, ByteBuf input) {
+    public HashedItemValue hashedItem(ProtocolVersion version, ByteBuf input) {
         checkOpen();
         var item = Types.HASHED_ITEM.read(input);
-        // Hashes are not values. This matches the native consumer's item/count view.
-        return item.isEmpty() ? new ItemValue(0, 0, null) : new ItemValue(item.identifier(), item.amount(), null);
+        if (item.isEmpty()) return new HashedItemValue(0, 0, Set.of(), Set.of());
+        return new HashedItemValue(
+                item.identifier(), item.amount(), item.dataHashesById().keySet(), item.removedDataIds());
     }
 
     @Override
@@ -729,7 +730,14 @@ public final class PrivateCodecService implements WireValueDecoder {
                 factory);
     }
 
-    record MetadataTypes(int floatingPoint, int pose, int optionalInt, int painting, int particle, int particles) {}
+    record MetadataTypes(
+            int floatingPoint,
+            int pose,
+            int optionalInt,
+            int painting,
+            int particle,
+            int particles,
+            int optionalUuid) {}
 
     private static final AtomicReferenceArray<MetadataTypes> METADATA_TYPES =
             new AtomicReferenceArray<>(ProtocolVersion.values().length);
@@ -751,7 +759,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId());
+                        values.particlesType.typeId(),
+                        values.optionalUUIDType.typeId());
             case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_5 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
@@ -759,7 +768,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId());
+                        values.particlesType.typeId(),
+                        values.optionalUUIDType.typeId());
             case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_9 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
@@ -767,7 +777,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId());
+                        values.particlesType.typeId(),
+                        values.optionalUUIDType.typeId());
             case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_11 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
@@ -775,7 +786,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId());
+                        values.particlesType.typeId(),
+                        values.optionalUUIDType.typeId());
             case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_1 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
@@ -783,7 +795,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId());
+                        values.particlesType.typeId(),
+                        values.optionalUUIDType.typeId());
             case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_3 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
@@ -791,7 +804,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.optionalVarIntType.typeId(),
                         values.paintingVariantType.typeId(),
                         values.particleType.typeId(),
-                        values.particlesType.typeId());
+                        values.particlesType.typeId(),
+                        values.optionalUUIDType.typeId());
             default -> throw new IllegalStateException("Unsupported entity metadata schema");
         };
     }
@@ -847,6 +861,7 @@ public final class PrivateCodecService implements WireValueDecoder {
         var types = types(version);
         var serializers = metadataTypes(version);
         int pose = serializers.pose(), optional = serializers.optionalInt();
+        int optionalUuid = serializers.optionalUuid();
         int painting = serializers.painting();
         int particle = serializers.particle(), particles = serializers.particles();
         var values = types.entityDataTypes().values();
@@ -858,6 +873,7 @@ public final class PrivateCodecService implements WireValueDecoder {
             if (id == 0 || id == 1 || id == 2 || id == 3 || id == 8) kind = "value";
             else if (id == pose) kind = "pose";
             else if (id == optional) kind = "optional_int";
+            else if (id == optionalUuid) kind = "optional_uuid";
             else if (id == 7) kind = "item";
             else if (id == 12) kind = "direction";
             else if (id == painting) kind = "painting_variant";
