@@ -111,6 +111,7 @@ public final class ClientItemUseState {
     // server's clear. A use the server never started has none.
     private Use stopped;
     private int stoppedFrom;
+    private boolean emptiedByDrop;
     private long session;
     private int lastPreparedTick = Integer.MIN_VALUE;
     private Snapshot prepared = Snapshot.NONE;
@@ -288,6 +289,7 @@ public final class ClientItemUseState {
         mealFromUncertainFood = false;
         obligation = null;
         stopped = null;
+        emptiedByDrop = false;
         // Do not rewrite prepared: a later release cannot excuse this tick's earlier movement.
     }
 
@@ -307,6 +309,15 @@ public final class ClientItemUseState {
     public void clientReleased() {
         release();
         if (!restarts.isEmpty()) restarts.removeIf(restart -> !restart.cappedByItsDuration());
+    }
+
+    /**
+     * The client dropped the last of {@code stack} from its main hand. LivingEntity#updatingUsingItem matches a use
+     * stack the drop emptied with the empty hand and keeps that use, and LocalPlayer#modifyInput reads the default
+     * {@code UseEffects} from an empty stack.
+     */
+    public void droppedLast(SimItemStack stack) {
+        for (Use use : candidates) emptiedByDrop |= use.hand() == Hand.MAIN_HAND && sameItem(use.stack(), stack);
     }
 
     /** A set_carried_item with another slot reached the server in client tick {@code tick}. */
@@ -456,6 +467,8 @@ public final class ClientItemUseState {
             if (!restart.cappedByItsDuration() && !held.isEmpty() && !sameItem(restart.stack(), held)) continue;
             slowest = Math.min(slowest, effects(restart.stack(), version).speedMultiplier());
         }
+        emptiedByDrop &= main.isEmpty();
+        if (emptiedByDrop) slowest = Math.min(slowest, ItemComponents.UseEffects.DEFAULT.speedMultiplier());
         float endedMultiplier = endedMultiplier(tick, version);
         prepared = new Snapshot(
                 session,
