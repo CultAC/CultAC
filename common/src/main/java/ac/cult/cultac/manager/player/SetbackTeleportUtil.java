@@ -139,6 +139,11 @@ public class SetbackTeleportUtil extends CultProcessor
         return required == null || required.isComplete() && !corrections.isBlockingOffsets() && !insideUnloadedChunk();
     }
 
+    /** The vehicle runner ends the root's move at its own collision after the prediction staged this safe position. */
+    public void setStagedPosition(Vec3 end) {
+        safePositions.setStagedPosition(end);
+    }
+
     /** The vehicle runner resolves the root's post-tick ground after the prediction staged this safe position. */
     public void setStagedHorseOnGround(DesyncStatus onGround) {
         safePositions.setStagedHorseOnGround(onGround);

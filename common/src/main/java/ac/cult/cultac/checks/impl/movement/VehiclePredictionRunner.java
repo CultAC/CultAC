@@ -37,6 +37,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     private Boolean correctedOnGround;
     // This packet's onGround claim fits a landing on another entity.
     private boolean onEntity;
+    private Vec3 correctedEnd;
     // The vehicle tick whose Entity#move left a known vertical deltaMovement, its vehicle and its client tick.
     private PredictionResult zeroVerticalCarry;
     private PacketEntity zeroVerticalCarryVehicle;
@@ -85,6 +86,13 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     public float takeCorrectedYaw() {
         float corrected = correctedYaw;
         correctedYaw = Float.NaN;
+        return corrected;
+    }
+
+    /** Where the vehicle's own move ended when the last processed packet reported a place in a block past it, once. */
+    public Vec3 takeCorrectedEnd() {
+        Vec3 corrected = correctedEnd;
+        correctedEnd = null;
         return corrected;
     }
 
@@ -192,6 +200,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     public void process(final VehiclePositionUpdate vehicleUpdate) {
         correctedOnGround = null;
         onEntity = false;
+        correctedEnd = null;
         PredictionResult previous = player.checkManager.getSimulationProcessor().getLastPrediction();
         PredictionResult carried = zeroVerticalCarry;
         Carry carriedKind = zeroVerticalCarryKind;
@@ -207,6 +216,14 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
         // Only LocalPlayer#tick moves of a root this client controls reach here.
         PacketEntity riding = result.getSimulationContext().getVehicle();
+        if (riding != null) {
+            correctedEnd = VehicleMoveEnd.beforeCollider(player, riding, result, vehicleUpdate.getTo());
+            if (correctedEnd != null) {
+                player.getSetbackTeleportUtil().setStagedPosition(correctedEnd);
+                // An exempt move raises no flag that could return the rider to that end.
+                if (result.isExempt()) player.getSetbackTeleportUtil().executeForceResync("vehicle end");
+            }
+        }
         if (riding instanceof PacketEntityCamel camel) {
             camel.lastPredictedInLiquid = result.getSimulationContext()
                             .getWorldData()

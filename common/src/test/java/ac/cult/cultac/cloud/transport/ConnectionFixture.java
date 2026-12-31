@@ -299,11 +299,17 @@ public final class ConnectionFixture {
 
         /** Answers the next connect with {@code status} and {@code body} as given. */
         void answerConnect(HttpResponseStatus status, byte[] body) throws InterruptedException {
+            answerConnect(status, body, null);
+        }
+
+        /** Answers the next connect, with {@code retryAfter} as its {@code Retry-After} unless null. */
+        void answerConnect(HttpResponseStatus status, byte[] body, String retryAfter) throws InterruptedException {
             ChannelHandlerContext ctx = connects.poll(5, TimeUnit.SECONDS);
             assertNotNull(ctx, "connect request");
             var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(body));
             response.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
             response.headers().setInt(HttpHeaderNames.CONTENT_LENGTH, body.length);
+            if (retryAfter != null) response.headers().set(HttpHeaderNames.RETRY_AFTER, retryAfter);
             ctx.writeAndFlush(response);
         }
 

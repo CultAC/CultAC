@@ -875,6 +875,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 boolean onGround = correctedOnGround != null
                         ? correctedOnGround
                         : clientReportsOnGround ? packet.onGround() : root.onGround;
+                Vec3 correctedEnd = runner.takeCorrectedEnd();
                 if (setbackBlocksVehicleMovement(player)) {
                     if (clientReportsOnGround) state.withheldVehicleGround = packet.onGround();
                     if (ranTick && root.isBoat()) player.boatData.turnWithheld(root);
@@ -897,6 +898,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.y = y;
                     player.z = z;
                     return;
+                }
+                if (correctedEnd != null) {
+                    newPos = correctedEnd;
+                    player.x = newPos.x;
+                    player.y = newPos.y;
+                    player.z = newPos.z;
+                    packet = correctEndClaim(event, player, packet, newPos);
                 }
                 if (!Float.isNaN(correctedYaw)) {
                     // The boat's yaw is the one AbstractBoat#controlBoat turned it to, which the next tick turns on.
@@ -1066,6 +1074,19 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 || !player.checkManager.getCheck(VehicleOffset.class).shouldModifyPackets()) return packet;
         ServerboundMoveVehicle corrected = new ServerboundMoveVehicle(
                 packet.position(), yaw, packet.pitch(), packet.onGround(), packet.hasOnGround());
+        event.replace(corrected);
+        return corrected;
+    }
+
+    /** Forwards {@code packet} with the place the root's own move ended at; the packet sent on. */
+    private static ServerboundMoveVehicle correctEndClaim(
+            PacketReceiveEvent<ServerboundMoveVehicle> event,
+            CultPlayer player,
+            ServerboundMoveVehicle packet,
+            Vec3 end) {
+        if (!player.checkManager.getCheck(VehicleOffset.class).shouldModifyPackets()) return packet;
+        ServerboundMoveVehicle corrected = new ServerboundMoveVehicle(
+                new Vec3d(end.x, end.y, end.z), packet.yaw(), packet.pitch(), packet.onGround(), packet.hasOnGround());
         event.replace(corrected);
         return corrected;
     }
