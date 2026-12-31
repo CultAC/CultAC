@@ -33,9 +33,7 @@ public final class GeyserVelocity {
     // Vanilla's literal is 0.2F, promoted to double by Vec3#add.
     private static final double LAUNCH_FORCE = 0.2F;
     private static final float BASE_LAUNCH_SPEED = 0.3F;
-    // The client adds a double to 0.3F. Rounding the sum to float loses the third push
-    // when two 0.2F impulses have accumulated without travel in a one-block water column.
-    private static final double LAUNCH_SPEED_PER_WATER_BLOCK = 0.1D;
+    private static final float LAUNCH_SPEED_PER_WATER_BLOCK = 0.1F;
     private static final int MAX_WATER_SCAN = 5;
     private static final int FORCE_HEIGHT_PER_WATER_BLOCK = 6;
     private static final int MAX_COLUMN_HEIGHT = FORCE_HEIGHT_PER_WATER_BLOCK * (MAX_WATER_SCAN - 1);
@@ -60,7 +58,7 @@ public final class GeyserVelocity {
         PredictionScratch scratch = PredictionScratch.of(player);
         SimpleCollisionBox playerBox =
                 context.getToActualPose(scratch == null ? new SimpleCollisionBox() : scratch.geyserBox);
-        List<Double> caps = findIntersectingColumnCaps(player, playerBox);
+        List<Float> caps = findIntersectingColumnCaps(player, playerBox);
         if (caps.isEmpty()) {
             return velocities;
         }
@@ -77,7 +75,7 @@ public final class GeyserVelocity {
                 context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle();
         if (actor.isDead || player.gamemode == GameMode.SPECTATOR) return state;
         boolean launch = canLaunch(actor, context.getVehicle() == null, player.isFlying, player.gamemode);
-        for (double cap : columnCapsAt(player, context, end)) {
+        for (float cap : columnCapsAt(player, context, end)) {
             double distance = capFallDistance(state.fallDistance(), state.velocity().y);
             Vec3 velocity =
                     launch && state.velocity().y < cap ? state.velocity().add(0, LAUNCH_FORCE, 0) : state.velocity();
@@ -93,7 +91,7 @@ public final class GeyserVelocity {
                 && !columnCapsAt(player, context, end).isEmpty();
     }
 
-    private static List<Double> columnCapsAt(CultPlayer player, SimulationContext context, Vec3 end) {
+    private static List<Float> columnCapsAt(CultPlayer player, SimulationContext context, Vec3 end) {
         PredictionScratch scratch = PredictionScratch.of(player);
         SimpleCollisionBox box =
                 movedToActualPose(scratch == null ? new SimpleCollisionBox() : scratch.geyserBox, context, end);
@@ -110,8 +108,8 @@ public final class GeyserVelocity {
         return distance > 1 && velocityY > -0.5 ? 1 : distance;
     }
 
-    private static List<Double> findIntersectingColumnCaps(CultPlayer player, SimpleCollisionBox box) {
-        List<Double> caps = null;
+    private static List<Float> findIntersectingColumnCaps(CultPlayer player, SimpleCollisionBox box) {
+        List<Float> caps = null;
         int minX = (int) Math.floor(box.minX);
         int maxX = (int) Math.floor(box.maxX);
         int minZ = (int) Math.floor(box.minZ);
@@ -152,29 +150,21 @@ public final class GeyserVelocity {
         return forceHeight > 0 && box.isIntersected(plumeBox(x, y, z, forceHeight));
     }
 
-    static double launchCap(int waterBlocks) {
+    static float launchCap(int waterBlocks) {
         return BASE_LAUNCH_SPEED + LAUNCH_SPEED_PER_WATER_BLOCK * waterBlocks;
     }
 
-    /** LocalPlayer skips travel before loading, but Minecraft still ticks block entities. */
-    public static List<Double> loadingCaps(CultPlayer player) {
-        if (player.getClientVersion().isOlderThan(ClientVersion.V_26_2)
-                || !canLaunch(player.compensatedEntities.getSelf(), true, player.isFlying, player.gamemode))
-            return List.of();
-        return findIntersectingColumnCaps(player, GetBoundingBox.getPlayerBoundingBox(
-                player, player.poseAtTickEnd(), player.x, player.y, player.z));
-    }
-
-    public static Vec3 launch(Vec3 velocity, List<Double> caps) {
-        for (double cap : caps) {
-            if (velocity.y < cap) velocity = velocity.add(0.0D, LAUNCH_FORCE, 0.0D);
-        }
-        return velocity;
-    }
-
-    public static Set<Vec3> applyLaunchCaps(Set<Vec3> velocities, List<Double> caps) {
+    static Set<Vec3> applyLaunchCaps(Set<Vec3> velocities, List<Float> caps) {
         Set<Vec3> adjusted = new HashSet<>();
-        for (Vec3 velocity : velocities) adjusted.add(launch(velocity, caps));
+        for (Vec3 velocity : velocities) {
+            Vec3 current = velocity;
+            for (float cap : caps) {
+                if (current.y < cap) {
+                    current = current.add(0.0D, LAUNCH_FORCE, 0.0D);
+                }
+            }
+            adjusted.add(current);
+        }
         return adjusted;
     }
 

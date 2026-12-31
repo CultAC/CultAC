@@ -21,7 +21,9 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveMinecart;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
@@ -51,6 +53,11 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class EntityCodecBaseTest {
     private static final int ENTITY = 50;
+    private static final int VEHICLE = 51;
+    private static final double OFF_GRID_X = 2.3;
+    private static final double OFF_GRID_Z = 2.7;
+    // VecDeltaCodec: round(2.3 * 4096) = 9421, plus one block of 4096, over 4096.
+    private static final double ONE_BLOCK_FROM_OFF_GRID_X = 13517 / 4096.0;
     // Boat#controlBoat adds 0.04F per tick of forward input; Boat#floatBoat keeps stone's 0.6F of it on land.
     private static final double PADDLE = 0.04F;
     private static final double LAND_FRICTION = 0.6F;
@@ -71,6 +78,57 @@ class EntityCodecBaseTest {
 
         Version(ClientVersion version) {
             this.version = version;
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
+    void aRelativeMoveDecodesAgainstTheSpawnAndKeepsItsZeroAxes(Version version) throws Exception {
+        try (var f = fixture(version)) {
+            spawn(f, "minecraft:zombie", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
+            move(f, ENTITY, 4096, 0, 0);
+            assertAt(f, ONE_BLOCK_FROM_OFF_GRID_X, FLOOR_Y, OFF_GRID_Z);
+            move(f, ENTITY, 0, 0, -4096);
+            assertAt(f, ONE_BLOCK_FROM_OFF_GRID_X, FLOOR_Y, (Math.round(OFF_GRID_Z * 4096) - 4096) / 4096.0);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
+    void aPositionSyncSetsTheBase(Version version) throws Exception {
+        try (var f = fixture(version)) {
+            spawn(f, "minecraft:zombie", new Vec3d(0.5, FLOOR_Y, 0.5));
+            send(
+                    f,
+                    ClientboundPackets.ENTITY_POSITION_SYNC,
+                    new ClientboundEntityPositionSync(
+                            ENTITY, new PositionPath.Linear(new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z)), 0, 0, true),
+                    (r, e) -> r.onEntityPositionSync(e, f.player, e.getPacket()));
+            move(f, ENTITY, 4096, 0, 0);
+            assertAt(f, ONE_BLOCK_FROM_OFF_GRID_X, FLOOR_Y, OFF_GRID_Z);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
+    void aTeleportLeavesTheBase(Version version) throws Exception {
+        try (var f = fixture(version)) {
+            spawn(f, "minecraft:zombie", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
+            // Entity#teleport sends the target; ServerEntity keeps its base and encodes the next move against it.
+            send(
+                    f,
+                    ClientboundPackets.TELEPORT_ENTITY,
+                    new ClientboundTeleportEntity(
+                            ENTITY, new Vec3d(4.0, FLOOR_Y, 1.0), Vec3d.ZERO, 0, 0, Set.of(), true),
+                    (r, e) -> r.onTeleportEntity(e, f.player, e.getPacket()));
+            move(f, ENTITY, 4096, 0, 0);
+            assertAt(f, ONE_BLOCK_FROM_OFF_GRID_X, FLOOR_Y, OFF_GRID_Z);
         }
     }
 
@@ -103,6 +161,46 @@ class EntityCodecBaseTest {
                     (r, e) -> r.onSetPassengers(e, f.player, e.getPacket()));
             move(f, ENTITY, 0, 0, 1024);
             assertAt(f, seat.x, seat.y, seat.z + 0.75);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
+    void aRotationAfterATeleportKeepsTheTeleportedPosition(Version version) throws Exception {
+        try (var f = fixture(version)) {
+            Vec3d spawnAt = new Vec3d(20.5, FLOOR_Y, 0.5);
+            spawn(f, "minecraft:player", spawnAt);
+            FairReach fairReach = f.player.checkManager.getListener(FairReach.class);
+            var spawn = new ClientboundAddEntity(ENTITY, "minecraft:player", spawnAt, 0, 0, 0);
+            fairReach.onAddEntity(
+                    new PacketSendEvent<>(
+                            f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, spawn, false),
+                    f.player,
+                    spawn);
+            send(
+                    f,
+                    ClientboundPackets.TELEPORT_ENTITY,
+                    new ClientboundTeleportEntity(
+                            ENTITY, new Vec3d(0.5, FLOOR_Y, 0.5), Vec3d.ZERO, 0, 0, Set.of(), true),
+                    (r, e) -> r.onTeleportEntity(e, f.player, e.getPacket()));
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Object target = fairReachEntity(fairReach);
+            for (int i = 0; i < 3; i++) tick(target);
+            // ClientPacketListener#handleMoveEntity: a rotation-only move keeps the position, not the codec base.
+            send(
+                    f,
+                    ClientboundPackets.MOVE_ENTITY,
+                    new ClientboundMoveEntity(
+                            ENTITY, new EntityDelta.Linear((short) 0, (short) 0, (short) 0), 90, 0, true, false, true),
+                    (r, e) -> r.onMoveEntity(e, f.player, e.getPacket()));
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(
+                    0.5, f.player.compensatedEntities.getTrackedEntity(ENTITY).getX(), "tracked x");
+            assertEquals(0.5, (double) field(target, "targetX"), 1e-12, "fair reach target x");
         }
     }
 
@@ -181,6 +279,46 @@ class EntityCodecBaseTest {
                     new PacketReceiveEvent<>(f.fixture.user, ConnectionPhase.PLAY, ServerboundPackets.INTERACT, attack);
             fairReach.onInteract(event, f.player, attack);
             assertEquals(expected == kept, event.isCancelled(), "attack cancelled at x " + expected);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
+    void aRotationDuringATeleportLerpRetimesItLikeTheClient(Version version) throws Exception {
+        for (int before = 0; before <= 2; before++) {
+            for (boolean changed : new boolean[] {false, true}) {
+                try (var f = fixture(version, new Vec3(0.5, FLOOR_Y, 0.5))) {
+                    FairReach fairReach = spawnPlayer(f, new Vec3d(0.5, FLOOR_Y, 1.5));
+                    Object target = fairReachEntity(fairReach);
+                    teleport(f, new Vec3d(6, FLOOR_Y, 1.5));
+                    for (int i = 0; i < before; i++) tick(target);
+                    double shown = 0.5 + 5.5 * before / 3.0;
+                    assertEquals(shown, (double) field(target, "currentX"), 1e-12);
+
+                    rotate(f, changed ? 90 : 0, changed ? 30 : 0);
+                    TrackerData tracked = f.player.compensatedEntities.getTrackedEntity(ENTITY);
+                    assertEquals(6, tracked.getX(), 1e-12, "tracked x");
+                    assertEquals(0.5, tracked.getCodecBaseX(), 1e-12, "codec base x");
+                    boolean holds = switch (version) {
+                        case V_1_21_5, V_1_21_6, V_1_21_7 -> true;
+                        default -> false;
+                    };
+                    boolean restarts = switch (version) {
+                        case V_1_21_2, V_1_21_4 -> true;
+                        case V_1_21_9, V_1_21_11, V_26_1, V_26_2 -> changed;
+                        default -> false;
+                    };
+                    assertEquals(holds ? shown : 6, (double) field(target, "targetX"), 1e-12);
+                    tick(target);
+                    double expected = holds ? shown : shown + (6 - shown) / (restarts ? 3 : 3 - before);
+                    assertEquals(expected, (double) field(target, "currentX"), 1e-12, "shown x");
+                    if (version != Version.V_26_3) {
+                        assertEquals(expected > 3.8, attackCancelled(f, fairReach), "attack at x " + expected);
+                    }
+                }
+            }
         }
     }
 
@@ -311,6 +449,71 @@ class EntityCodecBaseTest {
         return event.isCancelled();
     }
 
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
+    void aMinecartStepLeavesTheBase(Version version) throws Exception {
+        try (var f = fixture(version)) {
+            spawn(f, "minecraft:minecart", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
+            send(
+                    f,
+                    ClientboundPackets.MOVE_MINECART,
+                    new ClientboundMoveMinecart(
+                            ENTITY,
+                            List.of(new ClientboundMoveMinecart.Step(new Vec3d(8, FLOOR_Y, 8), Vec3d.ZERO, 0, 0, 1))),
+                    (r, e) -> r.onMoveMinecart(e, f.player, e.getPacket()));
+            move(f, ENTITY, 4096, 0, 0);
+            assertAt(f, ONE_BLOCK_FROM_OFF_GRID_X, FLOOR_Y, OFF_GRID_Z);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
+    void eachMoveAppliesAtItsOwnProof(Version version) throws Exception {
+        try (var f = fixture(version)) {
+            spawn(f, "minecraft:zombie", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
+            int first = queueMove(f, 4096);
+            int second = queueMove(f, 4096);
+            PacketEntity entity = f.player.compensatedEntities.getEntity(ENTITY);
+            assertEquals(OFF_GRID_X, entity.desyncClientPos.x, "before either proof");
+            f.pongThrough(first);
+            assertEquals(ONE_BLOCK_FROM_OFF_GRID_X, entity.desyncClientPos.x, "at the first proof");
+            f.pongThrough(second);
+            assertAt(f, ONE_BLOCK_FROM_OFF_GRID_X + 1, FLOOR_Y, OFF_GRID_Z);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
+    void aRemovedVehicleLeavesItsPassengersBase(Version version) throws Exception {
+        try (var f = fixture(version)) {
+            spawn(f, "minecraft:zombie", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
+            send(
+                    f,
+                    ClientboundPackets.ADD_ENTITY,
+                    new ClientboundAddEntity(VEHICLE, "minecraft:oak_boat", new Vec3d(12.5, FLOOR_Y, 12.5), 0, 0, 0),
+                    (r, e) -> r.onAddEntity(e, f.player, e.getPacket()));
+            send(
+                    f,
+                    ClientboundPackets.SET_PASSENGERS,
+                    new ClientboundSetPassengers(VEHICLE, List.of(ENTITY)),
+                    (r, e) -> r.onSetPassengers(e, f.player, e.getPacket()));
+            // No position sync follows: Entity#positionRider moved the zombie, but not its codec.
+            send(
+                    f,
+                    ClientboundPackets.REMOVE_ENTITIES,
+                    new ClientboundRemoveEntities(List.of(VEHICLE)),
+                    (r, e) -> r.onRemoveEntities(e, f.player, e.getPacket()));
+            move(f, ENTITY, 4096, 0, 0);
+            assertAt(f, ONE_BLOCK_FROM_OFF_GRID_X, FLOOR_Y, OFF_GRID_Z);
+        }
+    }
+
     private static Object fairReachEntity(FairReach fairReach) throws Exception {
         Object target = ((Map<?, ?>) field(fairReach, "targetPlayers")).get(ENTITY);
         assertNotNull(target);
@@ -327,6 +530,17 @@ class EntityCodecBaseTest {
         Field field = object.getClass().getDeclaredField(name);
         field.setAccessible(true);
         return field.get(object);
+    }
+
+    /** Sends a relative move without answering its proof; the transaction it is bound to. */
+    private static int queueMove(JavaTickFixture f, int xa) {
+        var packet = new ClientboundMoveEntity(
+                ENTITY, new EntityDelta.Linear((short) xa, (short) 0, (short) 0), 0, 0, true, true, false);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, packet, false);
+        f.player.packetEntityReplication.onMoveEntity(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        return f.player.lastTransactionSent.get();
     }
 
     /** A ridden tick in which the client paddles its boat {@code dz} forward, along +z. */

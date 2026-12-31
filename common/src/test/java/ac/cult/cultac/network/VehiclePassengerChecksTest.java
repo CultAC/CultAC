@@ -10,20 +10,32 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsC;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
+import ac.cult.cultac.checks.impl.multiactions.MultiActionsO;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.init.start.PacketManager;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
+import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
@@ -40,10 +52,52 @@ class VehiclePassengerChecksTest {
     private static final Vec3 SEAT = new Vec3(0.5, FLOOR_Y + 1, 0.5);
     private static final List<String> FACINGS = List.of("north", "south", "west", "east");
 
+    @Test
+    void anInventoryOpenedWhileRidingIsNotRotatedByThePassengersUnchangedRot() throws Exception {
+        try (var f = ride(EntityTypeIds.PIG)) {
+            MultiActionsO check = enabled(f, MultiActionsO.class);
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            for (int tick = 0; tick < 5; tick++) f.rideTick();
+
+            assertEquals(0, check.violations);
+        }
+    }
+
+    @Test
+    void rotatingTheLookInAnInventoryWhileRidingIsStillFlagged() throws Exception {
+        try (var f = ride(EntityTypeIds.PIG)) {
+            MultiActionsO check = enabled(f, MultiActionsO.class);
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            f.rideTick();
+            f.rideTick();
+            rot(f, f.player.xRot + 20, f.player.yRot);
+
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @Test
+    void anIdleRiderOfAPigItDoesNotControlStillSendsItsRot() throws Exception {
+        try (var f = ride(EntityTypeIds.PIG)) {
+            ((PacketEntityRideable) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            for (int tick = 0; tick < 21; tick++) passengerTick(f, check, false);
+            pongAfterTwoSeconds(f, check);
+
+            assertEquals(0, check.violations);
+        }
+    }
+
     /** The saddle's Equippable admits only can_equip_saddle, which holds no llama, so Mob#isSaddled stays false. */
     @Test
     void aRiderOfALlamaWearingASaddleSendsOnlyItsRot() throws Exception {
         assertEquals(0, ridesSendingOnlyRot(EntityTypeIds.LLAMA));
+    }
+
+    @Test
+    void aRiderOfASaddledHorseThatStopsSendingTheVehicleIsStillFlagged() throws Exception {
+        assertEquals(1, ridesSendingOnlyRot(EntityTypeIds.HORSE));
     }
 
     private static double ridesSendingOnlyRot(int mount) throws Exception {
@@ -61,6 +115,85 @@ class VehiclePassengerChecksTest {
     }
 
     @Test
+    void aBoatPassengerThatStopsSendingTheVehicleIsStillFlagged() throws Exception {
+        try (var f = ride(EntityTypeIds.OAK_BOAT)) {
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            // The Rot alone cannot stand for a vehicle the rider controls.
+            for (int tick = 0; tick < 21; tick++) passengerTick(f, check, false);
+            pongAfterTwoSeconds(f, check);
+
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @Test
+    void aBoatPassengerSteeringItIsNotFlagged() throws Exception {
+        try (var f = ride(EntityTypeIds.OAK_BOAT)) {
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            for (int tick = 0; tick < 21; tick++) passengerTick(f, check, true);
+            pongAfterTwoSeconds(f, check);
+
+            assertEquals(0, check.violations);
+        }
+    }
+
+    @Test
+    void aPlayerOnFootThatStopsSendingPositionsIsStillFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            position(f, check);
+            pongAfterTwoSeconds(f, check);
+            for (int tick = 0; tick < 61; tick++) {
+                f.tickEnd();
+                pong(f, check);
+            }
+            pongAfterTwoSeconds(f, check);
+
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @Test
+    void aFrozenClientAnsweringItsQueuedPingsBeforeItsReminderTickIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            position(f, check);
+            for (int tick = 0; tick < 15; tick++) f.tickEnd();
+            pongAfterTwoSeconds(f, check);
+            // Minecraft#runTick answers the pings queued during the stall before the ticks DeltaTracker owes.
+            pongAfterTwoSeconds(f, check);
+            for (int pong = 0; pong < 127; pong++) pong(f, check);
+            for (int tick = 0; tick < 5; tick++) f.tickEnd();
+            pongAfterTwoSeconds(f, check);
+
+            assertEquals(0, check.violations);
+        }
+    }
+
+    @Test
+    void theTicksBeforeTheTickRateReturnsToTwentyAreNotJudgedAtTwentyTicksPerSecond() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            tickRate(f, 1F);
+            pong(f, check);
+            position(f, check);
+            pongAfter(f, check, 41_000_000_000L);
+            for (int tick = 0; tick < 21; tick++) f.tickEnd();
+            tickRate(f, 20F);
+            pongAfter(f, check, 5_342_000_000L);
+            assertEquals(0, check.violations);
+
+            pongAfterTwoSeconds(f, check);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @Test
     void aFrozenPlayerAtTickRateOneThatStopsSendingPositionsIsStillFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
@@ -72,6 +205,20 @@ class VehiclePassengerChecksTest {
             pongAfterTwoSeconds(f, check);
 
             assertEquals(1, check.violations);
+        }
+    }
+
+    @Test
+    void aRespawnedPlayerThatHasNotLoadedTheLevelIsNotFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            respawn(f);
+            for (int tick = 0; tick < 21; tick++) f.tickEnd();
+            pongAfterTwoSeconds(f, check);
+
+            assertEquals(0, check.violations);
         }
     }
 
@@ -151,6 +298,43 @@ class VehiclePassengerChecksTest {
     }
 
     @Test
+    void aSleeperBelowAStrawBedsPillowIsStillCancelled() throws Exception {
+        for (String facing : FACINGS) {
+            try (var f = sleepingOnStraw(facing)) {
+                var route = moveRoute();
+                var below = positionEvent(f, FLOOR_Y + 0.28125);
+                route.dispatch(below, f.player);
+                assertTrue(below.isCancelled(), "a sleeper below the pillow was taken, facing " + facing);
+            }
+        }
+    }
+
+    @Test
+    void leaveBedClicksBeforeTheTickThatClosesTheBedScreenAreNotFlagged() throws Exception {
+        try (var f = sleeping()) {
+            BadPacketsC check = enabled(f, BadPacketsC.class);
+            tickEnd(f, check);
+            f.player.isInBed = false;
+            for (int click = 0; click < 6; click++) stopSleeping(f, check);
+
+            assertEquals(0, check.violations);
+        }
+    }
+
+    @Test
+    void aWakeRequestAfterTheTickThatClosesTheBedScreenIsFlagged() throws Exception {
+        try (var f = sleeping()) {
+            BadPacketsC check = enabled(f, BadPacketsC.class);
+            tickEnd(f, check);
+            f.player.isInBed = false;
+            tickEnd(f, check);
+            stopSleeping(f, check);
+
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @Test
     void aBoatPassengerAnsweringATeleportStillOwesTheVehicle() throws Exception {
         try (var f = ride(EntityTypeIds.OAK_BOAT)) {
             BadPacketsR check = enabled(f, BadPacketsR.class);
@@ -162,6 +346,21 @@ class VehiclePassengerChecksTest {
 
             assertEquals(1, check.violations);
         }
+    }
+
+    /** The server's respawn, whose new LocalPlayer ticks only once ClientPacketListener#hasClientLoaded. */
+    private static void respawn(JavaTickFixture f) {
+        var spawnInfo = new PlayerSpawnInfo(
+                ModelRegistryNamesState.defaults().id("minecraft:dimension_type", "minecraft:the_end"),
+                f.player.compensatedWorld.getLastClientboundDimension().dimension(),
+                GameMode.SURVIVAL);
+        var packet = new ClientboundRespawn(spawnInfo, (byte) 0);
+        var event =
+                new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.RESPAWN, packet, false);
+        new PacketPlayerRespawn().onRespawn(event, f.player, packet);
+        event.getTasksAfterSend().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        assertFalse(f.player.packetStateData.playerLoadedIntoLevel, "the respawn did not reach the client");
     }
 
     /** A sleeper in a red bed's head on the floor, at LivingEntity#setPosToBed's position. */
@@ -192,6 +391,12 @@ class VehiclePassengerChecksTest {
     private static void tickEnd(JavaTickFixture f, BadPacketsC check) {
         var opaque = ServerboundPackets.CLIENT_TICK_END.opaqueValue();
         check.onClientTickEnd(f.event(ServerboundPackets.CLIENT_TICK_END, opaque), f.player, opaque);
+    }
+
+    /** InBedChatScreen's Leave Bed button. */
+    private static void stopSleeping(JavaTickFixture f, BadPacketsC check) {
+        var packet = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.STOP_SLEEPING, 0);
+        check.onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, packet), f.player, packet);
     }
 
     private static PacketDispatcher.ReceiveRoute<ServerboundPacket> moveRoute() {
@@ -242,6 +447,11 @@ class VehiclePassengerChecksTest {
         f.tickEnd();
     }
 
+    private static void rot(JavaTickFixture f, float yaw, float pitch) {
+        var packet = new ServerboundMovePlayer(0, 0, 0, yaw, pitch, f.player.onGround, false, false, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
+    }
+
     /** A server teleport to {@code target} whose ping the client has answered; returns its ID. */
     private static int teleport(JavaTickFixture f, Vec3 target) {
         int id = 7;
@@ -290,6 +500,12 @@ class VehiclePassengerChecksTest {
     private static void tickRate(JavaTickFixture f, float rate) {
         f.player.itemUseBurst.tickRateSent(rate);
         f.player.packetStateData.serverTickRate = rate;
+    }
+
+    private static void position(JavaTickFixture f, BadPacketsR check) {
+        var packet = new ServerboundMovePlayer(
+                SEAT.x, FLOOR_Y, SEAT.z, f.player.xRot, f.player.yRot, true, false, true, false);
+        check.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
     }
 
     private static void pong(JavaTickFixture f, BadPacketsR check) {

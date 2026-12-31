@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -17,8 +18,66 @@ class LabelRequestTest {
     private static final long NOW = 400 * DAY;
 
     @Test
+    void cleanIsEveryCheckNegativeWithoutASpan() {
+        LabelRequest request = LabelRequest.clean("Extreme", " 30 minutes watched ");
+        assertEquals(new LabelRequest("all", "extreme", null, "30 minutes watched"), request);
+        assertTrue(request.clean());
+        JsonObject body = request.body(PLAYER, NOW, "Mod", MOD);
+        assertEquals("all", body.get("cheat").getAsString());
+        assertEquals("negative", body.get("value").getAsString());
+        assertEquals("extreme", body.get("confidence").getAsString());
+        assertFalse(body.has("fromEpochMillis"));
+        assertFalse(body.has("toEpochMillis"));
+        assertEquals("30 minutes watched", body.get("evidence").getAsString());
+        assertFalse(LabelCatalog.current().pickable("all"));
+    }
+
+    @Test
+    void aCheatLabelIsAlwaysPositive() {
+        LabelRequest request = LabelRequest.cheat("AutoTotem", "high", "24h", "note");
+        JsonObject body = request.body(PLAYER, NOW, "Mod", MOD);
+
+        assertEquals(PLAYER.toString(), body.get("playerId").getAsString());
+        assertEquals(NOW - DAY, body.get("fromEpochMillis").getAsLong());
+        assertEquals(NOW, body.get("toEpochMillis").getAsLong());
+        assertEquals("autototem", body.get("cheat").getAsString());
+        assertEquals("positive", body.get("value").getAsString());
+        assertEquals("staff", body.get("source").getAsString());
+        assertEquals("high", body.get("confidence").getAsString());
+        assertEquals("staff", body.get("lookedAtBecause").getAsString());
+        assertFalse(body.get("evidenceIndependent").getAsBoolean());
+        assertEquals("Mod", body.get("labeller").getAsString());
+        assertEquals(MOD.toString(), body.get("labellerId").getAsString());
+        assertEquals("note", body.get("evidence").getAsString());
+        assertEquals(
+                "in-game label by Mod",
+                LabelRequest.cheat("other", "high", "3d", null)
+                        .body(PLAYER, NOW, "Mod", MOD)
+                        .get("evidence")
+                        .getAsString());
+    }
+
+    @Test
+    void spansAre24hTo30d() {
+        assertEquals(List.of("24h", "3d", "7d", "30d"), LabelRequest.Span.wires());
+        assertEquals(
+                NOW - 3 * DAY,
+                LabelRequest.cheat("other", "high", "3d", null)
+                        .body(PLAYER, NOW, "Mod", MOD)
+                        .get("fromEpochMillis")
+                        .getAsLong());
+        assertEquals(
+                NOW - 30 * DAY,
+                LabelRequest.cheat("other", "high", "30d", null)
+                        .body(PLAYER, NOW, "Mod", MOD)
+                        .get("fromEpochMillis")
+                        .getAsLong());
+    }
+
+    @Test
     void rejectsWhatTheCommandDoesNotOffer() {
         assertThrows(IllegalArgumentException.class, () -> LabelRequest.cheat("speed", "high", "24h", null));
+        assertThrows(IllegalArgumentException.class, () -> LabelRequest.cheat("aimassist", "high", "24h", null));
         assertThrows(IllegalArgumentException.class, () -> LabelRequest.cheat("inventory", "high", "24h", null));
         assertThrows(IllegalArgumentException.class, () -> LabelRequest.cheat("reach", "high", "24h", null));
         IllegalArgumentException unknown =
@@ -54,6 +113,34 @@ class LabelRequestTest {
                 LabelRequest.cheat("triggerbot", "high", "24h", "seen")
                         .body(PLAYER, NOW, "Mod", MOD)
                         .toString());
+    }
+
+    @Test
+    void aWindowLabelCarriesItsOwnSpan() {
+        LabelRequest.Window window = LabelRequest.Window.cheat("KillAura", "Extreme", NOW - 5 * DAY, NOW, " n ");
+        JsonObject body = window.body(PLAYER, "Mod", MOD);
+        assertEquals(NOW - 5 * DAY, body.get("fromEpochMillis").getAsLong());
+        assertEquals(NOW, body.get("toEpochMillis").getAsLong());
+        assertEquals("killaura", body.get("cheat").getAsString());
+        assertEquals(
+                "chest-stealer",
+                LabelRequest.Window.cheat("Chest-Stealer", "high", NOW - DAY, NOW, null)
+                        .body(PLAYER, "Mod", MOD)
+                        .get("cheat")
+                        .getAsString());
+        assertEquals("positive", body.get("value").getAsString());
+        assertEquals("extreme", body.get("confidence").getAsString());
+        assertEquals("n", body.get("evidence").getAsString());
+        assertEquals(MOD.toString(), body.get("labellerId").getAsString());
+
+        JsonObject clean = LabelRequest.Window.clean("high", null).body(PLAYER, "Mod", MOD);
+        assertEquals("all", clean.get("cheat").getAsString());
+        assertEquals("negative", clean.get("value").getAsString());
+        assertEquals("high", clean.get("confidence").getAsString());
+        assertEquals("in-game label by Mod", clean.get("evidence").getAsString());
+        assertFalse(clean.has("fromEpochMillis"));
+        assertFalse(clean.has("toEpochMillis"));
+        assertEquals(LabelRequest.clean("high", null).body(PLAYER, NOW, "Mod", MOD), clean);
     }
 
     @Test

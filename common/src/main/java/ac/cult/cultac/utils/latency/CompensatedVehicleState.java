@@ -58,8 +58,6 @@ public final class CompensatedVehicleState implements Debuggable {
     private static final double VEHICLE_SWITCH_BUFFER_MAX_PER_CLIENT_TICK = 0.05D;
     private static final double VEHICLE_SWITCH_BUFFER_EPSILON = 1.0E-9D;
     private static final double SADDLE_HAND_OVER_REPORT_EPSILON = 1.0E-6D;
-    /** One second of moves, whatever latency the client's answers claim. */
-    private static final int MAX_REMOVED_VEHICLE_MOVES = 20;
 
     private final CultPlayer player;
     private final CompensatedEntities entities;
@@ -98,14 +96,6 @@ public final class CompensatedVehicleState implements Debuggable {
 
     @Nullable
     public Integer serverPlayerVehicleTransaction;
-
-    @Nullable
-    private Integer removedVehicleId;
-
-    private int removedVehicleTransaction;
-
-    /** The judged moves the client may still send of {@link #removedVehicleId}. */
-    private int removedVehicleMovesLeft;
 
     /** Counts the sent mounts and dismounts of the local player; see {@link #serverVehicleSends()}. */
     private int serverVehicleSends;
@@ -650,13 +640,6 @@ public final class CompensatedVehicleState implements Debuggable {
         return applyClientboundVehicleVelocity(vehicle, velocity, List.of(velocity));
     }
 
-    /** As {@link #applyClientboundVehicleVelocity}, for a packet that can have left any of {@code velocities}. */
-    public boolean applyClientboundVehicleVelocities(@Nullable PacketEntity vehicle, List<Vec3> velocities) {
-        if (!applyClientboundVehicleVelocity(vehicle, velocities.get(0), velocities)) return false;
-        player.checkManager.getSimulationProcessor().replaceCarriedVelocities(vehicle, velocities);
-        return true;
-    }
-
     private boolean applyClientboundVehicleVelocity(
             @Nullable PacketEntity vehicle, Vec3 velocity, Collection<Vec3> startingVelocities) {
         if (vehicle == null || vehicle != getVelocityMovementVehicle()) return false;
@@ -946,64 +929,12 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * The server sent the removal of the vehicle it last seated the player on, which the client handles before it
-     * answers {@code transaction}. A Java client answers the moves sent before it until it handles the removal, which
-     * then calls {@link VehicleTeleportTracker#dropAnswersOf}. A sent dismount stays pending until its own
-     * transaction; the client ejected the player before this.
+     * The server sent the removal of the vehicle it last seated the player on. A Java client answers the moves sent
+     * before it until it handles the removal, which then calls {@link VehicleTeleportTracker#dropAnswersOf}.
      */
-    public void serverVehicleRemovalSent(int vehicleId, int transaction) {
-        removedVehicleId = vehicleId;
-        removedVehicleTransaction = transaction;
-        removedVehicleMovesLeft = MAX_REMOVED_VEHICLE_MOVES;
-        if (hasPendingServerDismount()) return;
+    public void serverVehicleRemovalSent() {
         if (player.isBedrockMovement()) clearServerVehicle();
         else forgetServerVehicle();
-    }
-
-    /**
-     * The client handled the removal of {@code vehicleId}, sent when {@link #serverVehicleSends()} was {@code sends}. A
-     * seat or dismount the server sent since is of a new entity.
-     */
-    public void vehicleRemovalHandled(int vehicleId, int sends) {
-        if (serverPlayerVehicle != null && serverPlayerVehicle == vehicleId && serverVehicleSends == sends) {
-            clearServerVehicle();
-        }
-    }
-
-    /**
-     * Whether the server has sent the removal of {@code vehicle}, on which it last seated the player, and the client
-     * has not answered it. The seat itself may still be unanswered.
-     */
-    public boolean removalSentOf(PacketEntity vehicle) {
-        return !player.isBedrockMovement()
-                && removedVehicleId != null
-                && removedVehicleId == vehicle.getEntityId()
-                && player.lastTransactionReceived.get() < removedVehicleTransaction;
-    }
-
-    /** Whether the client still moves {@code vehicle}, whose removal and the player's next seat the server has sent. */
-    public boolean movesReplacedVehicle(@Nullable PacketEntity vehicle) {
-        return ridesRemovedVehicle(vehicle) && containsLocalPlayer(serverPlayerVehiclePassengers);
-    }
-
-    /**
-     * Whether the client steers {@code vehicle}, whose removal the server has sent, until it handles that removal. A
-     * client that withholds its answer gets {@link #MAX_REMOVED_VEHICLE_MOVES} moves.
-     */
-    public boolean drivesRemovedVehicle(@Nullable PacketEntity vehicle) {
-        return removedVehicleMovesLeft > 0
-                && ridesRemovedVehicle(vehicle)
-                && vehicle == getVelocityMovementVehicle()
-                && canClientAuthoritativelyMoveVisibleRoot(vehicle);
-    }
-
-    /** A move of the removed vehicle was judged. */
-    public void removedVehicleMoved() {
-        removedVehicleMovesLeft--;
-    }
-
-    private boolean ridesRemovedVehicle(@Nullable PacketEntity vehicle) {
-        return vehicle != null && removalSentOf(vehicle) && vehicle == entities.playerEntity.getRiding();
     }
 
     private void forgetServerVehicle() {

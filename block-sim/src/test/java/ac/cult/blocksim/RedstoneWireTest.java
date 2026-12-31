@@ -36,6 +36,20 @@ class RedstoneWireTest {
         assertEquals(0, wire.signal(level, cross, POS, Direction.DOWN));
     }
 
+    @Test void oneAdjacentWireCreatesAStraightLineForSignalReads() {
+        var world = new World(); var level = level(world); var wire = wire(level);
+        int dot = with(state("redstone_wire"), "power", "7");
+        world.states.put(POS.relative(Direction.NORTH), state("redstone_wire"));
+        int connected = wire.connectionState(level, dot, POS);
+        assertEquals("side", DATA.registry().value(connected, "north"));
+        assertEquals("side", DATA.registry().value(connected, "south"));
+        assertEquals("none", DATA.registry().value(connected, "east"));
+        assertEquals("none", DATA.registry().value(connected, "west"));
+        assertEquals(7, wire.signal(level, dot, POS, Direction.NORTH));
+        assertEquals(7, wire.signal(level, dot, POS, Direction.SOUTH));
+        assertEquals(0, wire.signal(level, dot, POS, Direction.EAST));
+    }
+
     @Test void upwardWireNeedsSupportAndSpaceAboveTheOrigin() {
         var world = new World(); var level = level(world); var wire = wire(level);
         BlockPos north = POS.relative(Direction.NORTH);
@@ -45,6 +59,17 @@ class RedstoneWireTest {
         assertEquals("up", DATA.registry().value(wire.connectionState(level, dot, POS), "north"));
         world.states.put(POS.relative(Direction.UP), state("stone"));
         assertEquals(dot, wire.connectionState(level, dot, POS));
+    }
+
+    @Test void supportLossReturnsAirButClientUpdateOrDestroyDoesNotRemoveIt() {
+        var world = new World(); var level = level(world); var wire = wire(level);
+        var below = POS.relative(Direction.DOWN);
+        world.states.put(below, state("stone")); world.states.put(POS, state("redstone_wire"));
+        assertTrue(wire.canSurvive(level, state("redstone_wire"), POS));
+        assertEquals(state("air"), wire.updateShape(level, state("redstone_wire"), POS, Direction.DOWN, below, state("air")));
+        assertTrue(level.setBlock(below, state("air"), 11));
+        assertEquals(state("redstone_wire"), level.stateAt(POS));
+        assertEquals(1, level.writes().size());
     }
 
     private static RedstoneWireBehavior wire(SimLevel level) { return (RedstoneWireBehavior) level.behavior(state("redstone_wire")); }

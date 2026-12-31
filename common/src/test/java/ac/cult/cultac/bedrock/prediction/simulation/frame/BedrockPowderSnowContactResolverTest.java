@@ -61,6 +61,39 @@ public final class BedrockPowderSnowContactResolverTest {
                 1.0E-15D);
     }
 
+    @Test
+    public void rawPowderSnowAtFeetUsesPointTwoFallback() {
+        BedrockMobJump rawPowderAscend =
+                BedrockMobJump.resolve(jumpInput(false, true, false), BedrockMobJumpComponentState.DEFAULT);
+
+        assertEquals(BedrockMobJump.Branch.LADDER_OR_POWDER_SNOW_AT_FEET, rawPowderAscend.branch());
+        assertEquals(
+                0.30000001192092896D,
+                BlockMovementSlowdownState.POWDER_SNOW
+                        .applyToMoveRequest(rawPowderAscend.applyVelocityMutation(Vec3d.ZERO))
+                        .y(),
+                1.0E-15D);
+    }
+
+    @Test
+    public void persistedBlockClimberFlagPrecedesRawPowderFallback() {
+        BedrockMobJump jump =
+                BedrockMobJump.resolve(jumpInput(true, true, false), BedrockMobJumpComponentState.DEFAULT);
+
+        assertEquals(BedrockMobJump.Branch.SCAFFOLDING_OR_ASCENDABLE_BLOCK, jump.branch());
+    }
+
+    @Test
+    public void rawPowderPredicateUsesCenterBlockNotActorFootprint() {
+        BlockCollisionWorld world = powderSnowWorld(0);
+        Vec3d feetWithSideOverlap = new Vec3d(1.05D, 0.0D, 0.5D);
+
+        PowderSnowContactState rawContact = contact(world, feetWithSideOverlap, true);
+
+        assertTrue(rawContact.actorIntersection());
+        assertFalse(rawContact.rawAtFeetAscendable());
+    }
+
     private static PowderSnowContactState contact(BlockCollisionWorld world, Vec3d feet, boolean canStandOnSnow) {
         return BedrockPowderSnowContactResolver.fromBlockWorld(0.6D, 1.8D, feet, world, canStandOnSnow);
     }

@@ -10,6 +10,7 @@ import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yaml.snakeyaml.Yaml;
@@ -17,6 +18,42 @@ import org.yaml.snakeyaml.Yaml;
 class MessageAlertUpgradeTest {
     @TempDir
     Path directory;
+
+    @Test
+    void existingOperatorAlertsKeepTheirWordingAndGainSpectate() throws Exception {
+        String original =
+                "%prefix% &r&f%player% &bhas been detected for <hover:show_text:'Check details'>%check_name%</hover> &7[%vl%]";
+        Map<String, Object> updated = upgrade(original);
+        for (String key : new String[] {"alerts-format", "alerts-format-proxy"}) {
+            String format = (String) updated.get(key);
+            assertTrue(format.contains("has been detected for"));
+            assertTrue(format.contains("<hover:show_text:'Check details'>%check_name%</hover>"));
+            Component rendered = MiniMessage.miniMessage()
+                    .deserialize(format.replace("%command%", "gladiator").replace("%player%", "Alice"));
+            assertTrue(hasSpectate(rendered));
+        }
+        assertEquals(6, updated.get("config-version"));
+    }
+
+    @Test
+    void aV4FileGainsTheSuspectedFormatAndKeepsItsOwnAlerts() throws Exception {
+        String format = "<click:run_command:'/custom %player%'>%player%</click> flagged";
+        Path file = directory.resolve("messages.yml");
+        Files.writeString(
+                file, new Yaml().dump(Map.of("config-version", 4, "config-flavor", "V2", "alerts-format", format)));
+        assertTrue(new ConfigUpdater(CultConfigSpecs.class, Logger.getAnonymousLogger())
+                .update(file.toFile(), CultConfigSpecs.messages())
+                .migrated);
+        Map<String, Object> updated = new Yaml().load(Files.readString(file));
+
+        assertEquals(format, updated.get("alerts-format"));
+        String suspected = (String) updated.get("alerts-format-suspected");
+        assertTrue(suspected.contains("is suspected of cheating!%categories%"), suspected);
+        Component rendered = MiniMessage.miniMessage()
+                .deserialize(suspected.replace("%command%", "gladiator").replace("%player%", "Alice"));
+        assertTrue(hasSpectate(rendered));
+        assertEquals(6, updated.get("config-version"));
+    }
 
     @Test
     void messagesTheOperatorAddedSurviveTheUpgrade() throws Exception {

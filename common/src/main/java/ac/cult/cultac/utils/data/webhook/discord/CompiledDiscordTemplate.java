@@ -10,7 +10,6 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 public record CompiledDiscordTemplate(Segment[] segments) {
 
@@ -95,7 +94,7 @@ public record CompiledDiscordTemplate(Segment[] segments) {
      * @param backtickReplacement Char to substitute for backticks inside code spans (loaded from config)
      */
     public String render(
-            @Nullable CultPlayer player,
+            @NotNull CultPlayer player,
             @NotNull Map<String, String> statics,
             @NotNull Map<String, Function<GrimUser, String>> dynamics,
             char backtickReplacement) {
@@ -117,7 +116,7 @@ public record CompiledDiscordTemplate(Segment[] segments) {
                 if (val == null) {
                     String resolved = CultAPI.INSTANCE
                             .getMessagePlaceHolderManager()
-                            .replacePlaceholders(player == null ? null : player.platformPlayer, p.key);
+                            .replacePlaceholders(player.platformPlayer, p.key);
                     if (!resolved.equals(p.key)) val = resolved;
                 }
 

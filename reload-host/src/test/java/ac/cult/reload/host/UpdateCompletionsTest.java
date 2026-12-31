@@ -30,6 +30,15 @@ class UpdateCompletionsTest {
     }
 
     @Test
+    void aLoaderWithoutBuildsOffersOnlyJars() {
+        assertEquals(
+                List.of("own.jar"),
+                UpdateCompletions.complete(args("update", ""), false, LISTED, List.of("own.jar"), "experimental"));
+        assertEquals(
+                List.of(), UpdateCompletions.complete(args("update", "latest", ""), false, LISTED, List.of(), "dev"));
+    }
+
+    @Test
     void jarsComeFromTheUpdatesDirectory(@TempDir Path updates) throws IOException {
         Files.writeString(updates.resolve("b.jar"), "");
         Files.writeString(updates.resolve("a.jar"), "");

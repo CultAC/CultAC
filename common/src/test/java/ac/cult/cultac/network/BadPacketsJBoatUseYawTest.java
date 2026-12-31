@@ -2,11 +2,14 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
@@ -14,6 +17,7 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
@@ -21,12 +25,14 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -61,6 +67,69 @@ class BadPacketsJBoatUseYawTest {
                 f.tickEnd();
             }
             assertEquals(uses, check.getViolations());
+        }
+    }
+
+    @Test
+    void useYawsTheClampReturnsAcrossItsWholeArcMatch() throws Exception {
+        float[][] boats = {
+            {-66.75605F, 0},
+            {-66.75605F, 1},
+            {400.3F, 0},
+            {130950.37F, 0},
+            {-130950.37F, 0},
+            {-66.75605F, 278},
+            {99950.5F, 0}
+        };
+        int pastComparison = 0;
+        for (float[] boat : boats) {
+            float boatYaw = boat[0];
+            Set<Float> yaws = clampOutputs(boatYaw, (int) boat[1]);
+            for (float yaw : yaws) {
+                if (!withinComparison(yaw, boatYaw)) pastComparison++;
+            }
+            try (var f = new JavaTickFixture()) {
+                ride(f, boatYaw, false);
+                BadPacketsJ check = f.player.checkManager.getListener(BadPacketsJ.class);
+                for (float yaw : yaws) {
+                    // A look at the boat first, so the use_item comes after a mouse turn.
+                    rot(f, boatYaw);
+                    moveBoat(f, boatYaw);
+                    f.tickEnd();
+                    use(f, yaw);
+                    rot(f, clampRotation(yaw, boatYaw));
+                    moveBoat(f, boatYaw);
+                    f.tickEnd();
+                }
+                assertEquals(0, check.getViolations(), "boat yaw " + boatYaw + ", use yaws " + yaws);
+            }
+        }
+        assertTrue(pastComparison >= 5, "too few use yaws past clampRotation's comparison: " + pastComparison);
+    }
+
+    /** ClientPacketListener#handleMoveEntity leaves the rotation of a boat the local player drives to its driver. */
+    @Test
+    void aDrivenBoatKeepsItsYawThroughAServerMove() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            ride(f, 0.0F, false);
+            BadPacketsJ check = f.player.checkManager.getListener(BadPacketsJ.class);
+            rot(f, 105.0F);
+            moveBoat(f, 0.0F);
+            f.tickEnd();
+            turnBoat(f, 90.0F);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(0.0F, riding(f).clientPhysicalYaw);
+            use(f, 150.0F);
+            assertEquals(1, check.getViolations());
+            rot(f, clampRotation(150.0F, 0.0F));
+            moveBoat(f, 0.0F);
+            f.tickEnd();
+            float yaw = clampRotation(-150.0F, 0.0F);
+            use(f, yaw);
+            rot(f, yaw);
+            moveBoat(f, 0.0F);
+            f.tickEnd();
+            assertEquals(1, check.getViolations());
         }
     }
 
@@ -102,6 +171,79 @@ class BadPacketsJBoatUseYawTest {
         }
     }
 
+    /** ClientPacketListener#handleMoveVehicle snaps the boat, whose next positionRider clamps the rider against it. */
+    @Test
+    void aServerVehicleMoveTurnsTheRiderAgainstTheSnappedBoat() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            ride(f, 0.0F, false);
+            BadPacketsJ check = f.player.checkManager.getListener(BadPacketsJ.class);
+            rot(f, 0.0F);
+            moveBoat(f, 0.0F);
+            f.tickEnd();
+            Vec3d snapped = new Vec3d(SEAT.x, SEAT.y, SEAT.z + 1.0);
+            var correction = new ClientboundMoveVehicle(snapped, 150.0F, 0.0F);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_VEHICLE, correction, false);
+            new PacketServerTeleport().onMoveVehicle(event, f.player, correction);
+            event.tasksAfter().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            moveBoat(f, snapped, 150.0F);
+            float sent = clampRotation(0.0F, 150.0F);
+            assertNotEquals(0.0F, sent);
+            use(f, 0.0F);
+            rot(f, sent);
+            moveBoat(f, snapped, 150.0F);
+            f.tickEnd();
+            float yaw = clampRotation(-100.0F, 150.0F);
+            use(f, yaw);
+            rot(f, yaw);
+            moveBoat(f, snapped, 150.0F);
+            f.tickEnd();
+            assertEquals(0, check.getViolations());
+        }
+    }
+
+    /**
+     * A boat another entity drives turns by LinearInterpolationHandler#interpolate before its passenger's
+     * AbstractBoat#positionRider clamps the passenger against the boat's new yaw.
+     */
+    @Test
+    void aPassengersTickRotationIsClampedAgainstTheInterpolatedBoat() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            ride(f, 0.0F, true);
+            BadPacketsJ check = f.player.checkManager.getListener(BadPacketsJ.class);
+            rot(f, -104.0F);
+            f.tickEnd();
+            turnBoat(f, 90.0F);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            float boatYaw = 0.0F;
+            float yaw = -104.0F;
+            int clamped = 0;
+            for (int remaining = 3; remaining > 0; remaining--) {
+                yaw = clampRotation(boatYaw - 100.0F, boatYaw);
+                use(f, yaw);
+                boatYaw = rotLerp(1.0 / remaining, boatYaw, 90.0F);
+                float turned = clampRotation(yaw, boatYaw);
+                if (turned != yaw) clamped++;
+                rot(f, turned);
+                f.tickEnd();
+            }
+            assertEquals(3, clamped);
+            assertEquals(boatYaw, riding(f).clientPhysicalYaw);
+            assertEquals(0, check.getViolations());
+        }
+    }
+
+    /**
+     * ClientPacketListener#handleTeleportEntity snaps a boat more than 64 blocks away, runs the rider's
+     * AbstractBoat#positionRider against the boat's new yaw and echoes the boat's move; AbstractBoat#controlBoat turns
+     * that yaw in the next tick.
+     */
+    @Test
+    void aDriverUsesItemsAfterItsBoatIsTeleportedOutOfInterpolationRange() throws Exception {
+        assertEquals(0, useItemsThroughATeleport(true));
+    }
+
     /**
      * ClientPacketListener#handleTeleportEntity interpolates a ticking boat within 64 blocks: for three ticks
      * Entity#commonTick runs LinearInterpolationHandler#interpolate before AbstractBoat#controlBoat turns the boat.
@@ -109,6 +251,47 @@ class BadPacketsJBoatUseYawTest {
     @Test
     void aDriverUsesItemsWhileItsTeleportedBoatInterpolates() throws Exception {
         assertEquals(0, useItemsThroughATeleport(false));
+    }
+
+    /**
+     * A ticking boat interpolates onto a teleport_entity target and ClientPacketListener#handleTeleportEntity sends no
+     * response. ClientPacketListener#handleMoveVehicle answers a later server vehicle move from the packet handler.
+     */
+    @Test
+    void aServerVehicleMoveAfterTheStillBoatInterpolatesOntoTheTargetIsAnswered() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            ride(f, 0.0F, false);
+            BadPacketsVehicle check = f.player.checkManager.getListener(BadPacketsVehicle.class);
+            for (int tick = 0; tick < 3; tick++) {
+                rot(f, 0.0F);
+                moveBoat(f, 0.0F);
+                f.tickEnd();
+            }
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Vec3 target = new Vec3(SEAT.x, SEAT.y, SEAT.z + 5.0);
+            teleportBoat(f, target, 0.0F);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Vec3 boat = SEAT;
+            for (int steps = 3; steps > 0; steps--) {
+                boat = boat.lerp(target, 1.0 / steps);
+                rot(f, 0.0F);
+                moveBoat(f, new Vec3d(boat.x, boat.y, boat.z), 0.0F);
+                f.tickEnd();
+            }
+            assertEquals(target, boat);
+            Vec3d moved = new Vec3d(SEAT.x + 1.0, SEAT.y, SEAT.z + 5.0);
+            var correction = new ClientboundMoveVehicle(moved, 0.0F, 0.0F);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_VEHICLE, correction, false);
+            new PacketServerTeleport().onMoveVehicle(event, f.player, correction);
+            event.tasksAfter().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get() - 1);
+            var echo = new ServerboundMoveVehicle(moved, 0.0F, 0, true, true);
+            var echoEvent = f.event(ServerboundPackets.MOVE_VEHICLE, echo);
+            f.listener.onMoveVehicle(echoEvent, f.player, echo);
+            assertFalse(echoEvent.isCancelled());
+            assertEquals(0, check.getViolations());
+        }
     }
 
     /** The ping after a teleport bundle can reach the client after its next tick. */
@@ -320,6 +503,15 @@ class BadPacketsJBoatUseYawTest {
         f.listener.onMoveVehicle(f.event(ServerboundPackets.MOVE_VEHICLE, packet), f.player, packet);
     }
 
+    // A move_entity carrying only the boat's new yaw.
+    private static void turnBoat(JavaTickFixture f, float boatYaw) {
+        send(
+                f,
+                ClientboundPackets.MOVE_ENTITY,
+                new ClientboundMoveEntity(
+                        BOAT, new EntityDelta.Linear((short) 0, (short) 0, (short) 0), boatYaw, 0, true, false, true));
+    }
+
     private static <T extends ClientboundPacket> void send(JavaTickFixture f, PacketType<T> type, T packet) {
         var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, type, packet, false);
         var replication = f.player.packetEntityReplication;
@@ -330,6 +522,18 @@ class BadPacketsJBoatUseYawTest {
                     (PacketSendEvent<ClientboundMoveEntity>) event, f.player, (ClientboundMoveEntity) packet);
         }
         event.tasksAfter().forEach(Runnable::run);
+    }
+
+    // Every yaw clampRotation returns for the turned yaws across both clamped arcs, winding times round from the boat.
+    private static Set<Float> clampOutputs(float boatYaw, int winding) {
+        Set<Float> yaws = new TreeSet<>();
+        for (int side = -1; side <= 1; side += 2) {
+            for (int i = 0; i < 4000; i++) {
+                float turned = (float) (boatYaw + 360.0 * winding + side * (105.0 + 75.0 * (i + 0.5) / 4000));
+                yaws.add(clampRotation(turned, boatYaw));
+            }
+        }
+        return yaws;
     }
 
     // LinearInterpolationHandler#doInterpolate's yaw: Mth#rotLerp in doubles, cast to float.
@@ -345,6 +549,11 @@ class BadPacketsJBoatUseYawTest {
         float delta = wrapDegrees(yaw - boatYaw);
         float target = delta < -105.0F ? -105.0F : Math.min(delta, 105.0F);
         return yaw + target - delta;
+    }
+
+    private static boolean withinComparison(float yaw, float boatYaw) {
+        float delta = wrapDegrees(yaw - boatYaw);
+        return delta >= -105.0F && delta <= 105.0F;
     }
 
     private static float wrapDegrees(float degrees) {

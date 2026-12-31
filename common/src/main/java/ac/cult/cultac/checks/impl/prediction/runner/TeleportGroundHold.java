@@ -45,7 +45,7 @@ import java.util.ArrayDeque;
  * tick after one is judged as any other.
  *
  * <p>A client can skip the first Entity#move after its bounding box changes when that move is the zero vector. On the
- * first tick after a teleport, skipping a zero move preserves the onGround from before
+ * first tick after a teleport that sets no velocity, its move is skipped whole: the tick keeps the onGround from before
  * the teleport and the stuck speed multiplier from before it. Such a client, on ground before the teleport and
  * standing still at the destination, starts the next tick from onGround=true: LivingEntity#travel reads it for the
  * block friction and LivingEntity#getFrictionInfluencedSpeed. A further teleport accepted before that tick leaves the
@@ -413,9 +413,6 @@ public final class TeleportGroundHold {
         if (context == null || context.getVehicle() != null || result.getValidMovements() == null) return null;
         MovementTrace trace = result.getValidMovements().getClosestTrace();
         if (trace == null) return null;
-        // moveRelative can add input to a stationary start. Without a separate shove, displacement
-        // proves Entity#move ran and spent the multiplier even when the teleport set no velocity.
-        if (!standsStill(result) && trace.positionOnlyDelta().lengthSqr() == 0.0D) return null;
         Vec3 move = trace.preCollisionVelocity();
         if (move.x != 0.0D || move.y != 0.0D || move.z != 0.0D) return null;
         return context.getRequiredCurrentMoveStuckSpeed();

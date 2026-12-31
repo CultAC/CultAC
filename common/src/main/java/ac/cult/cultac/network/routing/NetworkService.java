@@ -448,7 +448,6 @@ public final class NetworkService implements NetworkRouting {
         try {
             roster.expire(clock.getAsLong());
             if (!running) return;
-            netSettings.tick();
             publishRoster();
         } catch (RuntimeException failure) {
             LogUtil.warn("Network roster update failed", failure);
@@ -790,10 +789,6 @@ public final class NetworkService implements NetworkRouting {
             }
         }
         return Optional.ofNullable(found);
-    }
-
-    boolean onlineElsewhere(UUID player) {
-        return roster.lists(player, clock.getAsLong());
     }
 
     @Override

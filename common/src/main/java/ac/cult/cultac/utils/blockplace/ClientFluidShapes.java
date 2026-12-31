@@ -28,9 +28,6 @@ public final class ClientFluidShapes {
     private SimFluidState assumed;
     private Pending pending;
     private boolean clickedBlock;
-    private boolean awaitingBucket;
-    private Runnable bucketPlacement;
-    private boolean confirmingBucket;
 
     /** A use whose outcome shows whether {@code fluid} has the shape held for it: it failed with that shape or succeeded. */
     private record Pending(Hand hand, SimFluidState fluid, boolean failed, Runnable again) {}
@@ -52,7 +49,6 @@ public final class ClientFluidShapes {
     /** Predicts a use, and waits for its outcome when a fluid state's other shape gives another one. */
     ClientBlockActions.Prediction predict(Hand hand, Supplier<ClientBlockActions.Prediction> use) {
         pending = null;
-        awaitingBucket = false;
         lookedUp.clear();
         ClientBlockActions.Prediction prediction;
         looking = true;
@@ -60,21 +56,6 @@ public final class ClientFluidShapes {
             prediction = use.get();
         } finally {
             looking = false;
-        }
-        // Item#getPlayerPOVHitResult starts at the pose last tick left. A receding surface can leave
-        // two eyes. Before 26.3 a successful BucketItem#use swings immediately, whereas a miss can
-        // continue with the off hand. Only defer a placement if the other eye actually misses.
-        var otherPose = player.swimState.poseOutOfSwim();
-        if (otherPose != null && otherPose != player.pose && !confirmingBucket && !clickedBlock
-                && hand == Hand.MAIN_HAND && !player.isBedrockMovement()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
-                && sendsUseSwings() && swings(prediction) && prediction.writes().size() == 1
-                && player.getInventory().getHandItem(hand).is("minecraft:water_bucket")) {
-            var miss = ClientBlockActions.useFromEye(player, hand, otherPose.eyeHeight * player.dimensionScale);
-            if (doesNothing(miss)) {
-                awaitingBucket = true;
-                return miss;
-            }
         }
         boolean failed = doesNothing(prediction);
         if (player.isBedrockMovement() || !failed && !swings(prediction)) return prediction;
@@ -109,10 +90,6 @@ public final class ClientFluidShapes {
 
     /** {@code again} predicts and applies the use {@link #predict} last saw, once its client shows it succeeded. */
     public void onSuccess(Runnable again) {
-        if (awaitingBucket) {
-            awaitingBucket = false;
-            bucketPlacement = again;
-        }
         if (pending != null) pending = new Pending(pending.hand, pending.fluid, pending.failed, again);
     }
 
@@ -123,19 +100,6 @@ public final class ClientFluidShapes {
 
     /** The client swung for its last use: before 26.3 that use succeeded. */
     public void swung(Hand hand) {
-        if (bucketPlacement != null) {
-            Runnable place = bucketPlacement;
-            bucketPlacement = null;
-            if (hand == Hand.MAIN_HAND) {
-                confirmingBucket = true;
-                try {
-                    place.run();
-                } finally {
-                    confirmingBucket = false;
-                }
-            }
-            return;
-        }
         if (!sendsUseSwings() || pending == null) return;
         if (pending.hand == hand) succeeded();
         else pending = null;
@@ -143,7 +107,6 @@ public final class ClientFluidShapes {
 
     /** The client sends a use_item_on, or a use_item where {@code onBlock} is false, of {@code hand}. */
     public void using(Hand hand, boolean onBlock) {
-        bucketPlacement = null;
         if (hand == Hand.MAIN_HAND) ended();
         // The blocks a use that failed was predicted to change end at its acknowledgement.
         else if (pending != null && pending.hand == Hand.MAIN_HAND) {
@@ -156,14 +119,12 @@ public final class ClientFluidShapes {
 
     /** What the client sends next does not show how its last use ended. */
     public void interrupted() {
-        bucketPlacement = null;
         pending = null;
         clickedBlock = false;
     }
 
     /** The client sends a dig or a movement, or ends its tick: its clicks are over. */
     public void clicksEnded() {
-        bucketPlacement = null;
         ended();
         clickedBlock = false;
     }

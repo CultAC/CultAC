@@ -140,7 +140,7 @@ final class CartTickFixture implements AutoCloseable {
         Field balanceField = AbstractTimerCheck.class.getDeclaredField("timerBalanceRealTime");
         balanceField.setAccessible(true);
         long balance = balanceField.getLong(timer);
-        balanceField.setLong(timer, System.nanoTime() + 60_000_000_000L);
+        balanceField.setLong(timer, System.nanoTime() + 1_000_000_000L);
         var event = f.event(ServerboundPackets.CLIENT_TICK_END, ServerboundPackets.CLIENT_TICK_END.opaqueValue());
         CheckManagerListener.processClientTickEndReceive(event, f.player);
         balanceField.setLong(timer, balance);

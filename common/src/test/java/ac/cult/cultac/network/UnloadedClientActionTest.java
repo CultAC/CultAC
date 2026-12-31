@@ -40,6 +40,35 @@ class UnloadedClientActionTest {
     }
 
     @Test
+    void placementBeforeTheClientLoadsIsWithheldAndLaterCorrectionsStillSend() throws Exception {
+        try (var f = facingStone()) {
+            f.player.blockActionReconciler.deathSent();
+            f.player.blockActionReconciler.serverRespawned(true);
+            assertTrue(place(f, 1_000_000).isCancelled());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(AIR, f.player.compensatedWorld.getBlockStateIdAt(PLACED));
+
+            for (int tick = 0; tick < 60; tick++) f.player.onEndOfTickEvent();
+            assertTrue(f.player.blockActionReconciler.serverDropsActions(), "one tick past the server's timeout");
+            f.player.onEndOfTickEvent();
+            assertFalse(f.player.blockActionReconciler.serverDropsActions());
+
+            assertFalse(place(f, 0).isCancelled());
+            assertEquals(STONE, f.player.compensatedWorld.getBlockStateIdAt(PLACED));
+            f.player.sendTransaction();
+            f.player.compensatedWorld.handlePredictionConfirmation(0);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.player.blockActionReconciler.serverAckSent(0);
+
+            int sent = f.player.lastTransactionSent.get();
+            var rejected = packet(0);
+            f.player.compensatedWorld.advanceClientPredictionSequence(0);
+            f.player.blockActionReconciler.rejectPlace(rejected);
+            assertTrue(f.player.lastTransactionSent.get() > sent, "the correction is not held behind a dropped action");
+        }
+    }
+
+    @Test
     void placementAfterTheLoadedPacketIsForwardedAndKeptUntilItsAcknowledgement() throws Exception {
         try (var f = facingStone()) {
             f.player.blockActionReconciler.deathSent();

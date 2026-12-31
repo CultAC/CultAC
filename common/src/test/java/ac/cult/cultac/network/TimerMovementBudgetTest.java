@@ -47,7 +47,6 @@ class TimerMovementBudgetTest {
             f.tick(GROUND, true);
             TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
             timer.setEnabled(true);
-            JavaTickFixture.setField(AbstractTimerCheck.class, timer, "clockDrift", 60_000_000_000L);
 
             // Within budget, above the drift floor: the movement charges the tick and its tick end does not.
             long within = System.nanoTime() - 100_000_000L;
@@ -58,7 +57,7 @@ class TimerMovementBudgetTest {
             assertEquals(within + TICK_CHARGE, timerBalance(timer), "the charged tick's end charged again");
 
             // Over budget: the movement is rejected before prediction and refunded; its tick end passes uncharged.
-            long ahead = System.nanoTime() + 60_000_000_000L;
+            long ahead = System.nanoTime() + 1_000_000_000L;
             JavaTickFixture.setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", ahead);
             var previous = f.player.checkManager.getSimulationProcessor().getLastPrediction();
             var rejected = f.move(GROUND.add(.1, 0, 0), true);
@@ -126,9 +125,8 @@ class TimerMovementBudgetTest {
         f.tick(GROUND, true);
         TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
         timer.setEnabled(true);
-        JavaTickFixture.setField(AbstractTimerCheck.class, timer, "clockDrift", 60_000_000_000L);
         JavaTickFixture.setField(
-                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 1_000_000_000L);
         assertTrue(f.move(GROUND.add(.1, 0, 0), true).isCancelled(), "the over-budget movement went through");
         assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "the rejected movement was not set back");
         assertTrue(tickEnd(f).isCancelled(), "the rejected movement's tick end ended a tick");

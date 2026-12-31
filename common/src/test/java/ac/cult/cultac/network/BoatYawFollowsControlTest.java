@@ -48,6 +48,7 @@ class BoatYawFollowsControlTest {
     private static final int WARMUP_TICKS = 6;
     private static final Vec3 SEAT = new Vec3(0.5, FLOOR_Y + 80, 0.5);
     private static final Vec3 GROUND = new Vec3(0.5, FLOOR_Y, 0.5);
+    private static final Vec3 MOVED = new Vec3(0.5, FLOOR_Y, -3.5);
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD_LEFT =
@@ -118,6 +119,101 @@ class BoatYawFollowsControlTest {
         }
     }
 
+    @Test
+    void aReportedYawTheBoatDidNotTurnToReachesTheServerAsTheTurnedYaw() throws Exception {
+        try (JavaTickFixture f = mount(SEAT, FORWARD)) {
+            f.player.checkManager.getCheck(VehicleOffset.class).setEnabled(true);
+            Vec3 position = SEAT;
+            Vec3 velocity = Vec3.ZERO;
+            for (int tick = 0; tick < WARMUP_TICKS; tick++) {
+                velocity = floatBoatInAir(velocity).add(thrust(0));
+                position = position.add(velocity);
+                assertClose(f.rideTick(position, false), "tick " + tick);
+            }
+            velocity = floatBoatInAir(velocity).add(thrust(0));
+            position = position.add(velocity);
+            PacketReceiveEvent<ServerboundMoveVehicle> move = drive(f, position, 90, false);
+            assertClose(last(f), "reported yaw 90");
+            assertFalse(move.isCancelled());
+            assertEquals(0.0F, move.getPacket().yaw());
+            assertEquals(0.0F, f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+            velocity = floatBoatInAir(velocity).add(thrust(0));
+            position = position.add(velocity);
+            assertClose(f.rideTick(position, false), "after the reported yaw");
+        }
+    }
+
+    /** VehicleOffset left unable to modify packets forwards the claimed yaw; the engine keeps the turned one. */
+    @Test
+    void aReportedYawTheBoatDidNotTurnToIsForwardedWhenPacketsAreNotModified() throws Exception {
+        try (JavaTickFixture f = mount(SEAT, FORWARD)) {
+            Vec3 position = SEAT;
+            Vec3 velocity = Vec3.ZERO;
+            for (int tick = 0; tick <= WARMUP_TICKS; tick++) {
+                velocity = floatBoatInAir(velocity).add(thrust(0));
+                position = position.add(velocity);
+                if (tick < WARMUP_TICKS) assertClose(f.rideTick(position, false), "tick " + tick);
+            }
+            assertFalse(f.player.checkManager.getCheck(VehicleOffset.class).shouldModifyPackets());
+            PacketReceiveEvent<ServerboundMoveVehicle> move = drive(f, position, 90, false);
+            assertClose(last(f), "reported yaw 90");
+            assertEquals(90.0F, move.getPacket().yaw());
+            assertEquals(0.0F, f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+        }
+    }
+
+    @Test
+    void aBoatTurnedWithTheKeysReportsItsYawUnchanged() throws Exception {
+        try (JavaTickFixture f = mount(SEAT, FORWARD_LEFT)) {
+            Vec3 position = SEAT;
+            Vec3 velocity = Vec3.ZERO;
+            float deltaRotation = 0.0F;
+            float yaw = 0.0F;
+            for (int tick = 0; tick < 15; tick++) {
+                deltaRotation *= 0.9F;
+                deltaRotation--;
+                yaw += deltaRotation;
+                velocity = floatBoatInAir(velocity).add(thrust(yaw));
+                position = position.add(velocity);
+                f.player.xRot = yaw;
+                PacketReceiveEvent<ServerboundMoveVehicle> move = drive(f, position, yaw, false);
+                assertClose(last(f), "tick " + tick + " yaw " + yaw);
+                assertEquals(yaw, move.getPacket().yaw(), "tick " + tick);
+                assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "setback at " + tick);
+            }
+        }
+    }
+
+    @Test
+    void aBoatDrivesAlongTheYawAServerVehicleMoveGaveIt() throws Exception {
+        try (JavaTickFixture f = mount(GROUND, RELEASED)) {
+            f.fixture.registrar.register(routes -> routes.send(
+                    ClientboundPackets.MOVE_VEHICLE,
+                    PacketListenerPriority.LOW,
+                    (event, player, packet) -> new PacketServerTeleport().onMoveVehicle(event, player, packet)));
+            for (int i = 0; i < 3; i++) JavaTickFixture.assertVehicleExact(f.rideTick(GROUND, true), i);
+            f.serverMoveVehicle(MOVED, 45, 0);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            PacketReceiveEvent<ServerboundMoveVehicle> answer = f.moveVehicle(MOVED, 45, 0, true);
+            assertFalse(answer.isCancelled());
+            assertEquals(45.0F, answer.getPacket().yaw());
+            f.tickEnd();
+            // AbstractBoat#controlBoat reads the input LocalPlayer#rideTick set in the previous tick.
+            f.input(FORWARD);
+            JavaTickFixture.assertVehicleExact(f.rideTick(MOVED, true), 0);
+            Vec3 position = MOVED;
+            Vec3 velocity = Vec3.ZERO;
+            for (int tick = 0; tick < 4; tick++) {
+                velocity = new Vec3(velocity.x * 0.6F, 0, velocity.z * 0.6F).add(thrust(45));
+                position = position.add(velocity);
+                PacketReceiveEvent<ServerboundMoveVehicle> move = drive(f, position, 45, true);
+                assertClose(last(f), "tick " + tick);
+                assertEquals(45.0F, move.getPacket().yaw(), "tick " + tick);
+            }
+        }
+    }
+
+    private static final int WATER_Y = FLOOR_Y - 2;
     private static final ServerboundPlayerInput LEFT = keys(false, true, false);
     private static final ServerboundPlayerInput RIGHT = keys(false, false, true);
     private static final ServerboundPlayerInput FORWARD_RIGHT = keys(true, false, true);
@@ -322,6 +418,44 @@ class BoatYawFollowsControlTest {
         }
     }
 
+    /**
+     * A ledge under a resting boat turns to water: the boat falls, AbstractBoat#floatBoat lands it on the surface
+     * without slowing its deltaRotation, and it floats, all while the paddles alternate.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void aBoatPaddledIntoAndOnWaterReportsItsYawUnchanged(ClientVersion version) throws Exception {
+        Vec3 rest = new Vec3(0.5, WATER_Y + 1, 0.5);
+        try (JavaTickFixture f = driver(version, rest, 0)) {
+            for (int x = -4; x <= 4; x++) {
+                for (int z = -4; z <= 4; z++) {
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), BlockIds.AIR.defaultState());
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, WATER_Y, z), BlockIds.STONE.defaultState());
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(x, WATER_Y - 1, z), BlockIds.STONE.defaultState());
+                }
+            }
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            f.input(RELEASED);
+            f.tickEnd();
+            for (int tick = 0; tick < 3; tick++) {
+                if (tick == 2) f.input(PADDLES[0]);
+                JavaTickFixture.assertVehicleExact(f.rideTick(rest, true), tick);
+            }
+            f.water(new BlockPos(-4, WATER_Y, -4), new BlockPos(4, WATER_Y, 4));
+            VanillaBoat still = new VanillaBoat(rest, 0, 0, WATER_Y);
+            for (double height : new double[] {62.96, 62.88, 62.5385, 62.53724989232772, 62.53516477683845}) {
+                still.tick(RELEASED);
+                assertEquals(height - 62 + WATER_Y, still.position.y, 1.0E-9);
+            }
+            VanillaBoat boat = new VanillaBoat(rest, 0, 0, WATER_Y);
+            boat.status = VanillaBoat.Status.IN_AIR;
+            driveHonestly(f, boat, PADDLES, "water");
+        }
+    }
+
     private static final int PASSENGER = 101;
 
     private static ServerboundPlayerInput[] held(ServerboundPlayerInput keys, int ticks) {
@@ -363,6 +497,82 @@ class BoatYawFollowsControlTest {
 
     private static Vec3 position(ClientboundMoveVehicle move) {
         return new Vec3(move.position().x(), move.position().y(), move.position().z());
+    }
+
+    /**
+     * ClientPacketListener#handleMoveVehicle cancels the interpolation, Entity#absSnapTo sets the packet's yaw, and
+     * ServerboundMoveVehiclePacket#fromEntity echoes it before the client answers the ping after the resync. The next
+     * AbstractBoat#controlBoat turns the boat from the snapped yaw.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_14_4", "V_1_17", "V_1_20_5", "V_1_21_4", "V_1_21_11", "V_26_2", "V_26_3", "V_26_4_1"})
+    void aBoatTurnsFromTheYawAMountResyncSnappedItTo(ClientVersion version) throws Exception {
+        try (JavaTickFixture f = driver(version, GROUND, 0)) {
+            VanillaBoat boat = new VanillaBoat(GROUND, 0, 0.6F, Integer.MIN_VALUE);
+            ClientboundMoveVehicle resync = boardWhileTurning(f, boat);
+            PacketReceiveEvent<ServerboundMoveVehicle> echo = f.moveVehicle(position(resync), resync.yaw(), 0, true);
+            assertFalse(echo.isCancelled());
+            assertEquals(resync.yaw(), echo.getPacket().yaw());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            boat.position = position(resync);
+            boat.yaw = resync.yaw();
+            boat.velocity = Vec3.ZERO;
+            driveHonestly(f, boat, held(FORWARD_LEFT, 6), "after the resync");
+        }
+    }
+
+    /** An echo that keeps the yaw from before the snap, and a boat turned on from there, is not the client's snap. */
+    @Test
+    void aBoatTurnedOnFromTheYawBeforeAMountResyncIsRejected() throws Exception {
+        try (JavaTickFixture f = driver(ClientVersion.V_26_3, GROUND, 0)) {
+            VanillaBoat boat = new VanillaBoat(GROUND, 0, 0.6F, Integer.MIN_VALUE);
+            ClientboundMoveVehicle resync = boardWhileTurning(f, boat);
+            f.moveVehicle(position(resync), boat.yaw, 0, true);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            boat.position = position(resync);
+            boat.velocity = Vec3.ZERO;
+            boolean rejected = false;
+            for (int tick = 0; tick < 6 && !rejected; tick++) {
+                boat.tick(FORWARD_LEFT);
+                f.player.xRot = boat.yaw;
+                PacketReceiveEvent<ServerboundMoveVehicle> move = drive(f, boat.position, boat.yaw, true);
+                assertFalse(boat.yaw == move.getPacket().yaw(), "tick " + tick + " forwarded the claimed yaw");
+                PredictionResult result = last(f);
+                rejected = !result.isExempt()
+                        && result.getFlags().stream()
+                                .anyMatch(flag -> flag.getCheck().getCheckName().equals("VehicleOffset"));
+            }
+            assertTrue(rejected, "VehicleOffset never flagged the turn from the yaw before the snap");
+        }
+    }
+
+    /**
+     * A server MoveVehicle snaps a boat its driver turns; handleMoveVehicle echoes it before the client answers the ping
+     * after it, and the next AbstractBoat#controlBoat turns the boat from the snapped yaw.
+     */
+    @Test
+    void aBoatTurnsFromTheYawAServerVehicleMoveSnappedItTo() throws Exception {
+        try (JavaTickFixture f = driver(ClientVersion.V_26_3, GROUND, 0)) {
+            f.fixture.registrar.register(routes -> routes.send(
+                    ClientboundPackets.MOVE_VEHICLE,
+                    PacketListenerPriority.LOW,
+                    (event, player, packet) -> new PacketServerTeleport().onMoveVehicle(event, player, packet)));
+            floor(f, BlockIds.STONE.defaultState());
+            f.input(FORWARD_LEFT);
+            f.tickEnd();
+            VanillaBoat boat = new VanillaBoat(GROUND, 0, 0.6F, Integer.MIN_VALUE);
+            driveHonestly(f, boat, held(FORWARD_LEFT, 20), "before");
+            Vec3 target = new Vec3(boat.position.x + 2.0, boat.position.y, boat.position.z);
+            f.serverMoveVehicle(target, 45, 0);
+            PacketReceiveEvent<ServerboundMoveVehicle> echo = f.moveVehicle(target, 45, 0, true);
+            assertFalse(echo.isCancelled());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            boat.position = target;
+            boat.yaw = 45;
+            driveHonestly(f, boat, held(FORWARD_LEFT, 6), "after the move");
+        }
     }
 
     /**
@@ -507,6 +717,42 @@ class BoatYawFollowsControlTest {
         return boat;
     }
 
+    /**
+     * A passenger boards a boat a 26.3 client paddles on water. ClientPacketListener#handleMoveVehicle snaps the boat
+     * to the resync's yaw, its echo precedes the client's answer to the ping after the resync, and every following
+     * AbstractBoat#controlBoat turns the boat from the snapped yaw; the server receives each yaw the client sent.
+     */
+    @Test
+    void aBoatOnWaterTurnsFromTheYawAMountResyncSnappedItTo() throws Exception {
+        VanillaBoat boat = recordedBoat();
+        try (JavaTickFixture f = onWater(boat)) {
+            ClientboundMoveVehicle resync = boardOnWater(f, boat);
+            PacketReceiveEvent<ServerboundMoveVehicle> echo =
+                    f.moveVehicle(position(resync), resync.yaw(), 0, false);
+            assertFalse(echo.isCancelled());
+            assertEquals(OnWater.TRACKED_YAW, echo.getPacket().yaw());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            boat.position = position(resync);
+            boat.yaw = resync.yaw();
+            boat.velocity = Vec3.ZERO;
+            for (int row = 0; row < OnWater.AFTER.length; row++) {
+                String where = "after the resync, row " + row;
+                assertTicksTo(boat, OnWater.AFTER[row], OnWater.AFTER_YAW[row], where);
+                PacketReceiveEvent<ServerboundMoveVehicle> move =
+                        driveLooking(f, OnWater.AFTER[row], OnWater.AFTER_YAW[row], OnWater.AFTER_LOOK[row]);
+                float forwarded = move.getPacket().yaw();
+                assertEquals(
+                        OnWater.AFTER_YAW[row],
+                        forwarded,
+                        where + ": forwarded yaw off the client's by "
+                                + ((forwarded - OnWater.AFTER_YAW[row]) % 360.0F));
+                assertClose(last(f), where);
+                assertEquals(
+                        OnWater.AFTER_YAW[row], f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw, where);
+            }
+        }
+    }
+
     /** The same ride, the client's boat turning on from the yaw it had before the resync after echoing the snap. */
     @Test
     void aBoatOnWaterTurnedOnFromTheYawBeforeTheMountResyncIsRejected() throws Exception {
@@ -594,6 +840,32 @@ class BoatYawFollowsControlTest {
         assertTurnsFromItsYawAfterAMoveInPlace(version, false);
     }
 
+    /** A boat turned on from the yaw of a MoveVehicle its handler did not snap to is not the client's boat. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_9"})
+    void aBoatTurnedOnFromTheYawOfAnUnsnappedServerVehicleMoveIsRejected(ClientVersion version) throws Exception {
+        try (JavaTickFixture f = driver(version, GROUND, 0)) {
+            VanillaBoat boat = new VanillaBoat(GROUND, 0, 0.6F, Integer.MIN_VALUE);
+            moveInPlace(f, boat, true);
+            assertEquals(f.player.boatYawBeforeTurn, f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+            assertNotEquals(boat.yaw, f.player.boatYawBeforeTurn);
+            boolean rejected = false;
+            for (int tick = 0; tick < 6 && !rejected; tick++) {
+                boat.tick(FORWARD_LEFT);
+                f.player.xRot = boat.yaw;
+                PacketReceiveEvent<ServerboundMoveVehicle> move = drive(f, boat.position, boat.yaw, true);
+                assertFalse(boat.yaw == move.getPacket().yaw(), "tick " + tick + " forwarded the claimed yaw");
+                PredictionResult result = last(f);
+                rejected = !result.isExempt()
+                        && result.getFlags().stream()
+                                .anyMatch(flag -> flag.getCheck().getCheckName().equals("VehicleOffset"));
+            }
+            assertTrue(rejected, "VehicleOffset never flagged the turn from the packet's yaw");
+        }
+    }
+
     /**
      * The 1.14.4 to 1.21.1 ClientPacketListener#handleMoveVehicle calls Entity#absMoveTo with the packet's yaw without
      * comparing positions, so a MoveVehicle at the boat's own position sets its yaw, which the echo carries and the
@@ -605,5 +877,41 @@ class BoatYawFollowsControlTest {
             names = {"V_1_14_4", "V_1_20_5", "V_1_21"})
     void aServerVehicleMoveAtTheBoatsOwnPositionSetsItsYawBefore1_21_2(ClientVersion version) throws Exception {
         assertTurnsFromItsYawAfterAMoveInPlace(version, true);
+    }
+
+    /**
+     * The server sends a MoveVehicle at the boat's last reported position while the client's next move is on its way.
+     * The client handles it one tick on, more than 1.0E-5 from the target, so ClientPacketListener#handleMoveVehicle
+     * snaps the boat back with the packet's yaw, echoes it, and the next AbstractBoat#controlBoat turns from it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_2", "V_1_21_4", "V_1_21_9", "V_1_21_11", "V_26_3"})
+    void aServerVehicleMoveTheBoatMovedAwayFromBeforeHandlingItSnapsIt(ClientVersion version) throws Exception {
+        try (JavaTickFixture f = driver(version, GROUND, 0)) {
+            f.fixture.registrar.register(routes -> routes.send(
+                    ClientboundPackets.MOVE_VEHICLE,
+                    PacketListenerPriority.LOW,
+                    (event, player, packet) -> new PacketServerTeleport().onMoveVehicle(event, player, packet)));
+            floor(f, BlockIds.STONE.defaultState());
+            f.input(FORWARD_LEFT);
+            f.tickEnd();
+            VanillaBoat boat = new VanillaBoat(GROUND, 0, 0.6F, Integer.MIN_VALUE);
+            driveHonestly(f, boat, held(FORWARD_LEFT, 20), "before");
+            Vec3 target = boat.position;
+            float packetYaw = boat.yaw + 45.0F;
+            f.serverMoveVehicle(target, packetYaw, 0);
+            driveHonestly(f, boat, held(FORWARD_LEFT, 1), "in flight");
+            assertNotEquals(target, boat.position);
+            PacketReceiveEvent<ServerboundMoveVehicle> echo = f.moveVehicle(target, packetYaw % 360.0F, 0, true);
+            assertFalse(echo.isCancelled());
+            assertEquals(packetYaw % 360.0F, echo.getPacket().yaw());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(packetYaw % 360.0F, f.player.boatYawBeforeTurn);
+            boat.position = target;
+            boat.yaw = packetYaw % 360.0F;
+            driveHonestly(f, boat, held(FORWARD_LEFT, 6), "after the move");
+        }
     }
 }

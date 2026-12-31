@@ -238,15 +238,11 @@ final class CheckInfoLines {
     }
 
     static List<Component> overview(Sender sender, View view) {
-        return overview(sender, view, List.of(CheckCategory.values()));
-    }
-
-    static List<Component> overview(Sender sender, View view, List<CheckCategory> categories) {
         List<Component> lines = new ArrayList<>();
         lines.add(render(
                 sender,
                 view.template("info-groups-header")));
-        for (CheckCategory category : categories) {
+        for (CheckCategory category : CheckCategory.values()) {
             Map<String, Object> values = Map.of(
                     "category", view.texts().label(category),
                     "count", view.count(CheckCatalog.byCategory(category)));
@@ -263,13 +259,6 @@ final class CheckInfoLines {
     static List<Component> group(Sender sender, View view, CheckCategory category) {
         List<CheckCatalog.Entry> entries = CheckCatalog.byCategory(category);
         List<Component> lines = new ArrayList<>();
-        if (entries.isEmpty()) {
-            lines.add(render(
-                    sender,
-                    view.template("info-group-empty"),
-                    Map.of("category", view.texts().label(category))));
-            return lines;
-        }
         lines.add(render(
                 sender,
                 view.template("info-group-header"),
@@ -351,7 +340,7 @@ final class CheckInfoLines {
         actions.sort(Comparator.comparingInt(CheckPolicy.Action::threshold));
         Set<String> listed = new HashSet<>();
         for (CheckPolicy.Action action : actions) {
-            String name = commandName(view, action);
+            String name = commandName(view, action.command());
             if (listed.add(name))
                 byFlags.computeIfAbsent(action.threshold(), flags -> new ArrayList<>())
                         .add(name);
@@ -367,10 +356,10 @@ final class CheckInfoLines {
         return LabelLines.capitalized(String.join("&7, &f", parts));
     }
 
-    private static String commandName(View view, CheckPolicy.Action action) {
-        if (action.bans()) return view.template("info-punishment-ban");
-        if (action.command().contains("kick")) return view.template("info-punishment-kick");
-        return action.command();
+    private static String commandName(View view, String command) {
+        if (command.contains("ban")) return view.template("info-punishment-ban");
+        if (command.contains("kick")) return view.template("info-punishment-kick");
+        return command;
     }
 
     private static Component checkLinks(

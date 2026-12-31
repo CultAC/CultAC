@@ -4,12 +4,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.multiactions.MultiActionsH;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
@@ -18,8 +24,34 @@ import ac.cult.cultac.utils.latency.PalettedSection;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ClientAutoJumpTest {
+    @Test
+    void onlyTheQueuedVanillaJumpSurvivesAReleasedInputTick() {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
+            prepare(f);
+            stone(f, 0, 64, 1);
+            var engine = f.player.checkManager.getListener(JavaAutoJump.class);
+            var complete = complete();
+            engine.onPredictionComplete(complete);
+            assertFalse(engine.jumpedThisTick());
+            f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
+            engine.onPredictionComplete(complete);
+            assertTrue(engine.jumpedThisTick());
+            assertFalse(ac.cult.cultac.checks.impl.multiactions.MultiActionsC.isVerboseInput(f.player));
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var check = spy(new MultiActionsH(f.player));
+            doReturn(true).when(check).flag();
+            check.onPlayerTickEnd(null);
+            verify(check, never()).flag();
+            f.player.packetStateData.knownInput = KnownInput.DEFAULT;
+            engine.onPredictionComplete(complete);
+            assertFalse(engine.jumpedThisTick());
+        }
+    }
+
     @Test
     void flatGroundTallObstaclesAndLowCeilingsCannotScheduleAnAutomaticJump() {
         for (int layout = 0; layout < 3; layout++) {
@@ -38,6 +70,28 @@ class ClientAutoJumpTest {
     }
 
     /**
+     * LocalPlayer#updateAutoJump skips a move whose dot with Entity#getForward is below -0.15F. Entity#getForward is
+     * Vec3#directionFromRotation of the rotation in the client's Mth table: at -621.37573 the dot is just below it,
+     * at 1178.6298 just above it, in the table of a client before 26.4, which rounds its index.
+     */
+    @ParameterizedTest
+    @CsvSource({"-621.37573, false", "1178.6298, true"})
+    void anAutomaticJumpFollowsTheClientsForwardVector(float yaw, boolean jumps) throws Exception {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_2);
+            prepare(f);
+            f.player.xRot = yaw;
+            f.player.yRot = 0.0F;
+            stone(f, 0, 64, 1);
+            var engine = f.player.checkManager.getListener(JavaAutoJump.class);
+            engine.onPredictionComplete(complete());
+            f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
+            engine.onPredictionComplete(complete());
+            assertEquals(jumps, engine.jumpedThisTick());
+        }
+    }
+
+    /**
      * A section received with a non-empty count short of its blocks reads as air once block updates take the count to
      * 0 (LevelChunk#getBlockState), so no box crosses LocalPlayer#updateAutoJump's look-ahead rays there.
      */
@@ -49,6 +103,46 @@ class ClientAutoJumpTest {
     @Test
     void aStepInASectionWithItsFullCountCanBeAutomaticallyJumped() {
         assertTrue(canAutoJumpAtAStepInASectionSentWithCount(4));
+    }
+
+    /**
+     * A block collider and an entity collider each keep an automatic jump possible on their own, under the feet (the
+     * move may have landed) and at the look-ahead rays' height, with or without the other.
+     */
+    @Test
+    void blockAndEntityCollidersEachLeaveAnAutomaticJumpPossible() {
+        var outcomes = new StringBuilder();
+        for (int layout = 0; layout < 16; layout++) {
+            try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
+                prepare(f);
+                var player = f.player;
+                player.x = 8.5;
+                player.z = 8.598;
+                player.boundingBox = GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z);
+                for (int x = -1; x <= 1; x++)
+                    for (int z = -1; z <= 1; z++) player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+                if ((layout & 1) != 0) stone(f, 8, 63, 8);
+                if ((layout & 2) != 0)
+                    player.compensatedEntities.addEntity(1001, EntityTypeIds.SHULKER, new Vec3(8.5, 63, 8.5), 0, 0, 0);
+                if ((layout & 4) != 0) stone(f, 8, 64, 9);
+                if ((layout & 8) != 0)
+                    player.compensatedEntities.addEntity(1002, EntityTypeIds.SHULKER, new Vec3(8.5, 64, 9.5), 0, 0, 0);
+                var engine = player.checkManager.getListener(JavaAutoJump.class);
+                var complete = complete();
+                var result = complete.getPredictionResult();
+                var movements = mock(ValidMovements.class);
+                when(movements.getCollisionIgnoredMaxStartingVelExtents())
+                        .thenReturn(new SimpleCollisionBox(-0.1, 0, 0, 0.1, 0, 0.1));
+                when(result.getValidMovements()).thenReturn(movements);
+                when(result.getSimulationContext().getStart())
+                        .thenReturn(new Vec3(player.x, player.y, player.z - 0.098));
+                when(result.getSimulationContext().getFromActualPose(any()))
+                        .thenReturn(GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z - 0.098));
+                engine.onPredictionComplete(complete);
+                outcomes.append(engine.canFireIn(player.packetStateData.acceptedClientTick) ? 'T' : 'F');
+            }
+        }
+        assertEquals("FFTTTTTTTTTTTTTT", outcomes.toString());
     }
 
     private static boolean canAutoJumpAtAStepInASectionSentWithCount(int count) {

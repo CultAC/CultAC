@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Command;
@@ -19,8 +20,9 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.CommandOutput;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Suggest;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Suggestions;
 import ac.cult.cultac.bridge.protocol.CommandRoots;
-import ac.cult.cultac.bridge.proxy.FakeBridgeSession;
-import ac.cult.cultac.bridge.proxy.command.CommandFrames;
+import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
+import ac.cult.cultac.platform.velocity.bridge.FakeBridgeSession;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
@@ -36,6 +38,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.stream.IntStream;
 import net.kyori.adventure.text.Component;
@@ -55,15 +59,15 @@ class BridgeCommandHandlerTest {
             "cult devswap\u0000",
             "cultac runtimes\u001c");
     private static final List<String> CLOUD_LINES = List.of(
-            "cult label 0f6c1a52-3b1d-4b0e-8f43-7d2a9c5e1b20 aimassist high 24h fabricated",
+            "cult label 0f6c1a52-3b1d-4b0e-8f43-7d2a9c5e1b20 killaura high 24h fabricated",
             "cult label revoke 5d8e2f10-9a4b-4c7d-b1e3-2f6a8c0d4e97 fabricated",
             "/CULTAC Label list Victim",
             "grim findings Victim 200",
             "grimac  TOP",
-            "cult top aimassist",
+            "cult top killaura",
             "Cult Cloud",
             "cult findings ",
-            "cult \u2003label 0f6c1a52-3b1d-4b0e-8f43-7d2a9c5e1b20 aimassist high 24h fabricated",
+            "cult \u2003label 0f6c1a52-3b1d-4b0e-8f43-7d2a9c5e1b20 killaura high 24h fabricated",
             "cult \u00a0findings Victim 200",
             "cult \u3000runtimes #1 lpv user x");
 
@@ -117,6 +121,28 @@ class BridgeCommandHandlerTest {
     }
 
     @Test
+    void rateLimitedCommandsGetTheirReply() {
+        session.admitted = 0;
+
+        handler.onMessage(session, new Command(20, Command.CONSOLE, "CONSOLE", "lpv user x"));
+        handler.onMessage(session, new Command(21, Command.CONSOLE, "CONSOLE", "cult reload"));
+        handler.onMessage(session, new Suggest(22, Command.CONSOLE, "cult "));
+
+        verifyNoInteractions(commands);
+        assertEquals(List.of(true, true), session.admitRequests);
+        assertEquals(
+                List.of(
+                        new CommandOutput(
+                                20, GsonComponentSerializer.gson().serialize(BridgeCommandHandler.NOT_CULTAC)),
+                        new CommandDone(20),
+                        new CommandOutput(
+                                21, GsonComponentSerializer.gson().serialize(BridgeCommandHandler.RATE_LIMITED)),
+                        new CommandDone(21),
+                        new Suggestions(22, List.of())),
+                session.sent);
+    }
+
+    @Test
     void senderOnAnotherServerIsRefused() {
         connect(staff, "survival");
 
@@ -128,6 +154,35 @@ class BridgeCommandHandlerTest {
         assertInstanceOf(CommandOutput.class, session.sent.get(0));
         assertEquals(new CommandDone(13), session.sent.get(1));
         assertEquals(new Suggestions(14, List.of()), session.sent.get(2));
+    }
+
+    @Test
+    void cultAcRootTakenOverByAnotherPluginIsRefused() {
+        foreignRoots = Set.of("grim");
+
+        handler.onMessage(session, new Command(16, Command.CONSOLE, "CONSOLE", "grim reload"));
+        handler.onMessage(session, new Suggest(17, Command.CONSOLE, "GRIM "));
+
+        verify(commands, never()).executeAsync(any(), anyString());
+        verify(commands, never()).offerSuggestions(any(), anyString());
+        assertEquals(
+                List.of(
+                        new CommandOutput(
+                                16, GsonComponentSerializer.gson().serialize(BridgeCommandHandler.NOT_CULTAC)),
+                        new CommandDone(16),
+                        new Suggestions(17, List.of())),
+                session.sent);
+    }
+
+    @Test
+    void commandsFromABackendWithoutTheCommandsCapabilityAreIgnored() {
+        session.capabilities.remove(ServerCapability.COMMANDS);
+
+        handler.onMessage(session, new Command(18, Command.CONSOLE, "CONSOLE", "cult reload"));
+        handler.onMessage(session, new Suggest(19, Command.CONSOLE, "cult "));
+
+        verifyNoInteractions(commands);
+        assertTrue(session.sent.isEmpty());
     }
 
     @Test
@@ -248,12 +303,89 @@ class BridgeCommandHandlerTest {
     }
 
     @Test
+    void backendTextIsSanitisedInRepliesAndLogs() {
+        List<LogRecord> records = new ArrayList<>();
+        Handler capture = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                records.add(record);
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        };
+        Logger logger = Logger.getLogger("command-test");
+        logger.addHandler(capture);
+        try {
+            when(commands.executeAsync(any(), anyString()))
+                    .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("boom")));
+
+            handler.onMessage(session, new Command(34, UUID.randomUUID(), "Gh\nost\u00a7c", "cult reload"));
+            handler.onMessage(session, new Command(35, STAFF, "St\u00a7aff\r", "cult reload \u00a7c[INFO] forged"));
+        } finally {
+            logger.removeHandler(capture);
+        }
+
+        CommandOutput refused = assertInstanceOf(CommandOutput.class, session.sent.getFirst());
+        assertEquals(
+                "Gh?ost?c is not connected to the CultAC proxy on lobby.",
+                PlainTextComponentSerializer.plainText()
+                        .serialize(GsonComponentSerializer.gson().deserialize(refused.componentJson())));
+        assertEquals(1, records.size());
+        assertEquals(
+                "Command forwarded from lobby by St?aff? failed: cult reload ?c[INFO] forged",
+                records.getFirst().getMessage());
+    }
+
+    @Test
+    void playerCommandRunsAsTheProxyPlayer() {
+        when(commands.executeAsync(same(staff), eq("cult alerts"))).thenReturn(CompletableFuture.completedFuture(true));
+
+        handler.onMessage(session, new Command(4, STAFF, "Staff", "cult alerts"));
+
+        verify(commands).executeAsync(same(staff), eq("cult alerts"));
+        assertEquals(List.of(new CommandDone(4)), session.sent);
+    }
+
+    @Test
+    void refusedPlayerCommandGetsOneUnknownCommandLine() {
+        when(commands.executeAsync(same(staff), eq("cult reload")))
+                .thenReturn(CompletableFuture.completedFuture(false));
+
+        handler.onMessage(session, new Command(10, STAFF, "Staff", "/cult reload"));
+
+        assertEquals(
+                List.of(
+                        new CommandOutput(
+                                10, GsonComponentSerializer.gson().serialize(BridgeCommandHandler.UNKNOWN_COMMAND)),
+                        new CommandDone(10)),
+                session.sent);
+        assertEquals(
+                "Unknown command. Type \"/help\" for help.",
+                PlainTextComponentSerializer.plainText().serialize(BridgeCommandHandler.UNKNOWN_COMMAND));
+    }
+
+    @Test
     void absentPlayerIsNeverPromotedToConsole() {
         handler.onMessage(session, new Command(5, UUID.randomUUID(), "Ghost", "cult reload"));
 
         verify(commands, never()).executeAsync(any(), anyString());
         assertInstanceOf(CommandOutput.class, session.sent.get(0));
         assertEquals(new CommandDone(5), session.sent.get(1));
+    }
+
+    @Test
+    void sessionsThatAreNotReadyAreIgnored() {
+        session.state = BridgeSession.State.HANDSHAKE;
+
+        handler.onMessage(session, new Command(6, Command.CONSOLE, "CONSOLE", "cult reload"));
+        handler.onMessage(session, new Suggest(7, Command.CONSOLE, "cult "));
+
+        verifyNoInteractions(commands);
+        assertTrue(session.sent.isEmpty());
     }
 
     @Test

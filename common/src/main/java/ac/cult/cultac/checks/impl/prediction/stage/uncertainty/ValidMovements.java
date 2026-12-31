@@ -31,7 +31,7 @@ public class ValidMovements {
     private static final boolean[] MODIFIER_POSITION_ONLY = positionOnly(MODIFIERS);
 
     /** Per modifier: it reads only the position and overrides {@link UncertaintyHandler}'s positionInto. */
-    private static final boolean[] MODIFIER_POSITION_FORM = positionForm(MODIFIERS);
+    private static final boolean[] MODIFIER_POSITION_FORM = positionForm(MODIFIERS, MODIFIER_POSITION_ONLY);
 
     /** Per modifier: towards an extent end it returns the trace it is given, with no side effect (see headKeepsStart). */
     private static final boolean[] MODIFIER_KEEPS_EXTENT_START = keepsExtentStart(MODIFIERS);
@@ -219,26 +219,27 @@ public class ValidMovements {
         return positionOnly;
     }
 
-    private static boolean[] positionForm(UncertaintyHandler[] handlers) {
+    private static boolean[] positionForm(UncertaintyHandler[] handlers, boolean[] positionOnly) {
         boolean[] positionForm = new boolean[handlers.length];
         for (int i = 0; i < handlers.length; i++) {
             try {
-                positionForm[i] = handlers[i]
-                                .getClass()
-                                .getMethod(
-                                        "positionInto",
-                                        double[].class,
-                                        CultPlayer.class,
-                                        ValidMovements.class,
-                                        PredictionResult.class,
-                                        SimulationContext.class,
-                                        PredictionResult.class,
-                                        PredVector.class,
-                                        double.class,
-                                        double.class,
-                                        double.class)
-                                .getDeclaringClass()
-                        != UncertaintyHandler.class;
+                positionForm[i] = positionOnly[i]
+                        && handlers[i]
+                                        .getClass()
+                                        .getMethod(
+                                                "positionInto",
+                                                double[].class,
+                                                CultPlayer.class,
+                                                ValidMovements.class,
+                                                PredictionResult.class,
+                                                SimulationContext.class,
+                                                PredictionResult.class,
+                                                PredVector.class,
+                                                double.class,
+                                                double.class,
+                                                double.class)
+                                        .getDeclaringClass()
+                                != UncertaintyHandler.class;
             } catch (NoSuchMethodException impossible) {
                 throw new IllegalStateException(impossible);
             }

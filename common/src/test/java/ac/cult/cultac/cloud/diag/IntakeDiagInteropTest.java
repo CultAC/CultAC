@@ -2,17 +2,30 @@ package ac.cult.cultac.cloud.diag;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.cloud.intake.v3.DiagCoverage;
 import ac.cult.cultac.cloud.intake.v3.DiagCut;
 import ac.cult.cultac.cloud.intake.v3.DiagLimits;
+import ac.cult.cultac.cloud.intake.v3.DiagPart;
+import ac.cult.cultac.cloud.intake.v3.DiagTick;
 import ac.cult.cultac.cloud.intake.v3.DiagWatch;
+import ac.cult.cultac.cloud.intake.v3.Intake;
+import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Replies;
 import ac.cult.cultac.cloud.intake.v3.Reply;
 import ac.cult.cultac.cloud.wire.IntakeWire;
+import com.github.luben.zstd.ZstdInputStream;
 import com.google.protobuf.ByteString;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -117,5 +130,68 @@ class IntakeDiagInteropTest {
                 .build();
         List<IntakeWire.Reply> read = IntakeWire.replies(replies.toByteArray());
         assertEquals(List.of(new IntakeWire.DiagWatchReply(PLAYER, 330)), read);
+    }
+
+    @Test
+    void buildsTheGoldenPart() throws Exception {
+        DiagUpload upload = new DiagUpload();
+        Diagnostics diagnostics = new Diagnostics(upload, "interop");
+        try {
+            diagnostics.connected(1, Limits.of(true, 0, 0, 0, 0, 0, Limits.MAX_UPLOAD_BYTES_PER_SECOND, 0, 0));
+            var watch = diagnostics.watch(PLAYER, 1, 60, () -> 0, () -> "", ended -> {});
+            assertNotNull(watch);
+            for (int seq = 100; seq <= 104; seq++) {
+                watch.capture(seq, seq / 1000.0, "trace " + seq, "state " + seq, null, System.nanoTime());
+                if (seq == 102) watch.tickEnd(seq, List.of("Simulation", "Timer"));
+            }
+            long handled = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (watch.ring == null || watch.ring.newest() < 104) {
+                assertTrue(System.nanoTime() < handled, "the captures reach the ring");
+                Thread.sleep(5);
+            }
+            diagnostics.cut(PLAYER, new Cut(BUNDLE, 100, 104, 103, 103), HEADER);
+            List<byte[]> records = new ArrayList<>();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            long nanos = 0;
+            while (records.isEmpty() && System.nanoTime() < deadline) {
+                byte[] record = upload.poll(1, nanos += TimeUnit.SECONDS.toNanos(10));
+                if (record != null) records.add(record);
+                else Thread.sleep(5);
+            }
+            assertEquals(1, records.size());
+            IntakeMessage message = Intake.parseFrom(records.get(0)).getMessages(0);
+            assertTrue(message.hasDiag());
+            DiagPart part = message.getDiag();
+            assertArrayEquals(IntakeWire.uuid(PLAYER), part.getPlayer().toByteArray());
+            assertArrayEquals(BUNDLE, part.getBundle().toByteArray());
+            assertEquals(0, part.getPart());
+            assertTrue(part.getLast());
+            assertEquals(HEADER, part.getHeader());
+            assertEquals("", part.getHistory());
+            assertEquals(DiagCoverage.DIAG_COVERAGE_FULL, part.getCoverage());
+            assertEquals("", part.getReason());
+            assertEquals(5, part.getTicksCount());
+            for (int i = 0; i < 5; i++) {
+                DiagTick tick = part.getTicks(i);
+                long seq = 100 + i;
+                assertEquals(seq, tick.getSeq());
+                assertTrue(tick.hasOffset());
+                assertEquals(seq / 1000.0, tick.getOffset());
+                assertEquals("trace " + seq, tick.getTrace());
+                assertEquals(seq == 102 ? List.of("Simulation", "Timer") : List.of(), tick.getFlagsList());
+                boolean full = seq == 102 || seq == 103;
+                assertEquals(
+                        full ? "state " + seq : "", full ? unzstd(tick.getFull().toByteArray()) : "");
+                assertEquals(full, !tick.getFull().isEmpty());
+            }
+        } finally {
+            diagnostics.close();
+        }
+    }
+
+    private static String unzstd(byte[] frame) throws IOException {
+        try (ZstdInputStream in = new ZstdInputStream(new ByteArrayInputStream(frame))) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 }

@@ -5,12 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.cloud.TestHttp;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -61,7 +61,7 @@ class StaffSettingsClientTest {
 
     private StaffSettingsClient client() {
         return new StaffSettingsClient(
-                "http://127.0.0.1:" + server.getAddress().getPort(), KEY, TestHttp.CLIENT, calls);
+                "http://127.0.0.1:" + server.getAddress().getPort(), KEY, HttpClient.newHttpClient(), calls);
     }
 
     @Test
@@ -69,21 +69,21 @@ class StaffSettingsClientTest {
         answer = "{\"player\":\"" + PLAYER + "\",\"settings\":{\"alerts\":\"false\",\"alert-scope\":\"global\","
                 + "\"odd\":1},\"updatedAt\":5}";
 
-        Map<String, String> settings = client().read(PLAYER).get(60, TimeUnit.SECONDS);
+        Map<String, String> settings = client().read(PLAYER).get(10, TimeUnit.SECONDS);
 
         assertEquals(Map.of("alerts", "false", "alert-scope", "global"), settings);
         assertEquals(new Seen("GET", "/api/v1/staff-settings/" + PLAYER, "Bearer " + KEY, ""), seen.get(0));
 
         status = 404;
-        assertNull(client().read(PLAYER).get(60, TimeUnit.SECONDS));
+        assertNull(client().read(PLAYER).get(10, TimeUnit.SECONDS));
         status = 200;
         answer = "not json";
-        assertNull(client().read(PLAYER).get(60, TimeUnit.SECONDS));
+        assertNull(client().read(PLAYER).get(10, TimeUnit.SECONDS));
     }
 
     @Test
     void writesChangesAsOnePatch() throws Exception {
-        assertTrue(client().write(PLAYER, Map.of("verbose", "true")).get(60, TimeUnit.SECONDS));
+        assertTrue(client().write(PLAYER, Map.of("verbose", "true")).get(10, TimeUnit.SECONDS));
 
         Seen request = seen.get(0);
         assertEquals("PATCH", request.method());
@@ -92,6 +92,6 @@ class StaffSettingsClientTest {
                 JsonParser.parseString("{\"settings\":{\"verbose\":\"true\"}}"), JsonParser.parseString(request.body()));
 
         status = 400;
-        assertFalse(client().write(PLAYER, Map.of("verbose", "true")).get(60, TimeUnit.SECONDS));
+        assertFalse(client().write(PLAYER, Map.of("verbose", "true")).get(10, TimeUnit.SECONDS));
     }
 }

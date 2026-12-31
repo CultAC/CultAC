@@ -3,6 +3,7 @@ package ac.cult.cultac.network.routing;
 import static ac.cult.cultac.network.routing.TestNetworks.KEY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -19,6 +20,7 @@ import ac.cult.cultac.utils.anticheat.LogThrottle;
 import ac.cult.reload.api.HostContext;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -39,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import org.jetbrains.annotations.Nullable;
@@ -99,6 +102,117 @@ class NetworkServiceTest {
     }
 
     @Test
+    void twoInstancesSeeEachOthersPlayersAndForgetOneThatStops() {
+        NetworkService a = started("p3", new Players().with(BOB, "Bob", null));
+        NetworkService b = started("p7", new Players().with(ALICE, "Alice", "lobby"));
+        a.tick();
+
+        NetworkPlayer alice = a.locate("alice").orElseThrow();
+        assertEquals(new NetworkPlayer(ALICE, "Alice", "p7", "lobby"), alice);
+        assertEquals(new NetworkPlayer(BOB, "Bob", "p3", null), b.locate("Bob").orElseThrow());
+        assertEquals(2, a.roster().size());
+
+        b.stop();
+        assertTrue(a.locate("Alice").isEmpty());
+        assertEquals(1, a.roster().size());
+        JsonObject goodbye = rosterBodiesFrom("p7").getLast();
+        assertTrue(goodbye.get("full").getAsBoolean());
+        assertTrue(goodbye.getAsJsonObject("servers").isEmpty());
+    }
+
+    @Test
+    void deltasFollowJoinsSwitchesAndQuits() {
+        NetworkService a = started("p3", new Players());
+        NetworkService b = started("p7", new Players());
+
+        b.playerChanged(new OnlinePlayer(ALICE, "Alice", null));
+        assertTrue(a.locate("Alice").isEmpty());
+        b.sendDelta();
+        assertNull(a.locate("Alice").orElseThrow().server());
+        b.playerChanged(new OnlinePlayer(ALICE, "Alice", "survival"));
+        b.sendDelta();
+        assertEquals("survival", a.locate("Alice").orElseThrow().server());
+        assertEquals(1, a.roster().size());
+        b.playerLeft(ALICE);
+        b.sendDelta();
+        assertTrue(a.locate("Alice").isEmpty());
+
+        JsonObject quit = rosterBodiesFrom("p7").getLast();
+        assertFalse(quit.get("full").getAsBoolean());
+        assertEquals(ALICE.toString(), quit.getAsJsonArray("left").get(0).getAsString());
+    }
+
+    @Test
+    void aBrandArrivingAfterJoinRidesTheNextDelta() {
+        Players here = new Players().with(ALICE, "Alice", "lobby");
+        NetworkService a = started("p3", new Players());
+        NetworkService b = started("p7", here);
+        assertNull(a.locate("Alice").orElseThrow().brand());
+
+        b.brandChanged(ALICE, "§bLunar\u0000Client ");
+        b.brandChanged(BOB, "fabric");
+        b.sendDelta();
+        JsonObject delta = rosterBodiesFrom("p7").getLast();
+        assertFalse(delta.get("full").getAsBoolean());
+        assertEquals(
+                ALICE.toString(),
+                delta.getAsJsonObject("brands")
+                        .getAsJsonArray("LunarClient")
+                        .get(0)
+                        .getAsString());
+        assertEquals(
+                new NetworkPlayer(ALICE, "Alice", "p7", "lobby", "LunarClient"),
+                a.locate("Alice").orElseThrow());
+        assertTrue(a.locate("Bob").isEmpty());
+
+        here.with(ALICE, "Alice", "lobby", "LunarClient");
+        assertEquals("LunarClient", b.locate("Alice").orElseThrow().brand());
+        b.tick();
+        assertEquals("LunarClient", a.locate("Alice").orElseThrow().brand());
+    }
+
+    @Test
+    void aJoinThenAQuitSendsTheQuitOnlyAndAQuitThenAJoinListsThePlayer() {
+        NetworkService a = started("p3", new Players());
+        NetworkService b = started("p7", new Players());
+
+        b.playerChanged(new OnlinePlayer(ALICE, "Alice", "lobby"));
+        b.playerLeft(ALICE);
+        b.sendDelta();
+        JsonObject quit = rosterBodiesFrom("p7").getLast();
+        assertFalse(quit.get("full").getAsBoolean());
+        assertTrue(quit.getAsJsonObject("servers").isEmpty());
+        assertEquals(1, quit.getAsJsonArray("left").size());
+        assertEquals(ALICE.toString(), quit.getAsJsonArray("left").get(0).getAsString());
+        assertTrue(a.locate("Alice").isEmpty());
+
+        b.playerLeft(ALICE);
+        b.playerChanged(new OnlinePlayer(ALICE, "Alice", "survival"));
+        b.sendDelta();
+        JsonObject join = rosterBodiesFrom("p7").getLast();
+        assertFalse(join.has("left") && !join.getAsJsonArray("left").isEmpty());
+        assertEquals("survival", a.locate("Alice").orElseThrow().server());
+    }
+
+    @Test
+    void aSilentInstanceIsForgottenOnceTheExpiryPassesAfterItsLastMessage() {
+        NetworkService a = started("p3", new Players());
+        a.on("probe", envelope -> {});
+        NetworkService b = started("p7", new Players().with(ALICE, "Alice", "lobby"));
+        broker.published.clear();
+
+        clock.addAndGet(RosterCache.EXPIRY_MILLIS - 5_000);
+        assertTrue(b.send("p3", "probe", new JsonObject()));
+        clock.addAndGet(RosterCache.EXPIRY_MILLIS);
+        assertTrue(a.locate("Alice").isPresent());
+        clock.addAndGet(1);
+        assertTrue(a.locate("Alice").isEmpty());
+        assertTrue(a.roster().isEmpty());
+        a.tick();
+        assertEquals(Set.of(), a.peersWantVerbose());
+    }
+
+    @Test
     void localPlayersWinOverAStaleRemoteEntry() {
         Players here = new Players();
         NetworkService a = started("p3", here);
@@ -119,6 +233,66 @@ class NetworkServiceTest {
         assertEquals("p3", a.locate(BOB.toString()).orElseThrow().instance());
         assertTrue(a.locate("Carol").isEmpty());
         assertTrue(a.locate(UUID.randomUUID().toString()).isEmpty());
+    }
+
+    @Test
+    void onlyTheCurrentGenerationPublishesTheRosterAndADrainingOneStillListens() {
+        AtomicBoolean current = new AtomicBoolean(false);
+        NetworkService draining =
+                service("p3", new Players().with(BOB, "Bob", null), host(new HashMap<>(), current), KEY, true);
+        draining.start();
+        draining.tick();
+        draining.playerChanged(new OnlinePlayer(BOB, "Bob", "lobby"));
+        draining.playerLeft(BOB);
+        draining.verbose(() -> Set.of("lobby"));
+        draining.sendDelta();
+        assertTrue(rosterBodiesFrom("p3").isEmpty());
+
+        started("p7", new Players().with(ALICE, "Alice", "lobby"));
+        assertEquals("p7", draining.locate("Alice").orElseThrow().instance());
+
+        draining.stop();
+        assertTrue(rosterBodiesFrom("p3").isEmpty());
+
+        current.set(true);
+        NetworkService promoted =
+                service("p3", new Players().with(BOB, "Bob", null), host(new HashMap<>(), current), KEY, true);
+        promoted.start();
+        assertEquals(1, rosterBodiesFrom("p3").size());
+        promoted.tick();
+        assertEquals(2, rosterBodiesFrom("p3").size());
+        promoted.stop();
+        assertTrue(rosterBodiesFrom("p3").getLast().getAsJsonObject("servers").isEmpty());
+    }
+
+    @Test
+    void atShutdownTheGenerationThatPublishedLastSaysGoodbyeAndASupersededOneDoesNot() {
+        Map<String, Object> shared = new HashMap<>();
+        AtomicBoolean olderCurrent = new AtomicBoolean(true);
+        AtomicBoolean newerCurrent = new AtomicBoolean(false);
+        Players here = new Players().with(BOB, "Bob", "lobby");
+        NetworkService older = service("p3", here, host(shared, olderCurrent, "g1"), KEY, true);
+        older.start();
+        NetworkService peer = started("p7", new Players());
+
+        olderCurrent.set(false);
+        newerCurrent.set(true);
+        NetworkService newer = service("p3", here, host(shared, newerCurrent, "g2"), KEY, true);
+        newer.start();
+        assertEquals("p3", peer.locate("Bob").orElseThrow().instance());
+
+        newerCurrent.set(false);
+        int published = rosterBodiesFrom("p3").size();
+        older.stop();
+        assertEquals(published, rosterBodiesFrom("p3").size());
+        assertTrue(peer.locate("Bob").isPresent());
+
+        newer.stop();
+        JsonObject goodbye = rosterBodiesFrom("p3").getLast();
+        assertEquals(published + 1, rosterBodiesFrom("p3").size());
+        assertTrue(goodbye.get("full").getAsBoolean());
+        assertTrue(goodbye.getAsJsonObject("servers").isEmpty());
+        assertTrue(peer.locate("Bob").isEmpty());
     }
 
     @Test
@@ -149,7 +323,7 @@ class NetworkServiceTest {
         pauseOlder.set(true);
         Thread tick = new Thread(older::tick);
         tick.start();
-        assertTrue(paused.await(60, TimeUnit.SECONDS));
+        assertTrue(paused.await(10, TimeUnit.SECONDS));
         olderCurrent.set(false);
         newerCurrent.set(true);
         Thread promotion = new Thread(newer::start);
@@ -169,8 +343,73 @@ class NetworkServiceTest {
         assertTrue(rosterBodiesFrom("p3").getLast().getAsJsonObject("servers").isEmpty());
     }
 
+    @Test
+    void anOlderGenerationsGoodbyeDeliveredAfterTheNewerSnapshotLeavesThePlayersListed() {
+        Map<String, Object> shared = new ConcurrentHashMap<>();
+        AtomicBoolean olderCurrent = new AtomicBoolean(true);
+        AtomicBoolean newerCurrent = new AtomicBoolean(false);
+        Players here = new Players().with(BOB, "Bob", "lobby");
+        FakeBroker.FakeTransport olderTransport = broker.transport();
+        NetworkService older = service("p3", here, host(shared, olderCurrent, "g1"), olderTransport);
+        older.start();
+        NetworkService peer = started("p7", new Players());
+        older.tick();
+        assertEquals("p3", peer.locate("Bob").orElseThrow().instance());
+
+        olderTransport.hold();
+        olderCurrent.set(false);
+        older.stop();
+        newerCurrent.set(true);
+        NetworkService newer = service("p3", here, host(shared, newerCurrent, "g2"), broker.transport());
+        newer.start();
+        olderTransport.release();
+
+        assertTrue(rosterBodiesFrom("p3").getLast().getAsJsonObject("servers").isEmpty());
+        assertEquals("p3", peer.locate("Bob").orElseThrow().instance());
+        newer.tick();
+        assertEquals("p3", peer.locate("Bob").orElseThrow().instance());
+    }
+
+    private static Map<String, Object> rosterOrder(long next) {
+        Map<String, Object> shared = new ConcurrentHashMap<>();
+        shared.put(NetworkService.ROSTER_ORDER_KEY, new AtomicLong(next));
+        return shared;
+    }
+
+    @Test
+    void aRestartedInstanceIsHeardARosterNumberedLowerIsDroppedAndAClockRegressionHealsAfterExpiry() {
+        AtomicBoolean current = new AtomicBoolean(true);
+        NetworkService peer = started("p7", new Players());
+        NetworkService crashed = service(
+                "p3", new Players().with(BOB, "Bob", "lobby"), host(rosterOrder(5_000), current), broker.transport());
+        crashed.start();
+        crashed.tick();
+        assertEquals("p3", peer.locate("Bob").orElseThrow().instance());
+
+        NetworkService restarted = service(
+                "p3",
+                new Players().with(ALICE, "Alice", "lobby"),
+                host(rosterOrder(6_000), current),
+                broker.transport());
+        restarted.start();
+        assertTrue(peer.locate("Bob").isEmpty());
+        assertEquals("p3", peer.locate("Alice").orElseThrow().instance());
+
+        NetworkService wentBack = service(
+                "p3", new Players().with(BOB, "Bob", "lobby"), host(rosterOrder(4_000), current), broker.transport());
+        wentBack.start();
+        wentBack.tick();
+        assertTrue(peer.locate("Bob").isEmpty());
+        assertEquals("p3", peer.locate("Alice").orElseThrow().instance());
+
+        clock.addAndGet(RosterCache.EXPIRY_MILLIS + 1);
+        wentBack.tick();
+        assertEquals("p3", peer.locate("Bob").orElseThrow().instance());
+        assertTrue(peer.locate("Alice").isEmpty());
+    }
+
     private static void await(BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (!condition.getAsBoolean()) {
             if (System.nanoTime() > deadline) throw new AssertionError("timed out");
             Thread.sleep(20);
@@ -208,7 +447,7 @@ class NetworkServiceTest {
 
         /** Runs the fixed-rate tasks on the scheduler thread, in the order they were scheduled, and waits for them. */
         void fire() throws Exception {
-            submit(() -> periodic.forEach(Runnable::run)).get(60, TimeUnit.SECONDS);
+            submit(() -> periodic.forEach(Runnable::run)).get(10, TimeUnit.SECONDS);
         }
     }
 
@@ -219,6 +458,27 @@ class NetworkServiceTest {
                 .receiver(receiver)
                 .drops(drops)
                 .build();
+    }
+
+    @Test
+    void aMessageOverTheSizeCapIsDroppedBeforeItIsQueued() {
+        Receiver receiver = new Receiver();
+        try {
+            NetworkService a = withReceiver("p3", null, receiver, new LogThrottle());
+            a.start();
+            int queued = receiver.queued.get();
+            broker.transport()
+                    .publish(
+                            TestNetworks.channel(NetworkSettings.ALL),
+                            "x".repeat(EnvelopeCodec.MAX_BYTES - 1) + "\u00e9");
+            broker.transport().publish(TestNetworks.channel("p3"), "y".repeat(EnvelopeCodec.MAX_BYTES + 1));
+            assertEquals(queued, receiver.queued.get());
+            broker.transport().publish(TestNetworks.channel("p3"), "z".repeat(EnvelopeCodec.MAX_BYTES));
+            assertEquals(queued + 1, receiver.queued.get());
+            a.stop();
+        } finally {
+            receiver.shutdownNow();
+        }
     }
 
     @Test
@@ -262,6 +522,121 @@ class NetworkServiceTest {
             receiver.shutdownNow();
             scheduler.shutdownNow();
         }
+    }
+
+    @Test
+    void aForwardedCommandNothingAnswersFailsOnTheSchedulerWhileTheReceiverIsBusy() throws Exception {
+        Receiver receiver = new Receiver();
+        ManualScheduler scheduler = new ManualScheduler();
+        CountDownLatch busy = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            NetworkService a = networks.service("p3")
+                    .scheduler(scheduler)
+                    .receiver(receiver)
+                    .commands(commands(new ArrayList<>()))
+                    .build();
+            a.on("probe", envelope -> {
+                busy.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            a.start();
+            started("p7", new Players()).send("p3", "probe", new JsonObject());
+            assertTrue(busy.await(10, TimeUnit.SECONDS));
+            Sender sender = mock(Sender.class);
+            when(sender.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(sender.getName()).thenReturn("Mod");
+
+            CompletableFuture<Boolean> result =
+                    a.run(sender, "cult profile Alice", new NetworkPlayer(ALICE, "Alice", "p9", "lobby"));
+            clock.addAndGet(RemoteCommands.ANSWER_MILLIS);
+            scheduler.fire();
+            assertFalse(result.getNow(true));
+        } finally {
+            release.countDown();
+            receiver.shutdownNow();
+            scheduler.shutdownNow();
+        }
+    }
+
+    @Test
+    void messagesForThisInstanceNeverReachTheBroker() {
+        NetworkService a = started("p3", new Players());
+        List<String> heard = new ArrayList<>();
+        a.on("probe", envelope -> heard.add(envelope.from()));
+        broker.published.clear();
+
+        assertTrue(a.send("p3", "probe", new JsonObject()));
+        assertEquals(List.of("p3"), heard);
+        assertTrue(broker.published.isEmpty());
+    }
+
+    @Test
+    void anInstanceHearsWhatIsSentToItOrToAllButNotItsOwnBroadcast() {
+        NetworkService a = started("p3", new Players());
+        NetworkService b = started("p7", new Players());
+        List<String> heard = new ArrayList<>();
+        a.on("probe", envelope -> heard.add((envelope.broadcast() ? "all" : "p3") + " from " + envelope.from()));
+        b.on("probe", envelope -> heard.add("b heard its own"));
+
+        assertTrue(b.send("p3", "probe", new JsonObject()));
+        assertTrue(b.broadcast("probe", new JsonObject()));
+        assertEquals(List.of("p3 from p7", "all from p7"), heard);
+    }
+
+    @Test
+    void anInstanceWithAnotherSecretIsIgnored() {
+        NetworkService a = started("p3", new Players());
+        NetworkService stranger = service(
+                "p9",
+                new Players().with(ALICE, "Alice", "lobby"),
+                null,
+                "a different secret".getBytes(StandardCharsets.UTF_8),
+                true);
+        stranger.start();
+        assertTrue(a.locate("Alice").isEmpty());
+        assertEquals(Set.of(), a.peersWantVerbose());
+    }
+
+    @Test
+    void theVerboseServersReachThePeersWithTheNextDeltaAndEachSnapshot() {
+        NetworkService a = started("p3", new Players());
+        NetworkService b = started("p7", new Players());
+        AtomicReference<Set<String>> wanted = new AtomicReference<>(Set.of());
+        b.verbose(wanted::get);
+        int published = rosterBodiesFrom("p7").size();
+        b.sendDelta();
+        assertEquals(published, rosterBodiesFrom("p7").size());
+
+        wanted.set(Set.of("pvp"));
+        assertEquals(Set.of(), a.peersWantVerbose());
+        b.sendDelta();
+        assertEquals(published + 1, rosterBodiesFrom("p7").size());
+        assertEquals(Set.of("pvp"), a.peersWantVerbose());
+        JsonObject delta = rosterBodiesFrom("p7").getLast();
+        assertTrue(delta.get("verbose").getAsBoolean());
+        assertEquals("pvp", delta.getAsJsonArray("verbose-servers").get(0).getAsString());
+        b.sendDelta();
+        assertEquals(published + 1, rosterBodiesFrom("p7").size());
+        b.tick();
+        assertEquals(Set.of("pvp"), a.peersWantVerbose());
+
+        wanted.set(Set.of(NetworkService.EVERY_SERVER));
+        b.sendDelta();
+        assertEquals(Set.of(NetworkService.EVERY_SERVER), a.peersWantVerbose());
+
+        wanted.set(Set.of());
+        b.tick();
+        assertEquals(Set.of(), a.peersWantVerbose());
+        clock.addAndGet(RosterCache.EXPIRY_MILLIS + 1);
+        wanted.set(Set.of("pvp"));
+        b.sendDelta();
+        clock.addAndGet(RosterCache.EXPIRY_MILLIS + 1);
+        assertEquals(Set.of(), a.peersWantVerbose());
     }
 
     @Test
@@ -395,4 +770,5 @@ class NetworkServiceTest {
             }
         };
     }
+
 }

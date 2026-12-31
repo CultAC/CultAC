@@ -61,6 +61,30 @@ class BubbleColumnVelocityTest {
         }
     }
 
+    /**
+     * A magma column sent to a swimmer arrives with the ping that trails it: the swimmer sinks through plain water
+     * until it answers that ping, and the column drags it from the move that ends inside it after that.
+     */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aColumnArrivingWithItsPingDragsFromThatTick(ProtocolVersion protocol, ClientVersion client)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, client)) {
+            int transaction = pendingColumn(f);
+            assertTrue(swim(f, true, 1.0, 4, transaction), "the drag from the column's ping on was rejected");
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("versions")
+    void takingTheDragBeforeTheColumnArrivesIsRejected(ProtocolVersion protocol, ClientVersion client)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, client)) {
+            pendingColumn(f);
+            assertTrue(!swim(f, true, 1.0, 0), "the drag before the column's ping was accepted");
+        }
+    }
+
     private static JavaTickFixture column(ProtocolVersion protocol, ClientVersion client, boolean drag)
             throws Exception {
         var f = new JavaTickFixture(protocol, client);
@@ -73,6 +97,20 @@ class BubbleColumnVelocityTest {
         f.place(START, Vec3.ZERO);
         f.input(NONE);
         return f;
+    }
+
+    /** Queues a magma column behind a ping and returns that ping's transaction. */
+    private static int pendingColumn(JavaTickFixture f) {
+        f.water(new BlockPos(0, FLOOR_Y, 0), new BlockPos(0, COLUMN_TOP + 1, 0));
+        f.player.sendTransaction();
+        int transaction = f.player.lastTransactionSent.get();
+        int column = BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), true);
+        for (int y = FLOOR_Y; y <= COLUMN_TOP; y++) {
+            f.player.compensatedWorld.queueServerBlockUpdate(0, y, 0, column, transaction);
+        }
+        f.place(START, Vec3.ZERO);
+        f.input(NONE);
+        return transaction;
     }
 
     private static boolean swim(JavaTickFixture f, boolean drag, double share, int columnFrom) {

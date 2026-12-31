@@ -43,6 +43,35 @@ class PlacementSelectionSnapshotTest {
 
     @ParameterizedTest
     @MethodSource("clients")
+    void breakingAndPlacingUsesTheCachedSelectionButAppliesToTheChangedWorld(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
+            setup.block(TARGET, "short_grass");
+            setup.block(TARGET.below(), "dirt");
+            setup.breakTarget();
+            assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET));
+
+            var frame = setup.fixture.id(ServerboundPackets.USE_ITEM_ON, "use_item_on");
+            Wire.writeVarInt(frame, Hand.MAIN_HAND.ordinal());
+            Wire.writeBlockPos(frame, TARGET);
+            Wire.writeVarInt(frame, Direction.NORTH.ordinal());
+            frame.writeFloat(.5F)
+                    .writeFloat(.5F)
+                    .writeFloat(0)
+                    .writeBoolean(false)
+                    .writeBoolean(false);
+            Wire.writeVarInt(frame, 2);
+            setup.fixture.forward(frame);
+
+            assertEquals(0, setup.player.checkManager.getCheck(AirLiquidPlace.class).violations);
+            assertEquals(state("stone"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET));
+            assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET.north()));
+            assertEquals(2, setup.player.getInventory().getHeldItem().count());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
     void aBrokenSupportIsInvalidAfterTheClientTickEnds(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var check = setup.player.checkManager.getCheck(AirLiquidPlace.class);
@@ -109,6 +138,38 @@ class PlacementSelectionSnapshotTest {
             setup.player.checkManager.onBlockPlace(setup.place(Direction.NORTH, new Vec3(.5, 1.2, 0)));
             assertEquals(0, check.violations);
             assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void placeVisibilityUsesTheOpenShulkerLidWithoutChangingIt(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var player = setup.player;
+            var world = player.compensatedWorld;
+            var check = player.checkManager.getCheck(PlaceVisibility.class);
+            check.setEnabled(true);
+            player.y = 63.6;
+            setup.block(TARGET, "shulker_box[facing=up]");
+            world.applyPredictedBlockEntityData(
+                    TARGET,
+                    new ac.cult.blocksim.engine.BlockEntityData(
+                            "minecraft:shulker_box",
+                            new ac.cult.blocksim.data.Components(java.util.Map.of(
+                                    "animation_status", new com.google.gson.JsonPrimitive("OPENED"),
+                                    "progress", new com.google.gson.JsonPrimitive(1.0F))),
+                            new ac.cult.blocksim.data.nbt.NbtValue.Compound(java.util.Map.of())));
+            world.beginSelectionSnapshot();
+
+            assertFalse(setup.use(Direction.NORTH, new Vec3(.5, 1.2, 0)).isCancelled());
+            assertTrue(setup.use(Direction.UP, new Vec3(.5, 1.5, .5)).isCancelled());
+            assertEquals(1, check.violations, "The eye is above the closed top, below the open lid");
+            assertEquals(
+                    1.0F,
+                    world.getClientBlockEntityData(TARGET)
+                            .data()
+                            .get("progress")
+                            .getAsFloat());
         }
     }
 

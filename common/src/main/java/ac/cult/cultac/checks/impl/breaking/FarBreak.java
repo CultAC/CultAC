@@ -3,7 +3,10 @@ package ac.cult.cultac.checks.impl.breaking;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.type.BlockBreakListener;
+import ac.cult.cultac.network.CultPacketHandler;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -23,10 +26,22 @@ public class FarBreak extends Check implements BlockBreakListener {
     private static final Verbose V = Verbose.of("distance={f64:%.2f}");
 
     private final ClientVisibilityProcessor visibility;
+    private boolean didLastMovementIncludePosition;
 
     public FarBreak(CultPlayer player, ClientVisibilityProcessor visibility) {
         super(player);
         this.visibility = visibility;
+    }
+
+    @Override
+    protected void onResume() {
+        didLastMovementIncludePosition = true;
+    }
+
+    @CultPacketHandler
+    public void onMovePlayer(
+            PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
+        didLastMovementIncludePosition = packet.hasPosition();
     }
 
     public void onBlockBreak(BlockBreak blockBreak) {
@@ -45,8 +60,10 @@ public class FarBreak extends Check implements BlockBreakListener {
         }
 
         double maxReach = player.compensatedEntities.getSelf().getBlockInteractionRange();
-        double threshold = player.getMovementThreshold();
-        maxReach += Math.hypot(threshold, threshold);
+        if (didLastMovementIncludePosition) {
+            double threshold = player.getMovementThreshold();
+            maxReach += Math.hypot(threshold, threshold);
+        }
 
         if (min > maxReach * maxReach) {
             double distance = Math.sqrt(min);

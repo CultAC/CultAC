@@ -19,7 +19,6 @@ import ac.cult.cultac.utils.data.ClientAttackStrength;
 import ac.cult.cultac.utils.data.ClientCombatAttributes;
 import ac.cult.cultac.utils.data.ClientSprintState.AttackReset;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
@@ -38,9 +37,6 @@ public class PacketPlayerAttack {
             } else if (player.compensatedEntities.getEntity(packet.entityId()) != null) {
                 player.maxPlayerAttackSlow += 1;
             }
-        } else if (!player.isBedrockMovement()
-                && player.compensatedEntities.getEntity(packet.entityId()) instanceof PacketEntityHorse horse) {
-            horse.onClientInteract();
         }
     }
 

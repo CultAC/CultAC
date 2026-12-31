@@ -27,10 +27,7 @@ public class ChatB extends Check implements CheckListener {
     public void onChatMessage(PacketReceiveEvent<ServerboundChat> event, CultPlayer player, ServerboundChat packet) {
         String message = packet.message();
         if (message.isEmpty() || !message.trim().equals(message) || message.startsWith("/")) {
-            if (flagRecording(
-                            V.write(verbose()).bool(true).str(ChatText.message(message)),
-                            () -> ChatText.uploaded(message, false))
-                    && shouldModifyPackets()) {
+            if (flag(V.write(verbose()).bool(true).str(ChatText.message(message))) && shouldModifyPackets()) {
                 player.onPacketCancel();
                 event.setCancelled(true);
             }
@@ -42,10 +39,8 @@ public class ChatB extends Check implements CheckListener {
             PacketReceiveEvent<ServerboundChatCommand> event, CultPlayer player, ServerboundChatCommand packet) {
         String command = "/" + packet.command();
         if (!command.stripTrailing().equals(command)
-                && flagRecording(
-                        V.write(verbose()).bool(false).str(ChatText.command(packet.command())),
-                        () -> ChatText.uploaded(packet.command(), true))
-                && shouldModifyPackets()) {
+                && flag(V.write(verbose()).bool(false).str(ChatText.command(packet.command())))
+                && !player.isObserveOnly()) {
             event.setCancelled(true);
             player.onPacketCancel();
         }
@@ -58,10 +53,8 @@ public class ChatB extends Check implements CheckListener {
             ServerboundChatCommandSigned packet) {
         String command = "/" + packet.command();
         if (!command.trim().equals(command)
-                && flagRecording(
-                        V.write(verbose()).bool(false).str(ChatText.command(packet.command())),
-                        () -> ChatText.uploaded(packet.command(), true))
-                && shouldModifyPackets()) {
+                && flag(V.write(verbose()).bool(false).str(ChatText.command(packet.command())))
+                && !player.isObserveOnly()) {
             event.setCancelled(true);
             player.onPacketCancel();
         }

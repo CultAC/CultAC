@@ -1,93 +1,61 @@
 {
-  "version": "94c84fcc56019b94",
+  "version": "1149858c70e26496",
   "cheats": [
     {
       "id": "triggerbot",
-      "name": "Triggerbot",
-      "category": "aim"
+      "name": "Triggerbot"
     },
     {
-      "id": "aimassist",
-      "name": "AimAssist",
-      "category": "aim"
+      "id": "killaura",
+      "name": "KillAura"
     },
     {
       "id": "autoclicker",
-      "name": "Autoclicker",
-      "category": "clicking"
+      "name": "Autoclicker"
     },
     {
       "id": "autototem",
-      "name": "Auto Totem",
-      "category": "automation"
+      "name": "Auto Totem"
     },
     {
       "id": "crystalaura",
-      "name": "Crystal Aura",
-      "category": "explosives"
+      "name": "Crystal Aura"
     },
     {
       "id": "autoanchor",
-      "name": "Auto Anchor",
-      "category": "explosives"
+      "name": "Auto Anchor"
     },
     {
       "id": "automace",
-      "name": "Auto Mace",
-      "category": "automation"
+      "name": "Auto Mace"
     },
     {
       "id": "shieldbreaker",
-      "name": "Shield Breaker",
-      "category": "automation"
+      "name": "Shield Breaker"
     },
     {
       "id": "autostunslam",
-      "name": "Auto Stun Slam",
-      "category": "automation"
+      "name": "Auto Stun Slam"
     },
     {
       "id": "jumpreset",
-      "name": "Auto Jump Reset",
-      "category": "knockback"
-    },
-    {
-      "id": "autoweb",
-      "name": "Auto Web",
-      "description": "Places cobwebs automatically on or around an opponent, often in the same moment as an attack.",
-      "category": "automation"
-    },
-    {
-      "id": "autocart",
-      "name": "Auto Cart",
-      "description": "Places TNT minecarts (and their rails) and fires a crossbow to set them off automatically or unreasonably quickly.",
-      "category": "explosives"
+      "name": "Auto Jump Reset"
     },
     {
       "id": "chest-stealer",
-      "name": "Chest Stealer",
-      "category": "inventory"
-    },
-    {
-      "id": "inventory-cheats",
-      "name": "Inventory Cheats",
-      "description": "Automated inventory handling, such as auto pot refill, inventory sorting, or moving items while walking or fighting. Taking items out of containers is Chest Stealer.",
-      "category": "inventory"
+      "name": "Chest Stealer"
     },
     {
       "id": "scaffold",
-      "name": "Scaffold",
-      "category": "building"
+      "name": "Scaffold"
     },
     {
       "id": "fastplace",
-      "name": "Fast Place",
-      "category": "building"
+      "name": "Fast Place"
     },
     {
       "id": "latency-abuse",
-      "name": "Latency Abuse",
-      "category": "packets"
+      "name": "Latency Abuse"
     },
     {
       "id": "other",
@@ -97,73 +65,43 @@
   "legacy": [
     {
       "id": "reach",
-      "name": "Reach",
-      "category": "reach"
-    },
-    {
-      "id": "attack-manipulation",
-      "name": "Attack Manipulation",
-      "category": "clicking"
+      "name": "Reach"
     },
     {
       "id": "velocity",
-      "name": "Velocity",
-      "category": "knockback"
+      "name": "Velocity"
     },
     {
       "id": "movement",
-      "name": "Movement",
-      "category": "movement"
-    },
-    {
-      "id": "timer",
-      "name": "Timer",
-      "category": "movement"
-    },
-    {
-      "id": "nofall",
-      "name": "NoFall",
-      "category": "movement"
-    },
-    {
-      "id": "noslow",
-      "name": "NoSlow & Sprint",
-      "category": "movement"
-    },
-    {
-      "id": "elytra",
-      "name": "Elytra",
-      "category": "movement"
-    },
-    {
-      "id": "vehicle",
-      "name": "Vehicle",
-      "category": "movement"
-    },
-    {
-      "id": "freecam",
-      "name": "Freecam",
-      "category": "movement"
+      "name": "Movement"
     },
     {
       "id": "fastbreak",
-      "name": "Fast Break",
-      "category": "building"
+      "name": "Fast break"
+    },
+    {
+      "id": "crystal-aura",
+      "name": "Crystal aura"
+    },
+    {
+      "id": "auto-totem",
+      "name": "Auto totem"
+    },
+    {
+      "id": "anchor-aura",
+      "name": "Anchor aura"
+    },
+    {
+      "id": "mace",
+      "name": "Mace"
     },
     {
       "id": "badpackets",
-      "name": "Bad Packets",
-      "category": "packets"
+      "name": "Bad packets"
     },
     {
-      "id": "exploit",
-      "name": "Crash & Exploit",
-      "category": "packets"
-    },
-    {
-      "id": "client-mods",
-      "name": "Modified Client",
-      "category": "client"
+      "id": "hacked-client",
+      "name": "Hacked client"
     }
   ]
 }

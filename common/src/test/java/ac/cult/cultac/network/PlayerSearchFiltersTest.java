@@ -81,6 +81,29 @@ class PlayerSearchFiltersTest {
     }
 
     @Test
+    void quotedValuesRoundTrip() {
+        for (String value : List.of(
+                "Client server=test",
+                "Client bogus=test",
+                "mod:channel key=value",
+                "Client \"quoted\" \\ path",
+                " spaced ",
+                "line\nnext\tvalue\r")) {
+            var filter = PlayerSearchFilters.parse("brand=" + PlayerSearchFilters.quote(value) + " ping=>1");
+            assertEquals(value, filter.getFirst().query());
+            assertEquals(2, filter.size());
+            var channel = PlayerSearchFilters.parse("channel=" + PlayerSearchFilters.quote(value));
+            assertEquals(value, channel.getFirst().query());
+        }
+        assertEquals(
+                "Client bogus=test",
+                PlayerSearchFilters.parse("brand=Client bogus\\=test")
+                        .getFirst()
+                        .query());
+        assertThrows(IllegalArgumentException.class, () -> PlayerSearchFilters.parse("brand=\"open"));
+    }
+
+    @Test
     void nonFiniteSensitivitiesAreUnknown() {
         for (String value : List.of("NaN", "Infinity", "-Infinity")) {
             NetworkPlayer player = new NetworkPlayer(

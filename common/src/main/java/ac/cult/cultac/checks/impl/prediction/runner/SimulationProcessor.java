@@ -82,7 +82,6 @@ import ac.cult.cultac.utils.data.HeadRotation;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
-import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.StuckSpeedData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -106,7 +105,6 @@ import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
-import ac.cult.cultac.utils.nmsutil.GeyserVelocity;
 import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.PassengerRideTick;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
@@ -116,7 +114,6 @@ import ac.cult.cultac.utils.nmsutil.SprintKeyStart;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -235,14 +232,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean rideTicksSinceLastPrediction;
     /** The multipliers the first move after that dismount can take, as RideTickStuckContact bits. */
     private int dismountStuckSpeeds = RideTickStuckContact.ANY;
-    /** The last vehicle the client moved before leaving it. */
-    @Nullable
-    private PacketEntity leftVehicle;
-    /**
-     * The multipliers the blocks of its last move can have given {@link #leftVehicle}: only an entity's own move
-     * consumes them, and the client moves no vehicle it does not control.
-     */
-    private Set<Vec3> leftVehicleStuckSpeeds = Set.of();
     /** Whether the last prediction was a Java LocalPlayer that a login or respawn has since replaced. */
     private boolean lastPredictionOfReplacedPlayer;
     /** Whether the last unpredicted tick under another camera since the last prediction left no stuck multiplier. */
@@ -521,15 +510,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** The other pushers have taken their interpolation step. No travel or friction separates the pushes. */
     public void finishLoadingLevelTick() {
         this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, false);
-        var caps = GeyserVelocity.loadingCaps(this.player);
-        if (caps.isEmpty()) return;
-        // Before the first prediction the set can still be empty. Entity starts with deltaMovement = Vec3.ZERO.
-        Set<Vec3> starts = this.validPlayerStartingVels.isEmpty() ? Set.of(Vec3.ZERO) : this.validPlayerStartingVels;
-        this.validPlayerStartingVels = GeyserVelocity.applyLaunchCaps(starts, caps);
-        if (this.profileCarry instanceof JavaPredictionCarry carry
-                && carry.actor() == this.player.compensatedEntities.getSelf()) {
-            this.profileCarry = carry.afterGeysers(caps);
-        }
     }
 
     public void onPlayerTickEnd(PacketReceiveEvent event) {
@@ -1561,10 +1541,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             crashCheck.debug(() -> "length=" + length);
         }
 
-        if (length > 400.0
-                && length - this.maxKnownDeltaMovementSqr() > 400.0
-                && !this.player.compensatedEntities.vehicles.reportsHandOverTarget(
-                        this.currentPredictionVehicle(), to)) {
+        if (length > 400.0 && length - this.maxKnownDeltaMovementSqr() > 400.0) {
             Check crashCheck = (Check) this.player.checkManager.getListener(CrashF.class);
             if (this.player.getSetbackTeleportUtil().hasFullyLoaded()) {
                 crashCheck.flag("len " + diff.length());
@@ -1759,13 +1736,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
             this.validPlayerStartingVels.clear();
             if (this.predictingReportedMove && !this.player.isBedrockMovement()) {
-                PistonPushes pushes =
-                        result.getSimulationContext().getWorldData().getPistonPushes();
-                result.setFallEndedByPiston(pushes != null
-                        && !pushes.getPistonPush().isEmpty()
-                        && this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
-                        && this.player.compensatedWorld.pistons.endedFallAfterTravel(
-                                ExternalMovementUncertainty.reportedBoxAfterTravel(this.player, result)));
+                result.setFallEndedByPiston(this.player.compensatedWorld.pistons.endedFallAfterTravel(
+                        result.getSimulationContext().getToActualPose()));
             }
             PredictionCommit commit = preparedCommit;
             if (commit == null) {
@@ -1784,8 +1756,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     if (!this.player.isBedrockMovement()) {
                         this.lastWorldEyeInWater = this.worldStageBuilder.eyeInWaterAfterTravel(
                                 this.player, result.getSimulationContext(), to);
-                        WorldData endedWorld = result.getSimulationContext().getWorldData();
-                        endedWorld.setEyeLeftInWater(this.lastWorldEyeInWater || endedWorld.isEyeOpen());
+                        result.getSimulationContext().getWorldData().setEyeLeftInWater(this.lastWorldEyeInWater);
                     }
                 } finally {
                     this.player.compensatedWorld.hideKeptFloor();
@@ -1855,7 +1826,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
                 heldPoseOutOfSwim = this.player.swimState.poseOutOfSwim();
                 this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
-                this.player.swimState.onWater(worldData.getInWater() == DesyncStatus.FALSE);
             }
             this.updatePoseAfterTravel(result, heldPoseOutOfSwim);
         } else {
@@ -1872,20 +1842,17 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         boolean clientLevel = result.isClientOnlyWorld() || result.isClientLevelEnd();
         if (clientLevel) this.player.compensatedWorld.setClientOnlyView(true);
         try {
-            Vec3 at = new Vec3(this.player.x, this.player.y, this.player.z);
-            // From 26.3 the reported position holds the shoves that follow Player#updatePlayerPose.
-            at = at.subtract(ExternalMovementUncertainty.shoveAfterTravel(this.player, result));
-            this.player.refreshPlayerPose(
-                    this.player.updatedPose(this.player.swimState.swimming(), at.x, at.y, at.z));
+            this.player.refreshPlayerPose();
             // Player#updatePlayerPose changes no pose while not even the swimming box fits.
             boolean keepsPose = heldPoseOutOfSwim != null
-                    && !this.player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.SWIMMING, at.x, at.y, at.z);
+                    && !this.player.canPlayerFitWithinBlocksAndEntitiesWhen(
+                            Pose.SWIMMING, this.player.x, this.player.y, this.player.z);
             if (keepsPose) {
                 this.player.swimState.onPoseUpdated(heldPoseOutOfSwim);
             } else {
                 this.player.swimState.onPoseUpdated(
                         this.player.swimState.mayHaveEnded()
-                                ? this.player.updatedPose(false, at.x, at.y, at.z)
+                                ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
                                 : null);
             }
         } finally {
@@ -2069,37 +2036,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (this.profileCarry instanceof JavaPredictionCarry carry) this.profileCarry = carry.withVelocitiesY(speeds);
     }
 
-    /**
-     * Adds the starts the last tick's moving slime blocks gave the vehicle in {@code box}, which Entity#absSnapTo
-     * leaves it. From 26.3 the move before the snap already carried them.
-     */
-    public void keepSlimeLaunches(SimpleCollisionBox box) {
-        CompensatedWorldPistons pistons = this.player.compensatedWorld.pistons;
-        if (pistons.reportsAfterBlockEntities()) return;
-        for (Direction launch :
-                pistons.tickPlayerInPistonPushingArea(box).getSlimeBlockLaunches()) {
-            // PistonMovingBlockEntity#moveCollidedEntities sets the axis to the direction's step.
-            int step = launch.getModX() + launch.getModY() + launch.getModZ();
-            Set<Vec3> starts = new HashSet<>(this.validPlayerStartingVels);
-            for (Vec3 start : this.validPlayerStartingVels) starts.add(start.with(launch.getAxis(), step));
-            this.validPlayerStartingVels = starts;
-            if (this.profileCarry instanceof JavaPredictionCarry carry) {
-                this.profileCarry = carry.withVelocities(launch.getAxis(), step);
-            }
-        }
-    }
-
     public void seedStartingVelocities(Collection<Vec3> velocities) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
         this.keptVelocityTurn = null;
         if (this.lastPrediction != null) this.lastPrediction.setSneakEdgeDelta(null);
-    }
-
-    /** Gives each state {@code vehicle} carries every one of {@code velocities} as its deltaMovement. */
-    public void replaceCarriedVelocities(PacketEntity vehicle, Collection<Vec3> velocities) {
-        if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == vehicle) {
-            this.profileCarry = carry.replacingVelocities(velocities);
-        }
     }
 
     /** A rider sends each move of the mount it steers, so its own unsent positions on foot leave the mount's exact. */
@@ -2160,16 +2100,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (this.rideTicked) this.passengerRideTick.setMotion(velocity);
     }
 
-    /** The delta movements the passenger can hold: what its last Entity#rideTick left, else its own from foot. */
-    public Collection<Vec3> riderVelocities() {
-        List<Vec3> velocities = this.rideTicked ? this.passengerRideTick.velocities() : List.of();
-        if (!velocities.isEmpty()) return velocities;
-        if (this.startingVelsBeforeRide != null && !this.startingVelsBeforeRide.isEmpty()) {
-            return this.startingVelsBeforeRide;
-        }
-        return List.of(this.player.compensatedEntities.playerEntity.deltaMovement);
-    }
-
     /** Seeds the delta movements the last Entity#rideTick can have left, which a dismount with no velocity resync keeps. */
     public void seedRideTickVelocity() {
         if (!this.rideTicked) {
@@ -2186,7 +2116,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void endRide() {
         this.startingVelsBeforeRide = null;
         if (!this.rideTicked) return;
-        this.recordLeftVehicle();
         this.rideTicked = false;
         this.rideTicksSinceLastPrediction = true;
         this.dismountStuckSpeeds = this.rideTickStuckSpeeds;
@@ -2206,30 +2135,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.profileCarry = new JavaPredictionCarry(this.player.compensatedEntities.getSelf(), 0.0D, states);
             this.carryWithChangedStuckBlock = null;
         }
-    }
-
-    private void recordLeftVehicle() {
-        SimulationContext last = this.lastPrediction == null ? null : this.lastPrediction.getSimulationContext();
-        if (this.player.isBedrockMovement() || last == null || last.getVehicle() == null) return;
-        this.leftVehicle = last.getVehicle();
-        this.leftVehicleStuckSpeeds = new HashSet<>();
-        if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == this.leftVehicle) {
-            for (JavaPredictionCarry.State state : carry.states()) {
-                if (state.stuckSpeed() != null) this.leftVehicleStuckSpeeds.add(state.stuckSpeed());
-            }
-        } else {
-            Vec3 stuckSpeed = this.lastRequiredStuckSpeed();
-            if (stuckSpeed != null) this.leftVehicleStuckSpeeds.add(stuckSpeed);
-        }
-    }
-
-    /** The multipliers the first move of {@code vehicle} after a mount can take besides none. */
-    private Set<Vec3> stuckSpeedsBeforeMount(@Nullable PacketEntity vehicle, @Nullable PredictionResult lastPrediction) {
-        if (vehicle == null || vehicle != this.leftVehicle) return Set.of();
-        SimulationContext last = lastPrediction == null ? null : lastPrediction.getSimulationContext();
-        return last != null && last.getVehicle() == vehicle && !this.rideTicksSinceLastPrediction
-                ? Set.of()
-                : this.leftVehicleStuckSpeeds;
     }
 
     public static int nextDebugIdentifier() {
@@ -4221,20 +4126,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 authoredMovementFrame,
                 movementProfile,
                 carryLastRequiredStuckSpeed);
-        if (!movementProfile.usesJavaEntityMoveStuckSpeed(player)) return List.of(primary);
-        Set<Vec3> stuckSpeeds = this.stuckSpeedsBeforeMount(this.currentPredictionVehicle(), lastPrediction);
-        if (this.rideTicksSinceLastPrediction) {
-            // The first move after a dismount consumes no multiplier or one the last ride tick's blocks can have given.
-            stuckSpeeds = new LinkedHashSet<>(stuckSpeeds);
-            for (int i = 0; i < Collisions.PLAYER_STUCK_SPEEDS.size(); i++) {
-                if ((this.dismountStuckSpeeds & (1 << i)) != 0) stuckSpeeds.add(Collisions.PLAYER_STUCK_SPEEDS.get(i));
-            }
-        }
-        if (stuckSpeeds.isEmpty()) return List.of(primary);
-        List<SimulationContext> contexts = new ArrayList<>(1 + stuckSpeeds.size());
+        if (!this.rideTicksSinceLastPrediction || !movementProfile.usesJavaEntityMoveStuckSpeed(player))
+            return List.of(primary);
+        // The first move after a dismount consumes no multiplier or one the last ride tick's blocks can have given.
+        List<SimulationContext> contexts = new ArrayList<>(1 + Collisions.PLAYER_STUCK_SPEEDS.size());
         contexts.add(primary);
         CarryWorld world = CarryWorld.of(primary);
-        for (Vec3 stuckSpeed : stuckSpeeds) {
+        for (int i = 0; i < Collisions.PLAYER_STUCK_SPEEDS.size(); i++) {
+            if ((this.dismountStuckSpeeds & (1 << i)) == 0) continue;
+            Vec3 stuckSpeed = Collisions.PLAYER_STUCK_SPEEDS.get(i);
             SimulationContext context = this.createSimulationContext(
                     player,
                     lastPrediction,
@@ -4326,14 +4226,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return lastPrediction != null
                 && !this.lastPredictionOfReplacedPlayer
                 && lastPrediction.getSimulationContext().getWorldData().isEyeLeftInWater();
-    }
-
-    /** Whether the eye {@link #lastTickLeftEyeInWater} finds in water may have been out of it. */
-    public boolean lastTickLeftEyeOpen(@Nullable PredictionResult lastPrediction) {
-        return lastPrediction != null
-                && !this.rideTicksSinceLastPrediction
-                && !this.lastPredictionOfReplacedPlayer
-                && lastPrediction.getSimulationContext().getWorldData().isEyeOpen();
     }
 
     private boolean shouldCarryLastRequiredStuckSpeed(PredictionResult lastPrediction) {
@@ -4462,17 +4354,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             context.setStriderInLavaBeforeTick(
                     strider.inLavaBeforeTick(player.packetStateData.acceptedClientTick));
         context.setLevitationAmplifier(player.compensatedEntities.getLevitationAmplifier());
-        PacketEntity travelling = player.compensatedEntities.getEntityInControl();
-        context.setGravity(travelling.hasGravity ? travelling.gravity : 0.0D);
         DesyncStatus contextLastOnGround = riding == null
                 ? ExternalMovementUncertainty.groundAfterShove(
                         player, context, this.lastOnGround, this.groundBeforePistonPass, this.validPlayerStartingVels)
                 : (player.packetStateData.vehicleMovementOnGroundPresent
                         ? DesyncStatus.fromBoolean(player.packetStateData.vehicleMovementStartOnGround)
                         : this.lastOnGround);
-        if (riding != null && !player.isBedrockMovement()) {
-            ExternalMovementUncertainty.startTravelAfterShoveUp(player, context, this.validPlayerStartingVels);
-        }
         if (riding == null) {
             context.setMovementEfficiency((float) player.compensatedEntities.getSelf().movementEfficiency);
         }

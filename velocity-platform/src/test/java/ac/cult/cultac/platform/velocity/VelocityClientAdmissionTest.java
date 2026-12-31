@@ -36,6 +36,19 @@ class VelocityClientAdmissionTest {
     }
 
     @ParameterizedTest
+    @ValueSource(ints = {47, 767})
+    void outdatedClientsWithoutViaAreDisconnectedBeforeProtocolResolution(int protocol) {
+        Player player = player(protocol);
+        var channel = new EmbeddedChannel();
+        try {
+            assertTrue(VelocityProtocols.disconnectUnsupportedClient(player, channel));
+            verify(player).disconnect(Component.text("Outdated client! Please use Minecraft 1.21.2 or newer."));
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {768, 774})
     void clientsFrom1212OnwardAreAdmitted(int protocol) {
         Player player = player(protocol);
@@ -69,6 +82,18 @@ class VelocityClientAdmissionTest {
         try {
             assertFalse(VelocityProtocols.disconnectUnsupportedClient(player, channel));
             verify(player, never()).disconnect(any(Component.class));
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void newerClientsBehindViaAreRefused() {
+        Player player = player(774);
+        var channel = viaChannel(VelocityProtocols.NEWEST.protocol() + 1);
+        try {
+            assertTrue(VelocityProtocols.disconnectUnsupportedClient(player, channel));
+            verify(player).disconnect(VelocityTransport.REFUSED);
         } finally {
             channel.finishAndReleaseAll();
         }
@@ -146,6 +171,22 @@ class VelocityClientAdmissionTest {
         return original;
     }
 
+    /** A Velocity that registers 26.4 under its second number gives it for the player and both codecs. */
+    @Test
+    void aPlayerVelocityKnowsBy26_4sSecondNumberIsRead() {
+        int second = ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL;
+        for (int protocol : new int[] {second, 778}) {
+            var channel = codecChannel(second);
+            try {
+                var versions = VelocityProtocols.read(velocityPlayer(protocol), channel);
+                assertEquals(ac.cult.cultac.protocol.ProtocolVersion.V26_4, versions.observed());
+                assertEquals(ac.cult.cultac.protocol.ProtocolVersion.V26_4, versions.client());
+            } finally {
+                channel.finishAndReleaseAll();
+            }
+        }
+    }
+
     /** 26.4.1 has 26.4's tables under its own two numbers; its players stay 26.4.1 players. */
     @Test
     void a26_4_1PlayerIsAdmittedAndReadAsItsOwnVersion() {
@@ -168,6 +209,16 @@ class VelocityClientAdmissionTest {
             } finally {
                 channel.finishAndReleaseAll();
             }
+        }
+    }
+
+    @Test
+    void aPlayerOfAnotherVersionThanItsCodecsIsNotRead() {
+        var channel = codecChannel(ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL);
+        try {
+            assertThrows(IllegalStateException.class, () -> VelocityProtocols.read(velocityPlayer(777), channel));
+        } finally {
+            channel.finishAndReleaseAll();
         }
     }
 

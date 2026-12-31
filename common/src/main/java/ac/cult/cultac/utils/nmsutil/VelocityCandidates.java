@@ -5,7 +5,6 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
-import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
@@ -21,7 +20,6 @@ import ac.cult.cultac.utils.data.StuckEdgeData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
-import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
@@ -30,16 +28,6 @@ import java.util.OptionalDouble;
 import java.util.Set;
 
 public final class VelocityCandidates {
-    private static final String SWIM_PULL = "AquaticSwim";
-    /** The reasons of the steps that give a rise all vanilla adds; any other fits Y to the reported end. */
-    private static final Set<String> WHOLE_RISES = Set.of(
-            VelocityTransformer.LIQUID_JUMP_REASON,
-            VelocityTransformer.SPRINT_JUMP_REASON,
-            VelocityTransformer.JUMP_REASON,
-            SWIM_PULL);
-
-    /** The vertical drag of an entity that is not living: AbstractBoat#floatBoat only adds gravity to its y. */
-    private static final double BOAT_AIR_DRAG = 1.0D;
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
     /** How far past the end of a move the box is tested for a block it was stopped against. */
     private static final double CLIENT_ONLY_CONTACT = 1.0E-7D;
@@ -238,7 +226,9 @@ public final class VelocityCandidates {
             // The current applyPostMoveLivingFluidCurrent adds reaches only a player that was out of water.
             boolean dryCurrent = !moved.equals(diff);
             SneakEdgeBackoff.Carry edge =
-                    !hasUnknownStuckSpeed(lastPrediction) && !consumedRequiredStuckSpeedThisMove(result)
+                    (!dryCurrent || result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN)
+                                    && !hasUnknownStuckSpeed(lastPrediction)
+                                    && !consumedRequiredStuckSpeedThisMove(result)
                             ? SneakEdgeBackoff.addDeltaMovements(
                                     result, moved, validPlayerStartingVels, exactStart, dryCurrent)
                             : SneakEdgeBackoff.Carry.UNKNOWN;
@@ -324,14 +314,7 @@ public final class VelocityCandidates {
             if (tracesVerticalClip(result, trace) && roundsRise(result, trace) && !meetsCeiling(result, trace))
                 validPlayerStartingVels.removeIf(velocity -> velocity.y == 0.0D);
         }
-        if (player != null) {
-            addOtherShoves(validPlayerStartingVels, result, committed, isX, isY, isZ);
-            addShovedFall(player, validPlayerStartingVels, result, committed, isX, isZ);
-        }
-        if (player != null) {
-            addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
-            addFreeRise(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
-        }
+        if (player != null) addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
         if (player != null && mayMeetUnplacedEntity(result)) {
             addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
         }
@@ -416,91 +399,11 @@ public final class VelocityCandidates {
             PredictionResult reality = realities.get(i);
             if (reality == result
                     || reality.getFlagSeverity() != 0.0
-                    || !steppedUp(reality, clippedY)
-                            && (!(preCollisionVelocity(reality).y < 0.0D) || !clipsFall(reality))) continue;
+                    || !(preCollisionVelocity(reality).y < 0.0D)
+                    || !clipsFall(reality)) continue;
             double landed = afterVerticalCollision(reality, clippedY);
             addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
         }
-    }
-
-    /**
-     * Adds the carry of {@code moved} with its whole rise where a zero-flag reality rises that far on its own. A step up
-     * or a ceiling a moving block may hold ends a rise at any height, and leaves the result none of it.
-     */
-    private static void addFreeRise(
-            Set<Vec3> candidates, PredictionResult result, Vec3 moved, double risen, boolean isX, boolean isZ) {
-        if (!(risen > 0.0D)) return;
-        List<PredictionResult> realities = result.getRealities();
-        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
-            PredictionResult reality = realities.get(i);
-            if (reality == result
-                    || reality.getFlagSeverity() != 0.0
-                    || reality.getInitialStartingVel().isTickSkip()
-                    || consumedRequiredStuckSpeedThisMove(reality)
-                    || !risesFreely(reality, risen)) continue;
-            addVelocityCandidates(candidates, new Vec3(moved.x, risen, moved.z), isX, false, isZ);
-            return;
-        }
-    }
-
-    private static boolean risesFreely(PredictionResult reality, double risen) {
-        MovementTrace trace = reality.getValidMovements().getClosestTrace();
-        if (trace == null
-                || trace.preCollisionMovement() == null
-                || reality.getValidMovements().isCanStep()
-                || Math.abs(risen - trace.preCollisionMovement().y) > SimpleCollisionBox.COLLISION_EPSILON) {
-            return false;
-        }
-        if (!trace.position().movedYOnlyFor(WHOLE_RISES)) return false;
-        // AquaticUpdateSwim takes any share of the pull, Player#travel all of it.
-        PredVector pulled = trace.position().latestWithReason(SWIM_PULL);
-        if (pulled == null) return true;
-        double carried = pulled.y - trace.position().additionOfReason(SWIM_PULL).y;
-        double whole = SneakEdgeBackoff.swimPull(reality.getPlayer(), reality.getSimulationContext(), carried);
-        return Math.abs(pulled.y - whole) <= SimpleCollisionBox.COLLISION_EPSILON;
-    }
-
-    /**
-     * Adds the carry of each zero-flag reality that explains {@code moved} with another position-only displacement than
-     * the result: what the client's own travel was, and so its deltaMovement, depends on which share a piston shoved.
-     */
-    private static void addOtherShoves(
-            Set<Vec3> candidates, PredictionResult result, Vec3 moved, boolean isX, boolean isY, boolean isZ) {
-        if (result.getSimulationContext().getVehicle() != null) return;
-        Vec3 shoved = result.getPositionOnlyDelta();
-        List<PredictionResult> realities = result.getRealities();
-        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
-            PredictionResult reality = realities.get(i);
-            if (reality == result || reality.getFlagSeverity() != 0.0) continue;
-            if (consumedRequiredStuckSpeedThisMove(reality)) continue;
-            Vec3 other = reality.getPositionOnlyDelta();
-            if (other.distanceToSqr(shoved) <= 1.0E-14) continue;
-            addVelocityCandidates(candidates, moved.subtract(other), isX, isY, isZ);
-        }
-    }
-
-    /**
-     * Adds the whole fall where the result clips it to match a shove up that ends the move. A shove ends at the moving
-     * block's top wherever the travel left the player, and leaves deltaMovement alone unless a block above cuts it.
-     */
-    private static void addShovedFall(
-            CultPlayer player, Set<Vec3> candidates, PredictionResult result, Vec3 moved, boolean isX, boolean isZ) {
-        Vec3 shoved = result.getPositionOnlyDelta();
-        if (!(shoved.y > 0.0D)
-                || result.getSimulationContext().getVehicle() != null
-                || consumedRequiredStuckSpeedThisMove(result)
-                || !player.compensatedWorld.pistons.reportsAfterBlockEntities()) return;
-        double fall = preCollisionVelocity(result).y;
-        if (fall < moved.y - shoved.y && moved.y - fall <= CompensatedWorldPistons.MAX_PISTON_MOVEMENT_PER_TICK) {
-            addVelocityCandidates(
-                    candidates, new Vec3(moved.x - shoved.x, fall, moved.z - shoved.z), isX, false, isZ);
-        }
-    }
-
-    /** Whether the reality needs Entity#collide's step up to rise by {@code movedY}. */
-    private static boolean steppedUp(PredictionResult reality, double movedY) {
-        return reality.getValidMovements().isCanStep()
-                && movedY > preCollisionVelocity(reality).y + SimpleCollisionBox.COLLISION_EPSILON;
     }
 
     /** Whether Entity#collide clipped the reality's fall onto a collider's top. */
@@ -540,11 +443,7 @@ public final class VelocityCandidates {
         // packet-visible move which just completed; it does affect deltaMovement
         // before block speed and travel drag derive the next tick.
         // The current's 0.003 minimum-push test reads deltaMovement before Entity#move zeroes collided axes.
-        return addFluidCurrent(player, context, postMoveDelta, preCollisionDeltaMovement(result, postMoveDelta));
-    }
-
-    static Vec3 addFluidCurrent(CultPlayer player, SimulationContext context, Vec3 postMoveDelta, Vec3 moving) {
-        PacketEntity vehicle = context.getVehicle();
+        Vec3 moving = preCollisionDeltaMovement(result, postMoveDelta);
         Vec3 delta = postMoveDelta;
         if (vehicle == null || vehicle.isLivingEntity()) {
             Vec3 water = WaterCurrent.calculateWaterCurrent(player, context, context.getEnd(), moving);
@@ -955,11 +854,6 @@ public final class VelocityCandidates {
         return version.isNewerThanOrEquals(ClientVersion.V_26_3) ? -deltaY <= gravity : -deltaY < gravity;
     }
 
-    /** Entity#getGravity of the boat the player drives, whose AbstractBoat#getDefaultGravity is 0.04. */
-    private static double boatGravity(CultPlayer player) {
-        return player.compensatedEntities.getEntityInControl().hasGravity ? 0.04D : 0.0D;
-    }
-
     private static double effectiveGravity(CultPlayer player) {
         // MCP-Reborn LivingEntity#getEffectiveGravity: slow falling while falling
         // caps gravity at 0.01; the base value is the gravity attribute (0.08).
@@ -1195,7 +1089,7 @@ public final class VelocityCandidates {
                 return 0.0D;
             }
 
-            double gravity = living ? effectiveGravity(player) : boatGravity(player);
+            double gravity = effectiveGravity(player);
             double bounciness = player.compensatedEntities.getEntityInControl().bounciness;
             double restitution = bounciness;
             if (below) {
@@ -1211,9 +1105,7 @@ public final class VelocityCandidates {
             if (restitution <= 0.0D) {
                 return 0.0D;
             }
-            return living
-                    ? restitutedBounceY(player, deltaY, clippedY, gravity, restitution)
-                    : restitutedBounceY(deltaY, clippedY, gravity, BOAT_AIR_DRAG, restitution);
+            return restitutedBounceY(player, deltaY, clippedY, gravity, restitution);
         }
 
         if (suppressingBounce) {

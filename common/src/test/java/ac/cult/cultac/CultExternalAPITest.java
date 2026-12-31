@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
@@ -13,11 +14,13 @@ import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.sprint.SprintD;
 import ac.cult.cultac.manager.CommandRecorder;
+import ac.cult.cultac.manager.PunishmentManager;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.runtime.EngineRuntime;
+import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.PlayerDataManager;
 import ac.cult.reload.api.HostContext;
 import ac.cult.reload.api.RuntimeInstance;
@@ -44,6 +47,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** Both kinds of reload, from the API down to the punishment groups of connected and departed players. */
 class CultExternalAPITest {
     private final UUID id = UUID.randomUUID();
+    private final UUID other = UUID.randomUUID();
     private final List<Connection> connections = new ArrayList<>();
     // How those who joined in earnest leave.
     private final List<Runnable> joined = new ArrayList<>();
@@ -90,6 +94,42 @@ class CultExternalAPITest {
     }
 
     @Test
+    void settingsFromElsewhereKeepTheCountsOfEveryGroupTheyLeaveAsItIs() {
+        group("Speed", "SprintD", "3:0 kick speed");
+        assertTrue(api.reloadAsync().join());
+        Connection connected = new Connection(id);
+        connected.flag(2);
+        Connection leaving = new Connection(other);
+        leaving.flag(2);
+        leaving.leave();
+
+        group("Speed", "SprintD", "2:0 kick speeding");
+        assertTrue(api.reloadKeepingCounts().join());
+        connected.flag(1);
+        assertEquals(List.of("ban movement"), platform.ran);
+        new Connection(other).flag(1);
+        assertEquals(List.of("ban movement", "ban movement"), platform.ran);
+        connected.flag(1);
+        assertEquals(List.of("ban movement", "ban movement", "kick speeding"), platform.ran);
+    }
+
+    @Test
+    void aReloadByStaffStartsEveryCountOver() {
+        Connection connected = new Connection(id);
+        connected.flag(2);
+        Connection leaving = new Connection(other);
+        leaving.flag(2);
+        leaving.leave();
+
+        assertTrue(api.reloadAsync().join());
+        connected.flag(2);
+        new Connection(other).flag(2);
+        assertEquals(List.of(), platform.ran);
+        connected.flag(1);
+        assertEquals(List.of("ban movement"), platform.ran);
+    }
+
+    @Test
     void aGenerationTakesSettingsBackWithTheCountsFromBefore() throws Exception {
         ConfigManager old = read();
         assertTrue(runtime.applyReloadKeepingCounts(old, false));
@@ -104,6 +144,35 @@ class CultExternalAPITest {
         assertEquals(List.of("ban movement"), platform.ran);
     }
 
+    /** Settings that were taken and turned out wrong. */
+    @Test
+    void settingsThatGiveWayPutEveryCountBack() {
+        assertTrue(api.reloadAsync().join());
+        Connection connected = new Connection(id);
+        connected.flag(2);
+        Connection leaving = new Connection(other);
+        leaving.flag(2);
+        leaving.leave();
+
+        group("Movement", "SprintD", "2:0 kick movement");
+        assertTrue(api.reloadKeepingCounts().join());
+        connected.flag(1);
+        group("Movement", "SprintD", "3:0 ban movement");
+        assertTrue(api.reloadBack().join());
+        connected.flag(1);
+        assertEquals(List.of("ban movement"), platform.ran);
+        new Connection(other).flag(1);
+        assertEquals(List.of("ban movement", "ban movement"), platform.ran);
+
+        group("Movement", "SprintD", "9:0 kick movement");
+        assertTrue(api.reloadKeepingCounts().join());
+        group("Movement", "SprintD", "3:0 ban movement");
+        assertTrue(api.reloadKeepingCounts().join());
+        new Connection(UUID.randomUUID()).flag(2);
+        connected.flag(2);
+        assertEquals(List.of("ban movement", "ban movement"), platform.ran, "another change is no way back");
+    }
+
     @Test
     void settingsThatCannotBeReadLeaveTheCountsAlone() throws Exception {
         Connection connected = new Connection(id);
@@ -116,6 +185,51 @@ class CultExternalAPITest {
         assertTrue(runtime.applyReloadKeepingCounts(old, false));
         connected.flag(1);
         assertEquals(List.of("ban movement"), platform.ran);
+    }
+
+    /** The first change since the start, and nobody had joined before it. */
+    @Test
+    void aPlayerWhoJoinsWhileTheFirstChangeComesInCountsOn() throws ReflectiveOperationException {
+        // No other test loads these groups.
+        groups.clear();
+        group("First", "SprintD", "3:0 ban first");
+        load(read());
+        group("Speed", "SprintD", "9:0 kick speed");
+        ConfigManager next = read();
+
+        // The steps of the change up to where the connections reload.
+        PunishmentManager.keepCounts(next);
+        new Connection(id).flag(2);
+        CultAPI.INSTANCE.getConfigManager().load(next);
+        new Connection(id).flag(1);
+        assertEquals(List.of("ban first"), platform.ran);
+    }
+
+    /** Files that are read where the engine runs them: a player who joins right then sees them before the counts move. */
+    @Test
+    void aPlayerWhoJoinsBeforeTheCountsMoveKeepsTheirs() throws ReflectiveOperationException {
+        ReadInPlace config = new ReadInPlace();
+        load(config);
+        Connection connected = new Connection(id);
+        connected.flag(2);
+        Connection leaving = new Connection(other);
+        leaving.flag(2);
+        leaving.leave();
+
+        group("Speed", "SprintD", "9:0 kick speed");
+        List<Connection> joined = new ArrayList<>();
+        config.onceRead = () -> {
+            joined.add(new Connection(other));
+            joined.add(new Connection(id));
+        };
+        assertTrue(api.reloadKeepingCounts().join());
+        assertEquals(2, joined.size());
+        joined.getFirst().flag(1);
+        assertEquals(List.of("ban movement"), platform.ran);
+        connected.flag(1);
+        assertEquals(List.of("ban movement", "ban movement"), platform.ran);
+        joined.getLast().flag(1);
+        assertEquals(List.of("ban movement", "ban movement"), platform.ran, "both connections count together");
     }
 
     /** A player who read the config before a reload and is only known to the engine after it. */
@@ -153,6 +267,22 @@ class CultExternalAPITest {
         assertTrue(api.reloadKeepingCounts().join());
         joined.getFirst().checkManager.getCheck(SprintD.class).flag();
         assertEquals(List.of("ban movement", "kick speed"), platform.ran);
+    }
+
+    @Test
+    void anEngineAsksItsLoaderToReloadEveryGeneration() throws ReflectiveOperationException {
+        CompletableFuture<Boolean> reloaded = new CompletableFuture<>();
+        HostContext host = mock(HostContext.class);
+        when(host.reloadKeepingCounts()).thenReturn(reloaded);
+        set(RuntimeEnvironment.class, null, "context", host);
+        try {
+            CompletableFuture<Boolean> asked = api.reloadKeepingCounts();
+            assertFalse(asked.isDone());
+            reloaded.complete(true);
+            assertTrue(asked.join());
+        } finally {
+            set(RuntimeEnvironment.class, null, "context", null);
+        }
     }
 
     @Test

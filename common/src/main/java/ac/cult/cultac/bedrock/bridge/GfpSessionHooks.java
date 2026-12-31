@@ -59,15 +59,14 @@ final class GfpSessionHooks {
         if (session.getUpstream() != upstreamHook) {
             UpstreamSession current = session.getUpstream();
             if (reflection.user(current, session) != user) throw new IllegalStateException("GFP user was replaced");
-            upstreamHook =
-                    GeyserUpstream.TAKES_SESSION ? new UpstreamHook(session, current) : new UpstreamHook(current);
+            upstreamHook = new UpstreamHook(current);
             upstreamField.set(session, upstreamHook);
         }
-        if (session.getDownstream() == null || GeyserDownstreams.session(session.getDownstream()) == null) {
+        if (session.getDownstream() == null || session.getDownstream().getSession() == null) {
             if (requireJavaHook) throw new IllegalStateException("Missing Geyser downstream");
             return;
         }
-        var downstream = GeyserDownstreams.session(session.getDownstream());
+        var downstream = session.getDownstream().getSession();
         List<SessionListener> installed = downstream.getListeners();
         if (javaHook != null && installed.contains(javaHook)) return;
         List<SessionListener> replacements = new ArrayList<>(installed);
@@ -97,7 +96,7 @@ final class GfpSessionHooks {
             immediatePacketsField.set(session, immediatePackets);
         if (session.getUpstream() == upstreamHook) upstreamField.set(session, upstreamHook.delegate);
         if (javaHook != null && session.getDownstream() != null) {
-            var downstream = GeyserDownstreams.session(session.getDownstream());
+            var downstream = session.getDownstream().getSession();
             if (downstream == null) return;
             List<SessionListener> listeners = new ArrayList<>(downstream.getListeners());
             int index = listeners.indexOf(javaHook);
@@ -119,18 +118,11 @@ final class GfpSessionHooks {
         replacements.forEach(session::addListener);
     }
 
-    private final class UpstreamHook extends GeyserUpstream {
+    private final class UpstreamHook extends UpstreamSession {
         private final UpstreamSession delegate;
 
-        /** Before Geyser 2.13. */
         private UpstreamHook(UpstreamSession delegate) {
             super(delegate.getSession());
-            this.delegate = delegate;
-        }
-
-        /** Since Geyser 2.13. */
-        private UpstreamHook(GeyserSession session, UpstreamSession delegate) {
-            super(session, delegate.getSession());
             this.delegate = delegate;
         }
 

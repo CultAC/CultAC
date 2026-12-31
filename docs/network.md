@@ -98,11 +98,6 @@ different prefix signs with a different key.
 log into Redis or NATS with different passwords: add `secret: "something long and random"` to the `network` block and
 use the same value on every proxy and server.
 
-A CultAC Geyser extension in front of your servers signs with `network.secret` too: it marks the Java connections of
-the Bedrock players it inspects, and a server or Velocity proxy with the same `network.secret` leaves those to it. This
-needs the explicit secret; a key that comes from a login or a forwarding secret does not count. The
-[README](../README.md) has the setup under Bedrock notes.
-
 ## Server names
 
 Every proxy and server needs its own name on the network, made of the letters A to Z (either case), digits, `_` and
@@ -150,11 +145,10 @@ Commands:
   CultAC engine have been up. For a backend name, each proxy reports the players and settings on the backends named.
 - `reload`: reloads CultAC's configuration, as `/cult reload` does. It runs on proxies and servers only; a backend name
   is refused.
-- `observe on|off`: turns observe-only mode on or off for the players the target names; punishments are unaffected.
-  Without `on` or `off` it shows the current mode and where it comes from.
-- `punish on|off`: turns punishments on or off for the players the target names: the commands of `punishments.yml` and
-  cloud bans. Checks, alerts, setbacks and observe-only mode are unaffected. Without `on` or `off` it shows the current
-  state.
+- `observe on|off`: turns observe-only mode on or off for the players the target names. Without `on` or `off` it shows
+  the current mode and where it comes from.
+- `punish on|off`: runs or withholds the commands of `punishments.yml` for the players the target names; checks,
+  alerts and setbacks are unaffected. Without `on` or `off` it shows the current state.
 - `toggle on|off`: with `off`, CultAC checks no one on the matched instances or servers and frees its memory. With
   `on`, players who join are checked, and for players already online checking starts again at their next server
   switch or reconnect. Without `on` or `off` it shows the current state and where it comes from. Each proxy and server
@@ -227,13 +221,9 @@ it on that server only, when it starts or on `/cult reload`; a later network com
 | Key | Default | Meaning |
 |---|---|---|
 | `dormant` | `false` | CultAC checks no one and frees the memory checking uses. |
-| `observe-only` | `false` | Flag and alert without setbacks, cancelled packets or CultAC's own kicks. |
+| `observe-only` | `false` | Flag and alert without acting. |
 | `checks-off` | `[]` | Checks that neither flag nor set back, by check name. |
-| `pause-punishments` | `false` | Punishments are off: no command of `punishments.yml` and no cloud ban runs. |
-
-Builds before 694 also withheld punishments in observe-only mode. The first build that sets the two apart turns
-punishments off for every target that was observe-only then, so an update starts no ban; `punish on` or the portal turns
-them on. Until every server runs such a build, an older one still withholds punishments while it is observe-only.
+| `pause-punishments` | `false` | Withhold the punishment commands of `punishments.yml`. |
 
 `checks-off` takes any name a check has or had, in any case; a name that is not a check is
 logged once and ignored. When CultAC writes `checks-off`, it writes each check's current name.

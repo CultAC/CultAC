@@ -3,6 +3,7 @@ package ac.cult.cultac.cloud.capture;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -15,11 +16,16 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.IdTable;
 import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.data.ProtocolData;
+import ac.cult.cultac.protocol.wire.Wire;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufUtil;
+import io.netty.buffer.Unpooled;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -49,6 +55,39 @@ class PlayerTextTest {
             assertEquals(titled.length - "Bob's chest".length(), kept.length, "title of " + protocol);
             assertTrue(id(protocol, false, "edit_book") >= 0);
         }
+    }
+
+    @Test
+    void blockEntitiesLoseTheirDataInChunksAndUpdates() {
+        int chunk = id(PROTOCOL, true, "level_chunk_with_light");
+        byte[] sign = levelChunk(chunk, true);
+        assertArrayEquals(levelChunk(chunk, false), strip(sign));
+        byte[] bare = levelChunk(chunk, false);
+        assertSame(bare, strip(bare));
+        assertNull(strip(Arrays.copyOf(sign, sign.length - 1)));
+
+        int update = id(PROTOCOL, true, "block_entity_data");
+        Consumer<ByteArrayOutputStream> head = out -> {
+            varInt(out, update);
+            for (int i = 0; i < 8; i++) out.write(i);
+            varInt(out, 7);
+        };
+        byte[] written = bytes(out -> {
+            head.accept(out);
+            out.write(10);
+            out.write(9);
+            name(out, "messages");
+            out.write(8);
+            int32(out, 1);
+            name(out, "Bob");
+            out.write(0);
+        });
+        assertArrayEquals(
+                bytes(out -> {
+                    head.accept(out);
+                    out.write(0);
+                }),
+                strip(written));
     }
 
     @Test
@@ -83,14 +122,10 @@ class PlayerTextTest {
         IdTable serverbound = data.packets(ConnectionPhase.PLAY, PacketDirection.SERVERBOUND);
         IdTable clientbound = data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND);
         for (String name : List.of("chat", "chat_command", "chat_command_signed", "custom_payload", "sign_update")) {
-            int id = serverbound.id("minecraft:" + name);
-            assertTrue(id >= 0, name);
-            assertNull(text.serverbound(id, new byte[] {(byte) id, 1, 2, 3}, true), name);
+            assertTrue(serverbound.id("minecraft:" + name) >= 0, name);
         }
         for (String name : List.of("player_chat", "system_chat", "custom_payload", "command_suggestions")) {
-            int id = clientbound.id("minecraft:" + name);
-            assertTrue(id >= 0, name);
-            assertNull(text.clientbound(id, new byte[] {(byte) id, 1, 2, 3}, true, TEAMS), name);
+            assertTrue(clientbound.id("minecraft:" + name) >= 0, name);
         }
         for (String name : PlayerText.PRIVATE_SERVERBOUND) {
             int id = serverbound.id("minecraft:" + name);
@@ -100,6 +135,20 @@ class PlayerTextTest {
             int id = clientbound.id("minecraft:" + name);
             if (id >= 0) assertNull(text.clientbound(id, new byte[] {(byte) id, 1, 2, 3}, true, TEAMS), name);
         }
+    }
+
+    @Test
+    void untouchedPacketsKeepTheirArrayAndUnreadableOnesAreDropped() {
+        byte[] plain = slot(false);
+        assertSame(plain, strip(plain));
+        byte[] movement = {(byte) id(PROTOCOL, true, "move_entity_pos"), 1, 2, 3, 4, 5, 6, 7, 1};
+        assertSame(movement, strip(movement));
+
+        byte[] written = slot(true);
+        long unreadable = PlayerText.unreadable.sum();
+        assertNull(strip(Arrays.copyOf(written, written.length - 1)));
+        assertNull(strip(Arrays.copyOf(written, written.length + 1)));
+        assertEquals(unreadable + 2, PlayerText.unreadable.sum());
     }
 
     @Test
@@ -210,6 +259,210 @@ class PlayerTextTest {
         }
     }
 
+    /** What the service selects by default: none of it is withheld. */
+    @Test
+    void theDefaultSelectionIsNeverWithheld() {
+        for (String name : List.of(
+                "level_chunk_with_light",
+                "forget_level_chunk",
+                "block_update",
+                "section_blocks_update",
+                "add_entity",
+                "remove_entities",
+                "move_entity_pos",
+                "move_entity_pos_rot",
+                "move_entity_rot",
+                "move_minecart_along_track",
+                "entity_position_sync",
+                "teleport_entity",
+                "rotate_head",
+                "set_entity_motion",
+                "set_entity_data",
+                "set_equipment",
+                "set_entity_link",
+                "set_passengers",
+                "entity_event",
+                "animate",
+                "swing_animation",
+                "hurt_animation",
+                "damage_event",
+                "take_item_entity",
+                "update_attributes",
+                "update_mob_effect",
+                "remove_mob_effect",
+                "projectile_power",
+                "player_info_update",
+                "player_info_remove",
+                "ping",
+                "keep_alive",
+                "set_health",
+                "explode",
+                "sound",
+                "sound_entity",
+                "player_position",
+                "player_rotation",
+                "player_look_at",
+                "open_screen",
+                "horse_screen_open",
+                "mount_screen_open",
+                "open_book",
+                "open_sign_editor",
+                "container_close",
+                "cooldown",
+                "game_event",
+                "set_player_team",
+                "bundle_delimiter",
+                "block_changed_ack",
+                "ticking_state",
+                "set_held_slot",
+                "container_set_slot",
+                "container_set_content",
+                "set_player_inventory",
+                "set_cursor_item",
+                "show_dialog",
+                "clear_dialog",
+                "resource_pack_push",
+                "resource_pack_pop",
+                "player_combat_kill",
+                "block_destruction",
+                "level_event",
+                "login",
+                "respawn")) {
+            assertTrue(PlayerText.CLIENTBOUND.contains(name) || PlayerText.TEXT_FREE_CLIENTBOUND.contains(name), name);
+        }
+    }
+
+    /** Tab names and team display names go empty; who is listed, their latency, team affixes and players stay. */
+    @Test
+    void tabNamesAndTeamDisplayNamesGoEmptyAndAffixesAndMembershipStay() {
+        int info = id(PROTOCOL, true, "player_info_update");
+        Function<String, byte[]> entry = name -> bytes(out -> {
+            varInt(out, info);
+            out.write(0x01 | 0x08 | 0x10 | 0x20);
+            varInt(out, 1);
+            int64(out, 7);
+            int64(out, 8);
+            string(out, "Bob");
+            varInt(out, 0);
+            out.write(1);
+            varInt(out, 42);
+            out.write(1);
+            text(out, name);
+        });
+        assertArrayEquals(entry.apply(""), strip(entry.apply("[Owner] Bob")));
+
+        for (int protocol : new int[] {768, 770, 776, 777}) {
+            int team = id(protocol, true, "set_player_team");
+            Function<Boolean, byte[]> added = written -> bytes(out -> {
+                varInt(out, team);
+                string(out, written ? "red" : TEAMS.of("red"));
+                out.write(0);
+                if (protocol >= 776) {
+                    text(out, written ? "Red Team" : "");
+                    styled(out, "[R] ", "red");
+                    text(out, " §l!");
+                    varInt(out, 0);
+                    varInt(out, 1);
+                    out.write(1);
+                    varInt(out, 12);
+                    out.write(3);
+                } else {
+                    text(out, written ? "Red Team" : "");
+                    out.write(3);
+                    if (protocol >= 770) {
+                        varInt(out, 0);
+                        varInt(out, 1);
+                    } else {
+                        string(out, "always");
+                        string(out, "never");
+                    }
+                    varInt(out, 12);
+                    styled(out, "[R] ", "red");
+                    text(out, " §l!");
+                }
+                varInt(out, 3);
+                string(out, "Bob");
+                string(out, "[Owner] Bob");
+                string(out, "Alex");
+            });
+            assertArrayEquals(
+                    added.apply(false),
+                    PlayerText.of(protocol).clientbound(team, added.apply(true), true, TEAMS),
+                    "team " + protocol);
+            Function<String, byte[]> joined = name -> bytes(out -> {
+                varInt(out, team);
+                string(out, name);
+                out.write(3);
+                varInt(out, 1);
+                string(out, "Steve");
+            });
+            assertArrayEquals(
+                    joined.apply(TEAMS.of("red")),
+                    PlayerText.of(protocol).clientbound(team, joined.apply("red"), true, TEAMS),
+                    "join " + protocol);
+        }
+    }
+
+    @Test
+    void aTeamsEncodedNameIsItsNameAsTheProtocolWritesIt() {
+        PlayerText.TeamNames teams = new PlayerText.TeamNames();
+        Random random = new Random(5);
+        for (int i = 0; i < 2000; i++) {
+            char[] team = new char[random.nextInt(40)];
+            for (int c = 0; c < team.length; c++) team[c] = (char) (i % 3 == 0 ? random.nextInt(0x3000) : 'a' + c);
+            String name = new String(team);
+            ByteBuf written = Unpooled.buffer();
+            Wire.writeString(written, teams.of(name), Wire.MAX_STRING_LENGTH);
+            assertArrayEquals(ByteBufUtil.getBytes(written), teams.encoded(name), name);
+        }
+    }
+
+    /**
+     * A team goes by a name of the stream's own and keeps every entry, whatever it names: a player, an entity's UUID or
+     * a score holder such as a sidebar line.
+     */
+    @Test
+    void teamsKeepEveryEntryUnderAnOpaqueName() {
+        String uuid = "0f14d0ab-9605-4a62-a9e4-5ed26688389b";
+        List<String> written = List.of("Steve", ".Alex", uuid, "Some NPC", "§6Coins: 12", "§a§r");
+        PlayerText.TeamNames other = new PlayerText.TeamNames();
+        for (ProtocolVersion version : ProtocolVersion.values()) {
+            int protocol = version.protocol();
+            int team = id(protocol, true, "set_player_team");
+            String name = TEAMS.of("audit");
+            assertEquals(16, name.length());
+            assertNotEquals(name, other.of("audit"), "another stream names it apart");
+            assertArrayEquals(
+                    created(protocol, team, name, written),
+                    PlayerText.of(protocol).clientbound(team, created(protocol, team, "audit", written), true, TEAMS),
+                    "create " + protocol);
+            for (int mode : new int[] {3, 4}) {
+                assertArrayEquals(
+                        members(team, name, mode, written),
+                        PlayerText.of(protocol).clientbound(team, members(team, "audit", mode, written), true, TEAMS),
+                        "mode " + mode + " " + protocol);
+            }
+            byte[] removed = bytes(out -> {
+                varInt(out, team);
+                string(out, "audit");
+                out.write(1);
+            });
+            assertArrayEquals(
+                    bytes(out -> {
+                        varInt(out, team);
+                        string(out, name);
+                        out.write(1);
+                    }),
+                    PlayerText.of(protocol).clientbound(team, removed, true, TEAMS));
+            byte[] unknown = bytes(out -> {
+                varInt(out, team);
+                string(out, "audit");
+                out.write(5);
+            });
+            assertNull(PlayerText.of(protocol).clientbound(team, unknown, true, TEAMS), "mode 5 " + protocol);
+        }
+    }
+
     /** A sidebar line's holder stays in its team whether the team takes it before or after its score is set. */
     @Test
     void aTeamKeepsAScoreHolderBeforeAndAfterItsScore() {
@@ -230,6 +483,83 @@ class PlayerTextTest {
             assertArrayEquals(
                     created(PROTOCOL, team, teams.of("line2"), holders),
                     text.clientbound(team, created(PROTOCOL, team, "line2", holders), true, teams));
+        }
+    }
+
+    /**
+     * Each scoreboard packet walks as every protocol frames it: objective names go by the stream's names for them, an
+     * empty one as it came, and display names, render types, number formats, holders and values stay byte for byte.
+     */
+    @Test
+    void scoreboardsKeepTheirTextUnderTheStreamsObjectiveNames() {
+        for (ProtocolVersion version : ProtocolVersion.values()) {
+            int protocol = version.protocol();
+            String where = " " + protocol;
+            PlayerText text = PlayerText.of(protocol);
+            PlayerText.TeamNames teams = new PlayerText.TeamNames();
+            int objective = id(protocol, true, "set_objective");
+            int display = id(protocol, true, "set_display_objective");
+            int setScore = id(protocol, true, "set_score");
+            int reset = id(protocol, true, "reset_score");
+            String name = teams.of("sidebar");
+
+            for (int format = -1; format <= 2; format++) {
+                for (int method : new int[] {0, 2}) {
+                    assertArrayEquals(
+                            objective(objective, name, method, format),
+                            text.clientbound(objective, objective(objective, "sidebar", method, format), true, teams),
+                            "objective " + method + " format " + format + where);
+                }
+            }
+            for (int slot : new int[] {1, 2, 18, 200}) {
+                assertArrayEquals(
+                        display(display, slot, name),
+                        text.clientbound(display, display(display, slot, "sidebar"), true, teams),
+                        "display " + slot + where);
+            }
+            byte[] cleared = display(display, 1, "");
+            assertSame(cleared, text.clientbound(display, cleared, true, teams), "cleared" + where);
+            for (int format = -1; format <= 2; format++) {
+                for (boolean shown : new boolean[] {false, true}) {
+                    int value = format * 2 + (shown ? 1 : 0);
+                    assertArrayEquals(
+                            score(setScore, "§a§r", name, value, shown, format),
+                            text.clientbound(
+                                    setScore, score(setScore, "§a§r", "sidebar", value, shown, format), true, teams),
+                            "score " + format + " " + shown + where);
+                }
+            }
+            assertArrayEquals(
+                    reset(reset, "§a§r", name),
+                    text.clientbound(reset, reset(reset, "§a§r", "sidebar"), true, teams),
+                    "reset" + where);
+            byte[] resetAll = reset(reset, "§a§r", null);
+            assertSame(resetAll, text.clientbound(reset, resetAll, true, teams), "reset every objective" + where);
+            for (int method : new int[] {1, 3}) {
+                assertArrayEquals(
+                        objective(objective, name, method, -1),
+                        text.clientbound(objective, objective(objective, "sidebar", method, -1), true, teams),
+                        "objective " + method + where);
+            }
+
+            long unreadable = PlayerText.unreadable.sum();
+            long unsent = PlayerText.unsent.sum();
+            int[] ids = {objective, display, setScore, reset};
+            List<byte[]> packets = List.of(
+                    objective(objective, "sidebar", 0, 2),
+                    display(display, 1, "sidebar"),
+                    score(setScore, "§a§r", "sidebar", 1, true, 2),
+                    reset(reset, "§a§r", "sidebar"));
+            for (int i = 0; i < ids.length; i++) {
+                byte[] packet = packets.get(i);
+                assertNull(text.clientbound(ids[i], Arrays.copyOf(packet, packet.length - 1), true, teams), where);
+                assertNull(text.clientbound(ids[i], Arrays.copyOf(packet, packet.length + 1), true, teams), where);
+            }
+            byte[] unknownFormat = score(setScore, "§a§r", "sidebar", 1, false, 0);
+            unknownFormat[unknownFormat.length - 1] = 3;
+            assertNull(text.clientbound(setScore, unknownFormat, true, teams), "unknown number format" + where);
+            assertEquals(unreadable + 9, PlayerText.unreadable.sum(), where);
+            assertEquals(unsent, PlayerText.unsent.sum(), where);
         }
     }
 
@@ -315,6 +645,140 @@ class PlayerTextTest {
 
         assertNotNull(text.clientbound(objective, objective(objective, "health", 1, -1), true, teams));
         assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 17, false, -1), true, teams));
+    }
+
+    /**
+     * The scores a stream holds come to at most {@link PlayerText.Scoreboard#MAX_HELD_BYTES}, each charged
+     * {@link PlayerText.Scoreboard#ENTRY_BYTES} and its names whatever its packet's size, and their objective
+     * {@link PlayerText.Scoreboard#OBJECTIVE_BYTES}; one past it is sent each time.
+     */
+    @Test
+    void theScoresAStreamHoldsAreBounded() {
+        int setScore = id(PROTOCOL, true, "set_score");
+        String wide = "x".repeat(4_000);
+        for (int holderChars : new int[] {8, 30_000}) {
+            PlayerText.TeamNames teams = new PlayerText.TeamNames();
+            teams.scoreboard.sent(0);
+            int fits = (PlayerText.Scoreboard.MAX_HELD_BYTES - PlayerText.Scoreboard.OBJECTIVE_BYTES)
+                    / (PlayerText.Scoreboard.ENTRY_BYTES + 2 * (16 + holderChars));
+            byte[] first = null;
+            for (int i = 0; i <= fits; i++) {
+                String holder = "x".repeat(holderChars - String.valueOf(i).length()) + i;
+                byte[] line = bytes(out -> {
+                    varInt(out, setScore);
+                    string(out, holder);
+                    string(out, "sidebar");
+                    varInt(out, 1);
+                    out.write(1);
+                    text(out, wide);
+                    out.write(0);
+                });
+                if (first == null) first = line;
+                String where = holderChars + " " + i;
+                assertNotNull(text.clientbound(setScore, line, true, teams), "first " + where);
+                if (i < fits) assertNull(text.clientbound(setScore, line, true, teams), "held " + where);
+                else assertNotNull(text.clientbound(setScore, line, true, teams), "past the bound " + where);
+            }
+            assertNull(text.clientbound(setScore, first, true, teams), "still held " + holderChars);
+        }
+    }
+
+    /** Each objective with scores held is charged until a reset naming it takes its last score. */
+    @Test
+    void anObjectiveIsChargedWhileItHoldsScores() {
+        int setScore = id(PROTOCOL, true, "set_score");
+        int reset = id(PROTOCOL, true, "reset_score");
+        PlayerText.TeamNames teams = new PlayerText.TeamNames();
+        teams.scoreboard.sent(0);
+        int fits = PlayerText.Scoreboard.MAX_HELD_BYTES
+                / (PlayerText.Scoreboard.OBJECTIVE_BYTES + PlayerText.Scoreboard.ENTRY_BYTES + 2 * (16 + 5));
+        for (int i = 0; i < fits; i++) {
+            byte[] line = score(setScore, "Steve", "o" + i, 1, false, -1);
+            assertNotNull(text.clientbound(setScore, line, true, teams), "first " + i);
+            assertNull(text.clientbound(setScore, line, true, teams), "held " + i);
+        }
+        byte[] past = score(setScore, "Steve", "past", 1, false, -1);
+        assertNotNull(text.clientbound(setScore, past, true, teams));
+        assertNotNull(text.clientbound(setScore, past, true, teams), "past the bound");
+
+        assertNotNull(text.clientbound(reset, reset(reset, "Steve", "o0"), true, teams));
+        assertNotNull(text.clientbound(setScore, past, true, teams));
+        assertNull(text.clientbound(setScore, past, true, teams), "held once o0 is gone");
+    }
+
+    /**
+     * A team update byte for byte the last the stream sent for that team, once renamed and its display name sent empty,
+     * is not sent; a create or a removal of the team, or a loss of what the stream sent, sends the next.
+     */
+    @Test
+    void anUnchangedTeamUpdateIsNotSentAgain() {
+        for (int protocol : new int[] {768, 770, 776, 777, 778}) {
+            String where = " " + protocol;
+            PlayerText text = PlayerText.of(protocol);
+            PlayerText.TeamNames teams = new PlayerText.TeamNames();
+            teams.scoreboard.sent(0);
+            int team = id(protocol, true, "set_player_team");
+            String name = teams.of("red");
+            byte[] update = updated(protocol, team, "red", "Red Team", "[R] ");
+
+            assertArrayEquals(
+                    updated(protocol, team, name, "", "[R] "), text.clientbound(team, update, true, teams), where);
+            assertNull(text.clientbound(team, update, true, teams), "same" + where);
+            assertNull(
+                    text.clientbound(team, updated(protocol, team, "red", "Blue Team", "[R] "), true, teams),
+                    "display name alone" + where);
+            assertNotNull(text.clientbound(team, updated(protocol, team, "blue", "Red Team", "[R] "), true, teams));
+            assertNotNull(text.clientbound(team, updated(protocol, team, "red", "Red Team", "[RR] "), true, teams));
+            assertNotNull(text.clientbound(team, update, true, teams), "back" + where);
+            assertNull(text.clientbound(team, update, true, teams));
+            assertNotNull(text.clientbound(team, created(protocol, team, "red", List.of("Steve")), true, teams));
+            assertNotNull(text.clientbound(team, update, true, teams), "after create" + where);
+            assertNotNull(text.clientbound(team, members(team, "red", 3, List.of("Alex")), true, teams));
+            assertNull(text.clientbound(team, update, true, teams), "after join" + where);
+            byte[] removed = bytes(out -> {
+                varInt(out, team);
+                string(out, "red");
+                out.write(1);
+            });
+            assertNotNull(text.clientbound(team, removed, true, teams));
+            assertNotNull(text.clientbound(team, update, true, teams), "after removal" + where);
+            assertNull(text.clientbound(team, update, true, teams), "held" + where);
+            teams.scoreboard.lost(0);
+            assertNotNull(text.clientbound(team, update, true, teams), "after loss" + where);
+            assertNotNull(text.clientbound(team, update, true, new PlayerText.TeamNames()), "other stream" + where);
+        }
+    }
+
+    /** A team update (mode 2) with {@code display} as its display name and {@code prefix} in red. */
+    private static byte[] updated(int protocol, int team, String name, String display, String prefix) {
+        return bytes(out -> {
+            varInt(out, team);
+            string(out, name);
+            out.write(2);
+            if (protocol >= 776) {
+                text(out, display);
+                styled(out, prefix, "red");
+                text(out, " §l!");
+                varInt(out, 0);
+                varInt(out, 1);
+                out.write(1);
+                varInt(out, 12);
+                out.write(3);
+            } else {
+                text(out, display);
+                out.write(3);
+                if (protocol >= 770) {
+                    varInt(out, 0);
+                    varInt(out, 1);
+                } else {
+                    string(out, "always");
+                    string(out, "never");
+                }
+                varInt(out, 12);
+                styled(out, prefix, "red");
+                text(out, " §l!");
+            }
+        });
     }
 
     /** A {@code set_objective} with a styled display name, integer scores and number format {@code format}. */
@@ -469,6 +933,77 @@ class PlayerTextTest {
         }
     }
 
+    /** A trim whose material overrides eight thousand armour assets is not sent; one overriding two is. */
+    @Test
+    void aTrimWithThousandsOfOverridesIsNotSent() {
+        for (ProtocolVersion version : ProtocolVersion.values()) {
+            int protocol = version.protocol();
+            // 26.3 trim materials carry no overrides.
+            if (version.atLeast(ProtocolVersion.V26_3)) continue;
+            int creative = id(protocol, false, "set_creative_mode_slot");
+            int trim = component(protocol, "trim");
+            Function<Integer, byte[]> slot = overrides -> bytes(out -> {
+                byte[] data = trim(protocol, overrides);
+                varInt(out, creative);
+                int16(out, 36);
+                varInt(out, 1);
+                varInt(out, 900);
+                varInt(out, 1);
+                varInt(out, 0);
+                varInt(out, trim);
+                if (protocol >= 770) varInt(out, data.length);
+                out.writeBytes(data);
+            });
+            assertNotNull(PlayerText.of(protocol).serverbound(creative, slot.apply(2), true), "2 in " + protocol);
+            assertNull(PlayerText.of(protocol).serverbound(creative, slot.apply(8192), true), "8192 in " + protocol);
+        }
+    }
+
+    /** A trim of a direct material with {@code overrides} armour overrides, and a pattern by its registry id. */
+    private static byte[] trim(int protocol, int overrides) {
+        return bytes(out -> {
+            varInt(out, 0);
+            string(out, "evil");
+            if (protocol < 770) varInt(out, 900);
+            if (protocol < 769) int32(out, Float.floatToIntBits(0.5f));
+            varInt(out, overrides);
+            for (int i = 0; i < overrides; i++) {
+                string(out, "%04x".formatted(i));
+                string(out, "x");
+            }
+            text(out, "");
+            varInt(out, 1);
+            if (protocol < 770) out.write(1);
+        });
+    }
+
+    /** A stack of a hundred thousand model strings walks past the packet's budget and is not sent. */
+    @Test
+    void aPacketPastItsWorkBudgetIsNotSent() {
+        int creative = id(PROTOCOL, false, "set_creative_mode_slot");
+        int model = component(PROTOCOL, "custom_model_data");
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        varInt(data, 0);
+        varInt(data, 0);
+        varInt(data, 100_000);
+        for (int i = 0; i < 100_000; i++) string(data, "x");
+        varInt(data, 0);
+        byte[] wide = bytes(out -> {
+            varInt(out, creative);
+            int16(out, 36);
+            varInt(out, 1);
+            varInt(out, 900);
+            varInt(out, 1);
+            varInt(out, 0);
+            varInt(out, model);
+            varInt(out, data.size());
+            out.writeBytes(data.toByteArray());
+        });
+        long unreadable = PlayerText.unreadable.sum();
+        assertNull(text.serverbound(creative, wide, true));
+        assertEquals(unreadable + 1, PlayerText.unreadable.sum());
+    }
+
     @Test
     void aSkinIsReadOnceAndAnsweredTheSameAfter() {
         String value = base64("{\"textures\":{\"SKIN\":{\"url\":\"http://textures.minecraft.net/texture/ab\"}}}");
@@ -513,6 +1048,20 @@ class PlayerTextTest {
             varInt(out, rarity);
             varInt(out, 2);
         });
+    }
+
+    /** A damaged sword, named when {@code written}, as a 777 stack. */
+    private static void blade(ByteArrayOutputStream out, boolean written) {
+        varInt(out, 1);
+        varInt(out, 900);
+        varInt(out, written ? 2 : 1);
+        varInt(out, 0);
+        if (written) {
+            varInt(out, component(PROTOCOL, "custom_name"));
+            text(out, "Bob's blade");
+        }
+        varInt(out, component(PROTOCOL, "damage"));
+        varInt(out, 3);
     }
 
     /**
@@ -631,6 +1180,10 @@ class PlayerTextTest {
         out.write(0);
         int32(out, 0);
         out.write(0);
+    }
+
+    private static byte[] strip(byte[] packet) {
+        return text.clientbound(packet[0] & 0x7F | (packet[0] < 0 ? (packet[1] & 0x7F) << 7 : 0), packet, true, TEAMS);
     }
 
     private static int id(int protocol, boolean clientbound, String name) {

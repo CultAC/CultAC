@@ -14,7 +14,6 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -50,7 +49,7 @@ public final class VelocityFlagObserver implements SimpleCommand {
         // subscription and all observations use the same public API as the Paper harness.
         var field = bootstrap.getClass().getDeclaredField("engine");
         field.setAccessible(true);
-        ClassLoader loader = Objects.requireNonNull(field.get(bootstrap), "CultAC failed to start")
+        ClassLoader loader = java.util.Objects.requireNonNull(field.get(bootstrap), "CultAC failed to start")
                 .getClass()
                 .getClassLoader();
         Class<?> apiClass = Class.forName("ac.grim.grimac.api.GrimAbstractAPI", false, loader);

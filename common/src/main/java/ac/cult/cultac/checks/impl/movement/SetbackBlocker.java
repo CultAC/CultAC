@@ -160,13 +160,8 @@ public class SetbackBlocker extends CultProcessor implements CheckListener {
         Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
         int ridingVehicle = player.getRidingVehicleId();
 
-        // CheckManagerListener judges the moves of a removed vehicle, then keeps them from the server.
-        boolean drivesRemoved = !teleport
-                && player.compensatedEntities.vehicles.drivesRemovedVehicle(
-                        player.compensatedEntities.playerEntity.getRiding());
-
         // The client must not move a vehicle unless the server currently has the player mounted.
-        if (serverVehicle == null && !drivesRemoved) {
+        if (serverVehicle == null) {
             event.setCancelled(true);
         }
 

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,6 +19,7 @@ import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.impl.misc.ClientBrand;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.init.start.PacketManager;
 import ac.cult.cultac.network.protocol.player.User;
@@ -136,6 +138,41 @@ class DormantDetachTest {
     }
 
     @Test
+    void anAcknowledgementWhereThePlayerIsCheckedAttachesThemBeforeItIsForwarded() throws Exception {
+        Client c = new Client("lobby");
+        c.f.connection.loginNotified = true;
+        c.f.player.checkManager.getCheck(ClientBrand.class).restore("fabric");
+        toggle("all", NetSettings.OFF);
+        settle();
+        toggle("all", NetSettings.ON);
+        settle();
+        assertTrue(platform.resumed.isEmpty(), "a dormant player is checked again only at a reconfiguration");
+        List<Integer> resumedWhenForwarded = new ArrayList<>();
+        c.f.channel.pipeline().addAfter("decoder", "native", new ChannelInboundHandlerAdapter() {
+            @Override
+            public void channelRead(ChannelHandlerContext ctx, Object message) {
+                resumedWhenForwarded.add(platform.resumed.size());
+                ctx.fireChannelRead(message);
+            }
+        });
+
+        assertTrue(c.acknowledge());
+
+        assertEquals(List.of(1), resumedWhenForwarded, "the player is attached before the acknowledgement passes");
+        CultConnection next = platform.resumed.getFirst();
+        assertSame(next, CultAPI.INSTANCE.getNetworkManager().connection(c.f.channel));
+        assertNull(c.f.channel.pipeline().get(DormantWatch.NAME));
+        assertNotSame(c.f.player, next.player());
+        assertEquals("fabric", next.player().getBrand());
+        assertEquals(c.f.user.getConnectionId(), next.user().getConnectionId());
+        assertEquals(List.of(), platform.probe.seen, "the new decoder never saw the acknowledgement");
+
+        assertTrue(c.finish());
+        assertEquals(1, platform.probe.seen.size());
+        assertEquals(ConnectionPhase.PLAY, next.phase(PacketDirection.SERVERBOUND));
+    }
+
+    @Test
     void anAcknowledgementWhileDormantKeepsTheWatchUntilConfigurationFinishes() throws Exception {
         Client c = new Client("lobby");
         toggle("all", NetSettings.OFF);
@@ -229,6 +266,27 @@ class DormantDetachTest {
         assertSame(
                 platform.resumed.getFirst(),
                 CultAPI.INSTANCE.getNetworkManager().connection(onBrg.f.channel));
+    }
+
+    @Test
+    void aPlayerIsCheckedUntilTheirServerIsKnownAndThenFollowsItsRecord() throws Exception {
+        toggle("all", NetSettings.OFF);
+        toggle("lobby", NetSettings.ON);
+        assertTrue(DormancyController.dormant("BRG_1"));
+        assertFalse(DormancyController.dormant("lobby"), "the backend's record decides over the instance's");
+        assertFalse(DormancyController.dormant(null), "a player whose server is not known yet is checked");
+
+        Client joining = new Client(null);
+        settle();
+        assertSame(joining.f.player, joining.f.user.getCultPlayer());
+
+        platform.backends.put(joining.id, "BRG_1");
+        settle();
+        assertNull(joining.f.user.getCultPlayer(), "a player goes dormant once their server is known to be off");
+        assertTrue(joining.watch().play());
+
+        toggle("proxies", NetSettings.OFF);
+        assertTrue(DormancyController.dormant(null), "a newer record for the whole instance decides for every server");
     }
 
     @Test

@@ -7,6 +7,7 @@ import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.interaction.*;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -45,6 +46,11 @@ class NewBlocksFrom26_4Test {
     }
     private static SimLevel level(World world) {
         return new SimLevel(world, DATA.registry(), new BehaviorRegistry(DATA), BlockSimClientVersion.V26_4);
+    }
+    private static List<Box> outline(World world, BlockPos pos) {
+        var level = level(world);
+        int state = world.stateAt(pos);
+        return level.behavior(state).outlineShape(level, state, pos, EntityCollisionContext.emptyContext()).boxes();
     }
     private static List<Box> collision(World world, BlockPos pos) {
         var level = level(world);
@@ -106,6 +112,58 @@ class NewBlocksFrom26_4Test {
         }
     }
 
+    @Test void theNewFullBlocksAreFullCubesAndThePillarFollowsTheClickedAxis() {
+        for (String block : new String[]{"snow_bricks", "packed_ice_bricks", "chiseled_packed_ice", "brittle_ice", "polished_calcite",
+                "polished_calcite_bricks", "chiseled_soulshale"}) {
+            var world = new World();
+            place(world, block, FLOOR, Direction.UP);
+            assertEquals(state(block), world.stateAt(ABOVE), block);
+            assertEquals(List.of(new Box(0, 0, 0, 1, 1, 1)), collision(world, ABOVE), block);
+        }
+        var world = new World(); world.states.put(ABOVE.relative(Direction.SOUTH), state("stone"));
+        place(world, "calcite_pillar", ABOVE.relative(Direction.SOUTH), Direction.NORTH);
+        assertEquals("z", value(world.stateAt(ABOVE), "axis"));
+        assertEquals(0.98F, DATA.registry().facts(state("brittle_ice")).friction());
+        for (String block : new String[]{"packed_ice_bricks", "chiseled_packed_ice", "snow_bricks"})
+            assertEquals(0.6F, DATA.registry().facts(state(block)).friction(), block);
+    }
+
+    @Test void anIceCrystalPointsAwayFromTheFaceItIsPlacedOn() {
+        // AbstractCrystalClusterBlock: facing = clicked face, a 10x10 px box 7 px deep on the supporting face.
+        Map<Direction, Box> shapes = Map.of(
+                Direction.UP, new Box(0.1875, 0.0, 0.1875, 0.8125, 0.4375, 0.8125),
+                Direction.DOWN, new Box(0.1875, 0.5625, 0.1875, 0.8125, 1.0, 0.8125),
+                Direction.NORTH, new Box(0.1875, 0.1875, 0.5625, 0.8125, 0.8125, 1.0),
+                Direction.SOUTH, new Box(0.1875, 0.1875, 0.0, 0.8125, 0.8125, 0.4375),
+                Direction.WEST, new Box(0.5625, 0.1875, 0.1875, 1.0, 0.8125, 0.8125),
+                Direction.EAST, new Box(0.0, 0.1875, 0.1875, 0.4375, 0.8125, 0.8125));
+        var support = new BlockPos(3, 66, 3);
+        for (Direction face : Direction.values()) {
+            var world = new World(); world.states.put(support, state("stone"));
+            var at = support.relative(face);
+            place(world, "ice_crystal", support, face);
+            int crystal = world.stateAt(at);
+            assertEquals("minecraft:ice_crystal", DATA.registry().block(crystal).key(), face.toString());
+            assertEquals(face.name().toLowerCase(Locale.ROOT), value(crystal, "facing"));
+            assertEquals("false", value(crystal, "waterlogged"));
+            assertEquals(List.of(shapes.get(face)), outline(world, at), face.toString());
+            assertEquals(List.of(shapes.get(face)), collision(world, at), face.toString());
+
+            // Its support gone, the neighbour update removes it.
+            var level = level(world);
+            world.states.put(support, state("air"));
+            assertEquals(state("air"), level.behavior(crystal).updateShape(level, crystal, at, face.opposite(), support, state("air")), face.toString());
+        }
+        // No sturdy face behind it: the crystal is not placed.
+        var world = new World(); world.states.put(support, state("oak_fence"));
+        place(world, "ice_crystal", support, Direction.NORTH);
+        assertEquals(state("air"), world.stateAt(support.relative(Direction.NORTH)));
+        // Source water waterlogs it.
+        world = new World(); world.states.put(ABOVE, state("water"));
+        place(world, "ice_crystal", FLOOR, Direction.UP);
+        assertEquals("true", value(world.stateAt(ABOVE), "waterlogged"));
+    }
+
     @Test void anIcicleIsAttachedWhereItStartsItsColumn() {
         // IcicleBlock#getStateForPlacement: the speleothem state with attached = isStalactiteStartPos || isStalagmiteStartPos.
         var world = new World();
@@ -146,6 +204,19 @@ class NewBlocksFrom26_4Test {
         world = new World(); world.states.put(FLOOR, state("oak_fence"));
         place(world, "icicle", FLOOR, Direction.UP);
         assertEquals(state("air"), world.stateAt(ABOVE));
+    }
+
+    @Test void anIceBallIsThrownAndConsumedLikeASnowball() {
+        // IceBallItem#use: consume(1) and SUCCESS on the client; the server spawns the projectile.
+        for (String item : new String[]{"ice_ball", "snowball"}) {
+            var result = SIM.simulate(new SimAction.Use(Hand.MAIN_HAND), new SimInput(new World(), owner(item, false),
+                    new SimCooldowns(0, Map.of()), null, BreakSession.State.initial(ITEMS.empty()), HolderSets.Overlay.EMPTY,
+                    BlockSimClientVersion.V26_4));
+            assertNull(result.decline(), item);
+            assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), item);
+            assertEquals(7, result.player().hand(Hand.MAIN_HAND).count(), item);
+            assertTrue(result.writes().isEmpty(), item);
+        }
     }
 
     private static final class World implements StubWorldView {

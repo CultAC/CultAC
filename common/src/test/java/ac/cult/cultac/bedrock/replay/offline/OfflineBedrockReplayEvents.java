@@ -50,6 +50,13 @@ final class OfflineBedrockReplayEvents {
         return new ReplayScript(List.copyOf(events));
     }
 
+    static long scaledDelayNanos(long captureDelayNanos) {
+        if (captureDelayNanos <= 0L) {
+            return 0L;
+        }
+        return Math.max(0L, Math.round(captureDelayNanos / DEFAULT_SPEED_MULTIPLIER));
+    }
+
     static void apply(CultPlayer player, JsonObject event) throws IOException {
         String type = string(event, "type", "").toLowerCase();
         switch (type) {
@@ -279,6 +286,11 @@ final class OfflineBedrockReplayEvents {
     private static int intValue(JsonObject object, String key, int fallback) {
         JsonElement value = object == null ? null : object.get(key);
         return value != null && value.isJsonPrimitive() ? value.getAsInt() : fallback;
+    }
+
+    private static long longValue(JsonObject object, String key, long fallback) {
+        JsonElement value = object == null ? null : object.get(key);
+        return value != null && value.isJsonPrimitive() ? value.getAsLong() : fallback;
     }
 
     private static boolean booleanValue(JsonObject object, String key, boolean fallback) {

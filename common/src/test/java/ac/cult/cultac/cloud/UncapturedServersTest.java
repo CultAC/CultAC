@@ -9,6 +9,19 @@ import org.junit.jupiter.api.Test;
 
 class UncapturedServersTest {
     @Test
+    void namesMatchWholeAndIgnoringCase() {
+        UncapturedServers servers = UncapturedServers.of(List.of("Hub", " waiting "));
+        assertTrue(servers.matches("hub"));
+        assertTrue(servers.matches("HUB"));
+        assertTrue(servers.matches("Waiting"));
+        assertTrue(servers.matches(" hub "));
+        assertFalse(servers.matches("hub2"));
+        assertFalse(servers.matches("ahub"));
+        assertFalse(servers.matches("hu"));
+        assertFalse(servers.matches("game"));
+    }
+
+    @Test
     void aLoneStarMatchesEveryNamedBackend() {
         UncapturedServers servers = UncapturedServers.of(List.of("*"));
         assertTrue(servers.matches("anything"));

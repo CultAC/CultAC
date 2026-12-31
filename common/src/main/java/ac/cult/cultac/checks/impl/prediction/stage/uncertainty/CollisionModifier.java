@@ -32,7 +32,6 @@ import java.util.Arrays;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
-import org.jetbrains.annotations.Nullable;
 
 public class CollisionModifier implements UncertaintyHandler {
     /** The reason of the step that zeroes a clipped movement Entity#move's setPos guard keeps from moving. */
@@ -48,7 +47,6 @@ public class CollisionModifier implements UncertaintyHandler {
     // The player pose boxes by height (Entity#getDimensions): swimming, gliding and spinning share the lowest.
     private static final Pose[] CEILING_POSES = {Pose.SWIMMING, Pose.CROUCHING, Pose.STANDING};
     private static final int ALL_CEILING_POSES = (1 << CEILING_POSES.length) - 1;
-    private static final int SWIMMING_CEILING_POSE = 1;
     private static final ProbeDimensions DEFAULT_PROBE_DIMENSIONS =
             new ProbeDimensions(0.6F, 0.6F, 1.8F, SimpleCollisionBox.AxisEpsilon.JAVA);
 
@@ -462,7 +460,7 @@ public class CollisionModifier implements UncertaintyHandler {
                 && start.y < 0
                 && start.y < collide.getYNeg().getResult()
                 // VoxelShape#collideX keeps a floor up to 1e-7 above the feet, so a fall can clip slightly upward.
-                && end.y <= Math.max(SimpleCollisionBox.COLLISION_EPSILON, collide.getYNeg().getResult())) {
+                && end.y <= Math.max(0.0D, collide.getYNeg().getResult())) {
             // Entity#collide moves along Y first, so a fall that meets a face in every probe stops on one of them.
             double face = collide.getFloorFace();
             double farthest = Double.isNaN(face) ? start.y : Math.max(start.y, Math.min(0.0D, face));
@@ -1585,14 +1583,6 @@ public class CollisionModifier implements UncertaintyHandler {
     }
 
     private int modelledPose(CultPlayer player, SimulationContext context, Vec3 playerPos, float scale) {
-        // Player#updatePlayerPose keeps the pose of a swim the last tick certainly kept.
-        if (context.getPose() == Pose.SWIMMING
-                && context.getOtherPose() == null
-                && player.swimState.swimming()
-                && !player.swimState.mayHaveEnded()
-                && !player.swimState.swumByServer()) {
-            return SWIMMING_CEILING_POSE;
-        }
         if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
                 || player.isInBed
                 || player.gamemode == GameMode.SPECTATOR
@@ -1609,15 +1599,10 @@ public class CollisionModifier implements UncertaintyHandler {
                 || poseEntityNear(player, playerPos, scale)) {
             return ALL_CEILING_POSES;
         }
-        // A swim that may have ended before Player#updatePlayerPose leaves either box.
-        int poses = ceilingPose(context.getPose());
-        return poses == 0 ? ALL_CEILING_POSES : poses | ceilingPose(context.getOtherPose());
-    }
-
-    /** The bit of {@code pose} in {@link #CEILING_POSES}, or 0 for one it does not hold. */
-    private static int ceilingPose(@Nullable Pose pose) {
-        for (int i = 0; i < CEILING_POSES.length; i++) if (CEILING_POSES[i] == pose) return 1 << i;
-        return 0;
+        for (int pose = 0; pose < CEILING_POSES.length; pose++) {
+            if (CEILING_POSES[pose] == context.getPose()) return 1 << pose;
+        }
+        return ALL_CEILING_POSES;
     }
 
     private static boolean lastPredictionGlided(CultPlayer player) {

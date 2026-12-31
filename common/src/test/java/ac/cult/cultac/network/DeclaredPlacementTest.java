@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
@@ -15,6 +16,7 @@ import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.ServerUseLimitTest.Session;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -28,8 +30,10 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.ClientPlacedBlock;
+import ac.cult.cultac.utils.latency.DeclaredPlacements;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -65,42 +69,158 @@ class DeclaredPlacementTest {
 
     private List<ClientPlacedBlock> entries = placedAs("minecraft:moss_block");
 
-    /** MultiPlayerGameMode#startDestroyBlock sends START ahead of the slot a hotbar key chose in its tick. */
     @Test
-    void theSlotOfTheDiggingItemMayFollowTheStart() throws Exception {
-        for (boolean nextTick : new boolean[] {false, true}) {
-            for (boolean uses : new boolean[] {false, true}) {
-                try (var s = new Session(LATE)) {
-                    var client = setUp(s, listedItem(), STICK_SLOT);
-                    client.place(BEHIND);
-                    s.endTick();
-                    client.start(AT_EYES);
-                    if (nextTick) s.endTick();
-                    client.select(HOE_SLOT);
-                    if (!nextTick) s.endTick();
-                    if (uses) client.place(BEHIND);
-                    else client.start(BEHIND);
-                    assertTrue(s.flags.isEmpty(), nextTick + " " + uses + " " + s.flags);
-                }
+    void theListedBlockBrokenAtOnceShowsTheBlockBehindIt() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            assertEquals(BEDROCK, s.world(AT_EYES));
+
+            client.start(AT_EYES);
+            s.endTick();
+            client.start(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_EYES), "the client has not applied the acknowledgements");
+        }
+    }
+
+    /** The answer to the use puts the listed block in the world while the START on it is still unanswered. */
+    @Test
+    void aStartAppliesAfterTheAnswerToTheUse() throws Exception {
+        try (var s = new Session(4)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            s.endTick();
+            client.receive(PlayerAction.START_DESTROY_BLOCK, AT_EYES);
+            client.swing();
+            for (int tick = 0; tick < 5; tick++) s.endTick();
+            assertEquals(MOSS, s.world(AT_EYES), "the client applied the answer to its use");
+
+            client.receive(PlayerAction.START_DESTROY_BLOCK, BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_EYES));
+        }
+    }
+
+    /** The answer to the use ends the choice between the two blocks, also for a START sent before it. */
+    @Test
+    void anOpenStartBreaksNoOwnBlockAfterTheAnswer() throws Exception {
+        for (boolean dig : new boolean[] {true, false}) {
+            try (var s = new Session(4)) {
+                var client = setUp(s, listedItem(), HOE_SLOT);
+                s.placement = BEDROCK;
+                client.place(BEHIND);
+                s.endTick();
+                s.endTick();
+                client.receive(PlayerAction.START_DESTROY_BLOCK, AT_EYES);
+                client.swing();
+                for (int tick = 0; tick < 5; tick++) s.endTick();
+                assertEquals(ClientPlacedBlock.NONE, client.listedAt(AT_EYES), "the client applied the answer");
+                assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+                if (dig) {
+                    client.receive(PlayerAction.START_DESTROY_BLOCK, BEHIND);
+                    assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+                } else client.use();
+                assertEquals(BEDROCK, s.world(AT_EYES));
             }
         }
     }
 
     @Test
-    void aSlotThatLeavesTheListedBlockStandingOrComesTwoTicksLaterProvesNoBreak() throws Exception {
-        for (boolean late : new boolean[] {false, true}) {
+    void theServersBlockStandsOnceTheClientAppliesTheAnswer() throws Exception {
+        try (var s = new Session(4)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            client.start(BEHIND);
+            for (int tick = 0; tick < 6; tick++) s.endTick();
+            assertEquals(MOSS, s.world(AT_EYES), "the server kept its block");
+
+            s.flags.clear();
+            client.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void theSamePacketsWithAnUnlistedItemFlag() throws Exception {
+        for (SimItemStack item : List.of(
+                OfflineCultTestBootstrap.item("minecraft:bedrock", 4), tagged("minecraft:bedrock", "another_block"))) {
             try (var s = new Session(LATE)) {
-                var client = setUp(s, listedItem(), STICK_SLOT);
+                var client = setUp(s, item, HOE_SLOT);
                 client.place(BEHIND);
                 s.endTick();
                 client.start(AT_EYES);
                 s.endTick();
-                if (late) s.endTick();
-                else client.select(0);
-                client.select(HOE_SLOT);
                 client.start(BEHIND);
-                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), late + " " + s.flags);
+                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+                assertEquals(BEDROCK, s.world(AT_EYES));
             }
+        }
+    }
+
+    @Test
+    void theSamePacketsFlagWithNothingListed() throws Exception {
+        entries = List.of();
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            client.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aDigBehindAListedBlockTheHeldItemLeavesStandingFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), STICK_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            client.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aDigBehindAnUntouchedOrAbortedListedBlockFlags() throws Exception {
+        for (boolean aborted : new boolean[] {false, true}) {
+            try (var s = new Session(LATE)) {
+                var client = setUp(s, listedItem(), HOE_SLOT);
+                client.place(BEHIND);
+                s.endTick();
+                if (aborted) {
+                    client.start(AT_EYES);
+                    s.endTick();
+                    client.send(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES);
+                }
+                client.start(BEHIND);
+                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+            }
+        }
+    }
+
+    /** Minecraft#startUseItem does nothing while a block is being destroyed. */
+    @Test
+    void aUseThroughTheBrokenListedBlockIsVisible() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            client.place(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(BEDROCK, s.world(AT_EYES), "the second use fills the cell again");
         }
     }
 
@@ -114,6 +234,83 @@ class DeclaredPlacementTest {
             client.start(AT_EYES);
             client.place(AT_EYES);
             assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aUseBehindTheListedBlockInTheTickOfTheStartFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            client.place(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("PlaceVisibility", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aUseOfAnItemProvesTheBreak() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            assertEquals(BEDROCK, s.world(AT_EYES));
+            client.use();
+            assertEquals(AIR, s.world(AT_EYES));
+        }
+    }
+
+    @Test
+    void anUnlistedItemInTheCellOfABrokenListedBlockIsItsOwnBlock() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            holdOffHand(s, tagged("minecraft:bedrock", "another_block"));
+            client.place(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            client.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aReloadLeavesAnOpenPlacementAndEndsTheNext() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            configure(List.of());
+            client.start(AT_EYES);
+            s.endTick();
+            client.place(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            client.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aUseThroughAnUntouchedListedBlockFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.place(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("PlaceVisibility", 0), s.flags.toString());
         }
     }
 
@@ -140,6 +337,38 @@ class DeclaredPlacementTest {
         }
     }
 
+    /** The server kept the item's own block, and the client applied that before its dig ended. */
+    @Test
+    void aStopAfterTheAnswerCompletesNoOwnBlock() throws Exception {
+        try (var s = new Session(4)) {
+            var client = setUp(s, listedItem(), STICK_SLOT);
+            s.placement = BEDROCK;
+            client.place(BEHIND);
+            s.endTick();
+            s.endTick();
+            client.receive(PlayerAction.START_DESTROY_BLOCK, AT_EYES);
+            client.swing();
+            for (int tick = 0; tick < 5; tick++) s.endTick();
+            assertEquals(ClientPlacedBlock.NONE, client.listedAt(AT_EYES), "the client applied the answer");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+            client.receive(PlayerAction.STOP_DESTROY_BLOCK, AT_EYES);
+            assertEquals(1, s.flags.getOrDefault("AirLiquidBreak", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void theListedBlockMinedFasterThanItsHardnessFlags() throws Exception {
+        entries = placedAs("minecraft:obsidian");
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), STICK_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.mine(AT_EYES, 6);
+            assertEquals(1, s.flags.getOrDefault("FastBreak", 0), s.flags.toString());
+        }
+    }
+
     @Test
     void theClientWalksIntoTheCellOfTheBrokenListedBlock() throws Exception {
         try (var s = new Session(LATE)) {
@@ -153,38 +382,6 @@ class DeclaredPlacementTest {
             assertTrue(s.flags.isEmpty(), s.flags.toString());
             assertEquals(0, s.setbacks);
             assertEquals(AIR, s.world(AT_FEET));
-        }
-    }
-
-    /** A client pressed against the block walks into its cell in the START's own tick, and sends the slot in the next. */
-    @Test
-    void theClientWalksIntoTheCellAheadOfTheSlotThatBrokeIt() throws Exception {
-        for (boolean carriesHoe : new boolean[] {true, false}) {
-            try (var s = new Session(LATE)) {
-                var client = setUp(s, listedItem(), STICK_SLOT);
-                if (!carriesHoe)
-                    s.f.player
-                            .getInventory()
-                            .inventory
-                            .getInventoryStorage()
-                            .setItem(Inventory.HOTBAR_OFFSET + HOE_SLOT, SimItemStack.EMPTY);
-                client.place(AT_FEET.relative(Direction.EAST));
-                s.endTick();
-                client.walkEast(4, true);
-                client.receive(PlayerAction.START_DESTROY_BLOCK, AT_FEET);
-                client.swing();
-                double step = ClientMoveInput.of(s.f, EAST, 1.0F, 0.1F, -90F).x;
-                Vec3 at = new Vec3(AT_FEET.getX() - (double) 0.3F + step, START.y, START.z);
-                s.move(at, true);
-                s.endTick();
-                if (carriesHoe) {
-                    client.select(HOE_SLOT);
-                    s.move(new Vec3(at.x + step * FRICTION + step, at.y, at.z), true);
-                    s.endTick();
-                    assertTrue(s.flags.isEmpty(), s.flags.toString());
-                    assertEquals(0, s.setbacks);
-                } else assertTakenBack(s);
-            }
         }
     }
 
@@ -218,6 +415,42 @@ class DeclaredPlacementTest {
         }
     }
 
+    /** An unmodified client aborts the bedrock it can't break, and its movement stops at it. */
+    @Test
+    void anUnmodifiedClientDigsTheBedrockItSees() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(AT_FEET.relative(Direction.EAST));
+            s.endTick();
+            client.start(AT_FEET);
+            client.walkEast(4, true);
+            assertEquals(0, s.setbacks);
+            assertEquals(BEDROCK, s.world(AT_FEET));
+            client.send(PlayerAction.ABORT_DESTROY_BLOCK, AT_FEET);
+            client.start(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(BEDROCK, s.world(AT_FEET));
+
+            for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+            assertEquals(MOSS, s.world(AT_FEET), "the client applied the answer");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    /** Minecraft#startAttack attacks the entity in front of bedrock it still digs with no ABORT ahead of it. */
+    @Test
+    void anAttackProvesNoBreak() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            s.endTick();
+            client.attack();
+            assertEquals(BEDROCK, s.world(AT_EYES), "an unmodified client holds the bedrock");
+        }
+    }
+
     /** Minecraft#startUseItem interacts with an entity only while no block is being destroyed. */
     @Test
     void anInteractionProvesTheBreak() throws Exception {
@@ -229,6 +462,23 @@ class DeclaredPlacementTest {
             s.endTick();
             client.interact();
             assertEquals(AIR, s.world(AT_EYES));
+        }
+    }
+
+    /** ClientPacketListener#handleMovePlayer moves an unmodified client into the bedrock it holds. */
+    @Test
+    void aTeleportIntoTheCellProvesNoBreak() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            s.answerLate = LATE;
+            client.place(AT_FEET.relative(Direction.EAST));
+            client.receive(PlayerAction.START_DESTROY_BLOCK, AT_FEET);
+            client.swing();
+            s.endTick();
+            assertEquals(MOSS, s.f.player.compensatedWorld.declaredPlacements().listedAt(AT_FEET));
+            s.f.teleport(new Vec3(AT_FEET.getX() + 0.5, FLOOR_Y, 0.5), new RelativeFlag(0));
+            assertEquals(AT_FEET.getX() + 0.5, s.f.player.x);
+            assertEquals(BEDROCK, s.world(AT_FEET), "an unmodified client holds the bedrock");
         }
     }
 
@@ -253,6 +503,63 @@ class DeclaredPlacementTest {
         }
     }
 
+    /** ClientPacketListener#handleRespawn starts a level of its own. */
+    @Test
+    void aNewLevelHoldsNoListedBlock() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            client.start(AT_EYES);
+            var world = s.f.player.compensatedWorld;
+            assertEquals(MOSS, world.declaredPlacements().listedAt(AT_EYES));
+            world.resetClientPredictions();
+            world.updateBlock(AT_EYES, BEDROCK);
+            assertEquals(ClientPlacedBlock.NONE, world.declaredPlacements().listedAt(AT_EYES));
+            client.receive(PlayerAction.START_DESTROY_BLOCK, BEHIND);
+            assertEquals(BEDROCK, s.world(AT_EYES));
+        }
+    }
+
+    @Test
+    void theLastItemOfTheStackCounts() throws Exception {
+        try (var s = new Session(LATE)) {
+            var last = listedItem();
+            last.setCount(1);
+            var client = setUp(s, last, HOE_SLOT);
+            client.place(BEHIND);
+            s.endTick();
+            assertTrue(s.f.player.getInventory().getOffHand().isEmpty());
+            client.start(AT_EYES);
+            s.endTick();
+            client.start(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    /** Both blocks fill the cell, so only a client that did not break it stands on its top. */
+    @Test
+    void standingOverTheCellOfABrokenListedBlockFlags() throws Exception {
+        for (boolean broken : new boolean[] {false, true}) {
+            try (var s = new Session(LATE)) {
+                var client = setUp(s, listedItem(), HOE_SLOT);
+                client.place(AT_FEET.relative(Direction.EAST));
+                s.endTick();
+                if (broken) {
+                    client.start(AT_FEET);
+                    s.endTick();
+                    client.start(AT_FEET.relative(Direction.EAST));
+                    s.endTick();
+                    assertEquals(AIR, s.world(AT_FEET));
+                }
+                assertTrue(s.flags.isEmpty(), s.flags.toString());
+                client.standAt(ON_TOP, 1);
+                if (broken) assertEquals(1, s.flags.getOrDefault("GroundSpoof", 0), s.flags.toString());
+                else assertTrue(s.flags.isEmpty(), s.flags.toString());
+            }
+        }
+    }
+
     /** Neither block has a surface halfway up the cell. */
     @Test
     void standingInsideTheListedBlockFlags() throws Exception {
@@ -268,6 +575,80 @@ class DeclaredPlacementTest {
         }
     }
 
+    /** The server answers with the item's own block, which no dig breaks. */
+    @Test
+    void aDigAfterTheAnswerIsJudgedByTheServersBlock() throws Exception {
+        for (boolean mined : new boolean[] {false, true}) {
+            try (var s = new Session(4)) {
+                var client = setUp(s, listedItem(), mined ? STICK_SLOT : HOE_SLOT);
+                s.placement = BEDROCK;
+                client.place(BEHIND);
+                for (int tick = 0; tick < 6; tick++) s.endTick();
+                assertEquals(BEDROCK, s.world(AT_EYES));
+                assertTrue(s.flags.isEmpty(), s.flags.toString());
+                if (mined) {
+                    client.mine(AT_EYES, HAND_TICKS);
+                    assertEquals(1, s.flags.getOrDefault("AirLiquidBreak", 0), s.flags.toString());
+                } else {
+                    client.start(AT_EYES);
+                    s.endTick();
+                    client.start(BEHIND);
+                    assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+                }
+            }
+        }
+    }
+
+    /** The second dig of a cell needs a second block there, the second placement an empty cell. */
+    @Test
+    void theAnsweredCellTakesNoSecondDigOrPlacement() throws Exception {
+        for (boolean place : new boolean[] {false, true}) {
+            try (var s = new Session(4)) {
+                var client = setUp(s, listedItem(), STICK_SLOT);
+                client.place(BEHIND);
+                for (int tick = 0; tick < 6; tick++) s.endTick();
+                assertEquals(MOSS, s.world(AT_EYES));
+                if (place) {
+                    client.place(BEHIND);
+                    assertEquals(1, s.flags.getOrDefault("PlaceVisibility", 0), s.flags.toString());
+                    continue;
+                }
+                client.mine(AT_EYES, HAND_TICKS);
+                assertTrue(s.flags.isEmpty(), s.flags.toString());
+                assertEquals(AIR, s.world(AT_EYES));
+                s.endTick();
+                client.send(PlayerAction.STOP_DESTROY_BLOCK, AT_EYES);
+                assertEquals(1, s.flags.getOrDefault("AirLiquidBreak", 0), s.flags.toString());
+            }
+        }
+    }
+
+    /** Each refusal gives the cell back, so neither blocks nor held cells add up. */
+    @Test
+    void refusedPlacementsLeaveNothingHoweverOftenTheyRepeat() throws Exception {
+        try (var s = new Session(4)) {
+            var client = setUp(s, listedItem(), HOE_SLOT);
+            s.placement = AIR;
+            for (int round = 0; round < 60; round++) {
+                // The server's slot update that comes with each refusal.
+                holdOffHand(s, listedItem());
+                client.place(AT_FEET.relative(Direction.EAST));
+                assertEquals(BEDROCK, s.world(AT_FEET));
+                assertEquals(1, held(s));
+                s.endTick();
+                if (round % 2 == 0) client.start(AT_FEET);
+                for (int tick = 0; tick < 6; tick++) s.endTick();
+                assertEquals(AIR, s.world(AT_FEET));
+                assertEquals(0, held(s));
+                assertEquals(ClientPlacedBlock.NONE, client.listedAt(AT_FEET));
+                assertTrue(s.flags.isEmpty(), "round " + round + " " + s.flags);
+            }
+            assertFalse(s.f.player.compensatedWorld.hasPendingBlockPredictions());
+            client.standAt(ON_TOP, 3);
+            assertTrue(s.flags.getOrDefault("Simulation", 0) > 0, s.flags.toString());
+        }
+    }
+
     @Test
     void aWalkThroughAPlacementTheServerRefusesIsTakenBack() throws Exception {
         try (var s = new Session(LATE)) {
@@ -277,6 +658,18 @@ class DeclaredPlacementTest {
             s.endTick();
             client.walkEast(4, false);
             assertTakenBack(s);
+        }
+    }
+
+    /** A client that answers no ping holds a bounded number of cells. */
+    @Test
+    void unansweredPlacementsAreBounded() throws Exception {
+        try (var s = new Session(LATE)) {
+            setUp(s, listedItem(), HOE_SLOT);
+            var world = s.f.player.compensatedWorld;
+            for (int cell = 0; cell < 1000; cell++)
+                world.declaredPlacements().placed(new BlockPos(cell, FLOOR_Y + 5, 0), listedItem());
+            assertEquals(256, held(s));
         }
     }
 
@@ -314,6 +707,10 @@ class DeclaredPlacementTest {
         return client;
     }
 
+    private static void holdOffHand(Session s, SimItemStack item) {
+        s.f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, item);
+    }
+
     /** One setback and no flag, and the client stands outside the cell {@link #AT_FEET} it walked into. */
     private static void assertTakenBack(Session s) {
         assertTrue(s.flags.isEmpty(), s.flags.toString());
@@ -322,6 +719,13 @@ class DeclaredPlacementTest {
         assertTrue(s.accept() != null, "the client is sent back");
         assertTrue(s.f.player.x + 0.3F <= AT_FEET.getX() + 1.0E-6, "x " + s.f.player.x);
         assertEquals(FLOOR_Y, s.f.player.y);
+    }
+
+    /** How many cells {@code s} holds as either block. */
+    private static int held(Session s) throws Exception {
+        Field placed = DeclaredPlacements.class.getDeclaredField("placed");
+        placed.setAccessible(true);
+        return ((Map<?, ?>) placed.get(s.f.player.compensatedWorld.declaredPlacements())).size();
     }
 
     private static SimItemStack listedItem() {

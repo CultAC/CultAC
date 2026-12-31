@@ -124,13 +124,10 @@ public final class UnsentSlotStart {
 
     /** The client's first slot after the START, sent in its tick or the next one's MultiPlayerGameMode#tick. */
     public void carried(int slot) {
-        if (slot < 0 || slot > 8) return;
-        SimItemStack item =
-                player.getInventory().inventory.getInventoryStorage().getItem(Inventory.HOTBAR_OFFSET + slot);
-        player.compensatedWorld.declaredPlacements().carried(item);
         Pending start = pending;
-        if (start == null || start.carried != null) return;
-        start.carried = item;
+        if (start == null || start.carried != null || slot < 0 || slot > 8) return;
+        start.carried =
+                player.getInventory().inventory.getInventoryStorage().getItem(Inventory.HOTBAR_OFFSET + slot);
         // sameDestroyTarget compares the stack, not its slot. continueDestroyBlock would flush a slot
         // before digging again. Only the next tick can send it after stopDestroyBlock.
         if (start.stoppedOldDig && (start.tickEnds != 1 || ItemUtil.isSameItemSameTags(start.heldItem, start.carried))) {

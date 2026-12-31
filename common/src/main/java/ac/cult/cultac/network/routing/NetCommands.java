@@ -284,11 +284,6 @@ final class NetCommands {
             return Map.of();
         }
 
-        /** Whether the last reload raised config.yml from a version whose observe-only withheld punishments too. */
-        default boolean raised() {
-            return false;
-        }
-
         /** Whether {@link #baseline}'s value of {@code key} is the website's and not config.yml's. */
         default boolean fromWebsite(String key) {
             return false;
@@ -427,12 +422,6 @@ final class NetCommands {
             return CultAPI.INSTANCE.getConfigManager().getConfig() instanceof ConfigManagerFileImpl files
                     ? NetSettings.since(files.managed())
                     : Map.of();
-        }
-
-        @Override
-        public boolean raised() {
-            return CultAPI.INSTANCE.getConfigManager().getConfig() instanceof ConfigManagerFileImpl files
-                    && files.raised();
         }
 
         @Override
@@ -1234,7 +1223,7 @@ final class NetCommands {
     private String describe(String key, NetSettings.Value value, boolean source) {
         String state = switch (key) {
             case NetSettings.OBSERVE -> value.on() ? "observe-only" : "enforcing";
-            case NetSettings.PUNISH -> value.on() ? "punishments on" : "punishments off";
+            case NetSettings.PUNISH -> value.on() ? "punishing" : "punishments paused";
             case NetSettings.TOGGLE -> value.on() ? "checking" : "dormant";
             default -> value.on() ? NetSettings.ON : NetSettings.OFF;
         };

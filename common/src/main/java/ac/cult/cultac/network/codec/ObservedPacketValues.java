@@ -11,7 +11,6 @@ import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.*;
 import java.util.*;
 import java.util.function.Function;
-import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 /** Older wire values enter the model as records, never as translated packet frames. */
@@ -32,14 +31,13 @@ public final class ObservedPacketValues implements PacketValueAdapter {
             Supplier<RegistryNames> modelNames,
             Function<String, PaintingSize> paintings,
             Supplier<int[]> dimension) {
-        this(decoder, version, modelNames, paintings, dimension, () -> null, null, entityId -> false);
+        this(decoder, version, modelNames, paintings, dimension, () -> null, null);
     }
 
     /**
      * Sent stacks reuse {@code stacks}, which the connection's model codecs also bind; a connection decodes either
      * its observed wire or the model wire, never both. Chunk sections share storage with the section pools of the
-     * dimension {@code poolDimension} names, none when it is null. {@code sentEntity} tells an entity the server sent
-     * from the client's own player.
+     * dimension {@code poolDimension} names, none when it is null.
      */
     ObservedPacketValues(
             WireValueDecoder decoder,
@@ -48,15 +46,14 @@ public final class ObservedPacketValues implements PacketValueAdapter {
             Function<String, PaintingSize> paintings,
             Supplier<int[]> dimension,
             Supplier<String> poolDimension,
-            ItemStackCache stacks,
-            IntPredicate sentEntity) {
+            ItemStackCache stacks) {
         this.decoder = decoder;
         this.version = version;
         this.stacks = stacks;
         names = new WireRegistryState(version, modelNames);
         toModel = ModelIdMappings.project(version, ProtocolVersion.MODEL);
         toWire = ModelIdMappings.project(ProtocolVersion.MODEL, version);
-        inventory = new ModelInventoryValues(decoder, version, names, stacks, names::generation, sentEntity);
+        inventory = new ModelInventoryValues(decoder, version, names, stacks, names::generation);
         world = new ObservedWorldValues(this, dimension, poolDimension);
         metadata = new ModelEntityMetadataValues(decoder, version, names, paintings);
     }

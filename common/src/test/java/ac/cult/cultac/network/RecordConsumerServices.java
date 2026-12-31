@@ -48,7 +48,6 @@ final class RecordConsumerServices implements AutoCloseable {
                 TestProtocolRuntime.create(ac.cult.cultac.protocol.data.ProtocolData.load(version)),
                 () -> {},
                 () -> java.util.concurrent.CompletableFuture.completedFuture(null));
-        TestProtocolRuntime.share(manager.dispatcher());
         network.set(CultAPI.INSTANCE, manager);
     }
 

@@ -70,35 +70,6 @@ class BoatOnBouncyBlockTest {
         }
     }
 
-    /** Entity#restituteMovementAfterCollisions from 26.2, with AbstractBoat's 0.04 gravity and no air drag. */
-    @Test
-    void aFallingBoatBouncesWithItsOwnGravityFrom26Dot2() throws Exception {
-        for (boolean newest : new boolean[] {false, true}) {
-            try (var f = new JavaTickFixture(
-                    newest ? ProtocolVersion.V26_3 : ProtocolVersion.V26_2,
-                    newest ? ClientVersion.V_26_3 : ClientVersion.V_26_2)) {
-                double y = FLOOR_Y + 1.0;
-                mount(f, false, new Vec3(0.5, y, 0.5));
-                double velocity = 0;
-                int landings = 0;
-                for (int tick = 0; tick < 40; tick++) {
-                    velocity -= GRAVITY;
-                    boolean lands = y + velocity < FLOOR_Y;
-                    double moved = lands ? FLOOR_Y - y : velocity;
-                    y += moved;
-                    assertVehicleExact(f.rideTick(new Vec3(0.5, y, 0.5), lands), tick);
-                    if (lands) {
-                        velocity = -velocity > GRAVITY
-                                ? (moved / velocity * GRAVITY - velocity) * SLIME_BOUNCE
-                                : 0.0;
-                        landings++;
-                    }
-                }
-                assertTrue(landings > 1, "landings " + landings);
-            }
-        }
-    }
-
     @Test
     void aBoatRisingFasterThanItFellOrClaimingGroundInTheAirIsRejected() throws Exception {
         for (boolean faster : new boolean[] {true, false}) {

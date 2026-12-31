@@ -45,6 +45,7 @@ final class SneakEdgeClient {
     private boolean lastShift = true;
     private float itemUseMultiplier = 1.0F;
     private float sneakingSpeed = 0.3F;
+    private double sentAtX = Double.NaN;
     private double faceX = Double.POSITIVE_INFINITY;
     private double faceZ = Double.POSITIVE_INFINITY;
 
@@ -90,6 +91,16 @@ final class SneakEdgeClient {
         return tick(keys, forceSend, past, 0.0);
     }
 
+    /** Runs one client tick that sends {@code x} on x, wherever vanilla's move ends. */
+    PredictionResult tickTo(ServerboundPlayerInput keys, double x) {
+        sentAtX = x;
+        try {
+            return tick(keys, true, 0.0);
+        } finally {
+            sentAtX = Double.NaN;
+        }
+    }
+
     /** Runs one client tick; {@code pastX} and {@code pastZ} move the sent position that far beyond vanilla's. */
     PredictionResult tick(ServerboundPlayerInput keys, boolean forceSend, double pastX, double pastZ) {
         if (keys != this.keys) f.input(keys);
@@ -115,7 +126,7 @@ final class SneakEdgeClient {
             movedX = 0.0;
             movedZ = 0.0;
         }
-        x += movedX + pastX;
+        x = Double.isNaN(sentAtX) ? x + movedX + pastX : sentAtX;
         z += movedZ + pastZ;
         positionReminder++;
         double fromSentX = x - sentX;

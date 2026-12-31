@@ -14,6 +14,7 @@ class SignAndSoilTest {
     private static final BlockPos POS = new BlockPos(0, 64, 0);
     static { try { DATA = DataTables.load(DataTables.VERSION); } catch (Exception e) { throw new ExceptionInInitializerError(e); } }
     private static int state(String name) { return DATA.registry().block("minecraft:" + name).defaultState(); }
+    private static int with(int state, String key, String value) { return DATA.registry().with(state, key, value); }
 
     @Test void soilUsesDirtUnderSolidCeilingsButFenceGatesMaintainIt() {
         var level = level(Map.of(POS.relative(Direction.UP), state("stone"), POS.relative(Direction.DOWN), state("stone")), Map.of());
@@ -63,6 +64,19 @@ class SignAndSoilTest {
         var items = new ItemRegistry(DATA); var dye = items.stack("minecraft:red_dye", 4);
         assertEquals(SimInteraction.SUCCESS, level.behavior(state("oak_sign")).useItemOn(state("oak_sign"), new UseContext(level, context.player(), Hand.MAIN_HAND, dye, use.hit())));
         assertEquals(4, dye.count()); assertTrue(level.writes().isEmpty());
+    }
+
+    @Test void signPropertyChangesKeepEntityAndDifferentBlockCreatesFreshEntity() {
+        var waxed = new BlockEntityData("minecraft:sign", Components.parse("{\"is_waxed\":true}"));
+        var level = level(Map.of(POS, state("oak_sign")), Map.of(POS, waxed));
+        assertTrue(level.setBlock(POS, with(state("oak_sign"), "rotation", "7"), 2));
+        assertEquals(waxed, level.blockEntityAt(POS));
+        assertTrue(level.setBlock(POS, state("spruce_sign"), 2));
+        assertEquals("minecraft:sign", level.blockEntityAt(POS).type());
+        assertNotSame(waxed, level.blockEntityAt(POS));
+        assertFalse(level.blockEntityAt(POS).data().get("is_waxed").getAsBoolean());
+        assertNotNull(level.blockEntityAt(POS).savedData());
+        assertTrue(level.setBlock(POS, state("air"), 2)); assertNull(level.blockEntityAt(POS));
     }
 
     private static PlacementContext context(SimLevel level, String item, Direction face, float yaw, boolean secondary) {

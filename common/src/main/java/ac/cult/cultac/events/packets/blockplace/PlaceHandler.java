@@ -17,21 +17,16 @@ import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 
 public class PlaceHandler {
-    /**
-     * The prediction applied to the simulation world, or {@code null} when none was made. MultiPlayerGameMode#useItem
-     * predicts in the ClientLevel, with the states only the client holds.
-     */
+    /** The prediction applied to the simulation world, or {@code null} when none was made. */
     public static @Nullable ClientBlockActions.Prediction handleQueuedUseItem(
             CultPlayer player, ServerboundUseItem place) {
-        Supplier<ClientBlockActions.Prediction> use = () -> inClientLevel(player, () -> handleUseItem(player, place));
-        return handleQueuedPlace(player, true, place.yaw(), place.pitch(), place.sequence(), use);
+        return handleQueuedPlace(
+                player, true, place.yaw(), place.pitch(), place.sequence(), () -> handleUseItem(player, place));
     }
 
     /** {@link #handleQueuedUseItem} within {@link CompensatedWorld#repeatPrediction}, which files its blocks. */
     public static @Nullable ClientBlockActions.Prediction repeatUseItem(CultPlayer player, ServerboundUseItem place) {
-        return inClientLevel(
-                player,
-                () -> atClientPosition(player, true, place.yaw(), place.pitch(), () -> handleUseItem(player, place)));
+        return atClientPosition(player, true, place.yaw(), place.pitch(), () -> handleUseItem(player, place));
     }
 
     /**
@@ -72,7 +67,7 @@ public class PlaceHandler {
                         false,
                         0,
                         0,
-                        () -> ClientBlockActions.useOnWithheld(
+                        () -> ClientBlockActions.predictUseOn(
                                 player,
                                 createUseItemOnBlockPlace(
                                         player, place, player.getInventory().getHandItem(place.hand())))));

@@ -13,8 +13,11 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
@@ -23,7 +26,10 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
+import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.math.Vector3dm;
+import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -125,6 +131,82 @@ class ModernSinTableJumpTest {
             ClientVersion version = ClientVersion.V_1_21_11;
             assertEquals(-0.4F * sin(version, radians) * scale, jumped.x, 0.0D);
             assertEquals(0.4F * cos(version, radians) * scale, jumped.z, 0.0D);
+        }
+    }
+
+    /** Camel#executeRidersJump dashes along Entity#getLookAngle of the camel, flattened and normalized. */
+    @Test
+    void aCamelDashesAlongTheClientsLookAngle() throws Exception {
+        try (var f = modern()) {
+            f.player.compensatedEntities.addEntity(100, EntityTypeIds.CAMEL, REST, YAW, 0, 0);
+            PacketEntityHorse camel = (PacketEntityHorse) f.player.compensatedEntities.getEntity(100);
+            camel.horseJump = 1.0D;
+            float pitch = PITCH * 0.5F;
+            SimulationContext context = context(f, camel, YAW, pitch);
+            Method dash = VelocityTransformer.class.getDeclaredMethod(
+                    "applyCamelDash", CultPlayer.class, PredVector.class, double.class);
+            dash.setAccessible(true);
+            Vec3 dashed =
+                    (Vec3) dash.invoke(new VelocityTransformer(context), f.player, new PredVector(Vec3.ZERO), 1.0D);
+
+            ClientVersion version = ClientVersion.V_1_21_11;
+            float yawRadians = -YAW * (float) (Math.PI / 180.0);
+            float pitchCos = cos(version, radians(pitch));
+            Vec3 look = new Vec3(sin(version, yawRadians) * pitchCos, 0.0D, cos(version, yawRadians) * pitchCos)
+                    .normalize();
+            double length = Math.hypot(dashed.x, dashed.z);
+            assertEquals(look.x, dashed.x / length, 1.0E-12);
+            assertEquals(look.z, dashed.z / length, 1.0E-12);
+        }
+    }
+
+    /** TridentItem#releaseUsing pushes a riptide along the client's Mth#sin and Mth#cos of its rotation. */
+    @Test
+    void aRiptidePushesAlongTheClientsTable() throws Exception {
+        try (var f = modern()) {
+            Method push = Riptide.class.getDeclaredMethod(
+                    "push", TrigHandler.class, float.class, float.class, float.class);
+            push.setAccessible(true);
+            float strength = 3.0F;
+            Vec3 pushed = (Vec3) push.invoke(null, f.player.trigHandler, YAW, PITCH, strength);
+
+            ClientVersion version = ClientVersion.V_1_21_11;
+            float yaw = radians(YAW), pitch = radians(PITCH);
+            float xd = -sin(version, yaw) * cos(version, pitch);
+            float yd = -sin(version, pitch);
+            float zd = cos(version, yaw) * cos(version, pitch);
+            float dist = (float) Math.sqrt(xd * xd + yd * yd + zd * zd);
+            assertEquals(xd * (strength / dist), pushed.x, 0.0D);
+            assertEquals(yd * (strength / dist), pushed.y, 0.0D);
+            assertEquals(zd * (strength / dist), pushed.z, 0.0D);
+        }
+    }
+
+    /** LivingEntity#updateFallFlyingMovement speeds a glide looking up by -Mth.sin(pitch) of its speed. */
+    @Test
+    void aGlideLookingUpClimbsByTheClientsTable() throws Exception {
+        try (var f = modern()) {
+            float pitch = -PITCH;
+            Vec3 velocity = new Vec3(0.6D, -0.2D, 0.3D);
+            Vector3dm look = ReachUtils.getLook(f.player, YAW, pitch);
+            Vec3 glided = ElytraTransform.getElytraMovement(f.player, velocity, look, pitch, 0.08D);
+
+            float radians = pitch * (float) (Math.PI / 180.0);
+            double lookLength = Math.sqrt(look.getX() * look.getX() + look.getZ() * look.getZ());
+            double speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
+            double vertical = Math.cos(radians) * Math.cos(radians);
+            Vec3 v = velocity.add(0.0D, 0.08D * (-1.0D + vertical * 0.75D), 0.0D);
+            if (v.y < 0.0D) {
+                double fall = v.y * -0.1D * vertical;
+                v = v.add(look.getX() * fall / lookLength, fall, look.getZ() * fall / lookLength);
+            }
+            double climb = speed * -sin(ClientVersion.V_1_21_11, radians) * 0.04D;
+            v = v.add(-look.getX() * climb / lookLength, climb * 3.2D, -look.getZ() * climb / lookLength);
+            v = v.add((look.getX() / lookLength * speed - v.x) * 0.1D, 0.0D, (look.getZ() / lookLength * speed - v.z) * 0.1D);
+            v = v.multiply(0.99F, 0.98F, 0.99F);
+            assertEquals(v.x, glided.x, 1.0E-12);
+            assertEquals(v.y, glided.y, 1.0E-12);
+            assertEquals(v.z, glided.z, 1.0E-12);
         }
     }
 

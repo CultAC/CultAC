@@ -3,7 +3,6 @@ package linkage
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
-import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.CacheableTask
@@ -51,13 +50,6 @@ abstract class PaperLinkageCheck : DefaultTask() {
     @get:Input
     abstract val allowed: MapProperty<String, String>
 
-    /**
-     * Groups of failure lines for one member as different versions of the server declare it. The baseline links one
-     * line of a group and the plugin runs only that one, so the rest of the group is tolerated.
-     */
-    @get:Input
-    abstract val alternatives: ListProperty<Set<String>>
-
     @TaskAction
     fun check() {
         val pool = ClassPool()
@@ -71,7 +63,6 @@ abstract class PaperLinkageCheck : DefaultTask() {
         val skipped = excluded.get()
         fun inScope(owner: String) = prefixes.any { owner.startsWith(it) } && skipped.none { owner.startsWith(it) }
         val failures = sortedSetOf<String>()
-        val references = HashSet<String>()
         for ((name, bytes) in scanned) {
             ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9) {
                 override fun visit(version: Int, access: Int, n: String, signature: String?, superName: String?, interfaces: Array<out String>?) {
@@ -90,9 +81,7 @@ abstract class PaperLinkageCheck : DefaultTask() {
                     fun member(owner: String, member: String, descriptor: String, field: Boolean) {
                         if (owner.startsWith("[") || !inScope(owner)) return
                         val resolved = if (pool.info(owner) == null) false else pool.resolves(owner, member, descriptor, field)
-                        val line = "$site -> $owner.$member $descriptor"
-                        references += line
-                        if (!resolved) failures += line
+                        if (!resolved) failures += "$site -> $owner.$member $descriptor"
                     }
                     fun handle(h: Handle) = member(h.owner, h.name, h.desc, h.tag <= Opcodes.H_PUTSTATIC)
                     return object : MethodVisitor(Opcodes.ASM9) {
@@ -138,15 +127,9 @@ abstract class PaperLinkageCheck : DefaultTask() {
             }, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
         }
 
-        val stale = sortedSetOf<String>()
-        for (group in alternatives.get()) {
-            stale += group.filterNot { it in references }
-            // With none linked the baseline has a declaration the plugin does not know, and every line is a failure.
-            if (group.all { it in references } && group.count { it in failures } < group.size) failures -= group
-        }
         val tolerated = allowed.get()
         val unexpected = failures.filterNot { it in tolerated }
-        stale += tolerated.keys.filterNot { it in failures }
+        val stale = tolerated.keys.filterNot { it in failures }
         if (unexpected.isEmpty() && stale.isEmpty()) return
         val report = buildString {
             if (unexpected.isNotEmpty()) {

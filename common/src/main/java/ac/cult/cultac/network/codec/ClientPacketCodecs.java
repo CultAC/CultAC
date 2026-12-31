@@ -262,13 +262,7 @@ public final class ClientPacketCodecs {
                 requireModelWire(context);
                 var snapshot = snapshots.apply(context);
                 var values = new ModelInventoryValues(
-                        ProtocolCodecs.decoder(),
-                        MODEL_VERSION,
-                        registries(snapshot),
-                        stacks(context),
-                        () -> snapshot,
-                        entityId -> context.state() instanceof CultConnection connection
-                                && ConnectionModelValues.sentEntity(connection, entityId));
+                        ProtocolCodecs.decoder(), MODEL_VERSION, registries(snapshot), stacks(context), () -> snapshot);
                 return (R) values.read(input, name);
             }
         };

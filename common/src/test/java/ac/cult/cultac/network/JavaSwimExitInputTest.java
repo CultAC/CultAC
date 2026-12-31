@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.setField;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,6 +11,7 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
+import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -39,33 +41,10 @@ class JavaSwimExitInputTest {
     private static final double SPRINT = (double) 0.98F * (double) 0.13F;
 
     @Test
-    void standingAfterSwimClipsForwardInputAgainstAnUpperBlock() throws Exception {
-        PredictionResult result = upperWall(true, 0);
-        assertEquals(Pose.STANDING, result.getSimulationContext().getOtherPose());
-        assertFalse(result.hasFlag(InputKeys.class), describe(result));
-    }
-
-    @Test
-    void aCertainSwimCannotUseTheUpperWall() throws Exception {
-        PredictionResult result = upperWall(false, 0);
-        assertTrue(result.hasFlag(InputKeys.class), describe(result));
-    }
-
-    @Test
-    void stoppingBeforeTheUpperWallIsNotACollision() throws Exception {
-        PredictionResult result = upperWall(true, -0.02);
-        assertTrue(result.hasFlag(InputKeys.class), describe(result));
-    }
-
-    private static PredictionResult upperWall(boolean mayHaveEnded, double extra) throws Exception {
-        try (var f = leftWater(mayHaveEnded)) {
-            var world = f.player.compensatedWorld;
-            world.updateBlock(new BlockPos(0, FLOOR_Y + 1, 1), BlockIds.STONE.defaultState());
-            for (int i = 0; i < 3; i++) world.removeInvalidPistonLikeStuff(0);
-            if (mayHaveEnded) f.player.swimState.onPoseUpdated(Pose.STANDING);
-            f.place(new Vec3(0.5, FLOOR_Y, 0.64), GROUNDED);
-            f.player.xRot = -45;
-            return f.tick(new Vec3(0.5 + SPRINT / Math.sqrt(2), FLOOR_Y, 1 - (double) 0.3F + extra), true);
+    void aSwimThatMayHaveEndedMovesAtTheFullInput() throws Exception {
+        try (var f = leftWater(true)) {
+            PredictionResult result = sprint(f, 1.0D);
+            assertFalse(result.hasFlag(InputKeys.class), describe(result));
         }
     }
 
@@ -85,27 +64,90 @@ class JavaSwimExitInputTest {
         }
     }
 
+    /** LocalPlayer#aiStep crouches a client that held the sneak key, in the pose out of the swim as well. */
+    @Test
+    void theFullInputAfterAHeldSneakKeyFlags() throws Exception {
+        try (var f = leftWater(true)) {
+            setField(SimulationProcessor.class, f.player.checkManager.getSimulationProcessor(), "lastSneaking", true);
+            PredictionResult result = sprint(f, 1.0D);
+            assertTrue(result.getSimulationContext().isPoseMayBeOutOfSwim(), describe(result));
+            assertTrue(result.hasFlag(InputKeys.class), describe(result));
+        }
+    }
+
+    /** The tick across the water's removal leaves the swim open, and the tick after it judges both poses. */
+    @Test
+    void waterTheServerJustRemovedLeavesTheSwimOpen() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var f = swimmingInShallowWater(version)) {
+                PredictionResult wet = f.tick(SWIM_AT, true);
+                assertFalse(f.player.swimState.mayHaveEnded(), version + " " + describe(wet));
+
+                removeWater(f);
+                PredictionResult open = f.tick(SWIM_AT, true);
+                assertEquals(
+                        DesyncStatus.UNKNOWN,
+                        open.getSimulationContext().getWorldData().getInWater(),
+                        version.toString());
+                assertTrue(open.getSimulationContext().getWorldData().isSwimMayHaveEnded(), version.toString());
+                assertFalse(open.getSimulationContext().isPoseMayBeOutOfSwim(), version.toString());
+
+                PredictionResult after = f.tick(SWIM_AT, true);
+                assertTrue(after.getSimulationContext().isPoseMayBeOutOfSwim(), version.toString());
+            }
+        }
+    }
+
+    @Test
+    void waterThatStaysLeavesTheSwimHeld() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var f = swimmingInShallowWater(version)) {
+                for (int tick = 0; tick < 3; tick++) {
+                    PredictionResult result = f.tick(SWIM_AT, true);
+                    assertFalse(
+                            result.getSimulationContext().getWorldData().isSwimMayHaveEnded(),
+                            version + " tick " + tick);
+                    assertFalse(result.getSimulationContext().isPoseMayBeOutOfSwim(), version + " tick " + tick);
+                }
+            }
+        }
+    }
+
     /**
-     * Water at the standing eye alone. The next Entity#updateSwimming starts a swim on the eye this tick found, which is
-     * in water only for a client that already left the swimming pose.
+     * Water that touches the standing box alone. Entity#updateSwimming reads the box of the pose the client holds, which
+     * the engine settles for 1.21.11 and from 26.3.
      */
     @Test
-    void theEyeOutOfTheSwimMayStartTheNextOne() throws Exception {
-        for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3)) {
-            for (boolean open : new boolean[] {true, false}) {
-                String name = version + (open ? " open" : " held");
-                try (var f = swimming(version, FLOOR_Y + 1, FLOOR_Y + 1)) {
-                    f.water(new BlockPos(6, FLOOR_Y, -2), new BlockPos(10, FLOOR_Y + 2, 2));
-                    if (open) f.player.swimState.onPoseUpdated(Pose.STANDING);
-                    PredictionResult ended = f.tick(SWIM_AT, true);
-                    assertFalse(f.player.swimState.swimming(), name + " " + describe(ended));
+    void waterAboveTheSwimmingBoxLeavesTheSwimOpen() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var f = swimming(version, FLOOR_Y + 1, FLOOR_Y + 1)) {
+                PredictionResult result = f.tick(SWIM_AT, true);
+                boolean settled = version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_3;
+                assertEquals(!settled, f.player.swimState.mayHaveEnded(), version + " " + describe(result));
+                assertEquals(!settled, f.player.swimState.swimming(), version + " " + describe(result));
+            }
+        }
+    }
 
-                    f.place(DRY_AT, GROUNDED);
-                    PredictionResult next = f.tick(DRY_AT, true);
-                    var world = next.getSimulationContext().getWorldData();
-                    assertEquals(open, world.isUnderwater(), name + " " + describe(next));
-                    assertEquals(open, world.isSwimming(), name + " " + describe(next));
-                    assertEquals(open, world.isSwimMayHaveEnded(), name + " " + describe(next));
+    /** TridentItem#releaseUsing only pushes a client off the ground, so its next Entity#baseTick finds the water. */
+    @Test
+    void aRiptideReleaseOffTheGroundKeepsTheSwim() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            for (DesyncStatus onGround : List.of(DesyncStatus.FALSE, DesyncStatus.UNKNOWN)) {
+                String name = version + " on ground " + onGround;
+                try (var f = swimmingInShallowWater(version)) {
+                    release(f, onGround);
+                    PredictionResult released = f.tick(SWIM_AT, true);
+                    assertFalse(lifted(released), name);
+                    assertEquals(
+                            DesyncStatus.UNKNOWN,
+                            released.getSimulationContext().getWorldData().getInWater(),
+                            name);
+                    assertTrue(f.player.swimState.swimming(), name + " " + describe(released));
+                    assertFalse(f.player.swimState.mayHaveEnded(), name + " " + describe(released));
+
+                    PredictionResult dry = sprintOnDryGround(f);
+                    assertTrue(dry.hasFlag(InputKeys.class), name + " " + describe(dry));
                 }
             }
         }
@@ -201,6 +243,14 @@ class JavaSwimExitInputTest {
         f.player.sprintState.onClientTick(true);
         f.input(SPRINT_FORWARD);
         return f;
+    }
+
+    private static void removeWater(JavaTickFixture f) {
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), BlockIds.AIR.defaultState());
+            }
+        }
     }
 
     /**

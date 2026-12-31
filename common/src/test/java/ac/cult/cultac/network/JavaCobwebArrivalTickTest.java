@@ -71,6 +71,30 @@ class JavaCobwebArrivalTickTest {
 
     @ParameterizedTest
     @EnumSource(Client.class)
+    void theFirstMoveAfterTheCobwebArrivesIsUnslowed(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            double z = walkTwoTicks(f);
+            double carried = (ACCEL * FRICTION + ACCEL) * FRICTION;
+
+            f.player.compensatedWorld.updateBlock(WEB_AT, BlockIds.COBWEB.defaultState());
+
+            double unslowed = carried + ACCEL;
+            z += unslowed;
+            PredictionResult first = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+            assertTrue(exact(first), "first move after the cobweb: " + describe(first));
+
+            z += WEB * (unslowed * FRICTION + ACCEL);
+            PredictionResult stuck = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+            assertTrue(exact(stuck), "second move after the cobweb: " + describe(stuck));
+
+            z += WEB * ACCEL;
+            PredictionResult held = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+            assertTrue(exact(held), "third move after the cobweb: " + describe(held));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
     void aClientTheCobwebNeverSlowsStillFlags(Client client) throws Exception {
         try (var f = client.fixture()) {
             double z = walkTwoTicks(f);
@@ -111,6 +135,23 @@ class JavaCobwebArrivalTickTest {
             double released = releasedMove(f, 0);
             PredictionResult free = f.tick(new Vec3(0.5, FLOOR_Y, f.player.z + released), true);
             assertFalse(exact(free), describe(free));
+        }
+    }
+
+    /**
+     * A 26.2 sprint back against its velocity: a cobweb arrives, one more unslowed move ends in it,
+     * then a turn. The unslowed move is also a clean one in the cobweb, which would carry no velocity into the turned
+     * one.
+     */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void anUnslowedMoveThatFitsOneInTheCobwebCarriesItsVelocity(Client client) throws Exception {
+        for (int start = 0; start < STARTS; start++) {
+            try (var f = client.fixture()) {
+                Vec3 turned = turnedMove(f, start);
+                PredictionResult stuck = f.tick(at(f).add(turned.scale(WEAVING_WEB)), true);
+                assertTrue(exact(stuck), "start " + start + ": " + describe(stuck));
+            }
         }
     }
 

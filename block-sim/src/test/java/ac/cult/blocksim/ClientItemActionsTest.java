@@ -33,6 +33,22 @@ class ClientItemActionsTest {
         }
     }
 
+    @Test void completionDoesNotConsumeAReplacedStackOrSpyglassWithAConsumableComponent() throws Exception {
+        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load(DataTables.VERSION),
+                (context, state, shape) -> true, new ConsumableBehavior(context -> {}));
+        for (boolean replace : new boolean[]{false, true}) {
+            var owner = player(replace ? "golden_apple" : "spyglass", 1, false);
+            owner.hand(Hand.MAIN_HAND).components(owner.hand(Hand.MAIN_HAND).components()
+                    .with("minecraft:consumable", JsonParser.parseString("{\"consume_seconds\":1}")));
+            owner.startUsingItem(Hand.MAIN_HAND, 20);
+            if (replace) owner.hand(Hand.MAIN_HAND, owner.hand(Hand.MAIN_HAND).copy());
+            var result = simulator.simulate(new SimAction.CompleteUse(), new SimInput(new World(state("air")), owner,
+                    new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty())));
+            assertNull(result.player().activeUse());
+            assertEquals(1, result.player().hand(Hand.MAIN_HAND).count());
+        }
+    }
+
     private static final DataTables DATA;
     private static final ItemRegistry ITEMS;
     private static final BlockSimulator SIM;
@@ -54,6 +70,24 @@ class ClientItemActionsTest {
     private static SimPlayer tridentFacts(SimPlayer player, boolean wet, float mainStrength, float offStrength) {
         return new SimPlayer(player.state(), player.inventory(), player.activeUse(), null, null, null,
                 new SimPlayer.TridentUse(wet, mainStrength, offStrength));
+    }
+
+    @Test void tridentChargingKeepsInventoryAndRefusesTheLastDurabilityPoint() {
+        for (boolean creative : new boolean[]{false, true}) for (int damage : new int[]{0, 248, 249, 250}) {
+            var owner = tridentFacts(player("trident", 1, creative), true, 1.5F, 0.0F);
+            owner.hand(Hand.MAIN_HAND).damage(damage);
+            var result = useAir(owner);
+            assertEquals(damage < 249 ? InteractionKind.CONSUME : InteractionKind.FAIL, result.interaction().kind());
+            assertEquals(damage < 249, result.player().activeUse() != null);
+            if (damage < 249) assertEquals(72000, result.player().activeUse().remainingTicks());
+            assertTrue(result.writes().isEmpty());
+            assertTrue(owner.hand(Hand.MAIN_HAND).matches(result.player().hand(Hand.MAIN_HAND)));
+            assertNull(owner.activeUse());
+        }
+        var owner = tridentFacts(player("trident", 1, false), true, 1.5F, 0.0F);
+        owner.hand(Hand.MAIN_HAND).damage(250);
+        owner.hand(Hand.MAIN_HAND).setComponent("minecraft:unbreakable", new NbtValue.Compound(Map.of()));
+        assertEquals(InteractionKind.CONSUME, useAir(owner).interaction().kind());
     }
 
     @Test void tridentChargingReadsTheUsedHandsFoldedEffectAndWetState() {
@@ -235,6 +269,23 @@ class ClientItemActionsTest {
         return SIM.simulate(new SimAction.UseOn(Hand.MAIN_HAND, new BlockHit(POS, Direction.UP, new Vec3(.5, 65, .5), false)),
             new SimInput(world, player, new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()), HolderSets.Overlay.EMPTY, client));
     }
+    @Test void mushroomPlacesOnSolidOrOverridingSupport() {
+        for (String item : new String[]{"brown_mushroom", "red_mushroom"}) {
+            var owner = player(item, 2, false);
+            var world = new World(state("stone"));
+            var placed = use(world, owner);
+            assertTrue(placed.interaction().consumesAction());
+            assertEquals(state(item), placed.writes().getFirst().newState());
+            assertEquals(1, placed.player().hand(Hand.MAIN_HAND).count());
+            world.states.put(POS, state("mycelium"));
+            assertTrue(use(world, owner).interaction().consumesAction());
+            world.states.put(POS, state("air"));
+            var rejected = use(world, owner);
+            assertFalse(rejected.interaction().consumesAction());
+            assertTrue(rejected.writes().isEmpty());
+            assertEquals(2, rejected.player().hand(Hand.MAIN_HAND).count());
+        }
+    }
 
     private static SimResult useAir(SimPlayer player) {
         return useAir(new World(state("air")), player);
@@ -242,6 +293,35 @@ class ClientItemActionsTest {
     private static SimResult useAir(World world, SimPlayer player) {
         return SIM.simulate(new SimAction.Use(Hand.MAIN_HAND), new SimInput(world, player, new SimCooldowns(0, Map.of()),
             MINING, BreakSession.State.initial(ITEMS.empty())));
+    }
+
+    @Test void equipmentReadsReceivedEnchantmentEffectsIncludingAnOmittedEffectsMap() {
+        var entries = new java.util.LinkedHashMap<String, com.google.gson.JsonElement>();
+        entries.put("test:ordinary", JsonParser.parseString("{}"));
+        entries.put("test:binding", JsonParser.parseString("{\"effects\":{\"minecraft:prevent_armor_change\":{}}}"));
+        var received = InteractionRegistries.defaults().withRegistry("enchantment", entries);
+        // Mutating the packet decoder's JSON after the boundary cannot change this snapshot.
+        entries.get("test:binding").getAsJsonObject().remove("effects");
+        var simulator = BlockSimulator.create(DATA, ITEMS, received, (context, state, shape) -> true,
+                new ConsumableBehavior(context -> { throw new AssertionError("Not a consumable"); }));
+        for (boolean creative : new boolean[]{false, true}) for (String enchantment : new String[]{"test:ordinary", "test:binding"})
+                for (int level : new int[]{0, 1, 255}) {
+            var owner = player("diamond_helmet", 1, creative);
+            var slots = new java.util.ArrayList<>(owner.inventory().slots());
+            var worn = ITEMS.stack("minecraft:iron_helmet", 1);
+            var levels = new com.google.gson.JsonObject(); levels.addProperty(enchantment, level);
+            worn.components(worn.components().with("minecraft:enchantments", levels));
+            slots.set(39, worn);
+            owner = new SimPlayer(owner.state(), new SimInventory(slots, 0, creative, ITEMS.empty()), null);
+            var result = simulator.simulate(new SimAction.Use(Hand.MAIN_HAND), new SimInput(new World(state("air")), owner,
+                    new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty())));
+            boolean locked = !creative && enchantment.equals("test:binding");
+            assertEquals(locked ? InteractionKind.FAIL : InteractionKind.SUCCESS, result.interaction().kind());
+            assertEquals(locked ? "minecraft:iron_helmet" : "minecraft:diamond_helmet", result.player().inventory().get(39).itemKey());
+            assertEquals(locked ? "minecraft:diamond_helmet" : "minecraft:iron_helmet", result.player().hand(Hand.MAIN_HAND).itemKey());
+            assertEquals("minecraft:iron_helmet", owner.inventory().get(39).itemKey());
+            assertTrue(result.writes().isEmpty());
+        }
     }
 
     @Test void cushionsNeedAnExposedSupportSurfaceAndDoNotPredictServerConsumption() {
@@ -409,6 +489,37 @@ class ClientItemActionsTest {
         assertEquals(InteractionKind.PASS, useAir(new World(state("lava")), owner).interaction().kind());
     }
 
+    @Test void thrownItemsConsumeOnlyInSurvivalAndKeepComponentCooldowns() {
+        for (boolean creative : new boolean[]{false, true}) for (String item : new String[]{"egg", "ender_pearl", "snowball", "experience_bottle", "wind_charge", "splash_potion", "lingering_potion"}) {
+            var result = useAir(player(item, 3, creative));
+            assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), item);
+            assertEquals(creative ? 3 : 2, result.player().hand(Hand.MAIN_HAND).count(), item);
+            assertNull(result.player().activeUse(), item);
+        }
+        var pearl = useAir(player("ender_pearl", 3, false));
+        assertTrue(pearl.cooldowns().isOnCooldown(pearl.player().hand(Hand.MAIN_HAND)));
+    }
+
+    @Test void rangedWeaponsRequireAmmunitionAndCrossbowFireworksMustBeHeld() {
+        for (String weapon : new String[]{"bow", "crossbow"}) {
+            assertEquals(InteractionKind.FAIL, useAir(player(weapon, 1, false)).interaction().kind());
+            assertEquals(72000, useAir(player(weapon, 1, true)).player().activeUse().remainingTicks());
+            var owner = player(weapon, 1, false);
+            owner.inventory().set(9, ITEMS.stack("minecraft:arrow", 3));
+            assertEquals(72000, useAir(owner).player().activeUse().remainingTicks());
+            owner.inventory().set(9, ITEMS.stack("minecraft:firework_rocket", 3));
+            assertEquals(InteractionKind.FAIL, useAir(owner).interaction().kind());
+            owner.hand(Hand.OFF_HAND, ITEMS.stack("minecraft:firework_rocket", 1));
+            assertEquals(weapon.equals("crossbow") ? InteractionKind.CONSUME : InteractionKind.FAIL, useAir(owner).interaction().kind());
+        }
+        var charged = player("crossbow", 1, false);
+        charged.hand(Hand.MAIN_HAND).components(charged.hand(Hand.MAIN_HAND).components().with("minecraft:charged_projectiles", JsonParser.parseString("[{\"id\":\"minecraft:arrow\"}]")));
+        var fired = useAir(charged);
+        assertEquals(InteractionKind.CONSUME, fired.interaction().kind());
+        assertNull(fired.player().activeUse());
+        assertEquals(charged.hand(Hand.MAIN_HAND).components(), fired.player().hand(Hand.MAIN_HAND).components());
+    }
+
     @Test void bundleAndSpyglassStartUseAndEmptyKnowledgeBooksStillConsumeOnFailure() {
         assertEquals(200, useAir(player("bundle", 1, false)).player().activeUse().remainingTicks());
         assertEquals(1200, useAir(player("spyglass", 1, false)).player().activeUse().remainingTicks());
@@ -530,6 +641,24 @@ class ClientItemActionsTest {
         owner.hand(Hand.MAIN_HAND).components(owner.hand(Hand.MAIN_HAND).components().with("minecraft:potion_contents",
             JsonParser.parseString("{\"potion\":\"minecraft:water\",\"custom_effects\":[{\"id\":\"minecraft:speed\"}]}")));
         assertTrue(use(new World(state("dirt")), owner).writes().isEmpty());
+    }
+
+    @Test void receivedTagsReplaceDefaultsWithoutAffectingOtherConnections() {
+        var owner = player("potion", 1, false);
+        owner.hand(Hand.MAIN_HAND).components(owner.hand(Hand.MAIN_HAND).components()
+            .with("minecraft:potion_contents", JsonParser.parseString("{\"potion\":\"minecraft:water\"}")));
+        var changed = HolderSets.Overlay.differingFrom(DATA, Map.of("block:minecraft:convertible_to_mud", Set.of("minecraft:stone")));
+        assertTrue(use(new World(state("dirt")), owner, Direction.UP, changed).writes().isEmpty());
+        assertEquals(state("mud"), use(new World(state("stone")), owner, Direction.UP, changed).writes().getFirst().newState());
+        assertEquals(state("mud"), use(new World(state("dirt")), owner).writes().getFirst().newState());
+        var cleared = new HolderSets.Overlay(Map.of("block:minecraft:convertible_to_mud", Set.of()));
+        assertTrue(use(new World(state("dirt")), owner, Direction.UP, cleared).writes().isEmpty());
+        assertTrue(use(new World(state("stone")), owner).writes().isEmpty());
+    }
+
+    @Test void debugStickAcknowledgesUseButDoesNotPredictTheServerPropertyCycle() {
+        var result = use(new World(state("oak_stairs")), player("debug_stick", 1, false));
+        assertEquals(InteractionKind.SUCCESS, result.interaction().kind()); assertTrue(result.writes().isEmpty());
     }
 
     @Test void brushUsesCollisionRayAndDoesNotStartBehindAnEntityOrOnANoncollidingOutline() {

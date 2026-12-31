@@ -41,6 +41,77 @@ class JavaShulkerBoxShoveCollisionTest {
     private static final double HALF_WIDTH = (double) (0.6F / 2.0F);
     private static final double EPSILON = 1.0E-7;
 
+    /**
+     * Stone at y=67 over a box at y=64: from progress 0.3F the shove's Entity#move clips at the ceiling, and its
+     * vertical collision zeroes the vertical velocity (26.1 Block#updateEntityMovementAfterFallOn, 26.3
+     * Entity#restituteMovementAfterCollisions), so the rider hovers there until the lid stops shoving.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_1", "V_26_3"})
+    void aShoveTheCeilingClipsStopsTheRidersFall(ClientVersion version) throws Exception {
+        Scenario ceiling = new Scenario(version, 16);
+        ceiling.stones.add(new BlockPos(0, FLOOR_Y + 3, 0));
+        ceiling.run();
+    }
+
+    /**
+     * A box facing down over a standing player shoves it down into the floor, where the shove's vertical collision
+     * below lands it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_1", "V_26_3"})
+    void aShulkerBoxFacingDownShovesItsRiderIntoTheFloor(ClientVersion version) throws Exception {
+        Scenario down = new Scenario(version, 13);
+        down.boxes.set(0, new Lid(new BlockPos(0, FLOOR_Y + 2, 0), "down"));
+        down.startY = FLOOR_Y;
+        down.run();
+    }
+
+    /**
+     * A box facing down over a player standing on the floor, or falling to 0.1016 above it where the first shove lands
+     * it: while the lid opens, whenever the packet's last Entity#move, the travel's or a shove's, collides below,
+     * Entity#onGround is true and a packet reporting it false on the listed ticks is rejected.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_26_1, 0, 0 1 2 3 4 5 6 7 8 9 10",
+        "V_26_3, 0, 0 1 2 3 4 8 9 10"
+    })
+    void aPlayerTheShoveLeavesOnTheFloorCannotReportItselfInTheAir(ClientVersion version, double height, String ticks)
+            throws Exception {
+        Scenario honest = downOntoTheFloor(version, height);
+        honest.run();
+        int grounded = 0;
+        // The lid opens over ticks 0 to 9; a client before 26.3 reports each tick's shoves in the next packet.
+        for (String each : ticks.split(" ")) {
+            int tick = Integer.parseInt(each);
+            if (!honest.grounds.get(tick)) continue;
+            Scenario fake = downOntoTheFloor(version, height);
+            fake.fake(tick, 0.0, 0.0);
+            fake.fakeOnGround = false;
+            PredictionResult result = fake.run();
+            assertNotNull(result);
+            assertTrue(!result.isExempt() && !result.getFlags().isEmpty(), tick + ": " + describe(result));
+            grounded++;
+        }
+        assertTrue(grounded > 0, "no grounded tick");
+    }
+
+    private static Scenario downOntoTheFloor(ClientVersion version, double height) {
+        Scenario down = new Scenario(version, 13);
+        down.boxes.set(0, new Lid(new BlockPos(0, FLOOR_Y + 2, 0), "down"));
+        down.startY = FLOOR_Y + height;
+        if (height > 0.0) {
+            down.startVelocityY = 0.0;
+            down.startOnGround = false;
+        }
+        return down;
+    }
+
     /** A sideways shove into a slab steps up onto it from the onGround the player's last Entity#move left. */
     @ParameterizedTest
     @EnumSource(
@@ -50,6 +121,18 @@ class JavaShulkerBoxShoveCollisionTest {
         Scenario step = sideways(version, FLOOR_Y, 9);
         step.slabs.add(new BlockPos(2, FLOOR_Y, 0));
         step.run();
+    }
+
+    /** A box at head height shoves a standing player sideways into the wall, where Entity#collide clips it. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_1", "V_26_3"})
+    void aHeadHeightSidewaysShoveMovesItsRiderIntoTheWall(ClientVersion version) throws Exception {
+        Scenario wall = sideways(version, FLOOR_Y + 1, 8);
+        wall.stones.add(new BlockPos(2, FLOOR_Y, 0));
+        wall.stones.add(new BlockPos(2, FLOOR_Y + 1, 0));
+        wall.run();
     }
 
     /**
@@ -63,6 +146,23 @@ class JavaShulkerBoxShoveCollisionTest {
         crouch.stones.add(new BlockPos(0, FLOOR_Y + 3, 0));
         crouch.shiftFrom = shiftFrom;
         crouch.run();
+    }
+
+    /**
+     * Level#tickBlockEntities ticks in the order LevelChunk#updateBlockEntityTicker added the block entities, not the
+     * order they started opening.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_1", "V_26_3"})
+    void boxesShoveTheirRiderInTheOrderTheyWerePlaced(ClientVersion version) throws Exception {
+        Scenario order = new Scenario(version, 6);
+        Lid placedFirst = new Lid(new BlockPos(1, FLOOR_Y, 0), "up");
+        placedFirst.openTick = 1;
+        order.boxes.add(0, placedFirst);
+        order.startX = 1.0;
+        order.run();
     }
 
     /**
@@ -82,6 +182,21 @@ class JavaShulkerBoxShoveCollisionTest {
         JavaTickFixture.assertRejected(result, "GroundSpoof");
     }
 
+    /**
+     * The landing of {@link #aLandingNoShoveReachesStillSetsOnGround} reported a little along the moving block's push
+     * axis: the possible shove holds the offset, but none reaches the travel's end, so the travel still sets
+     * Entity#onGround.
+     */
+    @Test
+    void aLandingReportedAlongThePushAxisStillSetsOnGround() throws Exception {
+        Scenario landing = landingUnderAPiston(5);
+        landing.fake(4, 0.005, 0.0);
+        landing.fakeOnGround = false;
+        PredictionResult result = landing.run();
+        assertNotNull(result);
+        JavaTickFixture.assertRejected(result, "GroundSpoof");
+    }
+
     private static Scenario landingUnderAPiston(int ticks) {
         Scenario landing = new Scenario(ClientVersion.V_26_3, ticks);
         landing.boxes.set(0, new Lid(new BlockPos(1, FLOOR_Y, 0), "up"));
@@ -91,6 +206,27 @@ class JavaShulkerBoxShoveCollisionTest {
         landing.piston = new BlockPos(-2, FLOOR_Y + 2, 0);
         landing.pistonTick = 4;
         return landing;
+    }
+
+    /**
+     * A player standing still 0.037 into the reach of a head-height box facing east sends no position while the lid
+     * opens. Before 26.3 Level#tickBlockEntities runs after LocalPlayer#sendPosition, so the last progress step's
+     * 0.11 shove reaches the packet after the client tick that took it, and every tick before that packet moves
+     * nothing; from 26.3 the shove's own tick sends it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void aStillPlayerReportsTheLastShoveOfAnOpeningLidAfterTheTickThatTookIt(ClientVersion version)
+            throws Exception {
+        Scenario still = new Scenario(version, 12);
+        still.boxes.set(0, new Lid(new BlockPos(0, FLOOR_Y + 1, 0), "east"));
+        still.startX = 2.2631072998047;
+        still.startY = FLOOR_Y;
+        still.silentWhileStill = true;
+        still.run();
+        assertTrue(still.silentTicks > 0, "no tick without a position");
     }
 
     /**

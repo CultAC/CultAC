@@ -79,6 +79,21 @@ class NatsTransportTest {
     }
 
     @Test
+    void theOptionsNameEveryServerAndRetryForever() {
+        NatsTransport transport = transport();
+        transport.start(CHANNELS, (channel, text) -> {});
+        Options options = opener.opened();
+        assertEquals(
+                List.of("nats://127.0.0.1:4222", "nats://127.0.0.2:4443"),
+                options.getServers().stream().map(Object::toString).toList());
+        assertEquals("user", new String(options.getUsernameChars()));
+        assertEquals("natspw", new String(options.getPasswordChars()));
+        assertEquals(-1, options.getMaxReconnect());
+        assertTrue(options.isNoEcho());
+        transport.close();
+    }
+
+    @Test
     void subscribesOnceOnConnectAndLogsTheUrlWithoutItsUserInfo() throws Exception {
         Dispatcher dispatcher = mock(Dispatcher.class);
         Connection connection = connection(dispatcher);
@@ -120,6 +135,19 @@ class NatsTransportTest {
         verify(connection).publish("cultac.0123abcd.p7", "é sent".getBytes(StandardCharsets.UTF_8));
         verify(connection, never()).publish("cultac.0123abcd.p7", "dropped".getBytes(StandardCharsets.UTF_8));
         transport.close();
+    }
+
+    @Test
+    void closingFlushesAndClosesTheConnection() throws Exception {
+        Connection connection = connection(mock(Dispatcher.class));
+        NatsTransport transport = transport();
+        transport.start(CHANNELS, (channel, text) -> {});
+        opener.event(connection, Events.CONNECTED);
+        transport.close();
+        verify(connection).flush(any());
+        verify(connection).close();
+        transport.close();
+        verify(connection).close();
     }
 
     @Test

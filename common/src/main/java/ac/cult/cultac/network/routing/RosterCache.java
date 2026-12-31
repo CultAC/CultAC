@@ -267,16 +267,6 @@ final class RosterCache {
         return players;
     }
 
-    /** Whether a live instance has {@code player} online. */
-    boolean lists(UUID player, long now) {
-        synchronized (peers) {
-            for (Peer peer : peers.values()) {
-                if (live(peer, now) && peer.players.containsKey(player)) return true;
-            }
-            return false;
-        }
-    }
-
     /** When {@code instance} was last heard from, or {@link Long#MIN_VALUE} when it is forgotten. */
     long heardAt(String instance, long now) {
         synchronized (peers) {

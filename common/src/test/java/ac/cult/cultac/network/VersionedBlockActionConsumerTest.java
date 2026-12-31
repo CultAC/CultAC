@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.SimAction;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.nbt.CanonicalSnbt;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.InteractionKind;
@@ -71,6 +72,45 @@ class VersionedBlockActionConsumerTest {
                         1e-12,
                         "Ignited TNT collision: " + protocol);
             }
+    }
+
+    @Test
+    void olderUseOnDoesNotInventRemaindersOrPreventTheNextPlacement() throws Exception {
+        for (int protocol : PROTOCOLS) {
+            try (var setup = new Setup(protocol)) {
+                var held = OfflineCultTestBootstrap.item("minecraft:stone", 1);
+                held.setComponent("minecraft:use_remainder", CanonicalSnbt.parse("{id:\"minecraft:bowl\",count:1}"));
+                held.setComponent("minecraft:use_cooldown", CanonicalSnbt.parse("{seconds:5.0f}"));
+                setup.fixture.player.getInventory().inventory.setHeldItem(held);
+                setup.apply(click(3, 63, 3), 0, 0);
+                assertEquals(
+                        protocol == 777 ? "minecraft:bowl" : "minecraft:air",
+                        setup.fixture.player.getInventory().getHeldItem().itemKey());
+                assertEquals(
+                        protocol == 777,
+                        !setup.fixture
+                                .player
+                                .checkManager
+                                .getCompensatedCooldown()
+                                .blockSimulatorSnapshot()
+                                .snapshot()
+                                .isEmpty());
+            }
+            try (var setup = new Setup(protocol)) {
+                var held = OfflineCultTestBootstrap.item("minecraft:stone", 2);
+                held.setComponent("minecraft:use_cooldown", CanonicalSnbt.parse("{seconds:5.0f}"));
+                setup.fixture.player.getInventory().inventory.setHeldItem(held);
+                setup.apply(click(3, 63, 3), 0, 0);
+                setup.apply(click(4, 63, 3), 0, 0);
+                assertEquals(
+                        protocol == 777 ? state("air") : state("stone"),
+                        setup.state(4, 64, 3),
+                        "Second placement: " + protocol);
+                assertEquals(
+                        protocol == 777 ? 1 : 0,
+                        setup.fixture.player.getInventory().getHeldItem().count());
+            }
+        }
     }
 
     @Test
@@ -196,6 +236,38 @@ class VersionedBlockActionConsumerTest {
                         "Adjacent bucket fluid: " + protocol);
                 assertEquals(
                         "minecraft:bucket", player.getInventory().getHeldItem().itemKey());
+            }
+    }
+
+    @Test
+    void oldHarvestedBerryOutlineMovesTheNextBucketFluidTarget() throws Exception {
+        for (int protocol : PROTOCOLS)
+            try (var setup = new Setup(protocol)) {
+                setup.block(3, 64, 3, REGISTRY.with(state("sweet_berry_bush"), "age", "3"));
+                setup.held("air", 0);
+                var player = setup.fixture.player;
+                player.x = 3.03;
+                player.y = 64;
+                player.z = 1.5;
+                setup.apply(
+                        new SimAction.UseOn(
+                                ac.cult.blocksim.interaction.Hand.MAIN_HAND,
+                                new BlockHit(
+                                        new ac.cult.blocksim.engine.BlockPos(3, 64, 3),
+                                        ac.cult.blocksim.engine.Direction.NORTH,
+                                        new ac.cult.blocksim.engine.Vec3(3.03, 64.75, 3),
+                                        false)),
+                        0,
+                        30);
+                assertEquals(protocol < 773 ? "1" : "3", REGISTRY.value(setup.state(3, 64, 3), "age"));
+                setup.held("water_bucket", 1);
+                setup.apply(new SimAction.Use(ac.cult.blocksim.interaction.Hand.MAIN_HAND), 0, 30);
+                assertEquals(
+                        .8888888955116272,
+                        player.compensatedWorld.getWaterFluidLevelAt(3, 64, protocol < 773 ? 4 : 2),
+                        1e-12,
+                        "Water at client ray target: " + protocol);
+                assertEquals(0, player.compensatedWorld.getWaterFluidLevelAt(3, 64, protocol < 773 ? 2 : 4), 1e-12);
             }
     }
 

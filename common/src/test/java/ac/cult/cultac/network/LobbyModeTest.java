@@ -8,12 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsC;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsG;
 import ac.cult.cultac.checks.impl.chat.ChatA;
 import ac.cult.cultac.checks.impl.chat.ChatB;
+import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.checks.impl.crash.CrashA;
 import ac.cult.cultac.checks.impl.crash.CrashC;
 import ac.cult.cultac.checks.impl.crash.CrashE;
@@ -23,21 +25,26 @@ import ac.cult.cultac.checks.impl.crash.CrashH;
 import ac.cult.cultac.checks.impl.crash.CrashI;
 import ac.cult.cultac.checks.impl.exploit.ExploitA;
 import ac.cult.cultac.checks.impl.exploit.ExploitB;
+import ac.cult.cultac.checks.impl.misc.SkinBlinker;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.LobbyListener;
 import ac.cult.cultac.manager.init.start.PacketManager;
+import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.player.ClientTickEndTimeout;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChat;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommandSigned;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundClientInformation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCommandSuggestion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundEditBook;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
@@ -48,19 +55,28 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundRenameItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSelectBundleItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.ChatVisibility;
+import ac.cult.cultac.protocol.value.ClientInformation;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.MainHand;
+import ac.cult.cultac.protocol.value.ParticleStatus;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.util.ReferenceCountUtil;
 import java.lang.management.ManagementFactory;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -69,7 +85,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.management.JMException;
 import javax.management.ObjectName;
 import org.junit.jupiter.api.Test;
@@ -308,6 +326,56 @@ class LobbyModeTest {
     }
 
     @Test
+    void aLobbyStartsWithItsCompanionAndEndsBeforeTheClientLeavesIt() throws Exception {
+        try (var n = new Network("lobby")) {
+            n.switchTo("lobby");
+            assertTrue(n.lobby.active());
+            Mockito.verify(n.connection.platform()).lobbyEntered();
+            n.startSwitch();
+            assertFalse(n.lobby.active());
+            n.finishSwitch("game");
+            assertFalse(n.lobby.active());
+            assertFalse(n.lobby.waiting());
+        }
+    }
+
+    @Test
+    void aSpawnTeleportBehindTheLoginIsAnsweredFirst() throws Exception {
+        try (var n = new Network("lobby")) {
+            ByteBuf teleport = n.f.fixture.id(ClientboundPackets.PLAYER_POSITION, "player_position");
+            Wire.writeVarInt(teleport, 7);
+            teleport.writeDouble(GROUND.x).writeDouble(GROUND.y).writeDouble(GROUND.z);
+            teleport.writeDouble(0).writeDouble(0).writeDouble(0);
+            teleport.writeFloat(0).writeFloat(0).writeInt(0);
+            n.answers = false;
+            n.behindLogin = teleport;
+            n.switchTo("lobby");
+            n.tickEnd();
+            assertTrue(n.lobby.waiting(), "the client has not answered its spawn teleport");
+            assertTrue(n.player.getSetbackTeleportUtil().awaitsClient());
+
+            n.answerToTeleport();
+            assertTrue(n.send(
+                    ServerboundPackets.ACCEPT_TELEPORTATION,
+                    new ServerboundAcceptTeleportation(7, new Vec3d(GROUND.x, GROUND.y, GROUND.z), 0, 0)));
+            n.answer();
+            n.poll();
+            n.tickEnd();
+            assertTrue(n.lobby.active());
+            assertFalse(n.player.getSetbackTeleportUtil().javaTeleports().hasWithheldJavaTeleport());
+        }
+    }
+
+    @Test
+    void withoutALobbyEveryRouteIsAsItWas() throws Exception {
+        try (var n = new Network()) {
+            n.switchTo("game");
+            for (var type : List.of(ServerboundPackets.MOVE_PLAYER, ServerboundPackets.CLIENT_TICK_END))
+                assertSame(n.connection.dispatcher().get(type), n.connection.route(type));
+        }
+    }
+
+    @Test
     void inALobbyNothingIsSimulatedFlaggedPingedOrTracked() throws Exception {
         try (var n = new Network("lobby")) {
             n.switchTo("lobby");
@@ -327,6 +395,18 @@ class LobbyModeTest {
             assertNull(n.connection.route(ClientboundPackets.FORGET_LEVEL_CHUNK));
             assertNull(n.connection.route(ClientboundPackets.ADD_ENTITY));
             assertNull(n.connection.route(ServerboundPackets.INTERACT));
+        }
+    }
+
+    @Test
+    void anUndecodedFramePassesAsItIs() throws Exception {
+        try (var n = new Network("lobby")) {
+            n.switchTo("lobby");
+            ByteBuf frame = n.f.fixture.id(ClientboundPackets.ADD_ENTITY, "add_entity");
+            frame.writeZero(3);
+            n.f.fixture.channel.writeOutbound(frame);
+            assertSame(frame, n.f.fixture.channel.readOutbound());
+            frame.release();
         }
     }
 
@@ -539,6 +619,61 @@ class LobbyModeTest {
     }
 
     @Test
+    void aLobbyVisitBuysNoTicks() throws Exception {
+        try (var n = new Network("lobby")) {
+            n.switchTo("lobby");
+            var timer = n.player.checkManager.getCheck(TimerCheck.class);
+            JavaTickFixture.setField(
+                    AbstractTimerCheck.class,
+                    timer,
+                    "timerBalanceRealTime",
+                    System.nanoTime() - TimeUnit.MINUTES.toNanos(10));
+            n.switchTo("game");
+            JavaTickFixture.floor(n.player);
+            SetbackFixtures.setLoaded(n.player.getSetbackTeleportUtil(), true);
+            n.f.place(GROUND, Vec3.ZERO);
+            for (int i = 0; i < 80; i++) n.tick(GROUND, true);
+            assertTrue(timer.violations > 0, "eighty ticks at once are too fast");
+        }
+    }
+
+    @Test
+    void aLongLobbyVisitTimesNobodyOut() throws Exception {
+        try (var n = new Network("lobby")) {
+            n.switchTo("lobby");
+            n.answers = false;
+            unansweredFor(n.player, TimeUnit.HOURS.toNanos(1));
+            n.poll();
+            n.switchTo("game");
+            n.player.pollData();
+            assertFalse(CultAPI.INSTANCE.getPlayerDataManager().isExemptUser(n.player.user));
+            assertTrue(n.f.fixture.channel.isOpen());
+        }
+    }
+
+    @Test
+    void aSkinChangedInALobbyIsNoSkinBlinker() throws Exception {
+        try (var n = new Network("lobby")) {
+            n.switchTo("game");
+            var check = n.player.checkManager.getListener(SkinBlinker.class);
+            skin(n, check, 127);
+            n.switchTo("lobby");
+            n.switchTo("game");
+            n.player.packetStateData.knownInput = new KnownInput(true, false, false, false, false, false, false);
+            skin(n, check, 126);
+            n.assertFlagged(SkinBlinker.class, 0);
+            skin(n, check, 127);
+            n.assertFlagged(SkinBlinker.class, 1);
+        }
+    }
+
+    private static void skin(Network n, SkinBlinker check, int parts) {
+        var packet = new ServerboundClientInformation(new ClientInformation(
+                "en_us", 8, ChatVisibility.FULL, true, parts, MainHand.RIGHT, false, true, ParticleStatus.ALL));
+        check.onClientInformation(n.f.event(ServerboundPackets.CLIENT_INFORMATION, packet), n.player, packet);
+    }
+
+    @Test
     void aSneakReleasedInALobbyIsNoDuplicate() throws Exception {
         try (var n = new Network("lobby")) {
             n.switchTo("game");
@@ -556,6 +691,79 @@ class LobbyModeTest {
     }
 
     @Test
+    void aLongLobbyVisitClosesNoTick() throws Exception {
+        try (var n = new Network("lobby")) {
+            n.switchTo("lobby");
+            var timeout = n.player.clientTickEndTimeout;
+            JavaTickFixture.setField(ClientTickEndTimeout.class, timeout, "active", true);
+            JavaTickFixture.setField(
+                    ClientTickEndTimeout.class,
+                    timeout,
+                    "lastTickEndNanos",
+                    System.nanoTime() - TimeUnit.MINUTES.toNanos(10));
+            n.switchTo("game");
+            var ticks = new AtomicInteger();
+            n.move(GROUND, true);
+            n.connection.afterClientTick(ticks::incrementAndGet);
+            assertEquals(0, ticks.get());
+            timeout.poll(System.nanoTime());
+            timeout.poll(System.nanoTime());
+            assertEquals(0, ticks.get());
+        }
+    }
+
+    @Test
+    void noReachDeadlineRunsInALobby() throws Exception {
+        try (var n = new Network("lobby")) {
+            n.switchTo("game");
+            n.settle();
+            n.tick(GROUND, true);
+            assertTrue(awaitsReachTick(n), "a checked player's reach ticks have a deadline");
+            n.switchTo("lobby");
+            for (int i = 0; i < 3; i++) n.tick(GROUND, true);
+            assertFalse(awaitsReachTick(n));
+            n.switchTo("game");
+            n.settle();
+            assertTrue(awaitsReachTick(n));
+        }
+    }
+
+    private static boolean awaitsReachTick(Network n) throws Exception {
+        Field deadline = FairReach.class.getDeclaredField("tickEndTask");
+        deadline.setAccessible(true);
+        var task = (Future<?>) deadline.get(n.player.checkManager.getFairReach());
+        return task != null && !task.isDone();
+    }
+
+    private static void unansweredFor(CultPlayer player, long nanos) throws Exception {
+        for (String name : List.of("playerClockAtLeast", "pingsHeldAt")) {
+            Field field = CultPlayer.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setLong(player, System.nanoTime() - nanos);
+        }
+    }
+
+    @Test
+    void aLateCompanionStartsALobbyAtATickEndAndASilentOneAtTheNextLoginNone() throws Exception {
+        try (var n = new Network()) {
+            n.switchTo("hub");
+            n.settle();
+            n.tick(GROUND, true);
+            n.move(GROUND, true);
+            n.lobby.announced();
+            assertTrue(n.lobby.waiting());
+            assertFalse(n.lobby.active(), "a tick in progress is checked to its end");
+            n.tickEnd();
+            assertTrue(n.lobby.active());
+            n.lobby.announced();
+            assertTrue(n.lobby.active());
+            n.switchTo("hub");
+            assertFalse(n.lobby.active());
+            assertFalse(n.lobby.waiting());
+        }
+    }
+
+    @Test
     void anAwaitedSetbackHoldsTheLobbyBack() throws Exception {
         try (var n = new Network()) {
             n.switchTo("hub");
@@ -567,6 +775,47 @@ class LobbyModeTest {
             n.lobby.announced();
             n.poll();
             n.tickEnd();
+            assertFalse(n.lobby.active());
+        }
+    }
+
+    @Test
+    void aCompanionStartsALobbyAndOnlyForTheServerTheClientIsOn() throws Exception {
+        try (var n = new Network()) {
+            n.switchTo("hub");
+            n.lobby.announced();
+            assertFalse(n.lobby.active());
+            n.tickEnd();
+            assertTrue(n.lobby.active());
+            n.switchTo("game");
+            assertFalse(n.lobby.active());
+            n.tickEnd();
+            assertFalse(n.lobby.active());
+        }
+    }
+
+    @Test
+    void anAnnouncementBetweenServersCountsForNone() throws Exception {
+        try (var n = new Network()) {
+            n.switchTo("hub");
+            n.startSwitch();
+            n.lobby.announced();
+            n.finishSwitch("game");
+            n.tickEnd();
+            assertFalse(n.lobby.active());
+            assertFalse(n.lobby.waiting());
+        }
+    }
+
+    @Test
+    void anEntryQueuedForATickEndIsForgottenAtASwitch() throws Exception {
+        try (var n = new Network()) {
+            n.switchTo("hub");
+            n.lobby.announced();
+            assertTrue(n.lobby.waiting());
+            n.switchTo("game");
+            n.settle();
+            n.tick(GROUND, true);
             assertFalse(n.lobby.active());
         }
     }
@@ -620,9 +869,7 @@ class LobbyModeTest {
         Map<String, Long> held = new TreeMap<>();
         for (String line : histogram.split("\n")) {
             String[] row = line.trim().split("\\s+");
-            // A mock keeps each of its invocations.
-            if (row.length > 3 && row[3].contains("ac.cult.") && !row[3].contains("MockitoMock"))
-                held.put(row[3], Long.parseLong(row[1]));
+            if (row.length > 3 && row[3].contains("ac.cult.")) held.put(row[3], Long.parseLong(row[1]));
         }
         return held;
     }

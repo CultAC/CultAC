@@ -85,6 +85,46 @@ class JavaSneakDismountOntoBoatTest {
         assertRejected(walkOnBoat(0.0), "NoSneakSlow");
     }
 
+    /**
+     * A start no walking tick produced, as a teleport's, with the feet under the boat's top: the crouching box overlaps
+     * the boat and LocalPlayer#aiStep does not crouch it.
+     */
+    @Test
+    void walkingFromJustUnderABoatsTopIsNotSlowed() throws Exception {
+        PredictionResult result = walkOnBoat(1.0E-9);
+        assertTrue(exact(result), describe(result));
+    }
+
+    /**
+     * Entity#collide on a walking tick lands the player on the top of a boat its feet end under by up to 1.0E-7
+     * (VoxelShape#collideX), so a client that stays under a still boat's top crouches on the next tick.
+     */
+    @Test
+    void keepingFeetJustUnderAStillBoatsTopIsRejected() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, BOAT_ON_FLOOR, 0, 0, 0);
+            Vec3 start = BOAT_ON_FLOOR.add(0.0, BOAT_HEIGHT - 1.0E-9, 0.0);
+            standOnBoat(f, start);
+            fast(f);
+            Vec3 input = ClientMoveInput.of(f, SNEAK_FORWARD, 1.0F, FAST, 0.0F);
+            Vec3 first = start.add(input.x, 0.0, input.z);
+            assertTrue(exact(f.tick(first, true)));
+            f.input(SNEAK_LEFT);
+            Vec3 left = ClientMoveInput.of(f, SNEAK_LEFT, 1.0F, FAST, 0.0F);
+            assertRejected(f.tick(first.add(left.x, 0.0, input.z * FRICTION), true), "NoSneakSlow");
+        }
+    }
+
+    /**
+     * A boat synced sideways each tick keeps its top where Entity#collide landed the player, so feet held under that
+     * top still leave the crouching pose fitting.
+     */
+    @Test
+    void keepingFeetJustUnderTheTopOfABoatSyncedSidewaysIsRejected() throws Exception {
+        assertEachLaterTickRejected(new Vec3(0.1, 0.0, 0.0), true);
+        assertEachLaterTickRejected(new Vec3(0.1, 0.0, 0.0), false);
+    }
+
     /** A boat synced down each tick lowers its top away from the player, so the crouching pose still fits. */
     @Test
     void keepingFeetJustUnderTheTopOfABoatSyncedDownIsRejected() throws Exception {
@@ -105,6 +145,48 @@ class JavaSneakDismountOntoBoatTest {
     @Test
     void walkingOnABoatThatStayedIsSlowed() throws Exception {
         assertRejected(walkWhileBoatRises(0.0), "NoSneakSlow");
+    }
+
+    /**
+     * A boat beside the player, its top a rounding error over the floor, slides under the player after the player's
+     * tick. Entity#collide did not meet that top, so the crouching box overlaps the boat and LocalPlayer#aiStep does
+     * not crouch it; that tick lands the player on the top and the next one crouches.
+     */
+    @Test
+    void walkingWhereABoatSlidUnderThePlayerIsNotSlowedForOneTick() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 start = BOAT_ON_FLOOR;
+            Vec3 beside = start.add(1.0875, 1.0E-9 - BOAT_HEIGHT, 0.0);
+            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, beside, 0, 0, 0);
+            standOnBoat(f, start);
+            fast(f);
+            Vec3 slowed = ClientMoveInput.of(f, SNEAK_FORWARD, 0.3F, FAST, 0.0F);
+            Vec3 first = start.add(slowed.x, 0.0, slowed.z);
+            assertTrue(exact(f.tick(first, true)));
+            f.pongThrough(positionSyncAfterPing(f, new Vec3(start.x, beside.y, beside.z)));
+            double vz = slowed.z * FRICTION + slowed.z;
+            Vec3 second = first.add(0.0, 0.0, vz);
+            assertTrue(exact(f.tick(second, true)));
+            f.input(SNEAK_LEFT);
+            Vec3 left = ClientMoveInput.of(f, SNEAK_LEFT, 1.0F, FAST, 0.0F);
+            vz *= FRICTION;
+            Vec3 third = new Vec3(second.x + left.x, beside.y + BOAT_HEIGHT, second.z + vz);
+            PredictionResult unslowed = f.tick(third, true);
+            assertTrue(exact(unslowed), describe(unslowed));
+            Vec3 fourth = third.add(left.x * FRICTION + left.x, 0.0, vz * FRICTION);
+            assertRejected(f.tick(fourth, true), "NoSneakSlow");
+        }
+    }
+
+    /**
+     * Entity#collectCandidateStepUpHeights rounds a step's height to float, so a step onto a boat whose top lies
+     * between two floats ends the player inside the boat: the crouching pose is unfit on the next tick, whose collision
+     * then lands the player on the top.
+     */
+    @Test
+    void walkingAfterAStepThatEndsUnderABoatsTopIsNotSlowed() throws Exception {
+        PredictionResult result = walkAfterSteppingOnto(0.08576431272879D);
+        assertTrue(exact(result), describe(result));
     }
 
     @Test

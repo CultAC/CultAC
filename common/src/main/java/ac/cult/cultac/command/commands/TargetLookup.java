@@ -67,8 +67,7 @@ final class TargetLookup {
         return CompletableFuture.completedFuture(new Outcome(target, null));
     }
 
-    /** The UUID {@code input} writes in full, dashed or not; null for anything else. */
-    static @Nullable UUID uuid(String input) {
+    private static @Nullable UUID uuid(String input) {
         if (DASHED.matcher(input).matches()) return UUID.fromString(input);
         if (PLAIN.matcher(input).matches()) {
             return new UUID(

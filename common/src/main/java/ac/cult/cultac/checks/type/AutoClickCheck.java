@@ -257,6 +257,7 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
                 lastDiggingAction = action.action();
                 break;
             default:
+                lastDiggingAction = action.action();
                 break;
         }
     }

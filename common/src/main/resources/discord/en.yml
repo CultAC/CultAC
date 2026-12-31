@@ -30,18 +30,6 @@ violation-content:
     - "**TPS**: `%tps%`"
     - "**Server**: `%server%`"
     - "**World**: `%world% (%world_type%)`"
-# The message for a ban Gladiator sends: these lines, then those of violation-content without the check. %ban_group%,
-# what the player is banned for.
-ban-title: "%player% was banned by Gladiator"
-ban-content:
-    - "**Banned for**: `%ban_group%`"
-# The message when the ban command failed; %ban_error%, why.
-ban-failed-title: "%player% could not be banned"
-ban-failed-content:
-    - "**Reason it failed**: `%ban_error%`"
-    - "**Should be banned for**: `%ban_group%`"
-ban-replay-link: "Watch replay"
-ban-page-link: "Player page"
 
 # Schema markers — see header comment in config.yml.
 config-flavor: V2

@@ -59,6 +59,21 @@ class JavaLandingVelocityTest {
         }
     }
 
+    /** A client falls through lava onto slime at one of two speeds; each bounces with its own. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aSlimeBounceInLavaHoldsTheClientsOwnFall(ClientVersion version) throws Exception {
+        for (double fall : FALLS) {
+            try (var f = landInLava(version, BlockIds.SLIME_BLOCK.defaultState())) {
+                double y = LEDGE + bounce(version, fall) * 0.5 - 0.02;
+                PredictionResult result = f.tick(new Vec3(0.5, y, 0.5), false);
+                assertTrue(exact(result), fall + " " + describe(result));
+            }
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,

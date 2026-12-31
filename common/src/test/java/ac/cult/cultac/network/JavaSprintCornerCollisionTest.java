@@ -5,18 +5,30 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.sprint.SprintE;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.CollideAxisData;
+import ac.cult.cultac.utils.data.CollideAxisData.CollideResult;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -33,6 +45,10 @@ class JavaSprintCornerCollisionTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
     private static final ServerboundPlayerInput STILL =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD_RIGHT_SPRINT =
+            new ServerboundPlayerInput(true, false, false, true, false, false, true);
     private static final float CANONICAL = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
     // LivingEntity#travelInAir's ground friction.
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
@@ -166,6 +182,203 @@ class JavaSprintCornerCollisionTest {
     }
 
     /**
+     * A 26.3 client sprinting forward at yaw -632.1592 meets a wall at z = 9982 with the collided movement (-0.2631,
+     * -0.0065), 3.6 degrees from its reported forward key: a minor collision. The engine state is a real client's
+     * move, where entity push allows starting velocities from which the forward key reaches the move, though the
+     * closest trace's does not.
+     */
+    @Test
+    void aMinorCollisionWithTheReportedKeysKeepsTheSprintFromAnyAcceptedStart() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.input(SPRINT);
+            Vec3 target = new Vec3(-0.2630985389369016, 0.0, -0.006483230190497125);
+            PredictionResult result = collision(
+                    f,
+                    -632.1592F,
+                    0.13000001F,
+                    new Vec3(-0.17051271645420168, -0.0784000015258789, -0.0028061151376537375),
+                    new SimpleCollisionBox(
+                            -0.17056841797648192,
+                            -0.0784000015258789,
+                            -0.07071067811865477,
+                            -0.029147061739172392,
+                            -0.0784000015258789,
+                            0.07071067811865477,
+                            false),
+                    target,
+                    new CollideResult(false, target.x),
+                    new CollideResult(true, target.z, -1));
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(result));
+        }
+    }
+
+    /**
+     * A client sprint-jumps at yaw -45 with W into a wall at x + 0.0084, a hard collision at 45 degrees, and reports
+     * W+D, which would point along the wall. From the only accepted start, x = -0.01, W+D never reaches the wall, so
+     * the reported keys cannot have made the move and W's hard collision stands.
+     */
+    @Test
+    void reportedKeysThatCannotReachTheMoveDoNotMakeItMinor() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.input(FORWARD_RIGHT_SPRINT);
+            Vec3 start = new Vec3(-0.01, -0.0784000015258789, 0.2);
+            Vec3 target = new Vec3(0.0, -0.0784000015258789, 0.2 + 0.026F * Math.sqrt(0.5));
+            PredictionResult result = collision(
+                    f,
+                    -45.0F,
+                    0.026F,
+                    start,
+                    new SimpleCollisionBox(start.x, start.y, start.z, start.x, start.y, start.z, false),
+                    target,
+                    new CollideResult(true, target.x, 1),
+                    new CollideResult(false, target.z));
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(result));
+        }
+    }
+
+    /**
+     * A 1.21.11 client walks forward at yaw -18.68424, still sprinting, and a wall at +X clips its move to (0.04996,
+     * 0.26476). LocalPlayer#isHorizontalCollisionMinor divides the dot product by the length of the input that
+     * Mth.sin and Mth.cos give, 0.99997 at this yaw, so the angle is 7.9962 degrees: minor, and the client keeps the
+     * sprint. The engine state is a real client's move.
+     */
+    @Test
+    void aMinorCollisionMeasuresTheAngleWithTheSineTablesInputLength() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            f.input(FORWARD);
+            Vec3 start = new Vec3(0.040633049108459114, -0.0784000015258789, 0.1440767104512006);
+            Vec3 target = new Vec3(0.04996279180568308, 0.0, 0.26476004861785896);
+            PredictionResult result = collision(
+                    f,
+                    -18.68424F,
+                    0.13000001F,
+                    start,
+                    point(start),
+                    target,
+                    new CollideResult(true, target.x, 1),
+                    new CollideResult(false, target.z));
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(result));
+
+            // The same wall clipping the move to x = 0.0499 leaves it 8.009 degrees from the input: hard.
+            Vec3 wider = new Vec3(0.0499, 0.0, target.z);
+            PredictionResult hard = collision(
+                    f,
+                    -18.68424F,
+                    0.13000001F,
+                    start,
+                    point(start),
+                    wider,
+                    new CollideResult(true, wider.x, 1),
+                    new CollideResult(false, wider.z));
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(hard));
+        }
+    }
+
+    /**
+     * A 1.21.11 client sprints forward at yaw -154.49982 and lands with the move (-0.000725, -0.0469, -0.0458), on a
+     * wall at x - 0.000725. Two starting velocities reproduce it: from x = -0.0208 the wall clips the move at 25
+     * degrees from the forward key, a hard collision, while from x = -0.0115, the last move's x times air friction, the
+     * forward key reaches the move with its attempted X on the wall face, so Entity#move sees no change on X and leaves
+     * horizontalCollision false, and LocalPlayer#shouldStopRunSprinting keeps the sprint. A move ending at
+     * x = -0.000526, off the face, collided on X from neither start.
+     */
+    @Test
+    void aCollisionOnlyOneAcceptedStartingVelocityMeetsIsNotHard() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            f.input(SPRINT);
+            Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
+            Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
+            Vec3 free = new Vec3(-0.011497459838345516, -0.46085035948982567, -0.0228242643455535);
+            CollideResult wall = new CollideResult(true, target.x, -1);
+            CollideResult alongZ = new CollideResult(false, target.z);
+            Vec3 offFace = new Vec3(-5.261263668216998E-4, target.y, target.z);
+
+            assertEquals(
+                    DesyncStatus.FALSE,
+                    ClientHorizontalCollision.hard(
+                            collision(f, -154.49982F, 0.026F, clipped, point(clipped), offFace, wall, alongZ)));
+            assertEquals(
+                    DesyncStatus.TRUE,
+                    ClientHorizontalCollision.hard(
+                            collision(f, -154.49982F, 0.026F, clipped, point(clipped), target, wall, alongZ)));
+
+            List<PredictionResult> realities = new ArrayList<>();
+            PredictionResult selected =
+                    collision(f, -154.49982F, 0.026F, clipped, point(clipped), target, wall, alongZ, realities);
+            PredictionResult unclipped = collision(
+                    f,
+                    -154.49982F,
+                    0.026F,
+                    free,
+                    point(free),
+                    target,
+                    new CollideResult(false, target.x),
+                    alongZ,
+                    realities);
+            realities.add(unclipped);
+            realities.add(selected);
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(selected));
+
+            unclipped.setFlagSeverity(1.0);
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(selected));
+        }
+    }
+
+    /**
+     * Sprinting into a wall, a second accepted starting velocity that meets the same wall at a wide angle keeps the
+     * collision hard.
+     */
+    @Test
+    void aCollisionEveryAcceptedStartingVelocityMeetsStaysHard() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            f.input(SPRINT);
+            Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
+            Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
+            Vec3 slower = new Vec3(-0.015, -0.46085035948982184, -0.0228242643455535);
+            CollideResult wall = new CollideResult(true, target.x, -1);
+            CollideResult alongZ = new CollideResult(false, target.z);
+            List<PredictionResult> realities = new ArrayList<>();
+            PredictionResult selected =
+                    collision(f, -154.49982F, 0.026F, clipped, point(clipped), target, wall, alongZ, realities);
+            realities.add(collision(f, -154.49982F, 0.026F, slower, point(slower), target, wall, alongZ, realities));
+            realities.add(selected);
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(selected));
+        }
+    }
+
+    /**
+     * Keep-sprint into a wall after an accepted tick skip: a zero-flag tick-skip start, or one without a trace, that
+     * reaches the move without the wall leaves the hard collision of the selected start standing.
+     */
+    @Test
+    void aTickSkipOrUntracedStartDoesNotSoftenAHardCollision() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+            f.input(SPRINT);
+            Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
+            Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
+            CollideResult wall = new CollideResult(true, target.x, -1);
+            CollideResult alongZ = new CollideResult(false, target.z);
+            CollideResult free = new CollideResult(false, target.x);
+            List<PredictionResult> realities = new ArrayList<>();
+            PredictionResult selected =
+                    collision(f, -154.49982F, 0.026F, clipped, point(clipped), target, wall, alongZ, realities);
+            PredictionResult tickSkip =
+                    collision(f, -154.49982F, 0.026F, Vec3.ZERO, point(Vec3.ZERO), target, free, alongZ, realities);
+            tickSkip.getInitialStartingVel().setTickSkip(true);
+            PredictionResult untraced =
+                    collision(f, -154.49982F, 0.026F, Vec3.ZERO, point(Vec3.ZERO), target, free, alongZ, realities);
+            doReturn(null).when(untraced.getValidMovements()).getClosestTrace();
+            realities.add(tickSkip);
+            realities.add(untraced);
+            realities.add(selected);
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(selected));
+
+            tickSkip.getInitialStartingVel().setTickSkip(false);
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(selected));
+        }
+    }
+
+    /**
      * A 1.21.11 client in a sweet berry bush sprint-jumps into the wall at z = -84 at its recorded coordinates. The
      * bush scales each move by (0.8, 0.75, 0.8) and zeroes deltaMovement after it. The collided movement (0.0090,
      * 0.0540) lies 7.46 degrees from the forward input at yaw 1438.0403, a minor collision, so the client keeps
@@ -235,6 +448,50 @@ class JavaSprintCornerCollisionTest {
             assertTrue(exact(kept), describe(kept));
             assertEquals(1.0, c.sprintE.violations);
         }
+    }
+
+    private static SimpleCollisionBox point(Vec3 start) {
+        return new SimpleCollisionBox(start.x, start.y, start.z, start.x, start.y, start.z, false);
+    }
+
+    /** A move from the closest starting movement {@code closest}, accepted from any start within {@code starts}. */
+    private static PredictionResult collision(
+            JavaTickFixture f,
+            float yaw,
+            float inputRadius,
+            Vec3 closest,
+            SimpleCollisionBox starts,
+            Vec3 target,
+            CollideResult x,
+            CollideResult z) {
+        return collision(f, yaw, inputRadius, closest, starts, target, x, z, List.of());
+    }
+
+    /** {@link #collision} as one of {@code realities}, the zero-flag results of the same move. */
+    private static PredictionResult collision(
+            JavaTickFixture f,
+            float yaw,
+            float inputRadius,
+            Vec3 closest,
+            SimpleCollisionBox starts,
+            Vec3 target,
+            CollideResult x,
+            CollideResult z,
+            List<PredictionResult> realities) {
+        SimulationContext context = mock(SimulationContext.class);
+        doReturn(yaw).when(context).getXRot();
+        doReturn((double) inputRadius).when(context).getHorizontalInputRadius(any(), any());
+        ValidMovements valid = mock(ValidMovements.class);
+        doReturn(new MovementTrace(new PredVector(closest), Vec3.ZERO, Vec3.ZERO, closest, closest))
+                .when(valid)
+                .getClosestTrace();
+        doReturn(starts).when(valid).getCollisionIgnoredMaxStartingVelExtents();
+        PredictionResult result =
+                new PredictionResult(f.player, new PredVector(closest), context, target, null, realities, realities);
+        result.setValidMovements(valid);
+        result.setCollideAxisData(new CollideAxisData(
+                x, new CollideResult(false, 0.0), new CollideResult(true, 0.0), z, List.of()));
+        return result;
     }
 
     /** Sprint-jumps forward into the corner of a raised floor and lands touching the wall at z = 166. */

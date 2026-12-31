@@ -743,15 +743,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // After the boundary above, which can open the buffer for this root.
         boolean canMove = vehicles.canServerPlayerVehicleBeLocalAuthoritativeForMovementPacket(fromClientTick)
                 || (fromClientTick && vehicles.isVehicleSwitchBufferActiveFor(root));
-        // A removal the client has not handled leaves it driving, and the seat it keeps is where these moves end.
-        boolean drivesRemoved = fromClientTick && vehicles.drivesRemovedVehicle(root);
         TeleportAcceptData teleport = setbacks.vehicleTeleports()
                 .checkVehicleTeleportQueue(
                         root == null ? null : root.getEntityId(), newPos.x, newPos.y, newPos.z, paired);
         // LocalPlayer#tick sends a vehicle's move only for the root of the ride, which a display under it is instead.
         boolean ownMove = fromClientTick
                 && root != null
-                && (drivesRemoved || canMove && !vehicles.movesReplacedVehicle(root))
+                && canMove
                 && !teleport.isTeleport()
                 && !player.compensatedEntities.displays.carrySelfUntracked();
         boolean tickMove = ownMove && vehicles.steersWithItem(root);
@@ -875,7 +873,6 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 boolean onGround = correctedOnGround != null
                         ? correctedOnGround
                         : clientReportsOnGround ? packet.onGround() : root.onGround;
-                Vec3 correctedEnd = runner.takeCorrectedEnd();
                 if (setbackBlocksVehicleMovement(player)) {
                     if (clientReportsOnGround) state.withheldVehicleGround = packet.onGround();
                     if (ranTick && root.isBoat()) player.boatData.turnWithheld(root);
@@ -899,13 +896,6 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.z = z;
                     return;
                 }
-                if (correctedEnd != null) {
-                    newPos = correctedEnd;
-                    player.x = newPos.x;
-                    player.y = newPos.y;
-                    player.z = newPos.z;
-                    packet = correctEndClaim(event, player, packet, newPos);
-                }
                 if (!Float.isNaN(correctedYaw)) {
                     // The boat's yaw is the one AbstractBoat#controlBoat turned it to, which the next tick turns on.
                     yaw = correctedYaw;
@@ -926,14 +916,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         }
 
         player.checkManager.dispatchReceiveHandlers(event);
-        // The server would apply a removed vehicle's move, or an answer from another, to the one it has the player on.
+        // The server would apply an answer from another vehicle to the one it has the player on.
         Integer serverVehicle = vehicles.serverPlayerVehicle;
-        boolean answersFromAnother = teleport.isTeleport()
+        if (teleport.isTeleport()
                 && !player.isDisabled()
                 && root != null
-                && (serverVehicle == null || serverVehicle != root.getEntityId());
-        if (drivesRemoved) vehicles.removedVehicleMoved();
-        if (drivesRemoved || answersFromAnother) {
+                && (serverVehicle == null || serverVehicle != root.getEntityId())) {
             event.setCancelled(true);
         }
     }
@@ -968,17 +956,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.checkManager.getCheck(VehicleTimer.class).onMoveVehicle(event, player, packet);
         event.setCancelled(true);
         state.markVehicleMove(false);
-        boolean replaced = player.compensatedEntities.vehicles.movesReplacedVehicle(root);
         // forceResyncVehicleSwitchBuffer can start the setback the second test reads.
-        if (!replaced && !setbackBlocksVehicleMovement(player)) {
+        if (!setbackBlocksVehicleMovement(player)) {
             player.compensatedEntities.vehicles.forceResyncVehicleSwitchBuffer(
                     root, "vehicle-switch-buffer-invalid-packet");
         }
-        // The client moves its vehicle until it handles the removal the server sent.
-        boolean beforeRemoval = fromClientTick
-                && root != null
-                && (replaced || player.compensatedEntities.vehicles.stillControls(root));
-        if (!beforeRemoval && (!setbackBlocksVehicleMovement(player) || !fromClientTick)) {
+        if (!setbackBlocksVehicleMovement(player) || !fromClientTick) {
             player.checkManager.getCheck(BadPacketsVehicle.class).handleInvalidVehiclePacket(fromClientTick);
         }
         if (fromClientTick) {
@@ -999,7 +982,6 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         VehicleTeleportData vehicleTeleportData = teleportData.getVehicleTeleportData();
         if (vehicleTeleportData != null && vehicleTeleportData.getEntityId() == packetRoot.getEntityId()) {
             player.checkManager.getListener(VehiclePredictionRunner.class).dropZeroVerticalCarry();
-            player.packetEntityReplication.teleportAnswered(packetRoot, vehicleTeleportData.getTransaction());
             Runnable apply = () -> player.compensatedEntities.vehicles.applyAcceptedVehicleTeleportEntityState(
                     vehicleTeleportData.getEntityId(),
                     vehicleTeleportData.getPosition(),
@@ -1030,12 +1012,6 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 if (horseOnGround != null || airborne) {
                     player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(onGround));
                 }
-            }
-            if (!player.isBedrockMovement()
-                    && packetRoot == player.compensatedEntities.getSelf().getRiding()) {
-                player.checkManager
-                        .getSimulationProcessor()
-                        .keepSlimeLaunches(packetRoot.getPossibleMovementCollisionBoxes());
             }
             player.compensatedEntities.vehicles.itemSteeredStates().always(packetRoot, () -> {
                 if (player.compensatedEntities.vehicles.moveVehicleSnaps(packetRoot, position)) {
@@ -1074,19 +1050,6 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 || !player.checkManager.getCheck(VehicleOffset.class).shouldModifyPackets()) return packet;
         ServerboundMoveVehicle corrected = new ServerboundMoveVehicle(
                 packet.position(), yaw, packet.pitch(), packet.onGround(), packet.hasOnGround());
-        event.replace(corrected);
-        return corrected;
-    }
-
-    /** Forwards {@code packet} with the place the root's own move ended at; the packet sent on. */
-    private static ServerboundMoveVehicle correctEndClaim(
-            PacketReceiveEvent<ServerboundMoveVehicle> event,
-            CultPlayer player,
-            ServerboundMoveVehicle packet,
-            Vec3 end) {
-        if (!player.checkManager.getCheck(VehicleOffset.class).shouldModifyPackets()) return packet;
-        ServerboundMoveVehicle corrected = new ServerboundMoveVehicle(
-                new Vec3d(end.x, end.y, end.z), packet.yaw(), packet.pitch(), packet.onGround(), packet.hasOnGround());
         event.replace(corrected);
         return corrected;
     }

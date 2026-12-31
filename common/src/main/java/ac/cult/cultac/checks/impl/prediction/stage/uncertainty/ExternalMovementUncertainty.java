@@ -35,44 +35,6 @@ public final class ExternalMovementUncertainty {
                 && !pushes.isShulkerBoxShoveBeforeTravel();
     }
 
-    /** The part of the position-only move that follows the travel and Player#updatePlayerPose, from 26.3. */
-    public static Vec3 shoveAfterTravel(CultPlayer player, PredictionResult result) {
-        SimulationContext context = result.getSimulationContext();
-        PistonPushes pushes =
-                context.getWorldData() == null ? null : context.getWorldData().getPistonPushes();
-        if (pushes == null || !pushesFollowTravel(player, pushes)) return Vec3.ZERO;
-        Vec3 delta = result.getPositionOnlyDelta();
-        MovementTrace trace = result.getValidMovements() == null
-                ? null
-                : result.getValidMovements().getClosestTrace();
-        if (trace == null) return delta;
-        return Riptide.lifted(context, trace.position())
-                ? delta.subtract(0.0D, context.getRiptideGroundLift(), 0.0D)
-                : liftFromFloor(player, context, trace, delta);
-    }
-
-    /**
-     * {@code delta} with its lift measured from the floor that stopped the travel's fall. A lift a ceiling cuts is
-     * shorter than the pass's, and its envelope alone puts the travel's end inside that floor.
-     */
-    private static Vec3 liftFromFloor(CultPlayer player, SimulationContext context, MovementTrace trace, Vec3 delta) {
-        Vec3 movement = trace.preCollisionMovement();
-        if (delta.y <= 0.0D || movement == null || movement.y >= 0.0D) return delta;
-        Vec3 travel = Collisions.collide(player, context.getFromActualPose(), 0.0D, movement.y, 0.0D, false);
-        double lift = context.getPacketMovement().y - travel.y;
-        return lift >= 0.0D && lift < delta.y ? new Vec3(delta.x, lift, delta.z) : delta;
-    }
-
-    /** The reported box in the pose Player#updatePlayerPose left at the travel's end, before the shoves. */
-    public static SimpleCollisionBox reportedBoxAfterTravel(CultPlayer player, PredictionResult result) {
-        SimulationContext context = result.getSimulationContext();
-        if (context.getVehicle() != null) return context.getToActualPose();
-        Vec3 end = context.getEnd().subtract(shoveAfterTravel(player, result));
-        return context.getToPose(
-                new SimpleCollisionBox(),
-                player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z));
-    }
-
     /**
      * Entity#onGround as the travel starts after the shoves within {@code push}: false when it was false already and
      * none goes down, as Entity#move leaves it false without a downward move, else open.
@@ -111,34 +73,6 @@ public final class ExternalMovementUncertainty {
         return sideways && player.compensatedWorld.pistons.clearedGround()
                 ? DesyncStatus.FALSE
                 : groundAfterShoveUp(player, context, ground, before, velocities);
-    }
-
-    /**
-     * Starts the travel of the vehicle a Java client controls where the piston pass before it left it, when that pass
-     * shoved it straight up and the travel ends the move from there.
-     */
-    public static void startTravelAfterShoveUp(
-            CultPlayer player, SimulationContext context, Collection<Vec3> velocities) {
-        CompensatedWorldPistons pistons = player.compensatedWorld.pistons;
-        if (pistons.reportsAfterBlockEntities() || !pistons.hasTickEndPistons()) return;
-        SimpleCollisionBox push = pistons.pushOnLastClientTick(context.getFromActualPose());
-        if (push.maxY <= 0.0D
-                || push.minY != 0.0D
-                || push.minX != 0.0D
-                || push.maxX != 0.0D
-                || push.minZ != 0.0D
-                || push.maxZ != 0.0D) return;
-        Vec3 shove = new Vec3(0.0D, push.maxY, 0.0D);
-        // PistonMovingBlockEntity#moveEntityByPiston is an Entity#move, which a block above the vehicle cuts.
-        if (Collisions.collide(player, context.getFromActualPose(), 0.0D, shove.y, 0.0D, false).y != shove.y) return;
-        // AbstractBoat#floatBoat takes gravity before Entity#move, LivingEntity#travel after it.
-        double gravity = context.getVehicle().isBoat() ? context.getGravity() : 0.0D;
-        for (Vec3 velocity : velocities) {
-            if (holdsShoveUp(player, context, shove, velocity.y - gravity, context.getPacketMovement())) {
-                context.setPistonShoveBeforeTravel(shove);
-                return;
-            }
-        }
     }
 
     /**

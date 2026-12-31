@@ -172,6 +172,23 @@ class Components26_4Test {
     }
 
     @Test
+    void every26_4ComponentHasItsType() {
+        var names = ModelRegistryData.load(NEWER).registry("minecraft:data_component_type");
+        assertEquals(123, names.size());
+        var types = PrivateCodecService.types(NEWER).structuredData();
+        for (int id = 0; id < names.size(); id++) {
+            assertNotNull(types.key(id), names.name(id));
+            assertEquals(names.name(id), "minecraft:" + types.key(id).identifier());
+        }
+        assertNull(types.key(names.size()));
+        assertSame(Components26_4.CONSUMABLE, type(NEWER, "consumable"));
+        assertSame(Components26_4.EQUIPPABLE, type(NEWER, "equippable"));
+        assertSame(Components26_4.TOOLTIP_DISPLAY, type(NEWER, "tooltip_display"));
+        assertSame(Types.TAG, type(NEWER, "dispense_behavior"));
+        assertEquals(45, names.id("minecraft:dispense_behavior"));
+    }
+
+    @Test
     void aConsumableSoundMayBeAbsentOnThe26_4Wire() {
         byte[] silent = wire(NEWER, "consumable", consumable(null));
         // Seconds, animation, no sound, no particles, no effects.
@@ -192,6 +209,29 @@ class Components26_4Test {
         Tag inline = returns(
                 NEWER, "consumable", wire(NEWER, "consumable", consumable(Holder.of(new SoundEvent("cult:sip", 3F)))));
         assertEquals("cult:sip", field(((CompoundTag) inline).get("sound"), "sound_id"));
+    }
+
+    @Test
+    void aConsumableKeepsItsSoundBetweenTheTwoWires() {
+        // The 26.3 wire always names a sound; its silent event has no 26.4 entry.
+        byte[] silent = wire(OLDER, "consumable", consumable(sound(OLDER, "intentionally_empty")));
+        Tag none = returns(OLDER, "consumable", silent);
+        assertEquals(OPTIONAL ? null : "minecraft:intentionally_empty", field(none, "sound"));
+        assertNull(((Consumable1_21_2) decode(NEWER, "consumable", encode(NEWER, "consumable", none))).sound());
+
+        byte[] eating = wire(OLDER, "consumable", consumable(sound(OLDER, "entity.generic.eat")));
+        Tag eat = returns(OLDER, "consumable", eating);
+        assertEquals(OPTIONAL ? "minecraft:entity.generic.eat" : null, field(eat, "sound"));
+        assertEquals(
+                sound(NEWER, "entity.generic.eat"),
+                ((Consumable1_21_2) decode(NEWER, "consumable", encode(NEWER, "consumable", eat))).sound());
+
+        // And back: an absent 26.4 sound is the silent event for a 26.3 client.
+        Tag absent = model(NEWER, "consumable", wire(NEWER, "consumable", consumable(null)));
+        assertArrayEquals(silent, encode(OLDER, "consumable", absent));
+        byte[] newer = wire(NEWER, "consumable", consumable(sound(NEWER, "entity.generic.eat")));
+        Tag present = model(NEWER, "consumable", newer);
+        assertArrayEquals(eating, encode(OLDER, "consumable", present));
     }
 
     @Test
@@ -272,5 +312,57 @@ class Components26_4Test {
         assertEquals(8, named[0]); // An NBT string, without a name.
         Tag behavior = returns(NEWER, "dispense_behavior", named);
         assertEquals("minecraft:shoot_projectile", ((StringTag) behavior).getValue());
+    }
+
+    @Test
+    void entityDataCarriesTheParticleOptionsOf26_4() {
+        var types = Protocol26_3To26_4.TYPES;
+        var input = Unpooled.buffer();
+        try {
+            input.writeByte(9);
+            Wire.writeVarInt(input, types.entityDataTypes().particleType.typeId());
+            Wire.writeVarInt(input, id(NEWER, "particle_type", "current_down"));
+            input.writeFloat(0.5F);
+            input.writeByte(10);
+            Wire.writeVarInt(input, types.entityDataTypes().particlesType.typeId());
+            Wire.writeVarInt(input, 4);
+            Wire.writeVarInt(input, id(NEWER, "particle_type", "bubble_column_up"));
+            input.writeFloat(0.25F);
+            Wire.writeVarInt(input, id(NEWER, "particle_type", "freezing"));
+            Wire.writeVarInt(input, id(NEWER, "particle_type", "item"));
+            Wire.writeVarInt(input, id(NEWER, "item", "snowball"));
+            Wire.writeVarInt(input, 1);
+            Wire.writeVarInt(input, 0);
+            Wire.writeVarInt(input, 0);
+            Wire.writeVarInt(input, id(NEWER, "particle_type", "dust"));
+            input.writeInt(0xFF00FF);
+            input.writeFloat(1F);
+            input.writeByte(255);
+            int length = input.readableBytes();
+            var decoded = decoder.metadata(NEWER, input, names(NEWER));
+            assertFalse(input.isReadable());
+            assertEquals(
+                    List.of("particle", "particles"),
+                    decoded.stream().map(WireValueDecoder.MetadataValue::kind).toList());
+            assertEquals(2 + 1 + 4, decoded.get(0).length());
+            assertEquals(length - 1 - decoded.get(0).length(), decoded.get(1).length());
+        } finally {
+            input.release();
+        }
+        // The same two particles take no options in 26.3.
+        var older = Unpooled.buffer();
+        try {
+            older.writeByte(9);
+            Wire.writeVarInt(
+                    older,
+                    PrivateCodecService.metadataTypes(PrivateCodecService.types(OLDER))
+                            .particle());
+            Wire.writeVarInt(older, id(OLDER, "particle_type", "current_down"));
+            older.writeByte(255);
+            assertEquals(1, decoder.metadata(OLDER, older, names(OLDER)).size());
+            assertFalse(older.isReadable());
+        } finally {
+            older.release();
+        }
     }
 }

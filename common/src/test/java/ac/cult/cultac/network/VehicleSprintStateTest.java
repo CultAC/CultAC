@@ -20,6 +20,7 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
+import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,40 @@ class VehicleSprintStateTest {
     /** LivingEntity#getFrictionInfluencedSpeed on stone with the sprint modifier, times the 0.98 forward input. */
     private static final double SPRINT_STEP =
             (double) 0.98F * (double) ((float) (0.1F * (1.0D + 0.3F)) * (0.21600002F / (0.6F * 0.6F * 0.6F)));
+
+    @Test
+    void aBatClearsTheLocalFlagAndModifierOnItsFirstRideTickWithoutChangingTheAnnouncement() throws Exception {
+        try (var f = ride(EntityTypeIds.BAT, true)) {
+            // SetPassengers itself never calls LivingEntity#setSprinting.
+            assertTrue(f.player.isClientSprinting());
+            assertTrue(f.player.sprintState.flag());
+            assertTrue(f.player.sprintState.modifier());
+            f.rideTick();
+
+            assertTrue(f.player.isSprinting, "noncontrolling passengers send no STOP_SPRINTING");
+            assertFalse(f.player.isClientSprinting());
+            assertFalse(f.player.sprintState.flag());
+            assertFalse(f.player.sprintState.modifier());
+        }
+    }
+
+    @Test
+    void aPassengerOnlyRemovesTheModifierWhenVanillaActuallyStopsSprinting() throws Exception {
+        try (var f = ride(EntityTypeIds.BAT)) {
+            // Attribute replacement can add a modifier independently of the flag. With the flag already false,
+            // aiStep does not call setSprinting(false), so the modifier survives the passenger tick.
+            f.player.sprintState.onServerModifier(CompensatedEntities.SPRINTING_SPEED_MODIFIER);
+            f.rideTick();
+            assertFalse(f.player.sprintState.flag());
+            assertTrue(f.player.sprintState.modifier());
+
+            // A later self-metadata update sets only the flag; the next aiStep stops it and removes the modifier.
+            f.player.sprintState.onServerFlag(true);
+            f.rideTick();
+            assertFalse(f.player.sprintState.flag());
+            assertFalse(f.player.sprintState.modifier());
+        }
+    }
 
     @Test
     void aControllingCamelStillEnforcesSprintForInventoryActions() throws Exception {
@@ -68,6 +103,23 @@ class VehicleSprintStateTest {
         closeCheck.onContainerClose(f.event(ServerboundPackets.CONTAINER_CLOSE, close), f.player, close);
         assertEquals(violations, clickCheck.violations);
         assertEquals(violations, closeCheck.violations);
+    }
+
+    /**
+     * A tick controlling the camel ends in LocalPlayer#sendIsSprintingIfNeeded: a rider that no longer sprints sends
+     * STOP_SPRINTING there.
+     */
+    @Test
+    void gainingControlOfACamelSendsTheStopOfAClearedFlag() throws Exception {
+        try (var f = ride(EntityTypeIds.CAMEL)) {
+            f.player.isSprinting = true;
+            f.rideTick();
+            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
+            command(f, PlayerCommandAction.STOP_SPRINTING);
+            f.rideTick();
+
+            assertFalse(f.player.isClientSprinting());
+        }
     }
 
     @Test

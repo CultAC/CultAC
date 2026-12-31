@@ -6,12 +6,12 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.CloudFacts;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Marker;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerFacts;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
-import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
-import ac.cult.cultac.bridge.proxy.BridgeSession;
-import ac.cult.cultac.bridge.proxy.BridgeSessions;
 import ac.cult.cultac.cloud.CloudCapture;
 import ac.cult.cultac.cloud.SegmentBinder;
 import ac.cult.cultac.platform.api.ServerFacts;
+import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
+import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
+import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
 import ac.cult.cultac.player.CultPlayer;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -47,7 +47,7 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>A bind waits, up to {@link #FACTS_WAIT_MILLIS}, while the player's bridge session to that backend has not yet
  * brought the backend's facts, so the segment's JOIN carries them. It does not wait without a session, to a backend
- * whose sessions have timed out before READY, or whose companion is READY without {@code CLOUD_FACTS}; on a
+ * whose sessions have closed without reaching READY, or whose companion is READY without {@code CLOUD_FACTS}; on a
  * proxy without the bridge it never waits.
  */
 public final class CloudBackends implements SegmentBinder, BridgeMessageListener, AutoCloseable {
@@ -96,7 +96,7 @@ public final class CloudBackends implements SegmentBinder, BridgeMessageListener
     private final Map<String, ServerFacts> backends = new ConcurrentHashMap<>();
     /** Backends whose bridge sessions have reached READY: they run a companion. */
     private final Set<String> companions = ConcurrentHashMap.newKeySet();
-    /** Backends whose bridge session timed out without one ever reaching READY: a bind there does not wait. */
+    /** Backends whose bridge session closed without one ever reaching READY: a bind there does not wait. */
     private final Set<String> withoutCompanion = ConcurrentHashMap.newKeySet();
 
     private final Map<UUID, PlayerSettings> players = new ConcurrentHashMap<>();
@@ -441,13 +441,9 @@ public final class CloudBackends implements SegmentBinder, BridgeMessageListener
     @Override
     public synchronized void onClosed(BridgeSession session) {
         if (closed) return;
+        if (!companions.contains(session.serverName())) withoutCompanion.add(session.serverName());
         players.computeIfPresent(
                 session.playerId(), (id, settings) -> settings.server().equals(session.serverName()) ? null : settings);
-    }
-
-    @Override
-    public synchronized void onNoCompanion(BridgeSession session) {
-        if (!closed && !companions.contains(session.serverName())) withoutCompanion.add(session.serverName());
     }
 
     private @Nullable Channel channel(Player player) {

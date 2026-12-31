@@ -9,7 +9,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /** One eagerly validated runtime per exact server protocol. */
 public final class ProtocolRuntime {
@@ -25,8 +24,6 @@ public final class ProtocolRuntime {
     private final boolean[] supported;
     private final int[][] encodeIds;
     private final int bindingCount;
-    /** The runtimes {@link #forVersion} derived from this one. */
-    private final Map<ProtocolVersion, ProtocolRuntime> derived = new ConcurrentHashMap<>();
 
     private ProtocolRuntime(ProtocolData data, List<PacketType<?>> catalog, int commandInputLimit) {
         this.data = data;
@@ -147,15 +144,6 @@ public final class ProtocolRuntime {
     /** The same catalog and host limits resolved against another wire version's data. */
     public ProtocolRuntime forData(ProtocolData other) {
         return other == data ? this : new ProtocolRuntime(other, catalog, commandInputLimit);
-    }
-
-    /** {@link #forData} on {@code version}'s data, built once and shared by every caller of this runtime. */
-    public ProtocolRuntime forVersion(ProtocolVersion version) {
-        if (version == data.version()) return this;
-        var known = derived.get(version);
-        return known != null
-                ? known
-                : derived.computeIfAbsent(version, missing -> forData(ProtocolData.load(missing)));
     }
 
     /** Every declared family, supported on this version or not. */

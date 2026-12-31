@@ -9,10 +9,6 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.cloud.CloudSettings;
 import ac.cult.cultac.cloud.Generation;
 import ac.cult.cultac.cloud.Pace;
-import ac.cult.cultac.cloud.TestHttp;
-import ac.cult.cultac.network.routing.NetworkModule;
-import ac.cult.cultac.network.routing.NetworkService;
-import ac.cult.cultac.network.routing.TestNetworks;
 import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.player.FakePlatformPlayers;
 import com.google.gson.JsonArray;
@@ -26,6 +22,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -41,8 +38,8 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -88,24 +85,12 @@ class StaffBansTest {
 
     /** Who is online here when set; else {@link #online}. */
     private volatile StaffBans.Host presence;
-    /** Whether a console takes a command now. */
-    private volatile boolean reachable = true;
 
     private final StaffBans.Host host = new StaffBans.Host() {
         @Override
         public boolean online(UUID player) {
             StaffBans.Host listed = presence;
             return listed != null ? listed.online(player) : online.contains(player);
-        }
-
-        @Override
-        public boolean elsewhere(UUID player) {
-            return presence != null && presence.elsewhere(player);
-        }
-
-        @Override
-        public boolean reaches(String command, UUID player) {
-            return reachable;
         }
 
         @Override
@@ -191,7 +176,7 @@ class StaffBansTest {
                 serverId,
                 commands,
                 proxy,
-                TestHttp.CLIENT,
+                HttpClient.newHttpClient(),
                 calls,
                 host,
                 clock::get,
@@ -272,29 +257,18 @@ class StaffBansTest {
     }
 
     private void assertResult(Seen result, boolean ok, String message) {
-        assertEquals(result(ok, message), JsonParser.parseString(result.body()));
-    }
-
-    /** A ban nothing ran, which the service hands out again. */
-    private void assertUnrun(Seen result, String message) {
-        JsonObject body = result(false, message);
-        body.addProperty("retry", true);
-        assertEquals(body, JsonParser.parseString(result.body()));
-    }
-
-    private static JsonObject result(boolean ok, String message) {
         JsonObject body = new JsonObject();
         body.addProperty("server", "arena-1");
         body.addProperty("ok", ok);
         body.addProperty("message", message);
-        return body;
+        assertEquals(body, JsonParser.parseString(result.body()));
     }
 
     @Test
     void aPendingBanIsClaimedDispatchedAndReported() throws Exception {
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
 
-        assertEquals(StaffBans.MIN_POLL_SECONDS, bans().pollOnce().get(60, TimeUnit.SECONDS));
+        assertEquals(StaffBans.MIN_POLL_SECONDS, bans().pollOnce().get(5, TimeUnit.SECONDS));
 
         assertEquals(List.of("ban Notch fly hacks"), dispatched);
         Seen get = seen.get(0);
@@ -319,15 +293,15 @@ class StaffBansTest {
         pending(ban(BAN, PLAYER, null, NOW), ban(TIMED, OTHER, 3600L, NOW));
         StaffBans bans = bans();
 
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(List.of("ban Notch fly hacks"), dispatched);
 
         clock.set(NOW + 14_000);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(1, dispatched.size());
 
         clock.set(NOW + 15_000);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(List.of("ban Notch fly hacks", "tempban Other 1h fly hacks"), dispatched);
     }
 
@@ -338,50 +312,10 @@ class StaffBansTest {
             presence = new StaffBans.PlatformHost();
             pending(ban(BAN, PLAYER, null, NOW), ban(TIMED, OTHER, 3600L, NOW));
 
-            bans().pollOnce().get(60, TimeUnit.SECONDS);
+            bans().pollOnce().get(5, TimeUnit.SECONDS);
 
             assertEquals(List.of("ban Notch fly hacks"), dispatched, "a dormant player is banned at once");
         }
-    }
-
-    @Test
-    void aBanIsLeftToTheInstanceThatHasItsPlayerHoweverOldItIs() throws Exception {
-        TestNetworks networks = new TestNetworks();
-        TestNetworks.install(networks.started("p3"));
-        NetworkService theirs = networks.service("p7")
-                .platform(new TestNetworks.Players().with(PLAYER, "Notch", "lobby"))
-                .start();
-        try (var players = new FakePlatformPlayers()) {
-            presence = new StaffBans.PlatformHost();
-            pending(ban(BAN, PLAYER, null, NOW), ban(TIMED, OTHER, 3600L, NOW));
-            StaffBans bans = bans();
-
-            clock.set(NOW + 3_600_000);
-            bans.pollOnce().get(60, TimeUnit.SECONDS);
-            assertEquals(List.of("tempban Other 1h fly hacks"), dispatched);
-
-            networks.stop(theirs);
-            bans.pollOnce().get(60, TimeUnit.SECONDS);
-            assertEquals(List.of("tempban Other 1h fly hacks", "ban Notch fly hacks"), dispatched);
-        } finally {
-            NetworkModule.stop();
-        }
-    }
-
-    @Test
-    void aBanIsNotClaimedWhileNoConsoleCanTakeItsCommand() throws Exception {
-        online.add(PLAYER);
-        reachable = false;
-        pending(ban(BAN, PLAYER, null, NOW), ban(TIMED, OTHER, 3600L, NOW));
-        StaffBans bans = bans();
-
-        clock.set(NOW + 15_000);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
-        assertTrue(dispatched.isEmpty());
-
-        reachable = true;
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
-        assertEquals(2, dispatched.size());
     }
 
     @Test
@@ -391,11 +325,11 @@ class StaffBansTest {
         StaffBans bans = bans();
 
         clock.set(NOW + 14_000);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertTrue(dispatched.isEmpty());
 
         clock.set(NOW + 15_000);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(List.of("ban Notch fly hacks"), dispatched);
     }
 
@@ -407,15 +341,15 @@ class StaffBansTest {
         pending(ban(BAN, PLAYER, null, NOW), ban(TIMED, OTHER, 3600L, NOW), ban(THIRD, PLAYER, 60L, NOW));
         StaffBans bans = bans();
 
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(Set.of("ban Notch fly hacks", "tempban Other 1h fly hacks"), Set.copyOf(dispatched));
 
         clock.set(NOW + 59_000);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(2, dispatched.size());
 
         clock.set(NOW + 60_000);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals("tempban Notch 1m fly hacks", dispatched.get(2));
     }
 
@@ -428,12 +362,12 @@ class StaffBansTest {
 
         for (int status : new int[] {409, 503}) {
             claimStatus = status;
-            bans.pollOnce().get(60, TimeUnit.SECONDS);
+            bans.pollOnce().get(5, TimeUnit.SECONDS);
             assertTrue(dispatched.isEmpty());
         }
 
         claimStatus = 200;
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
         assertEquals(List.of("ban Notch fly hacks"), dispatched);
     }
 
@@ -441,7 +375,7 @@ class StaffBansTest {
     void anEmptyTempCommandNeverClaimsATimedBan() throws Exception {
         pending(ban(TIMED, PLAYER, 3600L, NOW - 60_000));
 
-        bans("arena-1", new StaffBans.Commands("ban %player%", "")).pollOnce().get(60, TimeUnit.SECONDS);
+        bans("arena-1", new StaffBans.Commands("ban %player%", "")).pollOnce().get(5, TimeUnit.SECONDS);
 
         assertTrue(posts().isEmpty());
         assertTrue(dispatched.isEmpty());
@@ -452,7 +386,7 @@ class StaffBansTest {
         claimStatus = 409;
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
 
         assertEquals(1, posts().size());
         assertTrue(dispatched.isEmpty());
@@ -465,7 +399,7 @@ class StaffBansTest {
                 new IllegalStateException("x".repeat(300), new NullPointerException()));
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
 
         assertResult(results().get(0), false, "x".repeat(199) + "…");
         assertEquals(StaffBans.FAILED, StaffBans.why(new CompletionException(new NullPointerException()), "ban x"));
@@ -482,7 +416,7 @@ class StaffBansTest {
                 new IllegalStateException("already banned: x"));
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
 
         assertResult(results().get(0), false, "already banned: x");
         assertFalse(results().get(0).body().contains("fly hacks"));
@@ -518,10 +452,10 @@ class StaffBansTest {
     void aBanIsNeverDispatchedTwiceAcrossRoundsAndReloads() throws Exception {
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
         StaffBans reloaded = bans();
-        reloaded.pollOnce().get(60, TimeUnit.SECONDS);
+        reloaded.pollOnce().get(5, TimeUnit.SECONDS);
 
         assertEquals(1, dispatched.size());
         assertEquals(2, posts().size());
@@ -529,58 +463,18 @@ class StaffBansTest {
 
     @Test
     void theResultSaysWhatThePlatformReported() throws Exception {
-        List<CommandOutcome> outcomes = List.of(CommandOutcome.RAN, CommandOutcome.UNKNOWN, CommandOutcome.SENT);
+        List<CommandOutcome> outcomes =
+                List.of(CommandOutcome.RAN, CommandOutcome.UNKNOWN, CommandOutcome.SENT_TO_BACKEND);
         for (int i = 0; i < outcomes.size(); i++) {
             outcome = CompletableFuture.completedFuture(outcomes.get(i));
             pending(ban("2f0e0d0c-0b0a-4908-8706-05040302010" + i, PLAYER, null, NOW - 60_000));
 
-            bans().pollOnce().get(60, TimeUnit.SECONDS);
+            bans().pollOnce().get(5, TimeUnit.SECONDS);
 
-            if (!outcomes.get(i).again())
-                assertResult(results().get(i), true, outcomes.get(i).message());
+            assertResult(results().get(i), outcomes.get(i).ok(), outcomes.get(i).message());
         }
-        assertUnrun(results().get(1), "unknown command");
-        assertResult(results().get(2), true, "sent");
-    }
-
-    @Test
-    void aBanNothingRanIsHandedBackAndRunsOnALaterRound() throws Exception {
-        pending(ban(BAN, PLAYER, null, NOW - 60_000));
-        StaffBans bans = bans();
-        outcome = CompletableFuture.completedFuture(CommandOutcome.UNKNOWN);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
-        assertUnrun(results().get(0), "unknown command");
-
-        outcome = CompletableFuture.completedFuture(new CommandOutcome(true, "ran on arena-2"));
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
-
-        assertEquals(2, dispatched.size());
-        assertResult(results().get(1), true, "ran on arena-2");
-    }
-
-    @Test
-    void aBanThePlayersOwnServerRefusesIsLetGoWithoutAReportUntilTheyLeave() throws Exception {
-        online.add(PLAYER);
-        CompletableFuture<CommandOutcome> refusal = new CompletableFuture<>();
-        outcome = refusal;
-        pending(ban(BAN, PLAYER, null, NOW - 60_000));
-        StaffBans bans = bans();
-        CompletableFuture<Long> round = bans.pollOnce();
-        waitFor(() -> dispatched.size() == 1);
-        reachable = false;
-        refusal.complete(new CommandOutcome(false, "did not run on arena-1", true));
-        round.get(60, TimeUnit.SECONDS);
-        assertTrue(results().isEmpty());
-
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
-        assertEquals(1, dispatched.size());
-
-        online.clear();
-        reachable = true;
-        outcome = CompletableFuture.completedFuture(new CommandOutcome(true, "ran on arena-2"));
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
-        assertResult(results().get(0), true, "ran on arena-2");
+        assertResult(results().get(1), false, "unknown command");
+        assertResult(results().get(2), true, "sent to backend");
     }
 
     @Test
@@ -595,7 +489,7 @@ class StaffBansTest {
 
         assertTrue(results().isEmpty());
         later.complete(CommandOutcome.RAN);
-        round.get(60, TimeUnit.SECONDS);
+        round.get(5, TimeUnit.SECONDS);
         assertResult(results().get(0), true, "dispatched");
     }
 
@@ -604,8 +498,8 @@ class StaffBansTest {
         holdTasks = true;
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
-        assertUnrun(results().get(0), "not run: the server was busy");
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
+        assertResult(results().get(0), false, "not run: the server was busy");
         synchronized (held) {
             held.forEach(Runnable::run);
         }
@@ -620,10 +514,10 @@ class StaffBansTest {
         resultStatuses.add(503);
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
         waitFor(() -> results().size() == 3);
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
 
         assertEquals(List.of("ban Notch fly hacks"), dispatched);
         List<Seen> results = results();
@@ -639,7 +533,7 @@ class StaffBansTest {
         for (int i = 0; i < ids.length; i++) {
             resultStatuses.add(statuses[i]);
             pending(ban(ids[i], PLAYER, null, NOW - 60_000));
-            bans().pollOnce().get(60, TimeUnit.SECONDS);
+            bans().pollOnce().get(5, TimeUnit.SECONDS);
         }
         Thread.sleep(StaffBans.RESULT_RETRY_SECONDS * 10 + 200);
 
@@ -652,7 +546,7 @@ class StaffBansTest {
         schedulerClosed = true;
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
 
         assertTrue(dispatched.isEmpty());
         assertTrue(results().isEmpty());
@@ -664,7 +558,7 @@ class StaffBansTest {
         pending(ban(BAN, PLAYER, null, NOW - 60_000));
         beforeClaim = generation::next;
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
 
         assertTrue(dispatched.isEmpty());
         assertEquals(1, posts().size());
@@ -689,7 +583,7 @@ class StaffBansTest {
         StaffBans bans = bans();
         beforePending = generation::next;
 
-        bans.pollOnce().get(60, TimeUnit.SECONDS);
+        bans.pollOnce().get(5, TimeUnit.SECONDS);
 
         assertTrue(posts().isEmpty());
         assertFalse(handled.contains(BAN));
@@ -704,7 +598,7 @@ class StaffBansTest {
         waitFor(() -> held.size() == 1);
         generation.next();
         held.get(0).run();
-        round.get(60, TimeUnit.SECONDS);
+        round.get(5, TimeUnit.SECONDS);
 
         assertTrue(dispatched.isEmpty());
         assertEquals(1, posts().size());
@@ -713,19 +607,19 @@ class StaffBansTest {
 
     @Test
     void thePendingQueryNamesTheTermsTheCommandsRunAndTheDurationsOlderServicesRead() throws Exception {
-        bans("perm", new StaffBans.Commands("ban %player%", "")).pollOnce().get(60, TimeUnit.SECONDS);
+        bans("perm", new StaffBans.Commands("ban %player%", "")).pollOnce().get(5, TimeUnit.SECONDS);
         bans("temp", new StaffBans.Commands("", "tempban %player% %duration%"))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
         bans("both", new StaffBans.Commands("ban %player%", "tempban %player%"))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
         bans("one", new StaffBans.Commands("ban %silent% %player% %duration% %reason%", ""))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
         bans("lobby {1}/eu", new StaffBans.Commands("", "tempban %player% %seconds%"))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
 
         assertEquals(
                 List.of(
@@ -746,12 +640,12 @@ class StaffBansTest {
     void thePendingQueryNamesThePlaceholdersEverySetCommandHolds() throws Exception {
         bans("lite", new StaffBans.Commands("litebans:ban %silent% %uuid% %duration% %reason% %foo%", ""))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
         bans("advanced", new StaffBans.Commands(
                         "advancedban:ban %silent% %player% %reason% (by %staff%)",
                         "advancedban:tempban %silent% %player% %duration% %reason%"))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
 
         assertEquals(
                 List.of(
@@ -771,8 +665,8 @@ class StaffBansTest {
     @Test
     void thePendingQueryCapsNameTheTierAProxyOrABackendRunsOn() throws Exception {
         StaffBans.Commands commands = new StaffBans.Commands("ban %silent% %uuid% %duration% %reason%", "");
-        bans("velocity-1", commands, true).pollOnce().get(60, TimeUnit.SECONDS);
-        bans("arena-1", commands, false).pollOnce().get(60, TimeUnit.SECONDS);
+        bans("velocity-1", commands, true).pollOnce().get(5, TimeUnit.SECONDS);
+        bans("arena-1", commands, false).pollOnce().get(5, TimeUnit.SECONDS);
 
         assertEquals(
                 List.of(
@@ -807,11 +701,9 @@ class StaffBansTest {
                                 "  ban %silent% %uuid% %duration% %reason%\n",
                                 "\ttempban %silent% %uuid% %duration% %reason% ")
                         .cmds());
-        assertEquals(
-                "6cb9884991b8f871", new StaffBans.Commands("ban %silent% %uuid% %duration% %reason%", null).cmds());
+        assertEquals("6cb9884991b8f871", new StaffBans.Commands("ban %silent% %uuid% %duration% %reason%", null).cmds());
         assertEquals("01ba4719c80b6fe9", StaffBans.Commands.NONE.cmds());
-        assertEquals(
-                "3b2f7fbae85d69d8", new StaffBans.Commands("ban é %player%", "tempban %player% %duration%").cmds());
+        assertEquals("3b2f7fbae85d69d8", new StaffBans.Commands("ban é %player%", "tempban %player% %duration%").cmds());
     }
 
     @Test
@@ -863,11 +755,10 @@ class StaffBansTest {
 
         StaffBans.Commands commands = new StaffBans.Commands("", "tempban %player% %duration% %reason%");
         assertEquals("permanent,timed", commands.terms());
-        bans("arena-1", commands).pollOnce().get(60, TimeUnit.SECONDS);
+        bans("arena-1", commands).pollOnce().get(5, TimeUnit.SECONDS);
 
         assertEquals(List.of("tempban Notch perm fly hacks"), dispatched);
-        String refused =
-                "not run: permanent bans need cloud.staff-ban.command, or a permanent length set in the ban policy";
+        String refused = "not run: permanent bans need cloud.staff-ban.command, or a permanent length set in the ban policy";
         assertResult(resultFor(BAN), false, refused);
         assertResult(resultFor(TIMED), false, refused);
     }
@@ -882,7 +773,7 @@ class StaffBansTest {
 
         bans("arena-1", new StaffBans.Commands("litebans:ban %silent% %uuid% %duration% %reason%", ""))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
 
         assertEquals(
                 List.of(
@@ -902,9 +793,7 @@ class StaffBansTest {
 
     @Test
     void aBanWithAnUnknownTermOrATermThatDisagreesWithItsLengthIsNeverClaimed() throws Exception {
-        String[][] cases = {
-            {"forever", null}, {"timed", null}, {"permanent", "3600"}, {"server", "3600"}, {"TIMED", "3600"}
-        };
+        String[][] cases = {{"forever", null}, {"timed", null}, {"permanent", "3600"}, {"server", "3600"}, {"TIMED", "3600"}};
         List<JsonObject> bans = new ArrayList<>();
         for (int i = 0; i < cases.length; i++) {
             Long seconds = cases[i][1] == null ? null : Long.parseLong(cases[i][1]);
@@ -915,7 +804,7 @@ class StaffBansTest {
         }
         pending(bans.toArray(JsonObject[]::new));
 
-        bans().pollOnce().get(60, TimeUnit.SECONDS);
+        bans().pollOnce().get(5, TimeUnit.SECONDS);
 
         assertTrue(posts().isEmpty());
         assertTrue(dispatched.isEmpty());
@@ -960,29 +849,13 @@ class StaffBansTest {
 
         bans("arena-1", new StaffBans.Commands("ban %player% %reason%", ""))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
 
         assertTrue(dispatched.isEmpty());
         assertResult(
                 results().get(0),
                 false,
                 "not run: no command here runs timed bans: put %duration% in temp-command or command");
-    }
-
-    /**
-     * One command for every ban, with neither a length nor a reason and with brackets that are plain text. It runs no
-     * ban staff picked a length for, which could turn out permanent.
-     */
-    @Test
-    void aNetworksOwnCommandRunsWithTheStaffMembersNameAndItsBracketsAsTheyAre() throws Exception {
-        String own = "/guard ban-staff %player% %staff% [Shield] Cheating";
-        String timed = "2f0e0d0c-0b0a-4908-8706-050403020102";
-        pending(ban(BAN, PLAYER, null, NOW - 60_000), ban(timed, PLAYER, 3600L, NOW - 60_000));
-
-        bans("arena-1", new StaffBans.Commands(own, own)).pollOnce().get(60, TimeUnit.SECONDS);
-
-        String ran = "guard ban-staff Notch Mod [Shield] Cheating";
-        assertEquals(List.of(ran), dispatched);
     }
 
     @Test
@@ -1002,7 +875,7 @@ class StaffBansTest {
                         "tempban %player% %duration% %reason% [%cheat%/%cheat_id%] %seconds%s by %staff_uuid%"
                                 + " #%ban_id% %evidence% %uuid%"))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
 
         assertEquals(
                 List.of(
@@ -1050,7 +923,7 @@ class StaffBansTest {
 
         bans("arena-1", new StaffBans.Commands(permanentTemplate, timedTemplate))
                 .pollOnce()
-                .get(60, TimeUnit.SECONDS);
+                .get(5, TimeUnit.SECONDS);
 
         assertEquals(
                 query(
@@ -1063,8 +936,7 @@ class StaffBansTest {
         String serverBan = "gladiatorban target=" + PLAYER + " staff=" + staff + " seconds= ban=" + BAN + " evidence="
                 + evidence + " by=Mod reason=blacklisted_modifications";
         String timedBan = "gladiatorban target=" + OTHER + " seconds=86400 ban=" + TIMED + " by=Mod reason=fly hacks";
-        String permanentBan =
-                "gladiatorban target=" + OTHER + " seconds= ban=" + olderPermanent + " by=Mod reason=exploiting";
+        String permanentBan = "gladiatorban target=" + OTHER + " seconds= ban=" + olderPermanent + " by=Mod reason=exploiting";
         String timedWithStaffBan = "gladiatorban target=" + PLAYER + " staff=" + staff + " seconds=604800 ban="
                 + olderTimed + " evidence=" + evidence + " by=Mod reason=fly hacks";
         assertEquals(
@@ -1084,7 +956,7 @@ class StaffBansTest {
     void aServiceWithoutStaffBansIsAskedEveryFiveMinutes() throws Exception {
         pendingStatus = 404;
 
-        assertEquals(StaffBans.ABSENT_POLL_SECONDS, bans().pollOnce().get(60, TimeUnit.SECONDS));
+        assertEquals(StaffBans.ABSENT_POLL_SECONDS, bans().pollOnce().get(5, TimeUnit.SECONDS));
     }
 
     @Test
@@ -1114,7 +986,7 @@ class StaffBansTest {
     }
 
     private static void waitFor(BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (!condition.getAsBoolean()) {
             if (System.nanoTime() > deadline) throw new AssertionError("timed out");
             Thread.sleep(10);

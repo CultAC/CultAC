@@ -2,6 +2,7 @@ package ac.cult.cultac.manager.config.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -19,6 +20,8 @@ import java.util.logging.Logger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.yaml.snakeyaml.Yaml;
 
 class NetworkUriUpgradeTest {
@@ -50,7 +53,7 @@ class NetworkUriUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig());
         assertTrue(result.migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(28, data.get("config-version"));
+        assertEquals(26, data.get("config-version"));
         Map<String, Object> network = network(data);
         for (String old : new String[] {"transport", "network", "uri", "nats-credentials-file"})
             assertFalse(network.containsKey(old), old + " in " + network);
@@ -93,6 +96,21 @@ class NetworkUriUpgradeTest {
         assertEquals("none", network.get("type"));
         assertEquals(REDIS_DEFAULTS, network.get("redis"));
         assertEquals(NATS_DEFAULTS, network.get("nats"));
+    }
+
+    @Test
+    void v15NoTransportIsNoneAndKeepsTheRest() throws Exception {
+        Map<String, Object> network = upgrade15("""
+                transport: none
+                instance-id: p3
+                network: default
+                secret: shared
+                redis:
+                  uri: redis://cache:6379
+                """);
+        assertNone(network);
+        assertEquals("p3", network.get("instance-id"));
+        assertEquals("shared", network.get("secret"));
     }
 
     @Test
@@ -149,6 +167,33 @@ class NetworkUriUpgradeTest {
     }
 
     @Test
+    void anEmptyUriIsNone() throws Exception {
+        Map<String, Object> network = upgrade16("""
+                uri: ""
+                secret: kept
+                instance-id: p7
+                nats-credentials-file: ""
+                """);
+        assertNone(network);
+        assertEquals("kept", network.get("secret"));
+        assertEquals("p7", network.get("instance-id"));
+    }
+
+    @Test
+    void anEmptySecretIsDroppedAndASetOneKept() throws Exception {
+        Map<String, Object> blank = upgrade16("""
+                uri: redis://:pw@cache:6379
+                secret: "  "
+                """);
+        assertFalse(blank.containsKey("secret"), blank.toString());
+        clear();
+        assertFalse(upgrade16("uri: \"\"\n").containsKey("secret"));
+        clear();
+        assertEquals(
+                "kept", upgrade16("uri: redis://:pw@cache:6379\nsecret: kept\n").get("secret"));
+    }
+
+    @Test
     void redisBungeeStaysItsType() throws Exception {
         assertEquals("redisbungee", upgrade16("uri: RedisBungee\n").get("type"));
     }
@@ -195,6 +240,18 @@ class NetworkUriUpgradeTest {
     }
 
     @Test
+    void natsServersJoinWithTheTokenOfTheFirstUserInfo() throws Exception {
+        Map<String, Object> network = upgrade16("""
+                uri: "nats://a, nats://a%2Fb%23c%25d%2Ce%2Bf%20g@b:4223, nats://other@c:4224"
+                nats-credentials-file: /etc/nats.creds
+                """);
+        assertEquals("nats", network.get("type"));
+        assertEquals(
+                nats("a:4222, b:4223, c:4224", "", "", "a/b#c%d,e+f g", "/etc/nats.creds", false), network.get("nats"));
+        assertEquals(REDIS_DEFAULTS, network.get("redis"));
+    }
+
+    @Test
     void natsUserInfoWithAColonIsUserAndPasswordAndAnyTlsServerMeansSsl() throws Exception {
         Map<String, Object> network = upgrade16("uri: \"NATS://a:4222,tls://us%3Aer:p%40w@b:4443\"\n");
         assertEquals(nats("a:4222, b:4443", "us:er", "p@w", "", "", true), network.get("nats"));
@@ -219,6 +276,35 @@ class NetworkUriUpgradeTest {
                 assertFalse(warning.contains("hunter22"), warning);
             }
             clear();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"de", "en", "es", "fr", "it", "ja", "nl", "pl", "pt", "ro", "ru", "tr", "uk", "zh"})
+    void bundledLanguagesShipTheNetworkBlockWithoutASecret(String language) throws Exception {
+        try (var source = CultConfigSpecs.class.getResourceAsStream("/config/" + language + ".yml")) {
+            assertNotNull(source);
+            Map<String, Object> data = new Yaml().load(source);
+            assertEquals(26, data.get("config-version"));
+            assertEquals(
+                    Map.of(
+                            "type",
+                            "none",
+                            "redis",
+                            REDIS_DEFAULTS,
+                            "nats",
+                            NATS_DEFAULTS,
+                            "instance-id",
+                            "",
+                            "commands",
+                            Map.of(
+                                    "enabled",
+                                    true,
+                                    "accept",
+                                    List.of("status", "reload", "observe", "toggle", "check", "punish", "update"),
+                                    "webhook",
+                                    "summary")),
+                    network(data));
         }
     }
 

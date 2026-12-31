@@ -137,6 +137,30 @@ class CorrectionWindowActionsTest {
     }
 
     @Test
+    void aWithheldEntityInteractionGivesBackTheSlotsTheClientCanHaveChanged() throws Exception {
+        try (var s = new Setup()) {
+            s.holdBuckets(2);
+            s.serverSlot(Inventory.HOTBAR_OFFSET + 1, ItemUtil.modelItems().stack("minecraft:dirt", 5));
+            s.serverSlot(Inventory.HOTBAR_OFFSET + 2, SimItemStack.EMPTY);
+            s.player
+                    .getInventory()
+                    .inventory
+                    .getInventoryStorage()
+                    .setItem(Inventory.HOTBAR_OFFSET + 1, ItemUtil.modelItems().stack("minecraft:dirt", 5));
+
+            assertTrue(s.move(.5, 64, 3.5).isCancelled());
+            s.output();
+            assertTrue(s.interact(InteractAction.INTERACT).isCancelled());
+            List<InventoryPackets.Slot> slots = slots(s.output());
+            assertEquals(List.of(s.menuSlot(Inventory.HOTBAR_OFFSET), s.menuSlot(Inventory.HOTBAR_OFFSET + 2)),
+                    slots.stream().map(InventoryPackets.Slot::slot).toList());
+            assertEquals("minecraft:bucket", slots.get(0).item().itemKey());
+            assertEquals(2, slots.get(0).item().getCount());
+            assertTrue(slots.get(1).item().isEmpty());
+        }
+    }
+
+    @Test
     void withheldEntityInteractionsAreCorrectedOnceATick() throws Exception {
         try (var s = new Setup()) {
             s.holdBuckets(1);
@@ -151,7 +175,62 @@ class CorrectionWindowActionsTest {
         }
     }
 
+    @Test
+    void aWithheldEntityInteractionIsCorrectedAtTheClientTickEndWhenNoServerTickEnds() throws Exception {
+        try (var s = new Setup()) {
+            s.holdBuckets(1);
+            assertTrue(s.move(.5, 64, 3.5).isCancelled());
+            setField(CultPlayer.class, s.player, "disabled", true);
+            s.output();
+            for (int i = 0; i < 2; i++) assertTrue(s.interact(InteractAction.INTERACT).isCancelled());
+            assertEquals(1, slots(s.output()).size());
+            s.endTick();
+            assertEquals(1, slots(s.output()).size());
+        }
+    }
+
+    @Test
+    void theInteractionCorrectionFollowsTheServersHandlingOfEarlierActions() throws Exception {
+        try (var s = new Setup()) {
+            s.holdBuckets(1);
+            assertFalse(s.dig(IN_FRONT, Direction.NORTH).isCancelled());
+            assertTrue(s.move(.5, 64, 3.5).isCancelled());
+            s.output();
+            assertTrue(s.interact(InteractAction.INTERACT).isCancelled());
+            assertTrue(slots(s.output()).isEmpty());
+            s.player.blockActionReconciler.serverAckSent(s.sequence);
+            assertEquals(List.of(s.menuSlot(Inventory.HOTBAR_OFFSET)),
+                    slots(s.output()).stream().map(InventoryPackets.Slot::slot).toList());
+        }
+    }
+
     // Minecraft#tick keeps running while the connection stalls, and the ticks it queued reach the server together,
+    // every one sent before the client could take the correction. A clicking player attacks in two ticks of three.
+    @Test
+    void aStalledClientsClicksWithheldForTheCorrectionAreNoInvalidPackets() throws Exception {
+        try (var s = new Setup()) {
+            s.player.compensatedEntities.addEntity(COW, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
+            s.pendCorrection();
+            for (int tick = 0; tick < 156; tick++) {
+                if (tick % 3 != 0) assertTrue(s.interact(InteractAction.ATTACK).isCancelled());
+                assertTrue(s.move(.5, 64, .5).isCancelled());
+                s.endTick();
+            }
+            assertEquals(0, s.player.cancelledPackets.get());
+        }
+    }
+
+    @Test
+    void attacksPastATicksClicksStillCountWhileACorrectionIsUnanswered() throws Exception {
+        try (var s = new Setup()) {
+            s.player.compensatedEntities.addEntity(COW, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
+            s.pendCorrection();
+            for (int attack = 0; attack < 111; attack++) {
+                assertTrue(s.interact(InteractAction.ATTACK).isCancelled());
+            }
+            assertEquals(111 - ReachCheck.ATTACKS_PER_TICK, s.player.cancelledPackets.get());
+        }
+    }
 
     // Minecraft#handleKeybinds repeats a held use once rightClickDelay runs out.
     @Test
@@ -176,6 +255,28 @@ class CorrectionWindowActionsTest {
         }
     }
 
+    // A tick end the timer rejects ends no client tick, so the clicks sent after it belong to the same tick.
+    @Test
+    void clicksSpreadOverTickEndsBeyondRealTimeStillCountWhileACorrectionIsUnanswered() throws Exception {
+        try (var s = new Setup()) {
+            s.player.compensatedEntities.addEntity(COW, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
+            var timer = s.player.checkManager.getCheck(TimerCheck.class);
+            timer.setEnabled(true);
+            s.pendCorrection();
+            for (int tick = 0; tick < 3; tick++) {
+                assertEquals(0, s.countedInATicksClicks());
+                assertFalse(s.endTick().isCancelled());
+            }
+
+            setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+            assertEquals(0, s.countedInATicksClicks());
+            for (int tick = 0; tick < 2; tick++) {
+                assertTrue(s.endTick().isCancelled());
+                assertEquals(3 * ReachCheck.ATTACKS_PER_TICK, s.countedInATicksClicks());
+            }
+        }
+    }
+
     // A player pillaring through the stall clicks each block its previous, withheld, use placed.
     @Test
     void usesOnBlocksTheClientsWithheldUsesPlacedAreNoInvalidPackets() throws Exception {
@@ -194,6 +295,55 @@ class CorrectionWindowActionsTest {
     }
 
     @Test
+    void usesOnABlockOnlyTheClientHoldsStillCountPastATicksClicks() throws Exception {
+        try (var s = new Setup()) {
+            s.holdStone();
+            var clicked = new BlockPos(0, 65, 1);
+            s.player.compensatedWorld.holdClientOnly(clicked, state("stone"), ++s.sequence);
+            assertTrue(s.player.compensatedWorld.holdsBlockServerLacks(clicked));
+            for (int use = 0; use < 30; use++) assertTrue(s.useItemOn(clicked, Direction.UP).isCancelled());
+            assertEquals(30 - 2 * ReachCheck.ATTACKS_PER_TICK, s.player.cancelledPackets.get());
+        }
+    }
+
+    @Test
+    void movementsBeyondTheClientsTicksStillCountWhileACorrectionIsUnanswered() throws Exception {
+        try (var s = new Setup()) {
+            s.pendCorrection();
+            for (int move = 0; move < 101; move++) s.move(.5, 64, .5);
+            assertTrue(s.player.cancelledPackets.get() >= 100);
+        }
+    }
+
+    @Test
+    void anAttackFloodInOneTickStillCounts() throws Exception {
+        try (var s = new Setup()) {
+            s.player.compensatedEntities.addEntity(COW, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
+            for (int attack = 0; attack < 111; attack++) s.interact(InteractAction.ATTACK);
+            assertTrue(s.player.cancelledPackets.get() >= 100);
+        }
+    }
+
+    @Test
+    void aBlockUseWaitsWhileMovementIsWithheld() throws Exception {
+        try (var s = new Setup()) {
+            SetbackFixtures.setBlockOffsets(s.player.getSetbackTeleportUtil(), true);
+            assertTrue(s.useItemOn(IN_FRONT).isCancelled());
+        }
+    }
+
+    @Test
+    void anAttackWaitsForTheCorrectionNextToAnUnloadedChunk() throws Exception {
+        try (var s = new Setup()) {
+            s.player.compensatedEntities.addEntity(COW, EntityTypeIds.COW, new Vec3(.5, 64, -18.5), 0, 0, 0);
+            SetbackFixtures.requireCorrection(s.player.getSetbackTeleportUtil(), correction(new Vec3(.5, 64, -15)));
+            s.player.z = s.player.lastZ = -17.5;
+            assertTrue(s.player.getSetbackTeleportUtil().insideUnloadedChunk());
+            assertTrue(s.interact(InteractAction.ATTACK).isCancelled());
+        }
+    }
+
+    @Test
     void aBedrockAttackWaitsForThePlacementWithSetbacksOff() throws Exception {
         try (var s = new Setup()) {
             s.player.movementPlatform = MovementPlatform.BEDROCK;
@@ -204,6 +354,15 @@ class CorrectionWindowActionsTest {
             assertFalse(reach.onBedrockAttack(COW, null, 0));
             SetbackFixtures.setLoaded(s.player.getSetbackTeleportUtil(), false);
             assertTrue(reach.onBedrockAttack(COW, null, 0));
+        }
+    }
+
+    @Test
+    void aDisabledPlayersDigWaitsForTheCorrectionItsMovementWaitsFor() throws Exception {
+        try (var s = new Setup()) {
+            setField(CultPlayer.class, s.player, "disabled", true);
+            SetbackFixtures.requireCorrection(s.player.getSetbackTeleportUtil(), correction(new Vec3(.5, 64, .5)));
+            assertTrue(s.dig(IN_FRONT, Direction.NORTH).isCancelled());
         }
     }
 

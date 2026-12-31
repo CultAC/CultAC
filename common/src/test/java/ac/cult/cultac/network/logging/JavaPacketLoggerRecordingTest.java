@@ -79,7 +79,7 @@ class JavaPacketLoggerRecordingTest {
         logger.toggle(connection, ignored -> {});
         assertFalse(observer.active());
         send(observer, frame, 2);
-        long deadline = System.nanoTime() + 60_000_000_000L;
+        long deadline = System.nanoTime() + 20_000_000_000L;
         while (reports.stream()
                         .filter(report -> report.startsWith("Saved Java packet log"))
                         .count()

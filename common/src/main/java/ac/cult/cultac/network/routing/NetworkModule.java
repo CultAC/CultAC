@@ -67,12 +67,6 @@ public final class NetworkModule {
         return running == null ? NO_ROUTING : running;
     }
 
-    /** Whether another live instance lists {@code player} online, as far as this one hears of others. */
-    public static boolean onlineElsewhere(UUID player) {
-        NetworkService running = service;
-        return running != null && running.onlineElsewhere(player);
-    }
-
     /** Whether this instance is a proxy, whose players are on backend servers. */
     public static boolean proxy() {
         NetworkPlatform hooks = platform;
@@ -161,18 +155,6 @@ public final class NetworkModule {
     }
 
     /**
-     * Whether the punishments of the players here are on; null where that depends on the backend server they are on. Any
-     * thread.
-     */
-    public static @Nullable Boolean punishes() {
-        NetSettings settings = settings();
-        return settings != null
-                ? settings.punishes()
-                : Boolean.valueOf(
-                        NetSettings.value(baseline(), NetSettings.PUNISH, null).on());
-    }
-
-    /**
      * The stable keys of the checks switched off for a player on {@code backend}, the backend server their proxy sent
      * them to; null, for a player whose backend is not known, gives the instance's. Any thread.
      */
@@ -190,12 +172,6 @@ public final class NetworkModule {
     public static long lastSet(String setting) {
         NetSettings settings = settings();
         return settings == null ? 0 : settings.lastSet(setting);
-    }
-
-    /** The switches as config.yml holds them, by its keys; empty for those CultAC has not read or written yet. */
-    public static Map<String, Boolean> switched() {
-        NetSettings settings = settings();
-        return settings == null ? Map.of() : settings.switched();
     }
 
     private static @Nullable NetSettings settings() {

@@ -706,6 +706,7 @@ public class CheckManager {
         registerReceive(registrations, packetChecks.get(VehicleD.class));
         registerReceive(registrations, packetChecks.get(VehicleE.class));
         registerReceive(registrations, packetChecks.get(VehicleF.class));
+        registerReceive(registrations, packetChecks.get(FarBreak.class));
         registerReceive(registrations, packetChecks.get(PositionBreakA.class));
         registerReceive(registrations, packetChecks.get(AutoclickerLimit.class));
         registerReceive(registrations, prePredictionChecks.get(CrashB.class));
