@@ -370,7 +370,9 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     packet = original;
                     cancelled = false;
                 }
-                if (cancelled) {
+                // A proxy-authored teleport has no backend request to answer. Its receipt ran compensation and checks
+                // above; forwarded, it could occupy a real movement slot or an older backend converter's teleport.
+                if (event.isAuthoredTeleportResponse() || cancelled) {
                     recycle(route, event);
                     return false;
                 }
