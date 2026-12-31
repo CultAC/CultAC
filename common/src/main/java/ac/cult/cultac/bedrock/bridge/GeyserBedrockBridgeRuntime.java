@@ -140,6 +140,7 @@ import org.geysermc.geyser.entity.vehicle.ClientVehicle;
 import org.geysermc.geyser.session.GeyserSession;
 import org.geysermc.geyser.session.cache.BlockBreakHandler;
 import org.geysermc.geyser.util.BlockUtils;
+import org.geysermc.mcprotocollib.network.Session;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
 
@@ -1490,7 +1491,7 @@ public final class GeyserBedrockBridgeRuntime {
         private boolean matchesJavaUser(User user) {
             var downstream = connection.getDownstream();
             return downstream != null
-                    && sameJavaConnection(GeyserDownstreams.session(downstream).getChannel(), user.getChannel());
+                    && sameJavaConnection(openedChannel(GeyserDownstreams.session(downstream)), user.getChannel());
         }
 
         private BedrockAuthInputFrame captureAuthInput(CultPlayer player, PlayerAuthInputPacket packet) {
@@ -1590,7 +1591,7 @@ public final class GeyserBedrockBridgeRuntime {
         for (PacketTapHandler tap : PACKET_TAPS.values()) {
             var downstream = tap.connection.getDownstream();
             if (downstream != null
-                    && sameJavaConnection(GeyserDownstreams.session(downstream).getChannel(), channel)) {
+                    && sameJavaConnection(openedChannel(GeyserDownstreams.session(downstream)), channel)) {
                 return new PacketOwner(tap.connection.getTickEventLoop(), tap.connection);
             }
         }
@@ -2797,6 +2798,15 @@ public final class GeyserBedrockBridgeRuntime {
             return null;
         }
         return Vector3f.from((float) vector.x, (float) vector.y, (float) vector.z);
+    }
+
+    /** The session's channel, or null while it is still connecting, when Geyser's getter throws. */
+    static Channel openedChannel(Session session) {
+        try {
+            return session.getChannel();
+        } catch (NullPointerException connecting) {
+            return null;
+        }
     }
 
     static boolean sameJavaConnection(Channel geyserDownstreamChannel, Object userChannel) {
