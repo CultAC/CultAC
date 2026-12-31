@@ -85,7 +85,7 @@ class ItemUseBurstTest {
         // Minecraft#startUseItem sends ServerboundUseItem only for a non-empty hand.
         run(f -> {
             cancelledClickTaps(f, SimItemStack.EMPTY, 20);
-            assertTrue(f.check.violations > 0);
+            assertTrue(f.setbacksSent() > 0);
         });
     }
 
@@ -123,7 +123,7 @@ class ItemUseBurstTest {
     void aShieldStillOnTheClientsCooldownOwesTheTicksFromTheFlag() {
         run(f -> {
             pressesOnAClearedCooldown(f, false, false, 5);
-            assertTrue(f.check.violations > 0);
+            assertTrue(f.setbacksSent() > 0);
         });
     }
 
@@ -165,16 +165,16 @@ class ItemUseBurstTest {
             f.blockingUse(f.sword(null));
             f.unslowedTicks(20);
             f.check.onPlayerAction(null, f.player, f.release());
-            assertEquals(1, f.check.violations);
+            assertEquals(1, f.setbacksSent());
         });
     }
 
     @Test
-    void aBreakAfterAContainerClickLeavesTheUseOwed() {
+    void aBreakAfterAContainerClickEndsTheUseAtTheEmptySlotToo() {
         run(f -> {
             blockUntilTheSwordBreaks(f, () -> f.inventory().onClickForwarded(f.click()));
             f.check.onPlayerAction(null, f.player, f.release());
-            assertEquals(1, f.check.violations);
+            assertEquals(0, f.setbacksSent());
         });
     }
 
@@ -200,7 +200,7 @@ class ItemUseBurstTest {
                 f.check.onPlayerAction(null, f.player, f.release());
                 f.check.serverFlags((byte) 0, null);
                 f.ticks(2);
-                assertEquals(0, f.check.violations, "flag first " + flagFirst);
+                assertEquals(0, f.setbacksSent(), "flag first " + flagFirst);
             });
         }
     }
@@ -215,7 +215,7 @@ class ItemUseBurstTest {
                 f.blockingUse(f.sword(null));
                 f.unslowedTicks(20);
                 f.check.onPlayerAction(null, f.player, f.release());
-                assertEquals(1, f.check.violations, "flag first " + flagFirst);
+                assertEquals(1, f.setbacksSent(), "flag first " + flagFirst);
             });
         }
     }
@@ -233,13 +233,15 @@ class ItemUseBurstTest {
             f.serverSlot(f.sword(null));
             f.check.acknowledge(f.original.lastTransactionSent.get() + 1);
             f.unslowedTicks(40);
-            assertEquals(0, f.check.violations);
+            assertEquals(0, f.setbacksSent());
         });
     }
 
     /**
      * Two short uses and then a held one, all pressed within one round trip of ten ticks. Their flags reach the client
-     * during the held use: a clear stops it (LocalPlayer#onSyncedDataUpdated) and the next start restarts it.
+     * during the held use: a clear stops it (LocalPlayer#onSyncedDataUpdated) and the next start restarts it. The
+     * server uses the item throughout, so the ticks the client moves unslowed in are owed like any others: when the
+     * client answers a flag is the client's to choose, and takes no time out of a use.
      */
     private static void heldUseUnderStaleFlags(Fixture f, boolean obeysTheStarts) {
         // The tick each packet of the server is sent in, and whether it starts a use; the client handles it ten later.
@@ -279,10 +281,10 @@ class ItemUseBurstTest {
     }
 
     @Test
-    void everyStaleFlagOfAnEarlierUseStopsOrRestartsTheHeldOne() {
+    void aUseTheFlagsOfEarlierUsesStopOnTheClientIsOwedAllTheSame() {
         run(f -> {
             for (int i = 0; i < 8; i++) heldUseUnderStaleFlags(f, true);
-            assertEquals(0, f.check.violations);
+            assertTrue(f.setbacksSent() > 0);
         });
     }
 
@@ -304,10 +306,18 @@ class ItemUseBurstTest {
     }
 
     @Test
+    void aSlowedClientOwesNothingWhileTheServersFlagsKeepRestartingItsUse() {
+        run(f -> {
+            flagRestarts(f, 20, () -> f.ticks(1));
+            assertEquals(0, f.setbacksSent());
+        });
+    }
+
+    @Test
     void anUnslowedClientOwesAUseTheServersFlagsKeepRestarting() {
         run(f -> {
             flagRestarts(f, 20, () -> f.unslowedTicks(1));
-            assertTrue(f.check.violations > 0);
+            assertTrue(f.setbacksSent() > 0);
         });
     }
 
@@ -332,8 +342,7 @@ class ItemUseBurstTest {
         f.check.acknowledge(200);
         f.clickAppleOut();
         f.check.clientCompleted(f.apple, SimItemStack.EMPTY);
-        if (answerAfter > 1) f.check.flagsResent(new CultPlayer.TrackedTransaction(202, null));
-        else f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(202, null));
+        if (answerAfter <= 1) f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(202, null));
     }
 
     private static void finish(Fixture f) {
@@ -348,7 +357,7 @@ class ItemUseBurstTest {
             eventFinishesTheNextUse(f, ROUND_TRIP);
             f.unslowedTicks(32 - ROUND_TRIP);
             finish(f);
-            assertEquals(1, f.check.violations);
+            assertEquals(1, f.setbacksSent());
         });
     }
 
@@ -360,7 +369,7 @@ class ItemUseBurstTest {
             f.serverSlot(f.sword(null));
             f.unslowedTicks(34);
             f.check.onPlayerAction(null, f.player, f.release());
-            assertEquals(0, f.check.violations);
+            assertEquals(0, f.setbacksSent());
         });
     }
 
@@ -406,6 +415,14 @@ class ItemUseBurstTest {
         SetbackTeleportUtil setbacks;
         final SimItemStack apple = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);
         final AtomicLong now = new AtomicLong(10_000_000_000L);
+
+        /** The setbacks the check sent for unpaid time; it raises no flag. */
+        int setbacksSent() {
+            assertEquals(0, check.violations);
+            return (int) mockingDetails(setbacks).getInvocations().stream()
+                    .filter(call -> call.getMethod().getName().equals("executeNonSimulatingSetback"))
+                    .count();
+        }
 
         CompensatedInventory inventory() {
             return original.getInventory();
