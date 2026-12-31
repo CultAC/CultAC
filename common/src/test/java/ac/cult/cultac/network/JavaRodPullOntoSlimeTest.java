@@ -50,7 +50,6 @@ class JavaRodPullOntoSlimeTest {
         }
     }
 
-    @Disabled("Not ported: 27058eae")
     @ParameterizedTest
     @EnumSource(Client.class)
     void theSameSlideWithoutThePullFlags(Client client) throws Exception {

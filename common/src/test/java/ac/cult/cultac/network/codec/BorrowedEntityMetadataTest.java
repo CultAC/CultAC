@@ -17,6 +17,8 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /** Entries decoded from a lent frame borrow its bytes until the lease ends, and copy them only when detached. */
@@ -156,5 +158,27 @@ class BorrowedEntityMetadataTest {
         byte[] bytes = ByteBufUtil.getBytes(input);
         input.release();
         return bytes;
+    }
+
+    /** EntityDataSerializers#OPTIONAL_LIVING_ENTITY_REFERENCE, the owner of a tamed animal, has serializer ID 13. */
+    @Test
+    void theOwnerOfATamedAnimalIsRead() {
+        var owner = new UUID(5L, 7L);
+        ByteBuf frame = Unpooled.buffer();
+        try {
+            Wire.writeVarInt(frame, 42);
+            frame.writeByte(18).writeByte(13).writeBoolean(true).writeLong(5L).writeLong(7L);
+            frame.writeByte(19).writeByte(13).writeBoolean(false);
+            frame.writeByte(255);
+            var lender = new FrameLease.Lender();
+            FrameLease lease = lender.open(frame);
+            var entries = values.read(frame, lender.lease(frame)).packedItems();
+            assertEquals(Optional.of(owner), entries.get(0).value());
+            assertEquals(Optional.empty(), entries.get(1).value());
+            lender.close(lease);
+            lender.end(lease);
+        } finally {
+            frame.release();
+        }
     }
 }

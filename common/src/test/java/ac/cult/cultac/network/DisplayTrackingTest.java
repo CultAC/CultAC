@@ -29,6 +29,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.utils.blockplace.ClientEntityQueries;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -352,5 +353,20 @@ class DisplayTrackingTest {
 
     private static void finish(JavaTickFixture f, PacketSendEvent<?> event) {
         event.tasksAfter().forEach(Runnable::run);
+    }
+
+    /** ClientLevel#tickEntities keeps the order the entities were added in, whenever the display begins to matter. */
+    @Test
+    void aFollowedDisplayTicksBeforeTheEntitiesAddedAfterIt() throws Exception {
+        try (var f = start(true)) {
+            f.player.packetEntityReplication.addEntity(DISPLAY, EntityTypeIds.ITEM_DISPLAY, HOME, 0, 0, 0, -1);
+            f.player.packetEntityReplication.addEntity(DISPLAY + 50, EntityTypeIds.ZOMBIE, HOME, 0, 0, 0, -1);
+            answer(f);
+            Runnable follow = f.player.compensatedEntities.displays.follow(DISPLAY);
+            assertNotNull(follow);
+            follow.run();
+            assertTrue(entity(f, DISPLAY).getClientTickOrder()
+                    < entity(f, DISPLAY + 50).getClientTickOrder());
+        }
     }
 }

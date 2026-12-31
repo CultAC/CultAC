@@ -1576,4 +1576,17 @@ class JavaEntityPushTest {
         event.tasksAfter().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());
     }
+
+    /** Some clients take the push of an entity with only a name tag on them, though Entity#push asks isVehicle. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aPlayerCarryingOnlyATextDisplayMayBePushed(boolean pushed) throws Exception {
+        try (var f = falling()) {
+            f.player.compensatedEntities.addEntity(100, EntityTypeIds.TEXT_DISPLAY, AWAY, 0, 0, 0);
+            f.setPassengers(f.player.entityID, List.of(100));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
+            assertExact(f.tick(START.add(0, FIRST_FALL, pushed ? PUSH : 0), false));
+        }
+    }
 }

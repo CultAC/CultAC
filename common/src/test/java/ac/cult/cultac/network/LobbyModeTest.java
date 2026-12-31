@@ -659,4 +659,19 @@ class LobbyModeTest {
             return new WeakReference<>(n.player);
         }
     }
+
+    /** The lobby visit's length is no room for ticks: the timers go on from the clock the client proved. */
+    @Test
+    void leavingALobbyGivesTheTimersNoRoomForTheVisit() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var timer = f.player.checkManager.getListener(TimerCheck.class);
+            long hour = TimeUnit.HOURS.toNanos(1);
+            long now = System.nanoTime();
+            JavaTickFixture.setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", now - hour);
+            f.player.lobbyLeft(now);
+            var balance = AbstractTimerCheck.class.getDeclaredField("timerBalanceRealTime");
+            balance.setAccessible(true);
+            assertTrue(balance.getLong(timer) > now - TimeUnit.SECONDS.toNanos(5));
+        }
+    }
 }
