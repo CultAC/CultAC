@@ -860,8 +860,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
             if (ranTick && root.isBoat()) {
                 BoatTransform.turnWithheldTick(player, root);
-                // A correction on its way snaps the boat's yaw.
+                // A correction on its way snaps the boat's yaw, unless the boat is already at its target.
                 if (!setbackBlocksVehicleMovement(player)) root.clientPhysicalYaw += player.boatData.deltaRotation;
+                else setbacks.vehicleTeleports().boatTurned(root, player.boatData.deltaRotation);
             }
             if (ranTick) setbacks.vehicleTeleports().moveReported(root, newPos);
             return;
@@ -922,7 +923,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.x = x;
                     player.y = y;
                     player.z = z;
-                    if (ranTick) setbacks.vehicleTeleports().moveReported(root, newPos);
+                    if (ranTick) {
+                        if (root.isBoat())
+                            setbacks.vehicleTeleports().boatTurned(root, player.boatData.deltaRotation);
+                        setbacks.vehicleTeleports().moveReported(root, newPos);
+                    }
                     return;
                 }
                 if (!Float.isNaN(correctedYaw)) {

@@ -75,6 +75,8 @@ public final class VehicleTeleportTracker {
     private VehicleTeleport retiredNudge;
     // Where the client has the vehicle, while the engine holds it at another place.
     private ReportedPlace reported;
+    // The yaw a boat's withheld ticks turned it to on the client, NaN without one; a correction that snaps ends it.
+    private float turnedYaw = Float.NaN;
 
     /**
      * @param x - Player X position
@@ -259,6 +261,12 @@ public final class VehicleTeleportTracker {
     /** The client has its vehicle where the engine holds it, or changed vehicles. */
     public void forgetReportedPlace() {
         reported = null;
+        turnedYaw = Float.NaN;
+    }
+
+    /** AbstractBoat#controlBoat turned the withheld {@code boat} by {@code deltaRotation} on the client. */
+    public void boatTurned(PacketEntity boat, float deltaRotation) {
+        turnedYaw = (Float.isNaN(turnedYaw) ? boat.clientPhysicalYaw : turnedYaw) + deltaRotation;
     }
 
     /** What ServerboundMoveVehiclePacket#fromEntity reports for the vehicle now, or null while it is not known. */
@@ -305,7 +313,7 @@ public final class VehicleTeleportTracker {
         } else {
             boolean snaps = snaps(serializedPosition(move.vehicleId()), move.position());
             state = snaps ? move.state() : null;
-            if (snaps) reported = null;
+            if (snaps) forgetReportedPlace();
         }
         if (!move.snapNudge()) endPassedOverCorrection();
         return completeVehicleTeleport(move, move.position(), state);
@@ -318,9 +326,13 @@ public final class VehicleTeleportTracker {
     private TeleportAcceptData completeCorrection(VehicleTeleport teleport, VehicleTeleportData state) {
         Vec3 target = state.getPosition();
         if (state.getApplication() == VehicleTeleportData.Application.MOVE_VEHICLE_SNAP) {
-            reported = null;
+            forgetReportedPlace();
             return completeVehicleTeleport(teleport, target, state);
         }
+        float yaw = turnedYaw;
+        turnedYaw = Float.NaN;
+        PacketEntity root = player.compensatedEntities.getEntity(teleport.vehicleId());
+        if (root != null && !Float.isNaN(yaw)) root.clientPhysicalYaw = yaw;
         Vec3 held = heldPosition(teleport.vehicleId());
         if (held != null && target.distanceTo(held) <= NO_SNAP_DISTANCE) {
             return completeVehicleTeleport(teleport, held, state);
@@ -331,7 +343,11 @@ public final class VehicleTeleportTracker {
                 teleport,
                 target,
                 VehicleTeleportData.correction(
-                        state.getEntityId(), target, state.getYaw(), state.getPitch(), true));
+                        state.getEntityId(),
+                        target,
+                        Float.isNaN(yaw) ? state.getYaw() : yaw,
+                        state.getPitch(),
+                        true));
     }
 
     /** The answer to a mount's resync places the client on the vehicle the server has it on. */

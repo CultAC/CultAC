@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -40,6 +41,8 @@ class VehicleCorrectionAnswerTest {
     private static final Vec3 OPEN = new Vec3(0.5, FLOOR_Y, -2.5);
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput BACKWARD =
+            new ServerboundPlayerInput(false, true, false, false, false, false, false);
     private static final ServerboundPlayerInput RELEASED =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
@@ -184,6 +187,62 @@ class VehicleCorrectionAnswerTest {
             assertEquals(target, r.root());
             f.tickEnd();
             assertEquals(sent, r.moves().size(), "the correction was sent again");
+        }
+    }
+
+    /**
+     * A boat that turns where it stands is already at its correction's target, so handleMoveVehicle leaves it the yaw
+     * its own ticks turned it to, and it drives off along that. {@code corrected}: the correction follows a tick of it.
+     */
+    @ParameterizedTest
+    @CsvSource({"0, false", "1, false", "3, false", "1, true", "3, true"})
+    void aBoatTurningInPlaceDrivesOffAlongItsOwnYaw(int withheld, boolean corrected) throws Exception {
+        Rig r = rig(RELEASED);
+        try (JavaTickFixture f = r.f()) {
+            float yaw = 0;
+            float turn = 20;
+            f.player.boatData.deltaRotation = turn;
+            if (corrected) {
+                turn *= 0.6F;
+                yaw += turn;
+                f.player.xRot = yaw;
+                f.rideTick(FLUSH.add(0, 0, 0.3), true);
+                assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            } else {
+                f.player.getSetbackTeleportUtil().executeForceResync("test");
+            }
+            SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+            Vec3 target = setback.getTeleportData().getLocation();
+            for (int tick = 0; tick < withheld; tick++) {
+                turn *= 0.6F;
+                yaw += turn;
+                var rot = new ServerboundMovePlayer(0, 0, 0, yaw, 0, true, false, false, true);
+                f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+                assertTrue(f.moveVehicle(target, yaw, 0, true).isCancelled());
+                f.tickEnd();
+            }
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var answer = f.moveVehicle(target, yaw, 0, true);
+            assertTrue(setback.isComplete(), "the answer was not accepted");
+            assertEquals(yaw, answer.getPacket().yaw(), 1.0E-4F);
+            assertEquals(yaw, f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw, 1.0E-4F);
+            f.tickEnd();
+
+            f.input(BACKWARD);
+            Vec3 at = target;
+            Vec3 velocity = Vec3.ZERO;
+            for (int tick = 0; tick < 6; tick++) {
+                turn *= 0.6F;
+                yaw += turn;
+                float thrust = tick == 0 ? 0 : -0.005F;
+                velocity = new Vec3(
+                        velocity.x * 0.6F + f.player.trigHandler.sin(-yaw * ((float) Math.PI / 180F)) * thrust,
+                        0,
+                        velocity.z * 0.6F + f.player.trigHandler.cos(yaw * ((float) Math.PI / 180F)) * thrust);
+                at = at.add(velocity);
+                f.player.xRot = yaw;
+                JavaTickFixture.assertVehicleExact(f.rideTick(at, true), tick);
+            }
         }
     }
 }
