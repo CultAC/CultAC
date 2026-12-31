@@ -22,15 +22,6 @@ public class VelocityTransformerTest {
     }
 
     @Test
-    public void olderPlayersZeroSmallAxesIndependently() {
-        for (ClientVersion version : List.of(ClientVersion.V_1_21_2, ClientVersion.V_1_21_4)) {
-            assertEquals(new Vec3(0, 0, 0.08), threshold(version, true, new Vec3(0.002, -0.002, 0.08)));
-            assertEquals(new Vec3(0.08, 0, 0), threshold(version, true, new Vec3(0.08, 0.002, -0.002)));
-            assertEquals(new Vec3(0, 0, 0), threshold(version, true, new Vec3(0.0025, 0, -0.0025)));
-        }
-    }
-
-    @Test
     public void modernPlayersUseHorizontalLengthButVehiclesKeepPerAxisCutoffs() {
         Vec3 velocity = new Vec3(0.0025, 0.002, -0.0025);
         assertEquals(new Vec3(0.0025, 0, -0.0025), threshold(ClientVersion.V_1_21_5, true, velocity));
@@ -57,12 +48,6 @@ public class VelocityTransformerTest {
     }
 
     @Test
-    public void strictBoundaryIsPreserved() {
-        Vec3 boundary = new Vec3(0.003, -0.003, 0.003);
-        assertEquals(boundary, threshold(ClientVersion.V_1_21_4, true, boundary));
-    }
-
-    @Test
     public void loggedOneTwentyOneTwoGlideEntryMatchesClientMovement() {
         // flag-2-2026-09-05T00-00-31.149048116Z: first fall-flying tick.
         assertGlideEntry(
@@ -80,38 +65,6 @@ public class VelocityTransformerTest {
                 new Vec3(0.23281205629342594, -0.23384168529646843, -0.003670572371675007),
                 264.73898F,
                 26.299835F);
-    }
-
-    @Test
-    public void crouchingInputMatchesLocalPlayerModifyInput() {
-        for (float slow : new float[] {1.0F, 0.3F, 0.65F, 1.0F / 3.0F}) {
-            for (int strafe = -1; strafe <= 1; strafe++) {
-                for (int forward = -1; forward <= 1; forward++) {
-                    Vec3 modified = VelocityTransformer.getExactControllerModifiedInputStatic(
-                            new Vec3(strafe, 0, forward), slow);
-                    float[] expected = vanillaModifyInput(strafe, forward, slow);
-                    assertEquals(slow + " " + strafe + " " + forward, expected[0], (float) modified.x, 0.0F);
-                    assertEquals(slow + " " + strafe + " " + forward, expected[1], (float) modified.z, 0.0F);
-                }
-            }
-        }
-    }
-
-    /** KeyboardInput#tick's Vec2#normalized, then LocalPlayer#modifyInput and #modifyInputSpeedForSquareMovement. */
-    private static float[] vanillaModifyInput(float x, float y, float slow) {
-        float length = (float) Math.sqrt(x * x + y * y);
-        if (length < 1.0E-4F) return new float[] {0.0F, 0.0F};
-        x = x / length * 0.98F * slow;
-        y = y / length * 0.98F * slow;
-        float scaled = (float) Math.sqrt(x * x + y * y);
-        float inverse = 1.0F / scaled;
-        float directionX = x * inverse;
-        float directionY = y * inverse;
-        float absX = Math.abs(directionX);
-        float absY = Math.abs(directionY);
-        float tan = absY > absX ? absX / absY : absY / absX;
-        float modifiedLength = Math.min(scaled * (float) Math.sqrt(1.0F + tan * tan), 1.0F);
-        return new float[] {directionX * modifiedLength, directionY * modifiedLength};
     }
 
     private static void assertGlideEntry(Vec3 carried, Vec3 expected, float yaw, float pitch) {

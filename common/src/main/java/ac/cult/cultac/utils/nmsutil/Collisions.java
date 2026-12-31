@@ -332,6 +332,11 @@ public class Collisions {
         }
     }
 
+    /** The order {@code Direction#axisStepOrder} does not give, X and Z swapped. */
+    public static List<Axis> otherAxisStepOrder(double x, double z) {
+        return getAxisStepOrder(x, z) == Y_X_Z ? Y_Z_X : Y_X_Z;
+    }
+
     /** {@code Direction#axisStepOrder}. */
     public static List<Axis> getAxisStepOrder(Vec3 movement) {
         return getAxisStepOrder(movement.x, movement.z);

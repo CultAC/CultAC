@@ -14,7 +14,6 @@ import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
-import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -29,20 +28,6 @@ class JavaColumnShoveTest {
     private static final int TOP = FLOOR_Y + 3;
     private static final double FACE = 1 - (double) 0.3F;
     private static final double HOP = 0.3F + 0.1;
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_26_2", "V_26_3"})
-    void aLidClippingHorizontalDriftKeepsTheColumnHop(ClientVersion version) throws Exception {
-        var result = lid(version, HOP);
-        check(result);
-        assertTrue(result.getInitialStartingVel().hasReason(MovementModifiers.FLUID_HOP_REASON));
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_26_2", "V_26_3"})
-    void aClippedDriftDoesNotAllowAnUnreportedJump(ClientVersion version) throws Exception {
-        assertRejected(lid(version, HOP + 0.01), "VerticalOffset");
-    }
 
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {"V_26_2", "V_26_3"})

@@ -31,6 +31,22 @@ public class InsideBlock implements UncertaintyHandler {
                 && !(context.usesFallFlyingMovement() && !context.getWorldData().maybeInLiquid());
     }
 
+    /** The shove a trace holds beside its travel stays whatever deltaMovement the push out of a block sets. */
+    @Override
+    public MovementTrace handleMovementTrace(
+            CultPlayer player,
+            ValidMovements valid,
+            PredictionResult result,
+            SimulationContext context,
+            PredictionResult lastResult,
+            MovementTrace trace,
+            Vec3 end) {
+        // CollisionModifier leaves the shove out of the extents, whose position form is positionInto.
+        boolean extent = valid != null && valid.isTestingMaxStartingVelExtents(end);
+        Vec3 shove = extent ? Vec3.ZERO : trace.collisionBaseOffset();
+        return trace.withPosition(pushOut(context, trace.position(), end, shove));
+    }
+
     @Override
     public PredVector handleUncertainty(
             CultPlayer player,
@@ -40,9 +56,14 @@ public class InsideBlock implements UncertaintyHandler {
             PredictionResult lastContext,
             PredVector start,
             Vec3 end) {
+        return pushOut(context, start, end, Vec3.ZERO);
+    }
+
+    private static PredVector pushOut(SimulationContext context, PredVector start, Vec3 end, Vec3 shove) {
         if (!mightBePushed(context)) return start;
         // LocalPlayer#aiStep pushes out of blocks before LivingEntity#jumpFromGround adds the sprint jump's boost.
-        Vec3 added = start.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON);
+        Vec3 added = start.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON)
+                .add(shove);
         PredVector pushed = push(context, start, end, added);
         FluidPush.Current current = FluidPush.currentAt(start);
         if (current == null) return pushed;
@@ -98,12 +119,12 @@ public class InsideBlock implements UncertaintyHandler {
             return before;
         }
 
-        /** The carried x, or 0.1 towards each free x neighbor plus the sprint jump's boost added after the push. */
+        /** The carried x, or 0.1 towards each free x neighbor plus what is added after the push. */
         public double[] outcomesX() {
             return outcomes(before.x, added.x, WorldData.ESCAPE_WEST, WorldData.ESCAPE_EAST);
         }
 
-        /** The carried z, or 0.1 towards each free z neighbor plus the sprint jump's boost added after the push. */
+        /** The carried z, or 0.1 towards each free z neighbor plus what is added after the push. */
         public double[] outcomesZ() {
             return outcomes(before.z, added.z, WorldData.ESCAPE_NORTH, WorldData.ESCAPE_SOUTH);
         }

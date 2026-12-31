@@ -24,10 +24,41 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class JavaGeyserArrivalTest {
+    @ParameterizedTest
+    @CsvSource({"1, 1, true", "3, 3, true", "7, 4, false", "0, 1, false"})
+    void aFreshLoginStartsWithTheNewPlayersVelocity(int activeTicks, int impulses, boolean legal)
+            throws Exception {
+        checkLoading(activeTicks, impulses, legal, true);
+    }
+
+    private static void checkLoading(int activeTicks, int impulses, boolean legal, boolean login) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var pos = new BlockPos(0, FLOOR_Y + 1, 0);
+            var at = new Vec3(0.5, FLOOR_Y + 2, 0.5);
+            var world = f.player.compensatedWorld;
+            int active = BlockProps.POTENT_SULFUR_STATE.with(BlockIds.POTENT_SULFUR.defaultState(), 3);
+            int dormant = BlockProps.POTENT_SULFUR_STATE.with(BlockIds.POTENT_SULFUR.defaultState(), 1);
+            world.updateBlock(pos, active);
+            world.updateBlock(pos.above(), BlockIds.WATER.defaultState());
+            f.player.packetStateData.playerLoadedIntoLevel = false;
+            f.player.platformPlayer = MountDuringLinearInterpolationTest.inWorld();
+            if (login) f.playerPosition(at, Vec3.ZERO, Set.of());
+            else f.place(at, Vec3.ZERO);
+            for (int i = 0; i < activeTicks; i++) f.tickEnd();
+            world.updateBlock(pos, dormant);
+            f.tickEnd();
+            f.player.packetStateData.playerLoadedIntoLevel = true;
+            var first = f.tick(at.add(0, impulses * (double) 0.2F, 0), false);
+            if (legal) assertTrue(exact(first), describe(first));
+            else assertRejected(first, "VerticalOffset");
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"false, false, 0", "true, false, 0", "false, true, 0", "true, true, 0", "true, false, 0.041"})
     void theFirstTickUsesOnlyUpdatesAlreadyHandled(boolean section, boolean early, double extra) throws Exception {

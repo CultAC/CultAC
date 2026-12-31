@@ -15,6 +15,7 @@ import ac.cult.blocksim.engine.SimPlayer;
 import ac.cult.blocksim.engine.Vec3;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.BreakSession;
+import ac.cult.blocksim.interaction.InteractionKind;
 import ac.cult.blocksim.interaction.SimInteraction;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
@@ -70,6 +71,7 @@ public final class ClientBlockActions {
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         int eatingTicks = eatingTicksInDarkness(player, prediction, place);
         apply(player, prediction, place);
+        if (prediction.result().player().activeUse() == null) startPossibleBrush(player, prediction, place);
         if (eatingTicks > 0) {
             Hand hand = place.getHand();
             var held = player.getInventory().getHandItem(hand);
@@ -94,6 +96,22 @@ public final class ClientBlockActions {
     }
 
     /**
+     * BrushItem#useOn starts a use when its own ray along the look of the last client tick meets a block, and consumes
+     * the click without a swing either way. The click names the ray of the frame it was made in, and at a block's edge the
+     * two can differ. A click the block takes never reaches the brush.
+     */
+    private static void startPossibleBrush(CultPlayer player, Prediction prediction, BlockPlace place) {
+        var result = prediction.result();
+        if (!player.usesModernJavaItemUse()
+                || !place.getItemStack().is("minecraft:brush")
+                || result.decline() != null
+                || result.interaction().kind() != InteractionKind.CONSUME) return;
+        Hand hand = place.getHand();
+        var held = player.getInventory().getHandItem(hand);
+        player.clientItemUse.startUnlessSwung(hand, held, ClientItemUseState.duration(held));
+    }
+
+    /**
      * The use ticks of the food in the clicking hand when its predicted placement is a crop, else 0.
      * CropBlock#canSurvive reads the client's light, which is unknown, and BlockItem#useOn goes on to Item#use when the
      * placement fails: the client may have started to eat instead.
@@ -115,6 +133,13 @@ public final class ClientBlockActions {
         var look = useOnLook(player, place);
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         predictUseOnSwing(player, prediction, place);
+        return prediction;
+    }
+
+    /** {@link #predictUseOn} of a click the server does not receive: the client may still brush with it. */
+    public static Prediction useOnWithheld(CultPlayer player, BlockPlace place) {
+        var prediction = predictUseOn(player, place);
+        startPossibleBrush(player, prediction, place);
         return prediction;
     }
 
@@ -222,6 +247,12 @@ public final class ClientBlockActions {
             int ticks = result.player().refusedFoodTicks();
             if (ticks > 0) player.clientItemUse.startPossibleMeal(hand, player.getInventory().getHandItem(hand), ticks);
         }
+        var held = player.getInventory().getHandItem(hand);
+        if (player.usesModernJavaItemUse()
+                && held.is("minecraft:crossbow")
+                && result.decline() == null
+                && result.interaction().kind() == InteractionKind.CONSUME
+                && result.player().activeUse() == null) player.clientItemUse.shotCrossbow(hand, held);
         return prediction;
     }
 
@@ -449,6 +480,20 @@ public final class ClientBlockActions {
     /** {@code completion} selects the completing hand and slot for one client reality. */
     private static Prediction predict(
             CultPlayer player, SimAction action, float yaw, float pitch, ClientItemUseState.Completion completion) {
+        return predict(player, action, yaw, pitch, completion, player.getEyeHeight());
+    }
+
+    static Prediction useFromEye(CultPlayer player, Hand hand, double eyeHeight) {
+        return predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot, null, eyeHeight);
+    }
+
+    private static Prediction predict(
+            CultPlayer player,
+            SimAction action,
+            float yaw,
+            float pitch,
+            ClientItemUseState.Completion completion,
+            double eyeHeight) {
         var binding = binding(player);
         var items = binding.registries().items();
         boolean destroying = action instanceof SimAction.DestroyBlock;
@@ -488,7 +533,7 @@ public final class ClientBlockActions {
                 inventory,
                 active,
                 new SimPlayer.Sight(
-                        new Vec3(player.x, player.y + player.getEyeHeight(), player.z),
+                        new Vec3(player.x, player.y + eyeHeight, player.z),
                         player.compensatedEntities.getSelf().getBlockInteractionRange(),
                         player.clientFluidShapes::lookUp),
                 new EntityCollisionContext(

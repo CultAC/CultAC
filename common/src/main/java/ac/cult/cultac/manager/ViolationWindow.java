@@ -90,6 +90,12 @@ final class ViolationWindow {
         }
     }
 
+    /** Whether {@link #expire} would drop a flag. */
+    boolean expires(long now, long windowMillis) {
+        Run first = runs.peekFirst();
+        return first != null && now - first.time > windowMillis;
+    }
+
     /** The flags in the window. */
     int size() {
         return size;

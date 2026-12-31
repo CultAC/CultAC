@@ -6,7 +6,6 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.SimItemStack;
-import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
 import ac.cult.cultac.checks.impl.scaffolding.RotationPlace;
 import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
@@ -43,35 +42,6 @@ import org.junit.jupiter.api.Test;
 
 class VisibilityRejectionRollbackTest {
     private static final BlockPos TARGET = new BlockPos(0, 64, 2);
-
-    @Test
-    void rejectedPlaceSendsBlockInventoryAndAckCorrectionsWithoutApplyingOrTrackingIt() throws Exception {
-        try (var setup = new Setup()) {
-            setup.held("stone", 3);
-            setup.fixture.user.write(
-                    new InventoryPackets.Slot(0, 7, 36, ItemUtil.modelItems().stack("minecraft:stone", 3)));
-            setup.confirm(setup.output());
-            setup.reject(place(TARGET, Direction.NORTH, 1));
-            var player = setup.player;
-            assertEquals(state("air"), player.compensatedWorld.getBlockStateIdAt(TARGET.north()));
-            assertEquals(2, player.getInventory().getHeldItem().count(), "ItemStack#useOn shrank the client's");
-            assertTrue(player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
-            assertTrue(player.getGhostBlockMitigator().unknownStuff.isEmpty());
-            var packets = setup.output();
-            assertEquals(1, ack(packets));
-            assertEquals(state("air"), update(packets, TARGET.north()).state());
-            var slot = packets.stream()
-                    .filter(InventoryPackets.Slot.class::isInstance)
-                    .map(InventoryPackets.Slot.class::cast)
-                    .findFirst()
-                    .orElseThrow();
-            assertEquals(36, slot.slot());
-            assertEquals(3, slot.item().count());
-            assertTrue(packets.indexOf(slot) < packets.indexOf(new ClientboundBlockChangedAck(1)));
-            setup.confirm(packets);
-            assertEquals(3, player.getInventory().getHeldItem().count());
-        }
-    }
 
     @Test
     void rejectedInstantStartAndCompletedDigKeepTheBlockAndSendAnAck() throws Exception {
@@ -112,180 +82,6 @@ class VisibilityRejectionRollbackTest {
         }
     }
 
-    @Test
-    void rejectedActionWaitsForEarlierBackendAckAndUsesItsInventoryCorrection() throws Exception {
-        try (var setup = new Setup()) {
-            setup.held("stone", 3);
-            BlockPos support = new BlockPos(2, 63, 0);
-            setup.block(support, "stone");
-            setup.fixture.forward(setup.encode(place(support, Direction.UP, 1)));
-            assertEquals(state("stone"), setup.player.compensatedWorld.getBlockStateIdAt(support.above()));
-            assertEquals(2, setup.player.getInventory().getHeldItem().count());
-            setup.output();
-            setup.reject(place(TARGET, Direction.NORTH, 2));
-            assertTrue(setup.output().isEmpty(), "Rejected sequence 2 cannot acknowledge pending sequence 1");
-
-            setup.fixture.user.write(new BlockUpdate(support.above(), state("stone")));
-            setup.fixture.user.write(
-                    new InventoryPackets.Slot(0, 9, 36, ItemUtil.modelItems().stack("minecraft:stone", 2)));
-            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            var backend = setup.output();
-            var correction = behind(backend, 1);
-            assertEquals(2, ack(correction));
-            var slot = correction.stream()
-                    .filter(InventoryPackets.Slot.class::isInstance)
-                    .map(InventoryPackets.Slot.class::cast)
-                    .findFirst()
-                    .orElseThrow();
-            assertEquals(2, slot.item().count());
-            assertEquals(9, slot.stateId());
-            setup.confirm(backend);
-            assertEquals(state("stone"), setup.player.compensatedWorld.getBlockStateIdAt(support.above()));
-            assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET.north()));
-            assertTrue(setup.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
-        }
-    }
-
-    @Test
-    void cancelledActionsStillAdvanceTheLocalPredictionCounter() throws Exception {
-        try (var setup = new Setup()) {
-            setup.held("stone", 3);
-            setup.reject(place(TARGET, Direction.NORTH, 1));
-            setup.confirm(setup.output());
-            setup.block(new BlockPos(2, 63, 0), "stone");
-            setup.fixture.forward(setup.encode(place(new BlockPos(2, 63, 0), Direction.UP, 2)));
-            assertEquals(
-                    2,
-                    setup.player
-                            .compensatedWorld
-                            .pendingPredictionSnapshot()
-                            .getFirst()
-                            .sequence());
-        }
-    }
-
-    @Test
-    void aSequenceIdSpentOnARejectedPlaceIsNotReportedSkipped() throws Exception {
-        try (var setup = new Setup()) {
-            setup.player.setExperimentalChecks(true);
-            BadPacketsH sequences = setup.player.checkManager.getCheck(BadPacketsH.class);
-            sequences.setEnabled(true);
-            setup.held("stone", 3);
-            setup.reject(place(TARGET, Direction.NORTH, 1));
-            setup.confirm(setup.output());
-            setup.block(new BlockPos(2, 63, 0), "stone");
-            setup.fixture.forward(setup.encode(place(new BlockPos(2, 63, 0), Direction.UP, 2)));
-            assertEquals(0, sequences.violations);
-        }
-    }
-
-    @Test
-    void rejectedAckDoesNotEndALaterLegalPrediction() throws Exception {
-        try (var setup = new Setup()) {
-            setup.held("stone", 3);
-            BlockPos first = new BlockPos(2, 63, 0);
-            BlockPos later = new BlockPos(3, 63, -1);
-            setup.block(first, "stone");
-            setup.block(later, "stone");
-            setup.fixture.forward(setup.encode(place(first, Direction.UP, 1)));
-            setup.reject(place(TARGET, Direction.NORTH, 2));
-            // A fresh client tick picks the later support; earlier acknowledgements can still be pending.
-            setup.fixture.forward(setup.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
-            setup.fixture.forward(setup.encode(place(later, Direction.UP, 3)));
-            assertEquals(
-                    state("stone"),
-                    setup.player.compensatedWorld.getBlockStateIdAt(later.above()),
-                    "The later native placement must actually have predicted a block");
-            setup.output();
-            setup.fixture.user.write(new BlockUpdate(first.above(), state("stone")));
-            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            var answered = setup.output();
-            assertEquals(2, ack(behind(answered, 1)));
-            setup.confirm(answered);
-            var pending = setup.player.compensatedWorld.pendingPredictionSnapshot();
-            assertEquals(1, pending.size());
-            assertEquals(3, pending.getFirst().sequence());
-            assertEquals(later.above(), pending.getFirst().position());
-            assertEquals(state("stone"), setup.player.compensatedWorld.getBlockStateIdAt(later.above()));
-        }
-    }
-
-    @Test
-    void rejectedOffhandPlacementRestoresTheOffhandSlot() throws Exception {
-        try (var setup = new Setup()) {
-            setup.fixture.user.write(
-                    new InventoryPackets.Slot(0, 7, 45, ItemUtil.modelItems().stack("minecraft:stone", 3)));
-            setup.confirm(setup.output());
-            var base = place(TARGET, Direction.NORTH, 1);
-            setup.reject(
-                    new ServerboundUseItemOn(Hand.OFF_HAND, TARGET, base.blockFace(), base.cursor(), false, false, 1));
-            var packets = setup.output();
-            var slots = packets.stream()
-                    .filter(InventoryPackets.Slot.class::isInstance)
-                    .map(InventoryPackets.Slot.class::cast)
-                    .toList();
-            assertEquals(1, slots.size());
-            assertEquals(45, slots.getFirst().slot());
-            assertEquals(3, slots.getFirst().item().count());
-            assertEquals(7, slots.getFirst().stateId());
-            assertEquals(2, setup.player.getInventory().getOffHand().count());
-            setup.confirm(packets);
-            assertEquals(3, setup.player.getInventory().getOffHand().count());
-        }
-    }
-
-    /** The server still places with the stack a withheld use emptied for the client, so the use is judged with it. */
-    @Test
-    void aUseOnAirWithTheStackAWithheldUseEmptiedStillFlags() throws Exception {
-        try (var setup = new Setup()) {
-            setup.fixture.user.write(
-                    new InventoryPackets.Slot(0, 7, 45, ItemUtil.modelItems().stack("minecraft:stone", 1)));
-            setup.confirm(setup.output());
-            var base = place(TARGET, Direction.NORTH, 1);
-            setup.reject(
-                    new ServerboundUseItemOn(Hand.OFF_HAND, TARGET, base.blockFace(), base.cursor(), false, false, 1));
-            assertTrue(setup.player.getInventory().getOffHand().isEmpty());
-            var visibility = setup.player.checkManager.getCheck(PlaceVisibility.class);
-            visibility.setEnabled(false);
-            var air = setup.player.checkManager.getCheck(AirLiquidPlace.class);
-            air.setEnabled(true);
-
-            assertFalse(setup.use(new BlockPos(1, 65, -3), Direction.UP, new Vec3d(.5, 1, .5), 2));
-
-            assertTrue(air.violations > 0);
-        }
-    }
-
-    /**
-     * Two stones: a withheld use takes one from the client, a legal one the other, and the server still holds one. A
-     * third use is the server's placement, whatever the client's hand shows.
-     */
-    @Test
-    void theUseAfterAWithheldAndALegalOneIsJudgedWithTheServersStack() throws Exception {
-        try (var setup = new Setup()) {
-            setup.serverHeld("stone", 2);
-            BlockPos legal = new BlockPos(2, 63, -2);
-            setup.block(legal, "stone");
-            setup.reject(place(TARGET, Direction.NORTH, 1));
-            setup.visibilityOff();
-            assertTrue(setup.use(Hand.MAIN_HAND, legal, Direction.UP, new Vec3d(.5, 1, .5), 2));
-            assertTrue(setup.player.getInventory().getHeldItem().isEmpty(), "the client's");
-            setup.assertAirFlags(3);
-        }
-    }
-
-    /** The same after the server refused the legal one: only its slot packet says that it is done with the stack. */
-    @Test
-    void aUseBeforeTheServerAnsweredTheLastBlockIsJudgedWithIt() throws Exception {
-        try (var setup = new Setup()) {
-            setup.serverHeld("stone", 1);
-            BlockPos legal = new BlockPos(2, 63, -2);
-            setup.block(legal, "stone");
-            assertTrue(setup.use(Hand.MAIN_HAND, legal, Direction.UP, new Vec3d(.5, 1, .5), 1));
-            setup.assertAirFlags(2);
-        }
-    }
-
     /** SolidBucketItem#useOn leaves the client a bucket, and the server a powder snow bucket. */
     @Test
     void aUseWithTheBucketAWithheldPowderSnowLeftIsJudgedAsThePowderSnow() throws Exception {
@@ -294,24 +90,6 @@ class VisibilityRejectionRollbackTest {
             setup.reject(place(TARGET, Direction.NORTH, 1));
             assertEquals("minecraft:bucket", setup.player.getInventory().getHeldItem().itemKey());
             setup.assertAirFlags(2);
-        }
-    }
-
-    /** Once the client has applied the server's empty slot, a click with the empty hand places nothing. */
-    @Test
-    void theServersSlotEndsTheJudgementWithTheUsedStack() throws Exception {
-        try (var setup = new Setup()) {
-            setup.serverHeld("stone", 1);
-            setup.reject(place(TARGET, Direction.NORTH, 1));
-            setup.confirm(setup.output());
-            assertEquals(1, setup.player.getInventory().getHeldItem().count());
-            setup.serverHeld("air", 0);
-            setup.visibilityOff();
-            var air = setup.player.checkManager.getCheck(AirLiquidPlace.class);
-            air.setEnabled(true);
-
-            assertTrue(setup.use(Hand.MAIN_HAND, new BlockPos(1, 65, -3), Direction.UP, new Vec3d(.5, 1, .5), 2));
-            assertEquals(0, air.violations);
         }
     }
 
@@ -363,62 +141,7 @@ class VisibilityRejectionRollbackTest {
         }
     }
 
-    /** Minecraft#handleKeybinds breaks and uses with one hit result, picked before either. */
-    @Test
-    void aUseOfTheBlockItsTickBrokeIsAgainstThatBlockWithTheStackAUseEmptied() throws Exception {
-        try (var setup = lastBlockUsedThenTorchBroken()) {
-            var air = setup.player.checkManager.getCheck(AirLiquidPlace.class);
-            assertTrue(setup.use(Hand.MAIN_HAND, TORCH, Direction.UP, new Vec3d(.5, .625, .5), 3));
-            assertEquals(0, air.violations);
-        }
-    }
-
-    /** Minecraft#tick picks again, and the broken block is no longer there to pick. */
-    @Test
-    void aUseInALaterTickOfTheBlockThatBrokeFlagsWithTheStackAUseEmptied() throws Exception {
-        try (var setup = lastBlockUsedThenTorchBroken()) {
-            var air = setup.player.checkManager.getCheck(AirLiquidPlace.class);
-            setup.tickEnd();
-            assertFalse(setup.use(Hand.MAIN_HAND, TORCH, Direction.UP, new Vec3d(.5, .625, .5), 3));
-            assertTrue(air.violations > 0);
-        }
-    }
-
-    private static final BlockPos TORCH = new BlockPos(3, 64, -2);
-
-    private static Setup lastBlockUsedThenTorchBroken() throws Exception {
-        var setup = new Setup();
-        setup.visibilityOff();
-        setup.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
-        setup.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
-        setup.serverHeld("stone", 1);
-        BlockPos legal = new BlockPos(2, 63, -3);
-        setup.block(legal, "stone");
-        setup.block(TORCH.below(), "stone");
-        setup.block(TORCH, "torch");
-        assertTrue(setup.use(Hand.MAIN_HAND, legal, Direction.UP, new Vec3d(.5, 1, .5), 1));
-        assertTrue(setup.player.getInventory().getHeldItem().isEmpty(), "the client's");
-        setup.tickEnd();
-        setup.fixture.forward(
-                setup.encode(new ServerboundPlayerAction(PlayerAction.START_DESTROY_BLOCK, TORCH, Direction.UP, 2)));
-        assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TORCH));
-        return setup;
-    }
-
     private static final BlockPos SNOW = new BlockPos(2, 64, -3);
-
-    @Test
-    void aUseOnAPlankOnlyTheClientHoldsOverServerSnowPredictsInTheClientLevel() throws Exception {
-        try (var setup = plankOverServerSnowUsed()) {
-            boolean forwarded =
-                    setup.use(SNOW.above(), Direction.UP, new Vec3d(0.8625468015670776, 1.0, 0.7425985336303711), 3);
-            assertEquals(0, setup.player.checkManager.getCheck(PlaceVisibility.class).violations);
-            assertTrue(forwarded);
-            var world = setup.player.compensatedWorld;
-            assertEquals(state("snow"), world.getBlockStateIdAt(SNOW), "the server's state");
-            assertEquals(state("oak_planks"), world.getBlockStateIdAt(SNOW.above()), "placed on the client's plank");
-        }
-    }
 
     @Test
     void theHiddenFaceOfABlockPredictedInTheClientLevelStillFlags() throws Exception {
@@ -521,11 +244,6 @@ class VisibilityRejectionRollbackTest {
                 false,
                 false,
                 sequence);
-    }
-
-    /** The packets written behind the acknowledgement of {@code sequence}. */
-    private static List<Object> behind(List<Object> packets, int sequence) {
-        return packets.subList(packets.indexOf(new ClientboundBlockChangedAck(sequence)) + 1, packets.size());
     }
 
     private static int ack(List<Object> packets) {

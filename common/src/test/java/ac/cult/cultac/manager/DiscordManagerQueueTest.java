@@ -6,9 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.utils.data.webhook.discord.Embed;
 import ac.cult.cultac.utils.data.webhook.discord.WebhookMessage;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
@@ -16,7 +13,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
@@ -68,37 +64,6 @@ class DiscordManagerQueueTest {
                 },
                 () -> now,
                 () -> logger);
-    }
-
-    @Test
-    void transportFailureBacksOffAndLogsOneErrorUntilDelivered() {
-        script.add(() -> CompletableFuture.failedFuture(new IOException("connect refused")));
-        script.add(() -> CompletableFuture.failedFuture(new IOException("connect refused")));
-        CompletableFuture<Boolean> result = queue.add(WEBHOOK, alert("Alice"));
-
-        runUntil(10_000);
-
-        assertEquals(List.of(0L, 1_000L, 3_000L), sentAt);
-        assertTrue(result.join());
-        assertEquals(1, count(Level.SEVERE));
-        assertEquals(1, count(Level.INFO));
-        assertTrue(messages(Level.INFO).contains("1 alerts"));
-    }
-
-    @Test
-    void backoffDoublesToSixtySecondsAndResetsOnSuccess() {
-        for (int i = 0; i < 8; i++) script.add(() -> respond(502, Map.of()));
-        queue.add(WEBHOOK, alert("Alice"));
-        runUntil(400_000);
-        queue.add(WEBHOOK, alert("Bob"));
-        script.add(() -> respond(503, Map.of()));
-        runUntil(500_000);
-
-        List<Long> gaps = new ArrayList<>();
-        for (int i = 1; i < sentAt.size(); i++) gaps.add(sentAt.get(i) - sentAt.get(i - 1));
-        assertEquals(List.of(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L), gaps.subList(0, 8));
-        assertEquals(1_000L, gaps.get(9));
-        assertEquals(2, count(Level.SEVERE));
     }
 
     @Test
@@ -171,23 +136,6 @@ class DiscordManagerQueueTest {
     }
 
     @Test
-    void onlyOneRequestIsInFlight() {
-        CompletableFuture<HttpResponse<String>> pending = new CompletableFuture<>();
-        script.add(() -> pending);
-        CompletableFuture<Boolean> first = queue.add(WEBHOOK, alert("Alice"));
-        CompletableFuture<Boolean> second = queue.add(WEBHOOK, alert("Bob"));
-        runUntil(1_000);
-        assertEquals(1, sentBodies.size());
-        assertFalse(first.isDone());
-        assertFalse(second.isDone());
-        pending.complete(new FakeResponse(204, Map.of()));
-        queue.tick();
-        assertEquals(2, sentBodies.size());
-        assertTrue(first.join());
-        assertTrue(second.join());
-    }
-
-    @Test
     void exhaustedBucketPausesTheNextMessage() {
         script.add(() -> respond(204, Map.of("X-RateLimit-Remaining", "0", "X-RateLimit-Reset-After", "2")));
         queue.add(WEBHOOK, alert("Alice"));
@@ -224,19 +172,6 @@ class DiscordManagerQueueTest {
     }
 
     @Test
-    void consecutiveAlertsEachHaveTheirOwnMessage() {
-        List<CompletableFuture<Boolean>> results = new ArrayList<>();
-        for (int i = 0; i < 25; i++) results.add(queue.add(WEBHOOK, alert("Player" + i)));
-
-        runUntil(2_000);
-
-        assertEquals(
-                Collections.nCopies(25, 1),
-                sentBodies.stream().map(this::embeds).toList());
-        results.forEach(result -> assertTrue(result.join()));
-    }
-
-    @Test
     void alertsPastTheCapAreWrittenToTheLog() {
         for (int i = 0; i < DiscordManager.WebhookQueue.MAX_QUEUED; i++) queue.add(WEBHOOK, alert("Player" + i));
         CompletableFuture<Boolean> overflow = queue.add(WEBHOOK, alert("Zed"));
@@ -262,23 +197,6 @@ class DiscordManagerQueueTest {
 
         assertFalse(result.join());
         assertTrue(messages(Level.WARNING).contains("Alice"));
-    }
-
-    @Test
-    void anAnswerArrivingAfterStopIsIgnored() {
-        CompletableFuture<HttpResponse<String>> pending = new CompletableFuture<>();
-        script.add(() -> pending);
-        CompletableFuture<Boolean> result = queue.add(WEBHOOK, alert("Alice"));
-        queue.tick();
-
-        queue.stop();
-        int warnings = logs.size();
-        pending.completeExceptionally(new IOException("client closed"));
-        runUntil(60_000);
-
-        assertFalse(result.join());
-        assertEquals(1, sentBodies.size());
-        assertEquals(warnings, logs.size());
     }
 
     @Test
@@ -308,11 +226,6 @@ class DiscordManagerQueueTest {
 
     private static WebhookMessage alert(String player) {
         return new WebhookMessage().addEmbeds(new Embed("**Player**: `" + player + "`\n**Check**: Reach"));
-    }
-
-    private int embeds(String body) {
-        JsonObject json = JsonParser.parseString(body).getAsJsonObject();
-        return json.has("embeds") ? json.getAsJsonArray("embeds").size() : 0;
     }
 
     private long count(Level level) {

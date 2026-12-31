@@ -49,9 +49,11 @@ public class ChatD extends ChatMessageCheck {
         if (information != null
                 && information.chatVisibility() == ChatVisibility.HIDDEN
                 && !(command ? matchesExemptCommand(text) : matchesExemptMessage(text))
-                && flag(V.write(verbose())
-                        .bool(!command)
-                        .str(command ? ChatText.command(text) : ChatText.message(text)))
+                && flagRecording(
+                        V.write(verbose())
+                                .bool(!command)
+                                .str(command ? ChatText.command(text) : ChatText.message(text)),
+                        () -> ChatText.uploaded(text, command))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();

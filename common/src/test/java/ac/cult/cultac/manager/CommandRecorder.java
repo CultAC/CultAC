@@ -37,7 +37,7 @@ public final class CommandRecorder implements AutoCloseable {
                 if (reachable) ran.add((String) args[1]);
                 yield reachable;
             }
-            case "dispatchesVerbose" -> false;
+            case "dispatchesVerbose", "routes" -> false;
             default -> null;
         });
         GlobalRegionScheduler global = proxy(GlobalRegionScheduler.class, (method, args) -> {

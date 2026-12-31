@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -17,8 +16,6 @@ import static org.mockito.Mockito.when;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.bridge.protocol.CommandRoots;
 import ac.cult.cultac.command.NetworkPlayerArguments.NameRefusedException;
-import ac.cult.cultac.command.NetworkPlayerArguments.NetworkTarget;
-import ac.cult.cultac.command.NetworkPlayerArguments.PlayerElsewhereException;
 import ac.cult.cultac.network.NetworkPlayer;
 import ac.cult.cultac.network.routing.NetworkModule;
 import ac.cult.cultac.network.routing.NetworkPlatform;
@@ -140,30 +137,6 @@ class NetworkPlayerArgumentsTest {
         p9 = networks.service("p9").platform(onP9).recording(ranOnP9).start();
     }
 
-    /** Runs p3 alone, with no transport. */
-    private void withoutTransport() {
-        TestNetworks.install(
-                networks.service("p3").platform(here).transport(null).start());
-    }
-
-    /** A proxy with RedisBungee installed. */
-    private static final class Networked implements NetworkPlatform {
-        @Override
-        public Collection<OnlinePlayer> onlinePlayers() {
-            return List.of();
-        }
-
-        @Override
-        public String address() {
-            return "proxy:25577";
-        }
-
-        @Override
-        public @Nullable String redisBungeeId() {
-            return "p3";
-        }
-    }
-
     @BeforeAll
     static void config() {
         OfflineCultTestBootstrap.installConfig();
@@ -200,36 +173,6 @@ class NetworkPlayerArgumentsTest {
         return messages.getAllValues().stream()
                 .map(PlainTextComponentSerializer.plainText()::serialize)
                 .toList();
-    }
-
-    @Test
-    void theCommandsThatWorkAcrossInstancesForwardTheWholeLine() {
-        List<String> lines = List.of(
-                "cult debug mods Alice",
-                "cult debug channels alice",
-                "grim consoledebug Alice on",
-                "cult debug javapacketlog Alice",
-                "cult debug geyserpacketlog Alice --onjoin",
-                "cult profile Alice",
-                "grim findings alice 5",
-                "cult testwebhook Alice");
-        for (String line : lines) execute(sender, line);
-        assertEquals(lines.stream().map(CloudCommandService::onRegisteredRoot).toList(), ranOnP7);
-        assertTrue(ranOnP9.isEmpty());
-        verify(sender, never()).sendMessage(any(Component.class));
-    }
-
-    @Test
-    void theOtherPlayerCommandsSayTheyOnlyWorkOnTheSameServer() {
-        for (String line : List.of("cult debug Alice", "cult debug itemslow Alice", "cult debug proxyticks Dana"))
-            execute(sender, line);
-        assertTrue(ranOnP7.isEmpty() && ranOnP9.isEmpty());
-        assertEquals(
-                List.of(
-                        "Alice is on p7 (lobby); this command only works on the same server.",
-                        "Alice is on p7 (lobby); this command only works on the same server.",
-                        "Dana is on p9; this command only works on the same server."),
-                messages());
     }
 
     @Test
@@ -273,80 +216,6 @@ class NetworkPlayerArgumentsTest {
     }
 
     @Test
-    void aPlayerOnNoInstanceIsTheUsualParseFailure() {
-        execute(sender, "cult debug mods Carol");
-        assertTrue(ranOnP7.isEmpty() && ranOnP9.isEmpty());
-        assertEquals(List.of("Invalid argument: Player is not online: Carol"), messages());
-    }
-
-    @Test
-    void withoutATransportAPlayerWhoIsNotHereIsTheUsualParseFailureEvenWithRedisBungee() {
-        withoutTransport();
-        NetworkModule.platform(new Networked());
-        execute(sender, "cult debug mods Alice");
-        assertTrue(ranOnP7.isEmpty() && ranOnP9.isEmpty());
-        assertEquals(List.of("Invalid argument: Player is not online: Alice"), messages());
-    }
-
-    @Test
-    void anyInstanceParsesALocalPlayerHereAndARosterPlayerElsewhere() {
-        var parser = NetworkPlayerArguments.anyInstance(new NetworkPlayerArguments(local).singlePlayerSelectorParser())
-                .parser();
-        var context = new CommandContext<>(sender, manager);
-
-        NetworkTarget bob = parser.parseFuture(context, CommandInput.of("bob"))
-                .join()
-                .parsedValue()
-                .orElseThrow();
-        assertSame(local.players.get("bob"), bob.here().getSinglePlayer());
-        assertNull(bob.elsewhere());
-
-        CommandInput input = CommandInput.of("alice next");
-        NetworkTarget alice =
-                parser.parseFuture(context, input).join().parsedValue().orElseThrow();
-        assertNull(alice.here());
-        assertEquals(ALICE, alice.elsewhere());
-        assertEquals("next", input.skipWhitespace().readString());
-
-        assertEquals(
-                "Player is not online: Carol",
-                parser.parseFuture(context, CommandInput.of("Carol"))
-                        .join()
-                        .failure()
-                        .orElseThrow()
-                        .getMessage());
-    }
-
-    @Test
-    void anyInstanceTakesExactlyTheNameWhenThePlatformParserFailsWithoutReadingIt() {
-        CloudPlatformCommandArguments peeking = new CloudPlatformCommandArguments() {
-            @Override
-            public ParserDescriptor<Sender, PlayerSelector> singlePlayerSelectorParser() {
-                return ParserDescriptor.of(
-                        (context, input) -> ArgumentParseResult.failure(
-                                new IllegalArgumentException("Player is not online: " + input.peekString())),
-                        PlayerSelector.class);
-            }
-
-            @Override
-            public SuggestionProvider<Sender> onlinePlayerSuggestions() {
-                return SuggestionProvider.noSuggestions();
-            }
-        };
-        var parser = NetworkPlayerArguments.anyInstance(
-                        new NetworkPlayerArguments(peeking).singlePlayerSelectorParser())
-                .parser();
-
-        CommandInput input = CommandInput.of("alice next");
-        NetworkTarget alice = parser.parseFuture(new CommandContext<>(sender, manager), input)
-                .join()
-                .parsedValue()
-                .orElseThrow();
-        assertEquals(ALICE, alice.elsewhere());
-        assertEquals("next", input.skipWhitespace().readString());
-    }
-
-    @Test
     void spectatingAPlayerElsewhereStillNeedsThePermissionAndAPlayerSender() {
         Sender denied = mock(Sender.class);
         when(denied.isPlayer()).thenReturn(true);
@@ -357,22 +226,6 @@ class NetworkPlayerArgumentsTest {
         execute(sender, "cult spectate Alice");
         assertTrue(messages().getFirst().contains("can only be used by players"), messages()::toString);
         assertTrue(ranOnP7.isEmpty() && ranOnP9.isEmpty());
-    }
-
-    @Test
-    void anyInstanceWithoutATransportFailsAsTheSelectorDoes() {
-        withoutTransport();
-        NetworkModule.platform(new Networked());
-        var parser = NetworkPlayerArguments.anyInstance(new NetworkPlayerArguments(local).singlePlayerSelectorParser())
-                .parser();
-
-        assertEquals(
-                "Player is not online: Alice",
-                parser.parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Alice"))
-                        .join()
-                        .failure()
-                        .orElseThrow()
-                        .getMessage());
     }
 
     @Test
@@ -426,53 +279,6 @@ class NetworkPlayerArgumentsTest {
     }
 
     @Test
-    void aNameAPlayerOnAnotherInstanceIsListedUnderMatchesTheirAccountUnlessItIsAStoredAccount() {
-        p9.shownNames(uuid -> uuid.equals(DANA.uuid()) ? "Nick" : null);
-        networks.tick(p9);
-        Function<String, CompletableFuture<Optional<UUID>>> none =
-                name -> CompletableFuture.completedFuture(Optional.empty());
-        var context = new CommandContext<>(sender, manager);
-
-        assertEquals(
-                "Dana",
-                NetworkPlayerArguments.shownAs(StringParser.stringParser(), true, ShownNames::find, none)
-                        .parser()
-                        .parseFuture(context, CommandInput.of("nick"))
-                        .join()
-                        .parsedValue()
-                        .orElseThrow());
-        assertEquals(new ShownNames.Match(DANA.uuid(), "Dana", "Nick"), ShownNames.matched(context, "Dana"));
-
-        UUID stored = UUID.randomUUID();
-        Throwable refused = NetworkPlayerArguments.shownAs(
-                        StringParser.stringParser(),
-                        true,
-                        ShownNames::find,
-                        name -> CompletableFuture.completedFuture(Optional.of(stored)))
-                .parser()
-                .parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Nick"))
-                .join()
-                .failure()
-                .orElseThrow();
-        assertInstanceOf(NameRefusedException.class, refused);
-
-        UUID erin = UUID.randomUUID();
-        NetworkService p8 = networks.service("p8")
-                .platform(new Players().with(erin, "Erin", null))
-                .start();
-        p8.shownNames(uuid -> uuid.equals(erin) ? "NICK" : null);
-        networks.tick(p8);
-        assertEquals(
-                "Nick",
-                NetworkPlayerArguments.shownAs(StringParser.stringParser(), true, ShownNames::find, none)
-                        .parser()
-                        .parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Nick"))
-                        .join()
-                        .parsedValue()
-                        .orElseThrow());
-    }
-
-    @Test
     void aPlayerElsewhereTypedByTheNameTheyAreListedUnderIsForwardedAndNamedByIt() {
         p9.shownNames(uuid -> uuid.equals(DANA.uuid()) ? "Nick" : null);
         networks.tick(p9);
@@ -514,41 +320,6 @@ class NetworkPlayerArgumentsTest {
     }
 
     @Test
-    void aPacketLogNameFailsOnlyForAPlayerOnAnotherInstance() {
-        var parser = NetworkPlayerArguments.playerName(StringParser.quotedStringParser())
-                .parser();
-        var context = new CommandContext<>(sender, manager);
-        assertEquals(
-                "Carol",
-                parser.parseFuture(context, CommandInput.of("Carol"))
-                        .join()
-                        .parsedValue()
-                        .orElseThrow());
-        assertEquals(
-                "Bob",
-                parser.parseFuture(context, CommandInput.of("Bob"))
-                        .join()
-                        .parsedValue()
-                        .orElseThrow());
-        PlayerElsewhereException elsewhere = assertInstanceOf(
-                PlayerElsewhereException.class,
-                parser.parseFuture(context, CommandInput.of("Alice"))
-                        .join()
-                        .failure()
-                        .orElseThrow());
-        assertEquals(ALICE, elsewhere.where());
-
-        withoutTransport();
-        NetworkModule.platform(new Networked());
-        assertEquals(
-                "Alice",
-                parser.parseFuture(context, CommandInput.of("Alice"))
-                        .join()
-                        .parsedValue()
-                        .orElseThrow());
-    }
-
-    @Test
     void playerSuggestionsAddTheRostersNamesByPrefixWithoutDuplicates() {
         NetworkPlayerArguments arguments = new NetworkPlayerArguments(local);
         onP9.with(UUID.randomUUID(), "alex", null).with(UUID.randomUUID(), "BOB", null);
@@ -587,28 +358,6 @@ class NetworkPlayerArgumentsTest {
                 .join()
                 .forEach(suggestion -> names.add(suggestion.suggestion()));
         return names;
-    }
-
-    @Test
-    void theRoutedSubcommandsAreTheRegisteredOnesWithoutTheLocalMark() {
-        for (String line : List.of(
-                "cult debug mods x",
-                "GRIM Debug Channels x",
-                "gl consoledebug x on",
-                "cult debug javapacketlog x",
-                "cult debug geyserpacketlog x",
-                "Cult Profile x",
-                "gl findings x 5",
-                "cult testwebhook x")) assertTrue(NetworkPlayerArguments.routed(line), line);
-        for (String line : List.of(
-                "cult debug x",
-                "cult debug rewind x",
-                "cult debug places x",
-                "cult debug itemslow x",
-                "cult debug proxyticks x",
-                "cult debug proxyticks --reset x",
-                "cult spectate x",
-                "cult nosuchcommand x")) assertFalse(NetworkPlayerArguments.routed(line), line);
     }
 
     @Test

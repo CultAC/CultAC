@@ -68,6 +68,7 @@ case "${1:-}" in
     fi
     python3 - <<'PYRUN'
 from pathlib import Path
+import json
 import subprocess
 
 current = Path('cultac/bukkit/build/libs/CultAC-paper.jar')
@@ -77,12 +78,18 @@ jars = [current] if current.is_file() else [
 ]
 if len(jars) != 1:
     raise SystemExit(f'Expected one Cult distributable, got {jars}')
-subprocess.run([
+result = subprocess.run([
     'python3', 'replay/scripts/run-movement-regressions.py',
     '--scenarios', 'scenarios/scenarios', '--cultac-jar', str(jars[0]),
     '--server-dir', 'server', '--artifacts', 'artifacts', '--seed', '42',
     '--replay-runtime-lock', 'replay/.ci-runtime-offline.json',
-], check=True)
+])
+suite = Path('artifacts/suite.json')
+if suite.is_file():
+    for scenario in json.loads(suite.read_text())['results']:
+        if not scenario['passed']:
+            print(f"FAILED {scenario['name']}: {scenario.get('failure', 'no message')}")
+raise SystemExit(result.returncode)
 PYRUN
     ;;
   *) echo 'Expected java or bedrock' >&2; exit 2 ;;

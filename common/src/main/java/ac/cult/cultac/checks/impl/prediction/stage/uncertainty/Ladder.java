@@ -78,10 +78,9 @@ public class Ladder implements UncertaintyHandler {
             // They set 0.2 to the end of the tick's velocity, before applying gravity or the levitation that replaces it
             // There is an edge case when having slow falling for the first tick
             for (boolean falling : lastResult.getIsFalling().getStates()) {
-                double grav = player.compensatedEntities.getEntityInControl().gravity;
+                double grav = lastResult.getSimulationContext().getGravity();
                 if (falling && lastResult.getSimulationContext().getSlowFallingAmplifier() != null)
                     grav = Math.min(grav, 0.01D);
-                if (!player.compensatedEntities.getEntityInControl().hasGravity) grav = 0;
 
                 WorldData last = lastResult.getSimulationContext().getWorldData();
                 // AbstractNautilus#travelInWater replaces LivingEntity#travelInWater and its climbing 0.2.

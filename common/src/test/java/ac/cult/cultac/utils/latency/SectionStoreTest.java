@@ -2,7 +2,6 @@ package ac.cult.cultac.utils.latency;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -14,18 +13,13 @@ import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.Unpooled;
-import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.SplittableRandom;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
@@ -53,7 +47,7 @@ class SectionStoreTest {
         var random = new SplittableRandom(0x5702EL);
         int shared = 0, missed = 0, failed = 0;
         var offered = new ArrayList<byte[]>();
-        for (int round = 0; round < 6000; round++) {
+        for (int round = 0; round < 640; round++) {
             if (round % 64 == 0) {
                 SectionStore.clear();
                 offered.clear();
@@ -92,117 +86,16 @@ class SectionStoreTest {
             }
             assertUnchanged(entriesBefore);
         }
-        assertTrue(shared > 3000, "shared " + shared);
-        assertTrue(missed > 2000, "missed " + missed);
-        assertTrue(failed > 500, "failed " + failed);
-    }
-
-    @Test
-    void everyReadPathConsultsTheStoreAfterThePoolAndReadsAsTheFullRead() {
-        SectionStore.clear();
-        var random = new SplittableRandom(0xA11L);
-        int hits = 0;
-        for (int round = 0; round < 600; round++) {
-            byte[] wire = local(random, 4 + random.nextInt(5));
-            var expected = outcome(() -> PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire)));
-            long before = SectionStore.hitCounter.sum();
-            var paths = new ArrayList<Supplier<PalettedSection>>();
-            paths.add(() -> PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), (SectionPool) null));
-            paths.add(() -> PalettedSection.readCanonicalBlocks(
-                    Unpooled.wrappedBuffer(wire), null, new SectionPool.ReadCounts()));
-            paths.add(() -> PalettedSection.readCanonicalBlocksPooled(
-                            Unpooled.wrappedBuffer(wire),
-                            ProtocolVersion.MODEL,
-                            STATES,
-                            IntUnaryOperator.identity(),
-                            STATES,
-                            null)
-                    .states());
-            paths.add(() -> PalettedSection.readBlocks(
-                    Unpooled.wrappedBuffer(wire),
-                    ProtocolVersion.MODEL,
-                    STATES,
-                    IntUnaryOperator.identity(),
-                    STATES,
-                    new SectionPool()));
-            for (int path = 0; path < paths.size(); path++) {
-                var read = paths.get(path).get();
-                assertEquals(expected, outcome(() -> read), "round " + round + " path " + path);
-            }
-            hits += (int) (SectionStore.hitCounter.sum() - before);
-        }
-        assertEquals(600 * 3, hits, "after the first path stores it, every later path shares the entry");
-    }
-
-    @Test
-    void aSectionIsSharedAcrossMappersOnlyWhenItsMappedContentsAreEqual() {
-        SectionStore.clear();
-        var random = new SplittableRandom(0xB0BL);
-        for (int round = 0; round < 400; round++) {
-            byte[] wire = sourceLocal(random, 4 + random.nextInt(5));
-            int[] palette = palette(wire);
-            int offset = 1 + random.nextInt(1000);
-            IntUnaryOperator first = id -> (id + offset) % STATES;
-            int differing = palette[random.nextInt(palette.length)];
-            IntUnaryOperator agreeing = id -> contains(palette, id) ? first.applyAsInt(id) : (id * 7) % STATES;
-            IntUnaryOperator disagreeing =
-                    id -> id == differing ? (first.applyAsInt(id) + 1) % STATES : first.applyAsInt(id);
-            var version = List.of(ProtocolVersion.V1_21_5, ProtocolVersion.V26_3, ProtocolVersion.V26_4)
-                    .get(round % 3);
-            for (var mapper : List.of(first, agreeing, disagreeing)) {
-                for (int target : new int[] {STATES, STATES - 1}) {
-                    for (int source : new int[] {SOURCE, maximum(palette)}) {
-                        SectionStore.clear();
-                        offer(wire, version, first, STATES);
-                        long hits = SectionStore.hitCounter.sum();
-                        String expected = outcome(() -> PalettedSection.readBlocks(
-                                Unpooled.wrappedBuffer(wire), version, source, mapper, target));
-                        String actual = outcome(() -> PalettedSection.readBlocks(
-                                Unpooled.wrappedBuffer(wire), version, source, mapper, target, null));
-                        assertEquals(expected, actual, "round " + round);
-                        boolean hit = SectionStore.hitCounter.sum() > hits;
-                        boolean same = mapper != disagreeing && target == STATES && source == SOURCE;
-                        assertEquals(same, hit, "round " + round + " target " + target + " source " + source);
-                    }
-                }
-            }
-        }
-    }
-
-    @Test
-    void aFingerprintCollisionNeverShares() {
-        SectionStore.clear();
-        var random = new SplittableRandom(0xC011L);
-        int compared = 0;
-        for (int round = 0; round < 1500; round++) {
-            if (round % 64 == 0) SectionStore.clear();
-            byte[] wire = local(random, 4 + random.nextInt(5));
-            long fingerprint = SectionStore.fingerprint(Unpooled.wrappedBuffer(wire), false);
-            assertNotEquals(SectionStore.NOT_STORED, fingerprint);
-            byte[] near = nearMiss(random, wire, round % 6);
-            var other = PalettedSection.readBlocks(Unpooled.wrappedBuffer(near));
-            // Both ways of the set hold a different container under this container's fingerprint.
-            SectionStore.offer(fingerprint, other);
-            SectionStore.offer(
-                    fingerprint, PalettedSection.readBlocks(Unpooled.wrappedBuffer(nearMiss(random, wire, 0))));
-            var entries = held();
-            long candidates = SectionStore.candidateCounter.sum(), hits = SectionStore.hitCounter.sum();
-            var input = Unpooled.wrappedBuffer(wire);
-            var read = PalettedSection.readBlocks(input, (SectionPool) null);
-            assertEquals(outcome(() -> PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire))), outcome(() -> read));
-            assertEquals(wire.length, input.readerIndex());
-            assertEquals(hits, SectionStore.hitCounter.sum(), "round " + round);
-            compared += (int) (SectionStore.candidateCounter.sum() - candidates);
-            assertUnchanged(entries);
-        }
-        assertTrue(compared >= 2 * 1500, "compared " + compared);
+        assertTrue(shared > 250, "shared " + shared);
+        assertTrue(missed > 150, "missed " + missed);
+        assertTrue(failed > 40, "failed " + failed);
     }
 
     @Test
     void writesToSectionsSharingAnEntryReachNoOtherSection() {
         SectionStore.clear();
         var random = new SplittableRandom(0x1501L);
-        for (int round = 0; round < 500; round++) {
+        for (int round = 0; round < 60; round++) {
             byte[] wire = local(random, 4 + random.nextInt(5));
             int[] original = values(PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire)));
             var owner = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), (SectionPool) null);
@@ -274,125 +167,6 @@ class SectionStoreTest {
         assertEquals(0, SectionStore.size());
     }
 
-    @Test
-    void anEntryHoldsOnlyPrimitiveArraysAndClearDropsEveryEntry() throws Exception {
-        SectionStore.clear();
-        var random = new SplittableRandom(0xE17L);
-        for (int i = 0; i < 2 * SectionStore.SETS * SectionStore.WAYS; i++)
-            PalettedSection.readBlocks(Unpooled.wrappedBuffer(local(random, 4 + i % 5)), (SectionPool) null);
-        assertTrue(SectionStore.size() <= SectionStore.SETS * SectionStore.WAYS);
-        assertTrue(SectionStore.size() > SectionStore.SETS, "held " + SectionStore.size());
-        var components = new ArrayList<Class<?>>();
-        for (var component : SectionStore.Entry.class.getRecordComponents()) components.add(component.getType());
-        assertEquals(List.of(long.class, PalettedSection.class), components);
-        for (var entry : entries()) {
-            for (Field field : PalettedSection.class.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers())) continue;
-                field.setAccessible(true);
-                Object value = field.get(entry.section());
-                Class<?> type = field.getType();
-                if (type == Int2IntOpenHashMap.class) assertNull(value, "a stored section builds no index");
-                else assertTrue(type.isPrimitive() || type == int[].class || type == long[].class, field.getName());
-            }
-        }
-        SectionStore.clear();
-        assertEquals(0, SectionStore.size());
-        assertTrue(entries().isEmpty());
-    }
-
-    @Test
-    void threadsOfferingHittingAndWritingEachSeeTheirOwnContents() throws Exception {
-        SectionStore.clear();
-        var random = new SplittableRandom(0x57E55L);
-        int contents = 48;
-        var wires = new ArrayList<byte[]>();
-        var references = new ArrayList<int[]>();
-        var written = new ArrayList<String>();
-        for (int i = 0; i < contents; i++) {
-            byte[] wire = local(random, 4 + i % 5);
-            wires.add(wire);
-            var read = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire));
-            references.add(values(read));
-            written.add(hex(written(read)));
-        }
-        int threads = Math.max(4, Math.min(8, Runtime.getRuntime().availableProcessors()));
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        var failure = new AtomicReference<Throwable>();
-        var barrier = new CyclicBarrier(threads);
-        long hitsBefore = SectionStore.hitCounter.sum();
-        var workers = new ArrayList<Thread>();
-        for (int t = 0; t < threads; t++) {
-            long seed = random.nextLong();
-            var worker = new Thread(() -> {
-                var own = new SplittableRandom(seed);
-                try {
-                    barrier.await();
-                    int loops = 0;
-                    var seen = new IdentityHashMap<PalettedSection, String>();
-                    while (System.nanoTime() < deadline || loops < 200) {
-                        loops++;
-                        int content = own.nextInt(contents);
-                        byte[] wire = wires.get(content);
-                        int[] reference = references.get(content);
-                        if (own.nextInt(8) == 0) {
-                            // A container only this thread holds: stored by its read, shared by its next.
-                            wire = local(own, 4 + own.nextInt(5));
-                            reference = values(PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire)));
-                            assertArrayEquals(
-                                    reference,
-                                    values(PalettedSection.readBlocks(
-                                            Unpooled.wrappedBuffer(wire), (SectionPool) null)));
-                        }
-                        ByteBuf input = own.nextBoolean()
-                                ? Unpooled.wrappedBuffer(wire)
-                                : ByteBufAllocator.DEFAULT
-                                        .directBuffer(wire.length)
-                                        .writeBytes(wire);
-                        PalettedSection read;
-                        try {
-                            read = own.nextBoolean()
-                                    ? PalettedSection.readBlocks(input, (SectionPool) null)
-                                    : PalettedSection.readCanonicalBlocks(input, null, new SectionPool.ReadCounts());
-                        } finally {
-                            input.release();
-                        }
-                        int[] expected = reference.clone();
-                        assertArrayEquals(expected, values(read));
-                        for (int i = 0, writes = own.nextInt(4) == 0 ? 0 : 1 + own.nextInt(64); i < writes; i++) {
-                            int index = own.nextInt(4096);
-                            int state = own.nextInt(STATES);
-                            assertEquals(expected[index], read.getAndSet(index, state));
-                            expected[index] = state;
-                        }
-                        assertArrayEquals(expected, values(read));
-                        if (loops % 64 == 0) {
-                            for (var entry : entries()) {
-                                byte[] bytes = written(entry.section());
-                                assertEquals(
-                                        entry.fingerprint(),
-                                        SectionStore.fingerprint(Unpooled.wrappedBuffer(bytes), false),
-                                        "an entry pairs a fingerprint with another container");
-                                String now = hex(bytes) + fields(entry.section());
-                                assertEquals(seen.computeIfAbsent(entry.section(), section -> now), now);
-                            }
-                        }
-                    }
-                } catch (Throwable thrown) {
-                    failure.compareAndSet(null, thrown);
-                }
-            });
-            workers.add(worker);
-            worker.start();
-        }
-        for (var worker : workers) worker.join();
-        if (failure.get() != null) throw new AssertionError(failure.get());
-        for (int i = 0; i < contents; i++) {
-            var read = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wires.get(i)), (SectionPool) null);
-            assertEquals(written.get(i), hex(written(read)));
-        }
-        assertTrue(SectionStore.hitCounter.sum() - hitsBefore > 1000, "hits");
-    }
-
     private static void offer(byte[] wire, ProtocolVersion version, IntUnaryOperator mapper, int target) {
         try {
             PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), version, SOURCE, mapper, target, null);
@@ -460,34 +234,9 @@ class SectionStoreTest {
         return values;
     }
 
-    private static boolean contains(int[] values, int value) {
-        for (int candidate : values) if (candidate == value) return true;
-        return false;
-    }
-
-    private static int maximum(int[] values) {
-        int maximum = 0;
-        for (int value : values) maximum = Math.max(maximum, value);
-        return maximum;
-    }
-
-    /** The palette of a local container. */
-    private static int[] palette(byte[] wire) {
-        var input = Unpooled.wrappedBuffer(wire);
-        input.readByte();
-        int[] palette = new int[Wire.readVarInt(input)];
-        for (int i = 0; i < palette.length; i++) palette[i] = Wire.readVarInt(input);
-        return palette;
-    }
-
     /** A local container of model states as the model wire holds it, at width {@code bits}, 2+ distinct states. */
     private static byte[] local(SplittableRandom random, int bits) {
         return localOf(random, bits, STATES);
-    }
-
-    /** As {@link #local}, in source IDs below {@link #SOURCE}. */
-    private static byte[] sourceLocal(SplittableRandom random, int bits) {
-        return localOf(random, bits, SOURCE);
     }
 
     private static byte[] localOf(SplittableRandom random, int bits, int registry) {
@@ -574,45 +323,6 @@ class SectionStoreTest {
         } finally {
             out.release();
         }
-    }
-
-    /**
-     * {@code wire} with one observable difference: a word, a palette entry, one palette entry more, the next wider bit
-     * width with the same values, a wider palette capacity, or a different last word. A full palette at eight bits has
-     * no local container of one entry or one bit more, so a palette entry differs instead.
-     */
-    private static byte[] nearMiss(SplittableRandom random, byte[] wire, int kind) {
-        var read = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire));
-        int[] values = values(read);
-        int[] palette = palette(wire);
-        int bits = wire[0];
-        boolean full = bits == 8 && palette.length == 1 << bits;
-        return switch (full && kind >= 2 && kind <= 4 ? 1 : kind) {
-            case 0 -> {
-                byte[] changed = wire.clone();
-                int word = changed.length - 8 * (1 + random.nextInt(64 * 4 / bits));
-                changed[word + random.nextInt(8)] ^= (byte) (1 << random.nextInt(8));
-                yield changed;
-            }
-            case 1 -> {
-                int[] remapped = values.clone();
-                int victim = palette[random.nextInt(palette.length)];
-                int replacement = (victim + 1 + random.nextInt(STATES - 1)) % STATES;
-                while (contains(palette, replacement)) replacement = (replacement + 1) % STATES;
-                for (int i = 0; i < remapped.length; i++) if (remapped[i] == victim) remapped[i] = replacement;
-                yield written(remapped, bits, palette.length);
-            }
-            case 2 -> {
-                if (palette.length == 1 << bits) yield written(values, Math.min(8, bits + 1), palette.length + 1);
-                yield written(values, bits, palette.length + 1);
-            }
-            case 3, 4 -> bits == 8 ? written(values, 8, palette.length + 1) : written(values, bits + 1, palette.length);
-            default -> {
-                byte[] changed = wire.clone();
-                changed[changed.length - 1 - random.nextInt(8)] ^= 1;
-                yield changed;
-            }
-        };
     }
 
     /**

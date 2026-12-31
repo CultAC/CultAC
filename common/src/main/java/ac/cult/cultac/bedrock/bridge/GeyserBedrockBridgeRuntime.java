@@ -128,10 +128,7 @@ public final class GeyserBedrockBridgeRuntime {
     }
 
     private static String geyserVersion() {
-        var manager = CultAPI.INSTANCE.getPluginManager();
-        var plugin = manager.getPlugin("Geyser-Spigot");
-        if (plugin == null) plugin = manager.getPlugin("Geyser-Velocity");
-        return plugin == null ? "unknown" : plugin.getVersion();
+        return ac.cult.cultac.utils.floodgate.GeyserPresence.version();
     }
 
     private static void initializeBridge() {
@@ -783,7 +780,7 @@ public final class GeyserBedrockBridgeRuntime {
             GeyserInventoryActions.translate(connection, player, packet, () -> {
                 if (packet instanceof InteractPacket interaction
                         && !GeyserVehicleInput.acceptsInteraction(connection, player, interaction)) return;
-                int sequence = GeyserItemUse.sequence(connection);
+                int sequence = packet instanceof InventoryTransactionPacket ? GeyserItemUse.sequence(connection) : 0;
                 if (packet instanceof PlayerAuthInputPacket authInput) {
                     long consumedInputs = player.bedrockState.authoritativeInputTick();
                     if (!processAuthInput(player, authInput)) {
@@ -1346,7 +1343,7 @@ public final class GeyserBedrockBridgeRuntime {
         private boolean matchesJavaUser(User user) {
             var downstream = connection.getDownstream();
             return downstream != null
-                    && sameJavaConnection(openedChannel(downstream.getSession()), user.getChannel());
+                    && sameJavaConnection(openedChannel(GeyserDownstreams.session(downstream)), user.getChannel());
         }
 
         private BedrockAuthInputFrame captureAuthInput(CultPlayer player, PlayerAuthInputPacket packet) {
@@ -1436,7 +1433,7 @@ public final class GeyserBedrockBridgeRuntime {
     public static ac.cult.cultac.network.PacketOwner packetOwner(io.netty.channel.Channel channel) {
         for (PacketTapHandler tap : PACKET_TAPS.values()) {
             var downstream = tap.connection.getDownstream();
-            if (downstream != null && sameJavaConnection(openedChannel(downstream.getSession()), channel)) {
+            if (downstream != null && sameJavaConnection(openedChannel(GeyserDownstreams.session(downstream)), channel)) {
                 return new ac.cult.cultac.network.PacketOwner(tap.connection.getTickEventLoop(), tap.connection);
             }
         }
@@ -2538,6 +2535,10 @@ public final class GeyserBedrockBridgeRuntime {
     }
 
     static boolean sameJavaConnection(io.netty.channel.Channel geyserDownstreamChannel, Object userChannel) {
+        // A Geyser extension sees the connection through a server-side view whose parent is the downstream channel.
+        if (geyserDownstreamChannel != null
+                && userChannel instanceof io.netty.channel.Channel view
+                && view.parent() == geyserDownstreamChannel) return true;
         return geyserDownstreamChannel != null
                 && userChannel instanceof io.netty.channel.Channel javaServerChannel
                 && geyserDownstreamChannel.localAddress() != null

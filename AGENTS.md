@@ -14,12 +14,21 @@ layout and the build/test commands are adapted to this tree.
   (`bedrock/`), checks, managers, and the platform SPI (`platform/api/`).
   On Paper it links against the server's own Adventure: end a component builder
   with `asComponent()`, never `build()`, which throws `NoSuchMethodError` there.
-- `bukkit/` — the Bukkit/Paper platform module. Bukkit/Paper-only; the Fabric
-  modules were removed in the port. The distributable jar is built here.
+- `bukkit/` — the Bukkit/Paper platform module. Velocity, Fabric, Sponge and Geyser
+  have their own `*-bootstrap`/`*-platform` modules (`settings.gradle.kts`), all on
+  top of `common/`.
 - `placement-api/` — JDK-only inputs and results shared with the isolated runtime.
 - `placement-runtime/` — the isolated original vanilla Java 26.3 action and geometry runtime.
-- Full build: `./gradlew build` (output at `bukkit/build/libs/`)
-- Unit tests: `./gradlew :common:test`
+- Full build: `./gradlew build`. Each platform's jar lands in its own module's
+  `build/libs/`, for example `velocity-bootstrap/build/libs/CultAC-velocity.jar`.
+- Unit tests: `./gradlew :common:test --tests '*TheClass*'` for the classes your change touches. Every test runs once
+  a day on `dev` and on each pull request to `main`; don't run them all for a single change.
+- Branches: start from `dev` and send changes to `dev`. An approved change is promoted to `experimental` as soon as the
+  tests of what it touches are green, several times a day if need be. The daily run of every test is a safety net that
+  picks up leftovers, never a release slot or a reason to wait. `main` is stable and gets `experimental` in a separate
+  step. A fix that goes to `experimental` directly is merged into `dev` at once.
+- A change to a check, or to anything that punishes, also gets one review. A text, command or config change needs only a
+  build and one try.
 - Offline Bedrock replay tests: `./gradlew :common:offlineBedrockReplayTest`
 - Live smoketests (real Paper server + real client): `scripts/run-local-all-smoketests.sh`
 
@@ -81,7 +90,7 @@ For every anticheat change:
 - Every reader of another entity's position or boxes (checks, collision, block placement, visibility, debug) skips entities for which `CompensatedEntities#isUntrackedRider` is true. An event-driven reader that needs such a rider's position uses `CompensatedEntities#currentMovementBox`.
 - Entity pushes are the one per-tick exception: a living untracked rider pushes the Java player from where its client interpolation moves it before the push (`RiderInterpolation#pushBox`) or, when that is idle or unknown, from its seat (`CompensatedEntities#untrackedRiderPushBox`, widened over its root's possible positions) once `CompensatedEntities#untrackedRiderMayReach`, which allocates nothing, finds it can reach.
 - A shulker seated on a root vehicle is positioned at its seat each tick: `Shulker#canBeCollidedWith` admits every living shulker, so the Java player collides with it there.
-- `RiderAllocationTest` guards it: cosmetic riders on other players allocate nothing per passenger sweep or client tick, and far living riders nothing in push collection.
+- Cosmetic riders on other players allocate nothing per passenger sweep or client tick, and far living riders nothing in push collection.
 
 ## Rules for using smoketests to validate logic
 

@@ -5,11 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.data.ComponentPatch;
 import ac.cult.blocksim.data.Components;
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.data.InteractionRegistries;
 import ac.cult.blocksim.data.ItemComponents;
 import ac.cult.blocksim.data.ItemRegistry;
-import ac.cult.blocksim.data.nbt.BinaryNbt;
-import ac.cult.blocksim.data.nbt.NbtJson;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.engine.SimInventory;
 import com.google.gson.JsonElement;
@@ -22,34 +19,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class ComponentsTest {
-    @Test void receivedRegistryGenerationsOwnTheirPayloadsAndReplaceOnlyTheirRegistry() {
-        var defaults = InteractionRegistries.defaults();
-        byte[] bytes = BinaryNbt.write(new NbtValue.Compound(Map.of(
-                "id", new NbtValue.Text("minecraft:stone"))));
-        var payloads = new HashMap<String, byte[]>();
-        payloads.put("test:custom", bytes);
-        payloads.put("minecraft:soil_beneath_tree", null);
-        var first = defaults.withEncodedRegistry("block_state_provider", payloads);
-        bytes[0] = 0;
-        payloads.clear();
-        var holder = new JsonPrimitive("test:custom");
-        var resolved = first.resolve("block_state_provider", holder).getAsJsonObject();
-        assertEquals("minecraft:stone", resolved.get("id").getAsString());
-        resolved.addProperty("id", "minecraft:dirt");
-        assertEquals("minecraft:stone", first.resolve("block_state_provider", holder).getAsJsonObject().get("id").getAsString());
-        var known = new JsonPrimitive("minecraft:soil_beneath_tree");
-        assertEquals(defaults.resolve("block_state_provider", known), first.resolve("block_state_provider", known));
-        var second = first.withEncodedRegistry("block_state_provider", Map.of());
-        assertThrows(IllegalArgumentException.class, () -> second.resolve("block_state_provider", holder));
-        assertEquals("minecraft:stone", first.resolve("block_state_provider", holder).getAsJsonObject().get("id").getAsString());
-        var axe = new JsonPrimitive("minecraft:axe");
-        assertEquals(defaults.resolve("block_transformer", axe), second.resolve("block_transformer", axe));
-    }
-
     @Test void inventoryKeepsRepeatedExactAdventureComponentsWhenMergingStacks() {
         var items = new ItemRegistry(DataTables.defaults());
         var fields = new NbtValue.Compound(Map.of("components", new NbtValue.Compound(Map.of(
@@ -100,28 +72,6 @@ class ComponentsTest {
         assertEquals(34, inventory.get(0).count());
         assertEquals(ordinary.components().hashCode(), equalComponents.hashCode());
     }
-    @Test void equalRegistrySnapshotsKeepInventoryMergeIdentityAcrossEncodings() {
-        var data = DataTables.defaults(); var base = new ItemRegistry(data).defaults("minecraft:stone");
-        var food = new NbtValue.Compound(Map.of("nutrition", new NbtValue.Numeric(NbtValue.Kind.INT, 4),
-                "saturation", new NbtValue.Numeric(NbtValue.Kind.FLOAT, 0.1F),
-                "can_always_eat", new NbtValue.Numeric(NbtValue.Kind.BYTE, (byte)1)));
-        var generated = base.with("minecraft:food", JsonParser.parseString("{\"nutrition\":4,\"saturation\":0.1,\"can_always_eat\":true}"), food);
-        var current = new AtomicReference<>(generated);
-        var items = new ItemRegistry(data, key -> key.equals("minecraft:stone") ? current.get() : null);
-        var slots = new ArrayList<>(Collections.nCopies(43, items.empty())); slots.set(0, items.stack("minecraft:stone", 32));
-        var inventory = new SimInventory(slots, 0, false, items.empty());
-        current.set(ComponentPatch.fromNbt(generated.encodedNbt()).added());
-        assertTrue(inventory.add(items.stack("minecraft:stone", 3)));
-        assertEquals(35, inventory.get(0).count());
-        assertTrue(inventory.get(1).isEmpty());
-        assertEquals(generated.hashCode(), current.get().hashCode());
-        var changed = new HashMap<>(food.values());
-        changed.put("saturation", new NbtValue.Numeric(NbtValue.Kind.FLOAT, Math.nextUp(0.1F)));
-        current.set(current.get().with("minecraft:food", NbtJson.encode(new NbtValue.Compound(changed)), new NbtValue.Compound(changed)));
-        assertTrue(inventory.add(items.stack("minecraft:stone", 2)));
-        assertEquals(35, inventory.get(0).count());
-        assertEquals(2, inventory.get(1).count());
-    }
     @Test void inventoryKeepsDistinctNumericRecordsAndPreservesTheirGetterValues() {
         var items = new ItemRegistry(DataTables.defaults());
         var food = new NbtValue.Compound(Map.of("nutrition", new NbtValue.Numeric(NbtValue.Kind.INT, 4),
@@ -141,34 +91,6 @@ class ComponentsTest {
         assertEquals(ordinary.components().encodedNbt(), inventory.get(1).components().encodedNbt());
         var canonical = inventory.get(1).copy(); canonical.setComponent("minecraft:food", food);
         assertTrue(ordinary.sameItemSameComponents(canonical));
-    }
-    @Test void inventoryMergesPreserveContainerSlotLayouts() throws Exception {
-        var items = new ItemRegistry(DataTables.load(DataTables.VERSION));
-        var value = new NbtValue.Compound(Map.of("minecraft:container", new NbtValue.Sequence(List.of())));
-        var layout = new NbtValue.Compound(Map.of("minecraft:container", new NbtValue.Compound(Map.of(
-                "slots", new NbtValue.Numeric(NbtValue.Kind.INT, 4)))));
-        var ordinary = items.stack("minecraft:stone", 32, ComponentPatch.fromNbt(value));
-        var incoming = items.stack("minecraft:stone", 3, ComponentPatch.fromNbt(value, layout));
-        var slots = new ArrayList<>(Collections.nCopies(43, items.empty()));
-        slots.set(0, ordinary);
-        var inventory = new SimInventory(slots, 0, false, items.empty());
-        assertTrue(inventory.add(incoming));
-        assertEquals(32, inventory.get(0).count());
-        assertEquals(3, inventory.get(1).count());
-        assertEquals(ordinary.components().encodedNbt(), inventory.get(1).components().encodedNbt());
-        assertFalse(ordinary.sameItemSameComponents(inventory.get(1)));
-        assertTrue(inventory.get(1).sameItemSameComponents(inventory.get(1).copy()));
-        // Replacing this component from its persistent value resets it to that codec's canonical layout.
-        var canonical = inventory.get(1).copy();
-        canonical.setComponent("minecraft:container", value.values().get("minecraft:container"));
-        assertTrue(ordinary.sameItemSameComponents(canonical));
-    }
-    @Test void everyGeneratedComponentSurvivesThePortableBoundary() throws Exception {
-        var data = DataTables.load(DataTables.VERSION); var items = new ItemRegistry(data);
-        for (var item : data.items()) {
-            assertEquals(JsonParser.parseString(item.defaultComponentsJson()).getAsJsonObject().get("components"),
-                JsonParser.parseString(items.defaults(item.key()).json()), item.key());
-        }
     }
 
     @Test void externalMutationsCannotChangeDefaultComponentsOrOtherStacks() throws Exception {

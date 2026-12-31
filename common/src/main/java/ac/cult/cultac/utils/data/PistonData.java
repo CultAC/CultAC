@@ -22,6 +22,9 @@ public class PistonData implements TransactionOrder {
     @Getter
     public List<SimpleCollisionBox> boxes;
 
+    /** Where the last completed client block-entity tick launched entities. */
+    public List<SimpleCollisionBox> slimeBoxes = List.of();
+
     @Getter
     public final List<BlockPos> movingPositions;
 

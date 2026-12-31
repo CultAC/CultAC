@@ -5,6 +5,7 @@ import ac.cult.cultac.protocol.data.RegistryNames;
 import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -23,6 +24,7 @@ public final class ModelRegistryNamesState {
     private final Map<String, List<String>> pendingDefined = new HashMap<>();
     private RegistryNames names = defaults();
     private RegistryNames projecting;
+    private boolean awaitingRegistryData;
 
     public RegistryNames snapshot() {
         return names;
@@ -41,6 +43,10 @@ public final class ModelRegistryNamesState {
 
     /** {@code defined} names the entries that carry their own definition. */
     public void append(String registry, List<String> entries, List<String> defined) {
+        if (awaitingRegistryData) {
+            clear();
+            awaitingRegistryData = false;
+        }
         var values = new ArrayList<>(pending.getOrDefault(registry, List.of()));
         values.addAll(entries);
         pending.put(registry, List.copyOf(values));
@@ -50,9 +56,17 @@ public final class ModelRegistryNamesState {
         projecting = null;
     }
 
+    /**
+     * The first contents a configuration receives replace what an earlier one received but never published; a
+     * tags-only configuration keeps them, as RegistryDataCollector keeps the registries it has.
+     */
+    public void beginConfiguration() {
+        awaitingRegistryData = true;
+    }
+
     /** True once this configuration has received registry contents. */
     public boolean contentsReceived() {
-        return !pending.isEmpty();
+        return !awaitingRegistryData && !pending.isEmpty();
     }
 
     /**
@@ -75,12 +89,16 @@ public final class ModelRegistryNamesState {
         clear();
     }
 
-    /** Model defaults with the client's dimension type order; received entries beyond the defaults never resolve. */
+    /**
+     * Model defaults with the client's dimension type order; received entries beyond the defaults never resolve. A
+     * received order that names a type twice cannot index it, so the current order stays.
+     */
     public void fallback() {
         var values = new HashMap<>(ClientWorldDefaults.defaults().initialNames());
         var current = names.registries().get(ClientWorldRegistries.DIMENSIONS);
-        if (pending.containsKey(ClientWorldRegistries.DIMENSIONS))
-            values.put(ClientWorldRegistries.DIMENSIONS, pending.get(ClientWorldRegistries.DIMENSIONS));
+        var received = pending.get(ClientWorldRegistries.DIMENSIONS);
+        if (received != null && new HashSet<>(received).size() == received.size())
+            values.put(ClientWorldRegistries.DIMENSIONS, received);
         else if (current != null) values.put(ClientWorldRegistries.DIMENSIONS, current.names());
         publish(new RegistryNames(values, names));
     }

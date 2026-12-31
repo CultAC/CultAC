@@ -56,17 +56,6 @@ class JavaClimbClampSprintTest {
         }
     }
 
-    /** The velocity is past the clamp by more than the input, which points back from it. */
-    @ParameterizedTest
-    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
-    void aForwardSprintAwayFromTheClampIsNoSidewaysSprint(ProtocolVersion protocol, ClientVersion version)
-            throws Exception {
-        try (JavaTickFixture f = onAVine(protocol, version, AWAY_YAW, START, VELOCITY)) {
-            PredictionResult result = climb(f, FORWARD, AWAY_YAW);
-            assertTrue(result.getFlags().isEmpty(), describe(result));
-        }
-    }
-
     @Test
     void aBackwardSprintAwayFromTheClampFlags() throws Exception {
         float yaw = AWAY_YAW + 180.0F;

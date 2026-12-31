@@ -179,7 +179,7 @@ class ObserveOnlyTest {
     }
 
     @Test
-    void punishmentCommandsDoNotRunButAlertsDo() throws ReflectiveOperationException {
+    void punishmentCommandsRunUnlessPunishmentsAreOffAndAlertsAlways() throws ReflectiveOperationException {
         Check check = probe();
         doReturn(List.of(check)).when(player).getChecks();
         when(config.getBooleanElse("test-mode", false)).thenReturn(true);
@@ -197,12 +197,11 @@ class ObserveOnlyTest {
                     return cancelled;
                 });
         try {
-            // Observing only, then enforcing with punishments paused.
-            for (boolean observeOnly : new boolean[] {true, false}) {
+            for (boolean paused : new boolean[] {false, true}) {
                 PunishmentManager punishments = new PunishmentManager(player);
                 punishments.reload(config);
-                when(player.isPunishmentsPaused()).thenReturn(!observeOnly);
-                try (var ignored = observing(player, observeOnly)) {
+                when(player.isPunishmentsPaused()).thenReturn(paused);
+                try (var ignored = observing(player, true)) {
                     punishments.handleViolation(check);
                     punishments.handleAlert(player, "verbose", check);
                 }
@@ -211,15 +210,15 @@ class ObserveOnlyTest {
             CultAPI.INSTANCE.getEventBus().unregisterAllListeners(plugin);
         }
 
-        assertEquals(List.of("alert", "alert"), fired);
+        assertEquals(List.of("alert", "kick probe", "alert"), fired);
         verify(player, times(2)).sendMessage(any(Component.class));
     }
 
     @Test
-    void aNamedFormatAlertSendsItsMessageAndIsNotWithheld() throws ReflectiveOperationException {
+    void aNamedFormatAlertSendsItsMessage() throws ReflectiveOperationException {
         when(config.getStringElse(eq("staff-suspected"), any())).thenReturn("%check_name% suspected (x%vl%)");
         assertEquals(
-                List.of("ObserveOnlyProbe suspected (x1)"),
+                List.of("ObserveOnlyProbe suspected (x1)", "kick probe"),
                 alertsFired(List.of("1:0 [alert:staff-suspected]", "1:0 kick probe")));
         verify(player).sendMessage(any(Component.class));
     }

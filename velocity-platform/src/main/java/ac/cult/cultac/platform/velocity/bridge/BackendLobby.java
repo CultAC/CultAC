@@ -1,6 +1,9 @@
 package ac.cult.cultac.platform.velocity.bridge;
 
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.LobbyMode;
 import java.util.UUID;

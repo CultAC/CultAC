@@ -409,6 +409,12 @@ public class Check extends CultProcessor implements AbstractCheck {
         return recordFlag(binary, alertText, null);
     }
 
+    /** Flags as {@link #flag(Verbose.Writer)} does and gives the player's observer {@code recorded}. */
+    protected final boolean flagRecording(@NotNull Verbose.Writer verbose, @NotNull Supplier<String> recorded) {
+        BinaryVerbose binary = lazyVerbose(verbose);
+        return recordFlag(binary, binary.rendered(), memoize(recorded));
+    }
+
     /** Flags as {@link #flag(Verbose.Writer, Supplier)} does and gives the player's observer {@code recorded}. */
     public final boolean flag(
             @NotNull Verbose.Writer verbose, @NotNull Supplier<String> alertText, @NotNull Supplier<String> recorded) {
@@ -425,7 +431,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         return !cloudVerboseOnly && records() && flagsApply();
     }
 
-    private boolean flagsApply() {
+    protected final boolean flagsApply() {
         return !switchedOff
                 && !stoppedInLobby()
                 && !player.isDisabled()
@@ -489,7 +495,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         Supplier<String> rendered = verbose.rendered();
         byte[] verboseData = verbose.data();
 
-        if (cloudVerboseOnly) return observeFlag(rendered);
+        if (cloudVerboseOnly) return observeFlag(recorded != null ? recorded : rendered);
         if (!canRecordFlags()) return countUnheldFlag(); // Avoid calling event if disabled
 
         if (FLAG_CHANNEL.fire(

@@ -4,7 +4,9 @@ import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.GeyserVelocity;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 
@@ -36,6 +38,18 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
         return new JavaPredictionCarry(actor, fallDistance, next);
     }
 
+    /** The loading player's block entity tick runs without an intervening travel. */
+    public JavaPredictionCarry afterGeysers(List<Double> caps) {
+        var next = new ArrayList<State>(states.size());
+        for (var state : states) {
+            addOnce(next, new State(
+                    GeyserVelocity.launch(state.velocity(), caps),
+                    GeyserVelocity.capFallDistance(state.fallDistance(), state.velocity().y),
+                    state.stuckSpeed()));
+        }
+        return new JavaPredictionCarry(actor, fallDistance, next);
+    }
+
     /** LocalPlayer#onGameModeChanged changes only deltaMovement.Y of every carried state. */
     public JavaPredictionCarry withVelocityY(double y) {
         var next = new ArrayList<State>(states.size());
@@ -46,10 +60,26 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
 
     /** These states and the same ones with each of {@code speeds} as their vertical deltaMovement. */
     public JavaPredictionCarry withVelocitiesY(double[] speeds) {
+        return withVelocities(Direction.Axis.Y, speeds);
+    }
+
+    /** Adds a state with each of {@code speeds} on {@code axis} of its velocity. */
+    public JavaPredictionCarry withVelocities(Direction.Axis axis, double... speeds) {
         var next = new ArrayList<State>(states);
         for (var state : states) {
             for (double speed : speeds) {
-                Vec3 velocity = state.velocity().with(Direction.Axis.Y, speed);
+                Vec3 velocity = state.velocity().with(axis, speed);
+                addOnce(next, new State(velocity, state.fallDistance(), state.stuckSpeed()));
+            }
+        }
+        return new JavaPredictionCarry(actor, fallDistance, next);
+    }
+
+    /** Every carried state with each of {@code velocities} as its deltaMovement. */
+    public JavaPredictionCarry replacingVelocities(Collection<Vec3> velocities) {
+        var next = new ArrayList<State>(states.size() * velocities.size());
+        for (var state : states) {
+            for (Vec3 velocity : velocities) {
                 addOnce(next, new State(velocity, state.fallDistance(), state.stuckSpeed()));
             }
         }

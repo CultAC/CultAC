@@ -2,9 +2,11 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.bedrock.prediction.BedrockVerticalCollisionVerdict;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
@@ -40,7 +42,7 @@ public class NoFall implements EngineCheck {
         boolean shoveMayEndMove = pushes != null
                 && (!pushes.getShulkerBoxPush().isEmpty() && !pushes.isShulkerBoxShoveBeforeTravel()
                         || !pushes.getPistonPush().isEmpty()
-                                && player.compensatedWorld.pistons.shovesWithoutDownwardMove(travelEnd(result)));
+                                && pistonShoveMayClearGround(player, result));
         ShulkerBoxShoveResult shoveEndsMove = null;
         if (shoveMayEndMove && pushes.getShulkerBoxShovesAfterTravel() != null) {
             // The prediction's trace holds what the shoves left, or nothing when none reached the player.
@@ -90,10 +92,15 @@ public class NoFall implements EngineCheck {
 
         double validY = result.getAcceptedClosestToTarget().y;
         double targetY = result.getTarget().y;
-        // > 0 resets fall damage, we must protect against this
+        // > 0 resets fall damage, except for a player on a floor that rises by rounding alone, such as a floating boat.
+        double heldRise = desiredOnGround
+                        && result.getSimulationContext().isOnGround()
+                        && result.getSimulationContext().getLastOnGround() == DesyncStatus.TRUE
+                ? SimpleCollisionBox.COLLISION_EPSILON
+                : 0.0D;
         boolean sent = player.checkManager.getSimulationProcessor().isPredictingReportedMove();
         if (validY <= 0
-                && targetY > 0
+                && targetY > heldRise
                 && (sent || !result.getSimulationContext().isOnGround())) {
             result.addFlag(
                     noFallPseudo,
@@ -110,15 +117,15 @@ public class NoFall implements EngineCheck {
     }
 
     /**
-     * The player's box where the travel ends, the reported end less the position-only shove, inside the movement
-     * threshold LocalPlayer#sendPosition withholds.
+     * Whether a piston shove without a downward move may be the reported move's last. The travel ends at the reported
+     * end less the position-only shove, inside the movement threshold LocalPlayer#sendPosition withholds, and
+     * Player#tick sets the pose there before the shoves.
      */
-    private static SimpleCollisionBox travelEnd(PredictionResult result) {
-        Vec3 shoved = result.getPositionOnlyDelta();
-        return result.getSimulationContext()
-                .getToActualPose()
-                .offset(-shoved.x, -shoved.y, -shoved.z)
-                .expand(-2.0E-4);
+    public static boolean pistonShoveMayClearGround(CultPlayer player, PredictionResult result) {
+        Vec3 shoved = ExternalMovementUncertainty.shoveAfterTravel(player, result);
+        SimpleCollisionBox reported = ExternalMovementUncertainty.reportedBoxAfterTravel(player, result);
+        SimpleCollisionBox travelled = reported.copy().offset(-shoved.x, -shoved.y, -shoved.z).expand(-2.0E-4);
+        return player.compensatedWorld.pistons.shovesWithoutDownwardMove(travelled, reported);
     }
 
     /**

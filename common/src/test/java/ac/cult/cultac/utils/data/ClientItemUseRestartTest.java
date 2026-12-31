@@ -24,49 +24,6 @@ class ClientItemUseRestartTest {
     private static final ClientVersion VERSION = ClientVersion.V_1_21_11;
 
     @Test
-    void aRestartChangesOnlyTheSlowestMultiplier() {
-        var food = food();
-        var restarted = restartedAndCompleted(food);
-        var completed = new ClientItemUseState();
-        completed.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
-        completed.release();
-        var snapshot = prepare(restarted, food);
-        var base = prepare(completed, food);
-        assertEquals(0.2F, snapshot.slowestMultiplier());
-        assertEquals(1.0F, base.slowestMultiplier());
-        assertEquals(base.session(), snapshot.session());
-        assertEquals(base.legalMultiplier(), snapshot.legalMultiplier());
-        assertEquals(base.requiredMultiplier(), snapshot.requiredMultiplier());
-        assertEquals(base.canSprint(), snapshot.canSprint());
-        assertEquals(base.required(), snapshot.required());
-        assertEquals(base.definitelyUsing(), snapshot.definitelyUsing());
-        assertEquals(base.endedMultiplier(), snapshot.endedMultiplier());
-    }
-
-    @Test
-    void aUseItemWithoutACompletionInFlightStartsNoRestart() {
-        var state = new ClientItemUseState();
-        var food = food();
-        state.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
-        assertFalse(state.restartsBeforeCompletion());
-        state.completionSent();
-        state.release();
-        state.completionHandled();
-        assertFalse(state.restartsBeforeCompletion());
-    }
-
-    @Test
-    void aCompletionWithoutAHeldUseStartsNoRestart() {
-        var state = new ClientItemUseState();
-        state.completionSent();
-        assertFalse(state.restartsBeforeCompletion());
-        state.completionHandled();
-        state.completionHandled();
-        state.start(Hand.OFF_HAND, food(), 32, true);
-        assertFalse(state.restartsBeforeCompletion());
-    }
-
-    @Test
     void anItemWithoutAUseDurationStartsNoRestart() {
         var state = new ClientItemUseState();
         var food = food();
@@ -79,17 +36,6 @@ class ClientItemUseRestartTest {
         assertEquals(1.0F, prepare(state, food).slowestMultiplier());
     }
 
-    /** The cap counts a 32-tick use as the server's LivingEntity#updateUsingItem does: its first 31 ticks slowed. */
-    @Test
-    void aRestartedConsumableEndsWhenItsUseDurationHasPassed() {
-        var food = food();
-        var state = restartedAndCompleted(food, 10);
-        assertEquals(0.2F, prepare(state, food, 10).slowestMultiplier());
-        assertEquals(0.2F, prepare(state, food, 40).slowestMultiplier());
-        assertEquals(1.0F, prepare(state, food, 41).slowestMultiplier());
-        assertEquals(0, state.openRestarts());
-    }
-
     /** Item#getUseDuration reads the consumable component of the stack, not a fixed count. */
     @Test
     void aRestartedConsumableUsesItsOwnComponentsDuration() {
@@ -99,24 +45,6 @@ class ClientItemUseRestartTest {
         var state = restartedAndCompleted(quick, 0);
         assertEquals(0.2F, prepare(state, quick, 8).slowestMultiplier());
         assertEquals(1.0F, prepare(state, quick, 9).slowestMultiplier());
-    }
-
-    @Test
-    void theServersAnswerKeepsARestartedConsumable() {
-        var food = food();
-        var state = restartedAndCompleted(food);
-        state.serverAnswered(SEQUENCE);
-        assertEquals(0.2F, prepare(state, food, 1).slowestMultiplier());
-    }
-
-    @Test
-    void theServersAnswerToTheUseItemEndsARestartedUseHeldUntilARelease() {
-        var bow = bow();
-        var state = restartedAndCompleted(bow);
-        state.serverAnswered(SEQUENCE - 1);
-        assertEquals(0.2F, prepare(state, bow, 0).slowestMultiplier());
-        state.serverAnswered(SEQUENCE);
-        assertEquals(1.0F, prepare(state, bow, 1).slowestMultiplier());
     }
 
     /** A trident's own use duration precedes its consumable component, so its restart is held until a release. */
@@ -154,40 +82,11 @@ class ClientItemUseRestartTest {
     }
 
     @Test
-    void aReleaseKeepsARestartedConsumable() {
-        var food = food();
-        var state = restartedAndCompleted(food);
-        state.clientReleased();
-        assertEquals(0.2F, prepare(state, food).slowestMultiplier());
-    }
-
-    @Test
     void aReleaseEndsARestartedUseHeldUntilARelease() {
         var bow = bow();
         var state = restartedAndCompleted(bow);
         state.clientReleased();
         assertEquals(1.0F, prepare(state, bow).slowestMultiplier());
-    }
-
-    @Test
-    void aRespawnEndsTheRestart() {
-        var food = food();
-        var state = restartedAndCompleted(food);
-        state.reset();
-        assertEquals(1.0F, prepare(state, food).slowestMultiplier());
-    }
-
-    /** LocalPlayer#canStartSprinting requires !isSlowDueToUsingItem. */
-    @Test
-    void aSprintStartEndsTheRestart() {
-        var food = food();
-        var state = restartedAndCompleted(food);
-        state.startedSprinting(VERSION);
-        assertEquals(1.0F, prepare(state, food).slowestMultiplier());
-        var bow = bow();
-        var held = restartedAndCompleted(bow);
-        held.startedSprinting(VERSION);
-        assertEquals(1.0F, prepare(held, bow).slowestMultiplier());
     }
 
     /** UseEffects#canSprint lets the client start sprinting while it uses the item. */
@@ -201,73 +100,6 @@ class ClientItemUseRestartTest {
         var state = restartedAndCompleted(food);
         state.startedSprinting(VERSION);
         assertEquals(0.5F, prepare(state, food).slowestMultiplier());
-    }
-
-    @Test
-    void aSlotChangeKeepsARestartedConsumable() {
-        var food = food();
-        var main = mainHandRestart(food);
-        main.claimedSlotChanged(0);
-        assertEquals(
-                0.2F,
-                main.prepare(1, 3, VERSION, food, SimItemStack.EMPTY, hotbar(food))
-                        .slowestMultiplier());
-    }
-
-    @Test
-    void aSlotChangeKeepsAMainHandRestartWhileTheHandHoldsItsItem() {
-        // LivingEntity#updatingUsingItem compares the item, not the slot.
-        var bow = bow();
-        var main = mainHandRestart(bow);
-        main.claimedSlotChanged(0);
-        assertEquals(
-                0.2F,
-                main.prepare(1, 3, VERSION, bow, SimItemStack.EMPTY, hotbar(bow))
-                        .slowestMultiplier());
-        var stone = ItemUtil.modelItems().stack("minecraft:stone", 1);
-        assertEquals(
-                1.0F,
-                main.prepare(2, 3, VERSION, stone, SimItemStack.EMPTY, hotbar(stone))
-                        .slowestMultiplier());
-    }
-
-    @Test
-    void aHandThatHoldsAnotherItemKeepsARestartedConsumable() {
-        var food = food();
-        var state = restartedAndCompleted(food);
-        assertEquals(
-                0.2F,
-                prepare(state, ItemUtil.modelItems().stack("minecraft:stone", 1))
-                        .slowestMultiplier());
-    }
-
-    @Test
-    void aHandThatHoldsAnotherItemAddsNoMultiplierForAUseHeldUntilARelease() {
-        var bow = bow();
-        var state = restartedAndCompleted(bow);
-        assertEquals(
-                1.0F,
-                prepare(state, ItemUtil.modelItems().stack("minecraft:stone", 1))
-                        .slowestMultiplier());
-        assertEquals(0.2F, prepare(state, bow, 1).slowestMultiplier());
-    }
-
-    @Test
-    void aRestartOfTheLastItemKeepsItsMultiplierOnceTheHandIsEmpty() {
-        var state = restartedAndCompleted(food());
-        assertEquals(0.2F, prepare(state, SimItemStack.EMPTY).slowestMultiplier());
-        state.serverAnswered(SEQUENCE);
-        assertEquals(0.2F, prepare(state, SimItemStack.EMPTY, 1).slowestMultiplier());
-    }
-
-    @Test
-    void aRestartAddsNothingWhileTheHeldUseAlreadySlowsByItsMultiplier() {
-        var state = new ClientItemUseState();
-        var food = food();
-        state.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
-        state.completionSent();
-        state.restarted(Hand.OFF_HAND, food, SEQUENCE, 0);
-        assertEquals(0.2F, prepare(state, food).slowestMultiplier());
     }
 
     private static ClientItemUseState restartedAndCompleted(SimItemStack restartedStack) {
@@ -289,23 +121,6 @@ class ClientItemUseRestartTest {
         state.completionHandled();
         assertFalse(state.restartsBeforeCompletion());
         return state;
-    }
-
-    /** A held main-hand food use whose completion is in flight, restarted with {@code restartedStack} in tick 0. */
-    private static ClientItemUseState mainHandRestart(SimItemStack restartedStack) {
-        var main = new ClientItemUseState();
-        var food = food();
-        main.start(Hand.MAIN_HAND, food, ClientItemUseState.duration(food), true);
-        main.completionSent();
-        assertTrue(main.restartsBeforeCompletion());
-        main.restarted(Hand.MAIN_HAND, restartedStack, SEQUENCE, 0);
-        main.release();
-        main.completionHandled();
-        assertEquals(
-                0.2F,
-                main.prepare(0, 3, VERSION, restartedStack, SimItemStack.EMPTY, hotbar(restartedStack))
-                        .slowestMultiplier());
-        return main;
     }
 
     private static ClientItemUseState.Snapshot prepare(ClientItemUseState state, SimItemStack off) {

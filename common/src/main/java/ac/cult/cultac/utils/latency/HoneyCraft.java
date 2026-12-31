@@ -14,7 +14,8 @@ final class HoneyCraft {
     static int drops(AbstractContainerMenu menu, InventoryClick click, int selected, SimItemStack offhand) {
         boolean shift = click.clickType() == WindowClickType.QUICK_MOVE;
         boolean swap = click.clickType() == WindowClickType.SWAP;
-        if (!shift && !swap && click.clickType() != WindowClickType.PICKUP) return 0;
+        boolean throwing = click.clickType() == WindowClickType.THROW;
+        if (!shift && !swap && !throwing && click.clickType() != WindowClickType.PICKUP) return 0;
         if (click.button() < 0 || click.button() > (swap ? 8 : 1) || menu.isQuickCrafting()) return 0;
         boolean table = click.windowId() != 0;
         int start = table ? 10 : 9;
@@ -65,7 +66,11 @@ final class HoneyCraft {
                 remaining -= gain;
             }
         }
-        if (swap) {
+        if (throwing) {
+            // ResultContainer removes the whole stack even for Q. The client cannot refill it for Ctrl-Q.
+            if (!cursor.isEmpty()) return 0;
+            remaining = 0;
+        } else if (swap) {
             // AbstractContainerMenu fills the empty hotbar slot before ResultSlot returns bottles.
             // An occupied button cannot swap into a result slot (mayPlace is false).
             if (!cursor.isEmpty() || empty != start + 27 + click.button() || !matches(click, empty, result)) return 0;
@@ -103,7 +108,7 @@ final class HoneyCraft {
             }
             bottles -= gain;
         }
-        return changes == click.changedSlots().size() ? bottles + (remaining > 0 ? 1 : 0) : 0;
+        return changes == click.changedSlots().size() ? bottles + (throwing || remaining > 0 ? 1 : 0) : 0;
     }
 
     private static boolean matches(InventoryClick click, int slot, SimItemStack expected) {

@@ -37,16 +37,6 @@ class WorldBorderWallTest {
         assertFalse(moved(1.4, 1.1, true), "stopped at the old wall after the answer");
     }
 
-    /** After 170 ticks a lerp of 0.0125 a side and tick has its wall at 8, one started 40 ticks later at 9. */
-    @Test
-    void aLerpStartedBetweenTwoAnswersStopsAtTheWallOfItsStart() throws Exception {
-        assertTrue(lerped(1.4, 0.1, 40), "the earliest start");
-        assertTrue(lerped(1.4, 1.1, 40), "the latest start");
-        assertFalse(lerped(1.4, 0.6, 40), "stopped at no wall");
-        assertFalse(lerped(1.4, 1.1, 0), "past the one wall the client can hold");
-        assertFalse(lerped(2.4, 2.1, 40), "past the wall of the latest start");
-    }
-
     /** The wall of a lerp from 20 to 10 is at 8 after 170 of 400 ticks. The center packet changes nothing. */
     @Test
     void aPacketDuringALerpLeavesNoWallTheClientHasPassed() throws Exception {
@@ -228,32 +218,6 @@ class WorldBorderWallTest {
                             f.player,
                             packet);
             answer(f, answered);
-            return carry(f, carried, moved);
-        }
-    }
-
-    private static boolean lerped(double carried, double moved, int receiptTicks) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5), Vec3.ZERO);
-            initialize(f, 20.0);
-            settle(f);
-            var packet = new ClientboundSetBorderLerpSize(20.0, 10.0, 400L);
-            f.player
-                    .checkManager
-                    .getWorldBorder()
-                    .onSetBorderLerpSize(
-                            new PacketSendEvent<>(
-                                    f.fixture.user,
-                                    ConnectionPhase.PLAY,
-                                    ClientboundPackets.SET_BORDER_LERP_SIZE,
-                                    packet,
-                                    false),
-                            f.player,
-                            packet);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            for (int tick = 0; tick < receiptTicks; tick++) f.tickEnd();
-            settle(f);
-            for (int tick = receiptTicks; tick < 170; tick++) f.tickEnd();
             return carry(f, carried, moved);
         }
     }

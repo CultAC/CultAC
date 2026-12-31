@@ -186,7 +186,7 @@ final class VelocityDormancy implements DormancyController.Platform {
         Map<String, Object> state = new HashMap<>(released);
         state.remove(DormantWatch.DORMANT);
         int[] retired = state.remove(DormantWatch.RETIRED) instanceof int[] ids ? ids : new int[0];
-        if (DormancyController.dormant(target(player))) {
+        if (DormancyController.inspectedUpstream(state) || DormancyController.dormant(target(player))) {
             watch(player, channel, state, retired);
             return;
         }

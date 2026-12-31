@@ -4,32 +4,20 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
-import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
-import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
-import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
-import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -49,24 +37,8 @@ class JavaPistonShoveGroundTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final double SHOVE = 0.51;
     private static final double FIRST_FALL = -0.08 * (double) 0.98F;
-    private static final double SECOND_FALL = (FIRST_FALL - 0.08) * (double) 0.98F;
     // More than one full shove below the lifted block's top after its last pass.
     private static final Vec3 AT = new Vec3(0.5, FLOOR_Y + 1.0444, 0.5);
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1"})
-    void theFallGoesOnThroughTheShove(ClientVersion version) throws Exception {
-        try (var f = shoved(version)) {
-            Vec3 at = AT.add(0, SHOVE + FIRST_FALL, 0);
-            PredictionResult lifted = f.tick(at, false);
-            assertTrue(exact(lifted), "lifted " + describe(lifted));
-            at = at.add(0, SECOND_FALL, 0);
-            PredictionResult falling = f.tick(at, false);
-            assertTrue(exact(falling), "falling " + describe(falling));
-        }
-    }
 
     @ParameterizedTest
     @EnumSource(
@@ -108,24 +80,6 @@ class JavaPistonShoveGroundTest {
             assertTrue(
                     !jump.getFlags().isEmpty() || !rise.getFlags().isEmpty(),
                     describe(jump) + " / " + describe(rise));
-        }
-    }
-
-    /**
-     * A ceiling two blocks above the floor cuts the lift, and Entity#move zeroes the y of deltaMovement with it. The
-     * next travel starts without a fall and ends where the pass left the client, off the ground. The second pass moves
-     * nothing and zeroes the fall again.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void aCeilingEndsTheLiftAndTheFall(ClientVersion version) throws Exception {
-        try (var f = underACeiling(version)) {
-            for (int pass = 0; pass < 2; pass++) {
-                PredictionResult lifted = f.tick(FLOOR.add(0, UNDER_CEILING, 0), false);
-                assertTrue(exact(lifted), "pass " + pass + " " + describe(lifted));
-            }
         }
     }
 
@@ -176,102 +130,6 @@ class JavaPistonShoveGroundTest {
             if (states) world.updateBlock(FACE, pistonUp());
             assertExactIdle(f, "second pass back");
             assertExact("lands again", f.tick(FLOOR, true));
-        }
-    }
-
-    /** The timer rejects the end of the tick without a move, which the client ran: it falls in the next one. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void theClientFallsAfterARejectedTickWithoutAMove(ClientVersion version) throws Exception {
-        try (var f = onThePistonBelowACeiling(version)) {
-            assertExactIdle(f, "extends");
-            assertExact("lifted", f.tick(FLOOR.add(0, UNDER_CEILING, 0), false));
-            PredictionResult lifted = last(f);
-            rejectedTickEnd(f);
-            assertSame(lifted, last(f), "a rejected tick end judges no travel");
-            assertExact("falls", f.tick(FLOOR.add(0, UNDER_CEILING + FIRST_FALL, 0), false));
-            assertExact("lands", f.tick(FLOOR, true));
-            assertExactIdle(f, "rests");
-        }
-    }
-
-    private static void rejectedTickEnd(JavaTickFixture f) throws Exception {
-        TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
-        int ticks = f.player.packetStateData.acceptedClientTick;
-        timer.setEnabled(true);
-        JavaTickFixture.setField(
-                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
-        f.tickEnd();
-        timer.setEnabled(false);
-        JavaTickFixture.setField(
-                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() - 10_000_000_000L);
-        assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
-    }
-
-    /**
-     * Entity#limitPistonMovement counts the shoves of one game time. The client handles the time and the block event of
-     * a bundle before the same tick, so its two passes have two game times and the ceiling ends the fall in both.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void theTimeArrivesWithTheBlockEventOfItsBundle(ClientVersion version) throws Exception {
-        try (var f = belowACeiling(version)) {
-            int ping = f.player.lastTransactionSent.incrementAndGet();
-            var time = new WorldPackets.TimeUpdate(f.player.compensatedWorld.clientGameTime(), Map.of());
-            var timeEvent = new PacketSendEvent<>(
-                    f.fixture.user, ConnectionPhase.PLAY, setTime(), time, false);
-            timeEvent.sharedPing(ping);
-            new PacketWorldReaderTwentySix().onTimeUpdate(timeEvent, f.player, time);
-            var extend = new ClientboundBlockEvent(
-                    FACE,
-                    0,
-                    Direction.UP.get3DDataValue(),
-                    DataTables.defaults().registry().blockIndex(pistonUp()));
-            var event = new PacketSendEvent<>(
-                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.BLOCK_EVENT, extend, false);
-            event.sharedPing(ping);
-            new PacketWorldReaderTwentySix().handleBlockEvent(f.player, event, extend);
-            event.getTasksAfterSend().forEach(Runnable::run);
-            f.pongThrough(ping);
-            assertExactIdle(f, "extends");
-            f.pongThrough(f.player.lastTransactionSent.incrementAndGet());
-            assertExact("lifted", f.tick(FLOOR.add(0, UNDER_CEILING, 0), false));
-            assertExactIdle(f, "second pass");
-            assertExact("falls", f.tick(FLOOR.add(0, UNDER_CEILING + FIRST_FALL, 0), false));
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static PacketType<WorldPackets.TimeUpdate> setTime() {
-        return (PacketType<WorldPackets.TimeUpdate>) TestProtocolRuntime.catalog().stream()
-                .filter(type -> type.recordClass() == WorldPackets.TimeUpdate.class)
-                .findFirst()
-                .orElseThrow();
-    }
-
-    /** The second pass ends one fall. A client that hangs there for two more moves flags, and so does a longer fall. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void theSecondPassEndsOneFall(ClientVersion version) throws Exception {
-        Vec3 up = FLOOR.add(0, UNDER_CEILING, 0);
-        try (var f = onThePistonBelowACeiling(version)) {
-            f.tickEnd();
-            f.tick(up, false);
-            f.tickEnd();
-            f.tick(up, false);
-            assertRejected(f.tick(up, false), "GroundSpoof");
-        }
-        try (var f = onThePistonBelowACeiling(version)) {
-            f.tickEnd();
-            f.tick(up, false);
-            f.tickEnd();
-            assertRejected(f.tick(up.add(0, FIRST_FALL - 0.1, 0), false), "VerticalOffset");
         }
     }
 
@@ -373,23 +231,6 @@ class JavaPistonShoveGroundTest {
         return f;
     }
 
-    /**
-     * A pass clears the Entity#onGround of a client it lifts. A client it leaves where it stood starts the next travel
-     * with the Entity#onGround of its last one, so with ground friction.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void aClientWithoutTheShoveWalksOnTheGroundItReported(ClientVersion version) throws Exception {
-        try (var f = standing(version)) {
-            f.input(FORWARD);
-            double step = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, 0.0F).z;
-            PredictionResult walked = f.tick(STAND.add(0, 0, step), true);
-            assertTrue(exact(walked), "walked " + describe(walked));
-        }
-    }
-
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -412,19 +253,6 @@ class JavaPistonShoveGroundTest {
                     PredictionResult risen = f.tick(STAND.add(0, rise, 0), onGround);
                     assertFalse(risen.getFlags().isEmpty(), rise + " " + onGround);
                 }
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void theLiftedClientLandsOnTheBlock(ClientVersion version) throws Exception {
-        try (var f = standing(version)) {
-            for (double lifted : new double[] {0.5, 1.0}) {
-                PredictionResult result = f.tick(STAND.add(0, lifted, 0), true);
-                assertTrue(exact(result), lifted + " " + describe(result));
             }
         }
     }

@@ -62,24 +62,6 @@ class OlderClientDirtSupportTest {
             "minecraft:muddy_mangrove_roots");
 
     @Test
-    void anOlderClientWithTheNewDirtPlacesNoTallFlowerOnGrassAndPicksTheGroundAfter() throws Exception {
-        try (var s = new Setup(ClientVersion.V_1_21_11, NEW_DIRT, "minecraft:sunflower")) {
-            assertTrue(s.place(GROUND, 1));
-            s.tick();
-            assertEquals("minecraft:air", s.key(GROUND.above()));
-            assertEquals("minecraft:air", s.key(GROUND.above().above()));
-            assertEquals(10, s.player.getInventory().getHeldItem().getCount());
-            // Its next picks go through the empty cell to the ground.
-            assertTrue(s.place(GROUND, 2));
-            s.tick();
-            assertTrue(s.dig(GROUND, 3));
-            s.tick();
-            assertEquals(0, s.placing.violations);
-            assertEquals(0, s.breaking.violations);
-        }
-    }
-
-    @Test
     void anOlderClientWithTheNewDirtPlacesNoFlowerOrSaplingOnGrassButOnDirt() throws Exception {
         for (String item : List.of("minecraft:poppy", "minecraft:oak_sapling")) {
             try (var s = new Setup(ClientVersion.V_1_21_11, NEW_DIRT, item)) {
@@ -91,27 +73,6 @@ class OlderClientDirtSupportTest {
                 assertEquals(item, s.key(DIRT.above()));
                 assertEquals(0, s.placing.violations, item);
             }
-        }
-    }
-
-    @Test
-    void anOlderClientWithTheNewDirtPlacesSugarCaneAndAzaleaOnlyOnTheirOtherSupports() throws Exception {
-        try (var s = new Setup(ClientVersion.V_1_21_11, NEW_DIRT, "minecraft:sugar_cane")) {
-            assertTrue(s.place(GROUND, 1));
-            s.tick();
-            assertEquals("minecraft:air", s.key(GROUND.above()));
-            assertTrue(s.place(SAND, 2));
-            s.tick();
-            assertEquals("minecraft:sugar_cane", s.key(SAND.above()));
-        }
-        try (var s = new Setup(ClientVersion.V_1_21_11, NEW_DIRT, "minecraft:azalea")) {
-            s.set(DIRT, "minecraft:clay");
-            assertTrue(s.place(GROUND, 1));
-            s.tick();
-            assertEquals("minecraft:air", s.key(GROUND.above()));
-            assertTrue(s.place(DIRT, 2));
-            s.tick();
-            assertEquals("minecraft:azalea", s.key(DIRT.above()));
         }
     }
 

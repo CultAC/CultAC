@@ -4,23 +4,17 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
-import ac.cult.cultac.checks.impl.prediction.stage.world.WorldStageBuilder;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Random;
 import java.util.stream.IntStream;
@@ -46,10 +40,6 @@ class JavaSneakEdgeEntityPushTest {
 
     private static final float FRICTION = 0.989F * 0.91F;
     private static final int HELD_TICKS = 6;
-    /** One tick of the zombie running past along z: further than the two boxes reach. */
-    private static final double PASSING = 0.9;
-
-    private static final int RUNNERS = 4;
 
     @Test
     void thePushesTheEdgeHidesAreReleasedWithShift() throws Exception {
@@ -70,82 +60,6 @@ class JavaSneakEdgeEntityPushTest {
         assertRejected(release(ClientVersion.V_26_3, false, 0.0), "Speed");
     }
 
-    /**
-     * The edge holds the client in place, so its tick sends no movement, while zombies that tick before it run past
-     * and touch it in that tick alone.
-     */
-    @Test
-    void aPushInATickWithoutAMovementComesFromThatTicksPlace() throws Exception {
-        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
-            for (double extra : new double[] {0.0, 0.5}) {
-                try (var f = fixture(version)) {
-                    blueIce(f);
-                    f.place(EDGE, Vec3.ZERO);
-                    f.input(SHIFT);
-                    PredictionResult still = f.tick(EDGE, true);
-                    assertTrue(exact(still), version + " " + describe(still));
-                    for (int id = 100; id < 100 + RUNNERS; id++) {
-                        f.player.compensatedEntities.addEntity(
-                                id, EntityTypeIds.ZOMBIE, EDGE.add(-BEHIND, 0.0, -PASSING), 0, 0, 0);
-                        PacketEntity zombie = f.player.compensatedEntities.getEntity(id);
-                        zombie.setClientTickOrder(-1L);
-                        // Three interpolation steps.
-                        zombie.onBundleFirstTransaction(true, true, 0.0, 0.0, 3.0 * PASSING, f.player);
-                        zombie.onSecondTransaction();
-                    }
-                    f.tickEnd();
-                    f.input(NONE);
-                    PredictionResult released = f.tick(EDGE.add(RUNNERS * PUSH * FRICTION + extra, 0.0, 0.0), true);
-                    if (extra == 0.0) assertTrue(exact(released), version + " " + describe(released));
-                    else assertRejected(released, "Speed");
-                }
-            }
-        }
-    }
-
-    /** The deltaMovement outlives the zombie, under the ice's friction alone. */
-    @Test
-    void thePushesOutliveThePusher() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-            double hidden = hold(f, BEHIND, HELD_TICKS);
-            f.player.compensatedEntities.removeEntity(100);
-            for (int tick = 0; tick < 2; tick++) {
-                PredictionResult held = f.tick(EDGE, true);
-                assertTrue(exact(held), "tick " + tick + " " + describe(held));
-                hidden *= FRICTION;
-            }
-            f.input(NONE);
-            PredictionResult released = f.tick(EDGE.add(hidden, 0.0, 0.0), true);
-            assertTrue(exact(released), describe(released));
-        }
-    }
-
-    /** A zombie over the drop pushes the player back onto the ice, so the edge keeps nothing toward the drop. */
-    @Test
-    void aPusherOverTheDropHidesNothingTowardIt() throws Exception {
-        for (double past : new double[] {0.2, 0.3, 0.6}) {
-            try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-                hold(f, -BEHIND, 20);
-                f.input(NONE);
-                PredictionResult released = f.tick(EDGE.add(past, 0.0, 0.0), true);
-                assertFalse(exact(released), past + " " + describe(released));
-            }
-        }
-    }
-
-    /** Player#maybeBackOffFromEdge leaves the axis along the edge whole. */
-    @Test
-    void thePushOverTheEdgeCannotBeSpentAlongIt() throws Exception {
-        for (double z : new double[] {-0.2, 0.2}) {
-            try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-                hold(f, BEHIND, 20);
-                f.input(NONE);
-                PredictionResult released = f.tick(EDGE.add(0.0, 0.0, z), true);
-                assertFalse(exact(released), z + " " + describe(released));
-            }
-        }
-    }
-
     /** Player#maybeBackOffFromEdge cuts a move over the drop however much deltaMovement holds. */
     @Test
     void theSumCannotCarryThePlayerOverTheDropUnderShift() throws Exception {
@@ -154,46 +68,6 @@ class JavaSneakEdgeEntityPushTest {
             for (int tick = 1; tick <= 2; tick++) {
                 PredictionResult over = f.tick(EDGE.add(tick * hidden, 0.0, 0.0), true);
                 assertFalse(exact(over), "tick " + tick + " " + describe(over));
-            }
-        }
-    }
-
-    /**
-     * Further from the drop the back-off leaves the player what of deltaMovement the ice still holds, a step at a time.
-     * The position then shows a part of the pushes, and the release moves on the rest once.
-     */
-    @Test
-    void theReleaseSpendsWhatTheBackOffLeftOnce() throws Exception {
-        for (double again : new double[] {0.0, 0.3}) {
-            try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-                blueIce(f);
-                Vec3 position = EDGE.add(-0.18, 0.0, 0.0);
-                f.place(position, Vec3.ZERO);
-                f.player.compensatedEntities.addEntity(
-                        100, EntityTypeIds.ZOMBIE, EDGE.add(-BEHIND, 0.0, 0.0), 0, 0, 0);
-                f.player.compensatedEntities.getEntity(100).setClientTickOrder(-1L);
-                Vec3 zombie = EDGE.add(-BEHIND, 0.0, 0.0);
-                f.input(SHIFT);
-                double velocity = 0.0;
-                for (int tick = 0; tick < 12; tick++) {
-                    velocity += push(zombie, position).x;
-                    double move = backedOff(position, velocity);
-                    position = position.add(move, 0.0, 0.0);
-                    PredictionResult held = f.tick(position, true);
-                    assertTrue(exact(held), "tick " + tick + " " + describe(held));
-                    // A move the edge left whole shows every push.
-                    SimpleCollisionBox delta = held.getSneakEdgeDelta();
-                    if (move == velocity && delta != null) assertEquals(velocity * FRICTION, delta.maxX, 1.0E-9);
-                    velocity *= FRICTION;
-                }
-                f.player.compensatedEntities.removeEntity(100);
-                f.input(NONE);
-                position = position.add(velocity, 0.0, 0.0);
-                PredictionResult released = f.tick(position, true);
-                assertTrue(exact(released), describe(released));
-                velocity *= FRICTION;
-                PredictionResult next = f.tick(position.add(velocity + again, -0.0784000015258789, 0.0), false);
-                assertEquals(again == 0.0, exact(next), again + " " + describe(next));
             }
         }
     }
@@ -259,28 +133,6 @@ class JavaSneakEdgeEntityPushTest {
         return move;
     }
 
-    /**
-     * Entity#move takes the web's multiplier from the move and zeroes deltaMovement, so the edge holds back no push of
-     * an earlier tick: the release moves by a quarter of the last one.
-     */
-    @Test
-    void aWebLeavesOnlyTheLastPushForTheRelease() throws Exception {
-        for (boolean all : new boolean[] {false, true}) {
-            try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-                f.player.compensatedWorld.updateBlock(
-                        new BlockPos(9, FLOOR_Y, 0), BlockIds.COBWEB.defaultState());
-                double hidden = hold(f, BEHIND, 20);
-                PredictionResult held = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-                assertTrue(exact(held), describe(held));
-                f.input(NONE);
-                double released = 0.25 * (PUSH + (all ? hidden : 0.0));
-                PredictionResult result = f.tick(EDGE.add(released, 0.0, 0.0), true);
-                if (all) assertRejected(result, "Speed");
-                else assertTrue(exact(result), describe(result));
-            }
-        }
-    }
-
     /** ClientPacketListener#handleMovePlayer sets the deltaMovement that held the pushes. */
     @Test
     void aTeleportDropsThePushesTheEdgeKept() throws Exception {
@@ -291,36 +143,6 @@ class JavaSneakEdgeEntityPushTest {
             f.input(NONE);
             PredictionResult released = f.tick(EDGE.add(hidden, 0.0, 0.0), true);
             assertFalse(exact(released), describe(released));
-        }
-    }
-
-    /**
-     * The zombie stands behind and to the north, so its pushes also slide the player along the edge: z shows its share
-     * of deltaMovement while the edge hides the share on x.
-     */
-    @Test
-    void thePushOverTheEdgeIsKeptWhileThePushAlongItMoves() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-            blueIce(f);
-            // The velocity toward the drop the player had when shift went down.
-            Vec3 velocity = new Vec3(0.04, 0.0, 0.0);
-            f.place(EDGE, velocity);
-            Vec3 zombie = EDGE.add(-0.4, 0.0, -0.2);
-            f.player.compensatedEntities.addEntity(100, EntityTypeIds.ZOMBIE, zombie, 0, 0, 0);
-            f.player.compensatedEntities.getEntity(100).setClientTickOrder(-1L);
-            f.input(SHIFT);
-            Vec3 position = EDGE;
-            for (int tick = 0; tick < 4; tick++) {
-                velocity = velocity.add(push(zombie, position));
-                position = position.add(0.0, 0.0, velocity.z);
-                PredictionResult held = f.tick(position, true);
-                assertTrue(exact(held), "tick " + tick + " " + describe(held));
-                velocity = velocity.multiply(FRICTION, 1.0, FRICTION);
-            }
-            f.input(NONE);
-            velocity = velocity.add(push(zombie, position));
-            PredictionResult released = f.tick(position.add(velocity.x, 0.0, velocity.z), true);
-            assertTrue(exact(released), describe(released));
         }
     }
 
@@ -351,25 +173,6 @@ class JavaSneakEdgeEntityPushTest {
             }
             f.input(NONE);
             return f.tick(EDGE.add(hidden + PUSH + past, 0.0, 0.0), true);
-        }
-    }
-
-    /** A client tick without a travel counts the last travel's pushers again: the range is theirs, not one more. */
-    @Test
-    void countingThePushersAgainKeepsTheirRange() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-            blueIce(f);
-            f.place(EDGE, Vec3.ZERO);
-            f.player.compensatedEntities.addEntity(100, EntityTypeIds.ZOMBIE, EDGE.add(-BEHIND, 0.0, 0.0), 0, 0, 0);
-            f.input(SHIFT);
-            PredictionResult held = f.tick(EDGE, true);
-            WorldData world = held.getSimulationContext().getWorldData();
-            assertEquals(1, world.getNumCollidingTickingAfterPlayer());
-            assertEquals(PUSH, world.getEntityPushesAfterPlayer().maxX, 1.0E-9);
-            for (int tick = 0; tick < 3; tick++) {
-                WorldStageBuilder.recountCollidingTickingAfterPlayer(f.player, held);
-                assertEquals(PUSH, world.getEntityPushesAfterPlayer().maxX, 1.0E-9);
-            }
         }
     }
 

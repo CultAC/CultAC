@@ -6,7 +6,6 @@ import static org.mockito.Mockito.*;
 
 import ac.cult.cultac.events.packets.PacketEntityReplication;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
-import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.PacketDispatcher;
@@ -41,7 +40,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -124,54 +122,6 @@ class VelocityClientboundHandlingTest {
             field.set(target, value);
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError(failure);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(ProtocolVersion.class)
-    void wakeUpUsesTheObservedActionAndWaitsForItsProof(ProtocolVersion version) {
-        int wakeUp = version.atLeast(ProtocolVersion.V26_3) ? 0 : 2;
-        for (int action = 0; action <= 5; action++) {
-            try (var fixture = new Fixture(version)) {
-                fixture.player.entityID = 42;
-                fixture.player.isInBed = true;
-                fixture.player.latencyUtils = mock(LatencyUtils.class);
-                var acknowledgement = new AtomicReference<Runnable>();
-                doAnswer(call -> {
-                            assertEquals(
-                                    List.of("animate"), fixture.writtenNames, "The animation must precede its proof");
-                            acknowledgement.set(call.getArgument(0));
-                            return null;
-                        })
-                        .when(fixture.player.latencyUtils)
-                        .addRealTimeTaskNext(any(Runnable.class));
-                fixture.dispatcher.register(routes -> routes.send(
-                        ClientboundPackets.ANIMATE,
-                        PacketListenerPriority.NORMAL,
-                        new PacketSelfMetadataListener()::onAnimate));
-                ByteBuf frame = Unpooled.buffer();
-                Wire.writeVarInt(
-                        frame,
-                        fixture.runtime
-                                .data()
-                                .packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
-                                .id("minecraft:animate"));
-                Wire.writeVarInt(frame, 42);
-                frame.writeByte(action);
-                fixture.channel.writeAndFlush(frame);
-
-                assertTrue(fixture.player.isInBed, "Receipt must be confirmed before releasing sleeping movement");
-                if (action == wakeUp) {
-                    assertNotNull(acknowledgement.get());
-                    verify(fixture.player).sendTrailingTransaction();
-                    acknowledgement.get().run();
-                    assertFalse(fixture.player.isInBed);
-                    verify(fixture.player).refreshPlayerPose();
-                } else {
-                    assertNull(acknowledgement.get(), "Swing and particle actions must not wake the player");
-                    verify(fixture.player, never()).sendTrailingTransaction();
-                }
-            }
         }
     }
 

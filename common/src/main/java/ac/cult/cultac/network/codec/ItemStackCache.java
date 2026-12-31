@@ -35,6 +35,13 @@ final class ItemStackCache {
     private ProtocolVersion version;
     private ItemRegistry items;
     private Object registries;
+    private ItemStackCache itemsOnly;
+
+    /** This connection's stacks held as item and count, without the components in their wire bytes. */
+    ItemStackCache itemsOnly() {
+        if (itemsOnly == null) itemsOnly = new ItemStackCache();
+        return itemsOnly;
+    }
 
     /** Holds stacks only for this decode; any other drops what it held. */
     void bind(WireValueDecoder decoder, ProtocolVersion version, ItemRegistry items, Object registries) {

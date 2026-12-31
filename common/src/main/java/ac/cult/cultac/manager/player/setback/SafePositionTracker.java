@@ -160,6 +160,11 @@ public final class SafePositionTracker {
         stagedOver = current;
     }
 
+    /** The vehicle runner ends the root's move at its own collision after the prediction staged this safe position. */
+    public void setStagedPosition(Vec3 end) {
+        if (staged != null) staged.setPos(end);
+    }
+
     /** The vehicle runner resolves the root's post-tick ground after the prediction staged this safe position. */
     public void setStagedHorseOnGround(DesyncStatus onGround) {
         if (staged != null) staged.setHorseOnGround(onGround);
