@@ -45,6 +45,7 @@ class AutoclickerLimitDigWhilePlacingTest {
     private static final int SHORT_GRASS = state("short_grass");
     private static final BlockPos CROP = new BlockPos(0, JavaTickFixture.FLOOR_Y, 2);
     private static final BlockPos BEHIND = new BlockPos(1, JavaTickFixture.FLOOR_Y, 1);
+    private static final BlockPos UNDERFOOT = new BlockPos(0, JavaTickFixture.FLOOR_Y - 1, 0);
     private static final BlockPos PLANT = BEHIND.relative(Direction.UP);
     private static final int TARGET = 77;
     private static final Vec3 STANDING = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
@@ -359,6 +360,32 @@ class AutoclickerLimitDigWhilePlacingTest {
     }
 
     /** A client that dug at {@link #BEHIND}, broke the plant over it and looks at the dug block. */
+    /** The dig of a block that was let go goes on while the look is on it, and no other swing is one of it. */
+    @Test
+    void swingsAtTheBlockUnderfootAreNoDigOnceThePlayerLooksAway() throws Exception {
+        try (var f = fixture(ClientVersion.V_26_2)) {
+            f.dig(PlayerAction.START_DESTROY_BLOCK, UNDERFOOT, Direction.UP);
+            f.dig(PlayerAction.ABORT_DESTROY_BLOCK, UNDERFOOT, Direction.UP);
+            f.player.yRot = 90F;
+            tenSwingsATick(f);
+            assertEquals(0, violations(f), "looks at it");
+            f.player.yRot = -90F;
+            f.player.isInBed = true;
+            tenSwingsATick(f);
+            assertEquals(0, violations(f), "its look is not known");
+            f.player.isInBed = false;
+            tenSwingsATick(f);
+            assertTrue(violations(f) > 0, "looks away");
+        }
+    }
+
+    private void tenSwingsATick(JavaTickFixture f) throws Exception {
+        for (int tick = 0; tick < 40; tick++) {
+            endTick(f);
+            for (int swing = 0; swing < 10; swing++) AutoclickerLimitHeldUseKeyRouteTest.swing(f);
+        }
+    }
+
     private JavaTickFixture afterInstantBreak(ClientVersion version) throws Exception {
         var f = fixture(version);
         var world = f.player.compensatedWorld;

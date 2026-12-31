@@ -23,6 +23,7 @@ import ac.cult.cultac.utils.anticheat.StringReturner;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.Ray;
@@ -80,6 +81,10 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
     // We don't know if it's digging until the tick after a player's look,
     // or the 300 ms after breaking a block successfully
     private final LastInstance lastDigging = new LastInstance(player);
+    // CultPlayer#serverTurns and the client's look at the end of its last tick.
+    private int serverTurns;
+    private float endedYaw;
+    private float endedPitch;
     // True after dig actions went by unseen: a swing may be a dig's until the next dig action shows otherwise.
     private boolean diggingUnknown;
 
@@ -575,6 +580,11 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         endClientTick();
+        boolean looksForItself = looksForItself(serverTurns != player.serverTurns);
+        float lookYaw = endedYaw, lookPitch = endedPitch;
+        serverTurns = player.serverTurns;
+        endedYaw = player.xRot;
+        endedPitch = player.yRot;
         if (diggingLocation == null) return;
         double x = player.lastX, y = player.lastY, z = player.lastZ;
 
@@ -586,30 +596,68 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
             if (lastDiggingAction
                     == PlayerAction.START_DESTROY_BLOCK) { // START_BREAK without FINISH_BREAK or CANCEL_BREAK
                 lastDigging.reset();
-            } else if (lastDiggingAction == PlayerAction.ABORT_DESTROY_BLOCK) { // Buggy cancel digging
-                // Brute force eye height because desync
-                Vector3dm playerPos = new Vector3dm(x, y, z);
-                for (double eyeHeight : player.getPossibleEyeHeights()) {
-                    Ray trace = new Ray(
-                            player,
-                            playerPos.getX(),
-                            playerPos.getY() + eyeHeight,
-                            playerPos.getZ(),
-                            player.xRot,
-                            player.yRot);
-                    Vector3dm endVec = trace.getPointAtDistance(5);
-
-                    SimpleCollisionBox hitbox = new SimpleCollisionBox(diggingLocation).expand(0.1);
-                    Vector3dm intercept = ReachUtils.calculateIntercept(hitbox, playerPos, endVec)
-                            .getFirst();
-
-                    if (ReachUtils.isVecInside(hitbox, playerPos) || intercept != null) {
-                        lastDigging.reset();
-                        return;
-                    }
-                }
+            } else if (lastDiggingAction == PlayerAction.ABORT_DESTROY_BLOCK // Buggy cancel digging
+                    && reachesFromFeet(diggingLocation)
+                    && (!looksForItself || mayAimAt(diggingLocation, lookYaw, lookPitch))) {
+                lastDigging.reset();
             }
         }
+    }
+
+    /**
+     * Whether the client's crosshair follows from its own position and the looks it sent: not on a ride, in a bed or
+     * through another entity, and not around a turn or teleport of the server, which it may take before it says so.
+     */
+    private boolean looksForItself(boolean turnedByServer) {
+        return !turnedByServer
+                && !player.packetStateData.teleportedThisClientTick
+                && !player.getSetbackTeleportUtil().javaTeleports().hasPendingPlayerPositionTeleport()
+                && !player.checkManager.getSimulationProcessor().getUnsentLook().holds()
+                && !player.compensatedEntities.getSelf().inVehicle()
+                && player.cameraEntity.isSelf()
+                && !player.isInBed;
+    }
+
+    /** Whether the line from the feet to where the look ends meets {@code block}: always for the block underfoot. */
+    private boolean reachesFromFeet(BlockPos block) {
+        SimpleCollisionBox hitbox = new SimpleCollisionBox(block).expand(0.1);
+        Vector3dm feet = new Vector3dm(player.lastX, player.lastY, player.lastZ);
+        for (double eyeHeight : player.getPossibleEyeHeights()) {
+            Ray look = new Ray(player, player.lastX, player.lastY + eyeHeight, player.lastZ, player.xRot, player.yRot);
+            if (ReachUtils.isVecInside(hitbox, feet)
+                    || ReachUtils.calculateIntercept(hitbox, feet, look.getPointAtDistance(5))
+                                    .getFirst()
+                            != null) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether Minecraft#pick may hit {@code block} from where the client's tick began or ended, by the look it ended
+     * with or {@code yaw} and {@code pitch}, those of the tick before.
+     */
+    private boolean mayAimAt(BlockPos block, float yaw, float pitch) {
+        SimpleCollisionBox hitbox = new SimpleCollisionBox(block).expand(0.1);
+        double range =
+                Math.max(5, player.compensatedEntities.getSelf().getBlockInteractionRange());
+        Vec3 end = new Vec3(player.x, player.y, player.z);
+        Vec3 start = new Vec3(player.lastX, player.lastY, player.lastZ);
+        for (double eyeHeight : player.getPossibleEyeHeights()) {
+            if (aimsAt(hitbox, end, eyeHeight, player.xRot, player.yRot, range)
+                    || aimsAt(hitbox, start, eyeHeight, player.xRot, player.yRot, range)
+                    || aimsAt(hitbox, end, eyeHeight, yaw, pitch, range)
+                    || aimsAt(hitbox, start, eyeHeight, yaw, pitch, range)) return true;
+        }
+        return false;
+    }
+
+    private boolean aimsAt(
+            SimpleCollisionBox hitbox, Vec3 feet, double eyeHeight, float yaw, float pitch, double range) {
+        Ray look = new Ray(player, feet.x, feet.y + eyeHeight, feet.z, yaw, pitch);
+        return ReachUtils.isVecInside(hitbox, look.getOrigin())
+                || ReachUtils.calculateIntercept(hitbox, look.getOrigin(), look.getPointAtDistance(range))
+                                .getFirst()
+                        != null;
     }
 
     protected abstract double maxClicksPerSecond();
