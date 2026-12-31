@@ -11,6 +11,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -19,7 +20,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
-import org.junit.jupiter.api.Disabled;
+import java.util.Map;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -48,7 +49,6 @@ class JavaPistonLiftsAHorseTest {
         ONCE_MORE_AFTERWARDS
     }
 
-    @Disabled("Not ported: 569412f3")
     @ParameterizedTest
     @CsvSource({
         "V1_21_11, V_1_21_11, false", "V26_2, V_26_2, false", "V1_21_11, V_1_21_11, true", "V26_2, V_26_2, true"
@@ -69,7 +69,7 @@ class JavaPistonLiftsAHorseTest {
     private static String play(ProtocolVersion protocol, ClientVersion version, boolean walks, Case lift)
             throws Exception {
         StringBuilder bad = new StringBuilder();
-        try (var f = new JavaTickFixture(protocol, version)) {
+        try (var f = JavaTickFixture.olderHost(protocol, version)) {
             var registry = DataTables.defaults().registry();
             int piston = registry.with(registry.block("minecraft:piston").defaultState(), "facing", "up");
             for (int x = -1; x <= 1; x++) {
@@ -91,6 +91,8 @@ class JavaPistonLiftsAHorseTest {
             for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
             Vec3 at = new Vec3(lift == Case.BESIDE_THE_PISTONS ? 4.5 : 0.5, FLOOR_Y, 0.2);
             f.player.xRot = 0;
+            f.place(at, Vec3.ZERO);
+            f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));
             f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.HORSE, at, 0, 0, 0);
             var horse = (PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE);
             horse.hasSaddle = true;
@@ -122,12 +124,6 @@ class JavaPistonLiftsAHorseTest {
                 if (lift == Case.HIGHER && tick == 3) y += 0.05;
                 if (lift == Case.ONCE_MORE_AFTERWARDS && tick == 4) y += 0.5;
                 at = new Vec3(at.x, y, at.z + z);
-                if (!walks && (tick < 2 || tick == 4 && lift != Case.ONCE_MORE_AFTERWARDS)) {
-                    // A resting vehicle commits no prediction.
-                    f.moveVehicle(at, 0, 0, true);
-                    f.tickEnd();
-                    continue;
-                }
                 PredictionResult result = f.rideTick(at, true);
                 z *= (shoved ? 1.0F : 0.6F) * 0.91F;
                 if (!exact(result)) bad.append("tick ").append(tick).append(' ').append(describe(result));
