@@ -97,6 +97,31 @@ class SteeringItemChangeTest {
     private static final double FALL = -0.08 * (double) 0.98F;
 
     /**
+     * Minecraft#handleKeybinds selects the stick on foot after MultiPlayerGameMode#tick. The client controls the pig
+     * while it reads the mount and sync. MouseHandler#onScroll can switch back before the next game mode tick, then
+     * the key takes the stick again for travel. Neither change has yet sent a carried item.
+     */
+    @Test
+    void aKeyTakenOnFootCanSteerAtTheFirstSyncAfterMounting() throws Exception {
+        try (var m = new Mount("pig", ClientVersion.V_1_21_11)) {
+            m.ride(9);
+            m.select(OTHER);
+            m.away();
+            m.away();
+            m.getOff();
+            for (int tick = 0; tick < 3; tick++) m.beside();
+            m.getOn(true);
+            m.sync(m.at.subtract(0, 0, 0.4), true);
+            PredictionResult first = m.step(0);
+            assertTrue(exact(first), describe(first));
+            m.select(ITEM);
+            m.ride(6);
+            m.assertClean();
+            assertFalse(exact(m.step(0.05)));
+        }
+    }
+
+    /**
      * The item goes away and comes back with a key, within the ticks. Entity#setOnGround(false) of the sync between them
      * also empties the supporting block, so the first steps, hidden behind the path's target, are airborne ones.
      */

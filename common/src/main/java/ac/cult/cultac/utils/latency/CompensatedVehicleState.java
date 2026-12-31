@@ -90,6 +90,8 @@ public final class CompensatedVehicleState implements Debuggable {
     private boolean itemControlDecision;
     private @Nullable PacketEntity mountedRoot;
     private int mountedTick;
+    private boolean freeHandOnFoot;
+    private boolean couldSteerAtMount;
     private final ClientRootPaths rootPaths;
     /** Whether this client tick claimed a slot. */
     private boolean slotClaimed;
@@ -182,7 +184,7 @@ public final class CompensatedVehicleState implements Debuggable {
             if (rootPaths.left() == null) rootPaths.clear();
         }
         else if (itemControlDecision) rootPaths.controlledTick(steered);
-        else rootPaths.uncontrolledTick(steered, beganSteering(steered), uncontrolled);
+        else rootPaths.uncontrolledTick(steered, beganSteering(steered) || couldSteerBeforeTick(steered), uncontrolled);
     }
 
     /**
@@ -1506,6 +1508,10 @@ public final class CompensatedVehicleState implements Debuggable {
             rootPaths.leave(previousRoot, () -> keepLeftRootVelocity(previousRoot));
         mountedRoot = currentRoot;
         mountedTick = player.packetStateData.acceptedClientTick;
+        couldSteerAtMount = freeHandOnFoot
+                && previousRoot == null
+                && isItemControlledVehicleType(currentRoot)
+                && canPossiblySwitchToItemControlThisClientTick(currentRoot);
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
         keepLeftRootVelocity(previousRoot);
         SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
@@ -1658,6 +1664,15 @@ public final class CompensatedVehicleState implements Debuggable {
                 && !player.packetStateData.receivedMovementThisClientTick;
     }
 
+    /**
+     * On foot Minecraft#handleKeybinds can take the stick after the slot claim. ClientPacketListener then ignores
+     * a sync of the newly controlled root even if the wheel switches back before MultiPlayerGameMode#tick.
+     * Only the first tick can start with this hand. Later ticks have the previous root's control decision.
+     */
+    private boolean couldSteerBeforeTick(PacketEntity vehicle) {
+        return couldSteerAtMount && mountedRoot == vehicle && mountedTick == player.packetStateData.acceptedClientTick;
+    }
+
     /** Whether {@code vehicle} is a root the local player steers with the item it holds. */
     public boolean isSteeredWithItem(PacketEntity vehicle) {
         return isItemControlledVehicleType(vehicle)
@@ -1717,7 +1732,7 @@ public final class CompensatedVehicleState implements Debuggable {
         try {
             rootPaths.settle(
                     vehicle,
-                    holdsSteeringItem(vehicle),
+                    holdsSteeringItem(vehicle) || couldSteerBeforeTick(vehicle),
                     new SteeredTravel(to, onGround, yaw, pitch));
         } finally {
             player.onGround = playerOnGround;
@@ -1841,6 +1856,7 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /** Call when a client tick ended. */
     public void tickEnded() {
+        freeHandOnFoot = !player.isBedrockMovement() && !handSettled && entities.playerEntity.getRiding() == null;
         slotClaimed = handSettled = steeredWithItem = impossibleClaim = false;
     }
 
@@ -1903,6 +1919,7 @@ public final class CompensatedVehicleState implements Debuggable {
      * no longer names the held item, so the current hands decide until the next tick end.
      */
     public void onServerHandChange() {
+        freeHandOnFoot = false;
         itemControlRoot = null;
     }
 
