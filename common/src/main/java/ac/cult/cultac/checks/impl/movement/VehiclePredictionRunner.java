@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.movement;
 import ac.cult.blocksim.data.ItemDefinition;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.CultProcessor;
+import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
@@ -82,6 +83,20 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
 
     @Override
     public void onPlayerTickEnd(final PacketReceiveEvent event) {
+        endClientTick(false);
+    }
+
+    /** The client ran the tick whose end the timer rejects, which acceptedClientTick does not count. */
+    public void onRejectedTickEnd() {
+        zeroVerticalCarryTick--;
+        endClientTick(true);
+    }
+
+    private void endClientTick(boolean rejected) {
+        long period = ItemUseBurst.periodNanos(player.packetStateData.serverTickRate, false);
+        player.vehicleData.tickClock = Math.min(
+                System.nanoTime(),
+                Math.max(player.vehicleData.tickClock + period, player.getPlayerClockAtLeast()));
         // LocalPlayer#sendChanges ends a controlling rider's tick with its sprint flag equal to the last command sent.
         // LocalPlayer#aiStep ends a passenger's tick with the flag cleared unless the input it sent holds forward
         // impulse (LocalPlayer#canStartSprinting, LocalPlayer#shouldStopRunSprinting).
@@ -97,27 +112,15 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // End-of-tick interpolation runs every other nautilus's AbstractNautilus#tick but skips the locally
             // ticked root, so run that root's tail here, before the rider's release.
             if (player.compensatedEntities.vehicles.isLocallyTickedVelocityRoot(nautilus)) {
-                nautilus.tickDashCooldown();
+                nautilus.tickDashCooldown(rejected);
             }
             nautilus.tickPendingJump();
         }
         // ClientLevel#tickEntities runs Camel#tick for every camel, ridden or not.
         List<PacketEntityCamel> camels = player.compensatedEntities.camels();
         for (int i = 0, size = camels.size(); i < size; i++) {
-            camels.get(i).tickDashCooldown();
+            camels.get(i).tickDashCooldown(rejected);
         }
-        endHorseTick();
-        promoteInputAfterClientTickEnd();
-    }
-
-    /** The horse finished its tick before the rider sent the rejected end. */
-    public void onRejectedHorseTickEnd() {
-        if (player.compensatedEntities.vehicles.getClientVisibleHorseRoot() == null) return;
-        endHorseTick();
-        promoteInputAfterClientTickEnd();
-    }
-
-    private void endHorseTick() {
         PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
         if (horse != null) {
             // MCP-Reborn AbstractHorse#tick ends with the standCounter/allowStandSliding tail after travel.
@@ -154,6 +157,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // The same onPlayerJump calls standIfPossible(), which only stands a horse the client ticks itself.
             horse.promoteClientRidingJumpStand(locallyTicked);
         }
+
+        promoteInputAfterClientTickEnd();
     }
 
     /** A ground claim the root's own move disproves where VehicleGround's bounds leave the ground open. */
@@ -409,11 +414,6 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         } else {
             vehicleC.flag();
         }
-    }
-
-    /** LocalPlayer#rideTick handed the boat its keys in the tick whose end the timer rejected. */
-    public void onRejectedBoatTickEnd() {
-        promoteInputAfterClientTickEnd();
     }
 
     private void promoteInputAfterClientTickEnd() {

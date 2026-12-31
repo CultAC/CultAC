@@ -96,6 +96,22 @@ class JavaNautilusDashReleaseTest {
     }
 
     @Test
+    void aBurstOfRejectedTicksCannotSpendTheCooldownEarly() throws Exception {
+        try (var f = mounted()) {
+            dashed(f);
+            PacketEntityNautilus root = nautilus(f);
+            // End packets received together can only account for time since the dash.
+            f.passDashTime(root, -10_000_000_000L);
+            int left = root.dashCooldown;
+            f.rejectedTickEnd(f::rideTick);
+            assertEquals(left, root.dashCooldown);
+            f.passDashTime(root, 13_000_000_000L);
+            f.rejectedTickEnd(f::rideTick);
+            assertEquals(left - 1, root.dashCooldown);
+        }
+    }
+
+    @Test
     void aDashInAMoveTheVehicleTimerRejectsIsSpent() throws Exception {
         try (var f = mounted()) {
             Drift drift = new Drift();

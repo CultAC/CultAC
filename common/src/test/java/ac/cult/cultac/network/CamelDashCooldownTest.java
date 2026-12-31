@@ -231,6 +231,25 @@ class CamelDashCooldownTest {
         }
     }
 
+    @Test
+    void aReleaseOnTheLastCooldownTickSurvivesARejectedTickEnd() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            PacketEntityCamel camel = spawn(f);
+            metadata(f, false);
+            assertExact(f.tick(ON_FOOT, true));
+            metadata(f, true);
+            f.passDashTime(camel, 3_000_000_000L);
+            for (int tick = 0; tick < DASH_COOLDOWN - 2; tick++) assertExact(f.tick(ON_FOOT, true));
+            board(f, IDLE);
+            assertEquals(1, camel.dashCooldown);
+
+            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+            f.rejectedTickEnd(() -> assertExact(ride(f, START, true)));
+            assertEquals(TAPPED_CHARGE, camel.horseJump);
+            dash(f, START, TAPPED_CHARGE, 12);
+        }
+    }
+
     /**
      * A jump held through the dash cooldown: LocalPlayer#aiStep skips the riding block while getJumpCooldown() is
      * nonzero, so jumpRidingTicks keeps the last release's -10. Once the cooldown is spent, two held ticks count it

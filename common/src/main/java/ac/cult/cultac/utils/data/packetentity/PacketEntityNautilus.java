@@ -10,6 +10,7 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
     public boolean isTame;
     public boolean dashing;
     public int dashCooldown;
+    private final DashClock dashClock;
     /** movementSpeed's value, rounded to a float as AbstractNautilus#getRiddenSpeed reads it. */
     public double movementSpeedAttribute = 1.0D;
 
@@ -22,6 +23,7 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
 
     public PacketEntityNautilus(CultPlayer player, int entityId, int type, double x, double y, double z, float xRot) {
         super(player, entityId, type, x, y, z, xRot);
+        dashClock = new DashClock(player);
         this.stepHeightAttribute = 1.0D;
         // ZombieNautilus#createAttributes overrides AbstractNautilus's 1.0 base with (double) 1.1F.
         if (EntityTypeUtil.isType(type, "zombie_nautilus")) {
@@ -52,17 +54,18 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
     @Override
     public void onMovement(CultPlayer player) {
         super.onMovement(player);
-        tickDashCooldown();
+        tickDashCooldown(false);
     }
 
     /** AbstractNautilus#tick's dash tail, after Entity#baseTick has cleared firstTick. */
-    public void tickDashCooldown() {
+    public void tickDashCooldown(boolean rejected) {
         firstTick = false;
         if (dashing && dashCooldown < 35) {
             setDashing(false);
         }
-        if (dashCooldown > 0) {
+        if (dashCooldown > 0 && (!rejected || dashClock.hasTimeForTick())) {
             dashCooldown--;
+            dashClock.count();
         }
     }
 
@@ -87,7 +90,7 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
 
     /** AbstractNautilus#executeRidersJump's cooldown and DASH. */
     public void executeRidersJump() {
-        dashCooldown = 40;
+        startDashCooldown();
         setDashing(true);
     }
 
@@ -109,10 +112,15 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
         onDashUpdated();
     }
 
-    /** AbstractNautilus#onSyncedDataUpdated: a DASH update after the first tick sets a spent cooldown to 40. */
+    private void startDashCooldown() {
+        dashCooldown = 40;
+        dashClock.start();
+    }
+
+    /** AbstractNautilus#onSyncedDataUpdated resets a spent cooldown after the first tick. */
     private void onDashUpdated() {
         if (!firstTick && dashCooldown == 0) {
-            dashCooldown = 40;
+            startDashCooldown();
         }
     }
 }

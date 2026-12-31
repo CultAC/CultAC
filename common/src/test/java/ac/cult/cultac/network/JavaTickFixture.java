@@ -573,6 +573,16 @@ final class JavaTickFixture implements AutoCloseable {
         return new Vec3d(position.x, position.y, position.z);
     }
 
+    /** Lets {@code nanos} more pass since {@code mount}'s dash cooldown started. */
+    void passDashTime(PacketEntity mount, long nanos) throws Exception {
+        Field clock = mount.getClass().getDeclaredField("dashClock");
+        clock.setAccessible(true);
+        Object dashClock = clock.get(mount);
+        Field startedAt = dashClock.getClass().getDeclaredField("startedAt");
+        startedAt.setAccessible(true);
+        startedAt.setLong(dashClock, startedAt.getLong(dashClock) - nanos);
+    }
+
     static void setField(Class<?> owner, Object value, String name, Object setting) throws Exception {
         Field field = owner.getDeclaredField(name);
         field.setAccessible(true);
