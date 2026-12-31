@@ -21,7 +21,6 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.player.ClientClassification;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
@@ -66,9 +65,6 @@ import lombok.Data;
 import org.jetbrains.annotations.Nullable;
 
 public class WorldStageBuilder {
-    /** The ticks a swim that only Forge 26.1 holds may last, more than most round trips. */
-    private static final int FORGE_DRY_SWIM_TICKS = 10;
-
     private static final BlockRegistry BLOCKS = DataTables.defaults().registry();
     private static final Direction[] HORIZONTAL_ESCAPES = {
         Direction.WEST, Direction.EAST, Direction.NORTH, Direction.SOUTH
@@ -278,13 +274,12 @@ public class WorldStageBuilder {
         // LocalPlayer#isUnderWater is the eye Player#updateIsUnderwater read before this tick's Entity#baseTick, as the
         // last tick left it.
         boolean underwater = player.checkManager.getSimulationProcessor().lastTickLeftEyeInWater(lastPrediction);
-        boolean eyeOpen = eyeOpenOutOfSwim(player, simulationContext, eyeInWater);
-        boolean underwaterOpen = player.checkManager.getSimulationProcessor().lastTickLeftEyeOpen(lastPrediction);
         // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
         // isUnderWater is the eye the previous one left.
-        boolean startsOnSampledEye =
-                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
-        boolean swimStartEye = startsOnSampledEye ? eyeInWater || eyeOpen : underwater;
+        boolean swimStartEye =
+                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                        ? eyeInWater
+                        : underwater;
         boolean swimHeld = player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR;
         DesyncStatus waterAtRelease =
                 swimHeld && !player.isBedrockMovement() && player.packetStateData.riptideLevel > 0
@@ -292,41 +287,18 @@ public class WorldStageBuilder {
                         : null;
         DesyncStatus swimWater =
                 waterAtRelease == null ? isInWater : waterAfterRelease(player, from, waterAtRelease, lastOnGround);
-        boolean swimStart =
-                !swimHeld && swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0;
-        boolean loaderSwimStart = swimStart;
-        if (!swimHeld
-                && player.sprintState.flagBeforeAiStep()
-                && (swimStartEye || eyeInWater || eyeOpen)
-                && !player.isBedrockMovement()) {
-            // The Entity#updateSwimming of Forge and NeoForge asks canStartSwimming, the eye this Entity#baseTick just
-            // sampled, and no water at the feet. Forge keeps LocalPlayer#isUnderWater beside it.
-            ClientClassification.Type brand = ClientClassification.brandType(player.getBrand());
-            if (brand == ClientClassification.Type.FORGE) loaderSwimStart = true;
-            else if (brand == ClientClassification.Type.NEOFORGE) loaderSwimStart = eyeInWater || eyeOpen && !swimStart;
-        }
-        boolean swimStays = swimHeld && swimInWater(player, simulationContext, swimWater, poseBandOnly);
-        // The isInFluidType(BiPredicate) of Forge 26.1 and 26.1.1 asks no height, so their Entity#updateSwimming keeps a
-        // sprinter's swim out of the water until the server's flag ends it, about a round trip later.
-        boolean loaderSwimStays = swimHeld
-                && !swimStays
-                && player.swimState.ticksOutOfWater() < FORGE_DRY_SWIM_TICKS
-                && simulationContext.getVersion() == ClientVersion.V_26_1
-                && ClientClassification.brandType(player.getBrand()) == ClientClassification.Type.FORGE;
         // Entity#updateSwimming runs in Entity#baseTick, before LocalPlayer#aiStep updates the sprint and flying
         // flags; Player#updateSwimming clears it while flying, which only a flight kept since last tick proves.
         boolean swimming = simulationContext.getVehicle() == null
                 && !(player.isFlying && player.swimState.flewLastTick())
                 && player.sprintState.flagBeforeAiStep()
-                && (swimStays || loaderSwimStays || swimStart || loaderSwimStart);
+                && (swimHeld
+                        ? swimInWater(player, simulationContext, swimWater, poseBandOnly)
+                        : swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
         // A swim kept only on an open Entity#isInWater, or on a sprint flag this tick's Player#causeExtraKnockback may
-        // have cleared, may have ended in the client's Entity#updateSwimming. An eye that only one of two poses holds
-        // in water may start none, and a brand proves no mod loader.
+        // have cleared, may have ended in the client's Entity#updateSwimming.
         boolean swimMayHaveEnded = swimming
                 && (!player.sprintState.flagBeforeAiStepKnown()
-                        || loaderSwimStays
-                        || !swimHeld
-                                && (swimStart != loaderSwimStart || (startsOnSampledEye ? eyeOpen : underwaterOpen))
                         || swimHeld
                                 && swimWater == DesyncStatus.UNKNOWN
                                 && (!poseBoxDecidesSwim(player, simulationContext, poseBandOnly)
@@ -426,8 +398,7 @@ public class WorldStageBuilder {
                 pushesWhileLoadingLevel(player, simulationContext),
                 lastOnGround,
                 eyeInWater,
-                eyeInWater || eyeOpen,
-                eyeOpen,
+                eyeInWater,
                 underwater,
                 swimming,
                 swimMayHaveEnded,
@@ -619,17 +590,6 @@ public class WorldStageBuilder {
                 || !context.getVersion().isOlderThanOrEquals(ClientVersion.V_26_3)
                 || bodyFluid(player, context.getTravelStart(), context.getPose()).isInWater()) return world.isEyeInWater();
         return eyeInWater(player, end, context.getPose(), extentBox);
-    }
-
-    /**
-     * Whether Entity#baseTick found another eye fluid in the pose the client may hold since its swim may have ended than
-     * {@code tracked}, the one of the tracked pose.
-     */
-    private boolean eyeOpenOutOfSwim(CultPlayer player, SimulationContext context, boolean tracked) {
-        Pose outOfSwim = context.getPoseOutOfSwim();
-        return outOfSwim != null
-                && context.getVehicle() == null
-                && eyeInWater(player, context.getTravelStart(), outOfSwim, extentBox) != tracked;
     }
 
     private static boolean eyeInWater(CultPlayer player, Vec3 from, Pose pose, SimpleCollisionBox body) {
@@ -1685,23 +1645,20 @@ public class WorldStageBuilder {
         for (FishingRodPull pull : player.compensatedEntities.fishingRodPulls) {
             SimpleCollisionBox pullTo = pull.owner();
             SimpleCollisionBox hook = pull.hookPositions();
-            Vec3 hookedFeet = pull.hookedFeet() != null
-                    ? pull.hookedFeet()
-                    : new Vec3(player.lastX, player.lastY, player.lastZ);
-            Vector3dm pullOrigin = new Vector3dm(hookedFeet.x, hookedFeet.y + 0.8 * 1.8, hookedFeet.z);
+            Vector3dm pullOrigin = new Vector3dm(player.lastX, player.lastY + 0.8 * 1.8, player.lastZ);
 
             Vector3dm diff = new Vector3dm(pullTo.minX, pullTo.minY, pullTo.minZ)
                     .subtract(hook == null ? pullOrigin : new Vector3dm(hook.maxX, hook.maxY, hook.maxZ))
                     .multiply(0.1);
             fishingRodPulls.minX = Math.min(0, diff.getX());
-            fishingRodPulls.minY = Math.min(0, diff.getY() - pull.heightReach());
+            fishingRodPulls.minY = Math.min(0, diff.getY());
             fishingRodPulls.minZ = Math.min(0, diff.getZ());
 
             diff = new Vector3dm(pullTo.maxX, pullTo.maxY, pullTo.maxZ)
                     .subtract(hook == null ? pullOrigin : new Vector3dm(hook.minX, hook.minY, hook.minZ))
                     .multiply(0.1);
             fishingRodPulls.maxX = Math.max(0, diff.getX());
-            fishingRodPulls.maxY = Math.max(0, diff.getY() + pull.heightReach());
+            fishingRodPulls.maxY = Math.max(0, diff.getY());
             fishingRodPulls.maxZ = Math.max(0, diff.getZ());
         }
         return fishingRodPulls;

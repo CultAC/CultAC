@@ -50,6 +50,22 @@ public class BedrockActorAttributesTest {
     }
 
     @Test
+    public void vehicleTravelUsesWireCurrentWithoutPlayerSprintOrContextSpeed() {
+        var horse = horse();
+        var updated = attributes(0.35245588F, false).state(horse);
+        var result = BedrockActorHistoryTest.forward(
+                entry(updated), 1, BedrockActorHistoryTest.ground(), new Vec3d(0, 0, 1));
+        var end = result.end().getFirst().state();
+        double distance = end.physicalFeetPosition()
+                .subtract(updated.physicalFeetPosition())
+                .length();
+        assertEquals(0.35245588, distance, 0.00003);
+        assertEquals(0.35245588F, end.movementAttribute().current(), 0);
+        assertFalse(end.movementAttribute().hasSprintModifier());
+        assertEquals(0.1F, horse.movementAttribute().current(), 0);
+    }
+
+    @Test
     public void partialUpdatesAndSprintPreserveOtherAttributesAndHistory() {
         var value = BedrockMovementAttributeState.serverValue(0.8F, false);
         var initial =
@@ -115,6 +131,23 @@ public class BedrockActorAttributesTest {
     }
 
     @Test
+    public void horseJumpUsesWireJumpStrength() {
+        var state = new BedrockReplayAttributeEvent(
+                        Map.of("minecraft:horse.jump_strength", BedrockMovementAttributeState.serverValue(0.8F, false)),
+                        false)
+                .state(horse());
+        state = state.withHorse(state.horse().forFrame(0, false, 90));
+        var next = BedrockActorHistoryTest.forward(entry(state), 1, BedrockActorHistoryTest.ground(), Vec3d.ZERO)
+                .end()
+                .getFirst()
+                .state();
+        assertEquals(
+                0.8,
+                next.physicalFeetPosition().y() - state.physicalFeetPosition().y(),
+                0.00003);
+    }
+
+    @Test
     public void loginReplacementSupersedesGeyserHorseJumpFallback() {
         var state = new BedrockReplayAttributeEvent(
                         Map.of("minecraft:horse.jump_strength", BedrockMovementAttributeState.serverValue(0.5F, false)),
@@ -138,6 +171,25 @@ public class BedrockActorAttributesTest {
                 0.67052144,
                 next.physicalFeetPosition().y() - state.physicalFeetPosition().y(),
                 0.00003);
+    }
+
+    @Test
+    public void historicalConfirmationPreservesMatchingInstancesInAPartialMismatch() {
+        var state = BedrockMovementState.fromPhysicalFeet(
+                        Vec3d.ZERO, Vec3d.ZERO, BedrockInputFrame.idle(0), BedrockCollisionFlags.ON_GROUND)
+                .applySprintAction(true);
+        var packetMovement = new BedrockMovementAttributeState(
+                state.movementAttribute().current(), 0, 1024, 0, 1024, 0.1F, List.of());
+        var event = new BedrockReplayAttributeEvent(
+                Map.of(
+                        "minecraft:movement",
+                        packetMovement,
+                        "minecraft:horse.jump_strength",
+                        BedrockMovementAttributeState.serverValue(0.8F, false)),
+                true);
+        var result = event.state(state);
+        assertTrue(result.movementAttribute().hasSprintModifier());
+        assertEquals(0.8F, result.attributes().current("minecraft:horse.jump_strength", 0), 0);
     }
 
     private static BedrockMovementState horse() {

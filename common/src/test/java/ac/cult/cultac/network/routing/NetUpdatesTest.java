@@ -1,6 +1,7 @@
 package ac.cult.cultac.network.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -186,7 +187,7 @@ class NetUpdatesTest {
     }
 
     private void update(NetworkService issuer, String target, String... args) throws Exception {
-        issuer.netCommands().issue(console, target, "update", List.of(args)).get(60, TimeUnit.SECONDS);
+        issuer.netCommands().issue(console, target, "update", List.of(args)).get(10, TimeUnit.SECONDS);
     }
 
     private boolean heard(String line) {
@@ -234,6 +235,25 @@ class NetUpdatesTest {
                         .count(),
                 console.plain().toString());
         assertTrue(heard("2 of 2 answered"), console.plain().toString());
+    }
+
+    @Test
+    void anInstanceKeepsItsEngineUntilTheRepeatsOfItsAnswerHaveGone() throws Exception {
+        NetworkService p3 = proxy("p3", ACTIVATES);
+        proxy("p5", ACTIVATES);
+
+        update(p3, "p5", "150");
+        long answered = System.nanoTime();
+
+        assertTrue(
+                heard("p5 » b149 → b150 (dev abc1234), 0 players draining"),
+                console.plain().toString());
+        // An activated build stops this engine once released, which would drop the repeats still to be sent.
+        assertFalse(released.get("p5").isDone());
+        long releasedAt = released.get("p5").get(10, TimeUnit.SECONDS);
+        assertTrue(
+                releasedAt - answered >= TimeUnit.MILLISECONDS.toNanos(NetCommands.REPEAT_MILLIS.getLast()),
+                (releasedAt - answered) / 1_000_000 + " ms");
     }
 
     @Test

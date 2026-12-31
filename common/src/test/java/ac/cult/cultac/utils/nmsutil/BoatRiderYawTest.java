@@ -4,10 +4,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
+import java.util.Random;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class BoatRiderYawTest {
+    @Test
+    void clampRotationMatchesMthFloatOperations() {
+        Random random = new Random(1);
+        for (int i = 0; i < 100_000; i++) {
+            float yaw = (float) ((random.nextDouble() - 0.5) * 4000.0);
+            float boatYaw = (float) ((random.nextDouble() - 0.5) * 4000.0);
+            assertEquals(
+                    Float.floatToIntBits(vanillaClamp(yaw, boatYaw)),
+                    Float.floatToIntBits(BoatRiderYaw.clampRotation(yaw, boatYaw)));
+        }
+    }
+
     // Every float within 260 degrees of the boat clamped, against every yaw near the clamp's edges.
     @Test
     void heldYawsAreExactlyTheClampOutputs() {

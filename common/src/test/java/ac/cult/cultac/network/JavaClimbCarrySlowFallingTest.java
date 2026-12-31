@@ -84,25 +84,6 @@ class JavaClimbCarrySlowFallingTest {
         }
     }
 
-    @Test
-    void aSlowFallThroughOpenAirGainsOnlyItsOwnGravity() throws Exception {
-        double first = -0.01 * 0.98F;
-        assertTrue(exact(secondTickOfASlowFall(first, (first - 0.01) * 0.98F)), "slow falling");
-        assertFalse(exact(secondTickOfASlowFall(first, (first - 0.02) * 0.98F)), "a faster fall");
-        assertFalse(exact(secondTickOfASlowFall(first, first)), "a glide");
-    }
-
-    private static PredictionResult secondTickOfASlowFall(double first, double second) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.pongThrough(slowFalling(f));
-            Vec3 start = new Vec3(0.5, FLOOR_Y + 6, 0.5);
-            f.place(start, new Vec3(0, first, 0));
-            PredictionResult result = move(f, start.add(0, first, 0));
-            assertTrue(exact(result), describe(result));
-            return move(f, start.add(0, first + second, 0));
-        }
-    }
-
     private static JavaTickFixture onALadder() throws Exception {
         return onALadder(true);
     }

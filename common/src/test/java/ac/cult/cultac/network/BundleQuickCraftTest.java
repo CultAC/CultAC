@@ -7,6 +7,7 @@ import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.MutableBundleContents;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -23,6 +24,7 @@ class BundleQuickCraftTest {
     private static final int HOTBAR_0 = 36;
     private static final int OUTSIDE = -999;
     private static final int RIGHT = 1;
+    private static final int MIDDLE = 2;
 
     @Test
     void aRightDragOfABundleOntoOneEmptySlotTakesOutItsItem() {
@@ -40,6 +42,26 @@ class BundleQuickCraftTest {
             var hotbar = inventory.inventory.getInventoryStorage().getItem(Inventory.HOTBAR_OFFSET);
             assertEquals("minecraft:diamond_pickaxe", hotbar.itemKey());
             assertTrue(ItemUtil.isSameItemSameTags(empty, inventory.menu.getCarried()));
+        }
+    }
+
+    // AbstractContainerMenu#isValidQuickcraftType: a middle drag needs Player#hasInfiniteMaterials (instabuild).
+    @Test
+    void aMiddleDragWithInfiniteMaterialsOutsideCreativeEndsOnTheNextClick() {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_1)) {
+            f.player.gamemode = GameMode.SURVIVAL;
+            f.player.canInstabuild = true;
+            var inventory = f.player.getInventory();
+            var stone = ItemUtil.modelItems().stack("minecraft:stone", 2);
+            inventory.menu.setCarried(stone);
+
+            assertTrue(inventory.applyContainerClick(drag(0, MIDDLE, OUTSIDE, Map.of(), stone)));
+            var pickup = new InventoryClick(
+                    0, 0, HOTBAR_0, 0, WindowClickType.PICKUP, Map.of(HOTBAR_0, stone), SimItemStack.EMPTY);
+            assertTrue(inventory.applyContainerClick(pickup));
+
+            assertTrue(inventory.inventory.getInventoryStorage().getItem(Inventory.HOTBAR_OFFSET).isEmpty());
+            assertTrue(ItemUtil.isSameItemSameTags(stone, inventory.menu.getCarried()));
         }
     }
 

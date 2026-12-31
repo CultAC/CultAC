@@ -1,6 +1,7 @@
 package ac.cult.cultac.cloud.settings;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -76,5 +77,17 @@ class CloudStaffSettingsTest {
         CloudStaffSettings.join(player, next, untouched);
         next.complete(cloud);
         assertEquals(cloud, untouched.applied);
+    }
+
+    @Test
+    void aStoredToggleAppliesOnlyWithItsPermission() {
+        PlatformPlayer player = mock(PlatformPlayer.class);
+        when(player.hasPermission("cult.alerts")).thenReturn(true);
+        Map<String, String> settings = Map.of("alerts", "false", "brands", "true", "verbose", "yes");
+
+        assertEquals(false, CloudStaffSettings.toggle(player, settings, "alerts", "cult.alerts"));
+        assertNull(CloudStaffSettings.toggle(player, settings, "brands", "cult.brand"));
+        when(player.hasPermission("cult.verbose")).thenReturn(true);
+        assertNull(CloudStaffSettings.toggle(player, settings, "verbose", "cult.verbose"));
     }
 }

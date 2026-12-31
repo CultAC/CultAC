@@ -1,11 +1,13 @@
 package ac.cult.cultac.network;
 
+import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.vec3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -41,6 +43,54 @@ class SecondRiderTakesBoatTest {
 
     private static final double DRIVEN_Y = REST_Y + 1.0E-11;
     private static final double AIR_Y = 70.0;
+
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, 0",
+        "V1_21_11, V_1_21_11, 1",
+        "V26_2, V_26_2, 0",
+        "V26_2, V_26_2, 1",
+        "V26_3, V_26_3, 0",
+        "V26_3, V_26_3, 1"
+    })
+    void aBoatBesideTheDriverWhoGotOutIsOnTheGround(ProtocolVersion protocol, ClientVersion version, int ticksAfterSync)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            Vec3 end = takeOver(f, DRIVEN_Y, LEFT_Y, ticksAfterSync, true);
+            for (int tick = 0; tick < 5; tick++) {
+                PredictionResult result = f.rideTick(end, true);
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+                assertEquals(0.0, groundViolations(f), "tick " + tick);
+            }
+        }
+    }
+
+    /** While the path still has the boat below its resting height, floatBoat lifts it: a stop that is no ground. */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, 0",
+        "V1_21_11, V_1_21_11, 1",
+        "V26_2, V_26_2, 0",
+        "V26_2, V_26_2, 1",
+        "V26_3, V_26_3, 0",
+        "V26_3, V_26_3, 1"
+    })
+    void aBoatStillRisingAlongItsPathIsNotOnTheGround(ProtocolVersion protocol, ClientVersion version, int ticksAfterSync)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version)) {
+            Vec3 end = takeOver(f, REST_Y - 1.0E-6, REST_Y + 1.0E-7, ticksAfterSync, true);
+            // Only the last of the path's three steps puts the boat above its resting height.
+            for (int tick = ticksAfterSync; tick < 2; tick++) {
+                PredictionResult result = f.rideTick(end, false);
+                assertTrue(result.getFlags().isEmpty(), describe(result));
+                assertEquals(0.0, groundViolations(f));
+            }
+            for (int tick = 0; tick < 3; tick++) {
+                f.rideTick(end, true);
+                assertEquals(0.0, groundViolations(f), "tick " + tick);
+            }
+        }
+    }
 
     /** The path's second step takes the boat past its resting height, so floatBoat sinks it from there on. */
     @ParameterizedTest

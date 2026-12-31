@@ -47,6 +47,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.function.DoublePredicate;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -686,6 +687,190 @@ class ItemSteeredMountRegainTest {
         }
     }
 
+    /** Four ticks of a 26.2 client's ride: the stick away for one, back with what is left of the mount's speed. */
+    @Test
+    void theMountWalksAsAVanillaClients() {
+        var mount = new Mount(0.25D * 0.225D, ClientVersion.V_26_2);
+        for (int i = 0; i < 60; i++) mount.tick(true);
+        double z = mount.z;
+        mount.tick(true);
+        assertEquals(0.1238985, mount.z - z, 1.0E-6);
+        mount.tick(false);
+        z = mount.z;
+        mount.tick(true);
+        assertEquals(0.1225455, mount.z - z, 1.0E-6);
+    }
+
+    @ParameterizedTest
+    @MethodSource("rides")
+    void theItemComesBackAfterAFewTicks(ProtocolVersion protocol, ClientVersion version, String type) throws Exception {
+        for (Hand hand : new Hand[] {Hand.CLAIMED, Hand.KEY}) {
+            for (int away = 1; away <= 2; away++) {
+                // What the server sends in one of the ticks around, and when.
+                for (int sentAt = 0; sentAt <= away; sentAt++) {
+                    for (int packet = 0; packet < 5; packet++) {
+                        try (var ride = new Ride(protocol, version, type, hand, 0);
+                                var ignored = observeOnly()) {
+                            ride.ticks(STICK, 9);
+                            double server = ride.mount.z;
+                            ride.ticks(STICK, 3);
+                            for (int i = 0; i <= away; i++) {
+                                if (i == sentAt) {
+                                    if (packet == 1 || packet == 2) ride.sendSync(server, packet == 1);
+                                    if (packet == 3 || packet == 4) ride.sendMotion(packet == 3 ? GROUNDED_Y : 0, 0);
+                                }
+                                if (i < away) ride.tick(SWORD, true);
+                            }
+                            ride.ticks(STICK, 6);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The mount goes on along a server path while its rider looks another way. Pig and Strider#tickRidden turn the
+     * mount to its rider, though the move names the path's yaw.
+     */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void aRiderWhoTurnsRoundIsFollowed(ProtocolVersion protocol, ClientVersion version, String type) throws Exception {
+        for (boolean stays : new boolean[] {false, true}) {
+            for (int away = 0; away <= 4; away++) {
+                try (var ride = new Ride(protocol, version, type, Hand.CLAIMED, 0);
+                        var ignored = observeOnly()) {
+                    ride.ticks(STICK, 9);
+                    ride.sendSync(ride.mount.z - 0.3, true);
+                    ride.mount.steered = stays;
+                    ride.answer(SWORD);
+                    ride.ticks(SWORD, 1 + away);
+                    ride.sendSync(ride.mount.z - 0.1, true);
+                    ride.answer(STICK);
+                    ride.mount.look = ride.f.player.xRot = 180;
+                    ride.held = STICK;
+                    ride.claim();
+                    for (int i = 0; i < 8; i++) {
+                        ride.mount.tick(true);
+                        ride.steeredTick();
+                    }
+                } catch (AssertionError e) {
+                    throw new AssertionError("stays " + stays + ", away " + away, e);
+                }
+            }
+        }
+    }
+
+    /** The slot changes every few ticks while the server's moves and motions trail the client's. */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void aRiderWhoKeepsChangingTheSlotIsFollowed(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        for (Hand hand : Hand.values()) {
+            for (int seed = 0; seed < 4; seed++) {
+                try (var ride = new Ride(protocol, version, type, hand, seed);
+                        var ignored = observeOnly()) {
+                    var random = new Random(seed);
+                    ride.ticks(STICK, 6);
+                    var reports = new ArrayDeque<Double>();
+                    int left = 0;
+                    int slot = STICK;
+                    while (ride.tick < 150) {
+                        if (left-- == 0) {
+                            slot = slot == STICK ? SWORD : STICK;
+                            left = random.nextInt(slot == STICK ? 7 : 5);
+                        }
+                        reports.add(ride.mount.report());
+                        double server = reports.size() > 3 ? reports.poll() : reports.peek();
+                        int sent = random.nextInt(6);
+                        if (sent == 0) ride.sendMotion(random.nextBoolean() ? GROUNDED_Y : 0, 0);
+                        if (sent == 1) ride.sendSync(server, random.nextBoolean());
+                        ride.tick(slot, random.nextInt(3) > 0);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A steered tick from rest ends where a server path goes, or just beside it.
+     * ServerboundMoveVehiclePacket#fromEntity reports the path's target, and the mount goes on from where its travel
+     * ended.
+     */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void aStepThatEndsAtThePathsTargetIsFollowed(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        for (double beside : new double[] {0, 2.0E-5, 5.0E-5, 1.0E-4, -5.0E-5}) {
+            for (boolean scrolledFirst : new boolean[] {false, true}) {
+                for (int then : new int[] {STICK, SWORD}) {
+                    try (var ride = new Ride(protocol, version, type, Hand.CLAIMED, 0);
+                            var ignored = observeOnly()) {
+                        ride.ticks(STICK, 9);
+                        ride.sendMotion(0, 0);
+                        ride.ticks(SWORD, 2);
+                        double speed = ride.mount.accel() * (0.21600002F / (0.6F * 0.6F * 0.6F));
+                        ride.sendSync(ride.mount.z + speed + beside, true);
+                        ride.mount.steered = scrolledFirst;
+                        ride.tick(STICK, true);
+                        ride.tick(then, true);
+                        ride.ticks(STICK, 6);
+                    } catch (AssertionError e) {
+                        throw new AssertionError(beside + " beside, " + scrolledFirst + ", then " + then, e);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The item comes back before the client handles a correction sent meanwhile. Along a server path the correction may
+     * name the path's target, which leaves the mount on it with the travel of the tick before.
+     */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void aCorrectionAfterTheItemComesBackIsFollowed(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        for (int sent = 0; sent < 8; sent += 2) {
+            for (int between = 1; between <= 3; between++) {
+                try (var ride = new Ride(protocol, version, type, Hand.CLAIMED, 0)) {
+                    var f = ride.f;
+                    var corrections = ride.captureCorrections();
+                    ride.ticks(STICK, 3);
+                    if ((sent & 4) != 0) ride.boost(200);
+                    ride.ticks(STICK, 9);
+                    ride.ticks(SWORD, 1);
+                    if ((sent & 1) != 0) ride.sendSync(ride.mount.z, true);
+                    // From rest the first steered tick ends off the ground.
+                    if ((sent & 2) != 0) ride.sendMotion(0, 0);
+                    int before = f.player.lastTransactionSent.get();
+                    var handled = List.copyOf(ride.clientHandles);
+                    ride.clientHandles.clear();
+                    ride.tick(SWORD, false);
+                    f.player.getSetbackTeleportUtil().executeNonSimulatingSetback();
+                    assertEquals(1, corrections.size());
+                    f.pongThrough(before);
+                    handled.forEach(Runnable::run);
+                    ride.held = STICK;
+                    ride.claim();
+                    for (int i = 0; i < between; i++) {
+                        ride.mount.tick(true);
+                        ride.refuses(ride.mount.report());
+                    }
+                    var setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+                    f.pongThrough(setback.getTeleportData().getTransaction());
+                    var correction = corrections.getFirst();
+                    double answer = ride.mount.correct(correction.position().z());
+                    f.moveVehicle(Ride.at(answer), correction.yaw(), correction.pitch(), ride.mount.onGround);
+                    assertTrue(setback.isComplete(), "the answer was not accepted");
+                    ride.ticks(STICK, 6);
+                } catch (AssertionError e) {
+                    throw new AssertionError("sent " + sent + ", between " + between, e);
+                }
+            }
+        }
+    }
+
     /**
      * ClientPacketListener#handleMoveVehicle does nothing for a mount its player does not steer: no snap, no answer.
      * The rider goes on from its own place.
@@ -823,9 +1008,79 @@ class ItemSteeredMountRegainTest {
         }
     }
 
+    /**
+     * The server moves the mount after it took the rider off and seats it again before the client handles either: the
+     * client follows the move, as nobody rides the mount by then.
+     */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void aMoveBetweenTwoRidesReachesTheMount(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        for (int off = 1; off <= 5; off++) {
+            try (var ride = new Ride(protocol, version, type, Hand.CLAIMED, 0);
+                    var ignored = observeOnly()) {
+                var f = ride.f;
+                ride.ticks(STICK, 9);
+                f.selectHotbarSlot(SWORD);
+                ride.mount.tick(true);
+                ride.assertFollowed(f.rideTick(Ride.at(ride.mount.report()), ride.mount.onGround));
+                f.setPassengers(MOUNT, List.of());
+                int dismounted = f.player.lastTransactionSent.get();
+                ride.sendSync(ride.mount.z - 0.3, true);
+                f.player.sendTransaction();
+                int moved = f.player.lastTransactionSent.get();
+                ride.seatAgain();
+                f.pongThrough(dismounted);
+                ride.mount.steered = false;
+                ride.clientHandles.poll().run();
+                f.pongThrough(moved);
+                for (int i = 0; i < off; i++) {
+                    ride.mount.tick(false);
+                    f.statusTick(true, false);
+                }
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int i = 0; i < 12; i++) {
+                    ride.mount.tick(true);
+                    ride.assertFollowed(f.rideTick(Ride.at(ride.mount.report()), ride.mount.onGround));
+                }
+            } catch (AssertionError e) {
+                throw new AssertionError("off " + off, e);
+            }
+        }
+    }
+
     private static void assertNothingFlagged(Ride ride) {
         for (var check : ride.f.player.checkManager.getAllChecks()) {
             assertEquals(0, check.getViolations(), check.getCheckName());
+        }
+    }
+
+    /** The hand changes once among several moves the client handles between two ticks. */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void theHandChangesAmongSeveralMoves(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        for (int moves : new int[] {2, 7}) {
+            for (int before = 0; before <= moves; before++) {
+                for (boolean takesFirst : new boolean[] {false, true}) {
+                    for (int last : new int[] {STICK, SWORD}) {
+                        try (var ride = new Ride(protocol, version, type, Hand.CLAIMED, 0);
+                                var ignored = observeOnly()) {
+                            ride.ticks(STICK, 9);
+                            if (last == SWORD) ride.ticks(SWORD, 2);
+                            double z = ride.mount.z;
+                            for (int i = 0; i < moves; i++) ride.sendSync(z - 0.04 * (i + 1), true);
+                            for (int i = 0; i < moves; i++) {
+                                ride.mount.steered = i < before != takesFirst;
+                                ride.clientHandles.poll().run();
+                            }
+                            ride.ticks(STICK, 14);
+                        } catch (AssertionError e) {
+                            throw new AssertionError(moves + " moves, " + before + " before, " + takesFirst + last, e);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -920,6 +1175,35 @@ class ItemSteeredMountRegainTest {
         }
     }
 
+    /**
+     * The client answers a move_vehicle to the place its mount's path leads to, which leaves the mount on the path, and
+     * the next tick does not steer: the answer is no tick of the mount.
+     */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void anAnswerBetweenTwoTicksIsNoTick(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        for (int away = 1; away <= 4; away++) {
+            try (var ride = new Ride(protocol, version, type, Hand.CLAIMED, 0);
+                    var ignored = observeOnly()) {
+                ride.ticks(STICK, 9);
+                double server = ride.mount.z - 0.3;
+                ride.ticks(SWORD, 1);
+                ride.sendSync(server, true);
+                ride.ticks(SWORD, 1);
+                ride.ticks(STICK, 1);
+                double target = ride.mount.report();
+                int before = ride.f.player.lastTransactionSent.get();
+                ride.f.serverMoveVehicle(Ride.at(target), 0, 0);
+                ride.sendCorrection(target, before);
+                ride.ticks(SWORD, away);
+                ride.ticks(STICK, 8);
+            } catch (AssertionError e) {
+                throw new AssertionError("away " + away, e);
+            }
+        }
+    }
+
     /** The wheel leaves the item as soon as the client seated the rider, before its first tick on the mount. */
     @ParameterizedTest
     @MethodSource("rides")
@@ -937,6 +1221,38 @@ class ItemSteeredMountRegainTest {
                 } catch (AssertionError e) {
                     throw new AssertionError("stays " + stays + ", away " + away, e);
                 }
+            }
+        }
+    }
+
+    /** A key takes the item on foot after the tick's claim. The rider meets the mount's next move with either hand. */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void aHandTakenOnFootIsFollowed(ProtocolVersion protocol, ClientVersion version, String type) throws Exception {
+        for (boolean stays : new boolean[] {false, true}) {
+            try (var ride = new Ride(protocol, version, type, Hand.CLAIMED, 0);
+                    var ignored = observeOnly()) {
+                var f = ride.f;
+                ride.ticks(STICK, 9);
+                ride.ticks(SWORD, 2);
+                f.setPassengers(MOUNT, List.of());
+                f.pongThrough(f.player.lastTransactionSent.get());
+                ride.mount.steered = false;
+                for (int i = 0; i < 3; i++) {
+                    f.selectHotbarSlot(SWORD);
+                    ride.mount.tick(false);
+                    f.statusTick(true, false);
+                }
+                ride.mountAgain();
+                ride.sendSync(ride.mount.z - 0.4, true);
+                ride.mount.steered = stays;
+                ride.answer(SWORD);
+                ride.sent = SWORD;
+                ride.mount.tick(true);
+                ride.steeredTick();
+                ride.ticks(STICK, 8);
+            } catch (AssertionError e) {
+                throw new AssertionError("stays " + stays, e);
             }
         }
     }
@@ -961,6 +1277,35 @@ class ItemSteeredMountRegainTest {
                 ride.f.rideTick();
                 ride.ticks(SWORD, 1);
                 ride.ticks(STICK, 8);
+            }
+        }
+    }
+
+    /** A wall stops the travel a path's target hides, and takes its speed. */
+    @ParameterizedTest
+    @MethodSource("rides")
+    void aWallBehindAServerPathIsFollowed(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        for (double back : new double[] {0.02, 0.06, 0.2, 0.5}) {
+            for (int away : new int[] {1, 3}) {
+                try (var ride = new Ride(protocol, version, type, Hand.CLAIMED, 0);
+                        var ignored = observeOnly()) {
+                    int face = -4;
+                    for (int x = -2; x <= 3; x++) {
+                        for (int y = FLOOR_Y; y < FLOOR_Y + 3; y++) {
+                            ride.f.player.compensatedWorld.updateBlock(
+                                    new BlockPos(x, y, face), BlockIds.STONE.defaultState());
+                        }
+                    }
+                    for (int i = 0; i < 3; i++) ride.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                    ride.mount.wall = face - 0.9F / 2.0;
+                    ride.ticks(STICK, 40);
+                    assertEquals(ride.mount.wall, ride.mount.z);
+                    ride.ticks(SWORD, 1);
+                    ride.sendSync(ride.mount.z - back, true);
+                    ride.ticks(SWORD, away - 1);
+                    ride.ticks(STICK, 10);
+                }
             }
         }
     }

@@ -2,9 +2,18 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.checks.VehicleOffsetCheck;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
+import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -14,6 +23,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
@@ -168,6 +178,59 @@ class VehiclePassengerReceiptTest {
             assertFalse(state.canServerPlayerVehicleBeLocalAuthoritative());
             p.lastTransactionReceived.set(UPDATE + 1);
             assertTrue(state.canServerPlayerVehicleBeLocalAuthoritative());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void capturedLandingKeepsRiddenAccelerationBeforeTheUpdateReceipt(boolean rear) throws Exception {
+        try (var f = mounted(rear, true)) {
+            Class.forName(ac.cult.cultac.checks.impl.verbose.VerboseCodecs.class.getName());
+            var p = f.player;
+            p.compensatedEntities.vehicles.setServerVehicle(CAMEL, new int[] {p.entityID}, UPDATE);
+            p.packetStateData.markVehicleMove(true);
+            var ctx = mock(SimulationContext.class);
+            var world = mock(WorldData.class);
+            var version = p.getClientVersion();
+            when(ctx.getVersion()).thenReturn(version);
+            when(ctx.getVehicle()).thenReturn(p.compensatedEntities.getEntity(CAMEL));
+            when(ctx.getHorseInputs()).thenReturn(new Vec3(0, 0, 1));
+            when(ctx.getXRot()).thenReturn(324.39648F);
+            when(ctx.getRiderInputItemUse()).thenReturn(ClientItemUseState.Snapshot.NONE);
+            when(ctx.getWorldData()).thenReturn(world);
+            when(ctx.getCamelRiderSprinting(p)).thenReturn(DesyncStatus.FALSE);
+            when(world.getInWater()).thenReturn(DesyncStatus.FALSE);
+            when(world.getInLava()).thenReturn(DesyncStatus.FALSE);
+            when(world.getLastOnGround()).thenReturn(DesyncStatus.FALSE);
+            when(ctx.getMoveRelativeSpeed(p, false, false, false, false)).thenReturn(.019F);
+
+            // Captured dry, airborne carry and horizontal displacement at tick 42989. This component test supplies
+            // the captured speed and compares X/Z only; it does not reconstruct the missing terrain/collision state.
+            Vec3 carry = new Vec3(.17088685196839976, -.3766304982386517, .0931331663597394);
+            var method = VelocityTransformer.class.getDeclaredMethod(
+                    "applyRideableInput", ac.cult.cultac.player.CultPlayer.class, List.class);
+            method.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            var candidates =
+                    (List<PredVector>) method.invoke(new VelocityTransformer(ctx), p, List.of(new PredVector(carry)));
+            assertEquals(1, candidates.size());
+            Vec3 movement = candidates.getFirst();
+            assertEquals(.18172774861010055, movement.x, 1e-7);
+            assertEquals(.10827183701383092, movement.z, 1e-7);
+
+            var valid = mock(ValidMovements.class);
+            when(valid.getClosestToTarget()).thenReturn(movement);
+            var accepted = new PredictionResult(p, new PredVector(carry), ctx, movement, null, List.of(), List.of());
+            accepted.setValidMovements(valid);
+            new VehicleOffsetCheck().handleResult(p, accepted, null);
+            assertTrue(accepted.getFlags().isEmpty());
+
+            var excessive = new PredictionResult(
+                    p, new PredVector(carry), ctx, movement.add(.5, 0, 0), null, List.of(), List.of());
+            excessive.setValidMovements(valid);
+            new VehicleOffsetCheck().handleResult(p, excessive, null);
+            assertEquals(1, excessive.getFlags().size());
+            assertEquals(.5, excessive.getFlagSeverity(), 1e-12);
         }
     }
 }

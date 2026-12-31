@@ -28,6 +28,30 @@ class SectionPoolEmptyContentsTest {
         assertSame(interned, pool.internRetained(emptyWithStone(), true));
     }
 
+    @Test
+    void anEmptySectionHoldingBlocksIsAirWithoutKeptContents() {
+        assertSame(SectionPool.canonicalAir(), new SectionPool().internRetained(emptyWithStone(), false));
+    }
+
+    @Test
+    void anEmptyAirSectionIsTheCanonicalAirSection() {
+        var air = CachedSection.received(PalettedSection.blocks(), 0, -1);
+        assertSame(SectionPool.canonicalAir(), new SectionPool().internRetained(air, true));
+    }
+
+    @Test
+    void anEmptiedSectionWhosePaletteStillNamesABlockIsTheCanonicalAirSection() {
+        PalettedSection states = PalettedSection.blocks();
+        states.getAndSet(CachedChunk.index(0, 0, 0), STONE);
+        states.getAndSet(CachedChunk.index(3, 4, 5), STONE);
+        states.getAndSet(CachedChunk.index(0, 0, 0), 0);
+        states.getAndSet(CachedChunk.index(3, 4, 5), 0);
+        var emptied = CachedSection.received(states, 0, -1);
+        assertTrue(emptied.maybeHas(state -> state == STONE), "the palette keeps the block");
+
+        assertSame(SectionPool.canonicalAir(), new SectionPool().internRetained(emptied, true));
+    }
+
     private static CachedSection emptyWithStone() {
         PalettedSection states = PalettedSection.blocks();
         states.getAndSet(CachedChunk.index(0, 0, 0), STONE);

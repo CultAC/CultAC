@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.dialog.Dialog;
 import ac.cult.cultac.dialog.DialogClickListener;
+import ac.cult.cultac.dialog.DialogViewer;
 import ac.cult.cultac.dialog.Dialogs;
 import ac.cult.cultac.manager.init.start.PacketManager;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -37,6 +38,25 @@ import org.junit.jupiter.api.Test;
  */
 class UncheckedConnectionDialogTest {
     private static final Pattern CLICK = Pattern.compile("cultac:dialog/[0-9a-f]+/\\d+/");
+
+    @Test
+    void aConnectionWithoutAPlayerIsShownTheDialogAndItsClickRunsTheButtonUnseenByTheServer() {
+        List<String> clicked = new ArrayList<>();
+        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3, false)) {
+            assertNull(f.user.getCultPlayer());
+            assertTrue(Dialogs.canShow(f.user));
+            DialogViewer viewer = Dialogs.viewer(f.user);
+            assertTrue(viewer.online());
+
+            viewer.show(dialog(clicked));
+            String prefix = shownClickPrefix(f);
+
+            PacketReceiveEvent<ServerboundCustomClickAction> event = click(f, prefix + "0");
+            DialogClickListener.onUncheckedClick(event, event.getPacket());
+            assertTrue(event.isCancelled());
+            assertEquals(List.of("cheating"), clicked);
+        }
+    }
 
     @Test
     void anExemptStaffMembersDialogOpensOnTheirConnectionAndTheClickIsTakenOutOfTheStream() throws Exception {

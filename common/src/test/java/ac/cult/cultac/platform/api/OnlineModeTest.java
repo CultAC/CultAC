@@ -7,6 +7,11 @@ import org.junit.jupiter.api.Test;
 
 class OnlineModeTest {
     @Test
+    void aServerThatVerifiesLoginsItselfIsAuthenticated() {
+        assertTrue(OnlineMode.authenticated(true, false, false, false, false));
+    }
+
+    @Test
     void aCrackedServerWithNoProxyIsNot() {
         assertFalse(OnlineMode.authenticated(false, false, true, false, true));
     }

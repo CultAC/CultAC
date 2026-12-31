@@ -11,7 +11,6 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -42,10 +41,6 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
     @Getter
     boolean isRodPulled = false;
 
-    /** How far that pull's y may be from the one in this velocity. */
-    @Getter
-    double rodPullHeightReach = 0.0D;
-
     // Player#causeExtraKnockback 0.6 X/Z dampings applied to this starting velocity
     @Getter
     @Setter
@@ -70,7 +65,6 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
         this.isBoundedStep = lastVector.isBoundedStep;
         this.isTickSkip = lastVector.isTickSkip;
         this.isRodPulled = lastVector.isRodPulled;
-        this.rodPullHeightReach = lastVector.rodPullHeightReach;
         this.attackSlows = lastVector.attackSlows;
         this.sprintOutcome = lastVector.sprintOutcome;
         this.reason = reason;
@@ -209,14 +203,6 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
             if (reason.equals(current.reason)) return current;
         }
         return null;
-    }
-
-    /** Whether every step of this lineage that changed Y has one of {@code reasons}. */
-    public boolean movedYOnlyFor(Set<String> reasons) {
-        for (PredVector current = this; current.lastVector != null; current = current.lastVector) {
-            if (current.y != current.lastVector.y && !reasons.contains(current.reason)) return false;
-        }
-        return true;
     }
 
     /** What the latest step with {@code reason} in this lineage added to the vector before it; zero when none. */
@@ -366,11 +352,10 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
         return this.withXYZ(vector.x, vector.y, vector.z, reason);
     }
 
-    /** This velocity after {@code FishingHook#pullEntity} added {@code pull}, up to {@code heightReach} off in y. */
-    public PredVector withRodPull(Vec3 pull, double heightReach) {
+    /** This velocity after {@code FishingHook#pullEntity} added {@code pull}. */
+    public PredVector withRodPull(Vec3 pull) {
         PredVector pulled = add(pull, "Rod pull");
         pulled.isRodPulled = true;
-        pulled.rodPullHeightReach = heightReach;
         return pulled;
     }
 

@@ -4,6 +4,7 @@ import ac.cult.blocksim.behavior.*;
 import ac.cult.blocksim.data.*;
 import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.interaction.*;
+import java.util.ArrayList;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,6 +67,21 @@ class BlockSimulatorTest {
         assertEquals("minecraft:poppy", result.player().hand(Hand.MAIN_HAND).itemKey());
         assertEquals(marker, result.player().hand(Hand.MAIN_HAND).components().get("minecraft:custom_name"));
     }
+    @Test void repeatedPlacementPreservesInputsAndCascadeRollbackOrder() {
+        var player = player("snow_block");
+        var cooldown = new com.google.gson.JsonObject(); cooldown.addProperty("seconds", 1);
+        var stack = player.hand(Hand.MAIN_HAND);
+        stack.components(stack.components().with("minecraft:use_cooldown", cooldown));
+        var input = new SimInput(world(true), player, new SimCooldowns(20, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()));
+        var action = new SimAction.UseOn(Hand.MAIN_HAND, new BlockHit(GROUND, Direction.UP, new Vec3(.5, 65, .5), false));
+        var first = SIM.simulate(action, input); var second = SIM.simulate(action, input);
+        assertNull(first.decline()); assertEquals(InteractionKind.SUCCESS, first.interaction().kind());
+        assertEquals(first.writes(), second.writes());
+        assertEquals(java.util.List.of(TOP, GROUND), first.writes().stream().map(BlockWrite::pos).toList());
+        assertEquals(java.util.List.of(GROUND, TOP), new ArrayList<>(first.retained().keySet()));
+        assertEquals(2, stack.count()); assertEquals(1, first.player().hand(Hand.MAIN_HAND).count());
+        assertFalse(input.cooldowns().isOnCooldown(stack)); assertTrue(first.cooldowns().isOnCooldown(stack));
+    }
     @Test void breakingSnapshotKeepsSelectedStackAliasInsideTheFork() {
         var player = player("diamond_pickaxe"); var original = player.hand(Hand.MAIN_HAND);
         var breaking = new BreakSession.State(true, GROUND, Direction.UP, original, 0, 0, 0);
@@ -74,6 +90,46 @@ class BlockSimulatorTest {
         assertNull(result.decline()); assertNotSame(original, result.breaking().item());
         assertSame(result.player().hand(Hand.MAIN_HAND), result.breaking().item());
         assertEquals(0, breaking.progress()); assertTrue(result.breaking().progress() > 0);
+    }
+    @Test void receivedFeatureReplacementControlsBlockAndItemUseWithoutChangingSharedDefaults() {
+        var noFeatures = DATA.withEnabledFeatures(java.util.Set.of());
+        var disabled = BlockSimulator.create(noFeatures, ITEMS, InteractionRegistries.defaults(), (context, state, shape) -> true,
+            new ConsumableBehavior(context -> { throw new AssertionError("Not a consumable"); }));
+        var action = new SimAction.UseOn(Hand.MAIN_HAND, new BlockHit(GROUND, Direction.UP, new Vec3(.5, 65, .5), false));
+        var input = new SimInput(world(true), player("snow_block"), new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()));
+        var result = disabled.simulate(action, input);
+        assertEquals(InteractionKind.FAIL, result.interaction().kind()); assertTrue(result.writes().isEmpty());
+        assertEquals(2, result.player().hand(Hand.MAIN_HAND).count());
+        assertEquals(InteractionKind.SUCCESS, SIM.simulate(action, input).interaction().kind());
+        assertTrue(DATA.enabledFeatures().contains("minecraft:vanilla"));
+    }
+    @Test void ordinaryPlacementBedAndVegetationReturnClientWritesAndConsumption() {
+        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.defaults(),
+            (context, state, shape) -> true, new ConsumableBehavior(context -> {}));
+        var action = new SimAction.UseOn(Hand.MAIN_HAND,
+            new BlockHit(GROUND, Direction.UP, new Vec3(.5, 65, .5), false));
+        var owner = player("dirt"); owner.hand(Hand.MAIN_HAND).count(3);
+        var input = new SimInput(world(true, state("stone")), owner, new SimCooldowns(0, Map.of()),
+            null, BreakSession.State.initial(ITEMS.empty()));
+        var result = simulator.simulate(action, input);
+        assertTrue(result.interaction().consumesAction());
+        assertEquals(java.util.List.of(TOP), result.writes().stream().map(BlockWrite::pos).toList());
+        assertEquals(state("dirt"), result.writes().getFirst().newState());
+        assertEquals(2, result.player().hand(Hand.MAIN_HAND).count());
+        assertEquals(3, owner.hand(Hand.MAIN_HAND).count());
+        assertEquals(state("air"), input.world().stateAt(TOP));
+        for (String item : java.util.List.of("white_bed", "sunflower")) {
+            result = simulator.simulate(action, new SimInput(world(true), player(item),
+                new SimCooldowns(0, Map.of()), null, BreakSession.State.initial(ITEMS.empty())));
+            assertTrue(result.interaction().consumesAction(), item);
+            assertEquals(2, result.writes().size(), item);
+            assertEquals(TOP, result.writes().getFirst().pos());
+            assertEquals(item.equals("white_bed") ? "foot" : "lower",
+                DATA.registry().value(result.writes().getFirst().newState(), item.equals("white_bed") ? "part" : "half"));
+            assertEquals(item.equals("white_bed") ? "head" : "upper",
+                DATA.registry().value(result.writes().getLast().newState(), item.equals("white_bed") ? "part" : "half"));
+            assertEquals(1, result.player().hand(Hand.MAIN_HAND).count());
+        }
     }
     @Test void shovelComponentReplacementAndCakeReturnOnlyTheirClientChanges() {
         var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.defaults(),

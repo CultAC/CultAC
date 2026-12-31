@@ -9,10 +9,7 @@ public enum Platform {
     VELOCITY("velocity"),
     FABRIC("fabric"),
     BUKKIT("bukkit"),
-    FOLIA("folia"),
-    SPONGE("sponge"),
-    /** A Geyser extension: Bedrock players only, with no Minecraft server or proxy in the same process. */
-    GEYSER("geyser");
+    FOLIA("folia");
 
     @Getter
     private final String name;

@@ -303,7 +303,6 @@ public class CultExternalAPI implements GrimAbstractAPI, ConfigReloadObserver, S
                 else PunishmentManager.undoKeepCounts(config);
             }
             CultAPI.INSTANCE.getConfigManager().load(config);
-            PunishmentManager.configChanged();
             onReload(config, counts != Counts.START_OVER);
             if (started) CloudModule.configReloaded();
             if (started) NetworkModule.configReloaded();

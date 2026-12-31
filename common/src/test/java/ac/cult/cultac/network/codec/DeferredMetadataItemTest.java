@@ -21,6 +21,8 @@ import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
@@ -123,4 +125,35 @@ class DeferredMetadataItemTest {
                 null, Map.of(), null);
         assertEquals(outcome(() -> values().item(signed)), outcome(() -> values().itemOnRead(signed)));
     }
+
+    @Test
+    void racingReadersGetOneStack() throws Exception {
+        var stacks = stacks();
+        for (int round = 0; round < 300; round++) {
+            var value = decoded(stacks.get(round % stacks.size()));
+            var later = values().itemOnRead(value);
+            if (!(later instanceof EntityMetadata.Deferred deferred)) continue;
+            var seen = new AtomicReferenceArray<Object>(4);
+            var start = new CountDownLatch(1);
+            var threads = new ArrayList<Thread>();
+            for (int thread = 0; thread < 4; thread++) {
+                int slot = thread;
+                var reader = new Thread(() -> {
+                    try {
+                        start.await();
+                        seen.set(slot, deferred.get());
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+                reader.start();
+                threads.add(reader);
+            }
+            start.countDown();
+            for (var thread : threads) thread.join();
+            for (int slot = 1; slot < 4; slot++) assertSame(seen.get(0), seen.get(slot));
+            assertSame(seen.get(0), deferred.get());
+        }
+    }
+
 }

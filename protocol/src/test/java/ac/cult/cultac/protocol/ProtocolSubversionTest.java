@@ -11,6 +11,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSpectatorAction;
 import ac.cult.cultac.protocol.testing.CodecFixture;
 import ac.cult.cultac.protocol.value.InteractAction;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
@@ -78,6 +79,61 @@ class ProtocolSubversionTest {
     }
 
     @Test
+    void bundleSelectionValidationStartsAtV1_21_5AndSneakCommandsEndAtV1_21_6() {
+        for (var version : ProtocolVersion.values()) {
+            ByteBuf bytes = Unpooled.buffer();
+            try {
+                for (int selected : new int[] {Integer.MIN_VALUE, -2, -1, 0, 1, Integer.MAX_VALUE}) {
+                    bytes.clear().writeByte(2);
+                    Wire.writeVarInt(bytes, selected);
+                    if (version.atLeast(ProtocolVersion.V1_21_5) && selected < -1) {
+                        assertThrows(
+                                MalformedPacketException.class,
+                                () -> read(version, ServerboundPackets.SELECT_BUNDLE_ITEM, bytes));
+                    } else
+                        assertEquals(
+                                selected,
+                                read(version, ServerboundPackets.SELECT_BUNDLE_ITEM, bytes)
+                                        .selectedItemIndex());
+                }
+                var expected = !version.atLeast(ProtocolVersion.V1_21_6)
+                        ? new PlayerCommandAction[] {
+                            PlayerCommandAction.PRESS_SHIFT_KEY,
+                            PlayerCommandAction.RELEASE_SHIFT_KEY,
+                            PlayerCommandAction.STOP_SLEEPING,
+                            PlayerCommandAction.START_SPRINTING,
+                            PlayerCommandAction.STOP_SPRINTING,
+                            PlayerCommandAction.START_JUMPING_WITH_HORSE,
+                            PlayerCommandAction.STOP_JUMPING_WITH_HORSE,
+                            PlayerCommandAction.OPEN_INVENTORY,
+                            PlayerCommandAction.START_FLYING_WITH_ELYTRA
+                        }
+                        : new PlayerCommandAction[] {
+                            PlayerCommandAction.STOP_SLEEPING,
+                            PlayerCommandAction.START_SPRINTING,
+                            PlayerCommandAction.STOP_SPRINTING,
+                            PlayerCommandAction.START_JUMPING_WITH_HORSE,
+                            PlayerCommandAction.STOP_JUMPING_WITH_HORSE,
+                            PlayerCommandAction.OPEN_INVENTORY,
+                            PlayerCommandAction.START_FLYING_WITH_ELYTRA
+                        };
+                for (int ordinal = 0; ordinal < expected.length; ordinal++) {
+                    bytes.clear().writeByte(7).writeByte(ordinal).writeByte(90);
+                    var command = read(version, ServerboundPackets.PLAYER_COMMAND, bytes);
+                    assertEquals(expected[ordinal], command.action());
+                    bytes.readerIndex(0);
+                    assertWrittenBytes(version, ServerboundPackets.PLAYER_COMMAND, command, bytes);
+                }
+                bytes.clear().writeByte(7).writeByte(expected.length).writeByte(0);
+                assertThrows(
+                        MalformedPacketException.class, () -> read(version, ServerboundPackets.PLAYER_COMMAND, bytes));
+            } finally {
+                bytes.release();
+            }
+        }
+    }
+
+    @Test
     void compactVelocitySpawnLayoutExplosionPrefixAndRelativeRotationMatchTheirIntroduction() {
         for (var version : ProtocolVersion.values()) {
             boolean compact = version.atLeast(ProtocolVersion.V1_21_9);
@@ -106,7 +162,7 @@ class ProtocolSubversionTest {
                 assertEquals(12, spawn.data());
                 assertEquals(new Vec3d(1, -1, 0), spawn.velocity());
 
-                // 26.4's explode has no knockback.
+                // 26.4's explode has no knockback; ExplodeCodecTest holds its layout.
                 if (!version.atLeast(ProtocolVersion.V26_4)) {
                     bytes.clear().writeDouble(1).writeDouble(2).writeDouble(3);
                     if (compact) bytes.writeFloat(4).writeInt(5);

@@ -4,10 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.manager.FlagServer;
 import ac.cult.cultac.manager.FlagServer.ParsedCommandText;
 import ac.cult.cultac.manager.config.BaseConfigManager;
@@ -27,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -77,8 +80,6 @@ class ManagedConfigTest {
 
     @Test
     void theServiceAndThisServerRefuseTheSameValuesInTheSameWords() throws Exception {
-        TestConfigFiles.read(folder, "en");
-        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("warn"));
         ServerFiles files = TestConfigFiles.read(folder, "en").serverFiles();
         ConfigChecker checker = new ConfigChecker(ConfigRules.get());
         int refused = 0;
@@ -161,7 +162,112 @@ class ManagedConfigTest {
                 Set.of("c:aimassist4"), managed.punishments().levels().cloud().keySet());
     }
 
+    /** The network's own message comes back from the website as it is in the server's file. */
+    @Test
+    void aMessageMayDoWhatTheOneInTheServersOwnFileDoes() throws Exception {
+        TestConfigFiles.read(folder, "en");
+        String own = "%prefix% <click:open_url:'https://acme.example/rules'><hover:show_text:'Our rules'>Rules</hover>";
+        TestRevisions.write(folder.resolve("messages.yml"), "alerts-format", own);
+        TestRevisions.write(folder.resolve("messages.yml"), "help", List.of("<insertion:acme>one", "two"));
+        ConfigManagerFileImpl config = run(revision(
+                true,
+                Map.of(
+                        "alerts-format",
+                        "&c" + own.replace("Our rules", "All our rules"),
+                        "help",
+                        List.of("two", "<insertion:acme>three"))));
+        assertEquals("&c" + own.replace("Our rules", "All our rules"), config.getStringElse("alerts-format", ""));
+        String other = "This message can't have other click or hover parts than the default.";
+        for (Map<String, Object> wrong : List.<Map<String, Object>>of(
+                Map.of("alerts-format", own.replace("open_url", "run_command")),
+                Map.of("alerts-format", own.replace("acme.example", "evil.example")),
+                Map.of("prefix", own),
+                Map.of("help", List.of("<insertion:evil>one")))) {
+            Refused refused = assertThrows(Refused.class, () -> run(revision(true, wrong)));
+            assertEquals(List.of(other), List.copyOf(refused.reasons().values()), wrong.toString());
+        }
+    }
+
     // ---------------------------------------------------------------- the settings
+
+    /** Every getter's answer for {@code key}, and the section around it. */
+    private static Map<String, String> answers(ConfigManagerFileImpl config, String key) {
+        Map<String, String> answers = new TreeMap<>();
+        answer(answers, "getStringElse", () -> config.getStringElse(key, "none"));
+        answer(answers, "getString", () -> config.getString(key));
+        answer(answers, "getStringListElse", () -> config.getStringListElse(key, List.of("none")));
+        answer(answers, "getStringList", () -> config.getStringList(key));
+        answer(answers, "getListElse", () -> config.getListElse(key, List.of("none")));
+        answer(answers, "getList", () -> config.getList(key));
+        answer(answers, "getIntElse", () -> config.getIntElse(key, -77));
+        answer(answers, "getLongElse", () -> config.getLongElse(key, -77));
+        answer(answers, "getDoubleElse", () -> config.getDoubleElse(key, -77));
+        answer(answers, "getBooleanElse true", () -> config.getBooleanElse(key, true));
+        answer(answers, "getBooleanElse false", () -> config.getBooleanElse(key, false));
+        answer(answers, "getElse", () -> config.getElse(key, "none"));
+        answer(answers, "get", () -> config.get(key));
+        answer(answers, "written", () -> config.written(key));
+        for (int dot = key.lastIndexOf('.'); dot > 0; dot = key.lastIndexOf('.', dot - 1)) {
+            String section = key.substring(0, dot);
+            answer(
+                    answers,
+                    "map " + section,
+                    () -> new TreeMap<>(config.<String, Object>getMapElse(section, Map.of())));
+            answer(answers, "written " + section, () -> new TreeMap<>((Map<?, ?>) config.written(section)));
+        }
+        return answers;
+    }
+
+    private interface Getter {
+        Object get();
+    }
+
+    private static void answer(Map<String, String> answers, String getter, Getter value) {
+        String answer;
+        try {
+            Object given = value.get();
+            answer = given == null
+                    ? "null"
+                    : given.getClass().getSimpleName().replace("ArrayList", "List") + " " + given;
+        } catch (RuntimeException failure) {
+            answer = failure.getClass().getSimpleName();
+        }
+        answers.put(getter, answer);
+    }
+
+    @Test
+    void everySettingReadsThroughEveryGetterAsWrittenIntoTheFile() throws Exception {
+        for (int nameVersion : new int[] {CheckNames.LATEST, 2}) {
+            Path server = folder.resolve("names-" + nameVersion);
+            TestConfigFiles.read(server, "en");
+            FilesReportTest.set(server.resolve("config.yml"), CheckNames.CONFIG_KEY, nameVersion);
+            ConfigManagerFileImpl config = TestConfigFiles.read(server, "en");
+            Map<String, Object> before = FilesReport.of(config.serverFiles()).values();
+            for (String key : ConfigRules.get().settings()) {
+                if (ConfigRules.get().rule(key).type() == ConfigRules.Type.BUILD) continue;
+                List<String> there = ServerChecks.settingKeys(key, nameVersion);
+                if (nameVersion != CheckNames.LATEST && there.equals(List.of(key))) continue;
+                Object value = ConfigValues.read(ConfigValues.json(FilesReportTest.other(key, before.get(key))));
+
+                ConfigManagerFileImpl managed = TestConfigFiles.read(server, "en");
+                managed.manage(ManagedConfig.of(revision(true, Map.of(key, value)), managed.serverFiles()));
+
+                Path file = server.resolve(FilesReportTest.fileOf(key));
+                String text = Files.readString(file);
+                for (String each : there) FilesReportTest.set(file, each, value);
+                ConfigManagerFileImpl written = TestConfigFiles.read(server, "en");
+                Files.writeString(file, text);
+                for (String each : there) assertEquals(answers(written, each), answers(managed, each), key);
+                assertTrue(
+                        ConfigValues.same(
+                                value,
+                                FilesReport.of(written.serverFiles()).values().get(key)),
+                        key);
+                // What the files say stays what they said.
+                assertEquals(before, FilesReport.of(managed.serverFiles()).values(), key);
+            }
+        }
+    }
 
     @Test
     void aRevisionLeavesTheFilesOnDiskAloneAndEndsWithTheNextReload() throws Exception {
@@ -173,6 +279,31 @@ class ManagedConfigTest {
         assertNull(config.managed());
         assertEquals("&bCult &8»", config.getStringElse("prefix", ""));
         assertEquals(0.0005, config.getDoubleElse("Reach.threshold", 1));
+    }
+
+    private static boolean tracksDisplays(ConfigManagerFileImpl config) {
+        BaseConfigManager manager = new BaseConfigManager();
+        manager.load(config);
+        return manager.isTrackDisplayEntities();
+    }
+
+    @Test
+    void theWebsitesDisplayTrackingStandsOverTheFileAndEndsWithIt() throws Exception {
+        assertFalse(tracksDisplays(TestConfigFiles.read(folder, "en")));
+        for (boolean file : new boolean[] {true, false}) {
+            FilesReportTest.set(folder.resolve("config.yml"), "track-display-entities", file);
+            for (boolean files : new boolean[] {true, false}) {
+                assertEquals(file, tracksDisplays(run(revision(files, Map.of("prefix", "pushed")))));
+                for (boolean website : new boolean[] {true, false}) {
+                    ConfigManagerFileImpl config =
+                            run(revision(files, Map.of("track-display-entities", website)));
+                    assertEquals(website, tracksDisplays(config));
+                    assertEquals(List.of(), config.managed().skipped());
+                    config.reload();
+                    assertEquals(file, tracksDisplays(config));
+                }
+            }
+        }
     }
 
     @Test
@@ -188,6 +319,27 @@ class ManagedConfigTest {
     }
 
     @Test
+    void whatThisBuildDoesNotKnowIsSkippedAndTheRestRuns() throws Exception {
+        ConfigManagerFileImpl config = run(revision(
+                false,
+                Map.of(
+                        "prefix",
+                        "pushed",
+                        "al:NoCheck",
+                        1,
+                        "no.such.key",
+                        5,
+                        "g:x+NoCheck",
+                        true,
+                        "update.build",
+                        "631")));
+        assertEquals("pushed", config.getStringElse("prefix", ""));
+        assertEquals(
+                Set.of("al:NoCheck", "no.such.key", "g:x+NoCheck", "update.build"),
+                Set.copyOf(config.managed().skipped()));
+    }
+
+    @Test
     void aSavedRevisionLosesOnlyWhatNoLongerFitsAndPunishesNobodySooner() throws Exception {
         write("punishments.yml", """
             Punishments:
@@ -197,8 +349,6 @@ class ManagedConfigTest {
             punishment-check-name-version: 5
             cult-config-version: 7
             """);
-        TestConfigFiles.read(folder, "en");
-        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("warn"));
         ServerFiles files = TestConfigFiles.read(folder, "en").serverFiles();
         Map<String, Object> values = new LinkedHashMap<>(Map.of(
                 "prefix",
@@ -275,6 +425,28 @@ class ManagedConfigTest {
     }
 
     @Test
+    void whatStaffSwitchOnTheServerItselfIsNamed() throws Exception {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("observe-only", true);
+        values.put("dormant", false);
+        values.put("on:Timer", false);
+        values.put("on:Post", true);
+        values.put("on:c:AimAssist1", false);
+        values.put("on:NextYear", true);
+        values.put("prefix", "pushed");
+        ManagedConfig config = keeping(List.of("on:Post"), true, values);
+        Map<String, Boolean> asSet = Map.of("observe-only", true, "dormant", false, "pause-punishments", false);
+        String timer = ServerChecks.named("Timer").getFirst().stableKey();
+        String post = ServerChecks.named("Post").getFirst().stableKey();
+        assertEquals(List.of("on:Post"), config.kept(asSet, Set.of(timer)));
+        assertEquals(List.of("on:Post"), config.kept(asSet, Set.of(timer, post)), "its own file keeps that one");
+        assertEquals(List.of("on:Post", "on:Timer"), config.kept(asSet, Set.of()));
+        assertEquals(
+                List.of("on:Post", "observe-only", "dormant"),
+                config.kept(Map.of("observe-only", false, "dormant", true), Set.of(timer)));
+    }
+
+    @Test
     void theServerKeepsItsWholePunishments() throws Exception {
         Map<String, Object> values = new LinkedHashMap<>();
         for (String field : List.of("al", "ae", "dc", "de")) values.put(field + ":Timer", 3);
@@ -315,16 +487,10 @@ class ManagedConfigTest {
     }
 
     @Test
-    void theServersFileSaysWhichCommandsThePortalRuns() throws Exception {
+    void theServersFileAllowsMoreCommands() throws Exception {
         Map<String, Object> values = Map.of(
                 "g:mine:on", true, "g:mine:steps", List.of(Map.of("at", 1, "do", "run", "cmd", "jail %player%")));
-        assertEquals(
-                1, run(revision(true, values)).managed().punishments().groups().size());
-        Map<String, Object> op = Map.of(
-                "g:mine:on", true, "g:mine:steps", List.of(Map.of("at", 1, "do", "run", "cmd", "op %player%")));
-        assertThrows(Refused.class, () -> run(revision(true, op)));
-        FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of());
-        assertThrows(Refused.class, () -> run(revision(true, values)));
+        assertThrows(Refused.class, () -> keeping(List.of(), true, values));
         FilesReportTest.set(folder.resolve("config.yml"), "cloud.remote-config-commands", List.of("jail"));
         assertEquals(
                 1, run(revision(true, values)).managed().punishments().groups().size());
@@ -355,6 +521,16 @@ class ManagedConfigTest {
 
     private static String key(String name) {
         return ServerChecks.named(name).getFirst().stableKey();
+    }
+
+    @Test
+    void aServerWithoutOwnPunishmentKeysRunsTheVerySameGroups() throws Exception {
+        ConfigManagerFileImpl config = run(revision(true, Map.of("prefix", "pushed", "on:Post", false)));
+        assertNull(config.managed().punishments());
+        assertNull(config.managedPunishments());
+        Object groups = config.serverFiles().written("Punishments");
+        assertSame(groups, config.written("Punishments"));
+        assertEquals(List.of(key("Post")), config.getStringListElse("checks-off", List.of()));
     }
 
     @Test
@@ -443,38 +619,6 @@ class ManagedConfigTest {
         }
     }
 
-    /** A command only the server knew comes back from the portal as it is in the file, or as somebody changed it. */
-    @Test
-    void aCommandOfTheFileIsRunAsItIsAndAsThePortalChangesIt() throws Exception {
-        messages();
-        write("punishments.yml", """
-            Punishments:
-              Speed:
-                checks: ["Timer"]
-                commands: ["1:0 lp user %player% parent add slow", "2:0 staffwarn %player%"]
-            punishment-check-name-version: 5
-            cult-config-version: 7
-            """);
-        Map<String, Object> lp = Map.of("at", 1, "do", "run", "cmd", "lp user %player% parent add slow");
-        List<Map<String, Object>> same = List.of(lp, Map.of("at", 2, "do", "run", "cmd", "staffwarn %player%"));
-        assertNull(run(revision(true, Map.of("g:speed:steps", same))).managed().punishments());
-        Map<String, Object> changed = Map.of(
-                "g:speed:steps", List.of(lp, Map.of("at", 2, "do", "run", "cmd", "staffwarn %player% Timer")));
-        try (FlagServer server = new FlagServer(run(revision(true, changed)))) {
-            assertEquals(
-                    List.of(
-                            "1 due lp user Flagged parent add slow",
-                            "1 ran lp user Flagged parent add slow",
-                            "2 due staffwarn Flagged Timer",
-                            "2 ran staffwarn Flagged Timer"),
-                    flags(server, key("Timer"), 2));
-        }
-        Map<String, Object> more = Map.of(
-                "g:speed:steps",
-                List.of(Map.of("at", 1, "do", "run", "cmd", "lp user %player% permission set *")));
-        assertThrows(Refused.class, () -> run(revision(true, more)));
-    }
-
     /** The checks of a group stand in its file, and a check that may not punish any more is left out of the values. */
     @Test
     void aGroupOfTheFilesMayAskForMoreChecksThanTheValuesName() throws Exception {
@@ -494,6 +638,49 @@ class ManagedConfigTest {
         try (FlagServer server = new FlagServer(run(revision(true, Map.of("g:speed:on", true, "g:speed:min", 3))))) {
             assertEquals(List.of(), flags(server, key("Timer"), 3));
             assertEquals(List.of(), flags(server, key("Post"), 3));
+        }
+    }
+
+    @Test
+    void aGroupOfItsOwnCountsTogetherOrEachCheckByItself() throws Exception {
+        messages();
+        write("punishments.yml", "Punishments: {}\npunishment-check-name-version: 5\ncult-config-version: 7\n");
+        Map<String, Object> group = new LinkedHashMap<>(Map.of(
+                "g:mine:on",
+                true,
+                "g:mine:name",
+                "Mine",
+                "g:mine:win",
+                60,
+                "g:mine:mode",
+                "all",
+                "g:mine:min",
+                2,
+                "g:mine:steps",
+                List.of(Map.of("at", 3, "do", "ban")),
+                "g:mine+Timer",
+                true,
+                "g:mine+Post",
+                true));
+        String ban = "ban Flagged Cheating";
+        try (FlagServer server = new FlagServer(run(revision(true, group)))) {
+            assertEquals(List.of(), flags(server, key("Timer"), 5));
+            assertEquals(List.of("1 due " + ban, "1 ran " + ban), flags(server, key("Post"), 2));
+            // Once in a window, and again when a window has passed.
+            server.pass(61_000);
+            assertEquals(List.of(), flags(server, key("Post"), 5));
+            assertEquals(List.of("1 due " + ban, "1 ran " + ban), flags(server, key("Timer"), 2));
+        }
+        group.put("g:mine:mode", "each");
+        group.put("g:mine:min", 1);
+        try (FlagServer server = new FlagServer(run(revision(true, group)))) {
+            assertEquals(List.of(), flags(server, key("Timer"), 2));
+            assertEquals(List.of("3 due " + ban, "3 ran " + ban), flags(server, key("Post"), 5));
+            assertEquals(List.of("1 due " + ban, "1 ran " + ban), flags(server, key("Timer"), 5));
+        }
+        group.put("g:mine:on", false);
+        try (FlagServer server = new FlagServer(run(revision(true, group)))) {
+            assertEquals(List.of(), flags(server, key("Timer"), 9));
         }
     }
 

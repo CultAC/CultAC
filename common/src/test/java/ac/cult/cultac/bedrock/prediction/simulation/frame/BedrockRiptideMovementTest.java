@@ -26,6 +26,98 @@ import org.junit.Test;
 
 public final class BedrockRiptideMovementTest {
     @Test
+    public void groundedLaunchReadsCarriedHeadWaterBeforeCurrentSensing() {
+        var current = state(10L, false, 0L, BedrockCollisionFlags.ON_GROUND).withWasInWaterFlag(true);
+        var release = new BedrockInputFrame(
+                2, 0.0F, -40.0F, false, false, false, Set.of("RELEASE_USING_ITEM", "START_SPIN_ATTACK"));
+        var above = tick(current, release, context(false, false, 3));
+        var submerged = tick(
+                current.withCameraWater(
+                        new ac.cult.cultac.bedrock.prediction.state.BedrockCameraWaterState(0, 0, true, false)),
+                release,
+                context(false, false, 3));
+        assertEquals(
+                Vec3d.ZERO.add(BedrockAerialMovement.riptideImpulse(release, 3, true, true, false)), above.velocity());
+        assertEquals(
+                Vec3d.ZERO.add(BedrockAerialMovement.riptideImpulse(release, 3, true, true, true)),
+                submerged.velocity());
+        assertTrue(above.velocity().y() > submerged.velocity().y());
+    }
+
+    @Test
+    public void chargedReleaseWithoutClientSpinDoesNotInventALaunch() {
+        var result = tick(
+                state(20L, false, 0L, BedrockCollisionFlags.AIR), frame("RELEASE_USING_ITEM"), context(true, false, 1));
+        assertEquals(Vec3d.ZERO, result.velocity());
+        assertFalse(result.step().spinActive());
+        assertEquals(0L, result.step().nextChargeTicks());
+    }
+
+    @Test
+    public void repeatedStartsResetChargeInsteadOfAcceleratingIt() {
+        long charge = 0L;
+        for (int tick = 0; tick < 100; tick++) {
+            var result = tick(
+                    state(charge, false, 0L, BedrockCollisionFlags.AIR),
+                    frame("RIPTIDE_CHARGE_START"),
+                    context(true, false, 1));
+            charge = result.step().nextChargeTicks();
+            assertEquals(1L, charge);
+        }
+        var release = tick(
+                state(charge, false, 0L, BedrockCollisionFlags.AIR),
+                frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"),
+                context(true, false, 1));
+        assertEquals(Vec3d.ZERO, release.velocity());
+        assertFalse(release.step().spinActive());
+    }
+
+    @Test
+    public void repeatedReleaseAndSpinCannotReuseConsumedCharge() {
+        var first = tick(
+                state(10L, false, 0L, BedrockCollisionFlags.AIR),
+                frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"),
+                context(true, false, 1));
+        assertTrue(first.velocity().length() > 1.0D);
+        for (int tick = 0; tick < 100; tick++) {
+            var repeated = tick(
+                    state(first.step().nextChargeTicks(), true, 1L, BedrockCollisionFlags.AIR),
+                    frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"),
+                    context(true, false, 1));
+            assertEquals(Vec3d.ZERO, repeated.velocity());
+            assertEquals(0L, repeated.step().nextChargeTicks());
+        }
+    }
+
+    @Test
+    public void tenChargeTicksReleaseWithLevelThreeImpulse() {
+        BedrockMovementState state = state(10L, false, 0L, BedrockCollisionFlags.AIR);
+        BedrockInputFrame release = frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK");
+
+        BedrockRiptideMovement.ActorNormalTick result = tick(state, release, context(true, false, 3));
+
+        Vec3d expected = BedrockAerialMovement.riptideImpulse(release, 3, false, false, false);
+        assertEquals(expected.x(), result.velocity().x(), 0.0D);
+        assertEquals(expected.y(), result.velocity().y(), 0.0D);
+        assertEquals(expected.z(), result.velocity().z(), 0.0D);
+        assertEquals(0L, result.step().nextChargeTicks());
+        assertTrue(result.step().spinActive());
+        assertEquals(1L, result.step().spinTicks());
+    }
+
+    @Test
+    public void javaValidatedReleaseCannotReplaceBedrockCharge() {
+        BedrockMovementState state =
+                state(0L, false, 0L, BedrockCollisionFlags.AIR).withWasInWaterFlag(true);
+        BedrockInputFrame release = frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK", "RIPTIDE_RELEASE_VALID");
+
+        BedrockRiptideMovement.ActorNormalTick result = tick(state, release, context(false, false, 1));
+
+        assertFalse(result.step().spinActive());
+        assertEquals(Vec3d.ZERO, result.velocity());
+    }
+
+    @Test
     public void impulseStrengthScalesForEveryVanillaRiptideLevel() {
         BedrockInputFrame horizontalRelease = new BedrockInputFrame(
                 2L, 0.0F, 0.0F, false, false, false, Set.of("RELEASE_USING_ITEM", "START_SPIN_ATTACK"));
@@ -34,6 +126,123 @@ public final class BedrockRiptideMovementTest {
                     state(10L, false, 0L, BedrockCollisionFlags.AIR), horizontalRelease, context(true, false, level));
             assertEquals(0.75D * (level + 1), result.velocity().length(), 5.0E-7D);
         }
+    }
+
+    @Test
+    public void currentBedrockSpinActionScalesGroundedVerticalDirection() {
+        BedrockInputFrame release = new BedrockInputFrame(
+                234L,
+                -112.29094F,
+                -20.535568F,
+                false,
+                false,
+                true,
+                Set.of("RELEASE_USING_ITEM", "START_SPIN_ATTACK", "SPRINTING", "SPRINT_DOWN"));
+
+        Vec3d impulse = BedrockAerialMovement.riptideImpulse(release, 1, true, true, false);
+
+        assertEquals(0.6445304D, impulse.y(), 5.0E-7D);
+    }
+
+    @Test
+    public void groundedReleaseUsesPersistedWaterComponentForSurfaceExitScale() {
+        BedrockInputFrame release = new BedrockInputFrame(
+                234L, -112.29094F, -20.535568F, false, false, true, Set.of("RELEASE_USING_ITEM", "START_SPIN_ATTACK"));
+        BedrockMovementState state =
+                state(10L, false, 0L, BedrockCollisionFlags.ON_GROUND).withWasInWaterFlag(true);
+
+        BedrockRiptideMovement.ActorNormalTick result = tick(state, release, context(false, false, 1));
+        Vec3d expected = BedrockAerialMovement.riptideImpulse(release, 1, true, true, false);
+
+        assertEquals(expected.y(), result.velocity().y(), 0.0D);
+    }
+
+    @Test
+    public void airborneSpinActionUsesNormalizedViewDirection() {
+        BedrockInputFrame release = new BedrockInputFrame(
+                571L,
+                169.65863F,
+                -1.5891876F,
+                true,
+                false,
+                false,
+                Set.of("RELEASE_USING_ITEM", "START_SPIN_ATTACK", "JUMPING", "JUMP_CURRENT_RAW", "WANT_UP"));
+
+        Vec3d impulse = BedrockAerialMovement.riptideImpulse(release, 1, false, false, false);
+
+        assertEquals(0.0415559D, impulse.y(), 5.0E-7D);
+    }
+
+    @Test
+    public void nineChargeTicksCannotRelease() {
+        BedrockMovementState state = state(9L, false, 0L, BedrockCollisionFlags.AIR);
+
+        BedrockRiptideMovement.ActorNormalTick result =
+                tick(state, frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"), context(true, false, 3));
+
+        assertEquals(Vec3d.ZERO, result.velocity());
+        assertFalse(result.step().spinActive());
+        assertEquals(0L, result.step().nextChargeTicks());
+    }
+
+    @Test
+    public void chargeCanContinueAfterLeavingWaterButReleaseCannot() {
+        BedrockMovementState state = state(6L, false, 0L, BedrockCollisionFlags.AIR);
+        BedrockRiptideMovement.ActorNormalTick charging = tick(state, frame(), context(false, false, 3));
+        assertEquals(7L, charging.step().nextChargeTicks());
+
+        BedrockMovementState charged = state(10L, false, 0L, BedrockCollisionFlags.AIR);
+        BedrockRiptideMovement.ActorNormalTick release =
+                tick(charged, frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"), context(false, false, 3));
+        assertEquals(Vec3d.ZERO, release.velocity());
+        assertFalse(release.step().spinActive());
+    }
+
+    @Test
+    public void dryStateDoesNotAuthorizeReleaseOutsideWaterOrRain() {
+        BedrockMovementState state =
+                state(10L, false, 0L, BedrockCollisionFlags.AIR).withMovementBranch(Medium.AIR);
+
+        BedrockRiptideMovement.ActorNormalTick release =
+                tick(state, frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"), context(false, false, 1));
+
+        assertFalse(release.step().spinActive());
+        assertEquals(Vec3d.ZERO, release.velocity());
+    }
+
+    @Test
+    public void retainedWaterAuthorizesSurfaceExitBeforeWaterStateRefresh() {
+        BedrockMovementState state = state(10L, false, 0L, BedrockCollisionFlags.AIR)
+                .withWasInWaterFlag(true)
+                .withMovementBranch(Medium.AIR);
+
+        BedrockRiptideMovement.ActorNormalTick release =
+                tick(state, frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"), context(false, false, 1));
+
+        assertTrue(release.step().spinActive());
+        assertTrue(release.velocity().length() > 1.0D);
+    }
+
+    @Test
+    public void stoppedItemUseClearsCharge() {
+        BedrockRiptideMovement.ActorNormalTick result = tick(
+                state(6L, false, 0L, BedrockCollisionFlags.AIR), frame("STOP_USING_ITEM"), context(true, false, 3));
+        assertEquals(0L, result.step().nextChargeTicks());
+    }
+
+    @Test
+    public void rainAllowsGroundedClientReleaseWithoutServerItemMove() {
+        BedrockMovementState state = state(10L, false, 0L, BedrockCollisionFlags.ON_GROUND);
+
+        BedrockRiptideMovement.ActorNormalTick result =
+                tick(state, frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"), context(false, true, 1));
+
+        assertTrue(result.step().spinActive());
+        Vec3d expected = BedrockAerialMovement.riptideImpulse(
+                frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK"), 1, true, false, false);
+        assertEquals(expected.x(), result.velocity().x(), 0.0D);
+        assertEquals(expected.y(), result.velocity().y(), 0.0D);
+        assertEquals(expected.z(), result.velocity().z(), 0.0D);
     }
 
     @Test
@@ -56,6 +265,18 @@ public final class BedrockRiptideMovementTest {
         BedrockRiptideMovement.ActorNormalTick expired =
                 tick(state(0L, true, 19L, BedrockCollisionFlags.AIR), frame(), context(false, false, 0));
         assertFalse(expired.step().spinActive());
+    }
+
+    @Test
+    public void explicitStopAndHorizontalCollisionEndSpin() {
+        BedrockRiptideMovement.ActorNormalTick stopped = tick(
+                state(0L, true, 2L, BedrockCollisionFlags.AIR), frame("STOP_SPIN_ATTACK"), context(false, false, 0));
+        assertFalse(stopped.step().spinActive());
+
+        BedrockCollisionFlags horizontal = new BedrockCollisionFlags(false, true, false);
+        BedrockRiptideMovement.ActorNormalTick collided =
+                tick(state(0L, true, 2L, horizontal), frame(), context(false, false, 0));
+        assertFalse(collided.step().spinActive());
     }
 
     @Test
@@ -94,6 +315,25 @@ public final class BedrockRiptideMovementTest {
         assertEquals(velocity, clear.velocity());
         assertTrue(clear.step().spinActive());
         assertEquals(4L, clear.step().spinTicks());
+    }
+
+    @Test
+    public void aLaunchBesideAMobReboundsOnItsOwnTick() {
+        BedrockInputFrame release = frame("RELEASE_USING_ITEM", "START_SPIN_ATTACK");
+        Vec3d impulse = BedrockAerialMovement.riptideImpulse(release, 3, false, true, false);
+
+        var launch = BedrockRiptideMovement.tickActorNormal(
+                state(10L, false, 0L, BedrockCollisionFlags.AIR).withWasInWaterFlag(true),
+                release,
+                release.intent(),
+                meeting(1),
+                Vec3d.ZERO);
+
+        assertTrue(launch.spinAttackStarted());
+        assertFalse(launch.step().spinActive());
+        assertEquals((float) impulse.x() * -0.2F, launch.velocity().x(), 0.0D);
+        assertEquals((float) impulse.y() * -0.2F, launch.velocity().y(), 0.0D);
+        assertEquals((float) impulse.z() * -0.2F, launch.velocity().z(), 0.0D);
     }
 
     @Test

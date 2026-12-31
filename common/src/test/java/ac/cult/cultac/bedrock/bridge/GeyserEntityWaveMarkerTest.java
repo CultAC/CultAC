@@ -65,6 +65,24 @@ public final class GeyserEntityWaveMarkerTest {
     }
 
     @Test
+    public void aTickTakesAtMostTwoMarkersOnlyToNarrowWaves() throws Exception {
+        try (Transport transport = new Transport()) {
+            transport.write(move(456L));
+            transport.write(chunk());
+            transport.write(move(457L));
+            transport.write(chunk());
+            transport.write(move(458L));
+            assertEquals(
+                    List.of("marker", "move 456", "chunk", "marker", "move 457", "chunk", "move 458"),
+                    transport.flush());
+            // The next client tick may narrow again.
+            transport.player.compensatedEntities.onClientTick();
+            transport.write(move(456L));
+            assertEquals(List.of("marker", "move 456"), transport.flush());
+        }
+    }
+
+    @Test
     public void thePlayersOwnMoveNeedsNoMarker() throws Exception {
         try (Transport transport = new Transport()) {
             transport.write(move(PLAYER));

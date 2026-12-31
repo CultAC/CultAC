@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.CultAPI;
@@ -62,12 +63,39 @@ class LinearInterpolationOfferTest {
     }
 
     @Test
+    void aForeignRegisterLosesTheLinearChannelsAndKeepsTheRestInOrder() throws Exception {
+        for (String channel : new String[] {"minecraft:register", "minecraft:unregister"}) {
+            try (var f = new JavaTickFixture()) {
+                var event = filtered(
+                        f, channel, "velocity:a\0antistutter:linear_3\0fabric:b\0interpolationfix:linear_3\0lunar:c");
+                assertFalse(event.isCancelled());
+                assertEquals(channel, event.getPacket().channel());
+                assertEquals(
+                        "velocity:a\0fabric:b\0lunar:c",
+                        new String(event.getPacket().data(), StandardCharsets.UTF_8));
+            }
+        }
+    }
+
+    @Test
     void aConfiguredChannelIsLeftOutOfABackendRegister() throws Exception {
         try (var f = new JavaTickFixture();
                 var ignored = proxy(false)) {
             configured("antistutter:linear_3", "lunar:linear_3");
             var event = filtered(f, "minecraft:register", "lunar:apollo\0lunar:linear_3\0fabric:b");
             assertEquals("lunar:apollo\0fabric:b", new String(event.getPacket().data(), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    void otherFramesPassUntouched() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var register = filtered(f, "minecraft:register", "velocity:a\0fabric:b\0lunar:apollo");
+            assertFalse(register.isCancelled());
+            assertFalse(register.isReplaced());
+            var other = filtered(f, "lunar:apollo", "antistutter:linear_3");
+            assertFalse(other.isCancelled());
+            assertSame(other.getOriginalPacket(), other.getPacket());
         }
     }
 

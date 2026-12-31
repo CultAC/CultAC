@@ -14,6 +14,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
@@ -22,6 +23,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import io.netty.buffer.ByteBuf;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -37,16 +39,104 @@ class AnsweredPredictionClientLevelTest {
     private static final int AIR = state("air");
     private static final int DIRT = state("dirt");
     private static final int STONE = state("stone");
+    private static final int WATER = state("water");
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     /** At the client's eyes, east of {@link #START}, and the block behind it. */
     private static final BlockPos AT_EYES = new BlockPos(1, FLOOR_Y + 1, 0);
 
+    private static final BlockPos BEHIND = AT_EYES.relative(Direction.EAST);
     /** At the client's feet, east of {@link #START}. */
     private static final BlockPos AT_FEET = new BlockPos(1, FLOOR_Y, 0);
     /** Against the west face of {@link #AT_FEET}. */
     private static final Vec3 FLUSH = new Vec3(0.7, FLOOR_Y, 0.5);
     /** West of {@link #FLUSH}, the reach of a movement clear of {@link #AT_FEET}. */
     private static final Vec3 NEAR = new Vec3(0.66, FLOOR_Y, 0.5);
+    /** Under the feet at {@link #START}. */
+    private static final BlockPos UNDER = new BlockPos(0, FLOOR_Y - 1, 0);
+    /** On {@link #UNDER} and the floor east of it. */
+    private static final Vec3 ON_TWO = new Vec3(1.0, FLOOR_Y, 0.5);
+    /** South-east of the client at {@link #CORNER_START}, whose box meets its cell in x alone. */
+    private static final BlockPos CORNER = new BlockPos(1, FLOOR_Y, 1);
+
+    private static final Vec3 CORNER_START = new Vec3(0.73, FLOOR_Y, 0.66);
+    /** The yaw of a walk toward -x and +z, past the north-west corner of {@link #CORNER}. */
+    private static final float SOUTH_WEST = 45F;
+
+    private static final int FENCE = state("oak_fence");
+    /** The ticks a fence takes by hand. */
+    private static final int FENCE_TICKS = 60;
+    /** Beside the post of a fence at {@link #AT_FEET}, the box in its cell. */
+    private static final Vec3 BESIDE_POST = new Vec3(0.95, FLOOR_Y, 0.5);
+
+    private static final ServerboundPlayerInput NO_KEYS =
+            new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
+
+    @Test
+    void theBlockBehindADigTheServerKeptIsDugInTheClientsLevel() throws Exception {
+        try (var s = new Session(LATE)) {
+            blocks(s, DIRT, AT_EYES, BEHIND);
+            var digs = new Digs(s);
+            client(s);
+
+            digs.dig(AT_EYES, START);
+            digs.start(BEHIND, START);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_EYES), "the client has not applied the acknowledgement");
+
+            for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+            assertEquals(DIRT, s.world(AT_EYES), "the client applied the acknowledgement");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aUseOnAPlacementTheServerReplacedIsMadeInTheClientsLevel() throws Exception {
+        try (var s = new Session(LATE)) {
+            blocks(s, WATER, AT_FEET);
+            var client = client(s);
+
+            s.placement = WATER;
+            client.place(AT_FEET.relative(Direction.DOWN), Direction.UP);
+            s.endTick();
+            assertEquals(1, s.placesHandled);
+
+            s.placement = STONE;
+            client.place(AT_FEET, Direction.UP);
+            s.endTick();
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(2, s.placesHandled, "the server receives the use on the client's block");
+            assertEquals(STONE, s.world(AT_FEET), "the client has not applied the acknowledgement");
+
+            for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+            assertEquals(WATER, s.world(AT_FEET), "the client applied the acknowledgement");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aUseOnAPlacementTheServerLeftAirDoesNotReachTheServer() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = client(s);
+
+            s.placement = AIR;
+            client.place(AT_FEET.relative(Direction.DOWN), Direction.UP);
+            s.endTick();
+            assertEquals(1, s.placesHandled);
+
+            s.placement = STONE;
+            client.place(AT_FEET, Direction.UP);
+            s.endTick();
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(1, s.placesHandled, "the server's world holds no face of the client's block");
+            assertEquals(STONE, s.world(AT_FEET), "the client has not applied the acknowledgement");
+
+            for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+            assertEquals(AIR, s.world(AT_FEET), "the client applied the acknowledgement");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
 
     @Test
     void aMoveIntoADigTheServerKeptIsMadeInTheClientsLevel() throws Exception {
@@ -64,6 +154,56 @@ class AnsweredPredictionClientLevelTest {
             assertEquals(DIRT, s.world(AT_FEET), "the client applied the acknowledgement");
             assertEquals(1, client.corrected.size(), "the client returns to the server's position");
             assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {200, 900})
+    void aWalkThroughTwoDigsTheServerKeptReachesTheServerOutsideThem(int late) throws Exception {
+        try (var s = new Session(late, NEAR, -90F, 0F)) {
+            blocks(s, DIRT, AT_FEET, AT_EYES);
+            var digs = new Digs(s);
+            var client = client(s, NEAR);
+
+            digs.dig(AT_FEET, NEAR);
+            digs.dig(AT_EYES, NEAR);
+            client.walkEast(1.0);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_FEET), "the client has not applied the acknowledgement");
+            assertEquals(AIR, s.world(AT_EYES), "the client has not applied the acknowledgement");
+            assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
+            assertTrue(s.furthestEast <= FLUSH.x, "the server received a position inside the block: x " + s.furthestEast);
+            double safe = s.f.player.getSetbackTeleportUtil().safePosition().getPos().x;
+            assertTrue(safe <= FLUSH.x, "the setback target is inside the block: x " + safe);
+
+            client.await();
+            assertEquals(DIRT, s.world(AT_FEET), "the client applied the acknowledgement");
+            assertEquals(DIRT, s.world(AT_EYES), "the client applied the acknowledgement");
+            assertEquals(1, client.corrected.size(), "the client returns to the server's position");
+            assertTrue(client.corrected.get(0).x <= FLUSH.x, "the client returns inside the block: " + client.corrected);
+            assertTrue(s.furthestEast <= FLUSH.x, "the server received a position inside the block: x " + s.furthestEast);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aUseWhereTheServerSentAirAfterRefusingThePlacementDoesNotReachTheServer() throws Exception {
+        try (var s = new Session(LATE)) {
+            blocks(s, WATER, AT_FEET);
+            var client = client(s);
+
+            s.placement = WATER;
+            client.place(AT_FEET.relative(Direction.DOWN), Direction.UP);
+            s.endTick();
+            serverSends(s, AT_FEET, AIR);
+            s.endTick();
+
+            s.placement = STONE;
+            client.place(AT_FEET, Direction.UP);
+            s.endTick();
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(1, s.placesHandled, "the server's world holds air there when it handles the use");
+            assertEquals(STONE, s.world(AT_FEET), "the client has not applied the acknowledgement");
         }
     }
 
@@ -118,6 +258,129 @@ class AnsweredPredictionClientLevelTest {
         }
     }
 
+    @Test
+    void aClientFlushAgainstADigTheServerKeptWhenItsAnswerPassesIsNotReturned() throws Exception {
+        try (var s = new Session(200, FLUSH, -90F, 0F)) {
+            blocks(s, DIRT, AT_FEET);
+            var digs = new Digs(s);
+            client(s, FLUSH);
+
+            digs.digAnsweredAfterAMove(AT_FEET, FLUSH);
+            for (int tick = 0; tick < 3; tick++) s.endTick();
+            assertEquals(0, s.setbacks, "the client stands against the block");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_FEET), "the client has not applied the acknowledgement");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {LATE, 200})
+    void aClientOnADigTheServerKeptUnderItsFeetIsReturnedOnceItFallsIn(int late) throws Exception {
+        try (var s = new Session(late)) {
+            blocks(s, DIRT, UNDER);
+            blocks(s, STONE, UNDER.relative(Direction.DOWN));
+            var digs = new Digs(s);
+            var client = client(s);
+
+            digs.destroy(UNDER, START, Direction.UP);
+            double y = START.y;
+            double vy = 0;
+            for (boolean landed = false; !landed; ) {
+                vy = (vy - 0.08) * (double) 0.98F;
+                landed = y + vy <= UNDER.getY();
+                y = landed ? UNDER.getY() : y + vy;
+                s.move(new Vec3(START.x, y, START.z), landed);
+                s.endTick();
+            }
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client falls into the block");
+            assertEquals(1, s.setbacks);
+
+            client.at = new Vec3(START.x, y, START.z);
+            client.await();
+            assertEquals(List.of(START), client.corrected, "the client returns to the server's position");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {LATE, 200})
+    void aClientStillOnABlockBesideADigTheServerKeptUnderItIsNotReturned(int late) throws Exception {
+        try (var s = new Session(late, ON_TWO, -90F, 0F)) {
+            blocks(s, DIRT, UNDER);
+            var digs = new Digs(s);
+            var client = client(s, ON_TWO);
+
+            digs.destroy(UNDER, ON_TWO, Direction.UP);
+            for (int tick = 0; tick < 3; tick++) s.endTick();
+            assertEquals(0, s.setbacks, "the client stands on the block the server and the client hold");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+            client.await();
+            for (int tick = 0; tick < late + 2; tick++) s.endTick();
+            assertEquals(DIRT, s.world(UNDER), "the client applied the acknowledgement");
+            assertEquals(0, s.setbacks);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    /**
+     * ServerGamePacketListenerImpl#handleMovePlayer rejects a move into a block the server holds, so a walk through
+     * two digs the server keeps, made before it answers them, returns the client at the acknowledgement.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {LATE, 200})
+    void aWalkThroughTwoDigsBeforeTheServerAnswersReturnsTheClientAtTheAcknowledgement(int late) throws Exception {
+        try (var s = new Session(late, NEAR, -90F, 0F)) {
+            blocks(s, DIRT, AT_FEET, AT_EYES);
+            var digs = new Digs(s);
+            var client = client(s, NEAR);
+
+            digs.unanswered(AT_EYES, NEAR);
+            digs.unanswered(AT_FEET, NEAR);
+            client.walkEast(1.0);
+            client.walkEast(1.0);
+            assertEquals(0, s.setbacks, "the server has not answered the digs");
+            digs.acknowledge();
+            s.endTick();
+            assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
+            double safe = s.f.player.getSetbackTeleportUtil().safePosition().getPos().x;
+            assertTrue(safe <= FLUSH.x, "the setback target is inside the block: x " + safe);
+
+            client.await();
+            assertEquals(DIRT, s.world(AT_FEET), "the client applied the acknowledgement");
+            assertEquals(DIRT, s.world(AT_EYES), "the client applied the acknowledgement");
+            assertEquals(1, client.corrected.size(), "the client returns to the server's position");
+            assertTrue(client.corrected.get(0).x <= FLUSH.x, "the client returns inside the block: " + client.corrected);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    /** A step round the corner of a dig the server kept, whose box meets the block at neither end nor between. */
+    @Test
+    void aStepRoundTheCornerOfADigTheServerKeptIsNotReturned() throws Exception {
+        try (var s = new Session(200, CORNER_START, -90F, 0F)) {
+            blocks(s, DIRT, CORNER);
+            var digs = new Digs(s);
+            var client = client(s, CORNER_START);
+
+            digs.dig(CORNER, CORNER_START);
+            s.f.input(FORWARD);
+            client.step(SOUTH_WEST, FORWARD);
+            s.f.input(NO_KEYS);
+            for (int tick = 0; tick < 5; tick++) client.step(SOUTH_WEST, NO_KEYS);
+            assertTrue(client.at.x + 0.3 < CORNER.getX(), "the step ends west of the block: " + client.at);
+            assertTrue(client.at.z + 0.3 > CORNER.getZ(), "the step ends beside the block: " + client.at);
+            assertEquals(0, s.setbacks, "the client's box does not enter the block");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+            for (int tick = 0; tick < 202; tick++) s.endTick();
+            assertEquals(DIRT, s.world(CORNER), "the client applied the acknowledgement");
+            assertEquals(0, s.setbacks);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
     /** AABB#collidedAlongVector: a move across a dig the server kept in one tick passes through the block. */
     @Test
     void aMoveAcrossADigTheServerKeptInOneTickReturnsTheClient() throws Exception {
@@ -138,6 +401,47 @@ class AnsweredPredictionClientLevelTest {
             assertTrue(
                     world.meetsRefusalUnderClient(NEAR, past, () -> standing(NEAR), () -> standing(past)),
                     "the move passes through the block");
+        }
+    }
+
+    /** Entity#isColliding reads the collision shape: a client beside a fence post the server kept is outside it. */
+    @Test
+    void aClientBesideAFencePostTheServerKeptIsReturnedOnlyOnceItWalksIntoThePost() throws Exception {
+        try (var s = new Session(200, BESIDE_POST, -90F, 0F)) {
+            blocks(s, FENCE, AT_FEET);
+            var digs = new Digs(s);
+            var client = client(s, BESIDE_POST);
+
+            digs.destroy(AT_FEET, BESIDE_POST, Direction.WEST, FENCE_TICKS);
+            s.endTick();
+            // LocalPlayer#sendPosition: the position reminder.
+            s.move(BESIDE_POST, true);
+            s.endTick();
+            assertEquals(0, s.setbacks, "the client's box is beside the post");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+            client.walkEast(1.0);
+            assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client walks into the post");
+            client.await();
+            assertEquals(FENCE, s.world(AT_FEET), "the client applied the acknowledgement");
+            assertEquals(List.of(BESIDE_POST), client.corrected, "the client returns to the server's position");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    /** Until it applies the acknowledgement, the client holds air at a dig the server kept and then sent air for. */
+    @Test
+    void aDigTheServerKeptThenSentAirForIsNoBlockTheClientHolds() throws Exception {
+        try (var s = new Session(LATE, NEAR, -90F, 0F)) {
+            blocks(s, DIRT, AT_FEET);
+            var digs = new Digs(s);
+            client(s, NEAR);
+
+            digs.dig(AT_FEET, NEAR);
+            serverSends(s, AT_FEET, AIR);
+            s.endTick();
+            assertEquals(AIR, s.world(AT_FEET), "the client has not applied the acknowledgement");
+            assertFalse(s.f.player.compensatedWorld.holdsBlockServerLacks(AT_FEET), "the client holds air there");
         }
     }
 

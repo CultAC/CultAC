@@ -487,11 +487,9 @@ public final class ServerItemUseView {
     private final ArrayDeque<Session> ended = new ArrayDeque<>();
     private int tick;
     private long lastTickEnd = Long.MIN_VALUE;
-    // The server's use flag stands for an empty stack in the hand of emptyOffhand.
+    // The server's use flag stands for a broken item's empty stack in the hand of brokenOffhand.
     private boolean usesNothing;
-    private boolean emptyOffhand;
-    // The hands the server emptied, by offhand, until an item can be in them again.
-    private final boolean[] emptied = new boolean[2];
+    private boolean brokenOffhand;
     // The last container click or server slot packet. A break after one may be another item's.
     private long itemsMovedAt = Long.MIN_VALUE;
     private DroppedTicks droppedTicks;
@@ -671,7 +669,7 @@ public final class ServerItemUseView {
             return;
         }
         if (session != null && session.serverActive()) return;
-        if (usesNothing && emptyOffhand == offhand) return;
+        if (usesNothing && brokenOffhand == offhand) return;
         usesNothing = false;
         // Any clear owed by an earlier use was sent before this flag; it can no longer arrive.
         if (pendingClear) endProof(proof);
@@ -683,13 +681,6 @@ public final class ServerItemUseView {
             if (next.offhand != offhand) continue;
             if (candidate == null) candidate = next;
             clientStarted |= next.clientCanStart;
-        }
-        if (candidate == null && localUse == null && emptied[offhand ? 1 : 0]) {
-            // LivingEntity#startUsingItem starts no use from an empty hand.
-            trace(() -> "flags use " + hand(offhand) + " with nothing in it");
-            usesNothing = true;
-            emptyOffhand = offhand;
-            return;
         }
         // LocalPlayer#onSyncedDataUpdated does not restart a use the client is still running.
         boolean clientUsing = candidate == null && localUse != null && localUse.offhand == offhand;
@@ -803,7 +794,6 @@ public final class ServerItemUseView {
     /** SWAP_ITEM_WITH_OFFHAND: the server swaps hands and stops use. */
     public void swapHands(long now) {
         stopAtArrival("swap hands", false, now, false, false);
-        Arrays.fill(emptied, false);
     }
 
     /** ServerboundSetCarriedItem. handleSetCarriedItem stops MAIN_HAND use on a different slot. */
@@ -811,10 +801,7 @@ public final class ServerItemUseView {
         if (slot < 0 || slot > 8) return;
         // Minecraft#tick sends the selected slot before handleKeybinds, after a scroll or key
         // selected it locally, so the client's last claimed use tick may already be unslowed.
-        if (serverSlot(fallback) != slot) {
-            stopAtArrival("select slot " + slot, true, now, true, false);
-            emptied[0] = false;
-        }
+        if (serverSlot(fallback) != slot) stopAtArrival("select slot " + slot, true, now, true, false);
         serverSlot = slot;
     }
 
@@ -829,7 +816,6 @@ public final class ServerItemUseView {
     /** A container click reached the server, or it sent its selected slot. */
     public void itemsMoved(long now) {
         usesNothing = false;
-        Arrays.fill(emptied, false);
         itemsMovedAt = now;
     }
 
@@ -838,26 +824,17 @@ public final class ServerItemUseView {
         if (session != null && session.serverActive() && session.offhand == offhand) session.brokeAt = now;
     }
 
-    /**
-     * An empty stack the server sent into a hand, with the proof the client processes it at. It ends the use of an item
-     * that broke, and a use no press began: a plugin that takes its item leaves the use flag set. The latter owes
-     * nothing, as the client may have stopped it long before.
-     */
+    /** An empty stack the server sent into a hand, with the proof the client processes it at. */
     public void serverEmptiedHand(boolean offhand, int proof) {
-        emptied[offhand ? 1 : 0] = true;
         if (session == null
                 || !session.serverActive()
                 || session.offhand != offhand
-                || session.pressed && session.brokeAt == Long.MIN_VALUE
+                || session.brokeAt == Long.MIN_VALUE
                 || itemsMovedAt >= session.begun) return;
         long broke = session.brokeAt;
-        trace(() -> "the used item was gone, " + proof(proof));
+        trace(() -> "the used item broke at " + at(broke) + ", " + proof(proof));
         usesNothing = true;
-        emptyOffhand = offhand;
-        if (broke == Long.MIN_VALUE) {
-            session = null;
-            return;
-        }
+        brokenOffhand = offhand;
         if (session.awaitingStart()) {
             endUnstarted(broke, proof);
         } else if (session.paused()) {
@@ -870,10 +847,9 @@ public final class ServerItemUseView {
         }
     }
 
-    /** An item in an emptied hand: LivingEntity#updatingUsingItem stops the use of nothing. */
+    /** Another item in the hand of a broken one: LivingEntity#updatingUsingItem stops the use of nothing. */
     public void serverFilledHand(boolean offhand) {
-        emptied[offhand ? 1 : 0] = false;
-        if (emptyOffhand == offhand) usesNothing = false;
+        if (brokenOffhand == offhand) usesNothing = false;
     }
 
     /**
@@ -1165,7 +1141,6 @@ public final class ServerItemUseView {
         droppedTicks = null;
         lateEnd = null;
         usesNothing = false;
-        Arrays.fill(emptied, false);
         itemsMovedAt = Long.MIN_VALUE;
         answeredAt = answersFrom = answeredBefore = Long.MIN_VALUE;
         completionSentAt = Long.MIN_VALUE;
@@ -1185,7 +1160,7 @@ public final class ServerItemUseView {
     private void stopAtArrival(
             String cause, boolean mainHandOnly, long now, boolean lastTickMayBeLocal, boolean sentWhileUsing) {
         if (localUse != null && !(mainHandOnly && localUse.offhand)) localUse = null;
-        if (!(mainHandOnly && emptyOffhand)) usesNothing = false;
+        if (!(mainHandOnly && brokenOffhand)) usesNothing = false;
         int ended = 0;
         for (Candidate candidate : candidates) {
             if (!(mainHandOnly && candidate.offhand) && candidate.endedAt == Long.MIN_VALUE) {

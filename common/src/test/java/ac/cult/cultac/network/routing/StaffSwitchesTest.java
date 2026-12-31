@@ -307,6 +307,35 @@ class StaffSwitchesTest {
     }
 
     @Test
+    void aNetworkCommandAfterTheWebsitesValueDecidesAfterOneReload() throws Exception {
+        Server server = server("observe-only: false\n");
+        assertTrue(server.website(Map.of(OBSERVE, true)));
+        assertTrue(server.observeOnly);
+        assertEquals(1, server.reloads);
+        assertEquals(List.of(), server.kept());
+
+        clock.addAndGet(1000);
+        server.network("observe", "off");
+        assertFalse(server.observeOnly);
+        assertEquals(2, server.reloads);
+        assertEquals(List.of(OBSERVE), server.kept());
+
+        server.restart();
+        assertFalse(server.observeOnly);
+        assertEquals(2, server.reloads);
+        assertEquals(List.of(OBSERVE), server.kept());
+
+        clock.addAndGet(1000);
+        assertTrue(server.website(Map.of(OBSERVE, true, PAUSE, true)));
+        assertFalse(server.observeOnly, "another change of the website leaves staff's word");
+        assertTrue(server.website(Map.of(PAUSE, true)));
+        assertTrue(server.website(Map.of(OBSERVE, true, PAUSE, true)));
+        assertTrue(server.observeOnly, "the website set it anew");
+        assertEquals(List.of(), server.kept());
+        assertEquals(5, server.reloads);
+    }
+
+    @Test
     void aNetworkCommandFromBeforeTheWebsitesValueDecidesNothing() throws Exception {
         Server server = server("observe-only: false\n");
         server.network("observe", "on");
@@ -338,6 +367,56 @@ class StaffSwitchesTest {
         assertTrue(server.observeOnly);
         assertEquals(2, server.reloads, "the reload that read the file brought it");
         assertEquals(List.of(OBSERVE), server.kept());
+    }
+
+    @Test
+    void aNetworkCommandThatComesLateDecidesNothingEither() throws Exception {
+        Server server = server("observe-only: false\n");
+        long before = clock.getAndAdd(1000);
+        assertTrue(server.website(Map.of(OBSERVE, true)));
+        NetSettings.Record late = NetSettings.Record.of(
+                NetSettings.OBSERVE, NetSettings.OFF, "all", before, "Mod", new UUID(0, 2).toString());
+        server.service.netSettings().merge(List.of(late));
+        assertTrue(server.observeOnly);
+        assertTrue(server.value(OBSERVE));
+        assertEquals(1, server.reloads);
+
+        // As a generation of the plugin acts that has yet to hear of the website's value.
+        assertFalse(server.observeOnly(new NetSettings.Value(false, NetSettings.Source.RECORD, late))
+                .join());
+        assertTrue(server.observeOnly);
+        assertEquals(List.of(), server.kept());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void whatStaffWriteIntoConfigYmlDecidesWithAndWithoutNetworkCommands(boolean commands) throws Exception {
+        Server server = server("observe-only: false\ndormant: false\n", commands);
+        assertTrue(server.website(Map.of(OBSERVE, true, DORMANT, true)));
+        clock.addAndGet(1000);
+        server.edit(OBSERVE, true);
+        assertTrue(server.reload().join());
+        assertTrue(server.observeOnly);
+        clock.addAndGet(1000);
+        server.edit(OBSERVE, false);
+        assertTrue(server.reload().join());
+        assertFalse(server.observeOnly);
+        assertEquals(3, server.reloads);
+        assertEquals(List.of(OBSERVE), server.kept());
+        assertTrue(server.value(DORMANT));
+
+        clock.addAndGet(1000);
+        assertTrue(server.observe(true));
+        assertTrue(server.observeOnly);
+        clock.addAndGet(1000);
+        assertTrue(server.observe(false));
+        assertFalse(server.observeOnly);
+        clock.addAndGet(1000);
+        server.fails = true;
+        assertFalse(server.observe(true));
+        server.fails = false;
+        assertTrue(server.reload().join());
+        assertFalse(server.observeOnly);
     }
 
     @Test

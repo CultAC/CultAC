@@ -150,12 +150,14 @@ class MinimumChecksTest {
     /** Why staff's commands do not run for a player. */
     private enum Withheld {
         PAUSED,
-        IMMUNE;
+        IMMUNE,
+        OBSERVED;
 
         private void set(CultPlayer player, boolean on) {
             switch (this) {
                 case PAUSED -> when(player.isPunishmentsPaused()).thenReturn(on);
                 case IMMUNE -> when(player.isImmune()).thenReturn(on);
+                case OBSERVED -> when(player.isObserveOnly()).thenReturn(on);
             }
         }
     }

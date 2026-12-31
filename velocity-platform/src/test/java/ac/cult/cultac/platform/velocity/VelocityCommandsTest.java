@@ -23,6 +23,8 @@ import java.util.Optional;
 import java.util.concurrent.CompletionException;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.incendo.cloud.context.CommandContext;
+import org.incendo.cloud.context.CommandInput;
 import org.incendo.cloud.exception.CommandParseException;
 import org.incendo.cloud.suggestion.Suggestion;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +47,22 @@ class VelocityCommandsTest {
         when(proxy.getPlayer(anyString())).thenReturn(Optional.empty());
         when(proxy.getPlayer("Target")).thenReturn(Optional.of(nativePlayer));
         when(senders.wrap(nativePlayer)).thenReturn(target);
+    }
+
+    @Test
+    void unavailablePlayerIsANormalParseFailureForExecutionAndSuggestions() {
+        var parser = arguments.singlePlayerSelectorParser().parser();
+        for (boolean suggestions : List.of(false, true)) {
+            for (String name : List.of("proxyticks", "OfflinePlayer")) {
+                var context = new CommandContext<>(suggestions, sender, manager);
+                var result = assertDoesNotThrow(
+                        () -> parser.parseFuture(context, CommandInput.of(name)).join());
+                assertTrue(result.parsedValue().isEmpty());
+                assertEquals(
+                        "Player is not online: " + name,
+                        result.failure().orElseThrow().getMessage());
+            }
+        }
     }
 
     @Test
@@ -121,6 +139,26 @@ class VelocityCommandsTest {
             flags[42] = previousLog;
             loaderField.set(CultAPI.INSTANCE, previousLoader);
         }
+    }
+
+    @Test
+    void resetFlagDoesNotRequireAnExplicitPlayer() {
+        new CloudCommandService(() -> manager, arguments).registerCommands();
+        var selfContext = new CommandContext<>(sender, manager);
+        var selfCommand = manager.commandTree()
+                .parse(selfContext, CommandInput.of("grim debug proxyticks --reset"), Runnable::run)
+                .join();
+        assertNotNull(selfCommand);
+        assertTrue(selfCommand.components().stream()
+                .anyMatch(component -> component.name().equals("--reset")));
+        assertTrue(selfContext.optional("target").isEmpty());
+
+        var targetContext = new CommandContext<>(sender, manager);
+        assertNotNull(manager.commandTree()
+                .parse(targetContext, CommandInput.of("grim debug proxyticks Target --reset"), Runnable::run)
+                .join());
+        assertTrue(targetContext.flags().hasFlag("reset"));
+        assertTrue(targetContext.optional("target").isPresent());
     }
 
     @Test

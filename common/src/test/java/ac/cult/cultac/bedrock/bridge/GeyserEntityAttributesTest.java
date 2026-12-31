@@ -20,6 +20,20 @@ import org.junit.Test;
 
 public class GeyserEntityAttributesTest {
     @Test
+    public void remoteAttributesWaitForReceiptAndSpawnWithoutRequiringAMount() {
+        var harness = new Harness();
+        harness.capture(4, 0.35245588F);
+        assertTrue(harness.horse.bedrockAttributes.values().isEmpty());
+        harness.boundary();
+        assertTrue(harness.horse.bedrockAttributes.values().isEmpty());
+        harness.receipts.removeFirst().run();
+        assertTrue(harness.horse.bedrockAttributes.values().isEmpty());
+        harness.spawns.removeFirst().run();
+        assertEquals(0.35245588F, harness.horse.bedrockAttributes.movement().current(), 0);
+        assertTrue(harness.self.bedrockAttributes.values().isEmpty());
+    }
+
+    @Test
     public void separateActorsAndOmittedAttributesRemainIndependent() {
         var harness = new Harness();
         harness.capture(3, 0.14F);
@@ -29,6 +43,17 @@ public class GeyserEntityAttributesTest {
         harness.spawns.forEach(Runnable::run);
         assertEquals(0.14F, harness.self.bedrockAttributes.movement().current(), 0);
         assertEquals(0.35F, harness.horse.bedrockAttributes.movement().current(), 0);
+    }
+
+    @Test
+    public void entityIdReuseCannotReceiveAnOldRuntimeActorsAttributes() {
+        var harness = new Harness();
+        harness.capture(4, 0.35F);
+        harness.boundary();
+        harness.receipts.removeFirst().run();
+        harness.horse.bedrockRuntimeId = 5;
+        harness.spawns.removeFirst().run();
+        assertTrue(harness.horse.bedrockAttributes.values().isEmpty());
     }
 
     private static final class Harness {

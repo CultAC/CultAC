@@ -6,7 +6,7 @@
   "tookMillis" : 45,
   "reasons" : {
     "al:Timer" : "Use at most 100,000.",
-    "cmd:ban" : "op can't be run from here."
+    "cmd:ban" : "Start with ban."
   },
   "skipped" : [ ],
   "waiting" : { },

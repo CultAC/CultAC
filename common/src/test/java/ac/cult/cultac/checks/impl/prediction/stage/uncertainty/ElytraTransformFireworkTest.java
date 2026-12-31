@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -17,6 +18,7 @@ import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.BubbleColumnData;
+import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
@@ -62,6 +64,43 @@ class ElytraTransformFireworkTest {
         });
     }
 
+    /** TridentItem#releaseUsing pushes in Minecraft#handleKeybinds, after the rocket boosted the stored velocity. */
+    @Test
+    void aRiptidePushAddsToTheBoostedVelocity() {
+        withPlayer(player -> {
+            SimulationContext context = context(player);
+            when(context.getRiptideLevel()).thenReturn(3);
+            when(context.isRiptideReleaseCertain()).thenReturn(true);
+            when(context.getTrig()).thenReturn(new TrigHandler(player));
+            when(context.getWorldData().getCarriedOnGround()).thenReturn(DesyncStatus.FALSE);
+            PredVector boosted = boosted(player, VELOCITY, 1);
+            PredVector pushed = Riptide.release(player, context, List.of(boosted)).getFirst();
+            Vec3 push = pushed.subtract(boosted);
+
+            Vec3 end = glide(player, boosted.add(push));
+            assertClose(end, transform(player, context, pushed, end));
+            assertTrue(glide(player, VELOCITY.add(push)).distanceTo(end) > 0.5D);
+        });
+    }
+
+    /** A grounded release's Entity#move that consumes a stuck multiplier zeroes the boosted velocity. */
+    @Test
+    void aStuckRiptideLiftZeroesTheBoostedVelocity() {
+        withPlayer(player -> {
+            SimulationContext context = context(player);
+            when(context.getRiptideLevel()).thenReturn(3);
+            when(context.getRiptideLiftStuck()).thenReturn(new Vec3(0.25D, 0.05F, 0.25D));
+
+            Vec3 stopped = glide(player, Vec3.ZERO);
+            PredVector lifted = boosted(player, Vec3.ZERO, 1).withXYZ(0, 0, 0, "riptide lift");
+            Vec3 boosted = glide(player, boosted(player, Vec3.ZERO, 1));
+
+            Vec3 transformed = transform(player, context, lifted, boosted);
+            assertEquals(0.0D, stopped.distanceTo(transformed), 1.0E-5D);
+            assertTrue(boosted.distanceTo(transformed) > 0.5D);
+        });
+    }
+
     /**
      * LivingEntity#aiStep's bubble callbacks change the stored velocity before the rocket boosts it, so the boost
      * halves the column's push.
@@ -86,6 +125,19 @@ class ElytraTransformFireworkTest {
             assertClose(vanilla, transform(player, context, last, start, vanilla));
             Vec3 reordered = glide(player, boostedFirst);
             assertTrue(reordered.distanceTo(transform(player, context, last, start, reordered)) > 0.04D);
+        });
+    }
+
+    /** Mth#sin and Mth#cos read one table, so the glide leaves the table of every later tick as it was. */
+    @Test
+    void aGlideLeavesTheTrigTableUnchanged() {
+        withPlayer(player -> {
+            Vec3 end = glide(player, VELOCITY);
+            transform(player, new PredVector(VELOCITY), end);
+            assertTrue(player.isVanillaMath());
+
+            transform(player, boosted(player, VELOCITY, 1), end);
+            assertTrue(player.isVanillaMath());
         });
     }
 

@@ -10,7 +10,6 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.*;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.inventory.InventoryClick;
-import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 
 @CheckData(
@@ -27,7 +26,6 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
     @Override
     protected void onResume() {
         swings = 0;
-        overflow = false;
     }
 
     private boolean flagAction() {
@@ -38,7 +36,6 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
 
     private int swings;
     private boolean mainHand;
-    private boolean overflow;
 
     @Override
     public void onDecodedPacketReceive(PacketReceiveEvent event) {
@@ -47,20 +44,11 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
             if (player.serverSwingEcho.isEcho()) return;
             boolean main = swing.hand() == Hand.MAIN_HAND;
             if (swings > 0) {
-                // THROW drops the result after up to four bottles. On a sixth swing restore the
-                // original four-swing grouping so an excess prefix cannot hide a second group.
-                if (swings == 5) {
-                    for (int i = 0; i < 4; i++) flagAction();
-                    swings = 1;
-                    overflow = true;
-                }
-                if (main && mainHand && player.getInventory().hasHoneyResult()
-                        && (swings < 4 || !overflow && !player.canInstabuild
-                        && player.getInventory().menu.getSlot(0).getItem().getItem() == ItemTypes.HONEY_BLOCK)) {
+                // ResultSlot#onTake can drop one glass bottle per input before the single click arrives.
+                if (main && mainHand && swings < 4 && player.getInventory().hasHoneyResult()) {
                     swings++;
                     return;
                 }
-                overflow = true;
                 while (swings > 0) {
                     swings--;
                     flagAction();
@@ -70,22 +58,18 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
                 swings = 1;
                 mainHand = main;
             }
-        } else if ((swings > 0 || overflow) && !LegacyPacketEventSemantics.isAsync(event)) {
-            boolean allowThrow = !overflow;
-            overflow = false;
-            if (swings == 0) return;
+        } else if (swings > 0 && !LegacyPacketEventSemantics.isAsync(event)) {
             int count = swings;
             swings = 0;
-            if (event.getPacket() instanceof InventoryClick click && isDropClick(click, count, allowThrow)) return;
+            if (event.getPacket() instanceof InventoryClick click && isDropClick(click, count)) return;
             for (int i = 0; i < count; i++) flagAction();
         }
     }
 
-    private boolean isDropClick(InventoryClick click, int count, boolean allowThrow) {
+    private boolean isDropClick(InventoryClick click, int count) {
         if (click.slot() == 0 && (click.clickType() == WindowClickType.PICKUP
                 || click.clickType() == WindowClickType.QUICK_MOVE
-                || click.clickType() == WindowClickType.SWAP
-                || allowThrow && click.clickType() == WindowClickType.THROW) && player.getInventory().hasHoneyResult()) {
+                || click.clickType() == WindowClickType.SWAP) && player.getInventory().hasHoneyResult()) {
             int drops = player.getInventory().honeyResultDrops(click);
             if (drops > 0) return mainHand && count == drops;
         }

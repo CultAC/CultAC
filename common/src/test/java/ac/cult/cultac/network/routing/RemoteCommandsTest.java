@@ -9,12 +9,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.NetworkPlayer;
+import ac.cult.cultac.network.routing.NetworkPlatform.Holder;
 import ac.cult.cultac.network.routing.RemoteCommands.Commands;
 import ac.cult.cultac.network.routing.TestNetworks.Players;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.reload.api.HostContext;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +33,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.jetbrains.annotations.NotNull;
@@ -187,6 +196,66 @@ class RemoteCommandsTest {
         return new NetworkPlayer(ALICE, "Alice", instance, "lobby");
     }
 
+    /** The bodies of the {@code cmd} messages {@code service} receives. */
+    private static List<JsonObject> requests(NetworkService service) {
+        List<JsonObject> bodies = new CopyOnWriteArrayList<>();
+        service.on(RemoteCommands.CMD, envelope -> bodies.add(envelope.body()));
+        return bodies;
+    }
+
+    private static JsonObject done(String id, boolean ok, Component... output) {
+        JsonObject body = new JsonObject();
+        body.addProperty("id", id);
+        body.addProperty("ok", ok);
+        JsonArray lines = new JsonArray();
+        for (Component component : output) lines.add(GsonComponentSerializer.gson().serialize(component));
+        body.add("output", lines);
+        return body;
+    }
+
+    /** The envelopes published on {@code channel} as {@code type}. */
+    private List<JsonObject> envelopes(String channel, String type) {
+        List<JsonObject> envelopes = new ArrayList<>();
+        for (FakeBroker.Published message : broker.on(channel)) {
+            String text = message.text();
+            JsonObject envelope = JsonParser.parseString(text.substring(text.indexOf('.') + 1))
+                    .getAsJsonObject();
+            if (envelope.get("type").getAsString().equals(type)) envelopes.add(envelope);
+        }
+        return envelopes;
+    }
+
+    @Test
+    void aForwardedCommandRunsWhereThePlayerIsAndItsOutputComesBackInOrderWithItsClicks() {
+        Recorder here = new Recorder();
+        NetworkService a = started("p3", new Players(), here);
+        Recorder there = new Recorder();
+        Component clickable = Component.text("copy", NamedTextColor.AQUA)
+                .clickEvent(ClickEvent.copyToClipboard("abc"))
+                .hoverEvent(HoverEvent.showText(Component.text("hover")));
+        there.behaviour = (sender, line) -> {
+            sender.sendMessage(Component.text("first"));
+            sender.sendMessage("second");
+            sender.sendMessage(clickable);
+            return CompletableFuture.completedFuture(null);
+        };
+        started("p7", new Players().with(ALICE, "Alice"), there);
+
+        NetworkPlayer alice = a.locate("Alice").orElseThrow();
+        assertEquals("p7", alice.instance());
+        assertTrue(a.run(staff, LINE, alice).join());
+
+        assertTrue(here.lines.isEmpty());
+        assertEquals(List.of(LINE), there.lines);
+        RemoteCommandSource source = assertInstanceOf(RemoteCommandSource.class, there.senders.getFirst());
+        assertEquals("Mod", source.getName());
+        assertEquals(MOD, source.getUniqueId());
+        assertFalse(source.isConsole());
+        assertFalse(source.isPlayer());
+        assertEquals(List.of("first", "second", "copy"), staff.plain());
+        assertEquals(clickable, staff.heard.get(2));
+    }
+
     @Test
     void aPlayerWhoLeftBeforeTheCommandArrivedIsReportedGone() {
         NetworkService a = started("p3", new Players(), new Recorder());
@@ -247,6 +316,29 @@ class RemoteCommandsTest {
     }
 
     @Test
+    void relayedOutputStopsAtTwoHundredComponentsAndSaysItWasCut() {
+        NetworkService a = started("p3", new Players(), new Recorder());
+        Recorder there = new Recorder();
+        there.behaviour = (sender, line) -> {
+            for (int i = 0; i < 250; i++) sender.sendMessage(Component.text("line " + i));
+            return CompletableFuture.completedFuture(null);
+        };
+        started("p7", new Players().with(ALICE, "Alice"), there);
+        broker.published.clear();
+
+        assertTrue(a.run(staff, LINE, aliceOn("p7")).join());
+        List<String> heard = staff.plain();
+        assertEquals(RemoteCommands.MAX_COMPONENTS + 1, heard.size());
+        assertEquals("line 199", heard.get(RemoteCommands.MAX_COMPONENTS - 1));
+        assertTrue(heard.getLast().contains("was cut"), heard.getLast());
+        JsonObject done = envelopes(TestNetworks.channel("p3"), RemoteCommands.DONE)
+                .getFirst()
+                .getAsJsonObject("body");
+        assertEquals(RemoteCommands.MAX_COMPONENTS, done.getAsJsonArray("output").size());
+        assertTrue(done.get("cut").getAsBoolean());
+    }
+
+    @Test
     void relayedOutputStopsAtTwoHundredFiftySixKilobytes() {
         NetworkService a = started("p3", new Players(), new Recorder());
         Component big = Component.text("x".repeat(20_000));
@@ -264,6 +356,65 @@ class RemoteCommandsTest {
         int fits = RemoteCommands.MAX_OUTPUT_BYTES / size;
         assertEquals(fits + 1, staff.heard.size());
         assertTrue(staff.plain().getLast().contains("was cut"));
+    }
+
+    @Test
+    void theGenerationHoldingThePlayerAnswersAndElseOnlyTheCurrentOne() {
+        NetworkService a = started("p3", new Players(), new Recorder());
+        Map<String, Object> shared = new HashMap<>();
+        Players oldView = new Players().with(ALICE, "Alice");
+        Players newView = new Players().with(ALICE, "Alice");
+        Recorder oldCommands = new Recorder();
+        Recorder newCommands = new Recorder();
+        service("p7", oldView, host(shared, false), true, oldCommands).start();
+        service("p7", newView, host(shared, true), true, newCommands).start();
+
+        oldView.holders.put(ALICE, Holder.THIS);
+        newView.holders.put(ALICE, Holder.OTHER);
+        assertTrue(a.run(staff, LINE, aliceOn("p7")).join());
+        assertEquals(1, oldCommands.lines.size());
+        assertTrue(newCommands.lines.isEmpty());
+
+        oldView.holders.put(ALICE, Holder.NONE);
+        newView.holders.put(ALICE, Holder.NONE);
+        assertTrue(a.run(staff, LINE, aliceOn("p7")).join());
+        assertEquals(1, oldCommands.lines.size());
+        assertEquals(1, newCommands.lines.size());
+
+        oldView.holders.put(ALICE, Holder.OTHER);
+        newView.holders.put(ALICE, Holder.THIS);
+        assertTrue(a.run(staff, LINE, aliceOn("p7")).join());
+        assertEquals(1, oldCommands.lines.size());
+        assertEquals(2, newCommands.lines.size());
+        assertEquals(List.of("ran " + LINE, "ran " + LINE, "ran " + LINE), staff.plain());
+    }
+
+    @Test
+    void aRequestRunsOnceWhenThePlayerMovesToTheOtherGenerationBetweenTheirTurns() {
+        NetworkService a = started("p3", new Players(), new Recorder());
+        Map<String, Object> shared = new HashMap<>();
+        Players oldView = new Players().with(ALICE, "Alice");
+        Players newView = new Players().with(ALICE, "Alice");
+        oldView.holders.put(ALICE, Holder.THIS);
+        newView.holders.put(ALICE, Holder.OTHER);
+        Recorder oldCommands = new Recorder();
+        Recorder newCommands = new Recorder();
+        oldCommands.behaviour = (sender, line) -> {
+            oldView.holders.put(ALICE, Holder.OTHER);
+            newView.holders.put(ALICE, Holder.THIS);
+            sender.sendMessage(Component.text("ran " + line));
+            return CompletableFuture.completedFuture(null);
+        };
+        service("p7", oldView, host(shared, false), true, oldCommands).start();
+        service("p7", newView, host(shared, true), true, newCommands).start();
+        broker.published.clear();
+
+        assertTrue(a.run(staff, LINE, aliceOn("p7")).join());
+        assertEquals(List.of(LINE), oldCommands.lines);
+        assertTrue(newCommands.lines.isEmpty());
+        assertEquals(List.of("ran " + LINE), staff.plain());
+        assertEquals(
+                1, envelopes(TestNetworks.channel("p3"), RemoteCommands.DONE).size());
     }
 
     @Test
@@ -301,6 +452,36 @@ class RemoteCommandsTest {
         assertFalse(a.run(forwarded, LINE, aliceOn("p7")).join());
         assertTrue(forwarded.left());
         assertTrue(there.lines.isEmpty());
+    }
+
+    @Test
+    void theSenderGrantsTheCommandNodesItHoldsAndTheConsoleAllOfThem() {
+        NetworkService a = started("p3", new Players(), new Recorder());
+        NetworkService b = started("p7", new Players().with(ALICE, "Alice"), new Recorder());
+        List<JsonObject> requests = requests(b);
+
+        a.run(staff, LINE, aliceOn("p7")).join();
+        a.run(new Staff(true, Set.of()), LINE, aliceOn("p7")).join();
+
+        JsonObject player = requests.get(0);
+        assertEquals(List.of("cult.cloud.view", "cult.debug"), nodes(player.getAsJsonArray("granted")));
+        assertEquals(MOD.toString(), player.getAsJsonObject("sender").get("u").getAsString());
+        assertEquals("Mod", player.getAsJsonObject("sender").get("n").getAsString());
+        assertFalse(player.getAsJsonObject("sender").get("console").getAsBoolean());
+        assertEquals(ALICE.toString(), player.get("target").getAsString());
+        assertEquals(LINE, player.get("line").getAsString());
+
+        JsonObject console = requests.get(1);
+        assertEquals(
+                List.of("cult.cloud.view", "cult.consoledebug", "cult.debug", "cult.profile"),
+                nodes(console.getAsJsonArray("granted")));
+        assertTrue(console.getAsJsonObject("sender").get("console").getAsBoolean());
+    }
+
+    private static List<String> nodes(JsonArray granted) {
+        List<String> nodes = new ArrayList<>();
+        for (JsonElement node : granted) nodes.add(node.getAsString());
+        return nodes;
     }
 
     @Test
@@ -351,4 +532,5 @@ class RemoteCommandsTest {
         assertFalse(console.hasPermission("cult.consoledebug"));
         assertEquals("platform console", console.getNativeSender());
     }
+
 }

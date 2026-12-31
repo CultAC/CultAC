@@ -59,6 +59,17 @@ class ServerActionsTest {
     }
 
     @Test
+    void clearIsDroppedWhenTheConnectionCannotQueueIt() {
+        QueueEndpoint endpoint = new QueueEndpoint(false);
+        List<String> calls = new ArrayList<>();
+
+        actions().onMessage(session(endpoint, calls), new ClearActiveItem(ClearActiveItem.OFF_HAND, SHIELD));
+
+        assertEquals(List.of(), endpoint.queued);
+        assertEquals(List.of(), calls);
+    }
+
+    @Test
     void clearMatchesOnlyAUseOfTheSameTypeInTheSameHand() {
         var offhandShield = new ClearActiveItem(ClearActiveItem.OFF_HAND, SHIELD);
         var mainBread = new ClearActiveItem(ClearActiveItem.MAIN_HAND, "minecraft:bread");
@@ -90,14 +101,14 @@ class ServerActionsTest {
     }
 
     @Test
-    void aConsoleCommandThatThrewIsNotRefused() {
+    void consoleCommandsRunOnTheGlobalRegion() {
         RecordingScheduler scheduler = new RecordingScheduler();
-        QueueEndpoint endpoint = new QueueEndpoint(false);
+        BridgeSession session = session(new QueueEndpoint(false), new ArrayList<>());
 
-        actions(scheduler).onMessage(session(endpoint, new ArrayList<>()), new ConsoleExec(9, "say hi"));
-        scheduler.global.getFirst().run();
+        actions(scheduler).onMessage(session, new ConsoleExec(9, "say hi"));
 
-        assertEquals(List.of(), endpoint.sent, "without a server the dispatch throws");
+        assertEquals(1, scheduler.global.size());
+        assertEquals(List.of(), scheduler.player);
     }
 
     @Test

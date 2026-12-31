@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class GenerationManagerTest {
+    private static final String LOADER_VERSION = "2";
+
     @TempDir
     Path directory;
 
@@ -81,11 +83,11 @@ class GenerationManagerTest {
     }
 
     private static <T> T await(CompletionStage<T> stage) throws Exception {
-        return stage.toCompletableFuture().get(60, TimeUnit.SECONDS);
+        return stage.toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 
     private static void eventually(BooleanSupplier predicate) throws Exception {
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (!predicate.getAsBoolean() && System.nanoTime() < end) Thread.sleep(10);
         assertTrue(predicate.getAsBoolean());
     }
@@ -110,6 +112,20 @@ class GenerationManagerTest {
             pending.complete(null);
             eventually(() -> manager.status().size() == 5);
             assertTrue(events.indexOf("initial:disconnect:old") < events.indexOf("initial:close"));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void observeOnlyFollowsTheCurrentGeneration() throws Exception {
+        var manager = start();
+        try {
+            assertFalse(manager.isObserveOnly());
+            controls.put("observe-only:v2", true);
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            assertTrue(manager.isObserveOnly());
         } finally {
             await(manager.stop());
         }
@@ -220,25 +236,69 @@ class GenerationManagerTest {
     }
 
     @Test
-    void runtimeReleaseOfAPinnedUpstreamBeforeTranslatedHandoffEndsItsLease() throws Exception {
+    void refusedReleaseKeepsConnectionOnDrainingGeneration() throws Exception {
         var manager = start();
-        var cleanup = new CompletableFuture<Void>();
+        try {
+            manager.attach("player", null);
+            String initial = manager.ownerOf("player");
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            controls.put("keep:player", true);
+            assertFalse(manager.handoff("player", null));
+            assertEquals(initial, manager.ownerOf("player"));
+            assertFalse(events.stream().anyMatch(event -> event.contains(":adopt:")));
+            assertFalse(events.contains("initial:close"));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void translatedHandoffMovesBothPinnedTransportsAndUserTogether() throws Exception {
+        var manager = start();
         try {
             var uuid = UUID.randomUUID();
-            assertTrue(host("initial").pin("bedrock"));
+            manager.attach("bedrock", null);
             controls.put("upstream:java", "bedrock");
             manager.attach("java", uuid);
             artifact("v2.jar", "2", "v2", "paper");
             await(manager.update("v2.jar"));
-            host("initial").release("bedrock", cleanup);
-            assertFalse(manager.handoff("java", uuid));
-            cleanup.complete(null);
+            // Resolution is an admission fact, not a fresh UUID/channel lookup during transfer.
+            controls.remove("upstream:java");
+            assertTrue(manager.handoff("java", uuid));
+            assertEquals(manager.currentId(), manager.ownerOf("java"));
+            assertEquals(manager.currentId(), manager.ownerOf("bedrock"));
+            assertEquals(manager.currentId(), manager.user(uuid).owner());
+            eventually(() -> events.contains("initial:close"));
+            eventually(() -> manager.status().size() == 1);
+            assertTrue(manager.status().getFirst().contains("sessions=2"));
             await(manager.disconnect("java"));
-            eventually(() -> manager.ownerOf("bedrock") == null);
-            eventually(() -> events.contains("initial:close") && manager.status().size() == 1);
-            assertTrue(manager.status().getFirst().contains("sessions=0"));
+            assertEquals(manager.currentId(), manager.ownerOf("bedrock"));
+            await(manager.disconnect("bedrock"));
+            assertTrue(events.contains("v2:disconnect:bedrock"));
         } finally {
-            cleanup.complete(null);
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void pendingUpstreamDisconnectPreventsTranslatedHandoff() throws Exception {
+        var manager = start();
+        var pending = new CompletableFuture<Void>();
+        try {
+            manager.attach("bedrock", null);
+            controls.put("upstream:java", "bedrock");
+            manager.attach("java", null);
+            String initial = manager.ownerOf("java");
+            controls.put("disconnect:bedrock", pending);
+            manager.disconnect("bedrock");
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            assertFalse(manager.handoff("java", null));
+            assertEquals(initial, manager.ownerOf("java"));
+            assertFalse(events.contains("initial:release:java"));
+        } finally {
+            pending.complete(null);
             await(manager.stop());
         }
     }
@@ -265,6 +325,64 @@ class GenerationManagerTest {
     }
 
     @Test
+    void publicationDuringReleaseKeepsTheSelectedTargetOpenForBothTransports() throws Exception {
+        var manager = start();
+        var barrier = new CompletableFuture<Void>();
+        var entered = new CompletableFuture<Void>();
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            manager.attach("bedrock", null);
+            controls.put("upstream:java", "bedrock");
+            manager.attach("java", null);
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            String selected = manager.currentId();
+            controls.put("release:java", barrier);
+            controls.put("entered:release:java", entered);
+            var transfer = executor.submit(() -> manager.handoff("java", null));
+            entered.get(10, TimeUnit.SECONDS);
+            artifact("v3.jar", "3", "v3", "paper");
+            await(manager.update("v3.jar"));
+            assertFalse(events.contains("v2:close"));
+            assertTrue(manager.status(selected).contains("sessions=0"));
+            barrier.complete(null);
+            assertTrue(transfer.get(10, TimeUnit.SECONDS));
+            assertEquals(selected, manager.ownerOf("java"));
+            assertEquals(selected, manager.ownerOf("bedrock"));
+            await(manager.disconnect("java"));
+            await(manager.disconnect("bedrock"));
+            eventually(() -> events.contains("v2:close"));
+        } finally {
+            barrier.complete(null);
+            executor.shutdownNow();
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void hungStartIsFencedWithoutBlockingLaterUpdates() throws Exception {
+        var manager = start();
+        try {
+            manager.lifecycleTimeout(java.time.Duration.ofMillis(300));
+            var hung = new CompletableFuture<Void>();
+            controls.put("start:hung", hung);
+            artifact("hung.jar", "2", "hung", "paper");
+            var error = assertThrows(ExecutionException.class, () -> await(manager.update("hung.jar")));
+            assertTrue(error.getCause().getMessage().contains("did not finish start"));
+            artifact("next.jar", "3", "next", "paper");
+            await(manager.update("next.jar"));
+            manager.attach("player", null);
+            assertTrue(events.contains("next:attach:player"));
+            assertFalse(events.contains("hung:close"));
+            hung.complete(null);
+            eventually(() -> events.contains("hung:close"));
+            eventually(() -> manager.status().size() == 1);
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void hungSupersededDoesNotBlockLaterDeploymentsOrCloseUnderItsCallback() throws Exception {
         var manager = start();
         var release = new CompletableFuture<Void>();
@@ -275,8 +393,8 @@ class GenerationManagerTest {
             controls.put("entered:superseded:initial", entered);
             artifact("next.jar", "2", "next", "paper");
             var updating = manager.update("next.jar");
-            entered.get(60, TimeUnit.SECONDS);
-            assertTrue(updating.toCompletableFuture().get(60, TimeUnit.SECONDS).startsWith("Activated"));
+            entered.get(10, TimeUnit.SECONDS);
+            assertTrue(updating.toCompletableFuture().get(2, TimeUnit.SECONDS).startsWith("Activated"));
             artifact("later.jar", "3", "later", "paper");
             await(manager.update("later.jar"));
             manager.attach("player", null);
@@ -307,6 +425,88 @@ class GenerationManagerTest {
             stopping.complete(null);
             eventually(() -> manager.status().size() == 1);
             assertTrue(reports.stream().anyMatch(report -> report.startsWith("Unloaded")));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void descriptorVersionAndHashAreBothPartOfIdentity() throws Exception {
+        var manager = start();
+        try {
+            Path first = artifact("same-version.jar", "1.0", "different", "paper");
+            String identity =
+                    RuntimeArtifact.inspect(first, "paper", LOADER_VERSION).display();
+            assertTrue(await(manager.update("same-version.jar")).contains(identity));
+            int starts = (int) events.stream()
+                    .filter(event -> event.equals("different:start"))
+                    .count();
+            Files.copy(first, first.resolveSibling("duplicate.jar"));
+            assertTrue(await(manager.update("duplicate.jar")).startsWith("Already running"));
+            assertEquals(
+                    starts,
+                    events.stream()
+                            .filter(event -> event.equals("different:start"))
+                            .count());
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void externalBuildSymlinkIsSnapshottedAndSurvivesCleanup() throws Exception {
+        var manager = start();
+        try {
+            Path build = directory.resolve("build/CultAC-dev.jar");
+            Files.createDirectories(build.getParent());
+            Files.move(artifact("first.jar", "2", "first", "paper"), build);
+            Path link = directory.resolve("CultAC/updates/dev.jar");
+            Files.createSymbolicLink(link, build);
+            byte[] first = Files.readAllBytes(build);
+            await(manager.update("dev.jar"));
+            manager.attach("old", null);
+            var marker = new Properties();
+            try (var input = Files.newInputStream(directory.resolve("CultAC/runtime/current.properties"))) {
+                marker.load(input);
+            }
+            Path snapshot = directory.resolve("CultAC/runtime").resolve(marker.getProperty("artifact"));
+
+            Files.move(artifact("second.jar", "2", "second", "paper"), build, StandardCopyOption.REPLACE_EXISTING);
+            assertArrayEquals(first, Files.readAllBytes(snapshot));
+            await(manager.update("dev.jar"));
+            manager.attach("new", null);
+            assertTrue(events.contains("first:attach:old"));
+            assertTrue(events.contains("second:attach:new"));
+            assertFalse(events.contains("first:close"));
+            await(manager.disconnect("old"));
+            eventually(() -> events.contains("first:close"));
+
+            byte[] rebuilt = Files.readAllBytes(build);
+            PluginInstaller.cleanUpdates(link.getParent());
+            assertTrue(Files.isSymbolicLink(link));
+            assertEquals(build, link.toRealPath());
+            assertArrayEquals(rebuilt, Files.readAllBytes(build));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void explicitLoaderRevisionRejectsOnlyIncompatibleReleases() throws Exception {
+        var manager = start();
+        try {
+            Path incompatible = artifact("incompatible.jar", "2", "new", "paper");
+            String incompatibleVersion = Integer.toString(Integer.parseInt(LOADER_VERSION) + 1);
+            rewriteDescriptor(
+                    incompatible, "name: CultAC\nversion: '2'\ncult-loader-version: '" + incompatibleVersion + "'\n");
+            var error = assertThrows(ExecutionException.class, () -> await(manager.update("incompatible.jar")));
+            assertTrue(error.getCause().getMessage().contains("cult-loader-version " + incompatibleVersion));
+            manager.attach("original", null);
+            assertTrue(events.contains("initial:attach:original"));
+            artifact("compatible.jar", "2", "compatible-fix", "paper");
+            await(manager.update("compatible.jar"));
+            manager.attach("new", null);
+            assertTrue(events.contains("compatible-fix:attach:new"));
         } finally {
             await(manager.stop());
         }
@@ -384,6 +584,25 @@ class GenerationManagerTest {
     }
 
     @Test
+    void aReloadThatKeepsCountsReachesEveryLiveGeneration() throws Exception {
+        var manager = start();
+        try {
+            drainInitial(manager);
+            assertTrue(await(host("next").reloadKeepingCounts()));
+            assertEquals(
+                    List.of("initial:validate", "next:validate", "initial:keep:prepared", "next:keep:prepared"),
+                    events);
+            events.clear();
+            assertTrue(await(manager.reload(null)));
+            assertEquals(
+                    List.of("initial:validate", "next:validate", "initial:apply:prepared", "next:apply:prepared"),
+                    events);
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void settingsOneGenerationRefusesAreTakenBackInEveryOne() throws Exception {
         var manager = start();
         try {
@@ -428,6 +647,40 @@ class GenerationManagerTest {
     }
 
     @Test
+    void aReplacedGenerationIsToldOnceBeforeItDrains() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("pinned", null);
+            artifact("next.jar", "2", "next", "paper");
+            await(manager.update("next.jar"));
+            assertEquals(1, events.stream().filter("initial:superseded"::equals).count());
+            assertFalse(events.contains("initial:close"), "a pinned connection keeps the generation open");
+            assertTrue(events.indexOf("next:start") < events.indexOf("initial:superseded"));
+            await(manager.disconnect("pinned"));
+            eventually(() -> events.contains("initial:close"));
+            assertTrue(events.indexOf("initial:superseded") < events.indexOf("initial:close"));
+            assertFalse(events.contains("next:superseded"));
+        } finally {
+            await(manager.stop());
+        }
+        assertFalse(events.contains("next:superseded"), "stopping the host closes without superseding");
+    }
+
+    @Test
+    void aGenerationThatFailsToStepAsideStillDrains() throws Exception {
+        var manager = start();
+        try {
+            controls.put("superseded-fail:initial", true);
+            artifact("next.jar", "2", "next", "paper");
+            assertTrue(await(manager.update("next.jar")).startsWith("Activated"));
+            eventually(() -> events.contains("initial:close"));
+            assertTrue(reports.stream().anyMatch(line -> line.contains("failed to step aside")));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void aDuplicateUpdateSupersedesNothing() throws Exception {
         var manager = start();
         try {
@@ -468,6 +721,27 @@ class GenerationManagerTest {
                     await(host.installBuild(150, "dev", "Mod from p3")));
             assertEquals(List.of("150 dev Mod from p3"), installs);
             assertEquals(150L, await(host.latestBuild("dev")));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void downstreamUsesPinnedUpstreamAfterUpdate() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("dummy", null, true);
+            assertFalse(events.contains("initial:attach:dummy"));
+            manager.attach("upstream", null);
+            controls.put("upstream:downstream", "upstream");
+            artifact("new.jar", "2", "new", "paper");
+            await(manager.update("new.jar"));
+            manager.attach("downstream", null, true);
+            assertTrue(events.contains("initial:attach:downstream"));
+            await(manager.disconnect("upstream"));
+            assertFalse(events.contains("initial:close"));
+            await(manager.disconnect("downstream"));
+            eventually(() -> events.contains("initial:close"));
         } finally {
             await(manager.stop());
         }
@@ -543,6 +817,23 @@ class GenerationManagerTest {
             marker.load(input);
         }
         assertTrue(Files.exists(directory.resolve("CultAC/runtime").resolve(marker.getProperty("artifact"))));
+    }
+
+    @Test
+    void leftoverRuntimeIsIgnoredWhenThePluginBundlesAnotherRuntime() throws Exception {
+        stopAfterUpdateToV2();
+        Path generations = directory.resolve("CultAC/runtime/generations");
+        Files.createDirectories(generations.resolve("leftover"));
+        var restarted = start(artifact("installed.jar", "3", "installed", "paper"));
+        try {
+            restarted.attach("player", null);
+            assertTrue(events.contains("installed:attach:player"));
+            try (var homes = Files.list(generations)) {
+                assertEquals(1, homes.count());
+            }
+        } finally {
+            await(restarted.stop());
+        }
     }
 
     @Test
@@ -649,6 +940,51 @@ class GenerationManagerTest {
     }
 
     @Test
+    void aUserNamedAfterTheirConnectionWasUnboundIsNotKeptByTheRunningGeneration() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("gone", UUID.randomUUID());
+            controls.put("late:gone", true);
+            await(manager.disconnect("gone"));
+
+            assertEquals("initial", controls.get("late-name:gone"), "a late event still names the user");
+            controls.remove("late-handle:gone");
+            var user = (WeakReference<?>) controls.get("late-user:gone");
+            eventually(() -> {
+                System.gc();
+                return user.get() == null;
+            });
+            assertEquals(1, manager.status().size(), "the generation that made the handle still runs");
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void aHandleMadeAfterTheUnbindLetsGoOfItsGenerationOnceThatRetires() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("old", UUID.randomUUID());
+            controls.put("late:old", true);
+            @SuppressWarnings("unchecked")
+            var loader = (WeakReference<ClassLoader>) controls.get("loader:initial");
+            artifact("new.jar", "2", "new", "paper");
+            await(manager.update("new.jar"));
+            await(manager.disconnect("old"));
+            eventually(() -> manager.status().size() == 1);
+
+            var held = (GrimUser) controls.get("late-handle:old");
+            assertThrows(RuntimeException.class, held::getName);
+            eventually(() -> {
+                System.gc();
+                return loader.get() == null;
+            });
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void admittedConnectionKeepsItsOwnerWhenPublicationRacesWithAttach() throws Exception {
         var manager = start();
         var release = new CompletableFuture<Void>();
@@ -666,11 +1002,46 @@ class GenerationManagerTest {
                 await(manager.update("new.jar"));
                 assertFalse(events.contains("initial:close"));
                 release.complete(null);
-                attach.get(60, TimeUnit.SECONDS);
+                attach.get(5, TimeUnit.SECONDS);
                 await(manager.disconnect("racing"));
                 eventually(() -> events.contains("initial:close"));
             } finally {
                 release.complete(null);
+                await(manager.stop());
+            }
+        }
+    }
+
+    @Test
+    void retiredGenerationWaitsForApiCallAndAsynchronousCommand() throws Exception {
+        var manager = start();
+        var api = (GrimAbstractAPI) manager.publicApi();
+        var function = api.getFunction("fixture");
+        var entered = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>();
+        var command = new CompletableFuture<Void>();
+        controls.put("function:initial", release);
+        controls.put("entered:function:initial", entered);
+        controls.put("command:pending", command);
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            var call = threads.submit(() -> function.apply(null));
+            try {
+                await(entered);
+                var executed = manager.execute(null, "pending", null, false);
+                artifact("new.jar", "2", "new", "paper");
+                await(manager.update("new.jar"));
+                eventually(() -> manager.status().stream().anyMatch(line -> line.contains("STOPPING")));
+                assertFalse(events.contains("initial:close"));
+                release.complete(null);
+                assertEquals("initial", call.get(5, TimeUnit.SECONDS));
+                assertFalse(events.contains("initial:close"));
+                command.complete(null);
+                await(executed);
+                eventually(() -> events.contains("initial:close"));
+                assertThrows(RuntimeException.class, () -> function.apply(null));
+            } finally {
+                release.complete(null);
+                command.complete(null);
                 await(manager.stop());
             }
         }
@@ -715,6 +1086,36 @@ class GenerationManagerTest {
         eventually(() -> manager.status().stream().anyMatch(line -> line.contains("CLEANUP_FAILED")));
         assertFalse(reports.stream().anyMatch(line -> line.startsWith("Unloaded")));
         assertThrows(ExecutionException.class, () -> await(manager.stop()));
+    }
+
+    @Test
+    void stagingCleanupPreservesDirectoriesAndSymlinks() throws Exception {
+        Path updates = Files.createDirectory(directory.resolve("updates"));
+        Path target = Files.writeString(directory.resolve("target.jar"), "keep");
+        Files.createSymbolicLink(updates.resolve("linked.jar"), target);
+        Files.createDirectory(updates.resolve("nested"));
+        Files.writeString(updates.resolve("staged.jar"), "remove");
+        assertEquals(1, PluginInstaller.cleanUpdates(updates));
+        assertTrue(Files.isSymbolicLink(updates.resolve("linked.jar")));
+        assertTrue(Files.isDirectory(updates.resolve("nested")));
+        assertEquals("keep", Files.readString(target));
+    }
+
+    @Test
+    void failedConnectionCleanupStillReleasesTheSessionAndTheDrainingGenerationRetires() throws Exception {
+        var manager = start();
+        try {
+            manager.attach("failed", null);
+            artifact("new.jar", "2", "new", "paper");
+            await(manager.update("new.jar"));
+            controls.put("disconnect:failed", CompletableFuture.failedFuture(new IllegalStateException("fixture")));
+            assertThrows(ExecutionException.class, () -> await(manager.disconnect("failed")));
+            eventually(() -> manager.status().size() == 1);
+            assertTrue(events.contains("initial:close"));
+            assertTrue(reports.stream().anyMatch(line -> line.contains("session cleanup failed")));
+        } finally {
+            await(manager.stop());
+        }
     }
 
     @Test

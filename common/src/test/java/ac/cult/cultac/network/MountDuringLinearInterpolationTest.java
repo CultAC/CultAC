@@ -12,6 +12,7 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -38,6 +39,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 /**
@@ -79,6 +82,50 @@ class MountDuringLinearInterpolationTest {
         }
     }
 
+    /**
+     * The next interpolate carries the mount tick's travel into the target and leaves one step, so fromEntity reports
+     * the carried target; the last step lands on it, and the report after it is where the horse travels to.
+     */
+    @Test
+    void theTicksAfterTheMountFollowTheCarriedTarget() throws Exception {
+        try (var f = fixture()) {
+            Check offset = enabled(f, VehicleOffset.class);
+            Check simulation = enabled(f, OffsetHandler.class);
+            mountAndReport(f, true, TARGET);
+            Vec3 mounted = walked((float) SPEED);
+            Vec3 second = mounted.multiply(GROUND_FRICTION, GROUND_FRICTION, GROUND_FRICTION)
+                    .add(moveRelative((float) SPEED * 0.1F));
+            PredictionResult carried = f.rideTick(TARGET.add(mounted), true);
+
+            assertFalse(carried.hasFlag(VehicleOffset.class), describe(carried));
+            assertFalse(carried.hasFlag(OffsetHandler.class), describe(carried));
+
+            double air = 0.91F;
+            Vec3 third = second.multiply(air, air, air).add(walked((float) SPEED));
+            PredictionResult ended = f.rideTick(TARGET.add(mounted).add(second).add(third), true);
+
+            assertTrue(ended.getOffset() < 1.0E-5, describe(ended));
+            assertFalse(ended.hasFlag(VehicleOffset.class), describe(ended));
+            assertEquals(0, offset.violations, describe(ended));
+            assertEquals(0, simulation.violations, describe(ended));
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    /** A report off the target by 0.05 across the move is neither the target nor the horse's position: it flags. */
+    @Test
+    void aReportBesideTheTargetFlags() throws Exception {
+        try (var f = fixture()) {
+            Check offset = enabled(f, VehicleOffset.class);
+            double across = Math.hypot(STEP_X, STEP_Z);
+            Vec3 beside = TARGET.add(-STEP_Z / across * 0.05, 0, STEP_X / across * 0.05);
+            PredictionResult result = mountAndReport(f, true, beside);
+
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+            assertEquals(1, offset.violations, describe(result));
+        }
+    }
+
     /** The carried target holds the mount tick's ground travel once; a second tick of it is not the report. */
     @Test
     void aGroundSpeedTickAfterTheMountFlags() throws Exception {
@@ -89,6 +136,36 @@ class MountDuringLinearInterpolationTest {
             PredictionResult result = f.rideTick(TARGET.add(mounted).add(mounted), true);
 
             assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /**
+     * A recorded mount of a horse the server moves up a block: the horse holds no delta movement, so its first travel
+     * leaves it where the step put it inside the block, though its move reports the target a third or two thirds of a
+     * block higher. It then falls until a step ends on the block. {@code stepsBefore}: the steps it took before the
+     * client handled the mount.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void aHorseSteppedUpABlockTravelsFromItsOwnPosition(int stepsBefore) throws Exception {
+        try (var f = fixture()) {
+            Check offset = enabled(f, VehicleOffset.class);
+            Check simulation = enabled(f, OffsetHandler.class);
+            Check ground = enabled(f, VehicleGround.class);
+            Vec3 onBlock = mountMovedUp(f, stepsBefore);
+            PredictionResult result = null;
+            for (int tick = stepsBefore; tick < 2; tick++) {
+                result = f.rideTick(onBlock, false);
+                assertFalse(result.hasFlag(VehicleOffset.class), "step " + tick + " " + describe(result));
+                assertEquals(0, ground.violations, "step " + tick);
+            }
+            for (int tick = 0; tick < 2; tick++) {
+                result = f.rideTick(onBlock, true);
+                assertTrue(result.getOffset() < 1.0E-5, "landed " + tick + " " + describe(result));
+            }
+            assertEquals(0, ground.violations);
+            assertEquals(0, offset.violations);
+            assertEquals(0, simulation.violations);
         }
     }
 

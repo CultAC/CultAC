@@ -29,8 +29,6 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityInteraction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySpider;
-import ac.cult.cultac.utils.math.CultMath;
-import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import java.util.ArrayList;
 import java.util.List;
@@ -70,46 +68,9 @@ public final class ClientEntityQueries {
         if (player.gamemode != GameMode.SPECTATOR
                 && intersects(shape, new Box(local.minX, local.minY, local.minZ, local.maxX, local.maxY, local.maxZ)))
             return false;
-        var search = bounds(shape);
         return !any(
                 entity -> present(entity) && !spectator(entity) && blocksBuilding(entity),
-                (entity, box) -> intersects(shape, box) && searchesSectionOf(search, entity, box));
-    }
-
-    private static Box bounds(VoxelShape shape) {
-        double minX = Double.POSITIVE_INFINITY, minY = minX, minZ = minX;
-        double maxX = Double.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
-        for (Box box : shape.boxes()) {
-            minX = Math.min(minX, box.minX());
-            minY = Math.min(minY, box.minY());
-            minZ = Math.min(minZ, box.minZ());
-            maxX = Math.max(maxX, box.maxX());
-            maxY = Math.max(maxY, box.maxY());
-            maxZ = Math.max(maxZ, box.maxZ());
-        }
-        return new Box(minX, minY, minZ, maxX, maxY, maxZ);
-    }
-
-    /**
-     * EntitySectionStorage#forEachAccessibleNonEmptySection visits the sections within 2 blocks of the search, 4 below
-     * it and none above it, by the entity's position. An ender dragon's box reaches farther than that from its
-     * position. {@code box} holds the entity wherever the client may have it.
-     */
-    private boolean searchesSectionOf(Box search, PacketEntity entity, Box box) {
-        if (entity.type != EntityTypeIds.ENDER_DRAGON) return true;
-        double side = BoundingBoxSize.getWidth(player, entity) / 2.0;
-        double height = BoundingBoxSize.getHeight(player, entity);
-        return sectionWithin(box.minX() + side, box.maxX() - side, search.minX() - 2.0, search.maxX() + 2.0)
-                && sectionWithin(box.minY(), box.maxY() - height, search.minY() - 4.0, search.maxY())
-                && sectionWithin(box.minZ() + side, box.maxZ() - side, search.minZ() - 2.0, search.maxZ() + 2.0);
-    }
-
-    private static boolean sectionWithin(double from, double to, double min, double max) {
-        return section(to) >= section(min) && section(from) <= section(max);
-    }
-
-    private static int section(double coordinate) {
-        return CultMath.floor(coordinate) >> 4;
+                box -> intersects(shape, box));
     }
 
     public boolean hasMinecartIn(Box box) {

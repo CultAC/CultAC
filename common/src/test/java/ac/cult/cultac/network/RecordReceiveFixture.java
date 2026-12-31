@@ -78,7 +78,7 @@ final class RecordReceiveFixture implements AutoCloseable {
                 platform.getObservedProtocol() == null ? data : ProtocolData.load(ProtocolVersion.MODEL));
         manager.configureTransport(
                 runtime, () -> {}, () -> java.util.concurrent.CompletableFuture.completedFuture(null));
-        registrar = TestProtocolRuntime.share(manager.dispatcher());
+        registrar = manager.dispatcher();
         var routes = registrar;
         codec = new CodecFixture(runtime);
         channel.pipeline().addLast("splitter", new ChannelInboundHandlerAdapter());

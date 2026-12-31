@@ -8,6 +8,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.runner.TeleportGroundHold;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.PacketPlayerAbilities;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -15,15 +16,24 @@ import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerAbilities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.MovementEffect;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
+import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
+import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
+import ac.cult.cultac.utils.latency.PalettedSection;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.EnumSet;
 import java.util.List;
@@ -43,6 +53,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 class JavaSpectatorStuckSpeedTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
+    /** Player#getFlyingSpeed's input for one key, not sprinting. */
+    private static final double AIR_STEP = (double) 0.98F * 0.02F;
 
     private static final double GRAVITY = 0.08;
     private static final double DRAG = 0.98F;
@@ -53,8 +67,23 @@ class JavaSpectatorStuckSpeedTest {
     private static final double SLOWED_FALL = FALL * 0.05F;
 
     private static final double LAST_RISE = 0.24;
+    /** A last spectator move whose carry LivingEntity#aiStep zeroes, so the first survival move is the zero vector. */
+    private static final double HOVER_RISE = 0.004;
     private static final Vec3 IN_WEB = new Vec3(0.5, FLOOR_Y, 0.3);
     private static final Vec3 ROUND_START = new Vec3(0.5, FLOOR_Y + 14.5, 0.5);
+
+    /** Back in survival where it hovered, the client rises by 0.05 of the last spectator move's carry, then falls. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void theFirstSurvivalMoveIsSlowedByTheWeb(ClientVersion version) throws Exception {
+        try (var f = spectated(version, true)) {
+            survival(f);
+            double carry = LAST_RISE * 0.6;
+            Vec3 at = new Vec3(f.player.x, f.player.y + carry * 0.05F, f.player.z);
+            f.tick(at, false);
+            assertFallsFromRest(f, at);
+        }
+    }
 
     /** The accept tick's move is the zero vector, which spends the multiplier: the client then falls in full. */
     @ParameterizedTest
@@ -65,6 +94,22 @@ class JavaSpectatorStuckSpeedTest {
             f.teleport(ROUND_START, new RelativeFlag(0));
             f.tick(ROUND_START, false);
             assertFallsFromRest(f, ROUND_START);
+        }
+    }
+
+    /** The multiplier spent by the zero move after a teleport out of the web stays spent through spectator mode. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aMultiplierSpentBeforeSpectatingStaysSpent(ClientVersion version) throws Exception {
+        try (var f = standing(version, true)) {
+            f.teleport(ROUND_START, new RelativeFlag(0));
+            f.tick(ROUND_START, false);
+            spectate(f, ROUND_START, LAST_RISE);
+            survival(f);
+            f.input(FORWARD);
+            f.teleport(ROUND_START, new RelativeFlag(0));
+            PredictionResult walked = f.tick(ROUND_START.add(0, 0, AIR_STEP), false);
+            assertTrue(walked.getOffset() < 1.0E-5, JavaTickFixture.describe(walked));
         }
     }
 
@@ -100,6 +145,52 @@ class JavaSpectatorStuckSpeedTest {
                     return at;
                 },
                 (FALL - GRAVITY) * DRAG);
+    }
+
+    /** Without a teleport the zero survival move spends the multiplier and no later tick may be slowed. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aSlowedFallAfterAZeroMoveWithoutATeleportFlags(ClientVersion version) throws Exception {
+        assertOnlyTheFullFallIsClean(
+                () -> standing(version, true),
+                f -> {
+                    spectate(f, IN_WEB, HOVER_RISE);
+                    survival(f);
+                    Vec3 at = new Vec3(f.player.x, f.player.y, f.player.z);
+                    f.tick(at, false);
+                    // The offset shows that the engine followed the client.
+                    for (double velocity : new double[] {FALL, (FALL - GRAVITY) * DRAG}) {
+                        at = at.add(0, velocity, 0);
+                        PredictionResult fallen = f.tick(at, false);
+                        assertTrue(fallen.getOffset() < 1.0E-5, JavaTickFixture.describe(fallen));
+                    }
+                    return at;
+                },
+                ((FALL - GRAVITY) * DRAG - GRAVITY) * DRAG);
+    }
+
+    /** A correction's accept tick is judged as any other, so its zero move spends the multiplier. */
+    @ParameterizedTest
+    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aSlowedFallAfterACorrectionFlags(ClientVersion version) throws Exception {
+        assertOnlyTheFullFallIsClean(
+                () -> spectated(version, true),
+                f -> {
+                    survival(f);
+                    f.player.getSetbackTeleportUtil()
+                            .javaTeleports()
+                            .addSentCorrection(
+                                    ROUND_START,
+                                    Vec3.ZERO,
+                                    f.player.sendTrailingTransaction(),
+                                    new RelativeFlag(0),
+                                    1000,
+                                    false);
+                    acceptPending(f);
+                    f.tick(ROUND_START, false);
+                    return ROUND_START;
+                },
+                FALL);
     }
 
     /** A first fall of 0.05 of the usual one without a web before the spectator mode flags. */
@@ -146,6 +237,82 @@ class JavaSpectatorStuckSpeedTest {
             f.tick(at, false);
             assertFallsFromRest(f, at);
         }
+    }
+
+    /** The two falls after a teleport back: the full one, and the scaled one of a client that skips a zero move. */
+    @ParameterizedTest
+    @MethodSource("versionsAndBlocks")
+    void theFallAfterATeleportIsFullOrScaledByTheBlock(ClientVersion version, StuckBlock block) throws Exception {
+        try (var f = block.spectated(version)) {
+            assertFallsFromRest(f, zeroMoveAtTheRoundStart(f));
+        }
+        try (var f = block.spectated(version)) {
+            Vec3 at = zeroMoveAtTheRoundStart(f).add(0, FALL * block.vertical, 0);
+            PredictionResult scaled = f.tick(at, false);
+            assertTrue(JavaTickFixture.exact(scaled), JavaTickFixture.describe(scaled));
+            assertFallsFromRest(f, at);
+        }
+    }
+
+    private enum WebArrives {
+        AS_A_BLOCK,
+        IN_A_COLUMN
+    }
+
+    /** Entity#isAffectedByBlocks is false with noPhysics, so a web arriving around a spectator sets none. */
+    @ParameterizedTest
+    @MethodSource("versionsAndWebs")
+    void aWebArrivingAroundASpectatorSlowsNothing(ClientVersion version, WebArrives arrives) throws Exception {
+        assertOnlyTheFullFallIsClean(
+                () -> standing(version, false),
+                f -> {
+                    spectate(f, IN_WEB, LAST_RISE);
+                    gameMode(f, GameMode.SURVIVAL);
+                    abilities(f, false);
+                    Vec3 at = new Vec3(f.player.x, f.player.y, f.player.z);
+                    double velocity = LAST_RISE * 0.6;
+                    // The offset shows that the engine followed the client.
+                    for (int tick = 0; tick < 3; tick++) {
+                        at = at.add(0, velocity, 0);
+                        f.tick(at, false);
+                        velocity = (velocity - GRAVITY) * DRAG;
+                    }
+                    BlockPos web = new BlockPos(0, CultMath.floor(at.y), 0);
+                    int proof = f.player.lastTransactionReceived.get();
+                    if (arrives == WebArrives.IN_A_COLUMN) proof = columnWithWeb(f, web);
+                    else web(f, web);
+                    at = at.add(0, velocity, 0);
+                    PredictionResult fallen = f.tick(at, false);
+                    assertTrue(JavaTickFixture.exact(fallen), JavaTickFixture.describe(fallen));
+                    f.pongThrough(proof);
+                    playerInfoMode(f, GameMode.SURVIVAL);
+                    return at;
+                },
+                fallAfter(LAST_RISE * 0.6, 4),
+                1);
+    }
+
+    /** The velocity {@code ticks} ticks of LivingEntity#travel's fall after {@code velocity}. */
+    private static double fallAfter(double velocity, int ticks) {
+        for (int tick = 0; tick < ticks; tick++) velocity = (velocity - GRAVITY) * DRAG;
+        return velocity;
+    }
+
+    private static Stream<Arguments> versionsAndWebs() {
+        return Stream.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)
+                .flatMap(version -> Stream.of(WebArrives.values()).map(web -> Arguments.of(version, web)));
+    }
+
+    /** The column at the origin, empty but for a cobweb at {@code at}, sent and not yet handled. Returns its proof. */
+    private static int columnWithWeb(JavaTickFixture f, BlockPos at) {
+        CompensatedWorld world = f.player.compensatedWorld;
+        PalettedSection states = PalettedSection.blocks();
+        states.getAndSet(CachedChunk.index(at.getX(), at.getY() & 15, at.getZ()), BlockIds.COBWEB.defaultState());
+        CachedSection[] sections = new CachedSection[16];
+        sections[(at.getY() - world.getMinHeight()) >> 4] = CachedSection.received(states, 1, 0);
+        int proof = f.player.sendTrailingTransaction();
+        world.addToCache(new CachedChunk(sections, proof), "minecraft:overworld", proof, 0, 0);
+        return proof;
     }
 
     /** Survival, the teleport to the round's start and its zero move. */
@@ -197,6 +364,24 @@ class JavaSpectatorStuckSpeedTest {
         }
     }
 
+    /** ClientPacketListener#handleMovePlayer answers each pending teleport, in order, with the position it took. */
+    private static void acceptPending(JavaTickFixture f) {
+        TeleportData pending;
+        while ((pending = f.player.getSetbackTeleportUtil().pendingTeleports.peek()) != null) {
+            f.pongThrough(pending.getTransaction());
+            Vec3 at = pending.getLocation();
+            var packet = new ServerboundAcceptTeleportation(
+                    pending.getTeleportId(),
+                    new Vec3d(at.x, at.y, at.z),
+                    pending.getFinalYaw(),
+                    pending.getFinalPitch());
+            new PacketServerTeleport()
+                    .onAcceptTeleportation(f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet), f.player, packet);
+            assertTrue(f.player.getSetbackTeleportUtil().pendingTeleports.peek() != pending, "not accepted: " + at);
+        }
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
     /** The offset shows that the engine followed the client. */
     private static void assertFallsFromRest(JavaTickFixture f, Vec3 at) {
         double velocity = FALL;
@@ -239,6 +424,10 @@ class JavaSpectatorStuckSpeedTest {
         PredictionResult stood = f.tick(IN_WEB, true);
         assertTrue(JavaTickFixture.exact(stood), JavaTickFixture.describe(stood));
         return f;
+    }
+
+    private static void web(JavaTickFixture f, BlockPos at) {
+        f.player.compensatedWorld.updateBlock(at, BlockIds.COBWEB.defaultState());
     }
 
     private static void spectate(JavaTickFixture f, Vec3 at, double lastRise) {

@@ -180,10 +180,6 @@ public class SimulationContext implements DebugText.Recordable {
     Pose pose;
     float scale;
 
-    /** The minecraft:gravity of the entity that travels, zero without gravity. */
-    @Setter
-    double gravity;
-
     /**
      * Whether the client may hold, beside {@link #pose}, the pose Player#updatePlayerPose leaves out of the swim: the
      * last Entity#updateSwimming may have ended the swim that pose was taken from.
@@ -917,7 +913,6 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", lastTickMainSupportingBlockData=").append(lastTickMainSupportingBlockData);
         sb.append(", pose=").append(pose);
         sb.append(", scale=").append(scale);
-        sb.append(", gravity=").append(gravity);
         sb.append(", poseMayBeOutOfSwim=").append(poseMayBeOutOfSwim);
         sb.append(", poseOutOfSwim=").append(poseOutOfSwim);
         sb.append(", rootClientVelocityAtPrediction=").append(rootClientVelocityAtPrediction);

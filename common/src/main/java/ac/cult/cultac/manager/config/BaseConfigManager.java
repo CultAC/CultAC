@@ -184,7 +184,7 @@ public class BaseConfigManager {
 
         observeOnly = config.getBooleanElse(OBSERVE_ONLY_KEY, false);
         if (observeOnly) {
-            LogUtil.info("Observe-only mode: checks flag and alert; nothing changes the gameplay");
+            LogUtil.info("Observe-only mode: checks flag and alert; nothing acts on the player or their packets");
         }
         if (reloading && observeOnly != wasObserveOnly) {
             LogUtil.info(

@@ -43,6 +43,65 @@ class PassengerVehicleCorrectionTest {
     private static final Vec3 BOAT_AT = new Vec3(.5, FLOOR_Y, .5);
     private static final Vec3 NEXT_BOAT_AT = new Vec3(3.5, FLOOR_Y, .5);
 
+    @Test
+    void aCorrectionOfAVehicleAnotherPassengerDrivesEndsUnanswered() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, DRIVER, f.player.entityID);
+            readSilently(f);
+            correct(f);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+
+            readSilently(f);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            driverLeaves(f, BOAT, BOAT_AT);
+        }
+    }
+
+    /** The client still drives the first boat when the correction is written, behind the hop onto the second. */
+    @Test
+    void aCorrectionBehindAHopToASecondSeatEndsUnanswered() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, f.player.entityID);
+            answerMoves(f);
+            passengers(f, BOAT);
+            passengers(f, NEXT_BOAT, DRIVER, f.player.entityID);
+            correct(f);
+
+            readSilently(f);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            driverLeaves(f, NEXT_BOAT, NEXT_BOAT_AT);
+        }
+    }
+
+    /** Behind a hop to the driver's seat the client answers the correction, for the boat it then drives. */
+    @Test
+    void aCorrectionBehindAHopToTheDriversSeatIsAnsweredFromThatBoat() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, f.player.entityID);
+            answerMoves(f);
+            passengers(f, BOAT);
+            passengers(f, NEXT_BOAT, f.player.entityID);
+            correct(f);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            answerMoves(f);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertFalse(tickMove(f, NEXT_BOAT_AT).isCancelled());
+        }
+    }
+
+    @Test
+    void aDriverThatIgnoresItsCorrectionStaysWithheld() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, f.player.entityID);
+            answerMoves(f);
+            correct(f);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertTrue(tickMove(f, BOAT_AT).isCancelled());
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
     /** The client reads the correction, then the hop behind it, and answers in that order. */
     @Test
     void aCorrectionBeforeAHopIsAnsweredFromTheOldBoat() throws Exception {
@@ -54,6 +113,26 @@ class PassengerVehicleCorrectionTest {
             answerMoves(f);
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
             assertFalse(tickMove(f, NEXT_BOAT_AT).isCancelled());
+        }
+    }
+
+    @Test
+    void aCorrectionIgnoredAcrossAHopMovesNoOtherBoat() throws Exception {
+        try (var f = client()) {
+            ignoreCorrectionAcrossAHop(f, f.player.entityID);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(tickMove(f, NEXT_BOAT_AT).isCancelled());
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    @Test
+    void aCorrectionIgnoredAcrossAHopToASecondSeatStaysPending() throws Exception {
+        try (var f = client()) {
+            ignoreCorrectionAcrossAHop(f, DRIVER, f.player.entityID);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
         }
     }
 
@@ -150,6 +229,17 @@ class PassengerVehicleCorrectionTest {
         var event = f.event(ServerboundPackets.PONG, packet);
         event.setAcceptedTransactionResponse(true);
         check.onPong(event, f.player, packet);
+    }
+
+    @Test
+    void aPassengersCorrectionWithholdsItsMovesUntilThePingBehindIt() throws Exception {
+        try (var f = client()) {
+            passengers(f, BOAT, DRIVER, f.player.entityID);
+            readSilently(f);
+            correct(f);
+            f.pongThrough(f.player.lastTransactionSent.get() - 1);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
     }
 
     /** The driver leaves, the player moves up, and from then on the boat moves with it. */

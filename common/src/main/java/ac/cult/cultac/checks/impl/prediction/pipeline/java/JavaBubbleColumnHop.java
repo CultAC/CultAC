@@ -7,85 +7,47 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.blockplace.ClientEntityQueries;
 import ac.cult.cultac.utils.data.CollideAxisData.CollideResult;
-import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.Collisions;
-import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 
 /** LivingEntity#jumpOutOfFluid runs after water drag, before the column callbacks of applyEffectsFromBlocks. */
 final class JavaBubbleColumnHop {
     private JavaBubbleColumnHop() {}
 
-    /** POSSIBLE where only a velocity the move may have started from, or a swim that may have ended, meets the wall. */
-    enum Wall { MISSED, POSSIBLE, HIT }
-
-    static Wall wall(
+    static boolean hitsWall(
             CultPlayer player, PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity, boolean probeHop) {
         var context = result.getSimulationContext();
         var world = context.getWorldData();
         if (scan == null
                 || !probeHop && (!scan.callbacks() || !world.getBubbleColumn().hasBubbleColumn())
-                || context.getVehicle() == null && player.isFlying
+                || context.getVehicle() != null
+                || player.isFlying
                 || world.getInWater() != DesyncStatus.TRUE
-                || !result.getCollideAxisData().couldCollideHorizontally()) return Wall.MISSED;
-        if (context.getVehicle() != null) {
-            // MovementModifiers tries both rises where the float is uncertain.
-            boolean hits = hopsOutOfFluid(context.getVehicle())
-                    && world.isCanFloatWhileRidden() == world.isCouldFloatWhileRidden()
-                    && hitsWall(
-                            result,
-                            scan,
-                            velocity,
-                            result.getValidMovements().getClosestTrace().preCollisionMovement());
-            return hits ? Wall.HIT : Wall.MISSED;
-        }
+                || !result.getCollideAxisData().couldCollideHorizontally()) return false;
         if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
                 && !context.getKeys().jump()
-                && !world.isSwimming()) return Wall.MISSED;
+                && !world.isSwimming()) return false;
 
         // Reconstruct a movement the wall actually shortened by Mth.equal's threshold.
-        var inputs = world.isSwimming()
-                ? ReportedKeyInput.swimmingTravelInputs(player, result)
-                : ReportedKeyInput.wadingTravelInputs(player, result);
-        if (inputs == null) return Wall.MISSED;
-        boolean swimKnown = !world.isSwimMayHaveEnded();
-        if (!swimKnown) {
-            var wading = ReportedKeyInput.wadingTravelInputs(player, result);
-            if (wading != null) inputs.addAll(wading);
-        }
+        var inputs = ReportedKeyInput.liquidTravelInputs(player, context, result.getInitialStartingVel());
+        // LocalPlayer#aiStep cannot crouch where even that pose doesn't fit. In water
+        // Entity#isVisuallyCrawling is false, so modifyInput uses the same keys as a swimmer.
+        Vec3 start = context.getStart();
+        if (inputs == null
+                && !player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, start.x, start.y, start.z))
+            inputs = ReportedKeyInput.swimmingTravelInputs(player, result);
+        if (inputs == null) return false;
         var trace = result.getValidMovements().getClosestTrace();
         Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(context);
-        var realities = result.getRealities();
-        var wall = Wall.MISSED;
-        for (Vec3 input : inputs) {
-            if (hitsWall(result, scan, velocity, trace.preCollisionMovement().add(input.multiply(stuck)))) {
-                if (swimKnown) return Wall.HIT;
-                wall = Wall.POSSIBLE;
-            }
-            for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
-                Vec3 carried = realities.get(i).getInitialStartingVel();
-                if (carried != null && hitsWall(result, scan, velocity, carried.add(input).multiply(stuck)))
-                    wall = Wall.POSSIBLE;
-            }
-        }
-        return wall;
-    }
-
-    /** AbstractNautilus#travelInWater, HappyGhast#travel and AbstractBoat never run LivingEntity#jumpOutOfFluid. */
-    private static boolean hopsOutOfFluid(PacketEntity vehicle) {
-        return !EntityTypeUtil.isBoat(vehicle.type)
-                && !(vehicle instanceof PacketEntityNautilus)
-                && !(vehicle instanceof PacketEntityHappyGhast);
-    }
-
-    private static boolean hitsWall(
-            PredictionResult result, JavaInsideBlockEffects.Scan scan, Vec3 velocity, Vec3 attempted) {
         var axes = result.getCollideAxisData();
-        return velocity.x == 0 && clipped(axes.getX(), attempted.x, scan.movement().x)
-                || velocity.z == 0 && clipped(axes.getZ(), attempted.z, scan.movement().z);
+        for (Vec3 input : inputs) {
+            Vec3 attempted = trace.preCollisionMovement().add(input.multiply(stuck));
+            if (velocity.x == 0 && clipped(axes.getX(), attempted.x, scan.movement().x)
+                    || velocity.z == 0 && clipped(axes.getZ(), attempted.z, scan.movement().z)) return true;
+        }
+        return false;
     }
 
     private static boolean clipped(CollideResult axis, double attempted, double moved) {

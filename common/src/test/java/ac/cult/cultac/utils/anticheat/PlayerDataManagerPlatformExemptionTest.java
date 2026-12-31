@@ -69,6 +69,20 @@ class PlayerDataManagerPlatformExemptionTest {
         assertTrue(manager.shouldCheck(bedrock));
     }
 
+    /** A connection exempted by its edition stays unchecked until it reconnects, like a permission exemption. */
+    @Test
+    void exemptionTurnedOnReachesConnectedPlayersAndLastsForTheConnection() throws ReflectiveOperationException {
+        User java = join(javaUuid());
+        User bedrock = join(bedrockUuid());
+        exempt(true, false);
+        assertTrue(manager.shouldCheck(java));
+        assertFalse(manager.shouldCheck(bedrock));
+        exempt(false, false);
+        assertFalse(manager.shouldCheck(bedrock));
+        assertTrue(manager.clearExemptions(bedrock));
+        assertTrue(manager.shouldCheck(bedrock));
+    }
+
     private User join(UUID uuid) {
         User user = TestUsers.create(new User.Profile(uuid, "exempt" + users.size()), new EmbeddedChannel());
         users.add(user);

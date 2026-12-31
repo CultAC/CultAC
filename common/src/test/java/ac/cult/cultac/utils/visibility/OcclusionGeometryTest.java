@@ -13,11 +13,71 @@ class OcclusionGeometryTest {
     private static final SimpleCollisionBox TARGET = box(-1, -1, 4, 1, 1, 5);
 
     @Test
+    void nearerWallCoversTargetButWallBehindItDoesNot() {
+        assertTrue(OcclusionGeometry.fullyOccluded(EYE, TARGET, List.of(box(-2, -2, 2, 2, 2, 3))));
+        assertFalse(OcclusionGeometry.fullyOccluded(EYE, TARGET, List.of(box(-2, -2, 6, 2, 2, 7))));
+    }
+
+    @Test
+    void multiplePartialShadowsMustJointlyCoverTheTarget() {
+        var left = box(-1, -1, 2, 0, 1, 3);
+        var right = box(0, -1, 2, 1, 1, 3);
+        assertFalse(OcclusionGeometry.fullyOccluded(EYE, TARGET, List.of(left)));
+        assertFalse(OcclusionGeometry.fullyOccluded(EYE, TARGET, List.of(right)));
+        assertTrue(OcclusionGeometry.fullyOccluded(EYE, TARGET, List.of(left, right)));
+    }
+
+    @Test
+    void arbitrarilySmallPositiveOpeningRemainsVisible() {
+        double slit = Math.scalb(1.0, -45);
+        assertFalse(OcclusionGeometry.fullyOccluded(
+                EYE, TARGET, List.of(box(-1, -1, 2, -slit, 1, 3), box(slit, -1, 2, 1, 1, 3))));
+    }
+
+    @Test
+    void cameraPlaneCrossingDoesNotDiscardOccludersOrTargets() {
+        assertTrue(OcclusionGeometry.fullyOccluded(EYE, TARGET, List.of(box(-2, -2, -1, 2, 2, 3))));
+        var wideTarget = box(1, -100, -1, 2, 1, 1);
+        assertFalse(OcclusionGeometry.fullyOccluded(EYE, wideTarget, List.of()));
+        assertTrue(OcclusionGeometry.fullyOccluded(EYE, wideTarget, List.of(box(.5, -100, -2, .75, 100, 2))));
+    }
+
+    @Test
+    void touchingAnOccluderDoesNotBlockRaysLeavingItsSurface() {
+        assertFalse(OcclusionGeometry.fullyOccluded(EYE, TARGET, List.of(box(-1, -1, -1, 1, 1, 0))));
+        assertTrue(OcclusionGeometry.fullyOccluded(EYE, TARGET, List.of(box(-1, -1, 0, 1, 1, 1))));
+    }
+
+    @Test
     void claimedBackFaceHasNoVisiblePointsEvenWithoutAWall() {
         assertFalse(OcclusionGeometry.visiblePoints(EYE, TARGET, Direction.NORTH, List.of())
                 .isEmpty());
         assertTrue(OcclusionGeometry.visiblePoints(EYE, TARGET, Direction.SOUTH, List.of())
                 .isEmpty());
+    }
+
+    @Test
+    void exactClippingPreservesAVisibleLineAndPoint() {
+        var line = ConvexRegion.rectangle(q(0), q(0), q(1), q(1))
+                .clip(new ConvexRegion.HalfPlane(q(1), q(0), q(0), false));
+        assertNotNull(line);
+        var point = line.clip(new ConvexRegion.HalfPlane(q(0), q(1), q(0), false));
+        assertNotNull(point);
+        assertNull(point.clip(new ConvexRegion.HalfPlane(q(1), q(0), q(0), true)));
+    }
+
+    @Test
+    void translationAndNegativeAxisViewsPreserveCoverage() {
+        for (double offset : new double[] {-30_000_000, -100, 0, 100, 30_000_000}) {
+            var eye = new Vec3(offset, offset, offset);
+            var target = box(offset - 5, offset - 1, offset - 1, offset - 4, offset + 1, offset + 1);
+            var wall = box(offset - 3, offset - 2, offset - 2, offset - 2, offset + 2, offset + 2);
+            assertTrue(OcclusionGeometry.fullyOccluded(eye, target, List.of(wall)));
+        }
+    }
+
+    private static ExactFraction q(double value) {
+        return ExactFraction.of(value);
     }
 
     @Test

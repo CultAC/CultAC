@@ -20,7 +20,6 @@ public final class ClientSwimState {
     private boolean flewLastTick;
     private boolean mayHaveEnded;
     private boolean swumByServer;
-    private int ticksOutOfWater;
     private @Nullable Pose poseOutOfSwim;
 
     /** Entity shared flag 4 from self entity data, applied by its bundled proof. */
@@ -39,16 +38,6 @@ public final class ClientSwimState {
         this.swumByServer = false;
         this.flewLastTick = flying;
         this.poseOutOfSwim = null;
-    }
-
-    /** Counts the client's ticks out of the water since it was last in it. */
-    public void onWater(boolean dry) {
-        ticksOutOfWater = dry ? ticksOutOfWater + 1 : 0;
-    }
-
-    /** The client ticks since the player was last in water. */
-    public int ticksOutOfWater() {
-        return ticksOutOfWater;
     }
 
     /**

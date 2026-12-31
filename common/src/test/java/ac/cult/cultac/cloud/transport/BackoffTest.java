@@ -1,137 +1,58 @@
 package ac.cult.cultac.cloud.transport;
 
-import static ac.cult.cultac.cloud.transport.ConnectionFixture.settings;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.cloud.CloudSettings;
-import ac.cult.cultac.cloud.transport.ConnectionFixture.Globals;
-import ac.cult.cultac.cloud.transport.ConnectionFixture.Receiver;
-import io.netty.handler.codec.http.HttpResponseStatus;
-import java.net.http.HttpHeaders;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
+/**
+ * A socket the service closes soon after it opens (another server took the same server id, a connect limit, a revoked
+ * key) waits like a failed connect, so a misconfigured fleet cannot reconnect in a tight loop.
+ */
 class BackoffTest {
-    private static final long STABLE = TimeUnit.SECONDS.toNanos(30);
+    private static final Duration MIN = Duration.ofSeconds(1);
+    private static final Duration MAX = Duration.ofSeconds(30);
+    private static final long STABLE = Duration.ofSeconds(30).toNanos();
+    private static final Duration SPREAD = Duration.ofSeconds(5);
 
-    private long now = Long.MAX_VALUE - TimeUnit.SECONDS.toNanos(30);
-
-    private CloudConnection.Backoff backoff(double random, int restartSeconds) {
-        return new CloudConnection.Backoff(
-                Duration.ofSeconds(1),
-                Duration.ofSeconds(30),
-                Duration.ofSeconds(5),
-                Duration.ofSeconds(restartSeconds),
-                STABLE,
-                Duration.ofSeconds(5),
-                () -> random,
-                () -> now);
-    }
-
-    /** The whole seconds of {@code count} waits, each waited out before the next connect fails. */
-    private List<Long> failures(CloudConnection.Backoff backoff, int count) {
-        List<Long> seconds = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            Duration wait = backoff.failed();
-            now += wait.toNanos();
-            seconds.add(wait.toSeconds());
-        }
-        return seconds;
+    @Test
+    void failedConnectsDoubleUpToTheCap() {
+        var backoff = new CloudConnection.Backoff(MIN, MAX, STABLE, SPREAD, () -> 0);
+        long[] seconds = {1, 2, 4, 8, 16, 30, 30};
+        for (long expected : seconds) assertEquals(Duration.ofSeconds(expected), backoff.failed());
     }
 
     @Test
-    void connectsThatNeverWorkedBackOffToTheLongestStep() {
-        assertEquals(List.of(1L, 2L, 4L, 8L, 16L, 30L, 30L), failures(backoff(0, 180), 7));
+    void aSocketClosedSoonAfterOpeningWaitsAndKeepsDoubling() {
+        var backoff = new CloudConnection.Backoff(MIN, MAX, STABLE, SPREAD, () -> 0);
+        long quick = Duration.ofMillis(200).toNanos();
+        long[] seconds = {1, 2, 4, 8, 16, 30, 30};
+        for (long expected : seconds) assertEquals(Duration.ofSeconds(expected), backoff.closed(quick));
     }
 
     @Test
-    void afterAStableSocketTheStepsStayShortThenGrowAsBefore() {
-        CloudConnection.Backoff backoff = backoff(0, 20);
+    void aStableSocketReconnectsAtOnceAndStartsTheWaitOver() {
+        var backoff = new CloudConnection.Backoff(MIN, MAX, STABLE, SPREAD, () -> 0);
+        for (int i = 0; i < 6; i++) backoff.failed();
         assertEquals(Duration.ZERO, backoff.closed(STABLE));
-        assertEquals(List.of(1L, 2L, 4L, 5L, 5L, 5L, 10L, 20L, 30L, 30L), failures(backoff, 10));
+        assertEquals(MIN, backoff.failed());
+        assertEquals(Duration.ofSeconds(2), backoff.closed(STABLE - 1));
     }
 
     @Test
-    void theRandomPartCountsTowardsTheShortSteps() {
-        CloudConnection.Backoff backoff = backoff(1, 20);
-        assertEquals(Duration.ofSeconds(5), backoff.closed(STABLE));
-        assertEquals(List.of(2L, 4L, 8L, 10L, 15L, 25L), failures(backoff, 6));
+    void eachStepGainsARandomPartUpToItselfAndAtMostTheSpread() {
+        var backoff = new CloudConnection.Backoff(MIN, MAX, STABLE, SPREAD, () -> 0.5);
+        long[] millis = {1500, 3000, 6000, 10_500, 18_500, 32_500, 32_500};
+        for (long expected : millis) assertEquals(Duration.ofMillis(expected), backoff.failed());
     }
 
     @Test
-    void timeSpentConnectingCountsTowardsTheShortSteps() {
-        CloudConnection.Backoff backoff = backoff(0, 20);
-        backoff.closed(STABLE);
-        assertEquals(List.of(1L, 2L, 4L, 5L), failures(backoff, 4));
-        now += TimeUnit.SECONDS.toNanos(8);
-        assertEquals(List.of(10L, 20L), failures(backoff, 2));
-    }
-
-    @Test
-    void aSocketThatDoesNotStayOpenBacksOffWithoutShortSteps() {
-        CloudConnection.Backoff backoff = backoff(0, 180);
-        assertEquals(1, backoff.closed(STABLE - 1).toSeconds());
-        assertEquals(List.of(2L, 4L, 8L, 16L, 30L), failures(backoff, 5));
-    }
-
-    @Test
-    void aRefusedKeyEndsTheShortSteps() {
-        CloudConnection.Backoff backoff = backoff(0, 180);
-        backoff.closed(STABLE);
-        assertEquals(List.of(1L, 2L, 4L, 5L), failures(backoff, 4));
-        backoff.refused();
-        assertEquals(List.of(10L, 20L, 30L, 30L), failures(backoff, 4));
-    }
-
-    @Test
-    void theShortStepsComeBackOnlyAfterAnotherStableSocket() {
-        CloudConnection.Backoff backoff = backoff(0, 20);
-        backoff.closed(STABLE);
-        failures(backoff, 9);
-        assertEquals(30, backoff.closed(STABLE - 1).toSeconds());
-        assertEquals(List.of(30L), failures(backoff, 1));
-        assertEquals(Duration.ZERO, backoff.closed(STABLE));
-        assertEquals(List.of(1L, 2L, 4L, 5L, 5L), failures(backoff, 5));
-    }
-
-    @Test
-    void theWaitTheServiceAskedForIsTheLeast() {
-        CloudConnection.Backoff backoff = backoff(0.5, 180);
-        backoff.closed(STABLE);
-        assertEquals(62_500, backoff.failed(Duration.ofSeconds(60)).toMillis());
-        assertEquals(3_000, backoff.failed(Duration.ofSeconds(1)).toMillis());
-    }
-
-    @Test
-    void retryAfterIsReadInSecondsAndBounded() {
-        assertEquals(Duration.ofSeconds(5), retryAfter("5"));
-        assertEquals(Duration.ofMinutes(10), retryAfter("86400"));
-        assertEquals(Duration.ZERO, retryAfter("-1"));
-        assertEquals(Duration.ZERO, retryAfter("Wed, 21 Oct 2015 07:28:00 GMT"));
-        assertEquals(Duration.ZERO, CloudConnection.retryAfter(HttpHeaders.of(Map.of(), (name, value) -> true)));
-    }
-
-    @Test
-    void aConnectAskedToComeBackLaterDoes() throws Exception {
-        try (Globals globals = new Globals();
-                Receiver receiver = new Receiver()) {
-            receiver.connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            receiver.connections.forServer("proxy.a");
-            long answered = System.nanoTime();
-            receiver.answerConnect(HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "3");
-            assertNotNull(receiver.connects.poll(15, TimeUnit.SECONDS), "tried again");
-            long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - answered);
-            assertTrue(waited >= 3_000, waited + " ms");
-        }
-    }
-
-    private static Duration retryAfter(String value) {
-        return CloudConnection.retryAfter(HttpHeaders.of(Map.of("Retry-After", List.of(value)), (name, any) -> true));
+    void aStableSocketReconnectsWithinTheSpread() {
+        var backoff = new CloudConnection.Backoff(MIN, MAX, STABLE, SPREAD, () -> 0.999);
+        for (int i = 0; i < 6; i++) backoff.failed();
+        Duration wait = backoff.closed(STABLE);
+        assertTrue(wait.compareTo(Duration.ofMillis(4900)) > 0 && wait.compareTo(SPREAD) < 0, wait.toString());
+        assertEquals(Duration.ofMillis(1999), backoff.failed());
     }
 }

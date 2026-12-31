@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.cloud.CaptureFixture.FakeUplink;
 import ac.cult.cultac.cloud.CaptureFixture.Host;
+import ac.cult.cultac.cloud.capture.CaptureStream;
 import ac.cult.cultac.cloud.intake.v3.Frame;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Outcome;
@@ -18,9 +19,15 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCustomPayload;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import io.netty.buffer.ByteBuf;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelPipeline;
 import io.netty.util.ReferenceCountUtil;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
@@ -67,6 +74,93 @@ class CloudCaptureTapTest {
 
     @ParameterizedTest
     @EnumSource(Host.class)
+    void tapsSitWhereTheBytesAreTheClients(Host host) {
+        try (CaptureFixture fixture = joined(host)) {
+            List<String> names = fixture.channel.pipeline().names();
+            String decoder = host == Host.PROXY ? "via-decoder" : "cult-decoder";
+            String encoder = host == Host.PROXY ? "via-encoder" : "cult-encoder";
+            assertEquals(names.indexOf(decoder) - 1, names.indexOf(CloudCapture.INBOUND));
+            assertEquals(names.indexOf(encoder) - 1, names.indexOf(CloudCapture.OUTBOUND));
+
+            ByteBuf sent = fixture.packet(PacketDirection.SERVERBOUND, "player_loaded");
+            byte[] bytes = new byte[sent.readableBytes()];
+            sent.getBytes(sent.readerIndex(), bytes);
+            fixture.channel.writeInbound(sent);
+            drain(fixture);
+            fixture.tickEnd();
+            assertTrue(serverbound(fixture).stream().anyMatch(record -> Arrays.equals(bytes, record)));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void releasedTapsLeaveBeforeTheNextInstall(Host host) {
+        try (CaptureFixture fixture = joined(host)) {
+            ChannelPipeline pipeline = fixture.channel.pipeline();
+            CloudCapture.release(fixture.player);
+            assertNull(pipeline.get(CloudCapture.INBOUND));
+            assertNull(pipeline.get(CloudCapture.OUTBOUND));
+
+            fixture.install();
+            assertNotNull(pipeline.get(CloudCapture.INBOUND));
+            assertNotNull(pipeline.get(CloudCapture.OUTBOUND));
+            assertEquals(
+                    List.of(IntakeMessage.KindCase.JOIN, IntakeMessage.KindCase.LEAVE, IntakeMessage.KindCase.JOIN),
+                    fixture.uplinks.socket("a").kinds());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void capturesTurnedOffAreNotKeptByTheOpenChannel(Host host) throws InterruptedException {
+        try (CaptureFixture fixture = new CaptureFixture(host, true, ROUTES)) {
+            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+            fixture.player.observer = null;
+            List<WeakReference<CloudCapture>> captures = new ArrayList<>();
+            for (int cycle = 0; cycle < 3; cycle++) {
+                fixture.uplinks.enabled = true;
+                captures.add(installed(fixture));
+                fixture.uplinks.enabled = false;
+                CloudCapture.reconfigure(fixture.player);
+                fixture.channel.runPendingTasks();
+                assertNull(fixture.channel.pipeline().get(CloudCapture.INBOUND));
+            }
+            assertTrue(fixture.channel.isOpen());
+            for (int attempt = 0; attempt < 10 && !collected(captures); attempt++) {
+                System.gc();
+                Thread.sleep(20);
+            }
+            assertTrue(collected(captures));
+        }
+    }
+
+    private static boolean collected(List<WeakReference<CloudCapture>> captures) {
+        return captures.stream().allMatch(capture -> capture.get() == null);
+    }
+
+    private static WeakReference<CloudCapture> installed(CaptureFixture fixture) {
+        CloudCapture.reconfigure(fixture.player);
+        fixture.channel.runPendingTasks();
+        CloudCapture capture = CloudCapture.of(fixture.player);
+        assertNotNull(capture);
+        assertNotNull(fixture.channel.pipeline().get(CloudCapture.INBOUND));
+        return new WeakReference<>(capture);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void anInstallSkipsAPipelineWithAnotherRuntimesTaps(Host host) {
+        try (CaptureFixture fixture = new CaptureFixture(host, true, ROUTES)) {
+            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+            String decoder = host == Host.PROXY ? "via-decoder" : "cult-decoder";
+            fixture.channel.pipeline().addBefore(decoder, CloudCapture.INBOUND, new ChannelInboundHandlerAdapter());
+            fixture.install();
+            assertTrue(fixture.uplinks.sockets.isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
     void aCancelledServerboundPacketIsStillCaptured(Host host) {
         try (CaptureFixture fixture = joined(host)) {
             fixture.channel.writeInbound(
@@ -75,6 +169,29 @@ class CloudCaptureTapTest {
             fixture.tickEnd();
             int id = fixture.id(PacketDirection.SERVERBOUND, "set_carried_item");
             assertTrue(serverbound(fixture).stream().anyMatch(record -> record[0] == id && record[2] == 4));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aServerboundPacketPastTheIntakeLimitIsNotKept(Host host) {
+        try (CaptureFixture fixture = joined(host)) {
+            int id = fixture.id(PacketDirection.SERVERBOUND, "player_loaded");
+            byte[] limit = new byte[CaptureStream.MAX_SERVERBOUND_BYTES - 1];
+            limit[0] = 1;
+            byte[] over = new byte[CaptureStream.MAX_SERVERBOUND_BYTES];
+            over[0] = 2;
+            fixture.channel.writeInbound(fixture.packet(PacketDirection.SERVERBOUND, "player_loaded", limit));
+            drain(fixture);
+            fixture.channel.writeInbound(fixture.packet(PacketDirection.SERVERBOUND, "player_loaded", over));
+            drain(fixture);
+            fixture.tickEnd();
+            List<byte[]> kept = serverbound(fixture).stream()
+                    .filter(record -> record[0] == id)
+                    .toList();
+            assertEquals(1, kept.size());
+            assertEquals(CaptureStream.MAX_SERVERBOUND_BYTES, kept.get(0).length);
+            assertTrue(records(fixture).stream().noneMatch(Record::hasGap));
         }
     }
 
@@ -238,6 +355,98 @@ class CloudCaptureTapTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void theMarkerFollowsTheTickEndItWasSentFor(Host host) {
+        List<String> order = new ArrayList<>();
+        SegmentBinder binder = new SegmentBinder() {
+            @Override
+            public void started(CultPlayer player, Consumer<String> bind, boolean playing) {
+                bind.accept("a");
+            }
+
+            @Override
+            public boolean marks(CultPlayer player) {
+                return true;
+            }
+
+            @Override
+            public void mark(CultPlayer player, int marker) {
+                order.add("marker " + marker);
+            }
+        };
+        try (CaptureFixture fixture = joined(host, HELD, binder)) {
+            fixture.channel.pipeline().addLast(new ChannelInboundHandlerAdapter() {
+                @Override
+                public void channelRead(ChannelHandlerContext ctx, Object message) {
+                    if (message instanceof ByteBuf frame) order.add("forwarded " + frame.getByte(frame.readerIndex()));
+                    ctx.fireChannelRead(message);
+                }
+            });
+            byte held = (byte) fixture.id(PacketDirection.SERVERBOUND, "set_carried_item");
+            byte tickEnd = (byte) fixture.id(PacketDirection.SERVERBOUND, "client_tick_end");
+            fixture.serverbound("set_carried_item", (byte) 0, (byte) 3);
+            fixture.tickEnd();
+            assertEquals(List.of("forwarded " + held, "forwarded " + tickEnd, "marker 0"), order);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void theConnectionKnowsWhenTheClientIsInsideItsTick(Host host) {
+        Consumer<PacketRouteBuilder> moves = routes -> {
+            routes.receiveConnection(
+                    ServerboundPackets.MOVE_PLAYER, PacketListenerPriority.NORMAL, (event, packet) -> {});
+            routes.receiveConnection(
+                    ServerboundPackets.CLIENT_TICK_END, PacketListenerPriority.NORMAL, (event, packet) -> {});
+        };
+        try (CaptureFixture fixture = joined(host, moves)) {
+            List<String> ran = new ArrayList<>();
+            assertFalse(fixture.connection.midClientTick());
+            fixture.serverbound("move_player_status_only", (byte) 1);
+            assertTrue(fixture.connection.midClientTick());
+            fixture.connection.afterClientTick(() -> ran.add("after tick end"));
+            assertEquals(List.of(), ran);
+            fixture.tickEnd();
+            assertFalse(fixture.connection.midClientTick());
+            assertEquals(List.of("after tick end"), ran);
+            fixture.tickEnd();
+            assertEquals(List.of("after tick end"), ran);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aHeldChangeCultacCancelsIsDropped(Host host) {
+        MarkingBinder binder = new MarkingBinder(true);
+        try (CaptureFixture fixture = joined(host, ROUTES, binder)) {
+            fixture.serverbound("set_carried_item", (byte) 0, (byte) 3);
+            fixture.tickEnd();
+            fixture.tickEnd();
+
+            assertEquals(List.of(), binder.marked);
+            List<Outcome> outcomes = outcomes(fixture);
+            assertEquals(1, outcomes.size());
+            assertEquals(Outcome.Type.TYPE_HELD, outcomes.get(0).getType());
+            assertEquals(Outcome.Status.STATUS_DROPPED, outcomes.get(0).getStatus());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void withoutABackendThatAnswersMarkersHeldChangesGetNoOutcome(Host host) {
+        MarkingBinder binder = new MarkingBinder(false);
+        try (CaptureFixture fixture = joined(host, HELD.andThen(ROUTES), binder)) {
+            fixture.serverbound("set_carried_item", (byte) 0, (byte) 3);
+            fixture.tickEnd();
+            CloudCapture.markerAnswered(fixture.player, 0);
+            fixture.tickEnd();
+
+            assertEquals(List.of(), binder.marked);
+            assertEquals(List.of(), outcomes(fixture));
+        }
+    }
+
     private static List<Frame> frames(CaptureFixture fixture) {
         return fixture.uplinks.socket("a").of(IntakeMessage.KindCase.FRAME).stream()
                 .map(IntakeMessage::getFrame)
@@ -251,6 +460,11 @@ class CloudCaptureTapTest {
                 outcomes.addAll(record.getVerdict().getOutcomes().getOutcomesList());
         }
         return outcomes;
+    }
+
+    private static void drain(CaptureFixture fixture) {
+        Object read;
+        while ((read = fixture.channel.readInbound()) != null) ReferenceCountUtil.release(read);
     }
 
     private static void drainOutbound(CaptureFixture fixture) {

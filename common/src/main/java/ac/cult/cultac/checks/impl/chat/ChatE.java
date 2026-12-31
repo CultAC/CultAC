@@ -19,9 +19,7 @@ public class ChatE extends ChatMessageCheck {
     public void onChat(PacketReceiveEvent<ServerboundChat> event, CultPlayer player, ServerboundChat packet) {
         if (player.openWindow.mustBeOpen()
                 && !matchesExemptMessage(packet.message())
-                && flagRecording(
-                        V.write(verbose()).bool(true).str(ChatText.message(packet.message())),
-                        () -> ChatText.uploaded(packet.message(), false))
+                && flag(V.write(verbose()).bool(true).str(ChatText.message(packet.message())))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
@@ -35,9 +33,7 @@ public class ChatE extends ChatMessageCheck {
                 && !player.openWindow.mayShowBookDialog()
                 && !player.openWindow.mayShowServerDialog()
                 && !matchesExemptCommand(packet.command())
-                && flagRecording(
-                        V.write(verbose()).bool(false).str(ChatText.command(packet.command())),
-                        () -> ChatText.uploaded(packet.command(), true))
+                && flag(V.write(verbose()).bool(false).str(ChatText.command(packet.command())))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
@@ -51,9 +47,7 @@ public class ChatE extends ChatMessageCheck {
             ServerboundChatCommandSigned packet) {
         if (player.openWindow.mustBeOpen()
                 && !matchesExemptCommand(packet.command())
-                && flagRecording(
-                        V.write(verbose()).bool(false).str(ChatText.command(packet.command())),
-                        () -> ChatText.uploaded(packet.command(), true))
+                && flag(V.write(verbose()).bool(false).str(ChatText.command(packet.command())))
                 && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();

@@ -45,6 +45,7 @@ class DroppedRiderSeatTest {
     private static final int BOAT = 103;
     private static final Vec3 DISPLAY_AT = new Vec3(0.5, FLOOR_Y + 1.0, 0.5);
     private static final double STEP = 1.0;
+    private static final Vec3 OWN_MOVE = new Vec3(0.0, 0.0, 2.0);
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
@@ -130,6 +131,33 @@ class DroppedRiderSeatTest {
     }
 
     /**
+     * The target's own move arrives while it rides; one ride tick samples its path and reseats it one display step on;
+     * the display moves again and the stand drops it. The drop keeps its InterpolationHandler: its next tick shifts the
+     * rest of the path by its seat minus where that sample left it
+     * (AbstractInterpolationHandler#adjustInterpolationTargetFromDeltas) and steps it
+     * (SteppedInterpolationHandler#doInterpolate), so the following pick finds it halfway from the seat along its own
+     * move.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3"})
+    void aDroppedRiderKeepsSteppingItsPendingMoveFromTheSeat(ClientVersion version) throws Exception {
+        try (var f = pendingMoveDropped(version)) {
+            SimpleCollisionBox seat = f.seat;
+            f.rideTick();
+
+            Vec3 step = OWN_MOVE.multiply(0.5, 0.5, 0.5);
+            assertBox(seat.copy().offset(step.x, step.y, step.z), reachBox(f.fixture), "halfway along the shifted path");
+            PlayerHitboxes hitboxes = f.fixture.player.checkManager.getCheck(PlayerHitboxes.class);
+            lookAt(f.fixture, center(seat).add(step));
+            attack(f.fixture);
+            f.rideTick();
+            assertEquals(0, hitboxes.violations, "the look reaches the box the rider's step moved it to");
+        }
+    }
+
+    /**
      * The local player and the target ride the stand; the server's rider position of the target trails its seat by
      * one display step; the display has moved once more without a ride tick.
      */
@@ -150,6 +178,35 @@ class DroppedRiderSeatTest {
         f.pongThrough(f.player.sendTrailingTransaction());
         trail(f);
         return f;
+    }
+
+    private record Dropped(JavaTickFixture fixture, SimpleCollisionBox seat) implements AutoCloseable {
+        void rideTick() {
+            fixture.rideTick();
+        }
+
+        @Override
+        public void close() throws Exception {
+            fixture.close();
+        }
+    }
+
+    /**
+     * {@link #stacked} with the target's path finished, then its own move from its seat, a display step, a ride tick,
+     * one more display step and the drop: the target sits on {@code seat} with the rest of its own path pending.
+     */
+    private static Dropped pendingMoveDropped(ClientVersion version) throws Exception {
+        JavaTickFixture f = stacked(version);
+        f.rideTick();
+        f.pongThrough(syncOther(f, feet(reachBox(f)).add(OWN_MOVE)));
+        f.pongThrough(moveDisplay(f, STEP));
+        f.rideTick();
+        f.pongThrough(moveDisplay(f, STEP));
+        SimpleCollisionBox seat = reachBox(f);
+        f.setPassengers(BOAT, List.of(f.player.entityID));
+        f.pongThrough(f.player.sendTrailingTransaction());
+        assertBox(seat, reachBox(f), "the dropped rider keeps the seat of the last ride tick");
+        return new Dropped(f, seat);
     }
 
     private static JavaTickFixture start(ClientVersion version) throws Exception {

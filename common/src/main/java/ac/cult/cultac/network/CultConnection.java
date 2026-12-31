@@ -48,10 +48,6 @@ public final class CultConnection
     private volatile boolean disconnected;
     /** Preparation reached a final outcome without an inspected user: excluded, refused or failed open. */
     private volatile boolean excluded;
-    /** Left to the CultAC Geyser extension that marked it, which inspects its Bedrock session. */
-    private volatile boolean inspectedUpstream;
-
-    private boolean invalidMarkWarned;
 
     private final PacketDispatcher dispatcher;
     private final ProjectedPackets packets;
@@ -326,7 +322,7 @@ public final class CultConnection
         var observed =
                 version == null || version.tables() == model.data().version().tables()
                         ? model
-                        : model.forVersion(version);
+                        : model.forData(ac.cult.cultac.protocol.data.ProtocolData.load(version));
         packets = new ProjectedPackets(observed, model, () -> platform.packetValues(this));
         contexts = new ProtocolContext[observed.bindingCount()];
         ownerResolver = Objects.requireNonNull(resolver);
@@ -492,23 +488,6 @@ public final class CultConnection
 
     void exclude() {
         excluded = true;
-    }
-
-    /** Whether a CultAC Geyser extension in front of this server inspects this connection's Bedrock session. */
-    public boolean inspectedUpstream() {
-        return inspectedUpstream;
-    }
-
-    void excludeInspectedUpstream() {
-        inspectedUpstream = true;
-        excluded = true;
-    }
-
-    /** True the first time this connection presents an invalid upstream inspection mark. */
-    boolean warnInvalidMark() {
-        if (invalidMarkWarned) return false;
-        invalidMarkWarned = true;
-        return true;
     }
 
     synchronized boolean markDisconnected() {

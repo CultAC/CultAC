@@ -45,7 +45,7 @@ class PunishmentBansTest {
                             UUID.randomUUID(), null, "Example", "example.id", "Group", 42, List.of())
                     .toString();
             assertEquals(
-                    202, PunishmentBans.post(settings, body, () -> true, true).get(60, TimeUnit.SECONDS));
+                    202, PunishmentBans.post(settings, body, () -> true, true).get(10, TimeUnit.SECONDS));
             assertEquals(
                     PunishmentBans.NOT_SENT, PunishmentBans.post(settings, body, () -> false, true).join());
             assertEquals(List.of(body, body), bodies);

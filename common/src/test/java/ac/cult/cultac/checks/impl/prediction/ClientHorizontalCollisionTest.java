@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.utils.data.CollideAxisData;
@@ -31,6 +32,14 @@ public class ClientHorizontalCollisionTest {
     }
 
     @Test
+    void slidingAlongAWallWithin8DegreesOfTheInputIsMinor() {
+        // Facing yaw 85, W points 5 degrees off -X into the wall; the -X slide stays within 8 degrees of it.
+        Vec3 slide = new Vec3(-0.2, 0, 0);
+        Vec3 attempted = slide.add(input(85, 0, 1, 0.13));
+        assertNotEquals(DesyncStatus.TRUE, classify(85, slide, new Vec3(attempted.x, 0, 0), wallAtPositiveZ()));
+    }
+
+    @Test
     void slidingAlongAWallMoreThan8DegreesFromTheInputIsHard() {
         // Facing yaw 80, W points 10 degrees off the -X slide, so pushing into the wall stops the sprint.
         Vec3 slide = new Vec3(-0.2, 0, 0);
@@ -42,6 +51,55 @@ public class ClientHorizontalCollisionTest {
     void anInputThatOnlyTheWallAbsorbedCannotBeTold() {
         // At yaw 0, W into the wall moves exactly like no input at all, which does not collide.
         assertEquals(DesyncStatus.UNKNOWN, classify(0, new Vec3(0.25, 0, 0), new Vec3(0.25, 0, 0), wallAtPositiveZ()));
+    }
+
+    @Test
+    void turningIntoAWallAgainstTheMomentumIsHard() {
+        // Facing yaw 30 while sliding +X, every input that explains the slowed X pushes into the wall at a wide angle.
+        Vec3 slide = new Vec3(0.3, 0, 0);
+        Vec3 attempted = slide.add(input(30, 0, 1, 0.13));
+        assertEquals(DesyncStatus.TRUE, classify(30, slide, new Vec3(attempted.x, 0, 0), wallAtPositiveZ()));
+    }
+
+    @Test
+    void aCollisionProbeAwayFromTheMoveIsNoWall() {
+        // Sprint-jumping under a ceiling: the envelope's X probe met a block the reported move never reached.
+        CollideAxisData collide = collide(new CollideResult(true, 0.4, 1), new CollideResult(false, 0.3, 0));
+        assertEquals(DesyncStatus.FALSE, classify(0, new Vec3(0, 0, 0.3), new Vec3(0.1, 0.2, 0.3), collide));
+    }
+
+    @Test
+    void aWallTheSetPosGuardKeepsTheMoveOffIsHard() {
+        // Grounded 2e-4 from a -X wall: Entity#collide clips X to the wall, Entity#move's setPos guard keeps the
+        // shorter-than-guard collided movement from moving, and horizontalCollision comes from the collided X.
+        Vec3 attempted = new Vec3(-0.2, -0.0784, 0);
+        PredVector clipped = new PredVector(attempted).with(new Vec3(-2.0E-4, 0, 0), "collide x");
+        PredVector guarded = clipped.with(Vec3.ZERO, CollisionModifier.SET_POS_GUARD);
+        MovementTrace trace = new MovementTrace(guarded, Vec3.ZERO, Vec3.ZERO, attempted, attempted);
+        CollideAxisData collide = collide(new CollideResult(true, -2.0E-4, -1), new CollideResult(false, 1, 0));
+        assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(result(22.5F, trace, Vec3.ZERO, collide, null)));
+    }
+
+    @Test
+    void aWallAMoveFromOutsideTheSetPosGuardEndsOnIsHard() {
+        Vec3 attempted = new Vec3(-0.2, -0.0784, 0);
+        CollideAxisData collide = collide(new CollideResult(true, -4.0E-4, -1), new CollideResult(false, 1, 0));
+        assertEquals(DesyncStatus.TRUE, classify(22.5F, attempted, new Vec3(-4.0E-4, 0, 0), collide));
+    }
+
+    @Test
+    void aWallInAStuckBlockIsHardOnlyWhereTheMoveEndsOnIt() {
+        // In a cobweb the target and the probe both leave out the multiplier Entity#move scales its attempt by.
+        Vec3 stuck = new Vec3(0.25, 0.05, 0.25);
+        Vec3 attempted = new Vec3(-0.1, 0, 0);
+        CollideAxisData collide = collide(new CollideResult(true, -0.04, -1), new CollideResult(false, 1, 0));
+        MovementTrace trace = new MovementTrace(new PredVector(attempted), Vec3.ZERO, Vec3.ZERO, attempted, attempted);
+        assertEquals(
+                DesyncStatus.TRUE,
+                ClientHorizontalCollision.hard(result(22.5F, trace, new Vec3(-0.04, 0, 0), collide, stuck)));
+        assertEquals(
+                DesyncStatus.FALSE,
+                ClientHorizontalCollision.hard(result(22.5F, trace, new Vec3(-0.0384, 0, 0), collide, stuck)));
     }
 
     public static Vec3 input(float yaw, int strafe, int forward, double length) {

@@ -16,6 +16,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.ClientItemUseState;
+import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.CompensatedCooldown;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -25,6 +26,28 @@ import org.junit.jupiter.api.Test;
 
 class ItemUseLifecycleTest {
     private static final List<String> BOUNDARIES = List.of("configuration", "login", "configuration+login");
+
+    @Test
+    void serverSwitchDropsTheOldUse() {
+        for (String boundary : List.of("login", "configuration+login")) {
+            try (var fixture = fixture()) {
+                var player = survival(fixture);
+                var shield = shield();
+                setOffhand(player, shield);
+                player.clientItemUse.start(Hand.OFF_HAND, shield, ClientItemUseState.duration(shield), true);
+                assertTrue(ItemUseInventory.prepare(player).definitelyUsing(), boundary);
+                startServerUse(player);
+                player.packetStateData.acceptedClientTick++;
+
+                cross(player, boundary);
+                // A replacement backend sends the same kit; no RELEASE is ever sent for the previous use.
+                setOffhand(player, shield());
+                assertFalse(walkingFlagsNoSlow(player), boundary);
+                assertFalse(player.clientItemUse.hasObligation(), boundary);
+                assertFalse(player.itemUseBurst.tracking(), boundary);
+            }
+        }
+    }
 
     @Test
     void configurationEndsTheServerUseButNotTheLocalUse() {
@@ -101,6 +124,28 @@ class ItemUseLifecycleTest {
                 assertEquals(newUse, player.clientItemUse.hasObligation(), "new use " + newUse);
                 assertEquals(newUse, player.clientItemUse.definitelyUsing(), "new use " + newUse);
                 if (newUse) assertEquals(Hand.OFF_HAND, player.clientItemUse.hand());
+            }
+        }
+    }
+
+    @Test
+    void onlyALoginClearsPossibleCompletionCooldownsAndFullFood() {
+        for (String boundary : BOUNDARIES) {
+            try (var fixture = fixture()) {
+                var player = fixture.player;
+                player.entityID = 7;
+                var shield = shield();
+                setOffhand(player, shield);
+                var cooldowns = player.checkManager.getCompensatedCooldown();
+                cooldowns.addPossibleCooldown(CompensatedCooldown.group(shield), 100);
+                player.clientItemUse.markPossiblyFull();
+                assertTrue(ItemUseInventory.possiblyRefused(player, Hand.OFF_HAND), boundary);
+
+                cross(player, boundary);
+                boolean newLocalPlayer = boundary.endsWith("login");
+                assertEquals(!newLocalPlayer, cooldowns.possiblyHasItem(shield), boundary);
+                assertEquals(!newLocalPlayer, player.clientItemUse.possiblyFull(), boundary);
+                assertEquals(!newLocalPlayer, ItemUseInventory.possiblyRefused(player, Hand.OFF_HAND), boundary);
             }
         }
     }

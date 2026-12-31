@@ -180,8 +180,6 @@ final class PacketConnections {
 
     private void finishDisconnect(CultConnection session, boolean transferred) {
         if (!session.markDisconnected()) return;
-        // A host that closes the channel after this engine stopped must not call back into it.
-        session.detachCloseListener();
         session.stopPacketLog("disconnect");
         var user = session.user();
         try {

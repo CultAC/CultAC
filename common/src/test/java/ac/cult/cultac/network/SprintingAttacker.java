@@ -84,6 +84,13 @@ final class SprintingAttacker implements AutoCloseable {
         assertTrue(exact(move(1.0D)));
     }
 
+    /** The client reports the end of its sprint and moves on with {@code keys}. */
+    void stopSprinting(ServerboundPlayerInput keys) {
+        f.command(PlayerCommandAction.STOP_SPRINTING);
+        f.input(keys);
+        input = keys.forward() ? ClientMoveInput.of(f, keys, 1.0F, 0.02F, 0.0F) : Vec3.ZERO;
+    }
+
     /** The client reports a sprint again, with forward held. */
     void startSprinting() {
         f.command(PlayerCommandAction.START_SPRINTING);

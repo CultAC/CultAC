@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveMobEffect;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateMobEffect;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -54,6 +55,47 @@ class JavaClimbCarryLevitationTest {
     @Test
     void aClimbRisesWithLevitationOn263() throws Exception {
         climbsAtEveryAmplifier(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+    }
+
+    @Test
+    void levitationStartsWithTheTickThatHandlesIt() throws Exception {
+        try (var f = onALadder()) {
+            slide(f);
+            int added = add(f, LEVITATION, 0);
+            assertExact(rise(f, GRAVITY_CLIMB));
+            f.pongThrough(added);
+            assertExact(rise(f, GRAVITY_CLIMB));
+            assertExact(rise(f, climb(0)));
+            assertExact(rise(f, climb(0)));
+        }
+        try (var f = onALadder()) {
+            slide(f);
+            add(f, LEVITATION, 0);
+            assertRejected(rise(f, climb(0)), "VerticalOffset");
+        }
+        try (var f = onALadder()) {
+            slide(f);
+            f.pongThrough(add(f, LEVITATION, 0));
+            assertRejected(rise(f, climb(0)), "VerticalOffset");
+        }
+    }
+
+    @Test
+    void levitationEndsWithTheTickThatHandlesItsRemoval() throws Exception {
+        try (var f = levitatingOnALadder(0)) {
+            slide(f);
+            int removed = remove(f, LEVITATION);
+            assertExact(rise(f, climb(0)));
+            f.pongThrough(removed);
+            assertExact(rise(f, climb(0)));
+            assertExact(rise(f, GRAVITY_CLIMB));
+        }
+        try (var f = levitatingOnALadder(0)) {
+            slide(f);
+            f.pongThrough(remove(f, LEVITATION));
+            assertExact(rise(f, climb(0)));
+            assertRejected(rise(f, climb(0)), "VerticalOffset");
+        }
     }
 
     @Test
@@ -203,6 +245,15 @@ class JavaClimbCarryLevitationTest {
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.UPDATE_MOB_EFFECT, packet, false);
         f.player.packetEntityReplication.onUpdateMobEffect(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        return f.player.lastTransactionSent.get();
+    }
+
+    private static int remove(JavaTickFixture f, String effect) {
+        var packet = new ClientboundRemoveMobEffect(f.player.entityID, effect);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_MOB_EFFECT, packet, false);
+        f.player.packetEntityReplication.onRemoveMobEffect(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
         return f.player.lastTransactionSent.get();
     }

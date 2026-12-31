@@ -40,6 +40,19 @@ public final class BedrockReplayCollisionShapesTest {
     }
 
     @Test
+    public void recordedShapesAloneMissTheWallTheClientCollidedWith() {
+        var replayed = replay((state, snapshot) -> snapshot);
+        var receipt = forward(replayed, FIRST_TICK + CAPTURE.length, RECEIPT, air(), true);
+        assertTrue(receipt.end()
+                        .getFirst()
+                        .state()
+                        .physicalFeetPosition()
+                        .subtract(position(RECEIPT))
+                        .length()
+                > 1.0);
+    }
+
+    @Test
     public void recordedShapesInsideTheRecordedFetchBoxOverrideTheLiveWorld() {
         var fetched = new WorldCollisionBox(0.0, 0.0, 0.0, 2.0, 2.0, 2.0);
         var removed = stone(0, 0, 0);

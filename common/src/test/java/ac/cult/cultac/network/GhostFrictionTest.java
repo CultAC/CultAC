@@ -35,6 +35,10 @@ import org.junit.jupiter.api.Test;
 class GhostFrictionTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput JUMP =
+            new ServerboundPlayerInput(false, false, false, false, true, false, false);
     private static final int PACKED_ICE =
             DataTables.defaults().registry().block("minecraft:packed_ice").defaultState();
     private static final int STONE = BlockIds.STONE.defaultState();
@@ -43,6 +47,53 @@ class GhostFrictionTest {
     private static final double STONE_FRICTION = 0.6F * 0.91F;
     // A client standing on the ground: LivingEntity#travelInAir's gravity, (0 - 0.08) * 0.98F.
     private static final double GROUNDED_Y = (0.0 - 0.08) * (double) 0.98F;
+    // LivingEntity#getFrictionInfluencedSpeed for a walking client on packed ice, times the 0.98F input scale.
+    private static final double ICE_WALK = (double) 0.98F * (double) (0.1F * (0.21600002F / (0.98F * 0.98F * 0.98F)));
+    private static final double STONE_WALK = (double) 0.98F * (double) (0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
+    private static final double AIR_FRICTION = 0.91F;
+
+    @Test
+    void aSlideOnRefusedIceLosesTheSpeedTheIceGave() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            GhostFriction check = enable(f);
+            predictIce(f);
+            answer(f, STONE);
+            drain(f);
+
+            double z = 0.5;
+            double velocity = 0.5;
+            f.place(new Vec3(0.5, FLOOR_Y, z), new Vec3(0, GROUNDED_Y, velocity));
+            f.input(NONE);
+            for (int tick = 0; tick < 2; tick++) {
+                z += velocity;
+                PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+                assertTrue(exact(result), "tick " + tick + " " + describe(result));
+                velocity *= ICE_FRICTION;
+            }
+            assertNoFlag(f, check);
+
+            // Without the ice the first tick carried 0.5 * stone friction, the second moved that and carried less.
+            double serverVelocity = 0.5 * STONE_FRICTION * STONE_FRICTION;
+            List<ClientboundEntityMotion> motions = motions(f);
+            assertEquals(1, motions.size());
+            assertEquals(0.0, motions.getFirst().velocity().x(), 1.0E-4);
+            assertEquals(GROUNDED_Y, motions.getFirst().velocity().y(), 1.0E-4);
+            assertEquals(serverVelocity, motions.getFirst().velocity().z(), 1.0E-4);
+
+            // The client applies the server's ack and the correction before its next tick.
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(STONE, f.player.compensatedWorld.getBlockStateIdAt(new BlockPos(0, FLOOR_Y - 1, 1)));
+            double sent = motions.getFirst().velocity().z();
+            for (int tick = 0; tick < 3; tick++) {
+                z += sent;
+                PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+                assertTrue(exact(result), "after the correction, tick " + tick + " " + describe(result));
+                sent *= STONE_FRICTION;
+            }
+            assertNoFlag(f, check);
+            assertTrue(motions(f).isEmpty());
+        }
+    }
 
     @Test
     void anAcceptedIcePlacementKeepsItsSpeed() throws Exception {
@@ -78,6 +129,122 @@ class GhostFrictionTest {
             answer(f, STONE);
             drain(f);
             slide(f, 6);
+            assertNoFlag(f, check);
+            assertTrue(motions(f).isEmpty());
+        }
+    }
+
+    /** Ice holds more speed than stone but builds it slower: walking on refused ice is never faster than on stone. */
+    @Test
+    void walkingOnRefusedIceIsNotCorrected() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            GhostFriction check = enable(f);
+            predictIce(f);
+            answer(f, STONE);
+            drain(f);
+
+            double z = -6.5;
+            double velocity = 0.0;
+            f.place(new Vec3(0.5, FLOOR_Y, z), new Vec3(0, GROUNDED_Y, 0));
+            f.player.xRot = 0.0F;
+            f.player.yRot = 0.0F;
+            f.input(FORWARD);
+            for (int tick = 0; tick < 40; tick++) {
+                velocity += ICE_WALK;
+                z += velocity;
+                PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+                assertTrue(exact(result), "tick " + tick + " " + describe(result));
+                velocity *= ICE_FRICTION;
+            }
+            assertNoFlag(f, check);
+            assertTrue(motions(f).isEmpty());
+        }
+    }
+
+    /** The correction carries the walk the client made, and the client's next tick adds stone's grip by itself. */
+    @Test
+    void aWalkOnRefusedIceIsCorrectedToTheStoneWalk() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            GhostFriction check = enable(f);
+            predictIce(f);
+            answer(f, STONE);
+            drain(f);
+
+            double z = 0.5;
+            double velocity = 0.5;
+            double serverVelocity = 0.5;
+            f.place(new Vec3(0.5, FLOOR_Y, z), new Vec3(0, GROUNDED_Y, velocity));
+            f.player.xRot = 0.0F;
+            f.player.yRot = 0.0F;
+            f.input(FORWARD);
+            for (int tick = 0; tick < 2; tick++) {
+                velocity += ICE_WALK;
+                z += velocity;
+                PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+                assertTrue(exact(result), "tick " + tick + " " + describe(result));
+                velocity *= ICE_FRICTION;
+                serverVelocity = (serverVelocity + STONE_WALK) * STONE_FRICTION;
+            }
+            assertNoFlag(f, check);
+            List<ClientboundEntityMotion> motions = motions(f);
+            assertEquals(1, motions.size());
+            assertEquals(serverVelocity, motions.getFirst().velocity().z(), 1.0E-4);
+
+            f.pongThrough(f.player.lastTransactionSent.get());
+            double sent = motions.getFirst().velocity().z();
+            for (int tick = 0; tick < 3; tick++) {
+                sent += STONE_WALK;
+                z += sent;
+                PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y, z), true);
+                assertTrue(exact(result), "after the correction, tick " + tick + " " + describe(result));
+                sent *= STONE_FRICTION;
+            }
+            assertNoFlag(f, check);
+            assertTrue(motions(f).isEmpty());
+        }
+    }
+
+    /** A correction during a jump keeps the client's vertical velocity. */
+    @Test
+    void aCorrectionDuringAJumpKeepsTheJump() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            GhostFriction check = enable(f);
+            predictIce(f);
+            answer(f, STONE);
+            drain(f);
+
+            double z = 0.5;
+            double velocity = 0.5;
+            f.place(new Vec3(0.5, FLOOR_Y, z), new Vec3(0, GROUNDED_Y, velocity));
+            f.input(NONE);
+            z += velocity;
+            assertTrue(exact(f.tick(new Vec3(0.5, FLOOR_Y, z), true)));
+            velocity *= ICE_FRICTION;
+
+            f.input(JUMP);
+            double y = FLOOR_Y + (double) 0.42F;
+            z += velocity;
+            PredictionResult jump = f.tick(new Vec3(0.5, y, z), false);
+            assertTrue(exact(jump), describe(jump));
+            assertNoFlag(f, check);
+            double verticalVelocity = ((double) 0.42F - 0.08) * (double) 0.98F;
+            List<ClientboundEntityMotion> motions = motions(f);
+            assertEquals(1, motions.size());
+            assertEquals(verticalVelocity, motions.getFirst().velocity().y(), 1.0E-4);
+            assertEquals(0.5 * STONE_FRICTION * STONE_FRICTION, motions.getFirst().velocity().z(), 1.0E-4);
+
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.input(NONE);
+            verticalVelocity = motions.getFirst().velocity().y();
+            double sent = motions.getFirst().velocity().z();
+            for (int tick = 0; tick < 3; tick++) {
+                y += verticalVelocity;
+                z += sent;
+                PredictionResult result = f.tick(new Vec3(0.5, y, z), false);
+                assertTrue(exact(result), "after the correction, tick " + tick + " " + describe(result));
+                verticalVelocity = (verticalVelocity - 0.08) * (double) 0.98F;
+                sent *= AIR_FRICTION;
+            }
             assertNoFlag(f, check);
             assertTrue(motions(f).isEmpty());
         }

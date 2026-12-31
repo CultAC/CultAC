@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -43,6 +44,20 @@ class JavaPortalVehicleRemountTest {
             assertEquals(NEW_STRIDER, vehicles.serverPlayerVehicle);
             assertTrue(vehicles.isServerPlayerPassengerOf(NEW_STRIDER));
             assertTrue(vehicles.hasClientObservedServerVehicle());
+        }
+    }
+
+    @Test
+    void aRespawnWithNoLaterMountStillClearsTheVehicle() throws Exception {
+        try (var f = fixture()) {
+            mount(f, OLD_STRIDER);
+            DeadPlayerSetbackTest.respawn(
+                    f,
+                    ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS | ClientboundRespawn.KEEP_ENTITY_DATA,
+                    "minecraft:the_nether");
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            assertNull(f.player.compensatedEntities.vehicles.serverPlayerVehicle);
         }
     }
 

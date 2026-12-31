@@ -1,11 +1,16 @@
 package ac.cult.cultac.utils.latency;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 public class LatencyTaskQueueTest {
@@ -70,6 +75,68 @@ public class LatencyTaskQueueTest {
     }
 
     @Test
+    public void abortedDrainKeepsContinuations() {
+        var queue = new LatencyTaskQueue();
+        var applied = new ArrayList<Integer>();
+        queue.addWithNextTransaction(
+                1,
+                () -> {
+                    throw new AssertionError("abort");
+                },
+                () -> applied.add(2));
+        queue.add(1, () -> applied.add(-1));
+        queue.add(100, () -> applied.add(100));
+        try {
+            drain(queue, 1);
+            throw new AssertionError("Expected callback abort");
+        } catch (AssertionError failure) {
+            assertEquals("abort", failure.getMessage());
+        }
+        drain(queue, 2);
+        queue.add(3, () -> applied.add(3));
+        drain(queue, 3);
+        drain(queue, 100);
+        assertEquals(List.of(2, 3, 100), applied);
+    }
+
+    @Test
+    public void concurrentEnqueuesRunEveryTaskOnce() throws Exception {
+        var queue = new LatencyTaskQueue();
+        var start = new CountDownLatch(1);
+        var finished = new AtomicInteger();
+        boolean[] applied = new boolean[2000];
+        Thread[] producers = new Thread[4];
+        for (int index = 0; index < producers.length; index++) {
+            int base = index * 500;
+            producers[index] = new Thread(() -> {
+                try {
+                    start.await();
+                    for (int offset = 0; offset < 500; offset++) {
+                        int id = base + offset;
+                        queue.add(10, () -> {
+                            assertFalse(applied[id]);
+                            applied[id] = true;
+                        });
+                    }
+                } catch (InterruptedException failure) {
+                    throw new AssertionError(failure);
+                } finally {
+                    finished.incrementAndGet();
+                }
+            });
+            producers[index].start();
+        }
+        start.countDown();
+        while (finished.get() < producers.length) {
+            drain(queue, 10);
+            Thread.yield();
+        }
+        for (Thread producer : producers) producer.join();
+        drain(queue, 10);
+        for (boolean ran : applied) assertTrue(ran);
+    }
+
+    @Test
     public void drainedBurstReleasesItsStorage() throws ReflectiveOperationException {
         var queue = new LatencyTaskQueue();
         Runnable task = () -> {};
@@ -82,6 +149,24 @@ public class LatencyTaskQueueTest {
         for (int i = 0; i < 65_536; i++) queue.add(20, task);
         drain(queue, 20);
         assertTrue(retainedCapacity(queue) <= 256);
+    }
+
+    @Test
+    public void aBatchHoldsNoTaskItHandedOut() throws ReflectiveOperationException {
+        var queue = new LatencyTaskQueue();
+        queue.add(5, () -> {});
+        queue.add(5, () -> {});
+        var batch = queue.drainReady(5);
+        Field batchTasks = LatencyTaskQueue.Batch.class.getDeclaredField("tasks");
+        batchTasks.setAccessible(true);
+        try {
+            batch.take(0);
+            Object[] held = (Object[]) batchTasks.get(batch);
+            assertNull(held[0]);
+            assertNotNull(held[1]);
+        } finally {
+            queue.release(batch);
+        }
     }
 
     private static int retainedCapacity(LatencyTaskQueue queue) throws ReflectiveOperationException {

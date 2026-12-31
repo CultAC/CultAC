@@ -1,7 +1,7 @@
 # config.yml - CultAC 主要配置
-# 源代码链接: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
+# 源代码链接: https://github.com/CultAC/CultAC
 # 版权所有 © 2025 DefineOutside 及贡献者 / 遵循 GPLv3 开源协议
-# 修改过的二进制文件，或带有复制的Grim代码的插件，必须是私有仓库，不得公开售卖此插件。
+# 修改过的二进制文件，或带有复制的Cult代码的插件，必须是私有仓库，不得公开售卖此插件。
 # 中文翻译提供 Regotly / nuym / Dg32z_ / tjshtqwq , 如有错误请提交 Issues 并@我们
 
 alerts:
@@ -44,10 +44,6 @@ spectators:
 # 玩家超时踢出时间（单位：秒）（默认 = 60）
 max-transaction-time: 60
 
-# 当 Java 玩家的移动在其尚未回应的 ping 之后超过此毫秒数才到达时，将该玩家拉回一次，且不触发检测。
-# 0 或更小的值将关闭此功能。
-max-pending-ping-ms: 0
-
 # 当 CultAC 自身出错时（无法附加到玩家或客户端版本不受支持），让玩家在不受检查的情况下继续游戏，而不是断开连接。
 # 针对数据包洪水、崩溃漏洞以及在 max-transaction-time 内未回应 ping 的踢出仍然有效。
 launch-safety:
@@ -83,8 +79,8 @@ skip-unheld-checks: false
 # Set to -1 to disable.
 max-clicks-per-tick: 3
 
-# Flag and alert without changing gameplay: no setbacks, packet cancels or kicks. Client packets reach the server as sent.
-# Punishments have their own switch, pause-punishments. /cult reload applies a change.
+# Flag and alert without acting: no punishment commands, setbacks, packet cancels or kicks. Client packets reach the server as sent.
+# /cult reload applies a change.
 observe-only: false
 
 # CultAC checks no one and frees the memory checking uses.
@@ -93,7 +89,7 @@ dormant: false
 # Checks that neither flag nor set back, by name.
 checks-off: []
 
-# Punishments off: no punishment commands of punishments.yml and no cloud bans; flags, alerts and setbacks keep running.
+# Withhold the punishment commands of punishments.yml; flags, alerts and setbacks keep running.
 pause-punishments: false
 
 Simulation:
@@ -238,13 +234,10 @@ max-ping-out-of-flying: 1000
 # 设为 -1 可禁用轮询。设为正数则每 X tick 刷新一次。
 update-permission-ticks: -1
 
-# Shared secret for the CultAC bridge: on Velocity and in the Geyser extension, to the CultAC companion on backend
-# servers; on a server or mod, to a CultAC Geyser extension in front of it, which then gets the companion's server
-# actions for the Bedrock players it inspects (needs the same network.secret on both too).
-# On Velocity, leave empty to use Velocity's modern-forwarding secret; everywhere else it must be set.
-# The other end must use the same value.
+# Velocity only: shared secret for the bridge to the CultAC companion on backend servers.
+# Leave empty to use Velocity's modern-forwarding secret; the companion must use the same value.
 # Use a long random value (at least 32 characters): a short one can be guessed offline.
-# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a restart.
+# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a proxy restart.
 bridge:
   enabled: true
   secret: ""
@@ -278,8 +271,8 @@ cloud:
   remote-config: true
   # 由此服务器自行决定的内容：设置项（Simulation.threshold、alerts）、on:<check> 或 punishments。
   remote-config-keep: []
-  # 云门户的处罚组在此服务器上除踢出和封禁外可以执行的命令 ("*": 全部, []: 无).
-  remote-config-commands: ["*"]
+  # 云门户的处罚组在此服务器上除踢出和封禁外可以执行的命令。
+  remote-config-commands: [warn, mute, tempmute]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -290,8 +283,6 @@ cloud:
   # %reason%, %reason_label% and %staff% may hold spaces, so they are only safe last: put %reason% at the end.
   # On a Paper server, use the ban plugin's namespaced command, such as litebans:ban, so a server without the plugin
   # never runs minecraft:ban. Examples for common ban plugins: docs/cloud-upload.md in CultAC's source.
-  # Cloud bans run the ban command of your punishments instead: the one set in the portal, else the first in
-  # punishments.yml.
   staff-ban:
     # Runs every panel ban when it holds %duration% ("ban %silent% %uuid% %duration% %reason%" for LiteBans), else
     # permanent bans and bans whose length your server decides. Empty: temp-command runs those it can.
@@ -486,4 +477,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 28
+config-version: 26

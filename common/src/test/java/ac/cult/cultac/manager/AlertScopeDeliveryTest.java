@@ -39,6 +39,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +49,10 @@ import org.junit.jupiter.api.Test;
 class AlertScopeDeliveryTest {
     private static final AlertSubject ON_PVP = new AlertSubject(UUID.randomUUID(), "Bob", "pvp");
     private static final AlertSubject BETWEEN_SERVERS = new AlertSubject(UUID.randomUUID(), "Cat", null);
+    private static final Map<AlertKind, String> PERMISSIONS =
+            Map.of(AlertKind.ALERT, "cult.alerts", AlertKind.VERBOSE, "cult.verbose", AlertKind.BRAND, "cult.brand");
+    private static final Map<AlertKind, String> TYPES =
+            Map.of(AlertKind.ALERT, "NORMAL", AlertKind.VERBOSE, "VERBOSE", AlertKind.BRAND, "BRAND");
 
     private final TestNetworks networks = new TestNetworks();
     private final NetworkService service = networks.started("p3");
@@ -181,6 +186,86 @@ class AlertScopeDeliveryTest {
     }
 
     @Test
+    void localMessagesOnAProxyReachGlobalStaffAndServerStaffOnTheSubjectsServer() {
+        for (AlertKind kind : AlertKind.values()) {
+            PlatformPlayer global = staff("lobby", AlertScope.GLOBAL);
+            PlatformPlayer sameServer = staff("pvp", AlertScope.SERVER);
+            PlatformPlayer otherServer = staff("lobby", AlertScope.SERVER);
+            PlatformPlayer betweenServers = staff(null, AlertScope.SERVER);
+            subscribe(kind, global, sameServer, otherServer, betweenServers);
+
+            raise(kind, ON_PVP);
+
+            assertEquals(1, messages(global), kind.id());
+            assertEquals(1, messages(sameServer), kind.id());
+            assertEquals(0, messages(otherServer), kind.id());
+            assertEquals(0, messages(betweenServers), kind.id());
+            leave();
+        }
+    }
+
+    @Test
+    void receivedMessagesReachTheSameStaffAndNeverTheConsole() {
+        alerts.setConsoleVerboseEnabled(true, true);
+        alerts.setConsoleBrandsEnabled(true, true);
+        for (AlertKind kind : AlertKind.values()) {
+            PlatformPlayer global = staff("lobby", AlertScope.GLOBAL);
+            PlatformPlayer sameServer = staff("pvp", AlertScope.SERVER);
+            PlatformPlayer otherServer = staff("lobby", AlertScope.SERVER);
+            subscribe(kind, global, sameServer, otherServer);
+
+            alerts.deliverReceived(kind, Component.text(kind.id()), "pvp", null);
+            alerts.deliverReceived(kind, Component.text(kind.id()), null, null);
+
+            assertEquals(2, messages(global), kind.id());
+            assertEquals(1, messages(sameServer), kind.id());
+            assertEquals(0, messages(otherServer), kind.id());
+            leave();
+        }
+        assertEquals(0, messages(console));
+    }
+
+    @Test
+    void staffWhoLoseThePermissionWhileSubscribedAreUnsubscribed() throws ReflectiveOperationException {
+        for (AlertKind kind : AlertKind.values()) {
+            PlatformPlayer kept = staff("pvp", AlertScope.GLOBAL);
+            PlatformPlayer revoked = staff("pvp", AlertScope.GLOBAL);
+            subscribe(kind, kept, revoked);
+            when(revoked.hasPermission(anyString())).thenReturn(false);
+
+            raise(kind, ON_PVP);
+            alerts.deliverReceived(kind, Component.text(kind.id()), "pvp", null);
+            when(revoked.hasPermission(anyString())).thenReturn(true);
+            raise(kind, ON_PVP);
+
+            assertEquals(3, messages(kept), kind.id());
+            assertEquals(0, messages(revoked), kind.id());
+            assertFalse(AlertSets.subscribed(revoked).contains(TYPES.get(kind)), kind.id());
+            leave();
+        }
+    }
+
+    @Test
+    void eachKindNeedsItsOwnPermissionAndNoOther() {
+        for (AlertKind kind : AlertKind.values()) {
+            PlatformPlayer denied = staff("pvp", AlertScope.GLOBAL);
+            PlatformPlayer othersDenied = staff("pvp", AlertScope.GLOBAL);
+            subscribe(kind, denied, othersDenied);
+            when(denied.hasPermission(PERMISSIONS.get(kind))).thenReturn(false);
+            for (AlertKind other : AlertKind.values()) {
+                if (other != kind)
+                    when(othersDenied.hasPermission(PERMISSIONS.get(other))).thenReturn(false);
+            }
+
+            raise(kind, ON_PVP);
+
+            assertEquals(0, messages(denied), kind.id());
+            assertEquals(1, messages(othersDenied), kind.id());
+            leave();
+        }
+    }
+
+    @Test
     void theVerbosePermissionKeepsTheAlertsOfAVerboseSubscriberOnly() {
         PlatformPlayer verbose = staff("pvp", AlertScope.GLOBAL);
         PlatformPlayer alertsOnly = staff("pvp", AlertScope.GLOBAL);
@@ -201,6 +286,22 @@ class AlertScopeDeliveryTest {
         alerts.setConsoleBrandsEnabled(true, true);
         for (AlertKind kind : AlertKind.values()) raise(kind, AlertSubject.NONE);
         assertEquals(3, messages(console));
+    }
+
+    @Test
+    void onAServerEveryLocalMessageIsAboutThatServerAndNoReceivedOneIs() {
+        proxy = false;
+        PlatformPlayer global = staff(null, AlertScope.GLOBAL);
+        PlatformPlayer local = staff(null, AlertScope.SERVER);
+        subscribe(AlertKind.ALERT, global, local);
+
+        alerts.sendAlert(BETWEEN_SERVERS, Component.text("here"), null);
+        assertEquals(1, messages(global));
+        assertEquals(1, messages(local));
+
+        alerts.deliverReceived(AlertKind.ALERT, Component.text("elsewhere"), null, null);
+        assertEquals(2, messages(global));
+        assertEquals(1, messages(local));
     }
 
     @Test
@@ -248,6 +349,30 @@ class AlertScopeDeliveryTest {
     }
 
     @Test
+    void relayedAlertsReachGlobalStaffOnlyAndAllowGlobalWithoutATransport() {
+        proxy = false;
+        relay = true;
+        AlertManagerImpl server = manager(networks.withoutTransport("p9"));
+        alerts.setConsoleAlertsEnabled(true, true);
+        PlatformPlayer global = staff(null, AlertScope.GLOBAL);
+        PlatformPlayer local = staff(null, AlertScope.SERVER);
+        subscribe(AlertKind.ALERT, global, local);
+
+        assertTrue(server.networkAlerts());
+        assertEquals(AlertScope.GLOBAL, server.scope(global));
+        server.relayAlert(Component.text("from another server"));
+
+        assertEquals(1, messages(global));
+        assertEquals(0, messages(local));
+        assertEquals(0, messages(console));
+        assertTrue(networks.broadcasts("alert").isEmpty());
+
+        relay = false;
+        assertFalse(server.networkAlerts());
+        assertEquals(AlertScope.SERVER, server.scope(global));
+    }
+
+    @Test
     void relayedAlertsAreShownWhileATransportRunsHere() {
         relay = true;
         PlatformPlayer global = staff(null, AlertScope.GLOBAL);
@@ -267,6 +392,42 @@ class AlertScopeDeliveryTest {
 
         verify(server, never()).forwardAlert("over the network");
         verify(server).forwardAlert("through the proxy");
+    }
+
+    @Test
+    void withoutATransportEveryoneIsServerScopedAndNothingIsBroadcast() {
+        AlertManagerImpl offline = manager(networks.withoutTransport("p9"));
+        PlatformPlayer global = staff("lobby", AlertScope.GLOBAL);
+        PlatformPlayer sameServer = staff("pvp", AlertScope.SERVER);
+        subscribe(AlertKind.ALERT, global, sameServer);
+
+        offline.sendAlert(ON_PVP, Component.text("flag"), null);
+
+        assertEquals(AlertScope.SERVER, offline.scope(global));
+        assertEquals(0, messages(global));
+        assertEquals(1, messages(sameServer));
+        assertTrue(networks.broadcasts("alert").isEmpty());
+    }
+
+    @Test
+    void everyLocalMessageIsBroadcastWithItsSubjectAndVerboseOnlyOnDemand() {
+        alerts.sendAlert(ON_PVP, Component.text("flag"), null);
+        alerts.sendBrand(ON_PVP, Component.text("brand"), null);
+        alerts.sendVerbose(ON_PVP, Component.text("verbose"), null);
+
+        List<JsonObject> sent = networks.broadcasts("alert");
+        assertEquals(2, sent.size());
+        JsonObject alert = sent.get(0);
+        assertEquals("alert", alert.get("kind").getAsString());
+        assertEquals("pvp", alert.get("server").getAsString());
+        assertTrue(alert.get("player").getAsBoolean());
+        assertEquals(
+                Component.text("flag"),
+                GsonComponentSerializer.gson()
+                        .deserialize(alert.get("component").getAsString()));
+        assertFalse(alert.has("pair"));
+        assertEquals("brand", sent.get(1).get("kind").getAsString());
+        assertFalse(alerts.hasVerboseListeners());
     }
 
     @Test
@@ -312,6 +473,20 @@ class AlertScopeDeliveryTest {
     }
 
     @Test
+    void anAlertReceivedBeforeItsVerboseCopyKeepsItsRecipientsFromTheCopy() {
+        PlatformPlayer verbose = staff("pvp", AlertScope.SERVER);
+        PlatformPlayer alertsOnly = staff("pvp", AlertScope.SERVER);
+        subscribe(AlertKind.VERBOSE, verbose);
+        subscribe(AlertKind.ALERT, alertsOnly);
+
+        alerts.deliverReceived(AlertKind.ALERT, Component.text("flag"), "pvp", "pair");
+        alerts.deliverReceived(AlertKind.VERBOSE, Component.text("verbose"), "pvp", "pair");
+
+        assertEquals(1, messages(verbose));
+        assertEquals(1, messages(alertsOnly));
+    }
+
+    @Test
     void twoGenerationsReceivingOnePeersAlertDeliverItOnceWhicheverReceivesFirst() {
         for (boolean newerFirst : new boolean[] {false, true}) {
             TestNetworks broker = new TestNetworks();
@@ -346,6 +521,21 @@ class AlertScopeDeliveryTest {
     }
 
     @Test
+    void aConfiguredGlobalDefaultAppliesUntilAChoiceAndOnlyWithNetworkAlerts() {
+        alerts.reload(defaultScope("global"));
+        PlatformPlayer player = staff("lobby");
+        assertEquals(AlertScope.GLOBAL, alerts.scope(player));
+        assertNull(alerts.chosenScope(player));
+
+        alerts.chooseScope(player, AlertScope.SERVER);
+        assertEquals(AlertScope.SERVER, alerts.scope(player));
+
+        AlertManagerImpl offline = manager(networks.withoutTransport("p9"));
+        offline.reload(defaultScope("global"));
+        assertEquals(AlertScope.SERVER, offline.scope(staff("lobby")));
+    }
+
+    @Test
     void anUnknownDefaultScopeIsServer() {
         alerts.reload(defaultScope("global"));
         alerts.reload(defaultScope("everywhere"));
@@ -376,5 +566,27 @@ class AlertScopeDeliveryTest {
         alerts.handlePlayerQuit(global);
         alerts.setVerboseEnabled(server, false, true);
         assertEquals(Set.of(), peerSeesVerbose());
+    }
+
+    @Test
+    void aServerScopedVerboseListenerOnOneProxyGetsVerboseAnotherProxyRaisesAboutAPlayerOnItsServer() {
+        PlatformPlayer listener = staff("pvp", AlertScope.SERVER);
+        PlatformPlayer elsewhere = staff("lobby", AlertScope.SERVER);
+        AlertManagerImpl other = new AlertManagerImpl(
+                new AlertScopes(null, () -> null),
+                () -> peer,
+                () -> true,
+                host(),
+                () -> false,
+                new AlertPermits(() -> now));
+        other.network().attach(peer);
+        assertFalse(other.hasVerboseListeners());
+
+        subscribe(AlertKind.VERBOSE, listener, elsewhere);
+        assertTrue(other.hasVerboseListeners());
+        other.sendVerbose(ON_PVP, Component.text("verbose"), null);
+
+        assertEquals(1, messages(listener));
+        assertEquals(0, messages(elsewhere));
     }
 }

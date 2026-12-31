@@ -80,7 +80,6 @@ public class InitManager {
                 // Detach the Geyser session taps before Cult's own networking tears down.
                 .add(new TerminateGeyserBedrockBridge())
                 .add(new TerminateNetworkManager())
-                .add(PunishmentManager::dropWaitingBans)
                 .add(SectionStore::clear)
                 .add(CultAPI.INSTANCE.getDiscordManager())
                 .add(() -> CultAPI.INSTANCE.getEventBus().unregisterAllListeners(CultAPI.INSTANCE.getGrimPlugin()))

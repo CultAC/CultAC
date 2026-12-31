@@ -2,7 +2,6 @@ package ac.cult.cultac.manager.config.managed;
 
 import ac.cult.cultac.checks.info.CheckCatalog;
 import ac.cult.cultac.manager.AlertLevel;
-import ac.cult.cultac.manager.config.managed.ConfigChecker.Step;
 import ac.cult.cultac.manager.config.managed.ConfigRules.Type;
 import ac.cult.cultac.manager.config.managed.FilePunishments.FileGroup;
 import ac.cult.cultac.manager.config.managed.FilePunishments.FileStep;
@@ -22,12 +21,10 @@ import org.jetbrains.annotations.Nullable;
  * rules file, the checks and the punishment groups and nothing else: what stays on the server has no way into it.
  *
  * @param values each key as the files give it
- * @param commands by a group's steps, the ones that stand there without their command, with it
  * @param shared for an alert level that counts together with other checks, how many checks share the count
  * @param fresh whether the files are as the jar ships them, for everything the website could set
  */
-public record FilesReport(
-        Map<String, Object> values, Map<String, Object> commands, Map<String, Object> shared, boolean fresh) {
+public record FilesReport(Map<String, Object> values, Map<String, Object> shared, boolean fresh) {
     /** The most the service takes of one report, and of its parts. */
     static final int MAX_BYTES = 1 << 20;
 
@@ -37,11 +34,6 @@ public record FilesReport(
     private static final int MAX_TEXT = 8_000;
 
     public static FilesReport of(ServerFiles files) {
-        return of(files, Map.of());
-    }
-
-    /** {@code switched}: the switches config.yml holds by their keys, which {@code files}, read before, may lack. */
-    public static FilesReport of(ServerFiles files, Map<String, Boolean> switched) {
         FilePunishments punishments = files.punishments();
         Map<String, Object> shared = new LinkedHashMap<>();
         punishments.levels().keySet().forEach(check -> {
@@ -49,26 +41,11 @@ public record FilesReport(
             share(shared, check, "dc", "de", punishments.discordSharers(check));
         });
         Map<String, Object> values = values(files);
-        values.putAll(switched);
         ServerFiles shipped = files.asShipped();
         boolean fresh = files.groups().equals(shipped.groups())
                 && files.punishmentVersion() == shipped.punishmentVersion()
                 && values.equals(values(shipped));
-        return new FilesReport(
-                Collections.unmodifiableMap(values),
-                Collections.unmodifiableMap(commands(punishments)),
-                Collections.unmodifiableMap(shared),
-                fresh);
-    }
-
-    private static Map<String, Object> commands(FilePunishments punishments) {
-        Map<String, Object> commands = new LinkedHashMap<>();
-        for (FileGroup group : punishments.groups()) {
-            List<Object> told = new ArrayList<>();
-            for (Step step : group.told()) told.add(step.value());
-            if (!told.isEmpty()) commands.put("g:" + group.id() + ":steps", told);
-        }
-        return commands;
+        return new FilesReport(Collections.unmodifiableMap(values), Collections.unmodifiableMap(shared), fresh);
     }
 
     private static void share(Map<String, Object> shared, String check, String at, String every, int sharers) {
@@ -143,8 +120,7 @@ public record FilesReport(
 
     /** Names what the report says: another text once anything in it changed. */
     public String sha() {
-        return ConfigValues.sha256(
-                Map.of("values", values, "commands", commands, "shared", shared, "fresh", fresh));
+        return ConfigValues.sha256(Map.of("values", values, "shared", shared, "fresh", fresh));
     }
 
     /** The report as the service takes it; null when it is larger than the service takes. */
@@ -165,7 +141,6 @@ public record FilesReport(
         json.addProperty("sha", sha());
         json.addProperty("fresh", fresh);
         json.add("values", ConfigValues.json(values));
-        json.add("commands", ConfigValues.json(commands));
         json.add("shared", ConfigValues.json(shared));
         String text = json.toString();
         return text.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES ? null : text;

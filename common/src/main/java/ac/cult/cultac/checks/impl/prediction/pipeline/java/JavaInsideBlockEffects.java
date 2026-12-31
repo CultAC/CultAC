@@ -67,10 +67,6 @@ public final class JavaInsideBlockEffects {
         double endX = start.x + movement.x;
         double endY = start.y + movement.y;
         double endZ = start.z + movement.z;
-        // PistonMovingBlockEntity applied the shove's block effects and removed its movement record.
-        // The reported end includes that shove, but the travel scan starts where the shove ended.
-        Vec3 shove = context.getPistonShoveBeforeTravel();
-        if (shove != null) movement = movement.subtract(shove);
         Vec3 contextEnd = context.getEnd();
         PredictionScratch scratch = PredictionScratch.of(player);
         SimpleCollisionBox box = scratch == null ? new SimpleCollisionBox() : scratch.insideTo;

@@ -48,7 +48,7 @@ jobs:
       - name: Warm public dependencies from trusted base (not PR code)
         working-directory: ci
         run: |
-          ./gradlew :bukkit:devShadowJar :bukkit:shadowJar :paper-companion:compileJava \
+          ./gradlew :bukkit:devShadowJar :bukkit:shadowJar \
             --no-daemon --console=plain --max-workers=2
 
       - name: Build trusted sandbox image

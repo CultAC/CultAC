@@ -12,6 +12,8 @@ import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHeldSlot;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
@@ -38,6 +40,34 @@ class ItemUseSlotChangeTest {
 
     private double z;
     private double velocity;
+
+    @Test
+    void anotherSlotEndsTheMainHandUse() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            f.selectHotbarSlot(1);
+            assertFalse(f.player.clientItemUse.hasObligation());
+        }
+    }
+
+    @Test
+    void walkingOnWithAnotherItemIsNotCorrected() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            for (int meal = 0; meal < 3; meal++) {
+                f.place(new Vec3(0.5, FLOOR_Y, z = -6), new Vec3(0, -0.0784000015258789, velocity = 0));
+                for (int i = 0; i < MEAL; i++) tick(f, SLOWED);
+                int end = sendCompletion(f);
+                // Minecraft#handleKeybinds selects the slot; the next tick's ensureHasSentCarriedItem sends it.
+                tick(f, WALK);
+                f.selectHotbarSlot(1);
+                for (int i = 0; i < IN_FLIGHT; i++) tick(f, WALK);
+                assertFalse(corrected(f), "meal " + meal);
+                assertTrue(f.player.addTransactionResponse(end));
+                f.selectHotbarSlot(0);
+                tick(f, WALK);
+                press(f, Hand.MAIN_HAND);
+            }
+        }
+    }
 
     @Test
     void walkingUnslowedWithoutASlotChangeIsCorrected() throws Exception {
@@ -121,6 +151,43 @@ class ItemUseSlotChangeTest {
         }
     }
 
+    @Test
+    void walkingOnAfterAChangeThereAndBackIsNotCorrected() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            for (int i = 0; i < IN_FLIGHT; i++) tick(f, SLOWED);
+            tick(f, WALK);
+            f.selectHotbarSlot(1);
+            tick(f, WALK);
+            f.selectHotbarSlot(0);
+            assertWalksFreely(f, MEAL);
+        }
+    }
+
+    /** Minecraft#handleKeybinds uses the item of each new slot while the key stays down. */
+    @Test
+    void theKeyHeldThroughAChangeThereAndBackStartsANewUse() throws Exception {
+        try (var f = using(Hand.MAIN_HAND)) {
+            for (int i = 0; i < IN_FLIGHT; i++) tick(f, SLOWED);
+            f.selectHotbarSlot(1);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertWalksFreely(f, 4);
+            f.selectHotbarSlot(0);
+            f.useItem(Hand.MAIN_HAND, 0, 0);
+            assertTrue(f.player.clientItemUse.hasObligation());
+            for (int i = 0; i < IN_FLIGHT; i++) {
+                tick(f, SLOWED);
+                assertUntouched(f, "use tick " + i);
+            }
+        }
+    }
+
+    private void assertWalksFreely(JavaTickFixture f, int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            tick(f, WALK);
+            assertUntouched(f, "tick " + i);
+        }
+    }
+
     private static void assertUntouched(JavaTickFixture f, String tick) {
         assertFalse(corrected(f), tick);
         assertEquals(0, f.player.checkManager.getNoSlow().violations, tick);
@@ -172,6 +239,16 @@ class ItemUseSlotChangeTest {
     private static void press(JavaTickFixture f, Hand hand) {
         f.useItem(hand, 0, 0);
         ItemUseInventory.metadata(f.player, (byte) (hand == Hand.OFF_HAND ? 3 : 1));
+    }
+
+    /** Entity event 9 and its ping, unanswered. */
+    private static int sendCompletion(JavaTickFixture f) {
+        var packet = new ClientboundEntityEvent(f.player.entityID, (byte) 9);
+        var event = ItemUseTestSupport.sendEvent(f.player, ClientboundPackets.ENTITY_EVENT, packet);
+        f.player.packetEntityReplication.onEntityEvent(event, f.player, packet);
+        var ping = (ClientboundPing) event.writesAfter().getLast().packet();
+        event.tasksAfter().forEach(Runnable::run);
+        return ping.id();
     }
 
     private void tick(JavaTickFixture f, double input) {

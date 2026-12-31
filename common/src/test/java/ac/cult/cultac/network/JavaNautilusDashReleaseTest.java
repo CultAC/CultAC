@@ -2,12 +2,15 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
+import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketListenerPriority;
@@ -46,6 +49,49 @@ class JavaNautilusDashReleaseTest {
      */
     private static final double DASH = 1.2F * 0.4F;
 
+    /**
+     * The tail of the tick before the release leaves the cooldown at 1, and the release tick's own tail spends it
+     * before the rider releases. The rider's charge was reset during the cooldown, which still dashes at 0.4F.
+     */
+    @Test
+    void aReleaseOnTheFirstReadyTickDashesOnTheNextTick() throws Exception {
+        try (var f = mounted()) {
+            Drift drift = dashed(f);
+            for (int tick = 2; tick < DASH_COOLDOWN; tick++) {
+                assertVehicleExact(f.rideTick(drift.next(), false), tick);
+            }
+            assertEquals(1, nautilus(f).dashCooldown, "the tick before the release left the cooldown at 1");
+
+            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+            assertVehicleExact(f.rideTick(drift.next(), false), DASH_COOLDOWN);
+            drift.dash();
+            assertVehicleExact(f.rideTick(drift.next(), false), DASH_COOLDOWN + 1);
+            assertVehicleExact(f.rideTick(drift.next(), false), DASH_COOLDOWN + 2);
+        }
+    }
+
+    /** The timer rejects the end of one tick of that ride, from the first release to the second dash. */
+    @Test
+    void theDashIsReadyAsManyClientTicksAfterADashWithARejectedOne() throws Exception {
+        for (int rejected : new int[] {0, 1, 2, 20, DASH_COOLDOWN - 1, DASH_COOLDOWN, DASH_COOLDOWN + 1}) {
+            try (var f = mounted()) {
+                Drift drift = new Drift();
+                for (int tick = 0; tick <= DASH_COOLDOWN + 2; tick++) {
+                    if (tick == 0 || tick == DASH_COOLDOWN) f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+                    if (tick == 1 || tick == DASH_COOLDOWN + 1) drift.dash();
+                    Vec3 to = drift.next();
+                    if (tick == rejected) f.rejectedTickEnd(() -> f.rideTick(to, false));
+                    else f.rideTick(to, false);
+                    // The fixture runs the ticks faster than a client.
+                    if (tick == 1) f.passDashTime(nautilus(f), 10_000_000_000L);
+                    PredictionResult result =
+                            f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                    assertTrue(exact(result), "rejected " + rejected + ", tick " + tick + ": " + describe(result));
+                }
+            }
+        }
+    }
+
     /** A tick earlier, the release tick's tail leaves the cooldown at 1 and AbstractNautilus#onPlayerJump drops it. */
     @Test
     void aReleaseBeforeTheCooldownIsSpentIsLost() throws Exception {
@@ -59,6 +105,25 @@ class JavaNautilusDashReleaseTest {
             assertVehicleExact(f.rideTick(drift.next(), false), DASH_COOLDOWN - 1);
             assertEquals(0.0F, nautilus(f).pendingJumpScale, "a release with the cooldown at 1 armed a dash");
             assertVehicleExact(f.rideTick(drift.next(), false), DASH_COOLDOWN);
+        }
+    }
+
+    /**
+     * A second release sent on the dash tick reads the cooldown the dash just set, so the next tick does not dash
+     * again. LocalPlayer#aiStep would not even send it.
+     */
+    @Test
+    void aReleaseOnTheDashTickIsLost() throws Exception {
+        try (var f = mounted()) {
+            Drift drift = new Drift();
+            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+            assertVehicleExact(f.rideTick(drift.next(), false), 0);
+
+            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+            drift.dash();
+            assertVehicleExact(f.rideTick(drift.next(), false), 1);
+            assertEquals(0.0F, nautilus(f).pendingJumpScale, "a release on the dash tick armed a second dash");
+            assertVehicleExact(f.rideTick(drift.next(), false), 2);
         }
     }
 

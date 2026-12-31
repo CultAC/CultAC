@@ -135,8 +135,6 @@ public final class SharedDataStoreLifecycle implements AutoCloseable {
     private long startupStartedEpochMs;
     private ScheduledExecutorService duplicateWarningExecutor;
     private ScheduledExecutorService recoverySweepExecutor;
-    /** Set while {@link #close()}, holding this object's monitor, waits for the final ownership heartbeat. */
-    private volatile boolean awaitingFinalHeartbeat;
 
     @Getter
     private boolean enabled = true;
@@ -692,7 +690,6 @@ public final class SharedDataStoreLifecycle implements AutoCloseable {
         }
 
         if (enforceOwnership) {
-            UUID claimedStartup = startupId;
             this.ownershipHeartbeatScheduler = new OwnershipHeartbeatScheduler(
                     ownershipAdapter,
                     OWNERSHIP_STORE,
@@ -710,9 +707,7 @@ public final class SharedDataStoreLifecycle implements AutoCloseable {
                     Duration.ofMillis(heartbeatMs),
                     ownershipGate,
                     instanceRegistry::publish,
-                    () -> {
-                        if (!awaitingFinalHeartbeat) disablePersistenceAfterLostOwnership(claimedStartup);
-                    },
+                    this::disablePersistenceAfterLostOwnership,
                     logger);
             ownershipHeartbeatScheduler.start();
         } else {
@@ -1081,12 +1076,7 @@ public final class SharedDataStoreLifecycle implements AutoCloseable {
 
     private void stopHeartbeatSchedulersForShutdown() {
         if (ownershipHeartbeatScheduler != null) {
-            awaitingFinalHeartbeat = true;
-            try {
-                ownershipHeartbeatScheduler.publishNowAndWait();
-            } finally {
-                awaitingFinalHeartbeat = false;
-            }
+            ownershipHeartbeatScheduler.publishNowAndWait();
             ownershipHeartbeatScheduler.stop();
             ownershipHeartbeatScheduler = null;
         }
@@ -1124,9 +1114,7 @@ public final class SharedDataStoreLifecycle implements AutoCloseable {
         }
     }
 
-    /** Does nothing once {@code lostStartup} is closed: a reload may already run storage under a new startup. */
-    private synchronized void disablePersistenceAfterLostOwnership(UUID lostStartup) {
-        if (!lostStartup.equals(startupId)) return;
+    private synchronized void disablePersistenceAfterLostOwnership() {
         stopRecoverySweep();
         sessionTracker = SessionTracker.NOOP;
         liveWriteHooks = StorageWriteHooks.NOOP;

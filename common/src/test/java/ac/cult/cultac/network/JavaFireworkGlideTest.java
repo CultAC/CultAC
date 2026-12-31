@@ -68,6 +68,23 @@ class JavaFireworkGlideTest {
         assertNotVanilla(afterTeleport(ABSOLUTE, Vec3.ZERO, YAW, (f, v) -> boost(f, Vec3.ZERO)));
     }
 
+    /** LivingEntity#updateFallFlying clears the flag on the server; the client glides until that metadata arrives. */
+    @Test
+    void theTravelAfterTheServerStopsTheGlideStartsFromTheBoost() throws Exception {
+        try (var f = gliding()) {
+            attachRocket(f);
+            Vec3 first = glide(f, CARRIED);
+            assertExact(f.tick(FROM.add(first), false));
+            f.player.isGliding = false;
+            f.player.refreshPlayerPose();
+            // LivingEntity#travelInAir moves by the stored velocity when there is no input.
+            Vec3 air = boost(f, first);
+            PredictionResult result = f.tick(FROM.add(first).add(air), false);
+            assertFalse(result.getSimulationContext().isGliding());
+            assertExact(result);
+        }
+    }
+
     /** LivingEntity#travel takes the fluid branch before travelFallFlying; travelInWater moves by the stored velocity. */
     @Test
     void aGliderEnteringWaterStartsItsWaterTravelFromTheBoost() throws Exception {

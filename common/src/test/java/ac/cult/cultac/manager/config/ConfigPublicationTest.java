@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.manager.config.managed.RevisionStore;
-import ac.cult.cultac.manager.config.managed.TestRevisions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -87,57 +85,6 @@ class ConfigPublicationTest {
         assertEquals(Set.of(), read("same").publication().keySet());
         Files.writeString(folder.resolve("discord.yml"), "config-flavor: V2\nconfig-version: 4\n");
         assertEquals(Set.of("discord.yml"), read("updated").publication().keySet());
-        assertTrue(Files.exists(folder.resolve("discord.yml.v4.bak")), "the backup outlives the reload");
-    }
-
-    /** Before version 28 observe-only withheld the punishments too. */
-    @Test
-    void anObserveOnlyServerWhoseUpdateFailsKeepsItsFileAndPunishesNobody() throws IOException {
-        String before = """
-                observe-only: true
-                spectators:
-                    allowed-worlds:
-                        world: true
-                config-flavor: V2
-                config-version: 27
-                """;
-        Path file = folder.resolve("config.yml");
-        Files.writeString(file, before);
-        ConfigManagerFileImpl config = read("failed");
-        assertTrue(config.getBooleanElse("observe-only", false));
-        assertTrue(config.getBooleanElse("pause-punishments", false));
-        publish(config.publication());
-        assertEquals(before, Files.readString(file));
-    }
-
-    /** There the website's observe-only withheld the punishments, and config.yml says nothing of it. */
-    @Test
-    void aServerTheWebsiteMadeObserveOnlyWhoseUpdateFailsPunishesNobody() throws IOException {
-        String before = """
-                observe-only: false
-                cloud:
-                    enabled: true
-                    remote-config: true
-                    url: "http://127.0.0.1:1"
-                    api-key: "gla_made-up"
-                spectators:
-                    allowed-worlds:
-                        world: true
-                config-flavor: V2
-                config-version: 27
-                """;
-        Path file = folder.resolve("config.yml");
-        Files.writeString(file, before);
-        Files.writeString(
-                folder.resolve(RevisionStore.FILE),
-                "{\"format\":1,\"revision\":\"" + "a".repeat(64)
-                        + "\",\"number\":1,\"base\":\"files\",\"values\":{\"observe-only\":true}}");
-        TestRevisions.stop(folder);
-        ConfigManagerFileImpl config = read("failed");
-        assertTrue(config.getBooleanElse("observe-only", false));
-        assertTrue(config.getBooleanElse("pause-punishments", false));
-        publish(config.publication());
-        assertEquals(before, Files.readString(file));
     }
 
     @Test

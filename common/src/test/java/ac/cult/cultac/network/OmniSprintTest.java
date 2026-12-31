@@ -19,9 +19,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class OmniSprintTest {
+    private static final ServerboundPlayerInput NONE = keys(false, false, false, false);
     private static final ServerboundPlayerInput FORWARD = keys(true, false, false, false);
     private static final ServerboundPlayerInput FORWARD_LEFT = keys(true, false, true, false);
+    private static final ServerboundPlayerInput FORWARD_RIGHT = keys(true, false, false, true);
     private static final ServerboundPlayerInput BACK = keys(false, true, false, false);
+    private static final ServerboundPlayerInput LEFT = keys(false, false, true, false);
     private static final ServerboundPlayerInput SNEAK_FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
     private static final ServerboundPlayerInput SNEAK_FORWARD_LEFT =
@@ -54,6 +57,22 @@ class OmniSprintTest {
 
     @ParameterizedTest
     @EnumSource(Medium.class)
+    void sprintingForwardAndDiagonallyForwardWhileTurningIsExact(Medium medium) throws Exception {
+        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_26_3, ClientVersion.V_1_21_4}) {
+            try (var f = fixture(version)) {
+                var run = new Run(f, medium);
+                f.command(PlayerCommandAction.START_SPRINTING);
+                for (ServerboundPlayerInput keys :
+                        new ServerboundPlayerInput[] {FORWARD, FORWARD, FORWARD_LEFT, FORWARD_LEFT, FORWARD_RIGHT}) {
+                    run.assertExact(keys);
+                }
+                assertNotSetBack(f, medium + " " + version);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Medium.class)
     void sprintingBackwardIsSetBack(Medium medium) throws Exception {
         assertSetBack(medium, BACK);
     }
@@ -70,6 +89,22 @@ class OmniSprintTest {
                 run.assertExact(FORWARD_LEFT);
                 assertNotSetBack(f, medium + " " + version);
             }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Medium.class)
+    void releasingForwardStopsTheSprintBeforeTheMove(Medium medium) throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            var run = new Run(f, medium);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            run.assertExact(FORWARD);
+            run.assertExact(FORWARD);
+            f.command(PlayerCommandAction.STOP_SPRINTING);
+            run.assertExact(NONE);
+            run.assertExact(BACK);
+            run.assertExact(LEFT);
+            assertNotSetBack(f, medium.toString());
         }
     }
 
