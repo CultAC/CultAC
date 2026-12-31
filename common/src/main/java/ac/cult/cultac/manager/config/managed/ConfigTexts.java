@@ -1,6 +1,5 @@
 package ac.cult.cultac.manager.config.managed;
 
-import ac.cult.cultac.manager.BanCommand;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -33,7 +32,7 @@ final class ConfigTexts {
     private static final Set<String> TARGETS = Set.of("%player%", "%uuid%");
     /** The flag a panel ban may carry before its target; empty unless staff asked for a silent ban. */
     private static final String SILENT = "%silent%";
-    /** What the website may never run, whatever the server's own file allows. */
+    /** What the website may never run, but for a command the server's own files run word for word. */
     private static final Set<String> NEVER = Set.of(
             "op",
             "deop",
@@ -71,7 +70,41 @@ final class ConfigTexts {
             "command",
             "run",
             "gladiator",
-            "cult");
+            "cult",
+            "cultac",
+            "grim",
+            "grimac",
+            "lpv",
+            "lpb",
+            "luckpermsvelocity",
+            "luckpermsbungee",
+            "end",
+            "shutdown",
+            "velocity",
+            "paper",
+            "spigot",
+            "schedule",
+            "skript",
+            "sk",
+            "ex",
+            "return",
+            "esudo",
+            "egive",
+            "gm",
+            "egamemode",
+            "vperm",
+            "vperms",
+            "vpermission",
+            "vpermissions",
+            "bperm",
+            "bperms",
+            "bpermission",
+            "bpermissions",
+            "rcon");
+    /** {@code sync console all x} runs {@code x} on other servers. */
+    private static final String SYNC = "sync";
+    /** {@code cmi sudo x} runs what {@code sudo x} does. */
+    private static final String CMI = "cmi";
 
     private static final Pattern UNSAFE = Pattern.compile("[\\p{C}\\p{Zl}\\p{Zp};]");
     private static final Pattern WORD = Pattern.compile("[A-Za-z0-9_:.-]{1,64}");
@@ -123,14 +156,25 @@ final class ConfigTexts {
     }
 
     /**
-     * What a server's own files let the website run beside a kick and a ban of the flagged player.
+     * What a server's own files let the website run beside a plain kick and ban of the flagged player.
      *
-     * @param words the first words {@code cloud.remote-config-commands} allows
+     * @param any whether {@code cloud.remote-config-commands} allows every command but {@link #NEVER}
+     * @param words the first words it allows, or without a list of its own the ones every build takes
      * @param kicks the {@linkplain #head heads} of the kick commands the files themselves run
      * @param bans the same of their ban commands
+     * @param whole every command the files run, its kind before it
      */
-    record OwnCommands(Set<String> words, Set<String> kicks, Set<String> bans) {
+    record OwnCommands(boolean any, Set<String> words, Set<String> kicks, Set<String> bans, Set<String> whole) {
         static final OwnCommands NONE = new OwnCommands(Set.of(), Set.of(), Set.of());
+
+        OwnCommands(Set<String> words, Set<String> kicks, Set<String> bans) {
+            this(false, words, kicks, bans, Set.of());
+        }
+
+        /** The same without {@link #any} and {@link #whole}: what stands in a report as it is. */
+        OwnCommands listed() {
+            return new OwnCommands(words, kicks, bans);
+        }
 
         /**
          * The words of {@code command} up to and including the first that names the player, which say what it does and to
@@ -159,34 +203,59 @@ final class ConfigTexts {
 
     private static @Nullable String command(String kind, String command, int max, OwnCommands own, boolean silent) {
         if (command.isBlank()) return "Type a command.";
+        if (own.whole().contains(kind + " " + command)) return null;
         if (command.length() > max) return "Use at most " + number(max) + " characters.";
         if (UNSAFE.matcher(command).find()) return "Use one command, without ; or a line break.";
         List<String> words = List.of(command.strip().split(" +"));
         String first = words.getFirst();
         if (!WORD.matcher(first).matches()) return "Start with the name of a command.";
-        String bare = first.substring(first.lastIndexOf(':') + 1).toLowerCase(Locale.ROOT);
-        if (NEVER.contains(bare)) return first + " can't be run from here.";
+        String controls = controls(words);
+        if (controls != null) return controls + " can't be run from here.";
         boolean ban = BAN.matcher(first).matches();
         boolean kick = KICK.matcher(first).matches();
         if (kind.equals("run")) {
             if (ban) return "Choose Ban for this command.";
             if (kick) return "Choose Kick for this command.";
-            return own.words().contains(first)
-                    ? null
-                    : first + " is not allowed on this server. Add it to cloud.remote-config-commands in its config.yml.";
         }
-        if ((kind.equals("kick") ? own.kicks() : own.bans()).contains(OwnCommands.head(command))) return null;
-        if (kind.equals("ban")
-                && !ban
-                && own.words().contains(first)
-                && BanCommand.parse(command).ban()) {
-            return command.contains("%player%") || command.contains("%uuid%") ? null : "Put %player% in this command.";
-        }
-        if (!(kind.equals("kick") ? kick : ban)) return "Start with " + kind + ".";
+        if (own.any() || own.words().contains(first)) return null;
         int target = silent && words.size() > 1 && words.get(1).equals(SILENT) ? 2 : 1;
-        return words.size() > target && TARGETS.contains(words.get(target))
+        boolean plain = (kind.equals("kick") ? kick : ban)
+                && words.size() > target
+                && TARGETS.contains(words.get(target));
+        boolean known = (kind.equals("kick") ? own.kicks() : own.bans()).contains(OwnCommands.head(command));
+        return !kind.equals("run") && (plain || known)
                 ? null
-                : "Put %player% right after " + first + ".";
+                : first + " is not allowed on this server. Add it to cloud.remote-config-commands in its config.yml.";
+    }
+
+    /** The word with which a command controls a server; null for one that does not. */
+    private static @Nullable String controls(List<String> words) {
+        String first = words.getFirst();
+        if (!name(first).equals(SYNC)) return controls(words, 0);
+        // A placeholder can be empty or hold several words, which moves the command that runs.
+        List<String> all =
+                words.stream().skip(1).filter(word -> !word.equals(SILENT)).toList();
+        for (int i = 0; i < Math.min(3, all.size()); i++) {
+            if (all.get(i).contains("%")) return all.get(i);
+            if (i == 0) continue;
+            String controls = name(all.get(i)).equals(SYNC) ? all.get(i) : controls(all, i);
+            if (controls != null) return controls;
+        }
+        return null;
+    }
+
+    /** {@link #controls(List)} for the command that starts at {@code words.get(at)}. */
+    private static @Nullable String controls(List<String> words, int at) {
+        String word = words.get(at);
+        if (NEVER.contains(name(word))) return word;
+        if (!name(word).equals(CMI) || at + 1 == words.size()) return null;
+        String next = words.get(at + 1);
+        return next.contains("%") || NEVER.contains(name(next)) ? word + " " + next : null;
+    }
+
+    private static String name(String word) {
+        String name = word.startsWith("/") ? word.substring(1) : word;
+        return name.substring(name.lastIndexOf(':') + 1).toLowerCase(Locale.ROOT);
     }
 
     /** What kind of step runs {@code command}: {@code kick}, {@code ban}, or {@code run} for any other. */

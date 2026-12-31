@@ -63,6 +63,11 @@ abstract class WriteLog {
         Map<List<String>, Object> finalState() {
             Map<List<String>, Object> out = new LinkedHashMap<>();
             for (Entry e : entries) {
+                // A value written below a scalar or list makes its parent a map, which has no line of its own to write.
+                for (int depth = 1; depth < e.path.size(); depth++) {
+                    List<String> parent = e.path.subList(0, depth);
+                    if (!(out.get(parent) instanceof Map<?, ?>)) out.remove(parent);
+                }
                 out.put(e.path, e.op == Op.PUT ? e.value : null);
             }
             return out;

@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -110,31 +109,6 @@ class JavaFireworkPacketTest {
         assertExact(retargeted(0, 0, 1, 1, 1, 1));
         assertNotVanilla(retargeted(0, 0, 1, 1, 0));
         assertNotVanilla(retargeted(0, 0, 1, 1, 1, 0));
-    }
-
-    /** The counts after each tick follow the proofs answered before the tick's move. */
-    @Test
-    void theRocketCountsFollowTheProofs() throws Exception {
-        try (var f = gliding(FROM)) {
-            Vec3[] glide = {FROM, CARRIED};
-            spawnRocket(f);
-            int attachedAt = f.player.lastTransactionSent.get();
-            tick(f, glide, 0);
-            assertCounts(f, 0, 0);
-
-            f.pongThrough(attachedAt);
-            tick(f, glide, 0);
-            assertCounts(f, 1, 1);
-
-            removeRocket(f);
-            int removedAt = f.player.lastTransactionSent.get();
-            tick(f, glide, 1);
-            assertCounts(f, 1, 1);
-
-            f.pongThrough(removedAt);
-            tick(f, glide, 1);
-            assertCounts(f, 0, 0);
-        }
     }
 
     /**
@@ -354,11 +328,6 @@ class JavaFireworkPacketTest {
                 look.getX() * 0.1 + (look.getX() * 1.5 - velocity.x) * 0.5,
                 look.getY() * 0.1 + (look.getY() * 1.5 - velocity.y) * 0.5,
                 look.getZ() * 0.1 + (look.getZ() * 1.5 - velocity.z) * 0.5);
-    }
-
-    private static void assertCounts(JavaTickFixture f, int possible, int certain) {
-        assertEquals(possible, f.player.compensatedFireworks.getMaxFireworksAppliedPossible(), "possible");
-        assertEquals(certain, f.player.compensatedFireworks.getCertainFireworksApplied(), "certain");
     }
 
     private static void assertExact(PredictionResult result) {

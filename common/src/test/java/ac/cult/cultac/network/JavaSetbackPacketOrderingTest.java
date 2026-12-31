@@ -267,7 +267,7 @@ class JavaSetbackPacketOrderingTest {
         try (var setup = new Setup(ProtocolVersion.MODEL)) {
             if (timer.equals("DumbTimer")) {
                 var dumb = setup.player.checkManager.getListener(DumbTimer.class);
-                setField(DumbTimer.class, dumb, "balance", (double) System.nanoTime() + 1_000_000_000L);
+                setField(DumbTimer.class, dumb, "balance", (double) System.nanoTime() + 60_000_000_000L);
             } else {
                 Check ignored = timer.equals("Timer")
                         ? setup.player.checkManager.getCheck(TickTimer.class)

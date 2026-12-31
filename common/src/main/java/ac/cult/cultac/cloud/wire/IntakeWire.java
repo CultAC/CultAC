@@ -183,7 +183,7 @@ public final class IntakeWire {
     /** Flags of one VERDICT that carry their verbose at most, and the most UTF-8 bytes each keeps. */
     public static final int MAX_VERBOSE_FLAGS = 4;
 
-    public static final int MAX_VERBOSE_BYTES = 64;
+    public static final int MAX_VERBOSE_BYTES = 256;
     /** Setbacks one VERDICT carries at most; later ones in the tick are left out. */
     public static final int MAX_SETBACKS = 4;
     // SetbackKind's values.

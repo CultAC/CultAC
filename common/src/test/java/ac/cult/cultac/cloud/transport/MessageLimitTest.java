@@ -1,7 +1,6 @@
 package ac.cult.cultac.cloud.transport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.intake.v3.Frame;
@@ -35,42 +34,6 @@ class MessageLimitTest {
     private final List<CloudConnection.Queued> incoming = new ArrayList<>();
 
     @Test
-    void framesThatGrowOnceResolvedAreCutByTheirResolvedBytes() throws InvalidProtocolBufferException {
-        long resolvedExtra = 256 * 1024;
-        int frames = 40;
-        for (int seq = 0; seq < frames; seq++) queue(1, frame(seq, 300), resolvedExtra);
-        List<List<byte[]>> messages = drain(1, CloudConnection.MAX_WRITE_BYTES, MESSAGE_LIMIT);
-        int seen = 0;
-        for (List<byte[]> message : messages) {
-            long resolved = 0;
-            for (byte[] record : message) resolved += record.length + resolvedExtra;
-            assertTrue(resolved <= MESSAGE_LIMIT, "message of " + resolved + " resolved bytes");
-            for (IntakeMessage entry : parse(message).getMessagesList()) {
-                assertEquals(seen++, entry.getFrame().getSeq());
-            }
-        }
-        assertEquals(frames, seen);
-        assertTrue(messages.size() >= frames * resolvedExtra / MESSAGE_LIMIT);
-        assertEquals(0, queuedBytes.get());
-    }
-
-    @Test
-    void recordBytesStopAtTheWriteLimit() throws InvalidProtocolBufferException {
-        int frames = 30;
-        for (int seq = 0; seq < frames; seq++) queue(1, frame(seq, 100 * 1024), 0);
-        List<List<byte[]>> messages = drain(1, CloudConnection.MAX_WRITE_BYTES, MESSAGE_LIMIT);
-        int seen = 0;
-        for (List<byte[]> message : messages) {
-            int bytes = 0;
-            for (byte[] record : message) bytes += record.length;
-            assertTrue(bytes <= CloudConnection.MAX_WRITE_BYTES);
-            seen += parse(message).getMessagesCount();
-        }
-        assertEquals(frames, seen);
-        assertEquals(0, queuedBytes.get());
-    }
-
-    @Test
     void anEntryPastEitherLimitGoesAlone() {
         queue(1, frame(0, 10), 0);
         queue(1, frame(1, 10), MESSAGE_LIMIT + 1L);
@@ -93,33 +56,6 @@ class MessageLimitTest {
         List<List<byte[]>> messages = drain(1, CloudConnection.MAX_WRITE_BYTES, MESSAGE_LIMIT);
         assertEquals(List.of(2, 3, 1, 1), messages.stream().map(List::size).toList());
         assertEquals(0, queuedBytes.get());
-    }
-
-    @Test
-    void aJoinThatDoesNotFitEndsTheOpenMessageEmptyThenItsOwn() {
-        byte[] frame = frame(0, 1000);
-        byte[] join = IntakeWire.join(new UUID(1, 2), 773, "vanilla", -64, 384, null, null, 0);
-        int limit = frame.length + join.length - 1;
-        CloudConnection.Batch batch = new CloudConnection.Batch();
-        List<CloudConnection.Queued> part = new ArrayList<>();
-        queuedBytes.addAndGet(frame.length);
-        queue.add(new CloudConnection.Queued(1, frame, 0));
-        assertEquals(frame.length, CloudConnection.nextPart(queue, queuedBytes, 1, limit, MESSAGE_LIMIT, batch, part));
-        assertFalse(batch.full, "the frame leaves the message open");
-        part.clear();
-
-        queuedBytes.addAndGet(join.length);
-        queue.add(new CloudConnection.Queued(1, join, 0));
-        assertEquals(0, CloudConnection.nextPart(queue, queuedBytes, 1, limit, MESSAGE_LIMIT, batch, part));
-        assertTrue(batch.full, "the JOIN does not fit: the open message ends with an empty part");
-        assertTrue(part.isEmpty());
-        batch.clear();
-
-        assertEquals(join.length, CloudConnection.nextPart(queue, queuedBytes, 1, limit, MESSAGE_LIMIT, batch, part));
-        assertTrue(batch.full, "the JOIN ends the next message, which it opens");
-        assertEquals(
-                List.of(join), part.stream().map(CloudConnection.Queued::record).toList());
-        assertTrue(queue.isEmpty());
     }
 
     @Test

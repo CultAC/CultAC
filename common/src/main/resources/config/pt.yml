@@ -1,7 +1,7 @@
 # Configuração padrão do CultAC
-# Código fonte: https://github.com/CultAC/CultAC
+# Código fonte: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside e contribuidores, Sob licença GPLv3.
-# Códigos modificados, ou plugins que utilizam o código do Cult, devem ser privados,
+# Códigos modificados, ou plugins que utilizam o código do Grim, devem ser privados,
 # ou seu código deve estar totalmente disponível para compradores sem quaisquer custos adicionais.
 
 alerts:
@@ -42,6 +42,10 @@ spectators:
 # Quanto tempo os jogadores tem até expulsarmos eles por inatividade? Padrão = 60 segundos.
 max-transaction-time: 60
 
+# Retorna um jogador Java uma vez, sem sinalizá-lo, quando o movimento dele chega mais do que estes milissegundos depois
+# de um ping que ele não respondeu. 0 ou menos desativa isto.
+max-pending-ping-ms: 0
+
 # Quando o próprio CultAC falha (não consegue se anexar a um jogador ou a versão do cliente não é suportada),
 # o jogador continua sem inspeção em vez de ser desconectado. Expulsões por flood de pacotes, exploits de crash
 # e pings sem resposta além de max-transaction-time continuam valendo.
@@ -79,8 +83,8 @@ skip-unheld-checks: false
 # Set to -1 to disable.
 max-clicks-per-tick: 3
 
-# Flag and alert without acting: no punishment commands, setbacks, packet cancels or kicks. Client packets reach the server as sent.
-# /cult reload applies a change.
+# Flag and alert without changing gameplay: no setbacks, packet cancels or kicks. Client packets reach the server as sent.
+# Punishments have their own switch, pause-punishments. /cult reload applies a change.
 observe-only: false
 
 # CultAC checks no one and frees the memory checking uses.
@@ -89,7 +93,7 @@ dormant: false
 # Checks that neither flag nor set back, by name.
 checks-off: []
 
-# Withhold the punishment commands of punishments.yml; flags, alerts and setbacks keep running.
+# Punishments off: no punishment commands of punishments.yml and no cloud bans; flags, alerts and setbacks keep running.
 pause-punishments: false
 
 Simulation:
@@ -228,10 +232,13 @@ max-ping-out-of-flying: 1000
 # Defina -1 para desativar a verificação periódica. Use um valor positivo para atualizar a cada X ticks.
 update-permission-ticks: -1
 
-# Velocity only: shared secret for the bridge to the CultAC companion on backend servers.
-# Leave empty to use Velocity's modern-forwarding secret; the companion must use the same value.
+# Shared secret for the CultAC bridge: on Velocity and in the Geyser extension, to the CultAC companion on backend
+# servers; on a server or mod, to a CultAC Geyser extension in front of it, which then gets the companion's server
+# actions for the Bedrock players it inspects (needs the same network.secret on both too).
+# On Velocity, leave empty to use Velocity's modern-forwarding secret; everywhere else it must be set.
+# The other end must use the same value.
 # Use a long random value (at least 32 characters): a short one can be guessed offline.
-# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a proxy restart.
+# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a restart.
 bridge:
   enabled: true
   secret: ""
@@ -265,8 +272,8 @@ cloud:
   remote-config: true
   # O que este servidor decide: definições (Simulation.threshold, alerts), on:<check> ou punishments.
   remote-config-keep: []
-  # O que os grupos de punições do portal podem executar aqui além de expulsões e banimentos.
-  remote-config-commands: [warn, mute, tempmute]
+  # O que os grupos de punições do portal podem executar aqui além de expulsões e banimentos ("*": todos, []: nenhum).
+  remote-config-commands: ["*"]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -277,6 +284,8 @@ cloud:
   # %reason%, %reason_label% and %staff% may hold spaces, so they are only safe last: put %reason% at the end.
   # On a Paper server, use the ban plugin's namespaced command, such as litebans:ban, so a server without the plugin
   # never runs minecraft:ban. Examples for common ban plugins: docs/cloud-upload.md in CultAC's source.
+  # Cloud bans run the ban command of your punishments instead: the one set in the portal, else the first in
+  # punishments.yml.
   staff-ban:
     # Runs every panel ban when it holds %duration% ("ban %silent% %uuid% %duration% %reason%" for LiteBans), else
     # permanent bans and bans whose length your server decides. Empty: temp-command runs those it can.
@@ -476,4 +485,4 @@ cult:
 check-name-version: 5
 
 config-flavor: V2
-config-version: 26
+config-version: 28

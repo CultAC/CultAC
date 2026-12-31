@@ -96,6 +96,17 @@ class CloudCheckFlagsTest {
         }
     }
 
+    @Test
+    void aCheckTheServerTurnedOffAppliesToNobody() throws Exception {
+        punishments("[CloudCombat]");
+        try (FlagServer server = server(ManagedConfigTest.revision(true, Map.of("on:c:AimAssist1", false)))) {
+            CloudFlagCheck check = server.player.checkManager.getCheck(CloudFlagCheck.of("CloudCombat"));
+            assertFalse(check.applies(new CloudCause("AimAssist 1", "c:AimAssist1", true)));
+            assertTrue(check.applies(new CloudCause("AimAssist 4", "c:AimAssist4", true)));
+            assertTrue(check.applies(null));
+        }
+    }
+
     /** Whatever the service tells, a server without a word on exact cloud checks does and says what it did without. */
     @Test
     void aServerNobodySetCloudChecksForActsAsWithoutTheirNames() throws Exception {
@@ -176,7 +187,15 @@ class CloudCheckFlagsTest {
                 Map.of("g:cloud+c:AimAssist4", true, "g:cloud+Timer", true),
                 Map.of("g:cloud:win", 60, "g:cloud:name", "Mine", "g:cloud:mode", "each", "g:cloud:min", 1),
                 Map.of("g:cloud:steps", STEPS),
-                Map.of("on:c:AimAssist1", false, "al:c:AimAssist2", 5, "g:mine:on", true, "g:mine+c:AimAssist2", true))) {
+                Map.of(
+                        "on:c:AimAssist1",
+                        false,
+                        "al:c:AimAssist2",
+                        5,
+                        "g:mine:on",
+                        true,
+                        "g:mine+c:AimAssist2",
+                        true))) {
             try (FlagServer server = server(ManagedConfigTest.revision(true, values))) {
                 assertTrue(server.told("CloudCombat", new CloudCause("7-day rule", "c:SevenDayRule", true)));
                 assertTrue(server.take().contains("ran " + BAN), values.toString());

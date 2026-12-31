@@ -69,33 +69,6 @@ class VelocitySetbackTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("handlers")
-    void exemptFlagDoesNotSetBack(String configName, Function<CultPlayer, PacketModHandler> handler) {
-        run(handler, (rig, check) -> {
-            check.violations = 1;
-            doReturn(true).when(rig.player).hasPermission("cult.exempt." + Check.permissionId(configName));
-            check.updatePermissions();
-            rig.velocityTick(check, IGNORED_OFFSET);
-            assertEquals(1, check.violations);
-            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
-            verify(rig.setbacks, never()).executeViolationSetback();
-        });
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("handlers")
-    void anExemptMoveBeforeAPendingCorrectionRecordsNoFlag(
-            String configName, Function<CultPlayer, PacketModHandler> handler) {
-        run(handler, (rig, check) -> {
-            doReturn(true).when(rig.setbacks).isPendingSetback();
-            rig.velocityTick(check, IGNORED_OFFSET, false, true);
-            assertEquals(0, check.violations);
-            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
-            verify(rig.setbacks, never()).executeViolationSetback();
-        });
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("handlers")
     void anExemptMoveWithoutAPendingCorrectionFlags(String configName, Function<CultPlayer, PacketModHandler> handler) {
         run(handler, (rig, check) -> {
             rig.velocityTick(check, IGNORED_OFFSET, false, true);

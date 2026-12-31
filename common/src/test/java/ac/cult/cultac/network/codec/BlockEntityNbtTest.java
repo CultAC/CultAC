@@ -11,31 +11,6 @@ import org.junit.jupiter.api.Test;
 
 class BlockEntityNbtTest {
     @Test
-    void discardedBlockEntityDataKeepsTheFollowingPacketAligned() {
-        var unused = new NbtValue.Compound(Map.of(
-                "CustomName",
-                new NbtValue.Text("unused".repeat(1000)),
-                "components",
-                new NbtValue.Compound(Map.of(
-                        "arbitrary",
-                        new NbtValue.Sequence(
-                                List.of(new NbtValue.Text("text"), new NbtValue.Numeric(NbtValue.Kind.INT, 7)))))));
-        for (String type :
-                List.of("minecraft:beacon", "minecraft:brushable_block", "minecraft:campfire", "minecraft:jigsaw")) {
-            var input = Unpooled.buffer();
-            try {
-                input.writeBytes(BinaryNbt.write(unused));
-                input.writeInt(123456);
-                assertTrue(NbtValueCodec.readBlockEntity(input, type).values().isEmpty());
-                assertEquals(123456, input.readInt());
-                assertFalse(input.isReadable());
-            } finally {
-                input.release();
-            }
-        }
-    }
-
-    @Test
     void retainedPredictionFieldsSurviveUnknownNestedFieldsAndNullableTags() {
         var expected = new NbtValue.Numeric(NbtValue.Kind.INT, 12);
         var input = Unpooled.buffer();

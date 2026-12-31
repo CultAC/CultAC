@@ -7,6 +7,7 @@ import ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
+import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
@@ -51,6 +52,21 @@ public final class ViaClientBlockShapeMappings {
             return;
         }
 
+        // ViaSponge registers its protocols (and ViaBackwards') when the server starts, after CultAC has started;
+        // building now would find no protocol paths. Build when Via finishes init, before it accepts connections.
+        if (Via.isLoaded() && !Via.getManager().isInitialized()) {
+            snapshot = Snapshot.empty();
+            try {
+                Via.getManager().addEnableListener(RuntimeEnvironment.guard(ViaClientBlockShapeMappings::rebuild));
+                return;
+            } catch (RuntimeException initializedMeanwhile) {
+                // Via finished init between the check and the call; its listener list is gone.
+            }
+        }
+        rebuild();
+    }
+
+    private static void rebuild() {
         try {
             Snapshot built = build();
             snapshot = built;

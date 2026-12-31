@@ -20,6 +20,7 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.Collisions.Axis;
 import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,6 +33,9 @@ import java.util.List;
  * shortens that move only while Player#isStayingOnGroundSurface, which is LocalPlayer#isShiftKeyDown.
  */
 public final class ReportedKeyInput {
+    /** The rounding of a movement between two positions within the world border. */
+    private static final double POSITION_ROUNDING = 1.0E-8D;
+
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1, 1, 1);
     private static final int ENDED_USE = 3;
     private static final int FIT_KEY = 9;
@@ -44,6 +48,7 @@ public final class ReportedKeyInput {
         private final float[] slows = new float[2];
         private final float[] itemUses = new float[4];
         private double[] inputs = new double[24];
+        private int standingFrom;
         private boolean[] endedInputs = new boolean[12];
         private double nearest;
         private final SimpleCollisionBox standing = new SimpleCollisionBox();
@@ -134,7 +139,8 @@ public final class ReportedKeyInput {
         double ended = Double.MAX_VALUE;
         for (int i = 0; i < inputs; i++) {
             double offset =
-                    offset(player, result, extents, scratch.inputs[2 * i], scratch.inputs[2 * i + 1], scratch);
+                    offset(player, result, extents, scratch.inputs[2 * i], scratch.inputs[2 * i + 1],
+                            i >= scratch.standingFrom, scratch);
             if (scratch.endedInputs[i]) {
                 ended = Math.min(ended, offset);
             } else {
@@ -174,11 +180,20 @@ public final class ReportedKeyInput {
 
     /** LocalPlayer#modifyInput never applies the crawl slowdown to a player swimming in water. */
     public static List<Vec3> swimmingTravelInputs(CultPlayer player, PredictionResult result) {
+        return waterTravelInputs(player, result, InputMode.SWIMMING);
+    }
+
+    /** {@link #swimmingTravelInputs} for a player in water that Entity#updateSwimming left not swimming. */
+    public static List<Vec3> wadingTravelInputs(CultPlayer player, PredictionResult result) {
+        return waterTravelInputs(player, result, InputMode.WADING);
+    }
+
+    private static List<Vec3> waterTravelInputs(CultPlayer player, PredictionResult result, InputMode mode) {
         SimulationContext context = result.getSimulationContext();
         if (!keysDecideLiquidTravel(player, context)) return null;
         float[] speeds = context.getWaterMoveRelativeSpeeds(
                 player, context.getSprintOutcome(player, result.getInitialStartingVel()));
-        return travelInputs(player, context, speeds, InputMode.SWIMMING, null);
+        return travelInputs(player, context, speeds, mode, null);
     }
 
     /**
@@ -315,7 +330,8 @@ public final class ReportedKeyInput {
     private enum InputMode {
         DEFAULT,
         ON_FOOT,
-        SWIMMING
+        SWIMMING,
+        WADING
     }
 
     private static List<Vec3> travelInputs(
@@ -323,7 +339,15 @@ public final class ReportedKeyInput {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = new float[2];
-        int slowCount = mode == InputMode.SWIMMING ? slows(slows, 1.0F) : slows(player, context, slows);
+        int slowCount = switch (mode) {
+            case SWIMMING -> slows(slows, 1.0F);
+            // Entity#isVisuallyCrawling is false in water, whatever pose the ended swim left.
+            case WADING -> {
+                float sneaking = (float) player.compensatedEntities.getSelf().sneakingSpeed.value();
+                yield landSlows(player, context, context.getStart(), sneaking, slows);
+            }
+            case ON_FOOT, DEFAULT -> slows(player, context, slows);
+        };
         // LocalPlayer#modifyInput's item multiplier is the legal one, the required one of a use the client owes, or
         // that of a use it may have started: Minecraft#tick runs handleKeybinds, whose startUseItem precedes the
         // tick's LocalPlayer#aiStep, so a use slows the tick that sends its USE_ITEM.
@@ -340,6 +364,7 @@ public final class ReportedKeyInput {
                     if (repeats(itemUses, u)) continue;
                     Vec3 input = switch (mode) {
                         case SWIMMING -> ClientKeyInput.swimmingTravelInput(player, context, keys, itemUse, speed);
+                        case WADING -> ClientKeyInput.wadingTravelInput(player, context, keys, itemUse, slow, speed);
                         case ON_FOOT -> ClientKeyInput.onFootTravelInput(player, context, keys, itemUse, slow, speed);
                         case DEFAULT -> ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
                     };
@@ -394,8 +419,14 @@ public final class ReportedKeyInput {
             scratch.endedInputs = new boolean[slowCount * speedCount * itemUses.length];
         }
         int count = 0;
+        scratch.standingFrom = Integer.MAX_VALUE;
         for (int l = 0; l < slowCount; l++) {
             float slow = slows[l];
+            // slows() lists crawling first. The full input belongs to the pose installed at
+            // the previous tick end by Player#updatePlayerPose if swimming ended.
+            if (l == 1 && context.getPose() == Pose.SWIMMING && context.getOtherPose() == Pose.STANDING) {
+                scratch.standingFrom = count;
+            }
             for (int s = 0; s < speedCount; s++) {
                 float speed = speeds[s];
                 if (repeats(speeds, s)) continue;
@@ -479,6 +510,7 @@ public final class ReportedKeyInput {
             SimpleCollisionBox extents,
             double inputX,
             double inputZ,
+            boolean standing,
             Scratch scratch) {
         // From 26.3 the shulker box block shoves move the player after the travel the keys drive.
         ShulkerBoxShoveResult shove = JavaMovementEngine.shulkerBoxShoveAfterTravel(result);
@@ -495,10 +527,21 @@ public final class ReportedKeyInput {
         SimulationContext context = result.getSimulationContext();
         PredVector start = result.getInitialStartingVel();
         SimpleCollisionBox box = context.getFromActualPose(scratch.pose);
+        if (standing) box.maxY = box.minY + Pose.STANDING.height * context.getScale();
         // Entity#collide steps from Entity#onGround, which appliesTo requires at the tick's start.
         Vec3 movement = Collisions.collide(player, box, deltaX, start.y, deltaZ, true);
         offset = Math.min(offset, Math.hypot(movement.x - target.x, movement.z - target.z));
         if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+
+        // Direction#axisStepOrder of an exact diagonal turns on bits the difference of two positions rounds away.
+        List<Axis> otherOrder = Math.abs(Math.abs(deltaX) - Math.abs(deltaZ)) <= POSITION_ROUNDING
+                ? Collisions.otherAxisStepOrder(deltaX, deltaZ)
+                : null;
+        if (otherOrder != null) {
+            Vec3 other = Collisions.collide(player, box, deltaX, start.y, deltaZ, otherOrder, true, true);
+            offset = Math.min(offset, Math.hypot(other.x - target.x, other.z - target.z));
+            if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+        }
 
         // Entity#move backs the delta off a shift edge before it collides, wherever the moved box could fall.
         Vec3 backedOff = SneakEdgeBackoff.backedOffDelta(player, context, start, deltaX, deltaZ);
@@ -533,10 +576,10 @@ public final class ReportedKeyInput {
         double farthestZ = Math.max(Math.abs(extents.minZ + inputZ), Math.abs(extents.maxZ + inputZ));
         List<SimpleCollisionBox> unknown = scratch.unknown;
         unknown.clear();
-        if (nearX < farthestZ) {
+        if (nearX < farthestZ || otherOrder != null) {
             addUnknownAlongTheRest(player, context, box, target, movement, farX, farZ, true, unknown, scratch);
         }
-        if (farthestX >= nearZ) {
+        if (farthestX >= nearZ || otherOrder != null) {
             addUnknownAlongTheRest(player, context, box, target, movement, farX, farZ, false, unknown, scratch);
         }
         boolean noUnknown = unknown.isEmpty();
@@ -553,6 +596,12 @@ public final class ReportedKeyInput {
         if (worlds == null) return 0.0D;
         for (List<SimpleCollisionBox> colliders : worlds) {
             if (colliders.isEmpty()) continue;
+            if (otherOrder != null) {
+                Vec3 other = Collisions.collideWithAdditionalCollisionBoxes(
+                        player, box, deltaX, start.y, deltaZ, otherOrder, true, colliders, true);
+                offset = Math.min(offset, Math.hypot(other.x - target.x, other.z - target.z));
+                if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+            }
             for (int far = 0; far <= 3; far++) {
                 double x = (far & 1) != 0 ? farX : deltaX;
                 double z = (far & 2) != 0 ? farZ : deltaZ;

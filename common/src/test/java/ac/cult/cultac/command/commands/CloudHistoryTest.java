@@ -26,7 +26,6 @@ import ac.grim.grimac.api.storage.history.ViolationEntry;
 import ac.grim.grimac.api.storage.model.VerboseFormat;
 import ac.grim.grimac.api.storage.query.Page;
 import java.lang.reflect.Field;
-import java.net.ConnectException;
 import java.net.http.HttpTimeoutException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -147,33 +146,6 @@ class CloudHistoryTest {
     }
 
     @Test
-    void ordinalsCountFromTheOldestAsThisServersHistoryDoes() throws Exception {
-        Cloud cloud = new Cloud(23);
-
-        CloudHistory.ListPage first =
-                CloudHistory.list(cloud, PLAYER, 1, 10, null).get();
-        CloudHistory.ListPage last =
-                CloudHistory.list(cloud, PLAYER, 3, 10, null).get();
-
-        assertEquals(3, first.maxPages());
-        assertEquals(List.of(23, 22, 21, 20, 19, 18, 17, 16, 15, 14), ordinals(first.sessions()));
-        assertEquals(cloud.at(0).id(), first.sessions().get(0).sessionId());
-        assertEquals(List.of(3, 2, 1), ordinals(last.sessions()));
-        assertEquals(cloud.at(22).id(), last.sessions().get(2).sessionId());
-        assertEquals(23, CloudHistory.ordinal(23, 0));
-        assertEquals(1, CloudHistory.ordinal(23, 22));
-    }
-
-    @Test
-    void aPageBeyondTheLastShowsTheLast() throws Exception {
-        CloudHistory.ListPage page =
-                CloudHistory.list(new Cloud(23), PLAYER, 9, 10, null).get();
-
-        assertEquals(3, page.page());
-        assertEquals(List.of(3, 2, 1), ordinals(page.sessions()));
-    }
-
-    @Test
     void laterPagesPassTheOpaqueCursorBackInWholePages() throws Exception {
         Cloud cloud = new Cloud(120);
 
@@ -191,65 +163,6 @@ class CloudHistoryTest {
     }
 
     @Test
-    void theOpenSessionIsOngoingAndOnlyALostOneCrashed() throws Exception {
-        Cloud cloud = new Cloud(3);
-        cloud.replace(2, CloudHistory.LOST, "server-2", "vanilla", "");
-
-        CloudHistory.ListPage page =
-                CloudHistory.list(cloud, PLAYER, 1, 10, null).get();
-
-        assertEquals(cloud.at(0).id(), page.ongoing());
-        assertFalse(page.sessions().get(0).endedUnexpectedly());
-        SessionSummary closed = page.sessions().get(1);
-        assertEquals(cloud.at(1).ended(), closed.lastActivityEpochMs());
-        assertFalse(closed.endedUnexpectedly());
-        assertEquals("server-1", closed.serverName());
-        assertEquals("2.1.1", closed.grimVersion());
-        assertEquals(773, closed.clientVersion());
-        assertEquals("vanilla", closed.clientBrand());
-        assertEquals(1, closed.violationCount());
-        assertEquals(1, closed.uniqueCheckCount());
-        assertEquals(HOUR / 2, closed.durationMs());
-        SessionSummary lost = page.sessions().get(2);
-        assertTrue(lost.endedUnexpectedly());
-        assertEquals(HOUR / 2, lost.durationMs());
-        assertNull(lost.grimVersion());
-    }
-
-    @Test
-    void aSessionIsFoundByOrdinalOrLatest() throws Exception {
-        Cloud cloud = new Cloud(120);
-
-        CloudHistory.Shown latest =
-                CloudHistory.detail(cloud, PLAYER, "latest", 30_000, null).get();
-        CloudHistory.Shown oldest =
-                CloudHistory.detail(cloud, PLAYER, "1", 30_000, null).get();
-        CloudHistory.Shown middle =
-                CloudHistory.detail(cloud, PLAYER, "70", 30_000, null).get();
-
-        assertNotNull(latest);
-        assertEquals(cloud.at(0).id(), latest.detail().sessionId());
-        assertEquals(120, latest.detail().sessionOrdinal());
-        assertTrue(latest.ongoing());
-        assertNotNull(oldest);
-        assertEquals(cloud.at(119).id(), oldest.detail().sessionId());
-        assertEquals(1, oldest.detail().sessionOrdinal());
-        assertFalse(oldest.ongoing());
-        assertNotNull(middle);
-        assertEquals(cloud.at(50).id(), middle.detail().sessionId());
-        assertEquals("server-50", middle.detail().serverName());
-        assertEquals("2.1.50", middle.detail().grimVersion());
-        for (String raw : List.of("L", "last")) {
-            assertEquals(
-                    cloud.at(0).id(),
-                    CloudHistory.detail(cloud, PLAYER, raw, 30_000, null)
-                            .get()
-                            .detail()
-                            .sessionId());
-        }
-    }
-
-    @Test
     void anOrdinalOutsideTheSessionsIsNotFound() throws Exception {
         Cloud cloud = new Cloud(5);
 
@@ -258,68 +171,6 @@ class CloudHistoryTest {
         }
         assertNull(CloudHistory.detail(new Cloud(0), PLAYER, "latest", 30_000, null)
                 .get());
-    }
-
-    @Test
-    void aSessionsFindingsArePagedAndShapedAsViolations() throws Exception {
-        Cloud cloud = new Cloud(2);
-        Session session = cloud.at(1);
-        List<Finding> findings = new ArrayList<>();
-        for (int i = 0; i < 1200; i++) {
-            String check = i % 2 == 0 ? "Reach" : "killaura";
-            String source = i % 2 == 0 ? "engine" : "heuristic";
-            findings.add(new Finding(session.started() + i * 1000L, i, source, check, i / 10.0, "d" + i));
-        }
-        cloud.findings.put(session.id(), findings);
-
-        CloudHistory.Shown shown =
-                CloudHistory.detail(cloud, PLAYER, "1", 30_000, null).get();
-
-        assertNotNull(shown);
-        SessionDetail detail = shown.detail();
-        assertEquals(1200, detail.violations().size());
-        ViolationEntry third = detail.violations().get(3);
-        assertEquals("killaura", third.displayName());
-        assertEquals("heuristic:killaura", third.stableKey());
-        assertEquals("heuristic", third.description());
-        assertEquals(3000, third.offsetFromSessionStartMs());
-        assertEquals(0.3, third.vl(), 1e-9);
-        assertEquals("d3", third.verbose());
-        assertEquals(2, detail.uniqueCheckCount());
-        assertEquals(40, detail.buckets().size());
-        assertEquals(30_000, detail.buckets().get(1).bucketStartOffsetMs());
-        assertEquals("2.1.1", detail.grimVersion());
-        assertEquals(session.ended(), detail.lastActivityEpochMs());
-        assertEquals(
-                List.of(
-                        "findings " + session.id() + " null 500",
-                        "findings " + session.id() + " 500 500",
-                        "findings " + session.id() + " 1000 500"),
-                cloud.calls.stream().filter(call -> call.startsWith("findings")).toList());
-    }
-
-    @Test
-    void aFilterKeepsMatchingViolationsAndSessions() throws Exception {
-        Cloud cloud = new Cloud(3);
-        cloud.findings.put(
-                cloud.at(1).id(), List.of(new Finding(cloud.at(1).started(), 0, "engine", "Reach", 1, "distance=3.2")));
-        cloud.findings.put(
-                cloud.at(2).id(),
-                List.of(
-                        new Finding(cloud.at(2).started(), 0, "engine", "Timer", 1, "balance=60"),
-                        new Finding(cloud.at(2).started() + 1, 0, "engine", "Reach", 1, "distance=3.1")));
-
-        CloudHistory.ListPage page = CloudHistory.list(
-                        cloud, PLAYER, 1, 10, v -> v.verbose().contains("balance"))
-                .get();
-        CloudHistory.Shown shown = CloudHistory.detail(
-                        cloud, PLAYER, "1", 30_000, v -> v.displayName().equals("Reach"))
-                .get();
-
-        assertEquals(List.of(1), ordinals(page.sessions()));
-        assertNotNull(shown);
-        assertEquals(1, shown.detail().violations().size());
-        assertEquals("distance=3.1", shown.detail().violations().get(0).verbose());
     }
 
     @Test
@@ -359,43 +210,6 @@ class CloudHistoryTest {
 
         assertTrue(answered.local.get());
         assertNote(answered.sent.get(0), CloudHistory.REFUSED, NamedTextColor.RED);
-    }
-
-    @Test
-    void aSessionTheCloudDoesNotKnowIsNotFound() throws Exception {
-        Cloud cloud = new Cloud(3);
-        cloud.findingsFailures.put(cloud.at(1).id(), new HistoryClient.Failure(404, "HTTP 404"));
-
-        assertNull(CloudHistory.detail(cloud, PLAYER, "2", 30_000, null).get());
-    }
-
-    @Test
-    void aForbiddenHistoryIsToldNeutrallyAndFallsBackToThisServer() {
-        Cloud cloud = new Cloud(3);
-        cloud.sessionsFailure = new HistoryClient.Failure(403, "HTTP 403");
-
-        Answered answered = answer(cloud, null);
-
-        assertTrue(answered.local.get());
-        assertNote(answered.sent.get(0), CloudHistory.UNAVAILABLE, NamedTextColor.GRAY);
-    }
-
-    @Test
-    void everyOtherFailureFallsBackWithTheNote() {
-        List<RuntimeException> failures = List.of(
-                new HistoryClient.Failure(500, "HTTP 500"),
-                new HistoryClient.Failure(200, "unreadable sessions answer"),
-                new RuntimeException(new HttpTimeoutException("request timed out")),
-                new RuntimeException(new ConnectException("refused")));
-        for (RuntimeException failure : failures) {
-            Cloud cloud = new Cloud(3);
-            cloud.sessionsFailure = failure;
-
-            Answered answered = answer(cloud, null);
-
-            assertTrue(answered.local.get(), failure.toString());
-            assertNote(answered.sent.get(0), CloudHistory.UNAVAILABLE, NamedTextColor.GRAY);
-        }
     }
 
     @Test

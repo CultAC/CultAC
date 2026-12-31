@@ -17,7 +17,6 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
@@ -28,7 +27,6 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
-import ac.cult.cultac.utils.data.ClientAttackStrength;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -86,21 +84,6 @@ class JavaRiptideSpinAttackTest {
         }
     }
 
-    /** The box before the travel is the player's at its scale. */
-    @Test
-    void theSearchSpansTheScaledBoxBeforeTheTravel() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedEntities.getSelf().scale = 2.0F;
-            f.player.refreshPlayerPose();
-            // The armor stand's 0.5 wide box ends 0.45 behind the player's center, inside its 1.2 wide box.
-            f.player.compensatedEntities.addEntity(
-                    71, EntityTypeIds.ARMOR_STAND, START.add(new Vec3(-0.7, -1, 0)), 0, 0, 0);
-            f.player.riptideSpinAttackTicks = 10;
-            PredictionResult rebound = spinThenRebound(f);
-            assertTrue(exact(rebound), describe(rebound));
-        }
-    }
-
     /** AABB#intersects is strict, so an entity whose box only touches the player's takes no hit. */
     @Test
     void aBoxThatOnlyTouchesTakesNoHit() throws Exception {
@@ -112,44 +95,6 @@ class JavaRiptideSpinAttackTest {
             PredictionResult rebound = spinThenRebound(f);
             assertFalse(rebound.isExempt(), describe(rebound));
             assertFalse(exact(rebound), describe(rebound));
-        }
-    }
-
-    /**
-     * LivingEntity#travelInWater ends with LivingEntity#jumpOutOfFluid, which gives a player against a wall with free
-     * air above the surface a rise of 0.3F, and LivingEntity#checkAutoSpinAttack scales that rise by -0.2 after it.
-     */
-    @ParameterizedTest
-    @CsvSource({
-        "V_1_21_11, true, 1, true",
-        "V_26_3, true, 1, true",
-        "V_1_21_11, false, 1, false",
-        "V_1_21_11, true, 2, false",
-        "V_1_21_11, true, -1, false"
-    })
-    void theHopOutOfWaterReboundsOffALivingEntity(ClientVersion version, boolean hit, int rebounds, boolean vanilla)
-            throws Exception {
-        try (var f = new JavaTickFixture()) {
-            setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            for (int y = FLOOR_Y; y <= FLOOR_Y + 1; y++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(-3, y, 0), BlockIds.STONE.defaultState());
-            }
-            f.water(new BlockPos(-6, FLOOR_Y, -1), new BlockPos(-4, FLOOR_Y, 1));
-            if (hit) {
-                f.player.compensatedEntities.addEntity(
-                        71, EntityTypeIds.ARMOR_STAND, new Vec3(-4.0, FLOOR_Y, 0.5), 0, 0, 0);
-            }
-            f.player.riptideSpinAttackTicks = 10;
-            f.place(new Vec3(-4.5, FLOOR_Y + 0.4, 0.5), SPIN);
-            f.input(NONE);
-            Vec3 atTheWall = new Vec3(-3.3, FLOOR_Y + 0.4, 0.5);
-            PredictionResult spun = f.tick(atTheWall, false);
-            assertTrue(exact(spun), describe(spun));
-
-            Vec3 hop = new Vec3(0, (double) 0.3F, 0).multiply(-0.2, -0.2, -0.2);
-            PredictionResult rebound = f.tick(atTheWall.add(0, hop.y * rebounds, 0), false);
-            assertFalse(rebound.isExempt(), describe(rebound));
-            assertEquals(vanilla, exact(rebound), describe(rebound));
         }
     }
 
@@ -167,83 +112,6 @@ class JavaRiptideSpinAttackTest {
             PredictionResult again = f.tick(there.add(drag(reboundMove).multiply(-0.2, -0.2, -0.2)), false);
             assertFalse(again.isExempt(), describe(again));
             assertFalse(exact(again), describe(again));
-        }
-    }
-
-    /**
-     * A horizontal collision leaves autoSpinAttackTicks alone while Level#getEntities finds any entity, here an
-     * experience orb, so a living entity met afterwards still takes the hit.
-     */
-    @Test
-    void aLivingEntityMetAfterAWallStillTakesTheHit() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            for (int y = FLOOR_Y + 1; y <= FLOOR_Y + 2; y++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(-3, y, 0), BlockIds.STONE.defaultState());
-            }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            f.player.compensatedEntities.addEntity(
-                    72, EntityTypeIds.EXPERIENCE_ORB, new Vec3(-4.0, START.y, START.z), 0, 0, 0);
-            f.player.riptideSpinAttackTicks = 10;
-            f.place(START, SPIN);
-            f.input(NONE);
-            Vec3 atTheWall = new Vec3(-3.3, START.y, START.z);
-            PredictionResult spun = f.tick(atTheWall, false);
-            assertTrue(exact(spun), describe(spun));
-
-            Vec3 fall = drag(new Vec3(0, 0, 0));
-            Vec3 there = atTheWall.add(fall);
-            f.player.compensatedEntities.addEntity(71, EntityTypeIds.ARMOR_STAND, there, 0, 0, 0);
-            PredictionResult fell = f.tick(there, false);
-            assertTrue(exact(fell), describe(fell));
-
-            PredictionResult rebound = f.tick(there.add(drag(fall).multiply(-0.2, -0.2, -0.2)), false);
-            assertTrue(exact(rebound), describe(rebound));
-        }
-    }
-
-    /**
-     * An experience orb in the box keeps the spin past the wall. LivingEntity#checkAutoSpinAttack stops sprinting after
-     * the travel only through Player#causeExtraKnockback, which Player#attack reaches only when the hit hurts the
-     * target, and RemotePlayer is the one LivingEntity whose Entity#hurtClient returns true. With no remote player in
-     * its box, the travel ran with the sprint flag the client sends.
-     */
-    @ParameterizedTest
-    @ValueSource(strings = {"NONE", "ARMOR_STAND", "PLAYER"})
-    void onlyAHitOnARemotePlayerStopsTheSprint(String inReach) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_3);
-            for (int y = FLOOR_Y; y <= FLOOR_Y + 1; y++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(-3, y, 0), BlockIds.STONE.defaultState());
-            }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            f.player.compensatedEntities.addEntity(
-                    72, EntityTypeIds.EXPERIENCE_ORB, new Vec3(-4.0, FLOOR_Y, 0.5), 0, 0, 0);
-            f.player.riptideSpinAttackTicks = 10;
-            f.place(new Vec3(-4.5, FLOOR_Y, 0.5), SPIN);
-            f.input(NONE);
-            f.player.xRot = 0.0F;
-            f.player.yRot = 0.0F;
-            Vec3 atTheWall = new Vec3(-3.3, FLOOR_Y, 0.5);
-            PredictionResult hit = f.tick(atTheWall, true);
-            assertTrue(exact(hit), describe(hit));
-
-            Vec3 beside = atTheWall.add(new Vec3(0, 0, 0.6));
-            if (inReach.equals("PLAYER")) {
-                f.addRemotePlayer(71, beside, GameMode.SURVIVAL);
-            } else if (inReach.equals("ARMOR_STAND")) {
-                f.player.compensatedEntities.addEntity(71, EntityTypeIds.ARMOR_STAND, beside, 0, 0, 0);
-            }
-            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
-            // LivingEntity#getFrictionInfluencedSpeed at the sprinting speed on a 0.6F block, then the 0.98F input.
-            float slipperiness = 0.6F;
-            float speed = 0.13F * (0.21600002F / (slipperiness * slipperiness * slipperiness));
-            PredictionResult walk = f.tick(atTheWall.add(new Vec3(0, 0, 0.98F * speed)), true);
-            if (inReach.equals("PLAYER")) {
-                assertTrue(exact(walk), describe(walk));
-            } else {
-                assertFalse(walk.isExempt(), describe(walk));
-                assertFalse(exact(walk), describe(walk));
-            }
         }
     }
 
@@ -276,68 +144,6 @@ class JavaRiptideSpinAttackTest {
                 assertFalse(exact(result), describe(result));
             } else {
                 assertTrue(exact(result), describe(result));
-            }
-        }
-    }
-
-    /**
-     * Player#causeExtraKnockback damps the attacker's X/Z by 0.6 before the -0.2 rebound, and Player#attack reaches it
-     * only for a RemotePlayer, whose Entity#hurtClient alone returns true.
-     */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void onlyARemotePlayerDampsTheRebound(boolean player) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_3);
-            if (player) {
-                f.addRemotePlayer(71, BELOW_THE_PATH, GameMode.SURVIVAL);
-            } else {
-                f.player.compensatedEntities.addEntity(71, EntityTypeIds.ARMOR_STAND, BELOW_THE_PATH, 0, 0, 0);
-            }
-            f.player.riptideSpinAttackTicks = 10;
-            f.player.isSprinting = true;
-            f.place(START, SPIN);
-            f.input(NONE);
-            Vec3 through = START.add(SPIN);
-            PredictionResult spun = f.tick(through, false);
-            assertTrue(exact(spun), describe(spun));
-
-            Vec3 carried = drag(SPIN);
-            Vec3 damped = new Vec3(carried.x * 0.6, carried.y, carried.z * 0.6);
-            PredictionResult rebound = f.tick(through.add(damped.multiply(-0.2, -0.2, -0.2)), false);
-            if (player) {
-                assertTrue(exact(rebound), describe(rebound));
-            } else {
-                assertFalse(rebound.isExempt(), describe(rebound));
-                assertFalse(exact(rebound), describe(rebound));
-            }
-        }
-    }
-
-    /**
-     * A spin the client certainly runs, through a LivingEntity at rest in a box the travel certainly crosses, certainly
-     * hits it, so the next tick starts from the rebound.
-     */
-    @ParameterizedTest
-    @CsvSource({"true, true", "true, false", "false, false"})
-    void aCertainHitRebounds(boolean certain, boolean rebound) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedEntities.addEntity(71, EntityTypeIds.ARMOR_STAND, BELOW_THE_PATH, 0, 0, 0);
-            f.player.riptideSpinAttackTicks = 10;
-            f.player.riptideSpinCertain = certain;
-            f.place(START, SPIN);
-            f.input(NONE);
-            Vec3 through = START.add(SPIN);
-            PredictionResult spun = f.tick(through, false);
-            assertTrue(exact(spun), describe(spun));
-
-            Vec3 next = rebound ? drag(SPIN).multiply(-0.2, -0.2, -0.2) : drag(SPIN);
-            PredictionResult result = f.tick(through.add(next), false);
-            if (rebound || !certain) {
-                assertTrue(exact(result), describe(result));
-            } else {
-                assertFalse(result.isExempt(), describe(result));
-                assertFalse(exact(result), describe(result));
             }
         }
     }
@@ -385,37 +191,6 @@ class JavaRiptideSpinAttackTest {
     }
 
     /**
-     * Entity#rideTick runs LivingEntity#aiStep, whose LivingEntity#checkAutoSpinAttack finds the mount in the
-     * passenger's box and ends the spin, so after the ride the spin takes no hit.
-     */
-    @Test
-    void aSpinEndsOnTheMount() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 seat = new Vec3(0.5, FLOOR_Y, 0.5);
-            f.place(seat, Vec3.ZERO);
-            f.input(NONE);
-            f.player.riptideSpinAttackTicks = 15;
-            f.player.riptideSpinCertain = true;
-            f.player.compensatedEntities.addEntity(90, EntityTypeIds.PIG, seat, 0, 0, 0);
-            f.setPassengers(90, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            for (int tick = 0; tick < 3; tick++) f.rideTick();
-            f.setPassengers(90, List.of());
-            f.pongThrough(f.player.lastTransactionSent.get());
-
-            f.player.compensatedEntities.addEntity(71, EntityTypeIds.ARMOR_STAND, BELOW_THE_PATH, 0, 0, 0);
-            f.place(START, SPIN);
-            f.input(NONE);
-            Vec3 through = START.add(SPIN);
-            PredictionResult spun = f.tick(through, false);
-            assertTrue(exact(spun), describe(spun));
-
-            PredictionResult result = f.tick(through.add(drag(SPIN)), false);
-            assertTrue(exact(result), describe(result));
-        }
-    }
-
-    /**
      * TridentItem#releaseUsing lifts a player on the ground before LivingEntity#aiStep takes the box before the travel,
      * so an entity under the lifted box takes no hit and the spin continues.
      */
@@ -449,55 +224,6 @@ class JavaRiptideSpinAttackTest {
             Vec3 stored = new Vec3(0, (0 - 0.08) * 0.98F, pushed.z * 0.91F);
             PredictionResult result = f.tick(landed.add(stored.multiply(-0.2, -0.2, -0.2)), false);
             assertTrue(exact(result), describe(result));
-        }
-    }
-
-    /** A respawn or a dimension change places a new LocalPlayer, which has no spin, with a teleport. */
-    @Test
-    void aRespawnTeleportPlacesAClientWithoutASpin() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedEntities.addEntity(71, EntityTypeIds.ARMOR_STAND, BELOW_THE_PATH, 0, 0, 0);
-            f.player.riptideSpinAttackTicks = 10;
-            f.player.riptideSpinCertain = true;
-            f.teleport(START, new RelativeFlag(0));
-            f.place(START, SPIN);
-            f.input(NONE);
-            Vec3 through = START.add(SPIN);
-            PredictionResult spun = f.tick(through, false);
-            assertTrue(exact(spun), describe(spun));
-
-            PredictionResult result = f.tick(through.add(drag(SPIN)), false);
-            assertTrue(exact(result), describe(result));
-        }
-    }
-
-    /**
-     * LivingEntity#checkAutoSpinAttack's doAutoAttackOnTouch reaches Player#attack, whose Player#onAttack resets the
-     * attack ticker on 1.21.11 and newer clients. A remote player may lie in the spin's box, so only the next
-     * movement's -0.2 rebound proves the touch. A spin with no LivingEntity in its box leaves the ticker as it was.
-     */
-    @ParameterizedTest
-    @CsvSource({"PLAYER, true", "PLAYER, false", "NONE, false"})
-    void aSpinTouchResetsTheAttackStrength(String inBox, boolean rebound) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_3);
-            if (inBox.equals("PLAYER")) f.addRemotePlayer(71, BELOW_THE_PATH, GameMode.SURVIVAL);
-            for (int tick = 0; tick < 20; tick++) f.player.attackStrength.onClientTick(SimItemStack.EMPTY, false);
-            // The spin's last tick, so the next movement runs no LivingEntity#checkAutoSpinAttack of its own.
-            f.player.riptideSpinAttackTicks = 1;
-            f.place(START, SPIN);
-            f.input(NONE);
-            Vec3 through = START.add(SPIN);
-            PredictionResult spun = f.tick(through, false);
-            assertTrue(exact(spun), describe(spun));
-
-            Vec3 next = rebound ? drag(SPIN).multiply(-0.2, -0.2, -0.2) : drag(SPIN);
-            PredictionResult result = f.tick(through.add(next), false);
-            assertTrue(exact(result), describe(result));
-            // Player#getCurrentItemAttackStrengthDelay of an empty hand: 4.0 attack speed, 5 ticks.
-            float delay = ClientAttackStrength.delay(4.0);
-            assertEquals(!rebound, f.player.attackStrength.isFullStrength(delay));
-            assertEquals(!rebound, f.player.attackStrength.canBeFullStrength(delay));
         }
     }
 

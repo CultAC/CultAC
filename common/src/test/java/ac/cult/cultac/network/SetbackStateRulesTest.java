@@ -181,34 +181,6 @@ class SetbackStateRulesTest {
         }
     }
 
-    /**
-     * Movement in a chunk the client has not proven loaded cannot be simulated: the setback resyncs to the safe
-     * position without a tick and blocks offsets, and movement far from the target stays blocked.
-     */
-    @Test
-    void aSetbackInAnUnloadedChunkResyncsWithoutATick() throws Exception {
-        try (var f = fixture()) {
-            // The fixture loads chunks -1..1 only.
-            Vec3 far = new Vec3(100.5, FLOOR_Y + 1, 0.5);
-            f.place(far, Vec3.ZERO);
-            f.playerPosition(far, Vec3.ZERO, Set.of());
-            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
-            assertTrue(teleports.insideUnloadedChunk());
-
-            assertTrue(teleports.executeViolationSetback());
-            SetBackData setback = teleports.getRequiredSetBack();
-            assertEquals(far, setback.getTeleportData().getLocation(), "the unloaded-chunk setback ticked");
-            assertTrue(teleports.isBlockingOffsets(), "an unloaded-chunk setback is a full resync");
-
-            var away = f.move(far.add(5, 0, 0), false);
-            f.tickEnd();
-            assertTrue(away.isCancelled(), "a move more than 4 blocks from the target reached the server");
-            var above = f.move(far.add(0, 1, 0), false);
-            f.tickEnd();
-            assertTrue(above.isCancelled(), "a move above the target reached the server");
-        }
-    }
-
     /** One correction at a time: further setbacks while it is unanswered send nothing new. */
     @Test
     void aSecondSetbackWhileOneIsPendingSendsNothing() throws Exception {

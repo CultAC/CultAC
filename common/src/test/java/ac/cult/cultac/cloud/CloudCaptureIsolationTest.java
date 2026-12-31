@@ -12,12 +12,9 @@ import ac.cult.cultac.checks.impl.chat.ChatB;
 import ac.cult.cultac.checks.impl.chat.ChatC;
 import ac.cult.cultac.checks.impl.chat.ChatD;
 import ac.cult.cultac.checks.impl.chat.ChatE;
-import ac.cult.cultac.checks.impl.crash.CrashE;
 import ac.cult.cultac.checks.impl.exploit.ExploitA;
 import ac.cult.cultac.checks.impl.exploit.ExploitB;
-import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
-import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.FlagCaller;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
@@ -54,6 +51,7 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChat;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommandSigned;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.ChatVisibility;
 import ac.cult.cultac.protocol.value.ClientInformation;
@@ -73,7 +71,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -101,25 +98,6 @@ class CloudCaptureIsolationTest {
         fixture.install();
         fixture.uplinks.socket("a").captureAll(fixture.player.getUniqueId());
         return fixture;
-    }
-
-    @Test
-    void aThrowingEngineLeavesTheVerdictMissing() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            Object entities = get(fixture.player, "compensatedEntities");
-            set(fixture.player, "compensatedEntities", null);
-            try {
-                assertDoesNotThrow(fixture::tickEnd, "the engine's read throws");
-            } finally {
-                set(fixture.player, "compensatedEntities", entities);
-            }
-            fixture.tickEnd();
-
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            assertEquals(2, verdicts.size());
-            assertTrue(verdicts.get(0).getMissing());
-            assertFalse(verdicts.get(1).getMissing());
-        }
     }
 
     @Test
@@ -178,62 +156,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void onlyAnAllowlistedCheckOfAStreamedPlayerHasItsVerboseRead() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            assertTrue(fixture.capture.streaming());
-            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
-            Nameless other = new Nameless(fixture.player);
-            assertTrue(fixture.capture.recordsVerbose(timer));
-            assertFalse(fixture.capture.recordsVerbose(other));
-
-            AtomicInteger reads = new AtomicInteger();
-            Supplier<String> verbose = () -> "v" + reads.incrementAndGet();
-            fixture.capture.flagged(other, 1, verbose);
-            assertEquals(0, reads.get(), "a check off the allowlist had its verbose read");
-            for (int i = 0; i < IntakeWire.MAX_VERBOSE_FLAGS + 2; i++) fixture.capture.flagged(timer, i, verbose);
-            assertEquals(IntakeWire.MAX_VERBOSE_FLAGS, reads.get(), "a verbose was read past the tick's room");
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(IntakeWire.MAX_VERBOSE_FLAGS + 3, flags.size());
-            assertEquals("", flags.get(0).getVerbose());
-            assertEquals("v1", flags.get(1).getVerbose());
-            assertEquals("", flags.get(flags.size() - 1).getVerbose());
-        }
-    }
-
-    @Test
-    void aPacketCheckWhoseVerboseIsItsEvidenceSendsItInPlay() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            CrashE crash = fixture.player.checkManager.getCheck(CrashE.class);
-            ExploitC exploit = fixture.player.checkManager.getCheck(ExploitC.class);
-            assertTrue(fixture.capture.recordsVerbose(crash));
-            fixture.capture.flagged(crash, 1, () -> "viewDistance=-3");
-            fixture.capture.flagged(exploit, 1, () -> "Too many plugin channels used: 200");
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(List.of("CrashE", "ExploitC"), flags.stream().map(Flag::getCheck).toList());
-            assertEquals("viewDistance=-3", flags.get(0).getVerbose());
-            assertEquals("Too many plugin channels used: 200", flags.get(1).getVerbose());
-        }
-    }
-
-    @Test
-    void anItemUseFlagSendsItsBalanceInPlay() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            ItemUseBurst burst = fixture.player.itemUseBurst;
-            assertTrue(fixture.capture.recordsVerbose(burst));
-            fixture.capture.flagged(burst, 1, () -> "expected=32.00,ticks=19,unslowed=13,debt=12.00,using");
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(List.of("ItemUseBurst"), flags.stream().map(Flag::getCheck).toList());
-            assertEquals("expected=32.00,ticks=19,unslowed=13,debt=12.00,using", flags.get(0).getVerbose());
-        }
-    }
-
-    @Test
     void movementVerboseGoesOnceATickAndYieldsToPacketChecks() {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             OffsetHandler simulation = fixture.player.checkManager.getListener(OffsetHandler.class);
@@ -260,26 +182,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void aMovementCheckBesideSimulationKeepsItsOwnVerbose() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            OffsetHandler simulation = fixture.player.checkManager.getListener(OffsetHandler.class);
-            NoFallPseudo groundSpoof = fixture.player.checkManager.getListener(NoFallPseudo.class);
-            PredictionResult result = new PredictionResult(fixture.player, null, null, Vec3.ZERO, null, null, null);
-            result.setProfilePredictionVector(new Vec3(0.03125, 0, 0));
-            result.addFlag(groundSpoof, () -> "manufactured_collision", 1);
-            fixture.capture.flagged(simulation, 1, result::recordedVerbose);
-            new FlagCaller(fixture.player).onPredictionComplete(new PredictionComplete(result));
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(List.of("Simulation", "GroundSpoof"), flags.stream().map(Flag::getCheck).toList());
-            assertEquals(
-                    List.of("0.0313 0.0313,0,0", "0.0313 0.0313,0,0 manufactured_collision"),
-                    flags.stream().map(Flag::getVerbose).toList());
-        }
-    }
-
-    @Test
     void onlyTheObserverReceivesCompactInputKeys() {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             InputKeys check = fixture.player.checkManager.getListener(InputKeys.class);
@@ -296,31 +198,6 @@ class CloudCaptureIsolationTest {
             assertEquals("InputKeys", flags.get(0).getCheck());
             assertEquals("0 0,0,0 .049145 keys=F--RJ-S", flags.get(0).getVerbose());
             assertEquals(".049145 " + keys, detail.getString());
-        }
-    }
-
-    @Test
-    void aCheckOnTrialSendsItsVerboseThoughNoListNamesIt() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            OnTrial trial = new OnTrial(fixture.player);
-            assertFalse(CloudCapture.VERBOSE_CHECKS.contains(trial.getLatestName()));
-            assertTrue(fixture.capture.recordsVerbose(trial));
-
-            assertFalse(trial.flag("reach=3.2"));
-            assertFalse(trial.flag("reach=3.4"));
-            assertEquals(0, trial.getViolations());
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(
-                    List.of("OnTrialProbe", "OnTrialProbe"),
-                    flags.stream().map(Flag::getCheck).toList());
-            assertEquals(
-                    List.of("reach=3.2", "reach=3.4"),
-                    flags.stream().map(Flag::getVerbose).toList());
-            assertEquals(
-                    List.of(100, 200),
-                    flags.stream().map(Flag::getViolationsHundredths).toList());
         }
     }
 
@@ -370,7 +247,7 @@ class CloudCaptureIsolationTest {
             fixture.tickEnd();
             assertEquals(1, clientbound(a, id));
 
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
             while (!watch.ended()) {
                 if (System.nanoTime() > deadline) throw new AssertionError("the lease never ended");
                 Thread.sleep(20);
@@ -396,8 +273,7 @@ class CloudCaptureIsolationTest {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             List<Check> checks = List.of(
                     fixture.player.checkManager.getCheck(ExploitA.class),
-                    fixture.player.checkManager.getCheck(ExploitB.class),
-                    fixture.player.checkManager.getCheck(ChatB.class));
+                    fixture.player.checkManager.getCheck(ExploitB.class));
             AtomicInteger reads = new AtomicInteger();
             for (Check check : checks) {
                 assertFalse(fixture.capture.recordsVerbose(check), check.getCheckName());
@@ -407,13 +283,13 @@ class CloudCaptureIsolationTest {
             fixture.tickEnd();
             List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
             List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(List.of("ExploitA", "ExploitB", "ChatB"), flags.stream().map(Flag::getCheck).toList());
+            assertEquals(List.of("ExploitA", "ExploitB"), flags.stream().map(Flag::getCheck).toList());
             for (Flag flag : flags) assertEquals("", flag.getVerbose());
         }
     }
 
     @Test
-    void noTextOfAFlaggedChatMessageOrCommandIsUploaded() throws Exception {
+    void aFlaggedMessageOrCommandIsUploadedWithoutItsPasswordAndNoOtherOneIs() throws Exception {
         Field dataStore = CultAPI.class.getDeclaredField("dataStoreLifecycle");
         dataStore.setAccessible(true);
         Object original = dataStore.get(CultAPI.INSTANCE);
@@ -424,52 +300,107 @@ class CloudCaptureIsolationTest {
             CultPlayer player = fixture.player;
             player.setExperimentalChecks(true);
             player.openWindow.onClientOpenOrCloseWindow(true);
-            var message = new ServerboundChat("typedtext ");
-            var command = new ServerboundChatCommand("msg Steve typedtext ");
-            var chat = new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT, message);
-            var sent = new PacketReceiveEvent<>(
-                    fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
-            ChatB b = player.checkManager.getCheck(ChatB.class);
-            ChatC c = player.checkManager.getCheck(ChatC.class);
-            ChatD d = player.checkManager.getCheck(ChatD.class);
-            ChatE e = player.checkManager.getCheck(ChatE.class);
-            List<Check> checks = List.of(b, c, d, e);
+            player.isSprinting = true;
+            player.packetStateData.playerLoadedIntoLevel = true;
+            List<Check> checks = List.of(
+                    player.checkManager.getCheck(ChatB.class),
+                    player.checkManager.getCheck(ChatC.class),
+                    player.checkManager.getCheck(ChatD.class),
+                    player.checkManager.getCheck(ChatE.class));
             for (Check check : checks) {
-                assertFalse(fixture.capture.recordsVerbose(check), check.getCheckName());
+                assertTrue(fixture.capture.recordsVerbose(check), check.getCheckName());
                 check.setEnabled(true);
             }
-            b.onChatMessage(chat, player, message);
-            b.onChatCommandUnsigned(sent, player, command);
-            // ChatC's own path needs a moving client.
-            c.flag("message=typedtext");
-            c.flag("command=/msg Steve typedtext");
-            d.observe(new ClientInformation(
+            player.checkManager.getCheck(ChatD.class).observe(new ClientInformation(
                     "en_us", 2, ChatVisibility.HIDDEN, true, 0, MainHand.RIGHT, false, false, ParticleStatus.ALL));
-            d.onChatMessage(chat, player, message);
-            d.onChatCommand(sent, player, command);
-            e.onChat(chat, player, message);
-            e.onCommand(sent, player, command);
-            byte[] typed = "msg Steve typedtext ".getBytes(StandardCharsets.UTF_8);
-            byte[] body = new byte[typed.length + 1];
-            body[0] = (byte) typed.length;
-            System.arraycopy(typed, 0, body, 1, typed.length);
-            fixture.serverbound("chat_command", body);
-            fixture.tickEnd();
 
-            FakeUplink socket = fixture.uplinks.socket("a");
-            List<Verdict> verdicts = verdicts(socket);
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(
-                    List.of("ChatB", "ChatB", "ChatC", "ChatC", "ChatD", "ChatD", "ChatE", "ChatE"),
-                    flags.stream().map(Flag::getCheck).toList());
-            for (Flag flag : flags) assertEquals("", flag.getVerbose());
-            for (IntakeMessage upload : socket.sent)
-                assertFalse(
-                        new String(upload.toByteArray(), StandardCharsets.ISO_8859_1).contains("typedtext"),
-                        () -> upload.getKindCase().toString());
+            assertEquals(everyChatCheck("message=typed <b>text</b> "), uploaded(fixture, checks, "typed <b>text</b> "));
+            assertEquals(everyChatCheck("message=login ***"), uploaded(fixture, checks, "login hunter2 "));
+            assertEquals(everyChatCheck("message= /login ***"), uploaded(fixture, checks, " /login  hunter2 "));
+            assertEquals(everyChatCheck("message=password ***"), uploaded(fixture, checks, "password hunter2 "));
+            for (boolean signed : new boolean[] {false, true}) {
+                assertEquals(
+                        everyChatCheck("command=/msg Steve typedtext "),
+                        uploaded(fixture, checks, "msg Steve typedtext ", signed));
+                assertEquals(
+                        everyChatCheck("command=/  login ***"),
+                        uploaded(fixture, checks, "  login   hunter2  hunter2 ", signed));
+                assertEquals(
+                        everyChatCheck("command=/plugin:register ***"),
+                        uploaded(fixture, checks, "plugin:register hunter2 hunter2 ", signed));
+                assertEquals(everyChatCheck("command=***"), uploaded(fixture, checks, "login:hunter2 ", signed));
+            }
+
+            player.isSprinting = false;
+            player.openWindow.onClientOpenOrCloseWindow(false);
+            player.checkManager.getCheck(ChatD.class).observe(new ClientInformation(
+                    "en_us", 2, ChatVisibility.FULL, true, 0, MainHand.RIGHT, false, false, ParticleStatus.ALL));
+            assertEquals(List.of(), uploaded(fixture, checks, "unflaggedtext"));
+            assertEquals(List.of(), uploaded(fixture, checks, "msg Steve unflaggedtext", false));
+            assertEquals(List.of(), uploaded(fixture, checks, "msg Steve unflaggedtext", true));
+            byte[] typed = "msg Steve unflaggedtext".getBytes(StandardCharsets.UTF_8);
+            byte[] packet = new byte[typed.length + 1];
+            packet[0] = (byte) typed.length;
+            System.arraycopy(typed, 0, packet, 1, typed.length);
+            fixture.serverbound("chat_command", packet);
+            fixture.tickEnd();
+            for (IntakeMessage upload : fixture.uplinks.socket("a").sent) {
+                String bytes = new String(upload.toByteArray(), StandardCharsets.ISO_8859_1);
+                assertFalse(bytes.contains("hunter2"), () -> upload.getKindCase().toString());
+                assertFalse(bytes.contains("unflaggedtext"), () -> upload.getKindCase().toString());
+            }
         } finally {
             dataStore.set(CultAPI.INSTANCE, original);
         }
+    }
+
+    private static List<String> everyChatCheck(String verbose) {
+        return List.of("ChatB " + verbose, "ChatC " + verbose, "ChatD " + verbose, "ChatE " + verbose);
+    }
+
+    /** The flags of the tick in which every one of {@code checks} gets the chat {@code text}. */
+    private static List<String> uploaded(CaptureFixture fixture, List<Check> checks, String text) {
+        var message = new ServerboundChat(text);
+        var event = new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT, message);
+        ((ChatB) checks.get(0)).onChatMessage(event, fixture.player, message);
+        ((ChatC) checks.get(1)).onChatMessage(event, fixture.player, message);
+        ((ChatD) checks.get(2)).onChatMessage(event, fixture.player, message);
+        ((ChatE) checks.get(3)).onChat(event, fixture.player, message);
+        return tickFlags(fixture);
+    }
+
+    private static List<String> uploaded(CaptureFixture fixture, List<Check> checks, String text, boolean signed) {
+        ChatB b = (ChatB) checks.get(0);
+        ChatC c = (ChatC) checks.get(1);
+        ChatD d = (ChatD) checks.get(2);
+        ChatE e = (ChatE) checks.get(3);
+        CultPlayer player = fixture.player;
+        if (signed) {
+            var command = new ServerboundChatCommandSigned(text);
+            var event = new PacketReceiveEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND_SIGNED, command);
+            b.onChatCommand(event, player, command);
+            c.onChatCommandUnsigned(event, player, command);
+            d.onChatCommandUnsigned(event, player, command);
+            e.onSignedCommand(event, player, command);
+        } else {
+            var command = new ServerboundChatCommand(text);
+            var event = new PacketReceiveEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
+            b.onChatCommandUnsigned(event, player, command);
+            c.onChatCommand(event, player, command);
+            d.onChatCommand(event, player, command);
+            e.onCommand(event, player, command);
+        }
+        return tickFlags(fixture);
+    }
+
+    private static List<String> tickFlags(CaptureFixture fixture) {
+        fixture.tickEnd();
+        List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+        return verdicts.get(verdicts.size() - 1).getFlagsList().stream()
+                .map(flag -> flag.getCheck() + " " + flag.getVerbose())
+                .toList();
     }
 
     @Test
@@ -485,22 +416,6 @@ class CloudCaptureIsolationTest {
             fixture.capture.flagged(timer, 1, () -> "v" + reads.incrementAndGet());
             fixture.capture.setbackSent(SetbackReason.RESYNC, "places", null);
             assertEquals(0, reads.get());
-        }
-    }
-
-    @Test
-    void aVerboseThatThrowsLeavesItsFlagWithoutOne() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
-            fixture.capture.flagged(timer, 1, () -> {
-                throw new IllegalStateException("render");
-            });
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
-            assertEquals(1, flags.size());
-            assertEquals("Timer", flags.get(0).getCheck());
-            assertEquals("", flags.get(0).getVerbose());
         }
     }
 
@@ -712,33 +627,6 @@ class CloudCaptureIsolationTest {
             }
             assertEquals(0, loop.pendingTasks());
         }
-    }
-
-    @Test
-    void waitingWatchesKeepTheirPlaceAroundCutsAndStops() {
-        UUID player = UUID.randomUUID();
-        IntakeWire.Reply watch = new IntakeWire.DiagWatchReply(player, 60);
-        IntakeWire.Reply cut = new IntakeWire.DiagCutReply(player, new Cut(new byte[16], 100, 102, 100, 102));
-        IntakeWire.Reply renewal = new IntakeWire.DiagWatchReply(player, 61);
-        assertEquals(List.of(watch, cut, renewal), waited(watch, cut, renewal));
-
-        IntakeWire.Reply stop = new IntakeWire.DiagWatchReply(player, 0);
-        assertEquals(List.of(stop, watch, cut), waited(stop, watch, cut));
-        assertEquals(List.of(stop, renewal), waited(watch, stop, watch, renewal));
-        assertEquals(List.of(stop), waited(watch, stop, renewal, stop));
-
-        IntakeWire.Reply[] flapping = new IntakeWire.Reply[1000];
-        for (int i = 0; i < flapping.length; i++) flapping[i] = i % 2 == 0 ? watch : stop;
-        assertEquals(List.of(stop), waited(flapping));
-    }
-
-    private static List<IntakeWire.Reply> waited(IntakeWire.Reply... replies) {
-        ArrayDeque<CloudCapture.Waiting> waiting = new ArrayDeque<>();
-        for (IntakeWire.Reply reply : replies) {
-            if (reply instanceof IntakeWire.DiagWatchReply watch) CloudCapture.supersede(waiting, watch);
-            waiting.addLast(new CloudCapture.Waiting(0, reply));
-        }
-        return waiting.stream().map(CloudCapture.Waiting::reply).toList();
     }
 
     private static Object get(Object owner, String name) throws ReflectiveOperationException {

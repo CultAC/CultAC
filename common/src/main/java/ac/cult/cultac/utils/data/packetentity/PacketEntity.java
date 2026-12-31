@@ -1,4 +1,4 @@
-// This file was designed and is an original check for CultAC
+// This file was designed and is an original check for GrimAC
 // Copyright (C) 2021 DefineOutside
 //
 // This program is free software: you can redistribute it and/or modify
@@ -267,6 +267,30 @@ public class PacketEntity {
                 || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) return;
         linearInterpolationHandler = true;
         restartLinearInterpolation(player);
+    }
+
+    /**
+     * This living entity as LinearInterpolationHandler would move it from now on: at its physical transform, with the
+     * end of its queued stepped path, if any, as a fresh linear target.
+     */
+    PacketEntity startLinearTwin(CultPlayer player) {
+        Vec3 at = clientPhysicalPosition;
+        PacketEntity twin = new PacketEntity(player, entityId, type, at.x, at.y, at.z);
+        twin.desyncClientPos = desyncClientPos;
+        twin.actionPose = actionPose;
+        twin.replacedPoses = replacedPoses;
+        twin.sizeProvenAt = sizeProvenAt;
+        twin.scale = scale;
+        twin.dimensionScale = dimensionScale;
+        twin.leastDimensionScale = leastDimensionScale;
+        twin.clientPhysicalPositionExact = clientPhysicalPositionExact;
+        twin.clientPhysicalYaw = clientPhysicalYaw;
+        twin.clientPhysicalPitch = clientPhysicalPitch;
+        twin.trackedPositionInexact = hasInexactPosition();
+        twin.newPacketLocation = newPacketLocation;
+        twin.linearInterpolationHandler = true;
+        twin.restartLinearInterpolation(player);
+        return twin;
     }
 
     private void restartLinearInterpolation(CultPlayer player) {
@@ -857,6 +881,7 @@ public class PacketEntity {
 
     private boolean hasExactActiveInterpolationTarget() {
         return newPacketLocation != null
+                && !holdsSpawnLocation()
                 && newPacketLocation.hasActiveInterpolationTarget()
                 && newPacketLocation.getExactInterpolationStep() >= 0;
     }

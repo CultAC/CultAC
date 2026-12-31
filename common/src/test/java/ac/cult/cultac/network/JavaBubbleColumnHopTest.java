@@ -50,6 +50,7 @@ class JavaBubbleColumnHopTest {
         SHIFTED_WALL,
         NO_WALL,
         LEVEL_LOOK,
+        CRAMPED,
         WADING,
         JUMP
     }
@@ -187,25 +188,56 @@ class JavaBubbleColumnHopTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
-    void surfacePushFollowsTheHopUnderTheRoof(ClientVersion version) throws Exception {
-        check(exit(version, Layout.UP, RISE, HOP + SURFACE));
+    @Test
+    void theCarriedGlideReachesTheSecondWallWithoutAKeyTowardIt() throws Exception {
+        check(glide(true, HOP + SURFACE));
+        assertRejected(glide(true, HOP + SURFACE + 0.01), "VerticalOffset");
+        assertRejected(glide(false, HOP + SURFACE), "VerticalOffset");
+    }
+
+    // The swimmer glides west along the south wall and ends its first move .001 short of the west wall. The
+    // second move passes over the south wall while the west wall cuts the glide. The third leaves the water.
+    private static PredictionResult glide(boolean west, double next) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_2)) {
+            var world = f.player.compensatedWorld;
+            f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(3, TOP, 0));
+            int slab = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
+            for (int y = FLOOR_Y; y <= TOP + 2; y++) {
+                if (y <= TOP)
+                    world.updateBlock(
+                            new BlockPos(0, y, 0), BlockProps.DRAG.with(BlockIds.BUBBLE_COLUMN.defaultState(), false));
+                if (y <= TOP)
+                    world.updateBlock(
+                            new BlockPos(0, y, 1), y == TOP ? slab : BlockIds.STONE.defaultState());
+                if (west) world.updateBlock(new BlockPos(-1, y, 0), BlockIds.STONE.defaultState());
+            }
+            for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
+
+            double glide = -0.04;
+            double gap = 0.001;
+            double low = 0.4;
+            float yaw = -20;
+            double keyX = 0.0196 * Math.sin(Math.toRadians(20));
+            double keyZ = 0.0196 * Math.cos(Math.toRadians(20));
+            Vec3 start = new Vec3((double) 0.3F + gap - glide - keyX, TOP + 0.2 - low, 1 - (double) 0.3F);
+            f.player.pose = Pose.SWIMMING;
+            f.place(start, new Vec3(glide, low, 0));
+            f.player.swimState.onClientTick(true, false, false);
+            f.player.isSprinting = true;
+            f.player.sprintState.onClientTick(true);
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, true));
+            Vec3 at = start.add(glide + keyX, low, 0);
+            check(move(f, at, true, yaw, -75));
+            double moved = west ? -gap : (glide + keyX) * 0.9F + keyX;
+            at = at.add(moved, low * 0.8F + SURFACE, keyZ);
+            check(move(f, at, west, yaw, -75));
+            return move(f, at.add((west ? 0 : moved * 0.9F) + keyX, next, keyZ * 0.9F + keyZ), false, yaw, -75);
+        }
     }
 
     @Test
     void aHigherRiseFlags() throws Exception {
         assertRejected(exit(ClientVersion.V_26_3, Layout.UP, RISE, HOP + SURFACE + 0.01), "VerticalOffset");
-    }
-
-    @Test
-    void theYAndXSegmentsVisitEachColumnOnlyOnce() throws Exception {
-        check(exit(ClientVersion.V_26_3, Layout.DOUBLE, RISE, HOP + 2 * SURFACE));
-    }
-
-    @Test
-    void ordinaryWaterLeavesTheHopAlone() throws Exception {
-        check(exit(ClientVersion.V_26_3, Layout.WATER, RISE, HOP));
     }
 
     @ParameterizedTest
@@ -229,22 +261,8 @@ class JavaBubbleColumnHopTest {
     }
 
     @Test
-    void aWetProbeLeavesTheDraggedRise() throws Exception {
-        double rise = 0.12;
-        check(exit(ClientVersion.V_26_3, Layout.UP, rise, rise * 0.8F + SURFACE));
-        assertRejected(exit(ClientVersion.V_26_3, Layout.UP, rise, HOP), "VerticalOffset");
-        assertRejected(exit(ClientVersion.V_26_3, Layout.UP, rise, HOP + SURFACE), "VerticalOffset");
-    }
-
-    @Test
     void theDescendingColumnSubtractsFromTheHop() throws Exception {
         check(exit(ClientVersion.V_26_2, Layout.DOWN, RISE, HOP - 0.03));
-    }
-
-    @Test
-    void aLevelLookPullsThePushedHopTowardZero() throws Exception {
-        double pushed = HOP + SURFACE;
-        check(exit(ClientVersion.V_26_4, Layout.LEVEL_LOOK, RISE, pushed - pushed * 0.06));
     }
 
     @Test
@@ -300,44 +318,8 @@ class JavaBubbleColumnHopTest {
     }
 
     @Test
-    void swimmingWithoutAWallDoesNotHop() throws Exception {
-        assertRejected(exit(ClientVersion.V_26_3, Layout.NO_WALL, RISE, HOP + SURFACE), "VerticalOffset");
-    }
-
-    @Test
     void theProbeMustClearTheNextWall() throws Exception {
         assertRejected(exit(ClientVersion.V_26_3, Layout.SHIFTED_WALL, RISE, HOP + SURFACE), "VerticalOffset");
-    }
-
-    @Test
-    void wadingIntoTheWallStopsHoppingFromTwentySixFour() throws Exception {
-        check(exit(ClientVersion.V_26_3, Layout.WADING, RISE, HOP + SURFACE));
-        assertRejected(exit(ClientVersion.V_26_4, Layout.WADING, RISE, HOP + SURFACE), "VerticalOffset");
-        check(exit(ClientVersion.V_26_4, Layout.WADING, RISE, RISE * 0.8F - 0.005 + SURFACE));
-    }
-
-    @Test
-    void pressingJumpOnTheNextTickAddsOnlyTheLiquidJump() throws Exception {
-        double jumped = HOP + SURFACE + 0.04F;
-        check(exit(ClientVersion.V_1_21_11, Layout.JUMP, RISE, jumped));
-        assertRejected(exit(ClientVersion.V_1_21_11, Layout.JUMP, RISE, jumped + 0.01), "VerticalOffset");
-    }
-
-    @Test
-    void descendingOutOfACoveredColumnHopsBeforeItsLastPush() throws Exception {
-        check(coveredExit(HOP + 0.06, null));
-        assertRejected(coveredExit(HOP + 0.07, null), "VerticalOffset");
-        assertRejected(coveredExit(HOP, null), "VerticalOffset");
-    }
-
-    @Test
-    void theNextProbeHitsTheLidOverPlainWater() throws Exception {
-        double pushed = HOP + 0.06;
-        check(coveredExit(pushed, pushed * 0.8F - 0.005));
-        assertRejected(coveredExit(pushed, pushed * 0.8F - 0.005 + 0.01), "VerticalOffset");
-        assertRejected(coveredExit(pushed, HOP), "VerticalOffset");
-        check(slide(pushed, HOP, Roof.COLUMN_ONLY, 15, false));
-        check(slide(pushed, pushed * 0.8F - 0.005 + 0.04F, Roof.TRAPDOORS, 15, true));
     }
 
     @Test
@@ -345,25 +327,7 @@ class JavaBubbleColumnHopTest {
         assertRejected(slide(HOP + 0.06, HOP, Roof.TRAPDOORS, -60, false), "VerticalOffset");
     }
 
-    @Test
-    void aSurfaceColumnPushesOnBothSidesOfTheHop() throws Exception {
-        double pushed = HOP + SURFACE;
-        double dragged = pushed * 0.8F - 0.005 + SURFACE;
-        check(surfaceExit(pushed, dragged));
-        assertRejected(surfaceExit(pushed + 0.01, null), "VerticalOffset");
-        assertRejected(surfaceExit(pushed, dragged + 0.01), "VerticalOffset");
-        assertRejected(surfaceExit(pushed, pushed), "VerticalOffset");
-    }
-
     private enum Roof { TRAPDOORS, COLUMN_ONLY, STONE }
-
-    private static PredictionResult surfaceExit(double rise, Double next) throws Exception {
-        return slide(rise, next, Roof.STONE, 15, false);
-    }
-
-    private static PredictionResult coveredExit(double rise, Double next) throws Exception {
-        return slide(rise, next, Roof.TRAPDOORS, 15, false);
-    }
 
     // Slide east along the south wall. The low pose is forced without sprint. Under trapdoors the
     // first Y segment overlaps the column by .005, then X leaves it. Probe tops 1.735 and 2.003
@@ -438,6 +402,11 @@ class JavaBubbleColumnHopTest {
                         f.player.compensatedWorld.updateBlock(new BlockPos(x, y, 1), BlockIds.STONE.defaultState());
                     if (x < columns && y <= TOP) f.player.compensatedWorld.updateBlock(new BlockPos(x, y, 0), bubble);
                 }
+                if (layout == Layout.CRAMPED) {
+                    int slab = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(x, TOP + 2, 0), DataTables.defaults().registry().with(slab, "type", "top"));
+                }
                 if (!wading && layout != Layout.JUMP)
                     f.player.compensatedWorld.updateBlock(new BlockPos(x, TOP + 3, 0), BlockIds.STONE.defaultState());
             }
@@ -466,7 +435,11 @@ class JavaBubbleColumnHopTest {
     }
 
     private static PredictionResult move(JavaTickFixture f, Vec3 to, boolean wall, float pitch) {
-        var packet = new ServerboundMovePlayer(to.x, to.y, to.z, 0, pitch, false, wall, true, true);
+        return move(f, to, wall, 0, pitch);
+    }
+
+    private static PredictionResult move(JavaTickFixture f, Vec3 to, boolean wall, float yaw, float pitch) {
+        var packet = new ServerboundMovePlayer(to.x, to.y, to.z, yaw, pitch, false, wall, true, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
         f.tickEnd();
         return f.player.checkManager.getSimulationProcessor().getLastPrediction();

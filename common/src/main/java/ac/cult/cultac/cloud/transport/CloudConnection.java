@@ -22,9 +22,11 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -41,6 +43,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -57,6 +60,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.DoubleSupplier;
 import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
+import org.jetbrains.annotations.Nullable;
 import org.yaml.snakeyaml.Yaml;
 
 /**
@@ -121,6 +125,10 @@ public final class CloudConnection {
     private static final long IDLE_NANOS = TimeUnit.SECONDS.toNanos(60);
     /** HTTP status of a connect whose offer the service cannot take. */
     static final int UNPROCESSABLE = 422;
+    /** HTTP statuses that refuse the key. */
+    private static final Set<Integer> KEY_REFUSED = Set.of(401, 403);
+    /** The longest {@code Retry-After} waited out. */
+    private static final Duration LONGEST_RETRY_AFTER = Duration.ofMinutes(10);
     /** The intake's close code for a socket another connection with the same server id replaced. */
     static final int TAKEN_OVER = 4000;
     /** The most bytes of connect's answer read; past it the connect fails. */
@@ -144,6 +152,10 @@ public final class CloudConnection {
 
     private static final Duration MIN_BACKOFF = Duration.ofSeconds(1);
     private static final Duration MAX_BACKOFF = Duration.ofSeconds(30);
+    /** The longest backoff step while a service that dropped a stable socket is likely restarting. */
+    private static final Duration RESTART_MAX_BACKOFF = Duration.ofSeconds(5);
+    /** How long after a stable socket's loss backoff steps are held to {@link #RESTART_MAX_BACKOFF}. */
+    private static final Duration RESTART_TIME = Duration.ofMinutes(3);
     /** A socket must stay open this long before a reconnect skips the backoff. */
     private static final long STABLE_NANOS = TimeUnit.SECONDS.toNanos(30);
     /** The most random wait added to a backoff step, and the most a reconnect after a stable socket waits. */
@@ -269,9 +281,12 @@ public final class CloudConnection {
     private final Backoff backoff = new Backoff(
             MIN_BACKOFF,
             MAX_BACKOFF,
+            RESTART_MAX_BACKOFF,
+            RESTART_TIME,
             STABLE_NANOS,
             BACKOFF_SPREAD,
-            () -> ThreadLocalRandom.current().nextDouble());
+            () -> ThreadLocalRandom.current().nextDouble(),
+            System::nanoTime);
     private final SocketLiveness liveness;
     private final LongSupplier clock;
     private boolean failing;
@@ -375,39 +390,74 @@ public final class CloudConnection {
     /**
      * The wait before the next connect: doubling from {@code min} to {@code max} while connects fail or sockets close
      * within {@code stableNanos} of opening, plus a random part of up to the step itself and at most {@code spread};
-     * after a socket that stayed open that long, only a random wait of up to {@code spread}.
+     * after a socket that stayed open that long, only a random wait of up to {@code spread}, and no step is longer than
+     * {@code restartMax} for the {@code restartTime} after it closed.
      */
     static final class Backoff {
         private final Duration min;
         private final Duration max;
+        private final Duration restartMax;
+        private final Duration restartTime;
         private final long stableNanos;
         private final Duration spread;
         /** Uniform in [0, 1). */
         private final DoubleSupplier random;
+        /** {@link System#nanoTime} or a test's. */
+        private final LongSupplier clock;
 
         private Duration next;
+        /** Whether steps are held to {@link #restartMax}, until {@link #restartEnds} at most. */
+        private boolean restarting;
 
-        Backoff(Duration min, Duration max, long stableNanos, Duration spread, DoubleSupplier random) {
+        private long restartEnds;
+
+        Backoff(
+                Duration min,
+                Duration max,
+                Duration restartMax,
+                Duration restartTime,
+                long stableNanos,
+                Duration spread,
+                DoubleSupplier random,
+                LongSupplier clock) {
             this.min = min;
             this.max = max;
+            this.restartMax = restartMax;
+            this.restartTime = restartTime;
             this.stableNanos = stableNanos;
             this.spread = spread;
             this.random = random;
+            this.clock = clock;
             next = min;
         }
 
         /** A connect failed: the wait before the next one. */
         Duration failed() {
-            Duration wait = next;
-            Duration doubled = next.multipliedBy(2);
+            return failed(Duration.ZERO);
+        }
+
+        /** A connect failed and the service asked for {@code atLeast} before the next one: the wait. */
+        Duration failed(Duration atLeast) {
+            if (restarting && clock.getAsLong() - restartEnds >= 0) restarting = false;
+            Duration most = restarting ? restartMax : max;
+            Duration step = next.compareTo(most) > 0 ? most : next;
+            Duration doubled = step.multipliedBy(2);
             next = doubled.compareTo(max) > 0 ? max : doubled;
-            return wait.plus(part(wait.compareTo(spread) < 0 ? wait : spread));
+            Duration base = step.compareTo(atLeast) < 0 ? atLeast : step;
+            return base.plus(part(base.compareTo(spread) < 0 ? base : spread));
+        }
+
+        /** The service refused the key: no restart to wait for, so the short steps end. */
+        void refused() {
+            restarting = false;
         }
 
         /** A socket closed after {@code lifeNanos} open: the wait before reconnecting. */
         Duration closed(long lifeNanos) {
             if (lifeNanos < stableNanos) return failed();
             next = min;
+            restarting = true;
+            restartEnds = clock.getAsLong() + restartTime.toNanos();
             return part(spread);
         }
 
@@ -879,7 +929,7 @@ public final class CloudConnection {
                 return;
             }
             if (response.statusCode() != 200) {
-                retry("connect answered " + response.statusCode() + ": " + response.body());
+                retry("connect answered " + response.statusCode() + ": " + response.body(), response);
                 return;
             }
             Connected connected = GSON.fromJson(response.body(), Connected.class);
@@ -951,7 +1001,9 @@ public final class CloudConnection {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (Exception failure) {
-            retry(String.valueOf(failure));
+            retry(
+                    String.valueOf(failure),
+                    failure.getCause() instanceof WebSocketHandshakeException refused ? refused.getResponse() : null);
         }
     }
 
@@ -1252,14 +1304,37 @@ public final class CloudConnection {
 
     /** Waits out the backoff; warns on the first failure in a row, not on every retry. */
     private void retry(String why) {
-        backOff("Cloud connection to " + loggable(connect) + " failed: " + redacted(why) + "; retrying");
+        retry(why, null);
+    }
+
+    /** {@link #retry(String)} after the service's {@code answer}, if it gave one, which may refuse the key or ask for time. */
+    private void retry(String why, @Nullable HttpResponse<?> answer) {
+        if (answer != null && KEY_REFUSED.contains(answer.statusCode())) backoff.refused();
+        backOff(
+                "Cloud connection to " + loggable(connect) + " failed: " + redacted(why) + "; retrying",
+                answer == null ? Duration.ZERO : retryAfter(answer.headers()));
+    }
+
+    /** The seconds {@code Retry-After} asks for, at most {@link #LONGEST_RETRY_AFTER}; zero without a usable one. */
+    static Duration retryAfter(HttpHeaders headers) {
+        try {
+            long seconds =
+                    Long.parseLong(headers.firstValue("Retry-After").orElse("0").strip());
+            return Duration.ofSeconds(Math.clamp(seconds, 0, LONGEST_RETRY_AFTER.toSeconds()));
+        } catch (NumberFormatException unusable) {
+            return Duration.ZERO;
+        }
     }
 
     /** A connect failed: {@code line} is logged once per run of failures, and the next connect waits out the backoff. */
     private void backOff(String line) {
+        backOff(line, Duration.ZERO);
+    }
+
+    private void backOff(String line, Duration atLeast) {
         if (!failing) LogUtil.warn(line);
         failing = true;
-        await(backoff.failed());
+        await(backoff.failed(atLeast));
     }
 
     /** Text from the transport or the service made safe to log: the key masked, then clipped. */

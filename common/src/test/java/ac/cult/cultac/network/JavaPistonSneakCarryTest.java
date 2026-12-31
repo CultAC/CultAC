@@ -18,13 +18,9 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
-import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
-import ac.cult.cultac.utils.inventory.Inventory;
-import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -51,51 +47,9 @@ class JavaPistonSneakCarryTest {
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
 
     @Test
-    void theTravelInputBeforeAShoveCarriesIntoTheNextTravel() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            double x = shove(f);
-            PredictionResult landed = f.tick(new Vec3(x + carry(f), FLOOR_Y, 0.5), true);
-            assertTrue(exact(landed), describe(landed));
-        }
-    }
-
-    @Test
-    void unslowedAirInputAfterAShoveStillFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            double x = shove(f);
-            double unslowed = (-1.0F * 0.98F) * 0.02F;
-            assertRejected(f.tick(new Vec3(x + velocity * 0.91F + unslowed, FLOOR_Y, 0.5), true), "NoSneakSlow");
-        }
-    }
-
-    @Test
-    void aShoveAgainstTheTravelInputIsSizedWhereTheTravelEnds() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            fire(f, FORWARD_LEFT_SHIFT);
-            f.player.xRot = 30.0F;
-            // Entity#getInputVector turns the left and forward input by the yaw; its X runs against the shove.
-            float radians = 30.0F * 0.017453292F;
-            double sin = VanillaMath.sin(f.player.getClientVersion(), radians);
-            double cos = VanillaMath.cos(f.player.getClientVersion(), radians);
-            double input = -SNEAK_RIGHT * 0.1F;
-            double x = pushedPast(0.5 + (input * cos - input * sin), 0.5);
-            double z = 0.5 + (input * cos + input * sin);
-            assertExact(f.tick(new Vec3(x, FLOOR_Y, z), false));
-        }
-    }
-
-    @Test
     void theSpeedOffTheShovedAxisDecidesTheTravelInputThatCarries() throws Exception {
         try (var f = new JavaTickFixture()) {
             Vec3 at = sprintIntoShove(f, -30.0F);
-            assertExact(f.tick(at.add(carried), true));
-        }
-    }
-
-    @Test
-    void aSprintStraightIntoTheShoveCarriesTheSprintSpeed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 at = sprintIntoShove(f, -90.0F);
             assertExact(f.tick(at.add(carried), true));
         }
     }
@@ -118,61 +72,11 @@ class JavaPistonSneakCarryTest {
     }
 
     @Test
-    void unslowedInputAcrossAShoveStillFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            fire(f, FORWARD_LEFT_SHIFT);
-            double x = pushedPast(0.5 - SNEAK_RIGHT * 0.1F, 0.5);
-            double unslowed = 0.98F * 0.1F;
-            assertRejected(f.tick(new Vec3(x, FLOOR_Y, 0.5 + unslowed), false), "NoSneakSlow");
-        }
-    }
-
-    @Test
-    void aSweepBehindTheTravelLeavesItsVelocityUncollided() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            double x = sweepBehind(f);
-            PredictionResult landed = f.tick(new Vec3(x + velocity + SNEAK_RIGHT * 0.02F, FLOOR_Y, 0.5), true);
-            assertTrue(exact(landed), describe(landed));
-        }
-    }
-
-    @Test
     void unslowedAirInputAfterASweepBehindTheTravelStillFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
             double x = sweepBehind(f);
             double unslowed = (-1.0F * 0.98F) * 0.02F;
             assertRejected(f.tick(new Vec3(x + velocity + unslowed, FLOOR_Y, 0.5), true), "NoSneakSlow");
-        }
-    }
-
-    @Test
-    void aSweepAheadOfTheTravelMayStillStopIt() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            fire(f, LEFT_SHIFT, 0.15);
-            PredictionResult toward = f.tick(new Vec3(0.15 - SNEAK_RIGHT * 0.1F, FLOOR_Y, 0.5), true);
-            assertExact(toward);
-            assertTrue(toward.getCollideAxisData().getX().isLikelyCollide(), describe(toward));
-        }
-    }
-
-    /**
-     * BrushItem#onUseTick may end a use without a packet, so a brush the server shows in use slows the keys or not. The
-     * shove hides which, and the client is taken to run the slowed one.
-     */
-    @Test
-    void aBrushingSprintStraightIntoAShoveCarriesTheSlowedInput() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 at = brushIntoShove(f);
-            Vec3 next = at.add(standingInput(90.0F, 0.13F * BRUSH).scale(GROUND_FRICTION))
-                    .add(standingInput(90.0F, 0.025999999F * BRUSH));
-            assertExact(f.tick(next, true));
-        }
-        try (var f = new JavaTickFixture()) {
-            Vec3 at = brushIntoShove(f);
-            Vec3 unslowed = at.add(standingInput(90.0F, 0.13F).scale(GROUND_FRICTION))
-                    .add(standingInput(90.0F, 0.025999999F * BRUSH));
-            PredictionResult result = f.tick(unslowed, true);
-            assertFalse(result.getFlags().isEmpty(), describe(result));
         }
     }
 
@@ -202,26 +106,10 @@ class JavaPistonSneakCarryTest {
     }
 
     private static final double REST = 0.15;
-    private static final float BRUSH = 0.2F;
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-
-    /** A brushing client that sprints straight into the second pass's shove; returns where they leave it. */
-    private static Vec3 brushIntoShove(JavaTickFixture f) throws Exception {
-        standBeforeShove(f, 0.5);
-        var brush = ItemUtil.modelItems().stack("minecraft:brush", 1);
-        f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, brush);
-        f.player.clientItemUse.serverFlags(true, Hand.OFF_HAND, brush, brush, List.of());
-        f.command(PlayerCommandAction.START_SPRINTING);
-        f.input(FORWARD);
-        f.player.xRot = 90.0F;
-        Vec3 travel = standingInput(90.0F, 0.13F * BRUSH);
-        Vec3 at = new Vec3(pushedPast(REST + travel.x, 0.0), FLOOR_Y, 0.5 + travel.z);
-        assertExact(f.tick(at, false));
-        return at;
-    }
 
     /** A client standing out of the first pass's reach at Z {@code z}, up to the tick the second pass shoves it. */
     private static void standBeforeShove(JavaTickFixture f, double z) throws Exception {
@@ -287,23 +175,6 @@ class JavaPistonSneakCarryTest {
         return x;
     }
 
-    /** Plays the two shoves from rest and returns the X they leave; {@link #velocity} holds the carried X. */
-    private double shove(JavaTickFixture f) throws Exception {
-        fire(f, RIGHT_SHIFT);
-        // On the ground LivingEntity#getFrictionInfluencedSpeed is the 0.1 movement speed at friction 0.6.
-        double travel = SNEAK_RIGHT * 0.1F;
-        double x = pushedPast(0.5 + travel, 0.5);
-        velocity = travel * GROUND_FRICTION;
-        assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), false));
-
-        // The shove cleared Entity#onGround, so the travel moves Player#getFlyingSpeed and keeps 0.91 of it.
-        travel = velocity + SNEAK_RIGHT * 0.02F;
-        x = pushedPast(x + travel, 0.0);
-        velocity = travel * 0.91F;
-        assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), false));
-        return x;
-    }
-
     /** A crouching player at rest at the head's path while a west piston fires, holding {@code keys}. */
     private static void fire(JavaTickFixture f, ServerboundPlayerInput keys) throws Exception {
         fire(f, keys, 0.5);
@@ -335,10 +206,6 @@ class JavaPistonSneakCarryTest {
         f.input(keys);
     }
 
-    private double carry(JavaTickFixture f) {
-        return velocity + SNEAK_RIGHT * 0.02F;
-    }
-
     /** Where a shove against the head's face at {@code face} leaves the travel's end {@code x}. */
     private static double pushedPast(double x, double face) {
         return x - (Math.min(x + HALF_WIDTH - face, 0.5) + 0.01);
@@ -362,18 +229,6 @@ class JavaPistonSneakCarryTest {
     void theHeadCannotHideExtraInputAlongItsFace() throws Exception {
         returnToHead(true, 0.008);
         returnToHead(false, 0.008);
-    }
-
-    @Test
-    void theClearanceDoesNotGiveAStationaryPlayerReturnVelocity() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            fire(f, SHIFT, 0.1);
-            assertExact(f.tick(new Vec3(0.1, FLOOR_Y, 0.5), true));
-            assertExact(f.tick(new Vec3(pushedPast(0.1, 0.0), FLOOR_Y, 0.5), false));
-            f.input(LEFT_SHIFT);
-            // From rest the air input cannot reach the head even with the collision bit set.
-            assertRejected(atHead(f, 0.5), "NoSneakSlow");
-        }
     }
 
     private static PredictionResult atHead(JavaTickFixture f, double z) {

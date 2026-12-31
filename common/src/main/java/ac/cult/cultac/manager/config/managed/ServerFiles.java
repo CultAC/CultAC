@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -225,7 +226,7 @@ public final class ServerFiles {
     /** punishments.yml, read once. */
     FilePunishments punishments() {
         FilePunishments read = punishments;
-        if (read == null) punishments = read = new FilePunishments(this, commandWords());
+        if (read == null) punishments = read = new FilePunishments(this, everyCommand(), commandWords());
         return read;
     }
 
@@ -268,10 +269,26 @@ public final class ServerFiles {
         return skips != null && Boolean.TRUE.equals(flag(skips));
     }
 
-    /** The first words a step of the website may run beside a kick and a ban, {@code cloud.remote-config-commands}. */
-    Set<String> commandWords() {
+    /** The first words {@code cloud.remote-config-commands} names, with commas between; {@code *} for every command. */
+    public String allowedCommands() {
+        return everyCommand()
+                ? "*"
+                : commandWords().stream()
+                        .filter(word -> word.matches("[A-Za-z0-9_:.-]{1,64}"))
+                        .sorted()
+                        .limit(50)
+                        .collect(Collectors.joining(","));
+    }
+
+    /** Whether {@code cloud.remote-config-commands} names no commands but all of them. */
+    private boolean everyCommand() {
         Object words = find(COMMANDS_KEY);
-        if (words == null) words = COMMANDS;
+        return words == null || words instanceof List<?> list && list.contains("*");
+    }
+
+    /** The first words a step of the website may run beside a kick and a ban, {@code cloud.remote-config-commands}. */
+    private Set<String> commandWords() {
+        Object words = everyCommand() ? COMMANDS : find(COMMANDS_KEY);
         Set<String> allowed = new HashSet<>();
         if (words instanceof List<?> list)
             for (Object word : list) allowed.add(String.valueOf(word).strip());
@@ -351,13 +368,16 @@ public final class ServerFiles {
     Server checked() {
         FilePunishments punishments = punishments();
         Set<String> staff = new HashSet<>();
+        Set<String> whole = new HashSet<>();
         for (String key : List.of("cloud.staff-ban.command", "cloud.staff-ban.temp-command")) {
             String command = ConfigTexts.bare((String) setting(key));
-            if (!command.isEmpty()) staff.add(OwnCommands.head(command));
+            if (command.isEmpty()) continue;
+            staff.add(OwnCommands.head(command));
+            whole.add("ban " + command);
         }
         return new Server(
                 punishments.commands(),
-                new OwnCommands(commandWords(), Set.of(), staff),
+                new OwnCommands(everyCommand(), commandWords(), Set.of(), staff, whole),
                 id -> {
                     FileGroup group = punishments.group(id);
                     return group == null ? 0 : group.hidden().size();

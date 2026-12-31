@@ -83,6 +83,7 @@ import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.latency.LatencyUtils;
+import ac.cult.cultac.utils.latency.UndeclaredLinearInterpolation;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
@@ -319,6 +320,7 @@ public class CultPlayer implements GrimUser {
     public boolean sprintClearedAsPassenger;
     public final ClientSprintState sprintState = new ClientSprintState();
     public final ClientInterpolationOptIn interpolationOptIn = new ClientInterpolationOptIn();
+    public final UndeclaredLinearInterpolation undeclaredInterpolation = new UndeclaredLinearInterpolation();
     public final ClientSwimState swimState = new ClientSwimState();
     public final ClientAttackStrength attackStrength = new ClientAttackStrength();
     public final ClientCombatAttributes combatAttributes = new ClientCombatAttributes();
@@ -1899,8 +1901,26 @@ public class CultPlayer implements GrimUser {
     public boolean noModifyPacketPermission = false;
     public boolean noSetbackPermission = false;
     public volatile boolean immunePermission = false;
+    /** Whether the permissions were read, so that a false one means the player lacks it. */
+    public volatile boolean permissionsRead = false;
+
     public boolean chatBypass = false;
     public boolean healthPermission = false;
+    private static final int EXEMPT_READ_INTERVAL = 20;
+    private volatile boolean exemptPermission = false;
+    private int exemptReads;
+
+    /**
+     * Whether this player holds cult.exempt. With {@code changesAnnounced}, {@link #updatePermissions} runs on a
+     * permission change, and the permission is read here only every {@value #EXEMPT_READ_INTERVAL}th call, the first
+     * included, for a change that was not announced.
+     */
+    public boolean hasExemptPermission(boolean changesAnnounced) {
+        if (!changesAnnounced || exemptReads++ % EXEMPT_READ_INTERVAL == 0) {
+            exemptPermission = hasPermission("cult.exempt");
+        }
+        return exemptPermission;
+    }
 
     // TODO: Create a configurable timer for this
     @Override
@@ -1913,6 +1933,7 @@ public class CultPlayer implements GrimUser {
             boolean showHealth = platformPlayer.hasPermission("cult.showhealth");
             boolean bypassChat = platformPlayer.hasPermission("cult.chatbypass");
             boolean cultDisabled = platformPlayer.hasPermission(DISABLED_PERMISSION, false);
+            boolean exempt = platformPlayer.hasPermission("cult.exempt");
 
             for (AbstractCheck check : getChecks()) {
                 if (check instanceof Check c) {
@@ -1926,6 +1947,8 @@ public class CultPlayer implements GrimUser {
             this.healthPermission = showHealth;
             this.chatBypass = bypassChat;
             this.disabled = cultDisabled;
+            this.exemptPermission = exempt;
+            this.permissionsRead = true;
         } catch (Exception e) {
             LogUtil.error("Failed to update permissions for " + getName() + "!", e);
         }

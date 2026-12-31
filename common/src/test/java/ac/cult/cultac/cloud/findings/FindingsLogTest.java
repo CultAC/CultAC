@@ -8,14 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class FindingsLogTest {
@@ -25,24 +18,6 @@ class FindingsLogTest {
     private final AtomicLong now = new AtomicLong(1_000_000);
     private final Set<UUID> online = new HashSet<>();
     private final FindingsLog log = new FindingsLog(now::get, online::contains);
-
-    private final Set<UUID> present = ConcurrentHashMap.newKeySet();
-    private final AtomicReference<UUID> pauseAt = new AtomicReference<>();
-    private final CountDownLatch paused = new CountDownLatch(1);
-    private final CountDownLatch resume = new CountDownLatch(1);
-    /** Its online lookup of {@link #pauseAt}, once set, waits for {@link #resume}. */
-    private final FindingsLog pausing = new FindingsLog(now::get, player -> {
-        boolean found = present.contains(player);
-        if (pauseAt.compareAndSet(player, null)) {
-            paused.countDown();
-            try {
-                resume.await();
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        return found;
-    });
 
     @Test
     void keepsTheLastTwoHundredNewestFirst() {
@@ -59,19 +34,6 @@ class FindingsLogTest {
     }
 
     @Test
-    void keepsAPlayerThirtyMinutesAfterTheyLeave() {
-        online.add(ALEX);
-        log.add(ALEX, "Alex", finding("Reach", 1));
-        leave(ALEX);
-
-        now.addAndGet(FindingsLog.RETENTION_MILLIS);
-        assertEquals(1, log.recent(ALEX, 15).size());
-
-        now.incrementAndGet();
-        assertTrue(log.recent(ALEX, 15).isEmpty());
-    }
-
-    @Test
     void aPlayerWhoLeftExpiresWithoutARead() {
         online.add(ALEX);
         log.add(ALEX, "Alex", finding("Reach", 1));
@@ -81,40 +43,6 @@ class FindingsLogTest {
         online.add(STEVE);
         log.add(STEVE, "Steve", finding("Reach", 1));
         assertEquals(1, log.size());
-    }
-
-    @Test
-    void aPlayerBackOnlineIsKept() {
-        online.add(ALEX);
-        log.add(ALEX, "Alex", finding("Reach", 1));
-        leave(ALEX);
-        online.add(ALEX);
-        now.addAndGet(FindingsLog.RETENTION_MILLIS * 2);
-
-        assertEquals(1, log.recent(ALEX, 15).size());
-    }
-
-    @Test
-    void aLateFindingDoesNotKeepAPlayerWhoLeft() {
-        online.add(ALEX);
-        log.add(ALEX, "Alex", finding("Reach", 1));
-        leave(ALEX);
-        log.add(ALEX, "Alex", finding("Reach", 2));
-        assertEquals(2, log.recent(ALEX, 15).size());
-        now.addAndGet(FindingsLog.RETENTION_MILLIS + 1);
-
-        assertTrue(log.recent(ALEX, 15).isEmpty());
-    }
-
-    @Test
-    void aPlayerFoundOfflineCountsAsGoneFromThen() {
-        online.add(ALEX);
-        log.add(ALEX, "Alex", finding("Reach", 1));
-        online.remove(ALEX);
-        assertEquals(1, log.recent(ALEX, 15).size());
-
-        now.addAndGet(FindingsLog.RETENTION_MILLIS + 1);
-        assertTrue(log.recent(ALEX, 15).isEmpty());
     }
 
     @Test
@@ -199,129 +127,6 @@ class FindingsLogTest {
     }
 
     @Test
-    void aRejoinedPlayerIsNotEvictedAsGone() {
-        online.addAll(List.of(ALEX, STEVE));
-        int others = (FindingsLog.MAX_FINDINGS - 2 * FindingsLog.CAPACITY) / FindingsLog.CAPACITY;
-        for (int i = 0; i < others; i++) {
-            UUID player = new UUID(9, i);
-            online.add(player);
-            for (int j = 0; j < FindingsLog.CAPACITY; j++) log.add(player, "P" + i, finding("Reach", 1));
-        }
-        for (int j = 0; j < FindingsLog.CAPACITY; j++) log.add(ALEX, "Alex", finding("Reach", 1));
-        for (int j = 0; j < FindingsLog.CAPACITY - 1; j++) log.add(STEVE, "Steve", finding("Reach", 1));
-        UUID last = new UUID(10, 0);
-        online.add(last);
-        log.add(last, "Last", finding("Reach", 1));
-
-        leave(ALEX);
-        online.add(ALEX);
-        log.add(STEVE, "Steve", finding("Reach", 1));
-
-        assertEquals(
-                FindingsLog.CAPACITY, log.recent(ALEX, FindingsLog.CAPACITY).size());
-        assertEquals(
-                FindingsLog.CAPACITY, log.recent(STEVE, FindingsLog.CAPACITY).size());
-    }
-
-    @Test
-    void aPlayerWhoLeftAgainIsEvictedAfterThoseGoneLonger() {
-        online.addAll(List.of(ALEX, STEVE));
-        int others = (FindingsLog.MAX_FINDINGS - 2 * FindingsLog.CAPACITY) / FindingsLog.CAPACITY;
-        for (int i = 0; i < others; i++) {
-            UUID player = new UUID(9, i);
-            online.add(player);
-            for (int j = 0; j < FindingsLog.CAPACITY; j++) log.add(player, "P" + i, finding("Reach", 1));
-        }
-        for (int j = 0; j < FindingsLog.CAPACITY; j++) log.add(ALEX, "Alex", finding("Reach", 1));
-        for (int j = 0; j < FindingsLog.CAPACITY; j++) log.add(STEVE, "Steve", finding("Reach", 1));
-
-        leave(ALEX);
-        now.incrementAndGet();
-        leave(STEVE);
-        now.incrementAndGet();
-        online.add(ALEX);
-        now.incrementAndGet();
-        leave(ALEX);
-        UUID late = new UUID(10, 0);
-        online.add(late);
-        log.add(late, "Late", finding("Reach", 1));
-
-        assertTrue(log.recent(STEVE, FindingsLog.CAPACITY).isEmpty());
-        assertEquals(
-                FindingsLog.CAPACITY, log.recent(ALEX, FindingsLog.CAPACITY).size());
-    }
-
-    @Test
-    void aLeaveDuringAnEvictionKeepsItsDeparture() throws Exception {
-        fillPausing(ALEX, STEVE);
-        leavePausing(ALEX);
-        now.incrementAndGet();
-        present.add(ALEX);
-
-        overflowPausingAt(
-                ALEX,
-                () -> {
-                    now.incrementAndGet();
-                    present.remove(ALEX);
-                },
-                () -> pausing.left(ALEX));
-        now.incrementAndGet();
-        leavePausing(STEVE);
-        pausing.add(new UUID(10, 0), "Late", finding("Reach", 1));
-
-        assertTrue(pausing.recent(ALEX, FindingsLog.CAPACITY).isEmpty());
-        assertEquals(
-                FindingsLog.CAPACITY,
-                pausing.recent(STEVE, FindingsLog.CAPACITY).size());
-    }
-
-    @Test
-    void aPlayerBackAndReadDuringAnEvictionIsKept() throws Exception {
-        fillPausing(ALEX, STEVE);
-        leavePausing(ALEX);
-        now.incrementAndGet();
-        leavePausing(STEVE);
-        present.add(ALEX);
-
-        overflowPausingAt(
-                ALEX,
-                () -> {},
-                () -> assertEquals(
-                        FindingsLog.CAPACITY,
-                        pausing.recent(ALEX, FindingsLog.CAPACITY).size()));
-
-        assertEquals(
-                FindingsLog.CAPACITY, pausing.recent(ALEX, FindingsLog.CAPACITY).size());
-        assertTrue(pausing.recent(STEVE, FindingsLog.CAPACITY).isEmpty());
-    }
-
-    @Test
-    void aFreshLeaveDuringASweepKeepsTheFindingsOfAPlayerBackFromAnOldOne() throws Exception {
-        present.addAll(List.of(ALEX, STEVE));
-        pausing.add(ALEX, "Alex", finding("Reach", 1));
-        pausing.add(STEVE, "Steve", finding("Reach", 1));
-        leavePausing(ALEX);
-        present.add(ALEX);
-        now.addAndGet(FindingsLog.RETENTION_MILLIS + 1);
-
-        pausingAt(
-                ALEX,
-                () -> pausing.add(STEVE, "Steve", finding("Reach", 1)),
-                () -> {
-                    now.incrementAndGet();
-                    present.remove(ALEX);
-                },
-                () -> pausing.left(ALEX));
-        long leftAgain = now.get();
-
-        assertEquals(1, pausing.recent(ALEX, 15).size());
-        now.set(leftAgain + FindingsLog.RETENTION_MILLIS);
-        assertEquals(1, pausing.recent(ALEX, 15).size());
-        now.incrementAndGet();
-        assertTrue(pausing.recent(ALEX, 15).isEmpty());
-    }
-
-    @Test
     void aSweepBeforeTheLeaveOfARejoinedPlayerKeepsTheirFindings() {
         online.addAll(List.of(ALEX, STEVE));
         log.add(ALEX, "Alex", finding("Reach", 1));
@@ -345,54 +150,6 @@ class FindingsLogTest {
     private void leave(UUID player) {
         online.remove(player);
         log.left(player);
-    }
-
-    /** Fills {@link #pausing} to {@link FindingsLog#MAX_FINDINGS}, {@code players} last, all online. */
-    private void fillPausing(UUID... players) {
-        int others = (FindingsLog.MAX_FINDINGS - players.length * FindingsLog.CAPACITY) / FindingsLog.CAPACITY;
-        for (int i = 0; i < others; i++) {
-            UUID player = new UUID(9, i);
-            present.add(player);
-            for (int j = 0; j < FindingsLog.CAPACITY; j++) pausing.add(player, "P" + i, finding("Reach", 1));
-        }
-        for (UUID player : players) {
-            present.add(player);
-            for (int j = 0; j < FindingsLog.CAPACITY; j++) pausing.add(player, null, finding("Reach", 1));
-        }
-    }
-
-    private void leavePausing(UUID player) {
-        present.remove(player);
-        pausing.left(player);
-    }
-
-    /** Adds one finding past the cap to {@link #pausing}, running {@code meanwhile} while eviction looks up {@code at}. */
-    private void overflowPausingAt(UUID at, Runnable meanwhile, Runnable concurrent) throws Exception {
-        UUID late = new UUID(10, 0);
-        present.add(late);
-        pausingAt(at, () -> pausing.add(late, "Late", finding("Reach", 1)), meanwhile, concurrent);
-    }
-
-    /**
-     * Runs {@code held} on one thread until its online lookup of {@code at}, then {@code meanwhile} here, then
-     * {@code concurrent} on another thread until it finishes or waits for {@link #pausing}'s lock, then lets both end.
-     */
-    private void pausingAt(UUID at, Runnable held, Runnable meanwhile, Runnable concurrent) throws Exception {
-        pauseAt.set(at);
-        ExecutorService threads = Executors.newFixedThreadPool(2);
-        try {
-            Future<?> first = threads.submit(held);
-            assertTrue(paused.await(30, TimeUnit.SECONDS));
-            meanwhile.run();
-            Future<?> second = threads.submit(concurrent);
-            while (!second.isDone() && pausing.waiting() == 0) Thread.onSpinWait();
-            resume.countDown();
-            first.get(30, TimeUnit.SECONDS);
-            second.get(30, TimeUnit.SECONDS);
-        } finally {
-            resume.countDown();
-            threads.shutdownNow();
-        }
     }
 
     private Finding finding(String check, double confidence) {

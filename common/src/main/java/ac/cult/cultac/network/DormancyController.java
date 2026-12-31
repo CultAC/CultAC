@@ -13,6 +13,7 @@ import ac.cult.reload.api.HostContext;
 import io.netty.channel.ChannelPipeline;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,11 @@ public final class DormancyController {
     static final long SLOW_SWAP_MILLIS = 1_000;
     /** Mark key: the connection was marked dormant at its join. */
     private static final String JOINED = "joined-dormant";
+    /**
+     * Mark key: a CultAC Geyser extension in front inspects the connection's Bedrock session ({@link
+     * UpstreamInspection}), so nothing attaches it again while it is open.
+     */
+    public static final String UPSTREAM = "inspected-upstream";
 
     private static final AtomicBoolean started = new AtomicBoolean();
     private static volatile @Nullable Platform platform;
@@ -178,7 +184,7 @@ public final class DormancyController {
      */
     public static boolean wake(CultConnection connection) {
         Platform hooks = platform;
-        if (hooks == null || !joinedBeforeLogin(connection)) return false;
+        if (hooks == null || connection.inspectedUpstream() || !joinedBeforeLogin(connection)) return false;
         UUID player = hooks.player(connection);
         if (player == null || dormant(hooks.target(player))) return false;
         connection.awake();
@@ -271,7 +277,7 @@ public final class DormancyController {
         Platform hooks = platform;
         UUID player = hooks == null ? null : hooks.player(connection);
         if (player == null) return true;
-        boolean dormant = dormant(hooks.target(player));
+        boolean dormant = connection.inspectedUpstream() || dormant(hooks.target(player));
         if (!hooks.swaps(connection)) {
             if (dormant && detach(connection) != null) hooks.detached(player);
             return true;
@@ -312,9 +318,37 @@ public final class DormancyController {
             return true;
         Platform hooks = platform;
         if (hooks == null || (host != null && !host.current()) || !hooks.accepting()) return false;
-        if (dormant(hooks.target(watch.player()))) return false;
+        if (inspectedUpstream(watch.state()) || dormant(hooks.target(watch.player()))) return false;
         resume(hooks, watch);
         return true;
+    }
+
+    /** Whether a dormant connection's state carries {@link #UPSTREAM}. */
+    public static boolean inspectedUpstream(@Nullable Map<String, Object> state) {
+        return state != null && Boolean.TRUE.equals(state.get(UPSTREAM));
+    }
+
+    /**
+     * A CultAC Geyser extension inspects {@code connection}'s Bedrock session, on the packet owner: ends this
+     * generation's inspection of it for as long as it is open. A connection that has a user is detached like one
+     * whose player went dormant and marked with {@link #UPSTREAM}, and its handlers are swapped for a watch, in a
+     * task of its own, where the platform swaps. One without a user yet never gets a player.
+     */
+    static void inspectedUpstream(CultConnection connection) {
+        if (connection.user() == null) return;
+        Map<String, Object> state = connection.dormant();
+        boolean detached = state == null;
+        if (detached) state = detach(connection);
+        if (state == null) return;
+        Map<String, Object> marked = new HashMap<>(state);
+        marked.put(UPSTREAM, true);
+        connection.dormant(marked);
+        Platform hooks = platform;
+        UUID player = hooks == null ? null : hooks.player(connection);
+        if (player == null) return;
+        if (detached) hooks.detached(player);
+        // The mark is read inside the decoder's read, which a swap would pull out from under it.
+        if (hooks.swaps(connection)) retrySwap(hooks, connection, 1);
     }
 
     /** Attaches a watched connection again; closes it, logged, while CultAC's decoder is still on it. */

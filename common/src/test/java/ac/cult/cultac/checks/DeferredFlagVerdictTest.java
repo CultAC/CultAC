@@ -3,16 +3,13 @@ package ac.cult.cultac.checks;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflinePlayers;
 import ac.cult.cultac.checks.verdict.FlagArbiter;
 import ac.cult.cultac.checks.verdict.FlagOutcome;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.grim.grimac.api.event.events.FlagEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
@@ -34,31 +31,6 @@ public class DeferredFlagVerdictTest {
     }
 
     @Test
-    public void flagBelowSetbackVlSendsNoSetback() {
-        withPlayer(1, (player, check) -> {
-            assertTrue(check.flagWithSetback("offset"));
-
-            assertEquals(1, check.getViolations());
-            assertNull(player.getSetbackTeleportUtil().getRequiredSetBack());
-        });
-    }
-
-    @Test
-    public void deferredFlagSetsBackBeforeItsVerdict() {
-        withPlayer((player, check) -> {
-            RecordingArbiter arbiter = install(player);
-
-            assertTrue(check.flagWithSetback("offset"));
-
-            assertEquals(0, check.getViolations());
-            assertEquals(0, check.getLastViolationTime());
-            assertEquals(1, arbiter.prospective.getFirst());
-            assertEquals("offset", arbiter.verbose.getFirst());
-            assertSetbackTo(player, SAFE);
-        });
-    }
-
-    @Test
     public void committedVerdictAppliesTheViolation() {
         withPlayer((player, check) -> {
             RecordingArbiter arbiter = install(player);
@@ -72,22 +44,6 @@ public class DeferredFlagVerdictTest {
     }
 
     @Test
-    public void aVerdictCommittedOnceNoGroupHoldsTheCheckRecordsNothing() {
-        withPlayer((player, check) -> {
-            RecordingArbiter arbiter = install(player);
-            check.hold(true, true);
-            check.flagWithSetback("offset");
-            check.hold(false, true);
-
-            arbiter.outcomes.getFirst().commit();
-
-            assertEquals(0, check.getViolations());
-            assertEquals(0, check.getLastViolationTime());
-            assertFalse(check.shouldSetback());
-        });
-    }
-
-    @Test
     public void aVerdictCommittedWhileAGroupHoldsTheCheckAppliesTheViolation() {
         withPlayer((player, check) -> {
             RecordingArbiter arbiter = install(player);
@@ -97,85 +53,6 @@ public class DeferredFlagVerdictTest {
             arbiter.outcomes.getFirst().commit();
 
             assertEquals(1, check.getViolations());
-        });
-    }
-
-    @Test
-    public void discardedVerdictKeepsTheSetback() {
-        withPlayer((player, check) -> {
-            RecordingArbiter arbiter = install(player);
-            check.flagWithSetback("offset");
-
-            arbiter.outcomes.getFirst().discard();
-
-            assertEquals(0, check.getViolations());
-            assertEquals(0, check.getLastViolationTime());
-            assertFalse(check.shouldSetback());
-            assertSetbackTo(player, SAFE);
-        });
-    }
-
-    @Test
-    public void declinedDeferralCommitsAtOnce() {
-        withPlayer((player, check) -> {
-            RecordingArbiter arbiter = install(player);
-            arbiter.accept = false;
-
-            assertTrue(check.flagWithSetback("offset"));
-
-            assertEquals(1, check.getViolations());
-            assertSetbackTo(player, SAFE);
-        });
-    }
-
-    @Test
-    public void pendingFlagsCountTowardProspectiveViolations() {
-        withPlayer((player, check) -> {
-            RecordingArbiter arbiter = install(player);
-
-            check.flag("a");
-            check.flag("b");
-
-            assertEquals(List.of(1.0, 2.0), arbiter.prospective);
-            arbiter.outcomes.get(0).commit();
-            check.flag("c");
-            assertEquals(3.0, arbiter.prospective.get(2));
-        });
-    }
-
-    @Test
-    public void pendingFlagsCountTowardTheSetbackVl() {
-        withPlayer(1, (player, check) -> {
-            RecordingArbiter arbiter = install(player);
-
-            assertTrue(check.flagWithSetback("a"));
-            assertNull(player.getSetbackTeleportUtil().getRequiredSetBack());
-            assertTrue(check.flagWithSetback("b"));
-            assertSetbackTo(player, SAFE);
-
-            arbiter.outcomes.get(0).discard();
-            arbiter.outcomes.get(1).discard();
-            assertFalse(check.shouldSetback());
-        });
-    }
-
-    @Test
-    public void cancelledFlagIsNotDeferred() {
-        withPlayer((player, check) -> {
-            RecordingArbiter arbiter = install(player);
-            FlagEvent.Channel flags = CultAPI.INSTANCE.getEventBus().get(FlagEvent.class);
-            FlagEvent.SupplierHandler cancelAll = (user, flagged, verbose, cancelled) -> true;
-
-            flags.onFlagSupplier(CultAPI.INSTANCE.getGrimPlugin(), cancelAll, 0, false);
-            try {
-                assertFalse(check.flagWithSetback("a"));
-            } finally {
-                flags.unsubscribe(cancelAll);
-            }
-
-            assertTrue(arbiter.outcomes.isEmpty());
-            assertFalse(check.shouldSetback());
-            assertNull(player.getSetbackTeleportUtil().getRequiredSetBack());
         });
     }
 

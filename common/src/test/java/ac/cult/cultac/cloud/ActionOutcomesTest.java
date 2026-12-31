@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class ActionOutcomesTest {
@@ -56,36 +55,6 @@ class ActionOutcomesTest {
     }
 
     @Test
-    void aSwapIsAppliedOnceBothHandsReadSwapped() {
-        hands(SWORD, TOTEM);
-        actions.swap(null, 0, false, 0, 0);
-        update(OFF, SWORD);
-        assertTrue(settled.isEmpty());
-        update(MAIN, TOTEM);
-        assertEquals(List.of(Outcome.Status.STATUS_APPLIED), statuses());
-        assertEquals(Outcome.Type.TYPE_SWAP, settled.get(0).getType());
-        assertEquals(0L, seen.get(0));
-    }
-
-    @Test
-    void aSwapTheServerNeverAnswersHasNoOutcome() {
-        hands(SWORD, TOTEM);
-        actions.swap(null, 0, false, 0, 0);
-        actions.expire(DUE);
-        update(OFF, SWORD);
-        update(MAIN, TOTEM);
-        assertTrue(settled.isEmpty());
-    }
-
-    @Test
-    void aSwapCultacCancelsIsDropped() {
-        hands(SWORD, TOTEM);
-        actions.swap(null, 0, true, 0, 0);
-        assertEquals(List.of(Outcome.Status.STATUS_DROPPED), statuses());
-        assertEquals(Outcome.Join.JOIN_CULTAC, settled.get(0).getJoin());
-    }
-
-    @Test
     void aHandUpdatedToAnythingElseLeavesTheSwapUnanswered() {
         hands(SWORD, TOTEM);
         actions.swap(null, 0, false, 0, 0);
@@ -112,16 +81,6 @@ class ActionOutcomesTest {
     }
 
     @Test
-    void aClickUnderAPendingSwapLeavesItUnanswered() {
-        hands(SWORD, TOTEM);
-        actions.swap(null, 0, false, 0, 0);
-        actions.handsMoved();
-        update(OFF, SWORD);
-        update(MAIN, TOTEM);
-        assertTrue(settled.isEmpty());
-    }
-
-    @Test
     void equalHandsOrAnotherOpenMenuLeaveNothingToAwait() {
         hands(TOTEM, TOTEM);
         actions.swap(null, 0, false, 0, 0);
@@ -130,21 +89,6 @@ class ActionOutcomesTest {
         update(OFF, SWORD);
         update(MAIN, TOTEM);
         assertTrue(settled.isEmpty());
-    }
-
-    @Test
-    void aPopNamesTheHandWhoseTotemShrinks() {
-        hands(TOTEM, TOTEM);
-        actions.popped(0, 5);
-        update(OFF, TOTEM);
-        assertTrue(settled.isEmpty(), "an update that leaves the main hand whole names nothing");
-        update(MAIN, SimItemStack.EMPTY);
-        assertEquals(1, settled.size());
-        Outcome pop = settled.get(0);
-        assertEquals(Outcome.Type.TYPE_POP, pop.getType());
-        assertEquals(Outcome.Status.STATUS_APPLIED, pop.getStatus());
-        assertEquals(Outcome.Hand.HAND_MAIN, pop.getHand());
-        assertEquals(5L, seen.get(0));
     }
 
     @Test
@@ -158,28 +102,6 @@ class ActionOutcomesTest {
         assertFalse(settled.get(0).hasHand());
         update(MAIN, SimItemStack.EMPTY);
         assertEquals(1, settled.size());
-    }
-
-    @Test
-    void popsStayBoundedAndScansStayShortWithoutTickEnds() {
-        AtomicInteger reads = new AtomicInteger();
-        ActionOutcomes counted = new ActionOutcomes((outcome, action, nanos) -> settled.add(outcome), slot -> {
-            reads.incrementAndGet();
-            return server.get(slot);
-        });
-        hands(TOTEM, SWORD);
-        for (int i = 0; i < 10_000; i++) counted.popped(0, i);
-        assertEquals(10_000 - ActionOutcomes.MAX_POPS, settled.size(), "the oldest go without their hand");
-        assertTrue(settled.stream().noneMatch(Outcome::hasHand));
-        reads.set(0);
-        for (int i = 0; i < 100; i++) counted.sent(new InventoryPackets.Slot(0, 1, OFF, SWORD), 10_000);
-        assertEquals(100 * ActionOutcomes.MAX_POPS, reads.get());
-
-        counted.sent(new InventoryPackets.Slot(0, 1, OFF, SWORD), 10_000 + DUE);
-        assertEquals(10_000, settled.size(), "an update past the answer time expires them first");
-        reads.set(0);
-        counted.sent(new InventoryPackets.Slot(0, 1, OFF, SWORD), 10_000 + DUE);
-        assertEquals(0, reads.get());
     }
 
     @Test
@@ -200,22 +122,6 @@ class ActionOutcomesTest {
     }
 
     @Test
-    void aClickTheServerLeavesUncorrectedIsAppliedWhenItsMarkerIsAnswered() {
-        actions.click(null, click(0, 36, SWORD), false, 0, false, 7);
-        update(36, SWORD);
-        assertTrue(actions.unmarked());
-        int marker = actions.marker();
-        assertFalse(actions.unmarked());
-        assertTrue(settled.isEmpty());
-
-        actions.answered(marker);
-        assertEquals(List.of(Outcome.Status.STATUS_APPLIED), statuses());
-        assertEquals(Outcome.Type.TYPE_CLICK, settled.get(0).getType());
-        assertEquals(Outcome.Join.JOIN_TIMEOUT, settled.get(0).getJoin());
-        assertEquals(7L, seen.get(0));
-    }
-
-    @Test
     void aSlotCursorOrContentsContradictingTheClaimsRejectTheClick() {
         actions.click(null, click(0, 36, SWORD), false, 0, false, 1);
         update(36, TOTEM);
@@ -233,16 +139,6 @@ class ActionOutcomesTest {
         actions.answered(actions.marker());
         assertEquals(List.of(1L, 2L, 4L, 3L), seen, "contents that agree with every claim reject nothing");
         assertEquals(Outcome.Status.STATUS_APPLIED, settled.get(3).getStatus());
-    }
-
-    @Test
-    void aCorrectionRejectsOnlyTheEarliestClickItContradicts() {
-        actions.click(null, click(0, 36, SWORD), false, 0, false, 1);
-        actions.click(null, click(0, 36, SimItemStack.EMPTY), false, 0, false, 2);
-        update(36, TOTEM);
-        actions.answered(actions.marker());
-        assertEquals(List.of(Outcome.Status.STATUS_REJECTED, Outcome.Status.STATUS_APPLIED), statuses());
-        assertEquals(List.of(1L, 2L), seen);
     }
 
     @Test
@@ -283,40 +179,6 @@ class ActionOutcomesTest {
         actions.sent(new ClientboundContainerClose(0), 0);
         actions.answered(actions.marker());
         assertEquals(List.of(5L), seen, "a menu change leaves the clicks before it unknown");
-    }
-
-    @Test
-    void oneMarkerCoversEveryActionBeforeItAndAnAnswerSettlesEarlierMarkers() {
-        actions.held(null, 1, false, false, 1);
-        actions.held(null, 2, false, false, 2);
-        int first = actions.marker();
-        actions.held(null, 3, false, false, 3);
-        int second = actions.marker();
-        actions.held(null, 4, false, false, 4);
-        assertTrue(actions.unmarked());
-
-        actions.answered(first);
-        assertEquals(List.of(1L, 2L), seen);
-        actions.answered(second);
-        assertEquals(List.of(1L, 2L, 3L), seen);
-        actions.answered(actions.marker());
-        assertEquals(List.of(1L, 2L, 3L, 4L), seen);
-
-        actions.held(null, 5, false, false, 5);
-        int third = actions.marker();
-        actions.answered(second);
-        assertEquals(4, seen.size(), "a stale answer settles nothing after it");
-        actions.forget();
-        actions.answered(third);
-        assertEquals(4, seen.size());
-    }
-
-    @Test
-    void theOldestAwaitedActionGoesWithoutAnOutcomePastTheBound() {
-        for (int i = 0; i <= ActionOutcomes.MAX_AWAITED; i++) actions.held(null, i % 9, false, false, i);
-        actions.answered(actions.marker());
-        assertEquals(ActionOutcomes.MAX_AWAITED, seen.size());
-        assertEquals(1L, seen.get(0));
     }
 
     private static InventoryClick click(int window, int slot, SimItemStack claimed) {

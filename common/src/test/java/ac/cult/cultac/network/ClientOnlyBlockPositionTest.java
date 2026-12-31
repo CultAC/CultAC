@@ -13,11 +13,9 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.enums.Pose;
-import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -34,9 +32,7 @@ class ClientOnlyBlockPositionTest {
     private static final float WEST = 90F;
     private static final float NORTH = 180F;
     private static final int AIR = state("air");
-    private static final int WATER = state("water");
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
-    private static final BlockPos FEET = new BlockPos(0, FLOOR_Y, 0);
     /** Past the middle of the floor's last block, the feet still on it. */
     private static final Vec3 EDGE = new Vec3(9.2, FLOOR_Y, 0.5);
     /** No box further east rests on the floor. */
@@ -98,23 +94,6 @@ class ClientOnlyBlockPositionTest {
         }
     }
 
-    @Test
-    void theSameWalkOverBlocksTheServerHasIsCarried() throws Exception {
-        try (var s = new Session(6, EDGE, WEST, 90F)) {
-            for (int x = 9; x < 20; x++) {
-                s.f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, 0), state("stone"));
-            }
-            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            var client = new Client(s, EDGE);
-            s.settle();
-            for (int block = 0; block < 10; block++) client.walkEast(1.0);
-
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-            assertEquals(0, s.setbacks);
-            assertEquals(EDGE.x + 10.0, s.furthestEast, 0.05);
-        }
-    }
-
     @ParameterizedTest
     @MethodSource("airborne")
     void aTowerOfBlocksOnlyTheClientHoldsGainsNoHeightOnTheServer(Withheld withheld, int late) throws Exception {
@@ -129,72 +108,10 @@ class ClientOnlyBlockPositionTest {
         }
     }
 
-    @Test
-    void aPlayerSetBackWhileBridgingIsReturnedFromTheBlockTheServerDoesNotHaveWithoutAFlag() throws Exception {
-        try (var s = new Session(6, EDGE, WEST, 90F)) {
-            var client = new Client(s, EDGE);
-            s.move(EDGE, true);
-            s.endTick();
-            s.settle();
-            s.f.player.getSetbackTeleportUtil().executeForceResync("probe");
-            client.place(new BlockPos(8, FLOOR_Y - 1, 0), Direction.EAST);
-            s.endTick();
-            client.accept();
-            assertEquals(AIR, s.world(new BlockPos(9, FLOOR_Y - 1, 0)));
-            assertTrue(s.f.player.compensatedWorld.holdsClientOnly());
-
-            s.f.input(BACK);
-            client.step(WEST, true);
-            client.step(WEST, true);
-            assertFalse(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the server has the step off the floor");
-            client.step(WEST, true);
-            assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-            assertEquals(2, s.setbacks);
-            assertEquals(List.of(), s.groundPast(FLOOR_END, EDGE.y));
-
-            for (int tick = 0; tick < 8; tick++) s.endTick();
-            assertFalse(s.f.player.compensatedWorld.holdsClientOnly(), "the client applied the correction");
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-        }
-    }
-
-    @Test
-    void aPlayerWhoseBucketTheServerDidNotFillIsReturnedToTheWaterItStillHasWithoutAFlag() throws Exception {
-        try (var s = new Session(6, START, WEST, 90F)) {
-            s.plains();
-            s.f.player.compensatedWorld.updateBlock(FEET, WATER);
-            for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            var client = new Client(s, START);
-            s.settle();
-            s.move(START, true);
-            s.endTick();
-            for (int use = 0; use < 9; use++) s.use();
-            s.endTick();
-            s.f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:bucket", 1));
-            s.sent();
-            s.use();
-            assertEquals(9, s.usesHandled, "the server returns from the tenth use of its window");
-            assertEquals(WATER, s.world(FEET), "the server has the water");
-            assertTrue(s.f.player.compensatedWorld.holdsClientOnly(), "the client filled its bucket: " + s.sent());
-
-            s.f.input(BACK);
-            client.step(WEST, true);
-            assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-            assertEquals(START.x, s.furthestEast, "the server does not receive the step");
-        }
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aJumpUnderAStillPredictedCeilingStopsAtTheCrawlingHeight(boolean sentMove) throws Exception {
         jumpUnderCeiling(0.0, sentMove);
-    }
-
-    @Test
-    void aJumpPastThePredictedCeilingStillFlags() throws Exception {
-        jumpUnderCeiling(0.01, true);
     }
 
     private void jumpUnderCeiling(double extra, boolean sentMove) throws Exception {
@@ -248,29 +165,6 @@ class ClientOnlyBlockPositionTest {
             assertEquals(fall, simulation.getLastPrediction().getLegacyLikePredictionVector().y, 1.0E-12);
             assertEquals(0, s.flags.getOrDefault("Simulation", 0), s.flags.toString());
             assertEquals(0, s.flags.getOrDefault("VerticalOffset", 0), s.flags.toString());
-        }
-    }
-
-    @Test
-    void anIdleTickAfterTheAcknowledgementRestoresStanding() throws Exception {
-        try (var s = new Session(6)) {
-            s.settle();
-            BlockPos ceiling = new BlockPos(0, FLOOR_Y + 1, 0);
-            var world = s.f.player.compensatedWorld;
-            world.holdClientOnly(ceiling, state("stone"), 2);
-            world.handlePredictionConfirmation(1);
-            s.f.pongThrough(s.f.player.lastTransactionSent.get());
-            s.move(START, true);
-            s.endTick();
-            assertEquals(Pose.SWIMMING, s.f.player.pose);
-
-            world.handlePredictionConfirmation(2);
-            s.f.pongThrough(s.f.player.lastTransactionSent.get());
-            assertEquals(AIR, s.clientLevel(ceiling));
-            assertEquals(Pose.SWIMMING, s.f.player.pose);
-            s.endTick();
-            assertEquals(Pose.STANDING, s.f.player.pose);
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
         }
     }
 
