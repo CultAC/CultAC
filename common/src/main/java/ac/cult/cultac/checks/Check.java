@@ -310,7 +310,7 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     /** Whether the check reads the player's ride, which goes over a display nothing tracks: see {@link ReadsRide}. */
     private boolean rideUntracked() {
-        return false; // JOIN displays
+        return readsRide && player.compensatedEntities.displays.carrySelfUntracked();
     }
 
     /**
@@ -438,6 +438,11 @@ public class Check extends CultProcessor implements AbstractCheck {
                 && (!experimental || player.isExperimentalChecks())
                 && !exemptPermission
                 && !rideUntracked();
+    }
+
+    /** Whether a violation of this check may set back: a flag of it reaches its consumers or counts unheld. */
+    protected final boolean flagsCount() {
+        return !cloudVerboseOnly && flagsApply() && (records() || runsUnheld);
     }
 
     /**

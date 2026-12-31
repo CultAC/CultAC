@@ -61,6 +61,7 @@ import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.DisplayTracker;
 import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -82,6 +83,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
+import ac.cult.cultac.utils.latency.UntrackedDisplays;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.Collisions;
@@ -931,6 +933,17 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         player.compensatedEntities.clientItems.motionSent(
                 motion.entityId(), motion.velocity().x(), motion.velocity().y(), motion.velocity().z());
         if (player.isBedrockMovement() && motion.entityId() != player.entityID) return;
+        DisplayTracker untracked = player.compensatedEntities.displays.untracked(motion.entityId());
+        if (untracked != null) {
+            untracked.setDeltaMovement(PacketCodecUtil.clientVelocityFromObserved(
+                    event.getDecodedProtocol(),
+                    player.getClientVersion(),
+                    Vec3.of(
+                            motion.velocity().x(),
+                            motion.velocity().y(),
+                            motion.velocity().z())));
+            return;
+        }
         int velocityTransaction = player.checkManager.getKnockbackHandler().handleEntityVelocity(event, packet);
         if (velocityTransaction <= 0 && readsVelocityOnReceipt(motion.entityId())) {
             velocityTransaction = proveHandled(event, entityProof());
@@ -1614,6 +1627,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     @CultPacketHandler
     public void onSetEntityData(PacketSendEvent<EntityMetadata> event, CultPlayer player, EntityMetadata packet) {
         List<EntityMetadata.Entry> metadata = packet.packedItems();
+        DisplayTracker untracked = player.compensatedEntities.displays.untracked(packet.id());
+        if (untracked != null) {
+            untracked.onData(metadata);
+            return;
+        }
         // As for an entity spawn, entity move or block update, ClientPacketListener#handleSetEntityData applies the
         // data in the flush bundle's task, which answers the bundle's ping: its pong puts the data after the client
         // tick before it and before the tick it precedes. That proves what the next tick reads, such as
@@ -1896,6 +1914,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         int[] passengers =
                 packet.passengers().stream().mapToInt(Integer::intValue).toArray();
         for (int passenger : passengers) player.compensatedEntities.clientItems.movingSent(passenger);
+        Runnable followDisplays = player.compensatedEntities.displays.passengersSent(packet.vehicleId(), passengers);
+        if (followDisplays == null) return;
         // Entity#ejectPassengers stops only the passengers the vehicle holds, so the packet removes the player only
         // when it rides that vehicle once the client has handled every earlier packet, and has not left that seat on
         // its own. A repeated dismount changes nothing for the client.
@@ -1927,6 +1947,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     dismountResyncState != null && proof != null ? DismountResync.TELEPORT : DismountResync.NONE;
             player.compensatedEntities.vehicles.setServerVehicleDismount(vehicleId, transaction);
             player.latencyUtils.addRealTimeTask(transaction, () -> {
+                followDisplays.run();
                 PacketEntity riding = player.compensatedEntities.playerEntity.getRiding();
                 Vec3 dismountSeat = riding == null || riding.getEntityId() != vehicleId
                         ? null
@@ -1979,6 +2000,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             placeSeatedVehicle(vehicleId, transaction);
         }
         player.latencyUtils.addRealTimeTask(transaction, () -> {
+            followDisplays.run();
             PacketEntity mounted = player.compensatedEntities.getEntity(vehicleId);
             boolean firstMount = mountsLocalPlayer && mounted != null && !ridesIndirectly(mounted);
             // Entity#startRiding refuses a vehicle that rides the player, before AbstractHorse#addPassenger.
@@ -2276,6 +2298,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (tracked != null) player.compensatedEntities.onRemovalSent(entityID, tracked, removedAt);
             player.compensatedEntities.clientItems.removeSent(entityID);
         }
+        player.compensatedEntities.displays.removalSent();
 
         // A Java login clears entities; an older level's removal must not remove a reused ID in the new one.
         int level = player.compensatedWorld.level();
@@ -2438,6 +2461,23 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (backendTicks != null && movement.kind != MovementKind.TELEPORT_ENTITY)
             backendTicks.onEntityTracked(movement.entityId, System.nanoTime());
         boolean bedrock = player.isBedrockMovement();
+        UntrackedDisplays displays = player.compensatedEntities.displays;
+        if (movement.hasPosition
+                && data instanceof DisplayTracker display
+                && player.compensatedEntities.getEntity(movement.entityId) == null) {
+            display.beforeMove(player.lastTransactionReceived.get(), player.lastTransactionSent.get() + 1);
+        }
+        DisplayTracker untracked = data instanceof DisplayTracker display && !display.isFollowed() ? display : null;
+        Runnable followDisplay = null;
+        if (untracked != null && movement.hasPosition) {
+            if (untracked.getTeleportDuration() > 0) {
+                followDisplay = displays.follow(movement.entityId);
+                untracked = null;
+            } else {
+                if (!movement.relative) untracked.setPlaceKnown(true);
+                if (marksPositionInexact(movement)) untracked.setInexact(true);
+            }
+        }
 
         boolean relative = movement.relative;
         boolean absolutePositionKnown = !relative;
@@ -2481,6 +2521,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (movement.onGround != null) {
                 data.setOnGround(movement.onGround);
             }
+        }
+
+        if (untracked != null) {
+            untracked.setHandlerTransform(
+                    untracked.getX(),
+                    untracked.getY(),
+                    untracked.getZ(),
+                    untracked.getXRot(),
+                    untracked.getYRot(),
+                    transformTick);
+            clearPacketHandlerDeltaMovement(movement);
+            recycle(movement);
+            return;
         }
 
         // Geyser may emit several client positions over later ticks. Java packets update server authority here; the
@@ -2605,6 +2658,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             movement.clientItem = true;
         }
         movement.proofTransaction = proof;
+        if (followDisplay != null) player.latencyUtils.addRealTimeTask(proof, followDisplay);
         if (unbundled) scheduleTransactionBoundMovement(movement, proof);
         else player.latencyUtils.addRealTimeTask(proof, movement);
     }
@@ -2867,11 +2921,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     // The model interpolates every teleport and legacy position sync, which a client may snap to instead.
     private void markUncertainPosition(PacketEntity entity, EntityMovement movement) {
-        if (movement.kind == MovementKind.TELEPORT_ENTITY
+        if (marksPositionInexact(movement)) entity.markPositionInexact();
+    }
+
+    private boolean marksPositionInexact(EntityMovement movement) {
+        return movement.kind == MovementKind.TELEPORT_ENTITY
                 || (movement.kind == MovementKind.POSITION_SYNC
-                        && player.getClientVersion().isOlderThan(ClientVersion.V_26_3))) {
-            entity.markPositionInexact();
-        }
+                        && player.getClientVersion().isOlderThan(ClientVersion.V_26_3));
     }
 
     private void applyEntityRotationAndGround(PacketEntity entity, EntityMovement movement) {
@@ -2966,6 +3022,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private int recordPacketHandlerDeltaMovement(int entityId, Vec3 movement) {
         int sequence = ++packetHandlerDeltaMovementSequence;
         TrackerData data = player.compensatedEntities.getTrackedEntity(entityId);
+        if (data instanceof DisplayTracker display) display.setDeltaMovement(movement);
         if (data != null) data.setHandlerDeltaMovement(movement, sequence);
         return sequence;
     }
@@ -3010,7 +3067,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             UUID uuid,
             Vec3 velocity) {
         int spawnTransaction = transaction >= 0 ? transaction : player.lastTransactionSent.get();
-        TrackerData tracked = new TrackerData(position.x, position.y, position.z, xRot, yRot, type, spawnTransaction);
+        TrackerData tracked =
+                player.compensatedEntities.displays.spawnSent(position, xRot, yRot, type, spawnTransaction);
         player.compensatedEntities.serverPositionsMap.put(entityID, tracked);
         boolean item = type == EntityTypeIds.ITEM;
         if (item) player.compensatedEntities.clientItems.addSent(entityID, position.x, position.y, position.z);
@@ -3023,6 +3081,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         Runnable addTask = () -> {
             if (item) player.compensatedEntities.clientItems.handled(entityID);
             if (!player.isBedrockMovement() && level != player.compensatedWorld.level()) return;
+            if (tracked instanceof DisplayTracker display) {
+                player.compensatedEntities.displayAdded(entityID, display);
+                clearPacketHandlerDeltaMovement(entityID, spawnDeltaSequence);
+                player.clientSideCrystals.entityConstructed();
+                return;
+            }
             player.compensatedEntities.addEntity(entityID, type, position, xRot, yRot, extraData);
             // Entity#recreateFromPacket sets the spawn's delta movement.
             PacketEntity spawned = player.compensatedEntities.getEntity(entityID);

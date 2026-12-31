@@ -25,7 +25,7 @@ public final class JavaLivingEntityPushes {
         return !player.isDead()
                 && player.gamemode != GameMode.SPECTATOR
                 && !(before && player.packetStateData.localPlayerNoPhysics)
-                && !context.getEntities().selfCertainlyCarriesPassenger()
+                && !context.getEntities().selfCertainlyUnpushable()
                 && !Collisions.onClimbable(player, position.x, position.y, position.z, gliding);
     }
 

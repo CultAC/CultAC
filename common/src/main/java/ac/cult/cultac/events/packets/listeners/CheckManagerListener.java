@@ -785,7 +785,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 || (fromClientTick && vehicles.isVehicleSwitchBufferActiveFor(root));
         // LocalPlayer#sendChanges reports only Entity#getRootVehicle, so no client tick moves a vehicle that rides
         // another entity, even one the player controls.
-        boolean clientRoot = root != null && root.getRiding() == null;
+        boolean clientRoot = root != null
+                && root.getRiding() == null
+                && !player.compensatedEntities.displays.carrySelfUntracked();
         boolean tickMove = fromClientTick && clientRoot && canMove && !teleport.isTeleport();
         if (tickMove && !vehicles.steersWithItem(root)) {
             player.checkManager.getListener(VehiclePredictionRunner.class).evaluateItemControlledVehicle(root);

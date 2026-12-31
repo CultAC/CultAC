@@ -150,7 +150,7 @@ public final class JavaEntityVelocityTicks {
             CultPlayer player, SimulationContext context, Vec3 position, boolean before) {
         var pushed = ticks(player, context, position, before, null, true);
         var entities = context.getEntities();
-        if (entities.selfCertainlyCarriesPassenger() || !entities.selfPossiblyCarriesPassenger()) return List.of(pushed);
+        if (entities.selfCertainlyUnpushable() || !entities.selfPossiblyCarriesPassenger()) return List.of(pushed);
         var unpushed = ticks(player, context, position, before, null, false);
         return unpushed.size() == pushed.size() ? List.of(pushed) : List.of(pushed, unpushed);
     }

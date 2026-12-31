@@ -152,6 +152,7 @@ public class PacketPlayerRespawn {
             player.compensatedEntities.clientItems.levelDropSent();
             player.latencyUtils.addRealTimeTaskNext(player.compensatedEntities.clientItems::levelDropHandled);
         }
+        player.compensatedEntities.displays.selfReplacementSent();
         clearFairReachLevel(player);
         player.compensatedEntities.vehicles.clearServerVehicle();
         final PacketEntitySelf freshSelf = new PacketEntitySelf(player);
@@ -328,6 +329,7 @@ public class PacketPlayerRespawn {
             // KEEP_ENTITY_DATA copies synched data, delta movement and rotation, never a riding link.
             player.compensatedEntities.vehicles.onSentRemoval(player.entityID);
         }
+        player.compensatedEntities.displays.selfReplacementSent();
         // ClientPacketListener#handleRespawn creates a LocalPlayer with full food, adjusts its abilities to the
         // game mode, and on a dimension change starts a ClientLevel whose block predictions count from 1.
         BadPacketsH sequences = player.checkManager.getListener(BadPacketsH.class);
@@ -463,8 +465,8 @@ public class PacketPlayerRespawn {
             }
             if (worldChange || player.isBedrockMovement()) player.compensatedEntities.resetClientTickOrder();
             else player.compensatedEntities.appendSelfToClientTickOrder();
-            player.compensatedEntities.selfTrackedEntity =
-                    new TrackerData(0, 0, 0, 0, 0, EntityTypeIds.PLAYER, player.lastTransactionSent.get());
+            player.compensatedEntities.displays.replaceSelf(
+                    new TrackerData(0, 0, 0, 0, 0, EntityTypeIds.PLAYER, player.lastTransactionSent.get()));
 
             // ClientPacketListener#handleRespawn gives the new LocalPlayer the old sprint flag as
             // wasSprinting, and copies the old shared flags, only for KEEP_ENTITY_DATA.

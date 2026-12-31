@@ -83,6 +83,9 @@ public final class ClientEntityQueries {
         Objects.requireNonNull(box);
         if (!player.compensatedEntities.entityMap.isEmpty() && any(entity -> !spectator(entity), box::intersects))
             return true;
+        Boolean display = player.compensatedEntities.displays.anyIn(box);
+        if (display == null) throw new SimWorldView.UndecidedQueryException("display on the move near the query");
+        if (display) return true;
         // An ItemEntity counts, but the client moves it between the positions the server sends.
         if (player.compensatedEntities.clientItems.mayIntersect(box))
             throw new SimWorldView.UndecidedQueryException("dropped item near the query");
