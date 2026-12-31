@@ -74,42 +74,6 @@ final class ManagedGroup extends PunishGroup {
     }
 
     @Override
-    boolean fellBack(ParsedCommand command, int violationCount) {
-        return false;
-    }
-
-    /**
-     * Goes up with every flag, however many leave the window, and starts over at the window's count once a flag finds
-     * the window empty or the count under the threshold.
-     */
-    @Override
-    long reached(ParsedCommand command, int violationCount) {
-        boolean emptied = violations.countAfter(command.countedThrough, true) == violations.size(true);
-        if (emptied) command.nextBoundary = command.threshold;
-        command.counted = emptied || violationCount < command.threshold ? violationCount : countedOn(command);
-        command.countedThrough = violations.added(true);
-        return command.counted;
-    }
-
-    /** The count of {@code command} with the flags added since {@link #reached} gave it. */
-    private long countedOn(ParsedCommand command) {
-        return command.counted + violations.added(true) - command.countedThrough;
-    }
-
-    /** A whole interval on, also where the command ran late for want of different checks. */
-    @Override
-    long nextBoundary(ParsedCommand command, long reached) {
-        return reached + command.interval;
-    }
-
-    @Override
-    boolean mayReach(ParsedCommand command, int violationCount, int pending, long now) {
-        return violationCount == pending
-                || violations.expires(now, removeViolationsAfter)
-                || countedOn(command) + pending >= command.nextBoundary;
-    }
-
-    @Override
     boolean holdsExactCloudChecks() {
         return group.rule().namesCloudChecks();
     }

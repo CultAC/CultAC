@@ -239,6 +239,30 @@ class ManagedPunishmentsTest {
         assertEquals(List.of(5, 10, 15, 25, 30, 35, 40), kicks);
     }
 
+    /** An alert at the third flag and every fifth more, a post on Discord likewise, and every flag in the history. */
+    @Test
+    void aRepeatedAlertComesOnceForEveryFiveFlagsAndStartsOverAfterAQuietWindow() throws Exception {
+        TestRevisions.write(folder.resolve("messages.yml"), "alerts-format", ParsedCommandText.ALERT + "%check_name%");
+        Map<String, Object> values = Map.of(
+                "al:Timer", 3, "ae:Timer", 5, "dc:Timer", 3, "de:Timer", 5, "aw:Timer", 300, "hi:Timer", true);
+        List<Integer> alerts = new ArrayList<>(), posts = new ArrayList<>(), rows = new ArrayList<>();
+        try (FlagServer server = new FlagServer(run(false, values))) {
+            for (int flag = 1; flag <= 30; flag++) {
+                if (flag == 10) server.reconnect();
+                server.pass(flag == 25 ? 400_000 : 61_000);
+                server.flag(key("Timer"));
+                for (String event : server.take()) {
+                    if (event.startsWith("due " + ParsedCommandText.ALERT)) alerts.add(flag);
+                    if (event.equals("due [webhook]")) posts.add(flag);
+                    if (event.equals("due [log]")) rows.add(flag);
+                }
+            }
+        }
+        assertEquals(List.of(3, 8, 13, 18, 23, 27), alerts);
+        assertEquals(alerts, posts);
+        assertEquals(30, rows.size());
+    }
+
     @Test
     void aRepeatedCommandOfPunishmentsYmlWaitsForItsOldHigh() throws Exception {
         Files.writeString(folder.resolve("punishments.yml"), """

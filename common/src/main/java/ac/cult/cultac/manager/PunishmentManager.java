@@ -1413,31 +1413,58 @@ class PunishGroup {
     }
 
     /**
-     * Whether flags left the window since the recurring {@code command} ran and took the group back to {@code
-     * violationCount}, at or under a count it already ran at: in a managed group it runs again from there. In one of
-     * punishments.yml it waits for its old high.
+     * Whether the recurring {@code command} runs once for every so many flags, however many leave the window: each one
+     * of a managed group but its [log].
+     */
+    private boolean countsOn(ParsedCommand command) {
+        return managed && !command.command.equals("[log]");
+    }
+
+    /**
+     * Whether flags left the window since a managed group's recurring [log] ran and took the group back to {@code
+     * violationCount}, at or under a count it already ran at: it runs again from there. A command of punishments.yml
+     * waits for its old high.
      */
     boolean fellBack(ParsedCommand command, int violationCount) {
-        return managed && violationCount <= command.nextBoundary - command.interval;
+        return managed && !countsOn(command) && violationCount <= command.nextBoundary - command.interval;
     }
 
     /**
      * The count the recurring {@code command} goes by for the flag that brought it to {@code violationCount} in the
-     * window; the caller holds the window's lock.
+     * window; the caller holds the window's lock. One that {@link #countsOn} goes up with every flag, and starts over at
+     * the window's count once a flag finds the window empty or the count under the threshold.
      */
     long reached(ParsedCommand command, int violationCount) {
-        return violationCount;
+        if (!countsOn(command)) return violationCount;
+        boolean console = !command.builtin();
+        boolean emptied = violations.countAfter(command.countedThrough, console) == violations.size(console);
+        if (emptied) command.nextBoundary = command.threshold;
+        command.counted = emptied || violationCount < command.threshold ? violationCount : countedNow(command);
+        command.countedThrough = violations.added(console);
+        return command.counted;
     }
 
-    /** The {@link #reached} count at which the recurring {@code command}, which runs at {@code reached}, runs again. */
+    /** The count of a {@code command} that {@link #countsOn} with the flags added since {@link #reached} gave it. */
+    private long countedNow(ParsedCommand command) {
+        return command.counted + violations.added(!command.builtin()) - command.countedThrough;
+    }
+
+    /**
+     * The {@link #reached} count at which the recurring {@code command}, which runs at {@code reached}, runs again: for
+     * one that {@link #countsOn} a whole interval on, also where it ran late for want of different checks.
+     */
     long nextBoundary(ParsedCommand command, long reached) {
+        if (countsOn(command)) return reached + command.interval;
         return command.nextBoundary
                 + ((reached - command.nextBoundary) / command.interval + 1) * command.interval;
     }
 
     /** Whether {@code pending} more flags, which make it {@code violationCount} with those held, may run it. */
     boolean mayReach(ParsedCommand command, int violationCount, int pending, long now) {
-        return violationCount >= command.nextBoundary || fellBack(command, violationCount);
+        if (!countsOn(command)) return violationCount >= command.nextBoundary || fellBack(command, violationCount);
+        return violationCount == pending
+                || violations.expires(now, removeViolationsAfter)
+                || countedNow(command) + pending >= command.nextBoundary;
     }
 
     /**
@@ -1526,7 +1553,7 @@ class ParsedCommand {
     public @Nullable Delivery waiting;
     // For M>0, the next active violation count that should run this command.
     public long nextBoundary;
-    // For M>0 in a ManagedGroup, the last PunishGroup#reached count, and the flags added to the window by then.
+    // For M>0 where PunishGroup#countsOn, the last PunishGroup#reached count, and the flags added to the window by then.
     long counted;
     long countedThrough;
     private final boolean builtin;
