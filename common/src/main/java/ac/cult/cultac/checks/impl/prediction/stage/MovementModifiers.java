@@ -32,6 +32,8 @@ public class MovementModifiers {
     public static final String WITHOUT_FALL = "Piston Step";
     public static final String RIPTIDE_ATTACK = "riptide attack";
     public static final double FLUID_HOP_Y = (double) 0.3F;
+    /** The size from which {@link #applyModifers} combines a tick's starts with no further modifier. */
+    public static final int MAX_COMBINED = 2048;
 
     // Keep fluid-hop values centralized so Bedrock prediction and Java-shaped
     // starting-velocity candidates cannot drift through duplicated literals.
@@ -202,7 +204,7 @@ public class MovementModifiers {
         // TODO: This should just be refactored for 1.20.4+ clients with tick end and bundle packet!
         for (int eventIndex = 0, eventCount = packetEventsInOrder.size(); eventIndex < eventCount; eventIndex++) {
             TransactionVel vel = packetEventsInOrder.get(eventIndex);
-            for (int i = 0, size = start.size(); i < size; i++) {
+            for (int i = 0, size = start.size(); i < size && start.size() < MAX_COMBINED; i++) {
                 PredVector vector = start.get(i);
                 Vec3 eventVel = vel.getVel();
 
@@ -245,6 +247,7 @@ public class MovementModifiers {
         for (int fastMath = 0; fastMath < 2; fastMath++) {
             Vector3dm look = ReachUtils.getLook(player, state.getLastXRot(), state.getLastYRot());
             for (PredVector carried : stored) {
+                if (start.size() >= MAX_COMBINED) break;
                 Vec3 boosted = carried;
                 for (int i = 1; i <= boosts; i++) {
                     boosted = ElytraTransform.boostFirework(boosted, look);

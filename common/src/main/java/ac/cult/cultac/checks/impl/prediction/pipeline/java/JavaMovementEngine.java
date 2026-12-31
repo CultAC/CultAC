@@ -38,15 +38,25 @@ import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
 import java.util.AbstractSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
 public final class JavaMovementEngine implements MovementEngine {
     public static final JavaMovementEngine INSTANCE = new JavaMovementEngine();
+    /** The most states one tick carries into the next. */
+    public static final int MAX_STATES = 128;
+
+    private static final int MAX_MISSING_STATES = 16;
+    private static final double MISSING_SLACK = 1.0E-6D;
+
     /** Java clients move in doubles, so a travel and shove that explain the reported end leave no offset above this. */
     private static final double EXACT_END = 1.0E-5D;
     private static final CollisionModifier.ProbeDimensions PROBE_DIMENSIONS =
@@ -329,6 +339,7 @@ public final class JavaMovementEngine implements MovementEngine {
             Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(
                     player, result, lastPrediction, moved.movement(), scratch);
             var states = new ArrayList<JavaPredictionCarry.State>(velocities.size());
+            boolean leftOut = false;
             List<Vec3> kept = context.isNoPhysics() ? keptStuckSpeeds(context, currentCarry) : null;
             // Entity#applyEffectsFromBlocks reads the ClientLevel, which holds the predictions the server never got.
             boolean clientLevel = player.compensatedWorld.holdsClientOnly()
@@ -344,11 +355,18 @@ public final class JavaMovementEngine implements MovementEngine {
                 boolean blockedByEntity = false;
                 List<JavaInsideBlockEffects.Scan> scans =
                         JavaInsideBlockEffects.scans(player, result, moved.movement(), probeHop);
+                List<Vec3> derived = List.copyOf(velocities);
+                if (2 * scans.size() * derived.size() > MAX_STATES) derived = outermostFirst(derived, v -> v);
+                eachState:
                 for (JavaInsideBlockEffects.Scan scan : scans) {
                     // An entity that may or may not block the hop leaves both outcomes, the hop first.
-                    var pending = new ArrayDeque<Vec3>(velocities);
+                    var pending = new ArrayDeque<Vec3>(derived);
                     Vec3 unhopped = null;
                     while (unhopped != null || !pending.isEmpty()) {
+                        if (states.size() >= MAX_STATES) {
+                            leftOut = true;
+                            break eachState;
+                        }
                         boolean retried = unhopped != null;
                         Vec3 velocity = retried ? unhopped : pending.poll();
                         unhopped = null;
@@ -416,12 +434,135 @@ public final class JavaMovementEngine implements MovementEngine {
                             ? moved.fallDistance()
                             : stateList.getFirst().fallDistance(),
                     stateList);
-            return new PredictionCommit(carry, new StateVelocities(stateList));
+            return new PredictionCommit(carry, new StateVelocities(stateList), leftOut);
         }
-        return new PredictionCommit(
-                JavaFallDistance.commit(player, result, acceptedDiff),
-                NextTickVelocityDeriver.findVelocitiesForNextTick(
-                        player, result, lastPrediction, acceptedDiff, scratch));
+        PredictionCarry carry = JavaFallDistance.commit(player, result, acceptedDiff);
+        Set<Vec3> velocities = NextTickVelocityDeriver.findVelocitiesForNextTick(
+                player, result, lastPrediction, acceptedDiff, scratch);
+        if (velocities.size() <= MAX_STATES) return new PredictionCommit(carry, velocities);
+        List<Vec3> kept = outermostFirst(List.copyOf(velocities), v -> v).subList(0, MAX_STATES);
+        return new PredictionCommit(carry, new LinkedHashSet<>(kept), true);
+    }
+
+    /**
+     * {@code items} with those of the lowest and highest velocity on each axis first, so that the kept ones of a cut
+     * list span the ones left out.
+     */
+    public static <T> List<T> outermostFirst(List<T> items, Function<T, Vec3> velocity) {
+        if (items.isEmpty()) return items;
+        int[] outermost = new int[6];
+        for (int i = 1, size = items.size(); i < size; i++) {
+            for (int side = 0; side < outermost.length; side++) {
+                double speed = speed(velocity.apply(items.get(i)), side);
+                if (speed > speed(velocity.apply(items.get(outermost[side])), side)) outermost[side] = i;
+            }
+        }
+        Set<Integer> order = new LinkedHashSet<>();
+        for (int index : outermost) order.add(index);
+        for (int i = 0, size = items.size(); i < size; i++) order.add(i);
+        List<T> ordered = new ArrayList<>(items.size());
+        for (int index : order) ordered.add(items.get(index));
+        return ordered;
+    }
+
+    private static double speed(Vec3 velocity, int side) {
+        double speed = side < 2 ? velocity.x : side < 4 ? velocity.y : velocity.z;
+        return side % 2 == 0 ? speed : -speed;
+    }
+
+    /** The velocity of the one state {@code context} carries, zero when it carries none or several. */
+    public static Vec3 carriedVelocity(SimulationContext context) {
+        return context.getProfileCarry() instanceof JavaPredictionCarry carry
+                        && carry.states().size() == 1
+                ? carry.states().getFirst().velocity()
+                : Vec3.ZERO;
+    }
+
+    /**
+     * The states between the {@code kept} ones whose travel makes the move {@code result} was judged for, those nearest
+     * a kept one first.
+     */
+    public static List<JavaPredictionCarry.State> missingStates(PredictionResult result, Collection<Vec3> kept) {
+        record Missing(JavaPredictionCarry.State state, double distanceSqr) {}
+        double[] outermost = new double[6];
+        Arrays.fill(outermost, Double.NEGATIVE_INFINITY);
+        for (Vec3 velocity : kept) {
+            for (int side = 0; side < outermost.length; side++) {
+                outermost[side] = Math.max(outermost[side], speed(velocity, side));
+            }
+        }
+        List<Missing> missing = new ArrayList<>();
+        for (PredictionResult reality : result.getAnyReality()) {
+            PredVector start = reality.getInitialStartingVel();
+            if (start.isTickSkip()
+                    || reality.getValidMovements() == null
+                    || reality.getValidMovements().getClosestTrace() == null) continue;
+            Vec3 target = reality.getTarget();
+            Vec3 reached = reality.getLegacyLikePredictionVector();
+            Vec3 unclipped = unclippedTravel(reality);
+            Vec3 shift = new Vec3(
+                    missingSpeed(target.x, reached.x, unclipped.x),
+                    missingSpeed(target.y, reached.y, unclipped.y),
+                    missingSpeed(target.z, reached.z, unclipped.z));
+            if (shift.lengthSqr() == 0.0D) continue;
+            Vec3 carriedStart = start.carriedStart();
+            Vec3 shifted = new Vec3(carriedStart.x + shift.x, carriedStart.y + shift.y, carriedStart.z + shift.z);
+            var state = reality.getSimulationContext().getProfileCarry() instanceof JavaPredictionCarry carry
+                            && carry.states().size() == 1
+                    ? carry.states().getFirst()
+                    : new JavaPredictionCarry.State(shifted, 0.0D, null);
+            // LivingEntity#jumpFromGround keeps a faster rise, whatever slower one the kept state had.
+            for (Vec3 velocity : new Vec3[] {shifted, new Vec3(shifted.x, start.y + shift.y, shifted.z)}) {
+                boolean between = true;
+                for (int side = 0; side < outermost.length; side++) {
+                    between &= speed(velocity, side) <= outermost[side] + MISSING_SLACK;
+                }
+                if (between) {
+                    missing.add(new Missing(
+                            new JavaPredictionCarry.State(velocity, state.fallDistance(), state.stuckSpeed()),
+                            shift.lengthSqr()));
+                }
+            }
+        }
+        missing.sort(Comparator.comparingDouble(Missing::distanceSqr));
+        List<JavaPredictionCarry.State> nearest = new ArrayList<>();
+        for (Missing candidate : missing) {
+            if (nearest.size() == MAX_MISSING_STATES) break;
+            if (nearest.stream().noneMatch(state -> sameStart(state, candidate.state()))) nearest.add(candidate.state());
+        }
+        return nearest;
+    }
+
+    private static boolean sameStart(JavaPredictionCarry.State first, JavaPredictionCarry.State second) {
+        return first.velocity().distanceToSqr(second.velocity()) <= MISSING_SLACK * MISSING_SLACK
+                && first.fallDistance() == second.fallDistance()
+                && Objects.equals(first.stuckSpeed(), second.stuckSpeed());
+    }
+
+    /** What the start lacks on an axis whose move ended at {@code reached}. */
+    private static double missingSpeed(double target, double reached, double unclipped) {
+        return Math.abs(target - reached) <= MISSING_SLACK ? 0.0D : target - unclipped;
+    }
+
+    /** Whether something clipped the move of {@code result} on an axis, so that it hides the start's speed there. */
+    public static boolean hidesStart(PredictionResult result) {
+        for (PredictionResult reality : result.getRealities()) {
+            if (reality.getValidMovements() == null
+                    || reality.getValidMovements().getClosestTrace() == null
+                    || reality.getLegacyLikePredictionVector().distanceToSqr(unclippedTravel(reality))
+                            > MISSING_SLACK * MISSING_SLACK) return true;
+        }
+        return false;
+    }
+
+    /** The attempted movement before Entity#stuckSpeedMultiplier scales it, like the target. */
+    private static Vec3 unclippedTravel(PredictionResult result) {
+        Vec3 attempted = JavaInsideBlockEffects.attemptedMovement(result);
+        Vec3 stuck = result.getValidMovements()
+                .getClosestTrace()
+                .position()
+                .collisionStuckSpeedMultiplier(result.getSimulationContext());
+        return new Vec3(attempted.x / stuck.x, attempted.y / stuck.y, attempted.z / stuck.z);
     }
 
     /**

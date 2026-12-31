@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -191,6 +192,7 @@ public class EntityPush implements UncertaintyHandler {
         List<PredVector> transformed = new ArrayList<>(start.size() * (pushCandidates.size() + 1));
         transformed.addAll(start);
         for (PredVector vector : start) {
+            if (transformed.size() >= MovementModifiers.MAX_COMBINED) break;
             for (Vec3 push : pushCandidates) {
                 transformed.add(vector.add(push, "vehicle push"));
             }
