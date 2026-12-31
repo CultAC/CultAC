@@ -32,7 +32,6 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -107,18 +106,20 @@ class HorseShallowWaterStepTest {
     }
 
     /**
-     * The flow leaves open whether LivingEntity#jumpOutOfFluid ran, and Entity#move leaves a horse whose rising move
-     * steps up off the ground.
+     * LivingEntity#jumpOutOfFluid requires a horizontal collision on the preceding wade. The current leaves the
+     * horse short of the wall, so its next travel starts falling and the step grounds it.
      */
-    @Disabled("Not ported: c36c85d8")
     @Test
-    void anAirborneClaimOnTheStepOutOfFlowingWaterIsPossible() throws Exception {
+    void aStepOutOfFlowingWaterWithoutAnEarlierWallHitLands() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
                 var ignored = observeOnly()) {
             Vec3 at = wade(f, true);
+            assertTrue(at.z + 1.3964844F / 2 < 1.0, "the horse reached the wall before the step");
+            assertFalse(f.player.checkManager.getSimulationProcessor().getLastPrediction()
+                    .getCollideAxisData().couldCollideHorizontally());
             PredictionResult step = f.rideTick(at.add(0, 1, travel(FLOWING_WADES, CURRENT)), false);
             assertFalse(step.hasFlag(VehicleOffset.class), describe(step));
-            assertEquals(0, f.player.checkManager.getCheck(VehicleGround.class).violations, describe(step));
+            assertTrue(f.player.checkManager.getCheck(VehicleGround.class).violations > 0, describe(step));
         }
     }
 
@@ -257,8 +258,7 @@ class HorseShallowWaterStepTest {
                 if (z > 0) set(f, x, FLOOR_Y + 1, z, mud);
             }
         }
-        // Water flows away behind the horse. The engine bounds that current, so the horse may have touched the higher
-        // mud a tick early and LivingEntity#jumpOutOfFluid may have run.
+        // Water flows away behind the horse.
         for (int x = -2; flowing && x < 0; x++) {
             set(f, x, FLOOR_Y, -2, BlockIds.WATER.defaultState() + 1);
             set(f, x, FLOOR_Y, -3, BlockIds.AIR.defaultState());
