@@ -116,6 +116,13 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         nextStandIfPossible = false;
     }
 
+    /** AbstractHorse#tickRidden clears the pending jump only when the tick starts on the ground. */
+    public void takeRidingJump(boolean grounded) {
+        if (!grounded || horseJump <= 0.0D) return;
+        horseJump = 0.0D;
+        if (this instanceof PacketEntityCamel camel) camel.startDash();
+    }
+
     public void armClientRidingJumpStand() {
         // MCP-Reborn AbstractHorse#onPlayerJump calls standIfPossible() during the
         // passenger tick, after the root horse tick has already run. Stage it for

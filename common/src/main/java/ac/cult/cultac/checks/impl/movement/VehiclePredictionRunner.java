@@ -106,6 +106,18 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         for (int i = 0, size = camels.size(); i < size; i++) {
             camels.get(i).tickDashCooldown();
         }
+        endHorseTick();
+        promoteInputAfterClientTickEnd();
+    }
+
+    /** The horse finished its tick before the rider sent the rejected end. */
+    public void onRejectedHorseTickEnd() {
+        if (player.compensatedEntities.vehicles.getClientVisibleHorseRoot() == null) return;
+        endHorseTick();
+        promoteInputAfterClientTickEnd();
+    }
+
+    private void endHorseTick() {
         PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
         if (horse != null) {
             // MCP-Reborn AbstractHorse#tick ends with the standCounter/allowStandSliding tail after travel.
@@ -142,8 +154,6 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // The same onPlayerJump calls standIfPossible(), which only stands a horse the client ticks itself.
             horse.promoteClientRidingJumpStand(locallyTicked);
         }
-
-        promoteInputAfterClientTickEnd();
     }
 
     /** A ground claim the root's own move disproves where VehicleGround's bounds leave the ground open. */
@@ -358,23 +368,9 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             }
         }
 
-        // For performance reasons - and to make debugging less painful - don't try spamming jumps
         PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
         if (horse != null) {
-            boolean consumedHorseJump = horse.horseJump > 0.0D
-                    && result.getSimulationContext().getLastOnGround().determinePessimistically();
-            if (consumedHorseJump) {
-                // MCP-Reborn AbstractHorse#tickRidden clears
-                // playerJumpPendingScale on every grounded ridden horse tick,
-                // regardless of whether executeRidersJump runs or the horse is
-                // already jumping. So a client-grounded tick provably consumes
-                // the currently active pending jump scale.
-                horse.horseJump = 0.0D;
-                if (horse instanceof PacketEntityCamel camel) {
-                    camel.dashCooldown = 55;
-                    camel.dashing = true;
-                }
-            }
+            horse.takeRidingJump(result.getSimulationContext().getLastOnGround().determinePessimistically());
         }
     }
 

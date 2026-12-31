@@ -342,6 +342,25 @@ class HorseJumpChargeTest {
         }
     }
 
+    @Test
+    void aRejectedEndPromotesTheReleaseAfterTheHorsesTick() throws Exception {
+        try (var f = mount()) {
+            idle(f, 20);
+            charge(f, 5);
+            release(f, chargeData(5));
+            f.input(RELEASED);
+            rejectedTick(f);
+            assertEquals(scale(chargeData(5)), horse(f).horseJump);
+            assertTrue(horse(f).isRearing);
+            for (int tick = 1; tick < 20; tick++) {
+                f.rejectedTickEnd(f::rideTick);
+                assertTrue(horse(f).isRearing, "tick " + tick);
+            }
+            f.rejectedTickEnd(f::rideTick);
+            assertFalse(horse(f).isRearing);
+        }
+    }
+
     /** The rider's Rot and the tick end, both rejected by the timer. */
     private static void rejectedTick(JavaTickFixture f) throws Exception {
         TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);

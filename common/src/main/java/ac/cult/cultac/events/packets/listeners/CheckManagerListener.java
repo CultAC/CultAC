@@ -847,6 +847,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // A timer rejection must take effect before interpolation, boat state, or pig/strider boost advances.
         if (event.isCancelled() && !teleport.isTeleport()) {
             if (ranTick && root instanceof PacketEntityNautilus nautilus) nautilus.takeRidingJump();
+            if (ranTick && root instanceof PacketEntityHorse horse) horse.takeRidingJump(horse.onGround);
             if (withheldTick && paired) tickBoost(player, root);
             state.vehicleMovementOnGroundPresent = clientReportsOnGround;
             state.vehicleMovementReportedOnGround = clientReportsOnGround && packet.onGround();
@@ -1487,6 +1488,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             ClientBlockEntityPass pass = player.compensatedWorld.onRejectedTickEnd();
             player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
             player.checkManager.getSimulationProcessor().travelRejectedSilentTick();
+            player.checkManager.getListener(VehiclePredictionRunner.class).onRejectedHorseTickEnd();
             endRejectedBoatTick(player);
             // LocalPlayer#aiStep read this tick's jump key, and the next one reads it as wasJumping.
             if (player.localPlayerTicks()) {

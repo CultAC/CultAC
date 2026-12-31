@@ -31,6 +31,11 @@ public class PacketEntityCamel extends PacketEntityHorse {
         return true;
     }
 
+    public void startDash() {
+        dashCooldown = 55;
+        dashing = true;
+    }
+
     public void tickDashCooldown() {
         if (dashing && dashCooldown < 50 && (onGround || lastPredictedInLiquid || getRiding() != null)) {
             dashing = false;
