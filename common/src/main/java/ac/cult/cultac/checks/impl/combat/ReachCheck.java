@@ -35,6 +35,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
@@ -46,6 +47,7 @@ import java.util.*;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.jetbrains.annotations.Nullable;
 
 // You may not copy the check unless you are licensed under GPL
 // PlayerReach and EntityReach run this check for a Java client's attack targets, BedrockPlayerReach and
@@ -58,6 +60,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
             List<Vec3> fromCandidates,
             List<Double> eyeHeights,
             SimpleCollisionBox targetBox,
+            @Nullable SimpleCollisionBox linearBox,
             Vec3 targetSize,
             int type,
             boolean enforced,
@@ -267,6 +270,11 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
 
         AttackReach reach = AttackReach.capture(player, visibility);
         BedrockAttackPick pick = player.isBedrockMovement() ? bedrockPick(hit, hitPrecision) : null;
+        PacketEntity linearTwin = null;
+        if (entity instanceof PacketEntityPlayer remote) {
+            player.undeclaredInterpolation.onPlayerAttacked();
+            linearTwin = remote.linearTwin(player);
+        }
         boolean tooManyAttacks = playerAttackQueue.size() + judgedAttacks.size() >= ATTACKS_PER_TICK;
         if (!tooManyAttacks) {
             // Queue for next tick for a precise post-rotation check. Vanilla computes
@@ -278,6 +286,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                     getAttackOrigins(),
                     player.getPossibleEyeHeights(),
                     getReachBox(entity),
+                    linearTwin == null ? null : getReachBox(linearTwin),
                     getReachSize(entity),
                     entity.type,
                     isEnforced(entity),
@@ -289,7 +298,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
 
         final boolean knownInvalid = pick != null
                 ? isEnforced(entity) && isKnownInvalidOnBedrock(pick, getReachBox(entity), reach)
-                : isKnownInvalid(entity, reach);
+                : isKnownInvalid(entity, linearTwin, reach);
 
         // A Bedrock client's attack through blocks is judged at the point its pick entered the target, as it arrives,
         // on the targets whose box the hitbox checks hold that point to.
@@ -414,6 +423,15 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
     // than this method.  If this method flags, the other method WILL flag.
     //
     // Meaning that the other check should be the only one that flags.
+    // The twin's judgment starts from the buffer the attack arrived with: a miss of only one of both proves nothing.
+    private boolean isKnownInvalid(PacketEntity entity, @Nullable PacketEntity linearTwin, AttackReach reach) {
+        double buffer = cancelBuffer;
+        if (!isKnownInvalid(entity, reach)) return false;
+        if (linearTwin == null) return true;
+        cancelBuffer = buffer;
+        return isKnownInvalid(linearTwin, reach);
+    }
+
     private boolean isKnownInvalid(PacketEntity reachEntity, AttackReach reach) {
         if (!isEnforced(reachEntity)) return false;
 
@@ -555,7 +573,7 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                 continue;
             }
             String result = checkReach(
-                    attack.targetBox(),
+                    judgedBox(attack),
                     attack.targetSize(),
                     attack.type(),
                     attack.enforced(),
@@ -575,6 +593,28 @@ public abstract class ReachCheck extends Check implements ClientTickEndListener,
                 flag(result + attack.context());
             }
         }
+    }
+
+    // The target's box as the client shows it: where the stepped handler has it, unless only an undeclared linear one
+    // has it where this attack hits.
+    private SimpleCollisionBox judgedBox(QueuedAttack attack) {
+        SimpleCollisionBox linear = attack.linearBox();
+        if (linear == null || !player.undeclaredInterpolation.mayRun(player)) return attack.targetBox();
+        boolean hitsLinear = hits(attack, linear);
+        if (!hits(attack, attack.targetBox())) return hitsLinear ? linear : attack.targetBox();
+        if (!hitsLinear) player.undeclaredInterpolation.onSteppedOnlyHit();
+        return attack.targetBox();
+    }
+
+    private boolean hits(QueuedAttack attack, SimpleCollisionBox box) {
+        measureBest(
+                measuredBox(box),
+                attack.targetSize(),
+                attack.fromCandidates(),
+                attack.eyeHeights(),
+                attack.reach(),
+                false);
+        return bestDistance != Double.POSITIVE_INFINITY && excess() <= 0;
     }
 
     // Riding and scale change the modeled geometry; named in the verbose only when they apply.
