@@ -124,7 +124,7 @@ public final class UnsentLook {
     }
 
     /** Whether this tick movement carries no rotation while the client's turn is unsent. */
-    boolean holds() {
+    public boolean holds() {
         return !Float.isNaN(this.yaw) && Float.isNaN(this.rotationSent);
     }
 
