@@ -76,6 +76,7 @@ public class HorizontalAnalyzer implements EngineCheck {
                     result.getSimulationContext().getXRot(),
                     result.getSimulationContext().getVersion());
             if (sprintOffset > HORIZONTAL_INPUT_UNCERTAINTY) {
+                result.inputMiss(sprintOffset);
                 result.addFlag(
                         player.checkManager.getListener(OmniSprint.class),
                         () -> NumFormatter.formatNumberStandard(sprintOffset),
@@ -123,6 +124,8 @@ public class HorizontalAnalyzer implements EngineCheck {
                         sprintMultiplier,
                         result.getSimulationContext().getWorldData().isInLiquid());
 
+        result.inputMiss(
+                exactInput ? speedFlagAmount : speedExcess(absInputX, absInputZ, playerSpeed * sprintMultiplier));
         if (speedFlagAmount > 0.0D) {
             result.addFlag(
                     speedOrStrafe,
@@ -195,6 +198,7 @@ public class HorizontalAnalyzer implements EngineCheck {
             speedFlagAmount = requiredAxis - maxDirLength;
 
             if (speedFlagAmount > 0.001) {
+                result.inputMiss(speedFlagAmount);
                 result.addFlag(
                         player.checkManager.getListener(NoSneakSlow.class),
                         () -> NumFormatter.formatNumberStandard(minimumInputX) + " "
@@ -368,6 +372,10 @@ public class HorizontalAnalyzer implements EngineCheck {
         double maxSpeedInOneDirection = playerSpeed * sprinting * 0.98D;
         double axisExcess = Math.max(absX - maxSpeedInOneDirection, absZ - maxSpeedInOneDirection);
         return axisExcess > HORIZONTAL_INPUT_UNCERTAINTY ? axisExcess : 0.0D;
+    }
+
+    static double speedExcess(double absX, double absZ, double maxSpeed) {
+        return Math.max(Math.hypot(absX, absZ) - maxSpeed, Math.max(absX, absZ) - maxSpeed * 0.98D);
     }
 
     // LocalPlayer#modifyInput scales the normalized input by 0.98F and sneaking_speed

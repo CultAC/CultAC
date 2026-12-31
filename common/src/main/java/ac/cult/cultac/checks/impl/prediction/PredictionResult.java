@@ -68,6 +68,7 @@ public class PredictionResult {
     JavaPassState javaReplayedPassState;
 
     List<Flag> flags = List.of();
+    private double inputMiss;
     double flagSeverity = 0; // Cache for performance and to allow exempting
 
     @Getter(AccessLevel.NONE)
@@ -280,7 +281,7 @@ public class PredictionResult {
     }
 
     /** The leading words of {@code text} that fit in {@code room} bytes; empty when not even the first fits. */
-    static String words(String text, int room) {
+    private static String words(String text, int room) {
         if (bytes(text) <= room) return text;
         int end = -1;
         for (int space = text.indexOf(' '); space >= 0; space = text.indexOf(' ', space + 1)) {
@@ -299,7 +300,7 @@ public class PredictionResult {
         if (text.length() + part.length() <= RECORDED_VERBOSE_BYTES) text.append(part);
     }
 
-    static int bytes(String text) {
+    private static int bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
@@ -380,6 +381,17 @@ public class PredictionResult {
             }
         }
         return null;
+    }
+
+    /** Records that the input this candidate needs lies {@code miss} from the nearest one the client could have had. */
+    public void inputMiss(double miss) {
+        inputMiss = Math.max(inputMiss, miss);
+    }
+
+    /** At most the horizontal distance from the client's move to the nearest one this candidate could have made. */
+    public double horizontalMiss() {
+        Vec3 predicted = javaReportedMovement != null ? javaReportedMovement : getLegacyLikePredictionVector();
+        return Math.max(inputMiss, Math.hypot(predicted.x - getTarget().x, predicted.z - getTarget().z));
     }
 
     public double getOffset() {

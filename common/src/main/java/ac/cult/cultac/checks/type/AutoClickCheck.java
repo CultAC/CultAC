@@ -353,7 +353,7 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
         if (DataTables.defaults().registry().facts(state).has(StateFacts.AIR)) return false;
         SimpleCollisionBox block = new SimpleCollisionBox(destroyTarget).expand(0.1);
         double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
-        for (double eyeHeight : player.getPossibleEyeHeights()) {
+        for (double eyeHeight : player.getPoseEyeHeights()) {
             Vector3dm eye = new Vector3dm(player.lastX, player.lastY + eyeHeight, player.lastZ);
             Ray look = new Ray(player, eye.getX(), eye.getY(), eye.getZ(), player.xRot, player.yRot);
             if (ReachUtils.isVecInside(block, eye)
@@ -574,7 +574,7 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
      */
     @Override
     public void onRejectedTickEnd(boolean movementArrived) {
-        if (true /* JOIN */) endClientTick();
+        if (player.checkManager.getCheck(TimerCheck.class).lastTickWithinRealTime()) endClientTick();
     }
 
     @Override
@@ -586,18 +586,20 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
         endedYaw = player.xRot;
         endedPitch = player.yRot;
         if (diggingLocation == null) return;
-        double x = player.lastX, y = player.lastY, z = player.lastZ;
-
-        // If the player isn't within 10 blocks of the block they are digging, don't bother.
-        if (CultMath.square(x - diggingLocation.getX())
-                        + CultMath.square(y - diggingLocation.getY())
-                        + CultMath.square(z - diggingLocation.getZ())
-                < 100) {
+        // A rider digs from the seat its last ride tick gave it.
+        List<Vec3> seats = player.compensatedEntities.lastRideTickSeats();
+        if (seats.isEmpty()) seats = List.of(new Vec3(player.lastX, player.lastY, player.lastZ));
+        for (Vec3 feet : seats) {
+            // If the player isn't within 10 blocks of the block they are digging, don't bother.
+            if (CultMath.square(feet.x - diggingLocation.getX())
+                            + CultMath.square(feet.y - diggingLocation.getY())
+                            + CultMath.square(feet.z - diggingLocation.getZ())
+                    >= 100) continue;
             if (lastDiggingAction
                     == PlayerAction.START_DESTROY_BLOCK) { // START_BREAK without FINISH_BREAK or CANCEL_BREAK
                 lastDigging.reset();
             } else if (lastDiggingAction == PlayerAction.ABORT_DESTROY_BLOCK // Buggy cancel digging
-                    && reachesFromFeet(diggingLocation)
+                    && reachesFromFeet(diggingLocation, feet)
                     && (!looksForItself || mayAimAt(diggingLocation, lookYaw, lookPitch))) {
                 lastDigging.reset();
             }
@@ -619,11 +621,11 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
     }
 
     /** Whether the line from the feet to where the look ends meets {@code block}: always for the block underfoot. */
-    private boolean reachesFromFeet(BlockPos block) {
+    private boolean reachesFromFeet(BlockPos block, Vec3 at) {
         SimpleCollisionBox hitbox = new SimpleCollisionBox(block).expand(0.1);
-        Vector3dm feet = new Vector3dm(player.lastX, player.lastY, player.lastZ);
-        for (double eyeHeight : player.getPossibleEyeHeights()) {
-            Ray look = new Ray(player, player.lastX, player.lastY + eyeHeight, player.lastZ, player.xRot, player.yRot);
+        Vector3dm feet = new Vector3dm(at.x, at.y, at.z);
+        for (double eyeHeight : player.getPoseEyeHeights()) {
+            Ray look = new Ray(player, at.x, at.y + eyeHeight, at.z, player.xRot, player.yRot);
             if (ReachUtils.isVecInside(hitbox, feet)
                     || ReachUtils.calculateIntercept(hitbox, feet, look.getPointAtDistance(5))
                                     .getFirst()
@@ -642,7 +644,7 @@ public abstract class AutoClickCheck extends Check implements ClientTickEndListe
                 Math.max(5, player.compensatedEntities.getSelf().getBlockInteractionRange());
         Vec3 end = new Vec3(player.x, player.y, player.z);
         Vec3 start = new Vec3(player.lastX, player.lastY, player.lastZ);
-        for (double eyeHeight : player.getPossibleEyeHeights()) {
+        for (double eyeHeight : player.getPoseEyeHeights()) {
             if (aimsAt(hitbox, end, eyeHeight, player.xRot, player.yRot, range)
                     || aimsAt(hitbox, start, eyeHeight, player.xRot, player.yRot, range)
                     || aimsAt(hitbox, end, eyeHeight, yaw, pitch, range)

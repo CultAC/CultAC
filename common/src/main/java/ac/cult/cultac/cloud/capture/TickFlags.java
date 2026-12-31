@@ -1,6 +1,5 @@
 package ac.cult.cultac.cloud.capture;
 
-import ac.cult.cultac.checks.impl.prediction.RecordedInput;
 import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.util.ArrayList;
 import java.util.List;
@@ -82,8 +81,6 @@ public final class TickFlags {
     private boolean carries(String check, String verbose, boolean movingCheck) {
         for (IntakeWire.Flag flag : flags) {
             if (verbose.equals(flag.verbose()) && (movingCheck || check.equals(flag.check()))) return true;
-            if ("InputKeys".equals(check) && check.equals(flag.check()) && flag.verbose() != null
-                    && RecordedInput.samePrefix(verbose, flag.verbose())) return true;
         }
         return false;
     }

@@ -767,6 +767,7 @@ public class CheckManager {
         registerRejectedTick(packetChecks.get(PlayerReach.class));
         registerRejectedTick(packetChecks.get(EntityReach.class));
         registerRejectedTick(packetChecks.get(AutoclickerThrow.class));
+        registerRejectedTick(packetChecks.get(AutoclickerLimit.class));
         for (Class<? extends CheckListener> type : List.of(
                 PacketOrderI.class,
                 PacketOrderM.class,
