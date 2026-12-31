@@ -78,6 +78,13 @@ public final class PacketEntityNautilus extends PacketEntityTrackXRot {
         }
     }
 
+    /** AbstractNautilus#tickRidden consumes the pending jump before the rider reports this move. */
+    public void takeRidingJump() {
+        if (pendingJumpScale <= 0.0F) return;
+        pendingJumpScale = 0.0F;
+        executeRidersJump();
+    }
+
     /** AbstractNautilus#executeRidersJump's cooldown and DASH. */
     public void executeRidersJump() {
         dashCooldown = 40;

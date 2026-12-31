@@ -79,6 +79,7 @@ import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemTypes;
@@ -845,6 +846,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 packet.hasOnGround() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4);
         // A timer rejection must take effect before interpolation, boat state, or pig/strider boost advances.
         if (event.isCancelled() && !teleport.isTeleport()) {
+            if (ranTick && root instanceof PacketEntityNautilus nautilus) nautilus.takeRidingJump();
             if (withheldTick && paired) tickBoost(player, root);
             state.vehicleMovementOnGroundPresent = clientReportsOnGround;
             state.vehicleMovementReportedOnGround = clientReportsOnGround && packet.onGround();

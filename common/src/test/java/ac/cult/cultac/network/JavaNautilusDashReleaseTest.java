@@ -3,8 +3,13 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypes;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
@@ -87,6 +92,26 @@ class JavaNautilusDashReleaseTest {
             assertVehicleExact(f.rideTick(drift.next(), false), 1);
             assertEquals(0.0F, nautilus(f).pendingJumpScale, "a release on the dash tick armed a second dash");
             assertVehicleExact(f.rideTick(drift.next(), false), 2);
+        }
+    }
+
+    @Test
+    void aDashInAMoveTheVehicleTimerRejectsIsSpent() throws Exception {
+        try (var f = mounted()) {
+            Drift drift = new Drift();
+            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
+            assertVehicleExact(f.rideTick(drift.next(), false), 0);
+            drift.dash();
+            VehicleTimer timer = f.player.checkManager.getCheck(VehicleTimer.class);
+            timer.setEnabled(true);
+            JavaTickFixture.setField(
+                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+            var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            assertTrue(f.moveVehicle(drift.next(), 0, 0, false).isCancelled());
+            f.tickEnd();
+            assertEquals(0.0F, nautilus(f).pendingJumpScale);
+            assertEquals(DASH_COOLDOWN - 1, nautilus(f).dashCooldown);
         }
     }
 
