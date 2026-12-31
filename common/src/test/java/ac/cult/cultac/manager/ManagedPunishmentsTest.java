@@ -33,6 +33,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -195,15 +196,47 @@ class ManagedPunishmentsTest {
     }
 
     @Test
-    void aRepeatedStepOfAManagedGroupRunsAgainAtACountTheGroupFellBackTo() throws Exception {
+    void aRepeatedStepOfAManagedGroupRunsAgainAfterItsFlagsWhileOlderOnesLeaveTheWindow() throws Exception {
         Map<String, Object> step = Map.of("at", 2, "do", "kick", "every", 3, "cmd", "kick %player% Cheating");
         Map<String, Object> values = Map.of(
                 "g:mine:on", true, "g:mine:win", 300, "g:mine:steps", List.of(step), "g:mine+Timer", true);
         for (boolean files : new boolean[] {true, false}) {
             try (FlagServer server = new FlagServer(run(files, values))) {
-                assertEquals(List.of(2, 5, 10), kicks(server));
+                assertEquals(List.of(2, 5, 8), kicks(server));
             }
         }
+    }
+
+    /** "5:5" with a flag every 61 seconds: the window is full at the fifth and stays so. */
+    @Test
+    void aRepeatedStepRunsOnceForEveryFiveFlagsAcrossRejoinsSavesAndAPause() throws Exception {
+        Map<String, Object> values = new HashMap<>(Map.of(
+                "g:mine:on",
+                true,
+                "g:mine:win",
+                300,
+                "g:mine:steps",
+                List.of(Map.of("at", 5, "do", "kick", "every", 5, "cmd", "kick %player% Cheating")),
+                "g:mine+Timer",
+                true));
+        List<Integer> kicks = new ArrayList<>();
+        try (FlagServer server = new FlagServer(run(true, values))) {
+            for (int flag = 1; flag <= 40; flag++) {
+                if (flag == 8) server.reconnect();
+                if (flag == 14 || flag == 33) {
+                    values.put("al:Post", flag);
+                    server.reload(run(true, values), true);
+                }
+                if (flag == 18 || flag == 24) {
+                    values.put("pause-punishments", flag == 18);
+                    server.reload(run(true, values), true);
+                }
+                server.pass(61_000);
+                server.flag(key("Timer"));
+                for (String event : server.take()) if (event.equals("ran kick Flagged Cheating")) kicks.add(flag);
+            }
+        }
+        assertEquals(List.of(5, 10, 15, 25, 30, 35, 40), kicks);
     }
 
     @Test
