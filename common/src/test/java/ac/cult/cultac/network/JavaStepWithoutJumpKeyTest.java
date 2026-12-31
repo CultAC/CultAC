@@ -18,7 +18,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.math.Vec3;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -87,12 +86,16 @@ class JavaStepWithoutJumpKeyTest {
         }
     }
 
-    /** Before the first PLAYER_INPUT the held keys are unknown. */
-    @Disabled("Not ported: 77edc5a5")
+    /** MultiPlayerGameMode#createPlayer starts with Input.EMPTY. LocalPlayer#tick sends a change before moving. */
     @Test
-    void aJumpBeforeAnyReportedKeysIsClean() throws Exception {
+    void aFreshClientsFirstJumpNeedsItsInputPacket() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             f.place(GROUND, Vec3.ZERO);
+            assertRejected(f.tick(GROUND.add(0.0D, JUMP, 0.0D), false), "VerticalOffset");
+        }
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            f.place(GROUND, Vec3.ZERO);
+            f.input(JUMP_KEY);
             assertJumps(f);
         }
     }
