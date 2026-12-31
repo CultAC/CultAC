@@ -127,6 +127,11 @@ public class PredictionResult {
     @ToString.Exclude
     double sneakEdgeSpeedBound = Double.POSITIVE_INFINITY;
 
+    /** Whether the prediction simulated only some of the starts. */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean startsLeftOut;
+
     /**
      * The x/z range of the client's deltaMovement at the next tick's start on each axis a sneaking edge holds, once
      * Entity#push may have added to it; NaN on an axis whose move shows it, null without a held and pushed axis.
