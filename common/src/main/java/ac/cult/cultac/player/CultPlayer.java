@@ -12,6 +12,8 @@ import ac.cult.cultac.checks.impl.combat.KeepSprint;
 import ac.cult.cultac.checks.impl.misc.ClientBrand;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderProcessor;
 import ac.cult.cultac.checks.impl.ping.TransactionOrder;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
@@ -31,7 +33,9 @@ import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.manager.player.features.FeatureManagerImpl;
 import ac.cult.cultac.manager.player.handlers.NoOpResyncHandler;
 import ac.cult.cultac.manager.tick.BackendTickEstimator;
+import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultWrite;
+import ac.cult.cultac.network.LobbyMode;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -952,13 +956,26 @@ public class CultPlayer implements GrimUser {
      * needs the tick's own ping.
      */
     private void endServerTick(int kind, int serverTick) {
-        user.executeAfterWrites(
-                kind == PING_LEADING && serverTick == 0
-                        ? endEstimatedServerTick
-                        : () -> endServerTickAfterWrites(kind, serverTick));
+        if (kind == PING_LEADING && serverTick == 0) {
+            CultConnection connection = user.getCultConnection();
+            if (connection.isCoalescingBackendFlush()) {
+                if (!connection.isPreparingWrites() && connection.currentProvingPing() > 0) {
+                    // Ensure endBackendBurstComplete still flushes the open bundle if the host skips readCompleted.
+                    connection.markBackendFlushDeferred();
+                    return;
+                }
+                connection.executeAfterWritesDeferredFlush(endEstimatedServerTickDeferred);
+                return;
+            }
+            user.executeAfterWrites(endEstimatedServerTick);
+            return;
+        }
+        user.executeAfterWrites(() -> endServerTickAfterWrites(kind, serverTick));
     }
 
     private final Runnable endEstimatedServerTick = () -> endServerTickAfterWrites(PING_LEADING, 0);
+    private final CultConnection.WriteTask endEstimatedServerTickDeferred =
+            new CultConnection.WriteTask(endEstimatedServerTick, false);
 
     private void endServerTickAfterWrites(int kind, int serverTick) {
         PlayerObserver observer = this.observer;
@@ -1668,17 +1685,21 @@ public class CultPlayer implements GrimUser {
         //
         // This will only really activate if there's no entities around the player being tracked
         // 80 is a magic value that is roughly every other tick, we don't want to spam too many packets.
-        if (lastTransSent != 0 && lastTransSent + 80 < System.currentTimeMillis()) {
+        boolean lobby = inLobby();
+        if (!lobby && lastTransSent != 0 && lastTransSent + 80 < System.currentTimeMillis()) {
             sendTransaction(true); // send on netty thread
         }
         long now = System.nanoTime();
         // Pings flow in configuration as in play (ConfigurationProtocols registers ping and pong), so the
         // timeout runs there too.
-        if (protocolSwitchPending() || lastTransSent == 0) {
+        if (lobby || protocolSwitchPending() || lastTransSent == 0) {
             pingsHeldAt = now;
         } else if (now - Math.max(getPlayerClockAtLeast(), pingsHeldAt) > maxTransactionTime * 1e9) {
             timedOut();
         }
+
+        CultConnection client = user.getCultConnection();
+        if (client != null && client.lobby().waiting()) runSafely(client.lobby()::enterAfterClientTick);
 
         if (!CultAPI.INSTANCE.getPlayerDataManager().shouldCheck(user)) {
             CultAPI.INSTANCE.getPlayerDataManager().remove(user);
@@ -1705,9 +1726,44 @@ public class CultPlayer implements GrimUser {
                 .pollHeartbeat(playerUUID, user.getConnectionId(), System.currentTimeMillis());
     }
 
+    /** Whether the player is on a lobby server and only {@link LobbyMode}'s protection runs. Any thread. */
+    public boolean inLobby() {
+        CultConnection connection = user.getCultConnection();
+        return connection != null && connection.lobby().active();
+    }
+
+    /** The model of the player ends as it does when the client leaves the level. On the packet owner. */
+    public void lobbyEntered() {
+        getSetbackTeleportUtil().levelLeft();
+        getGhostBlockMitigator().clearLevel();
+        compensatedWorld.clearChunks();
+        compensatedWorld.clearPistonLikeState();
+        compensatedEntities.clearClientLevel();
+        checkManager.getFairReach().levelLeft();
+    }
+
+    /**
+     * The client leaves a lobby server, where no ping proved its clock, by answering a packet sent at {@code clock}.
+     * On the packet owner.
+     */
+    public void lobbyLeft(long clock) {
+        pingsHeldAt = System.nanoTime();
+        playerClockAtLeast = Math.max(playerClockAtLeast, clock);
+        // A balance that stood still would let the client send as many ticks as the lobby visit lasted.
+        checkManager.getListener(TimerCheck.class).clientReached(clock);
+        checkManager.getListener(VehicleTimer.class).clientReached(clock);
+        for (AbstractCheck check : getChecks()) {
+            if (check instanceof Check c) c.lobbyLeft();
+        }
+        clientTickEndTimeout.onTickEnd(System.nanoTime());
+    }
+
     public boolean noModifyPacketPermission = false;
     public boolean noSetbackPermission = false;
     public volatile boolean immunePermission = false;
+    /** Whether the permissions were read, so that a false one means the player lacks it. */
+    public volatile boolean permissionsRead = false;
+
     public boolean healthPermission = false;
     private static final int EXEMPT_READ_INTERVAL = 20;
     private volatile boolean exemptPermission = false;
@@ -1748,6 +1804,7 @@ public class CultPlayer implements GrimUser {
             this.healthPermission = showHealth;
             this.disabled = cultDisabled;
             this.exemptPermission = exempt;
+            this.permissionsRead = true;
         } catch (Exception e) {
             LogUtil.error("Failed to update permissions for " + getName() + "!", e);
         }
@@ -2333,10 +2390,4 @@ public class CultPlayer implements GrimUser {
 
     @Getter
     private int tick;
-
-    // JOIN lobby, permissions, reliable ticks
-    public volatile boolean permissionsRead = false;
-    public boolean inLobby() { var c = user.getCultConnection(); return c != null && c.lobby().active(); }
-    public void lobbyEntered() {}
-    public void lobbyLeft(long clock) {}
 }

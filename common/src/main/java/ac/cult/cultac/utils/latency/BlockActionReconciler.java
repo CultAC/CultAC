@@ -448,6 +448,11 @@ public final class BlockActionReconciler {
                 player, correction.sequence, correction.sequence != NO_SEQUENCE, updates, slots);
     }
 
+    /** Whether the client is owed no correction of an action the server did not receive. */
+    public boolean idle() {
+        return pending.isEmpty() && rejectedInteractionSlots.isEmpty();
+    }
+
     public void reset() {
         pending.clear();
         usedStacks.clear();

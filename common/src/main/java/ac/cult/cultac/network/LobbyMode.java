@@ -80,8 +80,8 @@ public final class LobbyMode {
                 && !connection.isPreparingWrites()
                 && !connection.midClientTick()
                 && !connection.forwardHold().keepsAny()
-                && !player.getSetbackTeleportUtil().isPendingSetback()
-                && true;
+                && !player.getSetbackTeleportUtil().awaitsClient()
+                && player.blockActionReconciler.idle();
     }
 
     /** Ends the mode: the client leaves the server's level, or is sent another. */
