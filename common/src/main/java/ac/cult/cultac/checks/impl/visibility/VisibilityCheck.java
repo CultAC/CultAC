@@ -22,6 +22,11 @@ abstract class VisibilityCheck extends Check implements CheckListener {
     }
 
     protected void reject(PacketReceiveEvent<?> event, String detail) {
+        // The client picked from where it rides on to until it takes the correction, and the engine holds the vehicle.
+        if (player.inVehicle() && player.getSetbackTeleportUtil().withholdsClientActions()) {
+            if (shouldModifyPackets()) event.setCancelled(true);
+            return;
+        }
         if (flag(detail) && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
