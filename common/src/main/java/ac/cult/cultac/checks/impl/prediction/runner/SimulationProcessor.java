@@ -119,7 +119,9 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import lombok.Generated;
 import org.cloudburstmc.protocol.bedrock.data.PlayerAuthInputData;
@@ -134,6 +136,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private static final double TRAVEL_FLAG_DISTANCE_SQR = 400.0;
     // LevelLoadTracker stops waiting after CLIENT_WAIT_TIMEOUT_MS (30 s) and LEVEL_LOAD_CLOSE_DELAY_MS (0.5 s).
     private static final int MAX_LOADING_LEVEL_TICKS = 610;
+    /** The most starts one prediction simulates. */
+    static final int MAX_STARTS = 512;
+    /** The second one starts past the movement threshold that hides part of what the first one lacks. */
+    private static final int MISSING_STATE_ATTEMPTS = 2;
+    /** The most travels tried for a move that hides which one a root made. */
+    private static final int MAX_HAND_OVER_TRAVELS = 32;
+    /** The most client-only blocks a rejected move is tried on. */
+    private static final int MAX_PLACED_VIEWS = 16;
+    private static final long LEFT_OUT_LOG_INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(1);
+    private static final AtomicLong LAST_LEFT_OUT_LOG = new AtomicLong();
     /** Vehicle inputs by {@link #unitIndex} of strafe times three plus that of forward. */
     private static final Vec3[] UNIT_VEHICLE_INPUTS = unitVehicleInputs();
 
@@ -142,6 +154,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     EvictingQueue<Long> lastMovementTime = new EvictingQueue(3);
     boolean couldPotentiallyTickSkip = false;
     Set<Vec3> validPlayerStartingVels = new HashSet<>();
+    /** Whether the client's state may lie between the carried ones without being one of them. */
+    private boolean statesLeftOut;
     PredictionResult lastPrediction = null;
     // Where the last committed tick ended on foot, and that tick's context; the end is null after a ridden tick.
     private @Nullable Vec3 collidedEnd;
@@ -918,12 +932,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /**
      * The travel from each velocity the root may start with, when its move reports the interpolation target: that move
-     * tells none of them apart. Empty when one velocity is left.
+     * tells none of them apart. Empty when one velocity is left or too many are.
      */
     private List<HandOverTravel> possibleHandOverTravels(VehiclePositionUpdate update) {
         CompensatedVehicleState vehicles = this.player.compensatedEntities.vehicles;
         Set<Vec3> starts = this.validPlayerStartingVels;
         if (starts.size() < 2
+                || starts.size() > MAX_HAND_OVER_TRAVELS
                 || this.player.isBedrockMovement()
                 || !vehicles.reportsHandOverTarget(this.currentPredictionVehicle(), update.getTo())) return List.of();
         MovementProfile profile = MovementProfiles.forPlayer(this.player);
@@ -1027,6 +1042,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 .commitNextTick(this.player, result, this.lastPrediction, travel, this.profileCarry);
         this.validPlayerStartingVels = new HashSet<>(commit.startingVelocities());
         this.profileCarry = commit.carry();
+        this.statesLeftOut |= commit.leftOut();
         this.lastOnGround = DesyncStatus.fromBoolean(onGround);
         PacketEntity root = result.getSimulationContext().getVehicle();
         Vec3 end = from.add(travel);
@@ -1779,7 +1795,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     this.player.compensatedWorld.setServerStateView(false);
                 }
             }
+            this.statesLeftOut |= result.isStartsLeftOut();
+            if (this.statesLeftOut && diff.lengthSqr() != 0.0D && !JavaMovementEngine.hidesStart(result)) {
+                this.statesLeftOut = false;
+            }
             this.applyProfileCommit(commit);
+            if (commit != null && commit.leftOut() || result.isStartsLeftOut()) this.logLeftOutStates();
+            if (this.validPlayerStartingVels.size() < 2) this.statesLeftOut = false;
             this.profileCarry = this.groundHold.carryAfterSkippedMove(this.profileCarry);
             PredictionResult previous = this.lastPrediction;
             if (!this.player.isBedrockMovement()
@@ -1991,6 +2013,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (commit == null) {
             this.validPlayerStartingVels.clear();
             this.profileCarry = null;
+            this.statesLeftOut = false;
         } else {
             Set<Vec3> velocities = commit.startingVelocities();
             if (!(this.validPlayerStartingVels instanceof ReusableVelocitySet reusable
@@ -1998,6 +2021,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.validPlayerStartingVels = new ReusableVelocitySet(velocities);
             }
             this.profileCarry = commit.carry();
+            this.statesLeftOut |= commit.leftOut();
             JavaFallDistance.keepOnVehicle(this.player, this.profileCarry);
         }
     }
@@ -2601,9 +2625,63 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 movementProfile);
         if (this.isExempt(movementProfile, result.getSimulationContext())) {
             result.exempt();
+            return result;
         }
-
+        if (result.getFlags().isEmpty()
+                || this.player.isBedrockMovement()
+                || !this.statesLeftOut && !result.isStartsLeftOut()) return result;
+        PredictionResult closer = result;
+        for (int attempt = 0; attempt < MISSING_STATE_ATTEMPTS && closer != null; attempt++) {
+            closer = this.predictMissingState(closer, target, from, to, testing, xRot, yRot, movementProfile);
+            if (closer != null && closer.getFlags().isEmpty()) return closer;
+        }
         return result;
+    }
+
+    /** The prediction from the left out states that the flagged {@code result} points at, null when there are none. */
+    private @Nullable PredictionResult predictMissingState(
+            PredictionResult result,
+            Vec3 target,
+            Vec3 from,
+            Vec3 to,
+            boolean testing,
+            float xRot,
+            float yRot,
+            MovementProfile movementProfile) {
+        List<JavaPredictionCarry.State> states =
+                JavaMovementEngine.missingStates(result, this.validPlayerStartingVels);
+        if (states.isEmpty()) return null;
+        Set<Vec3> starts = new HashSet<>();
+        for (JavaPredictionCarry.State state : states) starts.add(state.velocity());
+        PredictionCarry kept = this.profileCarry;
+        if (kept instanceof JavaPredictionCarry carry && !carry.states().isEmpty()) {
+            this.profileCarry = new JavaPredictionCarry(carry.actor(), carry.fallDistance(), states);
+        }
+        try {
+            return this.getPredictionResult(
+                    this.player,
+                    starts,
+                    this.lastPrediction,
+                    target,
+                    from,
+                    to,
+                    this.lastTickSkip,
+                    testing,
+                    xRot,
+                    yRot,
+                    null,
+                    movementProfile);
+        } finally {
+            this.profileCarry = kept;
+        }
+    }
+
+    private void logLeftOutStates() {
+        long now = System.nanoTime();
+        long last = LAST_LEFT_OUT_LOG.get();
+        if ((last == 0L || now - last > LEFT_OUT_LOG_INTERVAL_NANOS) && LAST_LEFT_OUT_LOG.compareAndSet(last, now)) {
+            LogUtil.info(this.player.getName() + " reached the movement states kept per tick");
+        }
     }
 
     private boolean isDesync(PredictionResult result) {
@@ -2930,10 +3008,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && player.getGhostBlockMitigator().meetsPendingPlacement(start, end);
         boolean preferred = this.preferInFlight;
         long[] placed = world.placedBlocksMeeting(start, end);
-        for (int view = 0; view < placed.length + 3; view++) {
-            boolean rest = view < placed.length;
-            boolean broken = view == placed.length + 2;
-            boolean clientOnly = view == placed.length || broken;
+        int rests = Math.min(placed.length, MAX_PLACED_VIEWS);
+        for (int view = 0; view < rests + 3; view++) {
+            boolean rest = view < rests;
+            boolean broken = view == rests + 2;
+            boolean clientOnly = view == rests || broken;
             if (broken) {
                 if (!world.unsentSlotStart().holdBroken(start, end)) continue;
             } else if (!rest && (clientOnly ? !world.holdsClientOnly() : !pending)) continue;
@@ -3478,7 +3557,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 yRot,
                 authoredMovementFrame,
                 movementProfile);
+        boolean leftOut = false;
         for (int contextIndex = 0, contextCount = contexts.size(); contextIndex < contextCount; contextIndex++) {
+            if (valid.size() >= MAX_STARTS) {
+                leftOut = true;
+                break;
+            }
             SimulationContext curSimulationContext = contexts.get(contextIndex);
             List<PredVector> contextPacketStart = engine.applyModifiers(
                     MOVEMENT_MODIFIERS,
@@ -3487,6 +3571,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     curSimulationContext,
                     lastPrediction,
                     this.couldPotentiallyTickSkip);
+            if (contextPacketStart.size() >= MovementModifiers.MAX_COMBINED) {
+                leftOut = true;
+                contextPacketStart = contextPacketStart.subList(0, MovementModifiers.MAX_COMBINED);
+            }
             List<PredVector> validInitialVelocities = withSprintOutcomes(
                     player,
                     curSimulationContext,
@@ -3507,7 +3595,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 validInitialVelocities.sort((first, second) ->
                         compareStartingVelocities(first, second, sortTarget, receivedVelocity, receivedExplosion));
 
+            if (contextIndex == 0 && (long) contextCount * validInitialVelocities.size() > MAX_STARTS) {
+                List<SimulationContext> ordered = new ArrayList<>(contextCount);
+                ordered.add(curSimulationContext);
+                ordered.addAll(JavaMovementEngine.outermostFirst(
+                        contexts.subList(1, contextCount), JavaMovementEngine::carriedVelocity));
+                contexts = ordered;
+            }
+            if (validInitialVelocities.size() > MAX_STARTS - valid.size()) {
+                validInitialVelocities = JavaMovementEngine.outermostFirst(validInitialVelocities, v -> v);
+            }
+
             for (int i = 0, size = validInitialVelocities.size(); i < size; i++) {
+                if (valid.size() >= MAX_STARTS) {
+                    leftOut = true;
+                    break;
+                }
                 PredVector initialStartingVel = validInitialVelocities.get(i);
                 PredictionResult thisResult = new PredictionResult(
                         player,
@@ -3648,6 +3751,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
 
         assert bestResult != null;
+        bestResult.setStartsLeftOut(leftOut);
         movementProfile.evaluatePredictionResult(player, bestResult);
         return bestResult;
     }
