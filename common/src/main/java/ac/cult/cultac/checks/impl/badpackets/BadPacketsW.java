@@ -45,6 +45,11 @@ public class BadPacketsW extends Check implements CheckListener {
     }
 
     private void validateTarget(PacketReceiveEvent event, ServerboundInteract interact) {
+        // ServerGamePacketListenerImpl disconnects a player that attacks itself.
+        if (interact != null && isOwnPlayerUnderAnotherCamera(interact.entityId()) && shouldModifyPackets()) {
+            event.setCancelled(true);
+            return;
+        }
         if (interact != null
                 && isInvalidEntityTarget(interact.entityId())
                 && !player.clientSideCrystals.isShownCrystal(
@@ -55,7 +60,13 @@ public class BadPacketsW extends Check implements CheckListener {
         }
     }
 
+    /** LocalPlayer#raycastHitResult leaves out the camera alone: from another entity's eyes it may hit the own player. */
+    private boolean isOwnPlayerUnderAnotherCamera(int entityId) {
+        return entityId == player.entityID && !player.cameraEntity.isSelf();
+    }
+
     private boolean isInvalidEntityTarget(int entityId) {
+        if (isOwnPlayerUnderAnotherCamera(entityId)) return false;
         return !player.compensatedEntities.entityMap.containsKey(entityId)
                 && !player.compensatedEntities.serverPositionsMap.containsKey(entityId)
                 && player.compensatedEntities.enderDragonOfPart(entityId).isEmpty();
