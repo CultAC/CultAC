@@ -1498,6 +1498,7 @@ public final class CompensatedVehicleState implements Debuggable {
         }
 
         withheldRoot = null;
+        player.getSetbackTeleportUtil().vehicleTeleports().forgetReportedPlace();
         boolean gotOff = previousRoot != null && currentRoot == null && isItemControlledVehicleType(previousRoot);
         if (gotOff && !player.isBedrockMovement())
             rootPaths.leave(previousRoot, () -> keepLeftRootVelocity(previousRoot));

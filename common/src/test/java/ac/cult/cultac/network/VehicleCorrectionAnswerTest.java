@@ -12,7 +12,9 @@ import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -22,6 +24,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * ClientPacketListener#handleMoveVehicle snaps the controlled root to a move_vehicle more than 1.0E-5 away and answers
@@ -154,4 +158,32 @@ class VehicleCorrectionAnswerTest {
         }
     }
 
+    /** The rider's client ticks once more before the correction reaches it, too short a move to be snapped back from. */
+    @ParameterizedTest
+    @ValueSource(doubles = {0, 2.0E-7, 8.0E-6, 1.2E-5})
+    void aCorrectionIsAnsweredFromTheClientsLastPlaceUnlessItSnaps(double moved) throws Exception {
+        Rig r = rig(RELEASED);
+        try (JavaTickFixture f = r.f()) {
+            f.player.getSetbackTeleportUtil().executeForceResync("test");
+            SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+            Vec3 target = setback.getTeleportData().getLocation();
+            Vec3 client = target.add(0, 0, -moved);
+            var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            assertTrue(f.moveVehicle(client, 0, 0, true).isCancelled());
+            f.tickEnd();
+
+            f.pongThrough(f.player.lastTransactionSent.get());
+            ClientboundMoveVehicle snap = r.moves().getLast();
+            int sent = r.moves().size();
+            if (target.distanceTo(client) > 1.0E-5F) client = target;
+            var answer = f.moveVehicle(client, snap.yaw(), snap.pitch(), true);
+            assertTrue(setback.isComplete(), "the answer was not accepted");
+            assertFalse(answer.isCancelled());
+            assertPosition(target, answer.getPacket().position());
+            assertEquals(target, r.root());
+            f.tickEnd();
+            assertEquals(sent, r.moves().size(), "the correction was sent again");
+        }
+    }
 }

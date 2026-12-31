@@ -12,6 +12,7 @@ import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
@@ -33,6 +34,8 @@ import org.jetbrains.annotations.Nullable;
  *       instead, with no vehicle velocity.
  *   <li>A Cult vehicle correction of a Java passenger behind the vehicle's first needs no answer; it ends at the ping
  *       after it.
+ *   <li>A correction within the no-snap window of the place the client's last tick reported is answered with that
+ *       place; the engine and the server take the correction's target.
  *   <li>A Cult vehicle correction ignored until the server had the player on another vehicle is not sent again for
  *       that vehicle; it moves the player once the client is off.
  *   <li>A Bedrock vehicle correction interrupted by a dismount moves the player to where it rode the corrected
@@ -70,6 +73,8 @@ public final class VehicleTeleportTracker {
     private VehicleTeleport resyncAfterNudge;
     // A snap nudge retired unanswered at its ping; an echo of it arrives after that ping.
     private VehicleTeleport retiredNudge;
+    // Where the client has the vehicle, while the engine holds it at another place.
+    private ReportedPlace reported;
 
     /**
      * @param x - Player X position
@@ -186,6 +191,7 @@ public final class VehicleTeleportTracker {
                 if (!tickMove) {
                     vehicleTeleports.poll();
                     if (teleportPos.mountMove()) return completeMountMove(teleportPos, x, y, z);
+                    if (correction) return completeCorrection(teleportPos, state);
                     return completeVehicleTeleport(teleportPos, position, state);
                 }
                 // A ticking boat interpolates onto a TELEPORT_ENTITY target and the client sends no response for it.
@@ -244,8 +250,34 @@ public final class VehicleTeleportTracker {
         if (!serverMovedOnFrom(nudge)) reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
     }
 
+    /** The client's own tick left {@code root} at {@code place}, wherever the engine holds it. */
+    public void moveReported(PacketEntity root, Vec3 place) {
+        Vec3 held = root.clientPhysicalPosition;
+        reported = held == null || held.equals(place) ? null : new ReportedPlace(root, held, place);
+    }
+
+    /** The client has its vehicle where the engine holds it, or changed vehicles. */
+    public void forgetReportedPlace() {
+        reported = null;
+    }
+
     /** What ServerboundMoveVehiclePacket#fromEntity reports for the vehicle now, or null while it is not known. */
     private @Nullable Vec3 serializedPosition(int vehicleId) {
+        PacketEntity root = player.compensatedEntities.getEntity(vehicleId);
+        ReportedPlace place = reported;
+        // A place the engine has since moved the vehicle from is not the client's either.
+        if (root != null
+                && place != null
+                && place.root() == root
+                && place.held().equals(root.clientPhysicalPosition)
+                && (root.newPacketLocation == null || !root.newPacketLocation.hasActiveInterpolationTarget())) {
+            return place.at();
+        }
+        return heldPosition(vehicleId);
+    }
+
+    /** {@link #serializedPosition} of a client that has the vehicle where the engine holds it. */
+    private @Nullable Vec3 heldPosition(int vehicleId) {
         var root = player.compensatedEntities.getEntity(vehicleId);
         if (root == null) return null;
         return root.newPacketLocation != null && root.newPacketLocation.hasActiveInterpolationTarget()
@@ -271,10 +303,35 @@ public final class VehicleTeleportTracker {
         if (!matchesVehicleTeleportPosition(move.position(), x, y, z, 0.0D)) {
             state = VehicleTeleportData.correction(move.vehicleId(), move.position(), 0.0F, 0.0F, false);
         } else {
-            state = snaps(serializedPosition(move.vehicleId()), move.position()) ? move.state() : null;
+            boolean snaps = snaps(serializedPosition(move.vehicleId()), move.position());
+            state = snaps ? move.state() : null;
+            if (snaps) reported = null;
         }
         if (!move.snapNudge()) endPassedOverCorrection();
         return completeVehicleTeleport(move, move.position(), state);
+    }
+
+    /**
+     * A correction's answer. Without a snap the client's vehicle is within {@link #NO_SNAP_DISTANCE} of the target. The
+     * engine keeps its own place only where that is too; a correction names the place one simulated tick further.
+     */
+    private TeleportAcceptData completeCorrection(VehicleTeleport teleport, VehicleTeleportData state) {
+        Vec3 target = state.getPosition();
+        if (state.getApplication() == VehicleTeleportData.Application.MOVE_VEHICLE_SNAP) {
+            reported = null;
+            return completeVehicleTeleport(teleport, target, state);
+        }
+        Vec3 held = heldPosition(teleport.vehicleId());
+        if (held != null && target.distanceTo(held) <= NO_SNAP_DISTANCE) {
+            return completeVehicleTeleport(teleport, held, state);
+        }
+        ReportedPlace place = reported;
+        reported = place == null ? null : new ReportedPlace(place.root(), target, place.at());
+        return completeVehicleTeleport(
+                teleport,
+                target,
+                VehicleTeleportData.correction(
+                        state.getEntityId(), target, state.getYaw(), state.getPitch(), true));
     }
 
     /** The answer to a mount's resync places the client on the vehicle the server has it on. */
@@ -545,6 +602,8 @@ public final class VehicleTeleportTracker {
                 false);
         reissue.sendDismounted(replacement);
     }
+
+    private record ReportedPlace(PacketEntity root, Vec3 held, Vec3 at) {}
 
     private record BedrockVehicleSetback(SetBackData setback, int vehicleId, Vec3 ridingPosition) {}
 

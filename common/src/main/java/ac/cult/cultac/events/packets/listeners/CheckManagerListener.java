@@ -863,6 +863,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 // A correction on its way snaps the boat's yaw.
                 if (!setbackBlocksVehicleMovement(player)) root.clientPhysicalYaw += player.boatData.deltaRotation;
             }
+            if (ranTick) setbacks.vehicleTeleports().moveReported(root, newPos);
             return;
         }
         // A paired move is a client tick move, never a teleport answer, so it has a root.
@@ -921,6 +922,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.x = x;
                     player.y = y;
                     player.z = z;
+                    if (ranTick) setbacks.vehicleTeleports().moveReported(root, newPos);
                     return;
                 }
                 if (!Float.isNaN(correctedYaw)) {
@@ -934,6 +936,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                         : clientReportsOnGround ? state.desiredOnGroundOr(packet.onGround()) : root.onGround;
                 if (correctedOnGround != null) correctOnGroundClaim(event, player, packet, onGround);
                 vehicles.applyControlledVehicleMove(root, newPos, onGround, yaw, pitch);
+                setbacks.vehicleTeleports().forgetReportedPlace();
             } else {
                 applyAcceptedVehicleTeleportState(player, root, newPos, packet, teleport);
                 float answerYaw = answerYaw(teleport, root);
