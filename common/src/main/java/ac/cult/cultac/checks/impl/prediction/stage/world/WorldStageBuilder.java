@@ -250,7 +250,9 @@ public class WorldStageBuilder {
                 && (player.isBedrockMovement() || !FlightToggle.flyingBeforeAiStep(player))
                 && player.sprintState.flagBeforeAiStep()
                 && (player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR
-                        ? (bedrockFluidBounds == null ? isInWater : bedrockFluidBounds.water())
+                        ? (bedrockFluidBounds == null
+                                ? isInWater || !player.isBedrockMovement() && player.loaderFluids.continuesDrySwim()
+                                : bedrockFluidBounds.water())
                         : startsSwim(player, simulationContext, underwater, eyeInWater, waterAtFeet));
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()

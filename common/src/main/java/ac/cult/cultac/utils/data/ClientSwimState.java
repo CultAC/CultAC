@@ -17,6 +17,10 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class ClientSwimState {
     private boolean swimming;
+    // A server flag normally ends the old Forge swim within one round trip. Bound the time a claimed build can
+    // continue it without another tick in water, even when the flag never arrives.
+    private static final int MAX_DRY_SWIM_TICKS = 10;
+    private int drySwimTicksLeft;
     // The pose of the ticks where a possible attack reset cleared Entity#isSwimming, while that client stays out.
     private @Nullable Pose exitPose;
     // A client left the swim in the latest such tick, from the engine's pose and so with the engine's eye.
@@ -34,6 +38,7 @@ public final class ClientSwimState {
     public void onServerFlag(boolean swimming) {
         this.swimming = swimming;
         exitSwimming = swimming;
+        if (!swimming) drySwimTicksLeft = 0;
     }
 
     /**
@@ -79,18 +84,28 @@ public final class ClientSwimState {
     }
 
     /** A Java client tick's Entity#updateSwimming result. */
-    public void onClientTick(boolean swimming) {
+    public void onClientTick(boolean swimming, boolean inWater) {
         this.swimming = swimming;
+        if (!swimming) drySwimTicksLeft = 0;
+        else if (inWater) drySwimTicksLeft = MAX_DRY_SWIM_TICKS;
+        else if (drySwimTicksLeft > 0) drySwimTicksLeft--;
+    }
+
+    /** Only a swim carried out of water can continue on a dry tick. */
+    public boolean canContinueDry() {
+        return drySwimTicksLeft > 0;
     }
 
     /** ClientPacketListener#handleRespawn copies the old shared flags only for KEEP_ENTITY_DATA. */
     public void onRespawn(boolean keepEntityData) {
         if (!keepEntityData) swimming = false;
+        drySwimTicksLeft = 0;
         exitPose = null;
     }
 
     /** ClientPacketListener#handleLogin creates a fresh LocalPlayer. */
     public void reset() {
+        drySwimTicksLeft = 0;
         swimming = false;
         exitPose = null;
     }

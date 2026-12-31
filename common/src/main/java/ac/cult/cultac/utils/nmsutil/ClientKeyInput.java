@@ -150,7 +150,11 @@ public final class ClientKeyInput {
         boolean visuallySwimming =
                 context.getPose() == Pose.SWIMMING || context.getPose() == Pose.FALL_FLYING && !context.isGliding();
         // isVisuallyCrawling reads the isInWater this tick's Entity#baseTick left.
-        if (visuallySwimming && !context.getWorldData().isInWater()) return DesyncStatus.TRUE;
+        // Forge 26.1 uses the same isInWaterOrSwimmable test here and in updateSwimming.
+        if (visuallySwimming && !context.getWorldData().isInWater()
+                && !(context.getWorldData().isSwimming() && player.loaderFluids.continuesDrySwim())) {
+            return DesyncStatus.TRUE;
+        }
         return crouching(player, context);
     }
 

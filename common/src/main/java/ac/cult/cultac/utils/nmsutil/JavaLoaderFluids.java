@@ -138,6 +138,19 @@ public final class JavaLoaderFluids {
         return mayStartSwim(false, true, true);
     }
 
+    /**
+     * Forge 26.1's EntityFluidInteraction#isInFluid tests all recorded fluid types, even at zero height.
+     * 26.1.2 shares its protocol but requires a positive height. Either can carry a swim out of the water
+     * until the first dry updateSwimming distinguishes their movement.
+     */
+    public boolean continuesDrySwim() {
+        if (player.getClientVersion() != ClientVersion.V_26_1
+                || !player.swimState.canContinueDry()
+                || brandLoader() != ClientClassification.Type.FORGE) return false;
+        swimStartOpen = true;
+        return otherSwimStart;
+    }
+
     /** Simulates the client's first swim start rule, or its second one with {@code other}. */
     public void selectSwimStart(boolean other) {
         otherSwimStart = other;

@@ -2152,7 +2152,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.compensatedEntities.ravagerRoars.clear();
             this.player.compensatedEntities.fishingPulls.clear();
             if (!this.player.isBedrockMovement()) {
-                this.player.swimState.onClientTick(result.getSimulationContext().getWorldData().isSwimming());
+                var world = result.getSimulationContext().getWorldData();
+                this.player.swimState.onClientTick(world.isSwimming(), world.isInWater());
             }
             JavaPassAfterTravel posePass = JavaMovementEngine.passAfterTravel(result);
             // Player#updatePlayerPose meets every entity at its place in the player's own tick.
