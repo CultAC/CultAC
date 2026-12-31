@@ -850,7 +850,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         float yaw = horse.head.riderYaw();
         float pitch = horse.head.riderPitch(horse.clientPhysicalPitch);
         player.snapLook(yaw, pitch);
-        player.modProbe.lookSet(yaw, pitch);
     }
 
     // Keep the compensated camera entity synchronized.

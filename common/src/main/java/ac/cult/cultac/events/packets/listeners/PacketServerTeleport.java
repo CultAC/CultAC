@@ -67,7 +67,6 @@ public class PacketServerTeleport {
             event.replace(new ServerboundAcceptTeleportation(
                     ack.id(), new Vec3d(forwarded.x, forwarded.y, forwarded.z), ack.yaw(), ack.pitch()));
         }
-        player.modProbe.lookSet(ack.yaw(), ack.pitch());
         player.checkManager.getSimulationProcessor().getUnsentLook().teleportAnswered();
         CheckManagerListener.applyTeleportResponse(player, accepted, ack.yaw(), ack.pitch());
     }
@@ -105,7 +104,6 @@ public class PacketServerTeleport {
     private static void applyLookAt(CultPlayer player, ClientboundPlayerLookAt packet) {
         player.serverTurns++;
         player.horseMountLook.clear();
-        player.modProbe.lookUnknown();
         double targetX = packet.x();
         double targetY = packet.y();
         double targetZ = packet.z();
