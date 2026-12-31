@@ -30,7 +30,10 @@ public final class ItemTypes {
     public static final ItemDefinition END_CRYSTAL = item("minecraft:end_crystal");
     public static final ItemDefinition ENDER_PEARL = item("minecraft:ender_pearl");
     public static final ItemDefinition FIRE_CHARGE = item("minecraft:fire_charge");
+    public static final ItemDefinition GLASS_BOTTLE = item("minecraft:glass_bottle");
     public static final ItemDefinition GOAT_HORN = item("minecraft:goat_horn");
+    public static final ItemDefinition HONEY_BLOCK = item("minecraft:honey_block");
+    public static final ItemDefinition HONEY_BOTTLE = item("minecraft:honey_bottle");
     public static final ItemDefinition LEATHER_BOOTS = item("minecraft:leather_boots");
     public static final ItemDefinition LIGHT = item("minecraft:light");
     public static final ItemDefinition MILK_BUCKET = item("minecraft:milk_bucket");
@@ -39,6 +42,7 @@ public final class ItemTypes {
     public static final ItemDefinition SALMON_BUCKET = item("minecraft:salmon_bucket");
     public static final ItemDefinition SHIELD = item("minecraft:shield");
     public static final ItemDefinition SPYGLASS = item("minecraft:spyglass");
+    public static final ItemDefinition SUGAR = item("minecraft:sugar");
     public static final ItemDefinition TADPOLE_BUCKET = item("minecraft:tadpole_bucket");
     public static final ItemDefinition TNT_MINECART = item("minecraft:tnt_minecart");
     public static final ItemDefinition TRIDENT = item("minecraft:trident");
