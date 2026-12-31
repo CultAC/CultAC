@@ -1,7 +1,9 @@
 package ac.cult.cultac.bedrock.prediction.simulation;
 
 import ac.cult.cultac.bedrock.prediction.api.BedrockMovementResult;
+import ac.cult.cultac.bedrock.prediction.geometry.BedrockActorBox;
 import ac.cult.cultac.bedrock.prediction.geometry.Vec3d;
+import ac.cult.cultac.bedrock.prediction.geometry.WorldCollisionBox;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputFrame;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputIntent;
 import ac.cult.cultac.bedrock.prediction.simulation.collision.BedrockSolidActorOrders;
@@ -20,19 +22,22 @@ import java.util.Objects;
 
 public final class BedrockSimulation {
     public static final double DEFAULT_MAX_AUTO_STEP = 0.5625D;
+    // How far the feet of a box on top of a block can be from it in float coordinates.
+    private static final double STANDING_DISTANCE = 1.0E-3D;
 
     private BedrockSimulation() {}
 
     /** Runs one movement tick with bounded controls. */
     public static Candidate movementTick(Input input, Vec3d control) {
-        return movementTick(input, control, 0);
+        return movementTick(input, control, scaffoldingBranch(input), 0, null);
     }
 
-    private static Candidate movementTick(Input input, Vec3d control, int solidActorOrder) {
-        return movementTick(input, control, solidActorOrder, null);
-    }
-
-    private static Candidate movementTick(Input input, Vec3d control, int solidActorOrder, Vec3d nominalEnd) {
+    private static Candidate movementTick(
+            Input input,
+            Vec3d control,
+            BedrockTravelInput.ScaffoldingVerticalBranch scaffolding,
+            int solidActorOrder,
+            Vec3d nominalEnd) {
         if (control.y() != 0.0D
                 || !Double.isFinite(control.x())
                 || !Double.isFinite(control.z())
@@ -46,9 +51,6 @@ public final class BedrockSimulation {
         var options =
                 BedrockTravelOptions.vanilla(input.canStep(), input.maxUpStep()).withTickStart(state.tickStart());
         if (solidActorOrder != 0) options = options.withSolidActorOrder(solidActorOrder, nominalEnd);
-        var scaffolding = !state.isVehicle() && descendRequested(state, input)
-                ? BedrockTravelInput.ScaffoldingVerticalBranch.DESCEND
-                : BedrockTravelInput.ScaffoldingVerticalBranch.SOURCE;
         var result = BedrockTravelEngine.INSTANCE.travel(
                 new BedrockTravelInput(
                         state,
@@ -74,42 +76,76 @@ public final class BedrockSimulation {
         }
         if (input.control() != null || input.previousState().isBoat()) {
             Vec3d control = input.control() == null ? Vec3d.ZERO : input.control();
-            Candidate first = movementTick(input, control, 0);
-            int collected = first.movementResult().solidActorOrder();
-            if (collected == 0) return List.of(first);
-            ArrayList<Candidate> orders = new ArrayList<>(first.movementResult().solidActorOrders());
-            orders.add(first);
-            Vec3d nominalEnd = first.movementResult()
-                    .predictedPosition()
-                    .subtract(input.previousState().physicalFeetPosition());
-            for (int index = 1; index < first.movementResult().solidActorOrders(); index++) {
-                Candidate candidate =
-                        movementTick(input, control, BedrockSolidActorOrders.order(collected, index), nominalEnd);
-                if (realizesPositionState(candidate.movementResult())) orders.add(candidate);
-            }
-            return List.copyOf(orders);
+            List<Candidate> moves = controlledCandidates(input, control, scaffoldingBranch(input));
+            if (!mayJumpWhileDescending(input)) return moves;
+            ArrayList<Candidate> both = new ArrayList<>(moves);
+            both.addAll(controlledCandidates(
+                    input, control, BedrockTravelInput.ScaffoldingVerticalBranch.DESCEND_JUMPING));
+            return List.copyOf(both);
         }
         ArrayList<Candidate> candidates = new ArrayList<>();
         if (input.previousState().isHorse()) {
             addHorseCandidates(candidates, input);
             return List.copyOf(candidates);
         }
-        addBranchCandidates(
-                candidates,
-                input,
-                descendRequested(input.previousState(), input)
-                        ? BedrockTravelInput.ScaffoldingVerticalBranch.DESCEND
-                        : BedrockTravelInput.ScaffoldingVerticalBranch.SOURCE);
+        addBranchCandidates(candidates, input, scaffoldingBranch(input));
+        if (mayJumpWhileDescending(input)) {
+            addBranchCandidates(
+                    candidates, input, BedrockTravelInput.ScaffoldingVerticalBranch.DESCEND_JUMPING);
+        }
         return List.copyOf(candidates);
+    }
+
+    private static List<Candidate> controlledCandidates(
+            Input input, Vec3d control, BedrockTravelInput.ScaffoldingVerticalBranch scaffolding) {
+        Candidate first = movementTick(input, control, scaffolding, 0, null);
+        int collected = first.movementResult().solidActorOrder();
+        if (collected == 0) return List.of(first);
+        ArrayList<Candidate> orders = new ArrayList<>(first.movementResult().solidActorOrders());
+        orders.add(first);
+        Vec3d nominalEnd = first.movementResult()
+                .predictedPosition()
+                .subtract(input.previousState().physicalFeetPosition());
+        for (int index = 1; index < first.movementResult().solidActorOrders(); index++) {
+            Candidate candidate = movementTick(
+                    input, control, scaffolding, BedrockSolidActorOrders.order(collected, index), nominalEnd);
+            if (realizesPositionState(candidate.movementResult())) orders.add(candidate);
+        }
+        return List.copyOf(orders);
     }
 
     /**
      * The descend control of the frame's input mode falls through scaffolding or powder snow whenever the row
-     * below the feet holds it, whatever else is held. Nothing else decides the branch, so there is one candidate.
+     * below the feet holds it, whatever else is held.
      */
-    private static boolean descendRequested(BedrockMovementState state, Input input) {
-        return input.intent().vertical().descendThroughBlock()
-                && state.climbableContact().descendAllowed();
+    private static BedrockTravelInput.ScaffoldingVerticalBranch scaffoldingBranch(Input input) {
+        BedrockMovementState state = input.previousState();
+        return !state.isVehicle()
+                        && input.intent().vertical().descendThroughBlock()
+                        && state.climbableContact().descendAllowed()
+                ? BedrockTravelInput.ScaffoldingVerticalBranch.DESCEND
+                : BedrockTravelInput.ScaffoldingVerticalBranch.SOURCE;
+    }
+
+    /**
+     * Whether a held jump may launch although the descend control is held: another block holds the box up beside the
+     * one it falls through. No capture tells whether the client launches there, so both moves are candidates.
+     */
+    private static boolean mayJumpWhileDescending(Input input) {
+        BedrockMovementState state = input.previousState();
+        if (scaffoldingBranch(input) != BedrockTravelInput.ScaffoldingVerticalBranch.DESCEND
+                || !input.frame().jumping()
+                || !state.collisionFlags().onGround()) return false;
+        BlockCollisionWorld world = input.snapshot().blockCollisionWorld();
+        WorldCollisionBox box = BedrockActorBox.create(
+                state.physicalFeetPosition(), state.playerDimensions(), world.coordinateFrame());
+        for (PlacedBlockCollision block : world.blocks()) {
+            if (descendThroughCollision(block)) continue;
+            for (WorldCollisionBox shape : block.collisionBoxes()) {
+                if (Math.abs(shape.maxY() - box.minY()) <= STANDING_DISTANCE && shape.overlapsXz(box)) return true;
+            }
+        }
+        return false;
     }
 
     private static void addHorseCandidates(List<Candidate> candidates, Input input) {

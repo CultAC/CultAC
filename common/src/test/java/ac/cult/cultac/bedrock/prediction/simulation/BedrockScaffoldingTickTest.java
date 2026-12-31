@@ -30,6 +30,7 @@ import ac.cult.cultac.bedrock.prediction.world.PlacedBlockCollision;
 import ac.cult.cultac.bedrock.prediction.world.PlacedBlockCollision.BlockContactBehavior;
 import ac.cult.cultac.bedrock.prediction.world.WorldContactState;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.Test;
@@ -91,6 +92,45 @@ public final class BedrockScaffoldingTickTest {
             var result = tick(inside(world, 66.0D, Vec3d.ZERO, false), sneak(1L, jumping), world, false);
             assertEquals(-STEP, moved(result).y(), 2.0E-6D);
         }
+    }
+
+    // Standing on top of a column with sneak and jump both held, the client descends 0.15 a tick (feet 89.0, 88.85,
+    // 88.7) and launches no jump, also at an edge over air. Jump alone launches, and so do both keys on a layer that
+    // hangs over air, which holds a sneaking player up.
+    @Test
+    public void sneakOnTopOfAColumnDescendsWithJumpHeld() {
+        BedrockMovementContext world = column(84, 88);
+        for (double x : new double[] {0.5D, 1.25D}) {
+            var state = standing(world, x, 89.0D);
+            for (int tick = 1; tick <= 2; tick++) {
+                assertEquals(Set.of(-15), rises(state, sneak(tick, true), world));
+                state = tick(state, sneak(tick, true), world, false).predictedState();
+            }
+            assertEquals(Set.of(42), rises(standing(world, x, 89.0D), sneak(1L, true).withSneak(false), world));
+        }
+
+        BedrockMovementContext hanging = layer(88, false);
+        assertEquals(Set.of(42), rises(standing(hanging, 0.5D, 89.0D), sneak(1L, true), hanging));
+    }
+
+    // No capture holds both keys where a solid block level with the column's top holds the box up too: the client may
+    // stay on the block, its descent stopped, or launch from it.
+    @Test
+    public void bothKeysOnABlockBesideTheColumnStayOrLaunch() {
+        List<PlacedBlockCollision> blocks =
+                new ArrayList<>(column(84, 88).worldState().blockCollisionWorld().blocks());
+        blocks.add(PlacedBlockCollision.manual(
+                new BlockPosition(1, 88, 0),
+                "minecraft:stone",
+                "minecraft:stone",
+                List.of(new WorldCollisionBox(1.0D, 88.0D, 0.0D, 2.0D, 89.0D, 1.0D))));
+        BedrockMovementContext world = context(blocks);
+        for (double x : new double[] {0.9D, 1.25D}) {
+            assertEquals(Set.of(0, 42), rises(standing(world, x, 89.0D), sneak(1L, true), world));
+            assertEquals(Set.of(0), rises(standing(world, x, 89.0D), sneak(1L, false), world));
+        }
+        // Off the column's reach nothing is fallen through.
+        assertEquals(Set.of(42), rises(standing(world, 1.5D, 89.0D), sneak(1L, true), world));
     }
 
     // A capture of a sneaking descent to the foot of a column: from feet 121.100474 the
@@ -170,6 +210,25 @@ public final class BedrockScaffoldingTickTest {
                 .movementResult();
     }
 
+    /** The rise of each move the client may make this tick, in hundredths of a block. */
+    private static Set<Integer> rises(BedrockMovementState state, Keys keys, BedrockMovementContext world) {
+        Set<Integer> rises = new HashSet<>();
+        for (var candidate : candidates(state, keys, world, false)) {
+            double rise = moved(candidate.movementResult()).y() * 100.0D;
+            assertEquals(Math.rint(rise), rise, 1.0E-3D);
+            rises.add((int) Math.rint(rise));
+        }
+        return rises;
+    }
+
+    private static BedrockMovementState standing(BedrockMovementContext world, double x, double feetY) {
+        Vec3d feet = new Vec3d(x, feetY, 0.5D);
+        var contact = BedrockClimbableContact.fromBlockWorld(world.worldState().blockCollisionWorld(), feet, 0.6D, 1.8D);
+        return BedrockMovementState.fromPhysicalFeet(
+                        feet, RESTING, BedrockInputFrame.idle(0L), BedrockCollisionFlags.ON_GROUND)
+                .withClimbableContact(contact);
+    }
+
     private static BedrockMovementState above(BedrockMovementContext world, double feetY, Vec3d velocity) {
         Vec3d feet = new Vec3d(0.5D, feetY, 0.5D);
         var contact = BedrockClimbableContact.fromBlockWorld(world.worldState().blockCollisionWorld(), feet, 0.6D, 1.8D);
@@ -198,21 +257,24 @@ public final class BedrockScaffoldingTickTest {
 
     private static BedrockMovementResult tick(
             BedrockMovementState state, Keys keys, BedrockMovementContext world, boolean handlesTeleport) {
+        return candidates(state, keys, world, handlesTeleport).getFirst().movementResult();
+    }
+
+    private static List<BedrockSimulation.Candidate> candidates(
+            BedrockMovementState state, Keys keys, BedrockMovementContext world, boolean handlesTeleport) {
         BedrockInputFrame frame = keys.frame();
         var snapshot = BedrockSnapshotResolver.forState(BedrockWorldSnapshot.fromContext(world), state, frame);
         return BedrockSimulation.candidates(new BedrockSimulation.Input(
-                        state,
-                        frame,
-                        frame.intent(),
-                        snapshot,
-                        true,
-                        BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
-                        BedrockMobJumpComponentState.DEFAULT,
-                        true,
-                        handlesTeleport,
-                        Vec3d.ZERO))
-                .getFirst()
-                .movementResult();
+                state,
+                frame,
+                frame.intent(),
+                snapshot,
+                true,
+                BedrockSimulation.DEFAULT_MAX_AUTO_STEP,
+                BedrockMobJumpComponentState.DEFAULT,
+                true,
+                handlesTeleport,
+                Vec3d.ZERO));
     }
 
     private static Keys sneak(long tick, boolean jump) {

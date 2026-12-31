@@ -49,7 +49,7 @@ public final class BedrockClimbMovement {
             return BedrockScaffoldingState.NONE;
         }
         return switch (scaffoldingVerticalBranch) {
-            case DESCEND -> BedrockScaffoldingState.DESCENDING;
+            case DESCEND, DESCEND_JUMPING -> BedrockScaffoldingState.DESCENDING;
             case SOURCE -> BedrockScaffoldingState.NONE;
         };
     }

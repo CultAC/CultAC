@@ -30,7 +30,11 @@ record BedrockMobJumpInput(
                 climb.climbable().ascending() || frameFacts.rawPowderSnowAtFeetAscendable(),
                 nonSwimmerSwimUp(liquidJumpContact),
                 liquidJumpContact.lavaSwimUpApplies(),
-                groundJumpRequest(input, frameFacts, inWater, inLava));
+                groundJumpRequest(input, frameFacts, inWater, inLava)
+                        // On top of the block it falls through, a held jump launches nothing either.
+                        && (!BedrockScaffoldingAction.resolve(climb).active()
+                                || input.scaffoldingVerticalBranch()
+                                        == BedrockTravelInput.ScaffoldingVerticalBranch.DESCEND_JUMPING));
     }
 
     private static boolean groundJumpRequest(
