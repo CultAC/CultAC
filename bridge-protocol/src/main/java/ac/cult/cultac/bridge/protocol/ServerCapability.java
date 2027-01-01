@@ -23,8 +23,12 @@ public enum ServerCapability {
     APOLLO_MODS(13),
     /** Sends BACKEND_NAME with the player's profile name on the backend, after READY and whenever it changes. */
     BACKEND_NAME(14),
-    /** The backend's config marks it as a lobby, where the proxy does not simulate, check or record players. */
-    LOBBY(16);
+    /** {@link #SERVER_CHECKS_OFF} and {@link #CLOUD_CHECKS_OFF} at once, for proxies that know neither. */
+    LOBBY(16),
+    /** The backend's config turns CultAC's own checks off for the players there. */
+    SERVER_CHECKS_OFF(17),
+    /** The backend's config keeps its players out of the cloud capture. */
+    CLOUD_CHECKS_OFF(18);
     // Bit 15 and bridge message type 0x29 (41) are taken by builds 450-451; never reuse them.
 
     private final int bit;

@@ -230,9 +230,12 @@ public class Check extends CultProcessor implements AbstractCheck {
      */
     protected void onResume() {}
 
-    /** The player leaves a lobby server, where the check's handlers did not run. On the player's packet owner. */
-    public final void lobbyLeft() {
-        if (runs) onResume();
+    /**
+     * The player leaves a server whose companion turned CultAC's checks off. {@code modelStopped}: even the checks that
+     * ran there missed packets. On the player's packet owner.
+     */
+    public final void serverLeft(boolean modelStopped) {
+        if (runs && (modelStopped || !runsInLobby)) onResume();
     }
 
     /** Whether punishments.yml lets the check record flags: a group holds it, or {@value #SKIP_UNHELD_KEY} is off. */
@@ -289,13 +292,13 @@ public class Check extends CultProcessor implements AbstractCheck {
      * and the permissions.
      */
     public boolean mayModifyPackets() {
-        return !cloudVerboseOnly && !switchedOff && !player.isObserveOnly();
+        return !cloudVerboseOnly && !switchedOff && !observes();
     }
 
     public boolean shouldModifyPackets() {
         return isEnabled()
                 && !cloudVerboseOnly
-                && !player.isObserveOnly()
+                && !observes()
                 && !player.isDisabled()
                 && !player.noModifyPacketPermission
                 && !noModifyPacketPermission
@@ -303,9 +306,14 @@ public class Check extends CultProcessor implements AbstractCheck {
                 && !rideUntracked();
     }
 
-    /** Whether the player is on a lobby server, where only a {@link RunsInLobby} check has all its evidence. */
-    private boolean stoppedInLobby() {
-        return !runsInLobby && player.inLobby();
+    /** Whether the server's companion turned CultAC's checks off for the player, and with them this one. */
+    private boolean stoppedByServer() {
+        return !runsInLobby && (player.inLobby() || player.serverChecksOff());
+    }
+
+    /** Whether the check leaves the player's packets alone: a {@link RunsInLobby} one acts where others observe. */
+    private boolean observes() {
+        return runsInLobby ? player.isSetToObserve() : player.isObserveOnly();
     }
 
     /** Whether the check reads the player's ride, which goes over a display nothing tracks: see {@link ReadsRide}. */
@@ -424,8 +432,8 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     /**
      * Whether a flag of this check reaches its consumers: false while {@value #SKIP_UNHELD_KEY} is on and no
-     * punishments.yml group holds it, the player is disabled or exempt from it, the check is switched off or stopped on
-     * the player's lobby server, or it is on trial.
+     * punishments.yml group holds it, the player is disabled or exempt from it, the check is switched off or stopped by
+     * the player's server, or it is on trial.
      */
     public final boolean canRecordFlags() {
         return !cloudVerboseOnly && records() && flagsApply();
@@ -433,7 +441,7 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     protected final boolean flagsApply() {
         return !switchedOff
-                && !stoppedInLobby()
+                && !stoppedByServer()
                 && !player.isDisabled()
                 && (!experimental || player.isExperimentalChecks())
                 && !exemptPermission
@@ -448,7 +456,7 @@ public class Check extends CultProcessor implements AbstractCheck {
     private boolean observeFlag(@NotNull Supplier<String> verbose) {
         PlayerObserver observer = player.observer;
         if (observer == null || switchedOff || player.isDisabled() || exemptPermission || rideUntracked()) return false;
-        if (stoppedInLobby()) return false;
+        if (stoppedByServer()) return false;
         observer.flagged(this, ++observedViolations, verbose);
         return false;
     }
@@ -630,7 +638,7 @@ public class Check extends CultProcessor implements AbstractCheck {
     public void onReload(@NotNull ConfigManager config) {}
 
     public boolean alert(@NotNull Supplier<String> verbose) {
-        if (switchedOff || cloudVerboseOnly) return false;
+        if (switchedOff || cloudVerboseOnly || stoppedByServer()) return false;
         return player.punishmentManager.handleAlert(player, memoize(Objects.requireNonNull(verbose, "verbose")), this);
     }
 

@@ -30,7 +30,7 @@ public class PacketPluginMessage {
         // kick if they do not have a proxy configured OR they have ViaVersion installed on the backend
         if (CommonCultArguments.KICK_ON_VIA_PROXY
                 && !(player != null
-                        ? player.isObserveOnly()
+                        ? player.isSetToObserve()
                         : CultAPI.INSTANCE.getConfigManager().isObserveOnly())
                 && (!usingProxy || ViaVersionUtil.isAvailable())) {
 

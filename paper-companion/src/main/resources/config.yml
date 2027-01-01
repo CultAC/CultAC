@@ -1,7 +1,11 @@
 # Empty uses Paper's proxies.velocity.secret.
 # Otherwise use a long random value (at least 32 characters), the same as bridge.secret on the proxy.
 secret: ""
-# Set to true on a lobby server: the proxy then runs only its crash and exploit protection for players here.
-lobby: false
+# Turns off CultAC's own checks on the proxy for players here: no flags, alerts, setbacks or punishments from them. The
+# protection against crash and exploit packets stays on. While the cloud records the players here this saves little CPU,
+# as the recordings need the simulation; the full saving comes with both settings on.
+disable-server-checks: false
+# Keeps players here out of the cloud capture, so the cloud checks see nothing of them.
+disable-cloud-checks: false
 debug: false
 command-aliases: [cult, cultac, grim, grimac]

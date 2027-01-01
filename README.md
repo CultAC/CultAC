@@ -78,7 +78,8 @@ migration schema names remain unchanged for compatibility.
 CultAC can upload captured play to an intake service for analysis. The upload is off until configured;
 [Cloud upload](docs/cloud-upload.md) says what it sends, how to configure it and what it costs.
 
-On a Velocity proxy, the companion's `lobby: true` turns off checks and simulation for players on its server;
+On a Velocity proxy, the companion's `disable-server-checks: true` turns off CultAC's own checks for players on its
+server and `disable-cloud-checks: true` keeps them out of the cloud upload; both together also end their simulation.
 [Lobby servers](docs/lobby-servers.md) says what stops and what keeps running.
 
 Set `observe-only: true` in `config.yml` to flag and alert without changing gameplay: no kicks of CultAC's own, no

@@ -43,8 +43,7 @@ public class CrashD extends Check implements CheckListener {
 
         if (type == MenuType.LECTERN && windowId > 0 && windowId == lecternId) {
             if (flag(V.write(verbose()).uint(clickType).sint(button))) {
-                event.setCancelled(true);
-                player.onPacketCancel();
+                player.withholdHarmful(event);
             }
         }
     }

@@ -55,8 +55,7 @@ public class ChatD extends ChatMessageCheck {
                                 .str(command ? ChatText.command(text) : ChatText.message(text)),
                         () -> ChatText.uploaded(text, command))
                 && shouldModifyPackets()) {
-            event.setCancelled(true);
-            player.onPacketCancel();
+            player.withholdHarmful(event);
         }
     }
 

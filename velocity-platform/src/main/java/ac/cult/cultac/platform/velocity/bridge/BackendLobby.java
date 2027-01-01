@@ -10,7 +10,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import org.jetbrains.annotations.Nullable;
 
-/** Puts a player in {@link LobbyMode} when the companion of the backend they are on says that it is a lobby. */
+/** Tells a player's {@link LobbyMode} what the companion of the backend they are on turns off. */
 public final class BackendLobby implements BridgeMessageListener {
     private final BridgeSessions sessions;
     private final Function<UUID, @Nullable CultConnection> connections;
@@ -22,13 +22,18 @@ public final class BackendLobby implements BridgeMessageListener {
 
     @Override
     public void onReady(BridgeSession session) {
-        if (!session.has(ServerCapability.LOBBY)) return;
+        boolean lobby = session.has(ServerCapability.LOBBY);
+        boolean checksOff = lobby || session.has(ServerCapability.SERVER_CHECKS_OFF);
+        boolean cloudOff = lobby || session.has(ServerCapability.CLOUD_CHECKS_OFF);
+        if (!checksOff && !cloudOff) return;
         CultConnection connection = connections.apply(session.playerId());
         if (connection == null) return;
         connection.execute(() -> {
             // A play login or a reconfiguration closes the session of the backend it takes the client from.
-            if (session.isReady() && sessions.current(session.playerId()) == session)
-                connection.lobby().announced();
+            if (!session.isReady() || sessions.current(session.playerId()) != session) return;
+            if (checksOff && cloudOff) connection.lobby().announced();
+            else if (checksOff) connection.lobby().serverChecksOffAnnounced();
+            else connection.lobby().cloudOffAnnounced();
         });
     }
 }

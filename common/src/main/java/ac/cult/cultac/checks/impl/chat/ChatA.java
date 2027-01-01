@@ -28,8 +28,7 @@ public class ChatA extends Check implements CheckListener {
         String text = packet.command();
         if (text.equals("/") || text.trim().isEmpty()) {
             if (flag() && shouldModifyPackets()) {
-                event.setCancelled(true);
-                player.onPacketCancel();
+                player.withholdHarmful(event);
             }
         }
     }

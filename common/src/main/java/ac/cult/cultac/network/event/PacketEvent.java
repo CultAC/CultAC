@@ -18,6 +18,7 @@ public abstract class PacketEvent<R> {
     private R packet;
     private boolean cancelled;
     private boolean cancelledFinally;
+    private boolean replacedFinally;
 
     protected PacketEvent(User user, ConnectionPhase phase, PacketType<R> type, R packet) {
         this.user = user;
@@ -35,6 +36,7 @@ public abstract class PacketEvent<R> {
         this.original = this.packet = type.recordClass().cast(Objects.requireNonNull(packet));
         cancelled = false;
         cancelledFinally = false;
+        replacedFinally = false;
     }
 
     /** Drops the user and packets of an event nothing dispatches or holds any more, until it is restarted. */
@@ -75,6 +77,11 @@ public abstract class PacketEvent<R> {
         return cancelled;
     }
 
+    /** Whether a handler cancelled or replaced the packet for good. */
+    public boolean isFinal() {
+        return cancelledFinally || replacedFinally;
+    }
+
     public boolean isReplaced() {
         return packet != original;
     }
@@ -99,6 +106,12 @@ public abstract class PacketEvent<R> {
         packet = checked;
     }
 
+    /** Replaces the packet for good: the codec never sends the original in its place, unless the dispatch fails. */
+    public void replaceFinally(R replacement) {
+        replace(replacement);
+        replacedFinally = true;
+    }
+
     /** The play login gives the client its level; without it the client could never be sent CultAC's packets again. */
     private void requireCancellable() {
         requireEditable();
@@ -114,5 +127,6 @@ public abstract class PacketEvent<R> {
     public void discardChanges() {
         packet = original;
         cancelled = cancelledFinally;
+        replacedFinally = false;
     }
 }

@@ -11,6 +11,7 @@ import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Record;
 import ac.cult.cultac.cloud.intake.v3.Verdict;
 import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
+import ac.cult.cultac.network.LobbyMode;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
@@ -201,7 +202,7 @@ class CloudCaptureUncapturedTest {
             startConfiguration(fixture);
             login(fixture, "lobby", 9);
             inLobby(fixture, true);
-            CloudCapture.lobbyEntered(fixture.player);
+            CloudCapture.off(fixture.player);
             assertEquals(0, reads(fixture), "no tap reads a packet of a lobby");
             ticks(fixture, 1, 3);
             binder.bind(1, "lobby");
@@ -217,6 +218,42 @@ class CloudCaptureUncapturedTest {
             game.captureAll(fixture.player.getUniqueId());
             ticks(fixture, 4, 1);
             assertEquals(List.of(0, 4), held(fixture, game));
+        }
+    }
+
+    @Test
+    void aCompanionKeepsItsPlayersOutUntilTheirNextLogin() {
+        try (CaptureFixture fixture = fixture()) {
+            LobbyMode lobby = fixture.player.user.getCultConnection().lobby();
+            login(fixture, "hub", 7);
+            binder.bind(0, "hub");
+            fixture.channel.runPendingTasks();
+            FakeUplink hub = fixture.uplinks.socket("hub");
+            hub.captureAll(fixture.player.getUniqueId());
+            ticks(fixture, 0, 1);
+            lobby.cloudOffAnnounced();
+            CloudCapture.off(fixture.player);
+            assertTrue(lobby.cloudOff());
+            assertFalse(lobby.active());
+            assertEquals(IntakeMessage.KindCase.LEAVE, hub.kinds().getLast());
+            int sent = hub.kinds().size();
+
+            assertEquals(0, reads(fixture), "no tap reads a packet there");
+            ticks(fixture, 1, 3);
+            CloudCapture.reconfigure(fixture.player);
+            fixture.channel.runPendingTasks();
+            assertEquals(0, reads(fixture), "a reload starts no capture there");
+            assertEquals(sent, hub.kinds().size());
+
+            startConfiguration(fixture);
+            login(fixture, "game", 9);
+            assertTrue(reads(fixture) > 0, "the next login is captured before any companion speaks");
+            binder.bind(1, "game");
+            fixture.channel.runPendingTasks();
+            FakeUplink game = fixture.uplinks.socket("game");
+            game.captureAll(fixture.player.getUniqueId());
+            ticks(fixture, 4, 1);
+            assertEquals(List.of(4), held(fixture, game));
         }
     }
 

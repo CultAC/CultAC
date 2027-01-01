@@ -383,6 +383,7 @@ class NetSettingsTest {
             doReturn(List.of(probe)).when(player).getChecks();
             doCallRealMethod().when(player).applyNetworkSettings();
             doCallRealMethod().when(player).isObserveOnly();
+            doCallRealMethod().when(player).isSetToObserve();
             doCallRealMethod().when(player).isPunishmentsPaused();
             doCallRealMethod().when(player).isPunishmentsUndecided();
             doCallRealMethod().when(player).lastServer();

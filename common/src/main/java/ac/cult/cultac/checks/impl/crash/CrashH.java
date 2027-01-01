@@ -34,23 +34,20 @@ public class CrashH extends Check implements CheckListener {
         final boolean lobby = player.inLobby();
         if (length > (lobby || player.canUseGameMasterBlocks() ? 32500 : 256)) {
             if (shouldModifyPackets()) {
-                event.setCancelled(true);
-                player.onPacketCancel();
+                player.withholdHarmful(event);
             }
             flag(V.write(verbose()).bool(true).sint(length));
             return;
         }
         if (lobby && length > 256 && shouldModifyPackets()) {
-            event.setCancelled(true);
-            player.onPacketCancel();
+            player.withholdHarmful(event);
             return;
         }
         // paper's patch
         final int index;
         if (length > 64 && ((index = text.indexOf(' ')) == -1 || index >= 64)) {
             if (shouldModifyPackets()) {
-                event.setCancelled(true);
-                player.onPacketCancel();
+                player.withholdHarmful(event);
             }
             flag(V.write(verbose()).bool(false).sint(length));
         }

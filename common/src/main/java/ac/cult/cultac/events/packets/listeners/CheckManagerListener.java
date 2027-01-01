@@ -169,7 +169,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
 
     // In observe-only the codec forwards a cancelled packet unchanged, so the server applies it.
     private static boolean reachesServer(PacketReceiveEvent<?> event, CultPlayer player) {
-        return !event.isCancelled() || player.isObserveOnly();
+        return !event.isCancelled() || player.forwardsOriginal(event);
     }
 
     // The server drops this sequenced action without acknowledging it; withheld, it is answered like any other.

@@ -10,12 +10,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.RunsInLobby;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsC;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsG;
 import ac.cult.cultac.checks.impl.chat.ChatA;
 import ac.cult.cultac.checks.impl.chat.ChatB;
+import ac.cult.cultac.checks.impl.chat.ChatD;
 import ac.cult.cultac.checks.impl.crash.CrashA;
 import ac.cult.cultac.checks.impl.crash.CrashC;
+import ac.cult.cultac.checks.impl.crash.CrashD;
 import ac.cult.cultac.checks.impl.crash.CrashE;
 import ac.cult.cultac.checks.impl.crash.CrashF;
 import ac.cult.cultac.checks.impl.crash.CrashG;
@@ -26,8 +29,11 @@ import ac.cult.cultac.checks.impl.exploit.ExploitB;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.cloud.CaptureTap;
+import ac.cult.cultac.cloud.intake.v3.Verdict;
 import ac.cult.cultac.events.packets.listeners.LobbyListener;
 import ac.cult.cultac.manager.init.start.PacketManager;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -57,10 +63,12 @@ import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import io.netty.util.ReferenceCountUtil;
 import java.lang.management.ManagementFactory;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -216,15 +224,20 @@ class LobbyModeTest {
 
         /** Whether the backend received {@code frame}. */
         boolean send(ByteBuf frame) {
+            return !received(frame).isEmpty();
+        }
+
+        /** The bytes the backend received for {@code frame}, in hex. */
+        List<String> received(ByteBuf frame) {
             f.fixture.channel.writeInbound(frame);
             f.fixture.channel.runPendingTasks();
-            boolean reached = false;
+            List<String> received = new ArrayList<>();
             Object read;
             while ((read = f.fixture.channel.readInbound()) != null) {
+                received.add(ByteBufUtil.hexDump((ByteBuf) read));
                 ReferenceCountUtil.release(read);
-                reached = true;
             }
-            return reached;
+            return received;
         }
 
         boolean move(Vec3 to, boolean onGround) {
@@ -524,6 +537,355 @@ class LobbyModeTest {
             seen.add(n.violations().toString());
             n.player.checkManager.allChecks.values().forEach(check -> check.violations = 0);
             seen.addAll(play(n));
+        }
+    }
+
+    /** The client is on {@code server}, whose companion turned only CultAC's checks off, and the cloud captures it. */
+    private static void checksOff(Network n, CaptureTap cloud, String server) {
+        cloud.server(server);
+        n.switchTo(server);
+        cloud.captureAll();
+        n.lobby.serverChecksOffAnnounced();
+        n.tickEnd();
+        assertTrue(n.lobby.checksOff());
+        assertFalse(n.lobby.active());
+        assertFalse(n.lobby.waiting());
+    }
+
+    @Test
+    void withTheServersChecksOffTheCloudStillRecordsAPlayerNobodyFlags() throws Exception {
+        try (var n = new Network();
+                var cloud = new CaptureTap(n.player, "start")) {
+            checksOff(n, cloud, "hub");
+            n.settle();
+            n.pings = 0;
+            Vec3 at = GROUND;
+            for (int i = 0; i < 20; i++) {
+                at = at.add(new Vec3(3, 2, 0));
+                assertTrue(n.move(at, i % 2 == 0), "every move reaches the server");
+                n.tickEnd();
+                n.poll();
+                assertFalse(n.player.getSetbackTeleportUtil().awaitsClient(), "nobody is set back there");
+            }
+            for (var check : n.player.checkManager.allChecks.values()) {
+                boolean stays = check.getClass().isAnnotationPresent(RunsInLobby.class);
+                assertEquals(stays, check.flag(), check.getCheckName());
+            }
+            n.player.checkManager.allChecks.values().forEach(check -> check.violations = 0);
+            assertTrue(n.pings > 0, "the cloud's records need the client's answers");
+            n.tickEnd();
+            var verdicts = cloud.verdicts("hub");
+            assertTrue(verdicts.size() >= 20, verdicts.size() + " verdicts");
+            n.switchTo("game");
+            assertFalse(n.lobby.checksOff());
+            assertTrue(n.player.checkManager.getCheck(BadPacketsC.class).flag());
+        }
+    }
+
+    /** What the cloud reads of a client is the same whether the server's own checks are on or off. */
+    @Test
+    void theCloudGetsTheSameRecordsWithTheServersChecksOff() throws Exception {
+        List<Verdict> on = new ArrayList<>();
+        List<Verdict> off = new ArrayList<>();
+        for (boolean checked : new boolean[] {true, false}) {
+            try (var n = new Network();
+                    var cloud = new CaptureTap(n.player, "start")) {
+                if (checked) {
+                    cloud.server("hub");
+                    n.switchTo("hub");
+                    cloud.captureAll();
+                    n.tickEnd();
+                } else checksOff(n, cloud, "hub");
+                n.settle();
+                Vec3 at = GROUND.add(new Vec3(0, 2, 0));
+                double fall = -0.0784000015258789;
+                n.f.place(at, new Vec3(0, fall, 0));
+                for (int i = 0; i < 6; i++) {
+                    at = at.add(new Vec3(0, fall, 0));
+                    fall = (fall - 0.08) * (double) 0.98F;
+                    n.fly(at);
+                }
+                assertEquals(Map.of(), n.violations());
+                (checked ? on : off).addAll(cloud.verdicts("hub"));
+            }
+        }
+        assertFalse(on.isEmpty());
+        assertEquals(on, off);
+    }
+
+    @Test
+    void crashPacketsAreStoppedWhereOnlyTheServersChecksAreOff() throws Exception {
+        try (var n = new Network();
+                var cloud = new CaptureTap(n.player, "start")) {
+            checksOff(n, cloud, "hub");
+            n.settle();
+            for (Class<? extends Check> check : List.of(
+                    CrashA.class, CrashC.class, CrashG.class, CrashH.class, ExploitA.class, ChatB.class))
+                n.player.checkManager.getCheck(check).setEnabled(true);
+            assertFalse(n.move(new Vec3(Double.NaN, 64, 0), true));
+            n.assertFlagged(CrashC.class, 1);
+            assertFalse(n.move(new Vec3(1e9, 64, 0), true));
+            n.assertFlagged(CrashA.class, 1);
+            ByteBuf use = n.f.fixture.id(ServerboundPackets.USE_ITEM, "use_item");
+            Wire.writeVarInt(use, 0);
+            Wire.writeVarInt(use, -1);
+            assertFalse(n.send(use.writeFloat(0).writeFloat(0)));
+            n.assertFlagged(CrashG.class, 1);
+            for (int sequence : new int[] {-1, 5}) {
+                boolean passes = sequence >= 0;
+                ByteBuf dig = n.f.fixture.id(ServerboundPackets.PLAYER_ACTION, "player_action");
+                Wire.writeVarInt(dig, 0);
+                dig.writeLong(0).writeByte(1);
+                Wire.writeVarInt(dig, sequence);
+                assertEquals(passes, n.send(dig), "a dig with sequence " + sequence);
+                n.assertFlagged(CrashG.class, 2);
+            }
+            for (int sequence : new int[] {-1, 6}) {
+                boolean passes = sequence >= 0;
+                ByteBuf on = n.f.fixture.id(ServerboundPackets.USE_ITEM_ON, "use_item_on");
+                Wire.writeVarInt(on, 0);
+                on.writeLong(0);
+                Wire.writeVarInt(on, 1);
+                on.writeFloat(0.5F).writeFloat(1).writeFloat(0.5F).writeBoolean(false).writeBoolean(false);
+                Wire.writeVarInt(on, sequence);
+                assertEquals(passes, n.send(on), "a use-on with sequence " + sequence);
+            }
+            ByteBuf rename = n.f.fixture.id(ServerboundPackets.RENAME_ITEM, "rename_item");
+            Wire.writeString(rename, "a".repeat(51), 32767);
+            assertFalse(n.send(rename));
+            n.assertFlagged(ExploitA.class, 1);
+            ByteBuf command = n.f.fixture.id(ServerboundPackets.CHAT_COMMAND, "chat_command");
+            Wire.writeString(command, "a ", 32767);
+            assertFalse(n.send(command));
+            n.assertFlagged(ChatB.class, 1);
+            assertTrue(n.lobby.checksOff());
+        }
+    }
+
+    private static ByteBuf varInts(ByteBuf frame, int... values) {
+        for (int value : values) Wire.writeVarInt(frame, value);
+        return frame;
+    }
+
+    private static ByteBuf clientInformation(Network n, int viewDistance, int chatVisibility) {
+        ByteBuf frame = n.f.fixture.id(ServerboundPackets.CLIENT_INFORMATION, "client_information");
+        Wire.writeString(frame, "en_us", 32767);
+        varInts(frame.writeByte(viewDistance), chatVisibility).writeBoolean(true).writeByte(0);
+        return varInts(varInts(frame, 1).writeBoolean(false).writeBoolean(true), 0);
+    }
+
+    private static ByteBuf click(Network n, int window, int slot, int mode) {
+        ByteBuf frame = varInts(n.f.fixture.id(containerClick(n), "container_click"), window, 0);
+        return varInts(frame.writeShort(slot).writeByte(0), mode, 0).writeBoolean(false);
+    }
+
+    /** The kept checks {@link #crashPacketsAreStoppedWhereOnlyTheServersChecksAreOff} sends nothing for. */
+    @Test
+    void theOtherKeptChecksActOnTheWireWhereOnlyTheServersChecksAreOff() throws Exception {
+        try (var n = new Network();
+                var cloud = new CaptureTap(n.player, "start")) {
+            checksOff(n, cloud, "hub");
+            n.settle();
+            n.player.checkManager.allChecks.values().forEach(check -> check.setEnabled(true));
+
+            var corrected = List.of(ByteBufUtil.hexDump(clientInformation(n, 2, 0)));
+            assertEquals(corrected, n.received(clientInformation(n, 0, 0)));
+            n.assertFlagged(CrashE.class, 1);
+
+            assertFalse(n.send(click(n, 0, -1, 2)));
+            n.assertFlagged(CrashF.class, 1);
+
+            ByteBuf lectern = varInts(
+                    n.f.fixture.id(ClientboundPackets.OPEN_SCREEN, "open_screen"),
+                    5,
+                    ModelRegistryNamesState.defaults().id("minecraft:menu", "minecraft:lectern"));
+            n.write(lectern.writeByte(8).writeShort(1).writeByte('a'));
+            assertFalse(n.send(click(n, 5, 0, 0)));
+            n.assertFlagged(CrashD.class, 1);
+
+            ByteBuf book = varInts(n.f.fixture.id(ServerboundPackets.EDIT_BOOK, "edit_book"), 0, 1);
+            Wire.writeString(book, "a", 32767);
+            assertFalse(n.send(book.writeBoolean(false)), "an edit without a book in hand");
+            n.assertFlagged(ExploitB.class, 1);
+
+            ByteBuf suggestion = n.f.fixture.id(ServerboundPackets.COMMAND_SUGGESTION, "command_suggestion");
+            varInts(suggestion, 1);
+            Wire.writeString(suggestion, "/", 32767);
+            assertFalse(n.send(suggestion));
+            n.assertFlagged(ChatA.class, 1);
+
+            ByteBuf channels = n.f.fixture.id(ServerboundPackets.CUSTOM_PAYLOAD, "custom_payload");
+            Wire.writeString(channels, "minecraft:register", 32767);
+            assertFalse(n.send(channels.writeBytes(new byte[32767])), "a channel list no server takes");
+
+            assertTrue(n.send(clientInformation(n, 10, 2)));
+            ByteBuf command = n.f.fixture.id(ServerboundPackets.CHAT_COMMAND, "chat_command");
+            Wire.writeString(command, "w someone hello", 32767);
+            assertFalse(n.send(command));
+            n.assertFlagged(ChatD.class, 1);
+        }
+    }
+
+    /** A check that ran on the server saw every packet there, so it starts nothing over on the next one. */
+    @Test
+    void aBookOpenedAfterAServerWithItsChecksOffIsJudgedAtOnce() throws Exception {
+        try (var n = new Network("lobby");
+                var cloud = new CaptureTap(n.player, "start")) {
+            Field unseen = ExploitB.class.getDeclaredField("openingUnseen");
+            unseen.setAccessible(true);
+            var check = n.player.checkManager.getListener(ExploitB.class);
+            checksOff(n, cloud, "hub");
+            n.switchTo("game");
+            assertFalse(unseen.getBoolean(check));
+            n.switchTo("lobby");
+            n.switchTo("game");
+            assertTrue(unseen.getBoolean(check));
+        }
+    }
+
+    /** Observe-only, set for the network, outranks the protection: it forwards every packet as it is. */
+    @Test
+    void anObservedPlayersCrashPacketsPassWithTheServersChecksOffToo() throws Exception {
+        try (var n = new Network();
+                var cloud = new CaptureTap(n.player, "start")) {
+            JavaTickFixture.setField(CultPlayer.class, n.player, "observeOnlySet", true);
+            checksOff(n, cloud, "hub");
+            assertTrue(n.move(new Vec3(1e9, 64, 0), true));
+        }
+    }
+
+    @Test
+    void theNextServerIsJudgedAsWithoutTheServerWhoseChecksAreOff() throws Exception {
+        List<String> direct;
+        try (var n = new Network()) {
+            n.switchTo("game");
+            direct = play(n);
+        }
+        try (var n = new Network("lobby");
+                var cloud = new CaptureTap(n.player, "start")) {
+            for (int visit = 0; visit < 3; visit++) {
+                checksOff(n, cloud, "hub");
+                n.settle();
+                for (int i = 0; i < 30; i++) n.tick(new Vec3(i * 5, 90, i), false);
+                n.startSwitch();
+                assertFalse(n.lobby.checksOff(), "a reconfiguration turns the checks on");
+                if (visit == 1) {
+                    n.finishSwitch("lobby");
+                    n.lobby.announced();
+                    n.tickEnd();
+                    assertTrue(n.lobby.active());
+                    n.startSwitch();
+                }
+                cloud.server("game");
+                n.finishSwitch("game");
+                n.tickEnd();
+                assertFalse(n.player.isObserveOnly());
+                assertEquals(Map.of(), n.violations());
+                assertEquals(direct, play(n), "visit " + visit);
+                n.player.checkManager.allChecks.values().forEach(check -> check.violations = 0);
+            }
+        }
+    }
+
+    @Test
+    void withoutTheCloudAServerWithItsChecksOffSimulatesNobody() throws Exception {
+        try (var n = new Network()) {
+            n.switchTo("hub");
+            n.lobby.serverChecksOffAnnounced();
+            n.tickEnd();
+            assertTrue(n.lobby.active());
+            n.switchTo("game");
+            assertFalse(n.lobby.active());
+            assertFalse(n.lobby.waiting());
+        }
+        try (var n = new Network();
+                var cloud = new CaptureTap(n.player, "start")) {
+            cloud.uncaptured("hub");
+            cloud.server("hub");
+            n.switchTo("hub");
+            n.lobby.serverChecksOffAnnounced();
+            n.tickEnd();
+            assertTrue(n.lobby.active(), "cloud.uncaptured-servers keeps the server out");
+
+            cloud.uncaptured();
+            checksOff(n, cloud, "other");
+            cloud.enabled(false);
+            n.poll();
+            n.tickEnd();
+            assertTrue(n.lobby.active(), "the upload was turned off");
+            assertFalse(n.lobby.checksOff());
+            n.switchTo("game");
+            assertFalse(n.lobby.active());
+            assertFalse(n.player.isObserveOnly());
+        }
+    }
+
+    @Test
+    void aSetbackInFlightHoldsTheChecksOn() throws Exception {
+        try (var n = new Network();
+                var cloud = new CaptureTap(n.player, "start")) {
+            cloud.server("hub");
+            n.switchTo("hub");
+            n.settle();
+            for (int i = 0; i < 3; i++) n.tick(GROUND, true);
+            n.answers = false;
+            n.tick(GROUND.add(new Vec3(0, 5, 0)), false);
+            assertTrue(n.player.getSetbackTeleportUtil().awaitsClient(), "the move was set back");
+            n.lobby.serverChecksOffAnnounced();
+            n.poll();
+            n.tickEnd();
+            assertFalse(n.lobby.checksOff());
+            assertTrue(n.lobby.waiting());
+        }
+    }
+
+    @Test
+    void aBedrockPlayerKeepsTheChecksAServerTurnedOff() throws Exception {
+        try (var n = new Network()) {
+            n.player.movementPlatform = MovementPlatform.BEDROCK;
+            n.switchTo("hub");
+            n.lobby.serverChecksOffAnnounced();
+            n.tickEnd();
+            assertFalse(n.lobby.checksOff());
+            assertFalse(n.lobby.active());
+        }
+    }
+
+    /** A server that only turned the cloud off checks as any other, and no state of it reaches the next. */
+    @Test
+    void aServerWithOnlyTheCloudOffIsCheckedInFull() throws Exception {
+        List<String> direct;
+        try (var n = new Network()) {
+            n.switchTo("game");
+            direct = play(n);
+        }
+        try (var n = new Network("lobby")) {
+            for (String server : List.of("quiet", "lobby", "quiet", "game")) {
+                n.switchTo(server);
+                if (server.equals("quiet")) {
+                    n.lobby.cloudOffAnnounced();
+                    n.tickEnd();
+                }
+                assertEquals(server.equals("quiet"), n.lobby.cloudOff(), server);
+                assertEquals(server.equals("lobby"), n.lobby.active(), server);
+                assertFalse(n.lobby.waiting());
+                if (!server.equals("lobby")) assertEquals(direct, play(n), server);
+                n.player.checkManager.allChecks.values().forEach(check -> check.violations = 0);
+            }
+            n.startSwitch();
+            assertFalse(n.lobby.cloudOff());
+        }
+    }
+
+    @Test
+    void aCompanionSpeaksForNobodyBetweenTwoServers() throws Exception {
+        try (var n = new Network()) {
+            n.switchTo("game");
+            n.startSwitch();
+            n.lobby.cloudOffAnnounced();
+            n.lobby.announced();
+            assertFalse(n.lobby.cloudOff());
+            assertFalse(n.lobby.waiting());
         }
     }
 
