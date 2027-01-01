@@ -999,7 +999,8 @@ public class CompensatedEntities {
             int id = current == playerEntity ? player.entityID : current.getEntityId();
             if (vehicles.ridingChangeUnanswered(id)) return false;
             PacketEntity vehicle = current.getRiding();
-            if (vehicle != null && EntityTypeUtil.refusesPassengers(vehicle.type)) return false;
+            if (vehicle != null && EntityTypeUtil.mayRefusePassengers(vehicle.type, player.getClientVersion()))
+                return false;
         }
         return true;
     }

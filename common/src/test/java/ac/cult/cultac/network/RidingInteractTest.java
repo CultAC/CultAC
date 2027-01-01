@@ -35,6 +35,7 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
+import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import com.google.gson.JsonParser;
@@ -442,6 +443,29 @@ class RidingInteractTest {
                 assertFalse(setup.route(MOUNT, InteractAction.ATTACK).isCancelled(), vehicle);
             }
         }
+    }
+
+    /**
+     * Creaking#couldAcceptPassenger fails for a heart-bound creaking from 1.21.4 through 1.21.10, and its home position
+     * is not tracked: a creaking is judged only where every creaking accepts a rider.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("creakingPairings")
+    void aCreakingThatMayBeHeartBoundIsNotJudged(Pairing pairing) throws Exception {
+        boolean mayRefuse = pairing.client().isOlderThan(ClientVersion.V_1_21_11);
+        assertEquals(mayRefuse, EntityTypeUtil.mayRefusePassengers(type("creaking"), pairing.client()));
+        try (var setup = new Setup(pairing)) {
+            setup.ride(type("creaking"), 1);
+            assertEquals(!mayRefuse, setup.route(MOUNT, InteractAction.ATTACK).isCancelled());
+        }
+    }
+
+    static Stream<Pairing> creakingPairings() {
+        return Stream.of(
+                new Pairing(ProtocolVersion.V1_21_4, ClientVersion.V_1_21_4),
+                new Pairing(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9),
+                new Pairing(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
+                new Pairing(ProtocolVersion.V26_3, ClientVersion.V_26_3));
     }
 
     /** R-15: entities whose box may hold the eye, each letting the ray continue to the boat. */
