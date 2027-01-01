@@ -1236,11 +1236,19 @@ public class CompensatedWorld {
     }
 
     /**
-     * A predicted use wrote a crop at {@code pos}. Its CropBlock#canSurvive reads the client's light, which is unknown.
-     * Until the client applies the acknowledgement of that use it holds either the crop or the block before it.
+     * A predicted use wrote a crop or a mushroom at {@code pos}. Its canSurvive reads the client's light, which is
+     * unknown. Until the client applies the acknowledgement of that use it holds either the plant or the block before it.
      */
     public void plantedCrop(BlockPos pos) {
         if (!player.isBedrockMovement()) unlitCrops.put(pos.asLong(), clientWireSequence);
+    }
+
+    /**
+     * A predicted break wrote {@code pos}. A client that refused the plant of {@link #plantedCrop} there dug the block
+     * before it, and holds that one until the acknowledgement of the break.
+     */
+    public void brokeCrop(BlockPos pos) {
+        unlitCrops.replace(pos.asLong(), clientWireSequence);
     }
 
     /** Whether the client may have refused a crop of {@link #plantedCrop}. */

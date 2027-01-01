@@ -31,6 +31,7 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -112,6 +113,23 @@ class PlacementSelectionSnapshotTest {
         }
     }
 
+    @Test
+    void aClickInAColumnTheServerHasNotSentHidesNothing() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            var check = setup.player.checkManager.getCheck(PlaceVisibility.class);
+            check.setEnabled(true);
+            var kept = new BlockPos(-1, 64, -2);
+
+            assertFalse(setup.use(kept, Direction.EAST, new Vec3(1, .5, .5)).isCancelled());
+            assertEquals(0, check.violations, "The client still shows the terrain it kept there");
+
+            setup.tickEnd();
+            setup.player.compensatedWorld.ensureValidationChunkLoaded(-1, -1);
+            assertTrue(setup.use(kept, Direction.EAST, new Vec3(1, .5, .5)).isCancelled());
+            assertEquals(1, check.violations, "The sent column holds air there");
+        }
+    }
+
     private static int state(String name) {
         var registry = DataTables.defaults().registry();
         int bracket = name.indexOf('[');
@@ -187,8 +205,12 @@ class PlacementSelectionSnapshotTest {
         }
 
         PacketReceiveEvent<ServerboundUseItemOn> use(Direction face, Vec3 cursor) {
+            return use(TARGET, face, cursor);
+        }
+
+        PacketReceiveEvent<ServerboundUseItemOn> use(BlockPos position, Direction face, Vec3 cursor) {
             var packet = new ServerboundUseItemOn(
-                    Hand.MAIN_HAND, TARGET, face, new Vec3d(cursor.x, cursor.y, cursor.z), false, false, 2);
+                    Hand.MAIN_HAND, position, face, new Vec3d(cursor.x, cursor.y, cursor.z), false, false, 2);
             var event = new PacketReceiveEvent<>(
                     fixture.user, ConnectionPhase.PLAY, ServerboundPackets.USE_ITEM_ON, packet);
             player.checkManager.dispatchEarlyReceive(event);
