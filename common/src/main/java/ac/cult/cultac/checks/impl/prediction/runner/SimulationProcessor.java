@@ -1149,6 +1149,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
     }
 
+    /** The server receives {@code packet} of a Java client. */
+    public void onMovementForwarded(ServerboundMovePlayer packet) {
+        this.groundHold.movementForwarded(packet);
+    }
+
     private void handleTeleport(TeleportAcceptData teleportAcceptData) {
         this.leftInAir = false;
         this.moveAboveFloor = null;
@@ -2785,12 +2790,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     private void showWorldOf(PredictionResult result) {
         this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
+        if (result.isKeptFloorWorld())
+            this.player.compensatedWorld.showKeptFloor(
+                    (int) result.getSimulationContext().getEnd().y);
         this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
         this.player.compensatedWorld.setRestView(result.isClientRestWorld());
         this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
     }
 
     private void showPacketWorld() {
+        this.player.compensatedWorld.hideKeptFloor();
         this.player.compensatedWorld.setInFlightView(false);
         this.player.compensatedWorld.setClientOnlyView(false);
         this.player.compensatedWorld.setRestView(false);
@@ -3673,7 +3682,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             float yRot,
             AuthoredMovementFrame authoredMovementFrame,
             MovementProfile movementProfile) {
-        PredictionResult selected = predictInFlightColumns(
+        PredictionResult selected = predictKeptFloor(
                 player,
                 startingVel,
                 lastPrediction,
@@ -3801,6 +3810,65 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             return selected;
         } finally {
             world.setClientOnlyView(false);
+            stepCollisionMemo.clear();
+        }
+    }
+
+    /**
+     * {@link #predictInFlightColumns}, and when it fails while the client claims to stand on a column the server has
+     * not sent, the same with a floor at the claimed level in every such column: LivingEntity#travel on terrain the
+     * client kept from an earlier visit.
+     */
+    private PredictionResult predictKeptFloor(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile) {
+        PredictionResult selected = predictInFlightColumns(
+                player,
+                startingVel,
+                lastPrediction,
+                target,
+                start,
+                end,
+                testing,
+                xRot,
+                yRot,
+                authoredMovementFrame,
+                movementProfile);
+        if (selected.getFlags().isEmpty() || !this.groundHold.standsOnKeptFloor(selected)) return selected;
+        CompensatedWorld world = player.compensatedWorld;
+        // The memo holds colliders gathered in the other world.
+        stepCollisionMemo.clear();
+        world.setInFlightView(true);
+        world.showKeptFloor((int) end.y);
+        try {
+            PredictionResult kept = predictBorderGathers(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                        testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            if (!kept.getFlags().isEmpty() || kept.isExempt()) return selected;
+            kept.setInFlightWorld(true);
+            kept.setKeptFloorWorld(true);
+            return kept;
+        } finally {
+            world.hideKeptFloor();
+            world.setInFlightView(false);
             stepCollisionMemo.clear();
         }
     }

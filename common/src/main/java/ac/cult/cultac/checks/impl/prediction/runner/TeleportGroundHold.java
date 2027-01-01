@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
@@ -17,6 +18,7 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import java.util.ArrayDeque;
 
 /**
  * A client that stands on terrain at a teleport's destination before the engine's world holds it.
@@ -30,7 +32,12 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
  * keeps the player's level and that no world explains, while a column under the box is not in the world, is accepted
  * as standing on terrain the client already has: it raises no ground or vertical flag, and the server still receives
  * onGround=false, as for any ground claim the engine finds no floor for. Horizontal movement is judged as on any other
- * tick.
+ * tick; after such a tick over a column the server has not sent, the next one may start on the ground or off it.
+ *
+ * <p>A ground claim at a block's top over a column the server has not sent, level or at the end of a fall, is also
+ * predicted on a floor there ({@link #standsOnKeptFloor}). A tick that floor explains is held the same way, and the next
+ * one starts on the ground: Entity#onGround stays with the client when the column arrives and through a teleport that
+ * leaves it alone.
  *
  * <p>On the first tick after a teleport whose packets leave the client's onGround alone, a client can make the zero
  * move the engine predicts while keeping the onGround it held before the teleport. When that ground claim is the
@@ -46,23 +53,43 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
  * skipped move kept: after such a held claim it does, otherwise it is predicted with and without it. This holds for
  * the 1.21.11 to 26.3 clients, and not after a correction.
  *
- * <p>Both open when a teleport is accepted and close after {@link #MAX_TICKS} client ticks. The ground claim closes
- * earlier, at the first move that changes the level or the first move once every column under the box is in the
- * world; the sent columns stop at the first tick once every column under the box is proven.
+ * <p>All open when a teleport is accepted; the kept floor closes after {@link #MAX_KEPT_FLOOR_TICKS} client ticks and
+ * the others after {@link #MAX_TICKS}, the sent columns with the kept floor once the client stood on terrain it kept.
+ * The ground claim closes earlier, at the first move that changes the level or the first move once every column under
+ * the box is in the world; the sent columns stop at the first tick once every column under the box is proven, the kept
+ * floor once every column under it is sent.
  */
 public final class TeleportGroundHold {
     public static final int MAX_TICKS = 5;
+    /** How long after a teleport a client may stand on terrain it kept while the server has not sent the column. */
+    public static final int MAX_KEPT_FLOOR_TICKS = 40;
+    /** LivingEntity#calculateFallDamage does no damage for a fall up to the default safe_fall_distance. */
+    private static final double SAFE_FALL = 3.0D;
+    /** CultAC pings, one or more a server tick, in which a teleport the server already sent reaches CultAC. */
+    private static final int ENDED_FALL_PINGS = 40;
     /** LivingEntity#travel's vertical move for a client standing on a floor: one tick of gravity and drag from rest. */
     private static final double STANDING_FALL = -0.08D * 0.98F;
 
     private final CultPlayer player;
     private int ticksLeft;
     private int worldTicksLeft;
+    private int keptFloorTicksLeft;
+    private double destinationY;
+    /** Entity#fallDistance of the server's player, or more: fluids and stuck blocks that lessen it are left out. */
+    private double serverFall;
+    /** The height the server has the player at; NaN while no movement since a ride or a new level told it. */
+    private double serverY = Double.NaN;
+    /** The falls ended within the last {@link #ENDED_FALL_PINGS}, oldest first, each less than the one before it. */
+    private final ArrayDeque<EndedFall> endedFalls = new ArrayDeque<>();
     private boolean acceptTick;
     private boolean groundFromBefore;
     private boolean onGroundBefore;
     private boolean heldInFlight;
+    private boolean heldUnsent;
+    private boolean keptGround;
     private boolean heldGroundFromBefore;
+    /** Whether a tick since the last teleport was held over a column the server had not sent. */
+    private boolean stoodOnUnsent;
     private Vec3 lateStuckSpeed;
 
     TeleportGroundHold(CultPlayer player) {
@@ -72,25 +99,88 @@ public final class TeleportGroundHold {
     void teleportAccepted(TeleportData teleport, DesyncStatus onGroundBefore) {
         this.ticksLeft = MAX_TICKS;
         this.worldTicksLeft = MAX_TICKS;
+        this.serverY = teleport.getLocation().y;
+        this.serverFall = Math.max(this.serverFall, this.endedFallBefore(teleport.getTransaction()));
+        if (teleport.getSentOnGround() == null) {
+            this.keptFloorTicksLeft = MAX_KEPT_FLOOR_TICKS;
+            this.destinationY = teleport.getLocation().y;
+        }
         this.acceptTick = true;
         this.groundFromBefore = teleport.getSentOnGround() == null;
         boolean keptGround = this.heldGroundFromBefore && this.groundFromBefore;
-        this.onGroundBefore =
-                (onGroundBefore == DesyncStatus.TRUE || keptGround) && this.keepsGroundThroughTeleport();
+        this.keptGround = (this.keptGround || this.heldUnsent) && this.groundFromBefore;
+        this.onGroundBefore = (onGroundBefore == DesyncStatus.TRUE || keptGround || this.keptGround)
+                && this.keepsGroundThroughTeleport();
         this.heldInFlight = false;
+        this.heldUnsent = false;
         this.heldGroundFromBefore = keptGround;
+        this.stoodOnUnsent = false;
         this.lateStuckSpeed = null;
     }
 
     void reset() {
         this.endHold();
         this.worldTicksLeft = 0;
+        this.keptFloorTicksLeft = 0;
+        this.stoodOnUnsent = false;
+        this.serverY = Double.NaN;
     }
+
+    /**
+     * ServerGamePacketListenerImpl#handleMovePlayer: a rise and Entity#checkFallDamage's onGround end the fall the
+     * server counts, a move down adds to it. No teleport ends it (Entity#teleportSetPosition). LivingEntity#rideTick
+     * does. ServerGamePacketListenerImpl#updateAwaitingTeleport drops every move from the teleport's send to its
+     * acceptance, so an end forwarded shortly before the teleport came by may not have happened there
+     * ({@link #endedFallBefore}).
+     */
+    void movementForwarded(ServerboundMovePlayer packet) {
+        if (this.player.compensatedEntities.getSelf().inVehicle()) {
+            this.serverFall = 0.0D;
+            this.serverY = Double.NaN;
+            return;
+        }
+        if (packet.hasPosition()) {
+            double moved = Double.isNaN(this.serverY) ? 0.0D : packet.y() - this.serverY;
+            if (moved > 0.0D) {
+                this.endFall();
+            } else {
+                this.serverFall -= moved;
+            }
+            this.serverY = packet.y();
+        }
+        if (packet.onGround()) this.endFall();
+    }
+
+    private void endFall() {
+        double fall = this.serverFall;
+        this.serverFall = 0.0D;
+        if (fall <= 0.0D) return;
+        int ping = this.player.lastTransactionSent.get();
+        while (!this.endedFalls.isEmpty() && this.endedFalls.peekLast().distance() <= fall) this.endedFalls.pollLast();
+        this.dropEndedFallsBefore(ping);
+        this.endedFalls.addLast(new EndedFall(fall, ping));
+    }
+
+    /** The longest fall that ended in the last {@link #ENDED_FALL_PINGS} before {@code ping}, or 0. */
+    private double endedFallBefore(int ping) {
+        this.dropEndedFallsBefore(ping);
+        return this.endedFalls.isEmpty() ? 0.0D : this.endedFalls.peekFirst().distance();
+    }
+
+    private void dropEndedFallsBefore(int ping) {
+        while (!this.endedFalls.isEmpty() && ping - this.endedFalls.peekFirst().ping() > ENDED_FALL_PINGS) {
+            this.endedFalls.pollFirst();
+        }
+    }
+
+    private record EndedFall(double distance, int ping) {}
 
     private void endHold() {
         this.ticksLeft = 0;
         this.acceptTick = false;
         this.heldInFlight = false;
+        this.heldUnsent = false;
+        this.keptGround = false;
         this.heldGroundFromBefore = false;
         this.lateStuckSpeed = null;
     }
@@ -110,19 +200,41 @@ public final class TeleportGroundHold {
 
     /**
      * The onGround the next tick starts from. After a tick held while a column was in flight, once every column under
-     * the box is in the world, it is the vertical collision below the client's box that Entity#move gave the client
-     * standing there: true where the arrived columns hold the floor it stood on, {@code lastOnGround} otherwise. After
-     * a held claim of the onGround a client kept through the teleport, made standing still, it is that onGround.
+     * the box is sent, it is the vertical collision below the client's box that Entity#move gave the client
+     * standing there: true where the arrived columns hold the floor it stood on, either onGround where only a sent
+     * column whose proof is in flight holds it, {@code lastOnGround} otherwise. While the server has sent no column for
+     * a part of the box, only the client's kept terrain can hold that floor, so the tick starts from either onGround.
+     * After a held claim of the onGround a client kept through the teleport, made standing still, it is that onGround.
+     * After a tick on a kept floor it is true while a column under the box is not proven, and on the first tick after a
+     * further teleport.
      */
     DesyncStatus startGround(DesyncStatus lastOnGround) {
         if (this.heldGroundFromBefore) {
             this.heldGroundFromBefore = false;
             return DesyncStatus.TRUE;
         }
-        if (!this.heldInFlight || !this.columnsUnderBoxProven()) return lastOnGround;
-        this.heldInFlight = false;
-        Vec3 standing = Collisions.collide(this.player, 0.0D, STANDING_FALL, 0.0D, false);
-        return standing.y == 0.0D ? DesyncStatus.TRUE : lastOnGround;
+        if (this.keptGround && (this.acceptTick || !this.columnsUnderBoxProven())) return DesyncStatus.TRUE;
+        if (!this.heldInFlight) return lastOnGround;
+        if (this.columnsUnderBoxProven()) {
+            this.heldInFlight = false;
+        } else if (lastOnGround == DesyncStatus.FALSE && (this.columnUnderBoxUnsent() || this.standsOnSentColumn())) {
+            return DesyncStatus.UNKNOWN;
+        }
+        return this.standsInWorld() ? DesyncStatus.TRUE : lastOnGround;
+    }
+
+    private boolean standsInWorld() {
+        return Collisions.collide(this.player, 0.0D, STANDING_FALL, 0.0D, false).y == 0.0D;
+    }
+
+    private boolean standsOnSentColumn() {
+        CompensatedWorld world = this.player.compensatedWorld;
+        world.setInFlightView(true);
+        try {
+            return this.standsInWorld();
+        } finally {
+            world.setInFlightView(false);
+        }
     }
 
     private boolean columnsUnderBoxProven() {
@@ -136,12 +248,28 @@ public final class TeleportGroundHold {
         return true;
     }
 
+    private boolean columnUnderBoxUnsent() {
+        return this.columnUnderBoxUnsent(new Vec3(this.player.x, this.player.y, this.player.z));
+    }
+
+    private boolean columnUnderBoxUnsent(Vec3 position) {
+        CompensatedWorld world = this.player.compensatedWorld;
+        SimpleCollisionBox box = this.boxAt(position);
+        for (int chunkX = minChunk(box.minX); chunkX <= maxChunk(box.maxX); chunkX++) {
+            for (int chunkZ = minChunk(box.minZ); chunkZ <= maxChunk(box.maxZ); chunkZ++) {
+                if (world.getChunk(chunkX, chunkZ) == null && !world.hasInFlightColumn(chunkX, chunkZ)) return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * Whether this client tick is predicted against the sent columns too: a teleport was accepted fewer than
-     * {@link #MAX_TICKS} client ticks ago and a column under the player's box is not proven.
+     * Whether this client tick is predicted against the sent columns too: a column under the player's box is not
+     * proven, and a teleport was accepted fewer than {@link #MAX_TICKS} client ticks ago, or fewer than
+     * {@link #MAX_KEPT_FLOOR_TICKS} when the client stood on terrain it kept since.
      */
     boolean inFlightWorld() {
-        if (this.worldTicksLeft <= 0) return false;
+        if (this.worldTicksLeft <= 0 && !(this.stoodOnUnsent && this.keptFloorTicksLeft > 0)) return false;
         if (this.player.isDisabled()) return false;
         CompensatedWorld world = this.player.compensatedWorld;
         SimpleCollisionBox box = this.boxAt(new Vec3(this.player.x, this.player.y, this.player.z));
@@ -153,15 +281,72 @@ public final class TeleportGroundHold {
         return false;
     }
 
+    /** Whether {@link #apply} holds {@code result} as it is: its ground claim is all the missing floor leaves open. */
+    private boolean holdsClaim(PredictionResult result) {
+        return this.keepsEarlierGround(result)
+                || this.ticksLeft > 0
+                        && keepsLevel(result)
+                        && this.columnUnderBoxInFlight(result)
+                        && claimsGroundOnly(result, true);
+    }
+
+    /**
+     * Whether {@code result} is a walk or a fall that claims the ground at a block's top fewer than
+     * {@link #MAX_KEPT_FLOOR_TICKS} client ticks after a teleport, no higher than its destination and over a column the
+     * server has not sent. A gliding client is left out. A floor at the end of a fall with damage is left out too,
+     * counted from the destination and from where the server's count began: a jump from it would end that count
+     * ({@link #movementForwarded}). A correction does not open the window again. A claim {@link #apply} holds without a
+     * floor needs none.
+     */
+    boolean standsOnKeptFloor(PredictionResult result) {
+        if (this.keptFloorTicksLeft <= 0 || this.player.isDisabled() || this.player.isBedrockMovement()) return false;
+        if (result.isExempt() || result.isTeleport() || this.player.isGliding) return false;
+        SimulationContext context = result.getSimulationContext();
+        if (context == null || context.getVehicle() != null || !context.isOnGround()) return false;
+        Vec3 start = context.getStart();
+        Vec3 end = context.getEnd();
+        if (start == null || end == null || end.y > start.y || end.y > this.destinationY) return false;
+        if (end.y < this.destinationY - SAFE_FALL || end.y != Math.rint(end.y)) return false;
+        double landing = Double.isNaN(this.serverY) ? 0.0D : Math.max(0.0D, this.serverY - end.y);
+        if (this.serverFall + landing > SAFE_FALL || this.holdsClaim(result)) return false;
+        return this.columnUnderBoxUnsent(start) || this.columnUnderBoxUnsent(end);
+    }
+
+    /**
+     * Whether {@code result} is the accept tick's zero move keeping the onGround held before the teleport, with that
+     * ground claim its only flag. Entity#move gives a zero move onGround=false on any floor, so such a claim shows no
+     * column the client holds.
+     */
+    boolean keepsEarlierGround(PredictionResult result) {
+        return this.ticksLeft > 0
+                && this.acceptTick
+                && this.groundFromBefore
+                && keepsLevel(result)
+                && claimsGroundOnly(result, false);
+    }
+
     /**
      * Judges one client tick's result. When the tick holds the level on ground, drops the flags of the missing floor,
      * asks for onGround=false to reach the server and marks it held.
      */
     boolean apply(PredictionResult result) {
         this.heldInFlight = false;
+        this.heldUnsent = false;
+        this.keptGround = false;
         this.heldGroundFromBefore = false;
         this.lateStuckSpeed = null;
         if (this.worldTicksLeft > 0) this.worldTicksLeft--;
+        if (this.keptFloorTicksLeft > 0) this.keptFloorTicksLeft--;
+        if (result != null && result.isKeptFloorWorld() && !result.isExempt()) {
+            if (this.ticksLeft > 0) this.ticksLeft--;
+            this.acceptTick = false;
+            result.setDesiredOnGround(false);
+            result.setGroundHeld(true);
+            this.heldInFlight = true;
+            this.keptGround = true;
+            this.stoodOnUnsent = true;
+            return true;
+        }
         if (this.ticksLeft <= 0) return false;
         boolean earlierGround = this.acceptTick && this.groundFromBefore;
         if (earlierGround && this.keepsGroundThroughTeleport()) this.lateStuckSpeed = skippedMoveStuckSpeed(result);
@@ -188,6 +373,10 @@ public final class TeleportGroundHold {
             this.player.checkManager.getExplosionHandler().handleResult(this.player, result, null);
         }
         this.heldInFlight = columnInFlight;
+        Vec3 end = result.getSimulationContext().getEnd();
+        this.heldUnsent =
+                columnInFlight && (end == null ? this.columnUnderBoxUnsent() : this.columnUnderBoxUnsent(end));
+        this.stoodOnUnsent |= this.heldUnsent;
         this.heldGroundFromBefore = !columnInFlight && earlierGround && this.onGroundBefore && standsStill(result);
         return true;
     }

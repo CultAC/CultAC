@@ -167,6 +167,11 @@ public class PredictionResult {
     @Setter
     boolean inFlightWorld;
 
+    /** Whether the tick was predicted with a floor in the columns the server has not sent. */
+    @Getter
+    @Setter
+    boolean keptFloorWorld;
+
     /** Whether the tick was predicted with the block states only the client holds, which the server does not have. */
     @Getter
     @Setter

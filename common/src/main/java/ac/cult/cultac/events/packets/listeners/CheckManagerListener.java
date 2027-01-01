@@ -442,6 +442,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             setbacks.releaseSafePosition();
         }
         player.checkManager.getSetbackBlocker().onJavaMovePlayerAfterChecks(event);
+        if (reachesServer(event, player)) {
+            player.checkManager.getSimulationProcessor().onMovementForwarded(event.getPacket());
+        }
     }
 
     /**
