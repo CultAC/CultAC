@@ -61,13 +61,9 @@ final class BonemealTargets {
                 && coral.contains(level.registry().block(level.stateAt(pos.relative(Direction.DOWN))).key()));
         families.put("SeagrassBlock", (level, state, pos) -> level.registry().block(level.stateAt(pos.relative(Direction.UP))).key().equals("minecraft:water"));
         families.put("TallGrassBlock", BonemealTargets::tallGrass);
+        var resolve = BehaviorRegistry.byHierarchy(type -> families.get(type.substring(type.lastIndexOf('.') + 1)), NEVER);
         for (var block : data.registry().blocks()) {
-            Target target = NEVER;
-            for (String type : block.bindings().get("classHierarchy").split(",")) {
-                var candidate = families.get(type.substring(type.lastIndexOf('.') + 1));
-                if (candidate != null) { target = candidate; break; }
-            }
-            byBlock.put(block, target);
+            byBlock.put(block, resolve.apply(block.bindings().get("classHierarchy")));
         }
     }
 

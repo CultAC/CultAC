@@ -37,6 +37,21 @@ class OcclusionGeometryTest {
                 OcclusionGeometry.hasVisiblePoint(EYE, TARGET, null, List.of(), List.of(box(-1, -1, 8, 1, 1, 8)), 10));
     }
 
+    @Test
+    void aFaceFlushWithTheBlockerIsCoveredButAnEntityCanWinTheTie() {
+        var eye = new Vec3(-1, .5, 0);
+        var face = box(0, 0, 1, 1, 1, 1);
+        var wall = List.of(box(0, 0, 1, 1, 1, 2));
+        assertEquals(Boolean.FALSE, OcclusionProofs.visible(eye, face, null, wall, null, 5, false));
+        assertTrue(OcclusionGeometry.visiblePoints(eye, face, null, wall).isEmpty());
+        assertFalse(OcclusionGeometry.hasVisiblePoint(eye, face, null, wall, null, 5));
+        assertTrue(OcclusionGeometry.hasEntityVisiblePoint(eye, face, wall, 5));
+
+        var gap = List.of(box(0, 0, 1, Math.nextDown(1.0), 1, 2));
+        assertTrue(OcclusionGeometry.hasVisiblePoint(eye, face, null, gap, null, 5));
+        assertTrue(OcclusionGeometry.hasVisiblePoint(new Vec3(.5, .5, 1), face, null, wall, null, 5));
+    }
+
     private static SimpleCollisionBox box(double x0, double y0, double z0, double x1, double y1, double z1) {
         return new SimpleCollisionBox(x0, y0, z0, x1, y1, z1);
     }
