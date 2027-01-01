@@ -277,7 +277,7 @@ public final class ProjectedPackets implements AutoCloseable {
             bundleDelimiters[phase.ordinal()] = ByteBufUtil.getBytes(frame);
             return frame;
         }
-        ByteBuf output = allocator.buffer();
+        ByteBuf output = allocator.buffer(bytes.length);
         output.writeBytes(bytes);
         return output;
     }

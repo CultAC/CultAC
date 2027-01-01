@@ -27,6 +27,7 @@ import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
+import ac.cult.cultac.utils.nmsutil.ClientShapeBoxes;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
@@ -336,14 +337,42 @@ public final class CompensatedWorldPistons {
 
     public void addDynamicBlockCollisionUncertaintyBoxes(SimpleCollisionBox queryBox, List<SimpleCollisionBox> boxes) {
         if (movingPistonStates.isEmpty()) return;
+        CollisionSweep sweep = new CollisionSweep(queryBox, boxes);
         for (long key : movingPistonStates.keySet()) {
-            BlockPos pos = BlockPos.of(key);
-            MovingPistonState movingPiston = movingPistonStates.get(key);
-            for (SimpleCollisionBox box : movingPiston.getCollisionUncertaintyBoxes(world, pos)) {
-                if (box.isIntersected(queryBox)) {
-                    boxes.add(box);
-                }
-            }
+            movingPistonStates.get(key).addCollisionUncertaintyBoxes(world, BlockPos.of(key), sweep);
+        }
+    }
+
+    /** A query owns both endpoints. Only intersecting unions escape, in the shape's box order. */
+    private static final class CollisionSweep implements VoxelShape.BoxConsumer {
+        private final SimpleCollisionBox query;
+        private final List<SimpleCollisionBox> boxes;
+        private final SimpleCollisionBox start = new SimpleCollisionBox();
+        private final SimpleCollisionBox end = new SimpleCollisionBox();
+        private double startX, startY, startZ, endX, endY, endZ;
+
+        private CollisionSweep(SimpleCollisionBox query, List<SimpleCollisionBox> boxes) {
+            this.query = query;
+            this.boxes = boxes;
+        }
+
+        private void at(VoxelShape shape, double x, double y, double z, double toX, double toY, double toZ) {
+            startX = x;
+            startY = y;
+            startZ = z;
+            endX = toX;
+            endY = toY;
+            endZ = toZ;
+            ClientShapeBoxes.forEach(shape, this);
+        }
+
+        @Override
+        public void accept(double x1, double y1, double z1, double x2, double y2, double z2) {
+            double minX = Math.min(x1, x2), minY = Math.min(y1, y2), minZ = Math.min(z1, z2);
+            double maxX = Math.max(x1, x2), maxY = Math.max(y1, y2), maxZ = Math.max(z1, z2);
+            start.set(minX + startX, minY + startY, minZ + startZ, maxX + startX, maxY + startY, maxZ + startZ);
+            end.set(minX + endX, minY + endY, minZ + endZ, maxX + endX, maxY + endY, maxZ + endZ);
+            if (start.union(end).isIntersected(query)) boxes.add(start.copy());
         }
     }
 
@@ -1692,24 +1721,18 @@ public final class CompensatedWorldPistons {
             return boxes;
         }
 
-        private List<SimpleCollisionBox> getCollisionUncertaintyBoxes(CompensatedWorld level, BlockPos pos) {
-            List<SimpleCollisionBox> boxes = new ArrayList<>();
+        private void addCollisionUncertaintyBoxes(CompensatedWorld level, BlockPos pos, CollisionSweep sweep) {
             if (!extending && source && BlockFamilies.PISTON_BASE.test(movedState)) {
-                for (SimpleCollisionBox box : NativeBlockCollisionHelper.toBoxes(
-                        level.geometry().collision(BlockProps.EXTENDED.with(movedState, true), pos))) {
-                    boxes.add(box.move(pos.getX(), pos.getY(), pos.getZ()));
-                }
+                VoxelShape base = level.geometry().collision(BlockProps.EXTENDED.with(movedState, true), pos);
+                sweep.at(base, pos.getX(), pos.getY(), pos.getZ(), pos.getX(), pos.getY(), pos.getZ());
             }
 
-            addCollisionShapeSweep(level, pos, 0.0F, boxes);
-            if (source) {
-                addCollisionShapeSweep(level, pos, 0.5F, boxes);
-            }
-            return boxes;
+            addCollisionShapeSweep(level, pos, 0.0F, sweep);
+            if (source) addCollisionShapeSweep(level, pos, 0.5F, sweep);
         }
 
         /**
-         * {@link CompensatedWorldPistons#mayStopMove} for the shapes {@link #getCollisionUncertaintyBoxes} sweeps.
+         * {@link CompensatedWorldPistons#mayStopMove} for the shapes {@link #addCollisionUncertaintyBoxes} sweeps.
          * PistonMovingBlockEntity#getCollisionShape joins a retracting base's extended shape and the moved shape into one
          * shape, so the cells of each split at the other's coordinates.
          */
@@ -1811,17 +1834,21 @@ public final class CompensatedWorldPistons {
         }
 
         private void addCollisionShapeSweep(
-                CompensatedWorld level, BlockPos pos, float shapeProgress, List<SimpleCollisionBox> boxes) {
+                CompensatedWorld level, BlockPos pos, float shapeProgress, CollisionSweep sweep) {
             VoxelShape shape = level.geometry().collision(getCollisionRelatedBlockState(shapeProgress), pos);
-            if (shape.isEmpty()) {
-                return;
-            }
+            if (shape.isEmpty()) return;
 
-            for (SimpleCollisionBox localBox : NativeBlockCollisionHelper.toBoxes(shape)) {
-                SimpleCollisionBox start = moveByPositionAndProgress(pos, localBox, 0.0F);
-                SimpleCollisionBox end = moveByPositionAndProgress(pos, localBox, 1.0F);
-                boxes.add(start.union(end));
-            }
+            // Match moveByPositionAndProgress's float translations even at large world coordinates.
+            float from = extendedProgress(0.0F);
+            float to = extendedProgress(1.0F);
+            sweep.at(
+                    shape,
+                    pos.getX() + direction.getStepX() * from,
+                    pos.getY() + direction.getStepY() * from,
+                    pos.getZ() + direction.getStepZ() * from,
+                    pos.getX() + direction.getStepX() * to,
+                    pos.getY() + direction.getStepY() * to,
+                    pos.getZ() + direction.getStepZ() * to);
         }
 
         private void addMovementCollisionBoxes(
