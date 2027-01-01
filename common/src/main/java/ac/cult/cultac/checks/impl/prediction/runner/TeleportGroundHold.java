@@ -281,22 +281,13 @@ public final class TeleportGroundHold {
         return false;
     }
 
-    /** Whether {@link #apply} holds {@code result} as it is: its ground claim is all the missing floor leaves open. */
-    private boolean holdsClaim(PredictionResult result) {
-        return this.keepsEarlierGround(result)
-                || this.ticksLeft > 0
-                        && keepsLevel(result)
-                        && this.columnUnderBoxInFlight(result)
-                        && claimsGroundOnly(result, true);
-    }
-
     /**
      * Whether {@code result} is a walk or a fall that claims the ground at a block's top fewer than
      * {@link #MAX_KEPT_FLOOR_TICKS} client ticks after a teleport, no higher than its destination and over a column the
      * server has not sent. A gliding client is left out. A floor at the end of a fall with damage is left out too,
      * counted from the destination and from where the server's count began: a jump from it would end that count
-     * ({@link #movementForwarded}). A correction does not open the window again. A claim {@link #apply} holds without a
-     * floor needs none.
+     * ({@link #movementForwarded}). A correction does not open the window again. The accept tick's zero move with the
+     * earlier onGround ({@link #keepsEarlierGround}) shows no floor.
      */
     boolean standsOnKeptFloor(PredictionResult result) {
         if (this.keptFloorTicksLeft <= 0 || this.player.isDisabled() || this.player.isBedrockMovement()) return false;
@@ -308,7 +299,7 @@ public final class TeleportGroundHold {
         if (start == null || end == null || end.y > start.y || end.y > this.destinationY) return false;
         if (end.y < this.destinationY - SAFE_FALL || end.y != Math.rint(end.y)) return false;
         double landing = Double.isNaN(this.serverY) ? 0.0D : Math.max(0.0D, this.serverY - end.y);
-        if (this.serverFall + landing > SAFE_FALL || this.holdsClaim(result)) return false;
+        if (this.serverFall + landing > SAFE_FALL || this.keepsEarlierGround(result)) return false;
         return this.columnUnderBoxUnsent(start) || this.columnUnderBoxUnsent(end);
     }
 

@@ -1793,4 +1793,21 @@ class TeleportDestinationColumnInFlightTest {
 
     /** A destination whose box reaches 0.05 into the column east of it. */
     private static final Vec3 ACROSS_BORDER = new Vec3(8 * 16 - 0.25, FLOOR_Y, 8 * 16 + 8.5);
+
+    /** LivingEntity#travel leaves a client on a floor one tick of gravity, however long it stood there. */
+    @Test
+    void walkingOffAKeptLedgeFallsFromRest() throws Exception {
+        for (int stood : new int[] {1, 2, 4, 8}) {
+            try (var f = teleportedTo(FAR)) {
+                assertTrue(move(f, FAR, false).result().getFlags().isEmpty(), "accept tick");
+                for (int tick = 0; tick < stood; tick++) assertHeld(f, move(f, FAR, true), "standing " + tick);
+                for (int tick = 1; tick <= 3; tick++) {
+                    PredictionResult fall = move(f, FAR.add(0, fall(tick), 0), false).result();
+                    assertTrue(
+                            fall.getFlags().isEmpty() && fall.getOffset() <= 1.0E-5,
+                            "fall " + tick + " after " + stood + " " + describe(fall));
+                }
+            }
+        }
+    }
 }
