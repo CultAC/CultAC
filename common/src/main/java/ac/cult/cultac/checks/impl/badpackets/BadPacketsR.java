@@ -49,6 +49,8 @@ public class BadPacketsR extends Check implements RejectedTickListener {
             lastPositionTick = player.packetStateData.acceptedClientTick;
             positionTickKnown = true;
         }
+        // LocalPlayer#sendPosition neither sends nor counts toward its reminder while another entity is the camera.
+        if (!player.cameraEntity.isSelf()) positionSent(player);
 
         long tickNanos = ItemUseBurst.periodNanos(
                 player.packetStateData.serverTickRate,
