@@ -1225,7 +1225,6 @@ class TeleportDestinationColumnInFlightTest {
 
     private static final double GROUND_DRAG = 0.6F * 0.91F;
 
-    @Disabled("Not ported: 3d24fe06")
     @Test
     void shrinkBeforeCenterDropsTheFloorSevenChunksAway() throws Exception {
         PredictionResult fall = fallAfterResize(7, false);
@@ -1242,8 +1241,9 @@ class TeleportDestinationColumnInFlightTest {
         try (var f = new JavaTickFixture()) {
             settle(f);
             Vec3 target = new Vec3(0.5, FLOOR_Y, (6 + distance) * 16 + 0.5);
-            radius(f, 8);
+            f.player.compensatedWorld.initializeClientChunkCache(8);
             center(f, 0, 6);
+            f.pongThrough(f.player.lastTransactionSent.get());
             applyColumn(f, target, true);
             f.teleport(target, new RelativeFlag(0));
             if (centerFirst) center(f, 0, 6 + distance);

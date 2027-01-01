@@ -159,7 +159,6 @@ class JavaBoatSettlingInWaterTest {
     }
 
     /** At its float height a boat keeps a speed its height is too large to show, until it meets the shore. */
-    @Disabled("Not ported: 6e1eae6d")
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
     void aBoatAtItsFloatHeightRowedIntoTheShoreSendsItsGround(String release, ClientVersion version) throws Exception {
@@ -176,8 +175,11 @@ class JavaBoatSettlingInWaterTest {
                             .seedStartingVelocity(new Vec3(0.0, boat.vy, boat.vz));
                     f.input(FORWARD);
                     for (int tick = 0; tick < 20; tick++) {
-                        boat.tick(true, SHORE_Z - (boat.z + HALF_WIDTH) < boat.vz * 0.9F + (double) 0.04F);
-                        paddle(f, true);
+                        // AbstractBoat#controlBoat reads the keys LocalPlayer#rideTick set in the tick before.
+                        boolean forward = tick > 0;
+                        double vz = boat.vz * 0.9F + (forward ? (double) 0.04F : 0.0);
+                        boat.tick(forward, SHORE_Z - (boat.z + HALF_WIDTH) < vz);
+                        paddle(f, forward);
                         f.rideTick(boat.at(), boat.ground);
                         assertEquals(0.0, violations(f), release + " vy " + vy + " gap " + gap + " tick " + tick);
                     }
@@ -231,20 +233,22 @@ class JavaBoatSettlingInWaterTest {
     }
 
     /** A boat that settled against the shore starts each fall from 0, so its ground is known again. */
-    @Disabled("Not ported: 6e1eae6d")
     @ParameterizedTest(name = "{0}")
     @MethodSource("releases")
     void aBoatAtRestAgainstTheShoreCannotDenyGround(String release, ClientVersion version) throws Exception {
         try (var f = mount(version, new Vec3(X, REST_Y, SHORE_Z - HALF_WIDTH), true)) {
-            Vec3 at = new Vec3(X, REST_Y, SHORE_Z - HALF_WIDTH);
+            Boat boat = new Boat();
+            boat.y = REST_Y;
+            boat.z = SHORE_Z - HALF_WIDTH;
+            f.input(FORWARD);
             for (int tick = 0; tick < 3; tick++) {
-                f.input(FORWARD);
-                f.rideTick(at, true);
+                boat.tick(tick > 0, tick > 0);
+                f.rideTick(boat.at(), boat.ground);
             }
             assertEquals(0.0, violations(f), release);
-            f.input(FORWARD);
-            f.rideTick(at, false);
-            assertTrue(violations(f) > 0, release);
+            boat.tick(true, true);
+            assertTrue(boat.ground, release);
+            assertTrue(f.rideTick(boat.at(), false).getFlagSeverity() > 0, release);
         }
     }
 

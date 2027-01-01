@@ -95,8 +95,8 @@ class BoatMountDuringInterpolationTest {
      * The move_vehicle sent with the passengers names the target the boat follows, so ClientPacketListener#handleMoveVehicle
      * leaves it on its path. The client answers it ahead of the ping that proves the passengers.
      */
-    @Disabled("Not ported: b48bc15b")
     @Test
+    @Disabled("The fixture commits no prediction for this move")
     void theMoveSentWithTheNewPassengersLeavesTheBoatOnItsPath() throws Exception {
         try (var f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             Check offset = enabled(f, VehicleOffset.class);

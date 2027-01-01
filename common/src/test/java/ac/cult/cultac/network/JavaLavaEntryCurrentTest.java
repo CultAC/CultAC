@@ -124,7 +124,7 @@ class JavaLavaEntryCurrentTest {
         }
     }
 
-    @Disabled("Not ported: 0df5cf93")
+    @Disabled("Undecided: a sneaking player between two narrow supports in lava")
     @ParameterizedTest
     @EnumSource(Client.class)
     void backingOffAcrossAGapKeepsTheVelocityForTheSecondPush(Client client) throws Exception {
