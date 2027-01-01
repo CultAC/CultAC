@@ -34,8 +34,10 @@ it is installed on.
    without the companion is logged once as `No CultAC companion answered on <server>; server-side features stay off
    there until a later join reaches one`.
 
-`lobby: true` in the companion config marks the server as a [lobby](../docs/lobby-servers.md), where the proxy runs only
-its protection against crash and exploit packets. It is read at startup.
+`disable-server-checks: true` in the companion config turns off CultAC's own checks for players on this server, and
+`disable-cloud-checks: true` keeps them out of the cloud upload. With both on, the proxy runs only its protection against
+crash and exploit packets there and saves most of its work; with the server checks alone off it saves little while the
+cloud records the players. Both are read at startup. [Lobby servers](../docs/lobby-servers.md) has the details.
 
 `debug: true` in the companion config logs the bridge handshake and the bridge messages the backend receives.
 
@@ -109,7 +111,7 @@ servers. They refuse to start next to the CultAC mod or plugin.
 | `/cult` from the backend console, RCON and plugins dispatching as the console | no | yes |
 | Backend plugins cancelling `FlagEvent` / `CommandExecuteEvent` | no | yes |
 | Staff commands find a player by the name the backend gives them | no | yes |
-| Skip checks on a [lobby server](../docs/lobby-servers.md) | no | with `lobby: true` |
+| Skip checks on a [lobby server](../docs/lobby-servers.md) | no | with `disable-server-checks` and `disable-cloud-checks` |
 
 Block, inventory and item-use resyncs and NoSlow run on the proxy from the client's and backend's packets alone, with
 or without the companion. With it, a definite NoSlow flag also ends the item use on the backend.

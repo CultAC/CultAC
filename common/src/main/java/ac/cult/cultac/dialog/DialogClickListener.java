@@ -16,7 +16,7 @@ public final class DialogClickListener {
             PacketReceiveEvent<ServerboundCustomClickAction> event,
             CultPlayer player,
             ServerboundCustomClickAction click) {
-        if (Dialogs.clicked(player.user, click)) event.setCancelled(true);
+        if (Dialogs.clicked(player.user, click)) event.cancelFinally();
     }
 
     /** A connection-stage handler: runs for every connection, so it acts only where no player took the click. */

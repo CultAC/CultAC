@@ -362,8 +362,10 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     }
                 }
                 // Observe-only forwards what the client sent; a pong answering CultAC's own ping and a client
-                // payload on the companion's bridge channel keep their cancel.
+                // payload on the companion's bridge channel keep their cancel, as does a crash or exploit packet where
+                // only the server's checks are off.
                 if (observeOnly
+                        && (observed == null || observed.forwardsOriginal(event))
                         && !(valueType == ServerboundPackets.PONG && event.isAcceptedTransactionResponse())
                         && !(original instanceof ServerboundCustomPayload payload
                                 && ClientboundPackets.BRIDGE_CHANNEL.equals(payload.channel()))) {

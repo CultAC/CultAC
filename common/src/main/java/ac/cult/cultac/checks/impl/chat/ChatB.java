@@ -31,8 +31,7 @@ public class ChatB extends Check implements CheckListener {
                             V.write(verbose()).bool(true).str(ChatText.message(message)),
                             () -> ChatText.uploaded(message, false))
                     && shouldModifyPackets()) {
-                player.onPacketCancel();
-                event.setCancelled(true);
+                player.withholdHarmful(event);
             }
         }
     }
@@ -46,8 +45,7 @@ public class ChatB extends Check implements CheckListener {
                         V.write(verbose()).bool(false).str(ChatText.command(packet.command())),
                         () -> ChatText.uploaded(packet.command(), true))
                 && shouldModifyPackets()) {
-            event.setCancelled(true);
-            player.onPacketCancel();
+            player.withholdHarmful(event);
         }
     }
 
@@ -62,8 +60,7 @@ public class ChatB extends Check implements CheckListener {
                         V.write(verbose()).bool(false).str(ChatText.command(packet.command())),
                         () -> ChatText.uploaded(packet.command(), true))
                 && shouldModifyPackets()) {
-            event.setCancelled(true);
-            player.onPacketCancel();
+            player.withholdHarmful(event);
         }
     }
 }

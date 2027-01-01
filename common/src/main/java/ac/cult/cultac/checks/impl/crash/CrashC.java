@@ -37,7 +37,7 @@ public class CrashC extends Check implements CheckListener {
                 flag(V.write(verbose()).f64(x).f64(y).f64(z).f32(yaw).f32(pitch));
                 executeViolationSetback();
                 event.cancelFinally();
-                player.onPacketCancel();
+                player.withholdHarmful(event);
             }
         }
     }
@@ -52,7 +52,7 @@ public class CrashC extends Check implements CheckListener {
         flag(V.write(verbose()).f64(x).f64(y).f64(z).f32(yaw).f32(pitch));
         executeViolationSetback();
         event.cancelFinally();
-        player.onPacketCancel();
+        player.withholdHarmful(event);
         return true;
     }
 }

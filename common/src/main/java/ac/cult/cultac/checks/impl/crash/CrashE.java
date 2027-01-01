@@ -51,7 +51,7 @@ public class CrashE extends Check implements CheckListener {
                     information.textFilteringEnabled(),
                     information.allowsListing(),
                     information.particleStatus());
-            event.replace(new ServerboundClientInformation(fixed));
+            event.replaceFinally(new ServerboundClientInformation(fixed));
         }
     }
 }

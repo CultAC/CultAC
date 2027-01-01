@@ -1566,7 +1566,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && !this.player.compensatedEntities.vehicles.reportsHandOverTarget(
                         this.currentPredictionVehicle(), to)) {
             Check crashCheck = (Check) this.player.checkManager.getListener(CrashF.class);
-            if (this.player.getSetbackTeleportUtil().hasFullyLoaded()) {
+            if (this.player.getSetbackTeleportUtil().hasFullyLoaded() && !this.player.serverChecksOff()) {
                 crashCheck.flag("len " + diff.length());
             }
 
