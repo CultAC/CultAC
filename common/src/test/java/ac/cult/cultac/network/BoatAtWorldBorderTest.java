@@ -1,11 +1,14 @@
 package ac.cult.cultac.network;
 
+import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -39,16 +42,21 @@ import org.junit.jupiter.api.Test;
  */
 class BoatAtWorldBorderTest {
     private static final int BOAT = 100;
+
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
     /** A border of 1600 around 0, 0: its south edge is at z 800. */
     private static final double SIZE = 1600.0;
 
     private static final double X = -82.5;
+
     /** The boat's south face touches the border. */
     private static final double Z = 799.3125;
+
     /** Water at y 62: floatBoat from rest moves by -4.683753385137379E-16. */
     private static final double FALLING_Y = 62.523264312744146;
+
     /** 2.75 from the south edge of a border of 1598 + 2 / 600. */
     private static final double CLOCK_Z = 799.0 + 1.0 / 600.0 - 2.75;
 
@@ -258,7 +266,9 @@ class BoatAtWorldBorderTest {
     }
 
     private static double groundViolations(JavaTickFixture f) {
-        return f.player.checkManager.getCheck(VehicleGround.class).violations;
+        PredictionResult last = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+        return f.player.checkManager.getCheck(VehicleGround.class).violations
+                + (last.hasFlag(NoFallPseudo.class) || last.hasFlag(VehicleOffset.class) ? 1 : 0);
     }
 
     /** An oak boat in water at {@code waterY} around {@code seat}, ridden by the player and at rest. */
@@ -295,8 +305,10 @@ class BoatAtWorldBorderTest {
 
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
+
     /** A border around 0, 0 whose edge is 0.0625 short of a boat at rest against it and whose ceiling is z 600. */
     private static final double LITHIUM_SIZE = 1198.5;
+
     /** AbstractBoat#floatBoat's horizontal friction in water. */
     private static final double WATER_FRICTION = 0.9F;
 
@@ -423,22 +435,32 @@ class BoatAtWorldBorderTest {
     private static final double MOVING_SIZE = 1399.5;
 
     private static final double MOVING_TARGET = 600.0;
+
     private static final long MOVING_TICKS = 30_000L;
+
     private static final double CEILING = 700.0;
+
     /** Facing east. */
     private static final float EAST_YAW = -90.0F;
+
     /** AbstractBoat#controlBoat's forward thrust, and the speed it settles at against floatBoat's water friction. */
     private static final float THRUST = 0.04F;
 
     private static final double CRUISE = 0.4;
+
     private static final Vec3 EAST_START = new Vec3(696.5, FALLING_Y, 30.5);
+
     private static final Vec3 EAST_VELOCITY = new Vec3(CRUISE, 0.0, 0.0);
+
     /** The ticks the boat paddles before the keys go up, and the ticks of the whole run. */
     private static final int PADDLED = 3;
 
     private static final int RUN = 14;
+
     private static final Vec3 REST = new Vec3(CEILING - HALF_WIDTH, FALLING_Y, 30.5);
+
     private static final int REST_TICK = 26;
+
     private static final int REST_TICKS = 15;
 
     /** One move_vehicle of the eastward run: the boat's x and Lithium's ground claim, true where the ceiling clips. */
@@ -630,7 +652,9 @@ class BoatAtWorldBorderTest {
     }
 
     private static final Vec3 ALONG_START = new Vec3(60.0, FALLING_Y, 797.5);
+
     private static final float ALONG_YAW = 95.0F;
+
     private static final float ALONG_TURN = 0.25F;
 
     /**
@@ -863,5 +887,134 @@ class BoatAtWorldBorderTest {
             f.rideTick(seat, false);
             assertEquals(0.0, groundViolations(f));
         }
+    }
+
+    /** The same with the end of the second tick rejected by the timer. */
+    @Test
+    void aBoatAtRestAgainstTheBorderCannotDenyGroundAfterARejectedTick() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
+            initializeBorder(f, SIZE);
+            Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, Z));
+            f.rideTick(seat, true);
+            f.rejectedTickEnd(() -> f.rideTick(seat, true));
+            assertEquals(0.0, groundViolations(f));
+            f.rideTick(seat, false);
+            assertTrue(groundViolations(f) > 0);
+        }
+    }
+
+    /**
+     * 2.0 from the border's edge every tick clips and zeroes the fall. ClientPacketListener#handleMoveVehicle snaps
+     * position and rotation alone, so after a correction the fall still starts from 0 and the boat reports ground.
+     */
+    @Test
+    void aRestingBoatKeepsItsZeroFallAcrossACorrection() throws Exception {
+        for (ClientVersion client : CORRECTED) {
+            for (double shift : new double[] {0.0, 0.25}) {
+                try (var f = resting(client)) {
+                    String name = client + " shift " + shift;
+                    initializeBorder(f, SIZE);
+                    Vec3 at = mount(f, 62, new Vec3(X, RESTING_Y, 798.0));
+                    for (int tick = 0; tick < 3; tick++) assertVehicleExact(f.rideTick(at, true), tick);
+                    assertEquals(0.0, groundViolations(f), name);
+                    at = at.add(shift, 0.0, 0.0);
+                    correct(f, at);
+                    for (int tick = 0; tick < 5; tick++) {
+                        assertVehicleExact(f.rideTick(at, true), tick);
+                        assertEquals(0.0, groundViolations(f), name + " tick " + tick);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Below its rest height a boat rises. A correction leaves it that speed, and a motion packet gives it one: it moves
+     * by it, exactly, and cannot report ground.
+     */
+    @Test
+    void aBoatWithAVerticalSpeedIsJudgedByItAfterACorrection() throws Exception {
+        for (ClientVersion client : CORRECTED) {
+            for (boolean motion : new boolean[] {false, true}) {
+                for (boolean claim : new boolean[] {false, true}) {
+                    try (var f = resting(client)) {
+                        String name = client + " motion " + motion + " claim " + claim;
+                        initializeBorder(f, SIZE);
+                        double y = motion ? RESTING_Y : RESTING_Y - 0.1;
+                        Vec3 at = mount(f, 62, new Vec3(X, y, 798.0));
+                        double velocity = 0.0;
+                        for (int tick = 0; tick < 3; tick++) {
+                            if (!motion) {
+                                velocity = floatFrom(at.y, velocity);
+                                at = at.add(0.0, velocity, 0.0);
+                            }
+                            assertVehicleExact(f.rideTick(at, motion), tick);
+                        }
+                        if (motion) {
+                            velocity = 0.125;
+                            f.entityMotion(BOAT, new Vec3(0.0, velocity, 0.0));
+                            f.pongThrough(f.player.lastTransactionSent.get());
+                            f.player.sendTransaction();
+                            f.pongThrough(f.player.lastTransactionSent.get());
+                        } else {
+                            correct(f, at);
+                        }
+                        assertEquals(0.0, groundViolations(f), name);
+                        velocity = floatFrom(at.y, velocity);
+                        at = at.add(0.0, velocity, 0.0);
+                        PredictionResult moved = f.rideTick(at, claim);
+                        if (!motion && !claim) assertVehicleExact(moved, 3);
+                        assertEquals(claim, groundViolations(f) > 0, name);
+                    }
+                }
+            }
+        }
+    }
+
+    /** A move_vehicle to {@code at} and the client's answer to it. */
+    private static void correct(JavaTickFixture f, Vec3 at) {
+        f.serverMoveVehicle(at, f.player.xRot, f.player.yRot);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.moveVehicle(at, f.player.xRot, f.player.yRot, true);
+        f.player.sendTransaction();
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    /** Water on stone at {@code waterY} around {@code seat}, settled past the block-change timing. */
+    private static void pool(JavaTickFixture f, int waterY, Vec3 seat) {
+        int blockX = (int) Math.floor(seat.x);
+        int blockZ = (int) Math.floor(seat.z);
+        for (int chunkX = (blockX >> 4) - 1; chunkX <= (blockX >> 4) + 1; chunkX++) {
+            for (int chunkZ = (blockZ >> 4) - 1; chunkZ <= (blockZ >> 4) + 1; chunkZ++) {
+                f.player.compensatedWorld.ensureValidationChunkLoaded(chunkX, chunkZ);
+            }
+        }
+        for (int x = blockX - 4; x <= blockX + 4; x++) {
+            for (int z = blockZ - 4; z <= blockZ + 4; z++) {
+                for (int above = waterY + 1; above <= waterY + 3; above++) {
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, above, z), BlockIds.AIR.defaultState());
+                }
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, waterY, z), BlockIds.WATER.defaultState());
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, waterY - 1, z), BlockIds.STONE.defaultState());
+            }
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
+    /** Rests here with a fall of 7.2E-8 a tick from 0; floatBoat makes 1.27E-7 of that one. */
+    private static final double RESTING_Y = 62.5232652;
+
+    private static final ClientVersion[] CORRECTED = {ClientVersion.V_1_21_11, ClientVersion.V_26_3};
+
+    private static JavaTickFixture resting(ClientVersion client) throws Exception {
+        return new JavaTickFixture(
+                client == ClientVersion.V_26_3 ? ProtocolVersion.MODEL : ProtocolVersion.V1_21_11, client);
+    }
+
+    /** AbstractBoat#floatBoat's vertical deltaMovement IN_WATER at height {@code y}, with water at y 62. */
+    private static double floatFrom(double y, double velocity) {
+        double waterLevel = 62 + 8.0F / 9.0F;
+        double buoyancy = (waterLevel - y) / 0.5625F;
+        return (velocity - 0.04 + buoyancy * (0.04 / 0.65)) * 0.75;
     }
 }

@@ -115,8 +115,17 @@ final class JavaBlockEntityMove {
 
         SimpleCollisionBox box(Vec3 position) {
             PacketEntity actor = actor();
-            if (actor != player.compensatedEntities.getSelf())
+            if (actor != player.compensatedEntities.getSelf()) {
+                // Avatar's pose and the scale refreshed in LivingEntity#tick size the box the sweep meets.
+                if (actor.isAvatar())
+                    return GetBoundingBox.getBoundingBoxFromPosAndSize(
+                            position.x,
+                            position.y,
+                            position.z,
+                            PacketEntity.avatarWidth(actor.actionPose, actor.scale),
+                            PacketEntity.avatarHeight(actor.actionPose, actor.scale));
                 return GetBoundingBox.getPacketEntityBoundingBox(player, position.x, position.y, position.z, actor);
+            }
             return GetBoundingBox.getBoundingBoxFromPosAndSize(
                     position.x, position.y, position.z, pose.width * scale, pose.height * scale);
         }

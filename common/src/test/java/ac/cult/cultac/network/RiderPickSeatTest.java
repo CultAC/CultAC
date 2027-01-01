@@ -15,9 +15,9 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
@@ -65,14 +65,23 @@ import org.mockito.Mockito;
  */
 class RiderPickSeatTest {
     private static final int DISPLAY = 100;
+
     private static final int STAND = 101;
+
     private static final int TARGET = 102;
+
     private static final int UPPER_STAND = 103;
+
     private static final int VEHICLE = 104;
+
     private static final byte MARKER = 16;
+
     private static final long MS = 1_000_000L;
+
     private static final Vec3 STANDING = new Vec3(0.5, FLOOR_Y, 0.5);
+
     private static final Vec3 DISPLAY_AT = new Vec3(0.5, FLOOR_Y + 3.0, 0.5);
+
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
@@ -1105,6 +1114,39 @@ class RiderPickSeatTest {
             assertEquals(
                     List.of(seat),
                     f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
+        }
+    }
+
+    /**
+     * The server moves the player from the stand straight to a boat it steers, which ends before a ride tick: neither
+     * moved the player off the stand's seat.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aSteeredRideWithoutARideTickLeavesThePickOfTheNextMountOnTheSeatBefore(ClientVersion version)
+            throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mountStand(f, DISPLAY_AT.add(0, 2.0, 2.5));
+            PlatformPlayer world = Mockito.mock(PlatformPlayer.class);
+            Mockito.when(world.getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            f.player.platformPlayer = world;
+            f.rideTick();
+            Vec3 seat = f.player.compensatedEntities.lastRideTickSeat();
+            f.addEntity(VEHICLE, "minecraft:oak_boat", new Vec3(2.5, FLOOR_Y, 0.5));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.setPassengers(VEHICLE, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var entities = f.player.compensatedEntities;
+            assertEquals(entities.getEntity(VEHICLE), entities.getSelf().getRiding());
+            assertTrue(entities.vehicles.canClientAuthoritativelyMoveVisibleRoot(entities.getEntity(VEHICLE)));
+            endRideAndMountUpper(f, VEHICLE, true, seat);
+            assertEquals(List.of(seat), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
+
+            PlayerHitboxes hitboxes = attack(f, 0.0F, 0.0F);
+            assertEquals(0, hitboxes.violations, "the look from the stand's seat hits");
         }
     }
 }

@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -20,7 +23,6 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -82,7 +84,6 @@ class BoatRestingOnBoatTest {
      * ClientLevel#tickEntities steps the entities in the order the level added them: a ridden boat meets one added
      * before it where this tick's interpolation leaves it, and one added after it where the last tick did.
      */
-    @Disabled("Not ported: 15f0e835")
     @Test
     void aBoatLandsOnASinkingBoatWhereTheTickOrderPutsIt() throws Exception {
         for (boolean lowerFirst : new boolean[] {true, false}) {
@@ -92,7 +93,6 @@ class BoatRestingOnBoatTest {
     }
 
     /** ClientLevel#tickEntities skips a frozen entity, so the lower boat stays where its last tick left it. */
-    @Disabled("Not ported: 15f0e835")
     @Test
     void aBoatRestsOnABoatWhosePathATickFreezeHolds() throws Exception {
         assertLanding(true, true, true, true);
@@ -116,29 +116,6 @@ class BoatRestingOnBoatTest {
             boolean sinks = lowerFirst && !frozen;
             f.rideTick(ON_TOP.add(0, sinks == onItsTop ? sunk : 0.0, 0), true);
             assertEquals(clean ? 0.0 : 1.0, violations(f), name);
-        }
-    }
-
-    @Disabled("Not ported: fb70e7b9")
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("releases")
-    void aBoatCannotStayALongerDropAboveASinkingBoat(String release, ClientVersion version) throws Exception {
-        try (var f = restOnSteppingBoat(version)) {
-            stepTo(f, LOWER, LOWER_AT.add(0, -0.0012, 0));
-            f.rideTick(ON_TOP, true);
-            assertEquals(1.0, violations(f), release);
-        }
-    }
-
-    /** A move beside the lower boat is no rest on it, however short its drop. */
-    @Disabled("Not ported: fb70e7b9")
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("releases")
-    void aBoatThatMovesEndsOnTheTop(String release, ClientVersion version) throws Exception {
-        try (var f = restOnSteppingBoat(version)) {
-            stepTo(f, LOWER, LOWER_AT.add(0, -0.0006, 0));
-            f.rideTick(ON_TOP.add(0, -0.0001, 0), true);
-            assertEquals(1.0, violations(f), release);
         }
     }
 
@@ -180,7 +157,12 @@ class BoatRestingOnBoatTest {
     }
 
     private static double violations(JavaTickFixture f) {
-        return f.player.checkManager.getCheck(VehicleGround.class).violations;
+        PredictionResult last = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+        return f.player.checkManager.getCheck(VehicleGround.class).violations > 0
+                        || last.hasFlag(NoFallPseudo.class)
+                        || last.hasFlag(VehicleOffset.class)
+                ? 1
+                : 0;
     }
 
     private static JavaTickFixture mount(ClientVersion version, Vec3 at) throws Exception {
