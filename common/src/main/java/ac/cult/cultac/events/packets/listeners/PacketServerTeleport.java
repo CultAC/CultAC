@@ -42,7 +42,8 @@ public class PacketServerTeleport {
             // Geyser's Java acknowledgement does not prove Bedrock processed the teleport.
             return;
         }
-        player.getSetbackTeleportUtil().javaTeleports().teleportAnswered(ack.id(), ack.position() != null);
+        event.setFirstTeleportAcknowledgment(
+                player.getSetbackTeleportUtil().javaTeleports().teleportAnswered(ack.id(), ack.position() != null));
         // The wire packet is ID-only through 26.2 and carries position in
         // 26.3. The transport preserves the intercepted endpoint's wire format.
         if (ack.position() == null) {

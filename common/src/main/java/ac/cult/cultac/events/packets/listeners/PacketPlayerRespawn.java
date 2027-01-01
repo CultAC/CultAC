@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsF;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsG;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsU;
 import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.combat.AutoCartCycle;
@@ -126,6 +127,9 @@ public class PacketPlayerRespawn {
         }
         final boolean newJavaLocalPlayer =
                 !player.isBedrockMovement() && !player.packetStateData.javaLocalPlayerPresent;
+        // Only a reconfiguration has silenced the client: after any other LOGIN a click it sent on the container it
+        // still showed can be on its way, and closeFromLogin closes that container once the client handles the LOGIN.
+        if (newJavaLocalPlayer) player.openWindow.onLoginSent();
         event.getTasksAfterSend().add(() -> {
             if (!player.isBedrockMovement()) player.packetStateData.javaLocalPlayerPresent = true;
             // The server-view use belongs to the former player. Clear it at LOGIN send,
@@ -147,6 +151,8 @@ public class PacketPlayerRespawn {
         // ClientPacketListener.handleLogin sets the local player's ID from this packet.
         // A proxy may rewrite it independently of the backend's native entity ID.
         player.entityID = packet.playerId();
+        player.compensatedEntities.vehicles.clearSentRiding();
+        ridingChangesProvenAfter(event, player);
         if (!player.isBedrockMovement()) {
             player.compensatedEntities.serverPositionsMap.clear();
             player.compensatedEntities.clientItems.levelDropSent();
@@ -203,6 +209,10 @@ public class PacketPlayerRespawn {
         // Its replacement player has no prior travel carry, ground state or active use.
         // Apply only when the ping after LOGIN proves that ordered client processing.
         if (!player.isBedrockMovement()) {
+            // ClientPacketListener#handleLogin can create the LocalPlayer.
+            player.checkManager
+                    .getListener(BadPacketsU.class)
+                    .localPlayerMayBeReplaced(player.lastTransactionSent.get() + 1);
             // Minecraft#clearClientLevel leaves a reconfigured client without a MultiPlayerGameMode until
             // ClientPacketListener#handleLogin creates one, so every set_carried_item from here on comes from the new
             // one. Its echo of the server's set_held_slot can arrive ahead of the answer to the ping after LOGIN.
@@ -295,6 +305,13 @@ public class PacketPlayerRespawn {
         if (fairReach != null) fairReach.clearLevel();
     }
 
+    // A login or respawn drops riding links; the first ping written after it proves the client dropped them.
+    private static void ridingChangesProvenAfter(PacketSendEvent<?> event, CultPlayer player) {
+        event.getTasksAfterSend()
+                .add(() -> player.compensatedEntities.vehicles.sentRidingChangesProvenAt(
+                        player.lastTransactionSent.get() + 1));
+    }
+
     @CultPacketHandler
     public void onRespawn(PacketSendEvent<ClientboundRespawn> event, CultPlayer player, ClientboundRespawn packet) {
         PlayerObserver observer = player.observer;
@@ -329,9 +346,16 @@ public class PacketPlayerRespawn {
         if (worldChange) {
             player.compensatedEntities.serverPositionsMap.clear();
             player.compensatedEntities.clientItems.levelDropSent();
+            player.compensatedEntities.vehicles.clearSentRiding();
             clearFairReachLevel(player);
             player.compensatedWorld.serverWorldChangeSent();
+        } else if (!player.isBedrockMovement()) {
+            // In the same level, ClientLevel#addEntity of ClientPacketListener#handleRespawn's new LocalPlayer
+            // discards the old one under its ID: Entity#setRemoved stops it riding and ejects its passengers.
+            // KEEP_ENTITY_DATA copies synched data, delta movement and rotation, never a riding link.
+            player.compensatedEntities.vehicles.onSentRemoval(player.entityID);
         }
+        ridingChangesProvenAfter(event, player);
         player.compensatedEntities.displays.selfReplacementSent();
         // ClientPacketListener#handleRespawn creates a LocalPlayer with full food, adjusts its abilities to the
         // game mode, and on a dimension change starts a ClientLevel whose block predictions count from 1.
@@ -532,6 +556,10 @@ public class PacketPlayerRespawn {
         };
         // The respawned LocalPlayer carries no passengers.
         player.compensatedEntities.markSelfPassengersChange(player.lastTransactionSent.get() + 1);
+        // ClientPacketListener#handleRespawn creates a LocalPlayer.
+        player.checkManager
+                .getListener(BadPacketsU.class)
+                .localPlayerMayBeReplaced(player.lastTransactionSent.get() + 1);
         player.openWindow.onRespawnSent(player.lastTransactionSent.get() + 1);
         player.latencyUtils.addRealTimeTaskNext(applyRespawnState);
     }

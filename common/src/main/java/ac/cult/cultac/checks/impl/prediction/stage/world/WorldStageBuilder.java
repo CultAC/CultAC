@@ -341,6 +341,7 @@ public class WorldStageBuilder {
                         block -> BlockIds.is(block, BlockIds.NETHER_PORTAL),
                         (block, pos) -> true)
                 : javaNetherPortalContact(player, simulationContext);
+        player.localPortalProcess.onContactJudged();
 
         DesyncStatus honeySlide = isSlidingDown(player, simulationContext);
         // MCP-Reborn Entity#checkSupportingBlock stores mainSupportingBlockPos

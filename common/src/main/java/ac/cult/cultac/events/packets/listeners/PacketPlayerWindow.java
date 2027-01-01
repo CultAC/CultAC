@@ -81,7 +81,8 @@ public class PacketPlayerWindow {
 
     @CultPacketHandler("serverbound.sign_update")
     public void onSignUpdate(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
-        if (!player.isBedrockMovement() && !event.isCancelled()) player.openWindow.onClientSignUpdate();
+        // AbstractSignEditScreen#removed alone sends sign_update, so the editor is gone even when it is cancelled.
+        if (!player.isBedrockMovement()) player.openWindow.onClientSignUpdate();
     }
 
     @CultPacketHandler
@@ -115,6 +116,7 @@ public class PacketPlayerWindow {
             player.openWindow.onServerScreen();
             MenuType type = MenuType.fromRegistryKey(packet.menuType());
             if (type != MenuType.UNKNOWN) player.openWindow.onServerWindow(event, packet.containerId(), type);
+            else player.openWindow.onUntrackedServerWindow(packet.containerId());
             return;
         }
         player.sendTransaction();
@@ -137,6 +139,8 @@ public class PacketPlayerWindow {
                             || EntityTypeUtil.isType(entity.getEntityType(), "nautilus")
                             || EntityTypeUtil.isType(entity.getEntityType(), "zombie_nautilus"))) {
                 player.openWindow.onServerWindow(event, packet.containerId(), MenuType.UNKNOWN);
+            } else {
+                player.openWindow.onUntrackedServerWindow(packet.containerId());
             }
             return;
         }

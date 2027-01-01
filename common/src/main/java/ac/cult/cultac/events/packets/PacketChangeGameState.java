@@ -27,7 +27,7 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
             player.openWindow.onServerScreen();
             // ClientPacketListener#handleGameEvent replaces the container with the credits or demo intro.
             // AbstractContainerScreen#removed sends no container_close, and dismissing either returns to play.
-            if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+            if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
                 player.openWindow.onServerWindow(event, 0, null);
             }
         }

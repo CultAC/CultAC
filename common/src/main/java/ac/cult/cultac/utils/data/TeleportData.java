@@ -81,6 +81,10 @@ public class TeleportData {
     @Setter
     boolean answered;
 
+    /** The client sent this teleport's ID; a later acknowledgment with it is a replay. */
+    @Setter
+    boolean acknowledged;
+
     @Setter
     Boolean bedrockOnGround;
 

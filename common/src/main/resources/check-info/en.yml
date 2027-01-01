@@ -123,6 +123,9 @@ checks:
   PlayerReach:
     summary: "Hit a player from too far away"
     details: "You can only hit a player who's close enough. Reach cheats let the player hit from farther than anyone else can."
+  RidingInteract:
+    summary: "Attacked or right-clicked their own mount or a fellow rider"
+    details: "Your crosshair skips whatever you're riding and anyone riding with you unless your view starts inside a mob or you hold a long-reach weapon like a spear. Hitting or right-clicking them any other way comes from a modified client sending fake actions."
   SelfInteract:
     summary: "Attacked or right-clicked themselves"
     details: "There's no way to hit or right-click yourself in Minecraft. This comes from a modified client sending fake actions."
@@ -145,6 +148,9 @@ checks:
   ItemUseBurst:
     summary: "Skipped the slowdown from using an item"
     details: "Eating, drinking, blocking or drawing a bow slows you down while you do it. NoSlow and Timer cheats let the player dodge that slowdown."
+  NegativeTimer:
+    summary: "Their game ran slower than normal"
+    details: "Their game ran in slow motion while it kept answering the server on time. Slowed Timer cheats do this to fall slowly or hang in the air."
   NoFall:
     summary: "Avoided fall damage they should have taken"
     details: "Their game sent false ground or movement information to cancel fall damage. That's what NoFall cheats do."
@@ -196,6 +202,9 @@ checks:
   SprintH:
     summary: "Sprinted with an inventory open"
     details: "You can't start or keep sprinting with an inventory or chest open. InvMove cheats let the player keep running around while a menu is open."
+  SprintJ:
+    summary: "Sprinted without holding the forward key"
+    details: "Minecraft stops your sprint as soon as you let go of forward. Sprint cheats keep the player sprinting while standing still or moving sideways and backwards, for extra knockback and speed."
   Strafe:
     summary: "Changed direction or sped up in midair"
     details: "Once you're in the air, you only have limited control over where you go. Strafe and Speed cheats let the player turn sharply or speed up mid-jump."
@@ -388,6 +397,12 @@ checks:
   InventoryL:
     summary: "Swung their arm with an inventory open"
     details: "Punching and attacking don't work while an inventory or chest is open. A swing with it open points to a cheat that attacks or clicks on its own."
+  InventoryM:
+    summary: "Picked a block or left a bed with an inventory open"
+    details: "The pick block key does nothing while an inventory or chest is open, and the Leave Bed button isn't on screen. Doing either anyway comes from a modified client or a cheat that sends actions on its own. The alert says which one it was."
+  InventoryN:
+    summary: "Clicked in or closed an inventory again right after closing one"
+    details: "Once an inventory closes, the game can't click in it or close it again until its next tick, unless the server opened a new one in between. Doing so anyway comes from a modified client or a cheat that sends inventory actions on its own. The alert says whether it was a click or a close."
   ChatA:
     summary: "Asked for command suggestions with nothing typed"
     details: "Pressing Tab in chat asks the server for suggestions. Minecraft doesn't send that for an empty line or a lone slash, so this usually comes from a modified client or tool."
@@ -461,6 +476,9 @@ checks:
   BadPacketsT:
     summary: "Right-clicked a player at a spot outside their body"
     details: "When you right-click a player, your game reports the spot on their body you clicked. A spot outside their body, or one that makes no sense, comes from a cheat client making its own right-clicks."
+  BadPacketsU:
+    summary: "Repeated the same movement controls without changing a key"
+    details: "Minecraft only reports your movement keys when one of them changes. Reporting the same keys twice in a row comes from a cheat client sending its own control updates."
   BadPacketsV:
     summary: "Sent position updates that Minecraft never sends"
     details: "This usually means a modified client is faking its movement."

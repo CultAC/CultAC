@@ -13,7 +13,7 @@ import java.util.function.LongSupplier;
 
 @RunsUnheld
 public abstract class AbstractTimerCheck extends Check implements CheckListener {
-    private static final long ONE_CLIENT_TICK = 50_000_000L;
+    protected static final long ONE_CLIENT_TICK = 50_000_000L;
     private static final int DEFAULT_CLIENT_CLOCK_TOLERANCE_PPM = 200;
     // Every timer judges the same client clock, so they share one tolerance.
     static final String CLIENT_CLOCK_TOLERANCE_KEY = "TimerA.client-clock-tolerance-ppm";

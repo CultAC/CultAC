@@ -879,6 +879,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (removedPlayerVehicleId == packet.entityId()) {
             removedPlayerVehicleId = Integer.MIN_VALUE;
         }
+        // ClientLevel#addEntity first discards the entity holding this ID: it stops riding and ejects its riders.
+        boolean replacesHeld = !player.isBedrockMovement()
+                && packet.entityId() != player.entityID
+                && player.compensatedEntities.isSentEntity(packet.entityId());
+        if (replacesHeld) player.compensatedEntities.vehicles.onSentRemoval(packet.entityId());
         // ClientLevel#addEntity first discards the entity holding this ID, which leaves the player without it as a
         // passenger.
         boolean changesSelfPassengers = !player.isBedrockMovement()
@@ -886,6 +891,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 && player.compensatedEntities.mayChangeSelfPassengers(List.of(packet.entityId()));
         // A removal and a respawn of one id in the same flush share its ping and apply in packet order.
         int transaction = proveHandled(event, Proof.SAME_TASK);
+        if (replacesHeld) player.compensatedEntities.vehicles.sentRidingChangesProvenAt(transaction);
         if (changesSelfPassengers) player.compensatedEntities.markSelfPassengersChange(transaction);
         if (packet.data() == player.entityID
                 && (packet.entityType().equals("minecraft:wind_charge")
@@ -1747,8 +1753,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         int[] passengers =
                 packet.passengers().stream().mapToInt(Integer::intValue).toArray();
         for (int passenger : passengers) player.compensatedEntities.clientItems.movingSent(passenger);
+        if (!player.isBedrockMovement())
+            player.compensatedEntities.vehicles.onSentPassengers(packet.vehicleId(), passengers);
         Runnable followDisplays = player.compensatedEntities.displays.passengersSent(packet.vehicleId(), passengers);
-        if (followDisplays == null) return;
+        if (followDisplays == null) {
+            // With no proof of its own, the client handles the packet before it answers the next ping.
+            player.compensatedEntities.vehicles.sentRidingChangesProvenAt(player.lastTransactionSent.get() + 1);
+            return;
+        }
         Integer immediateVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
         boolean delayedVehicleCanStillBeCurrent = immediateVehicle == null
                 ? removedPlayerVehicleId != packet.vehicleId()
@@ -1776,6 +1788,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                             player.getSetbackTeleportUtil().sender().nextTeleportId());
             CultPlayer.TrackedTransaction proof = proofForSetPassengers(event, null, dismountResyncState);
             int transaction = proof == null ? player.lastTransactionSent.get() + 1 : proof.transaction();
+            player.compensatedEntities.vehicles.sentRidingChangesProvenAt(transaction);
             if (changesSelfPassengers) player.compensatedEntities.markSelfPassengersChange(transaction);
             int vehicleId = packet.vehicleId();
             DismountResync resync =
@@ -1818,6 +1831,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
         CultPlayer.TrackedTransaction proof = proofForSetPassengers(event, mountResyncState, null);
         int transaction = proof == null ? player.lastTransactionSent.get() + 1 : proof.transaction();
+        player.compensatedEntities.vehicles.sentRidingChangesProvenAt(transaction);
         if (setsSelfPassengers) {
             player.compensatedEntities.sentSelfPassengers(packet.passengers(), transaction);
         } else if (changesSelfPassengers) {
@@ -1840,9 +1854,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             PacketEntity mounted = player.compensatedEntities.getEntity(vehicleId);
             boolean firstMount = mountsLocalPlayer && mounted != null && !ridesIndirectly(mounted);
             // Entity#startRiding refuses a vehicle that rides the player, before AbstractHorse#addPassenger.
+            // AbstractHorse#addPassenger first turns the rider in 1.21.9; older clients keep their look.
             if (mountsLocalPlayer
                     && mounted instanceof PacketEntityHorse horse
                     && !player.isBedrockMovement()
+                    && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_9)
                     && !player.compensatedEntities.ridesIndirectly(horse, player.compensatedEntities.getSelf())) {
                 turnToHorseLook(horse);
             } else if (mountsLocalPlayer) {
@@ -2128,6 +2144,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             player.compensatedEntities.markSelfPassengersChange(removedAt);
 
         for (int entityID : destroyEntityIds) {
+            if (!player.isBedrockMovement()) player.compensatedEntities.vehicles.onSentRemoval(entityID);
             if (player.compensatedEntities.vehicles.serverPlayerVehicle != null
                     && player.compensatedEntities.vehicles.serverPlayerVehicle == entityID) {
                 PacketEntity vehicle = player.compensatedEntities.getEntity(entityID);
@@ -2141,6 +2158,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             player.compensatedEntities.clientItems.removeSent(entityID);
         }
         player.compensatedEntities.displays.removalSent();
+        player.compensatedEntities.vehicles.sentRidingChangesProvenAt(removedAt);
 
         // A Java login clears entities; an older level's removal must not remove a reused ID in the new one.
         int level = player.compensatedWorld.level();

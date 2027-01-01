@@ -160,6 +160,10 @@ TimerA:
     # Elke tick kost 50 ms min dit deel, voor clientklokken die iets te snel lopen. 0 rekent volle ticks.
     client-clock-tolerance-ppm: 200
 
+NegativeTimer:
+    # Aantal milliseconden dat verloren gaat tijdens het bewegen voordat we moeten beginnen met flaggen
+    drift: 1200
+
 PacketOrderI:
     # Inschakelen als spelers worden gemarkeerd vanwege het gebruik van 1.7-animatiemods
     exempt-placing-while-digging: false

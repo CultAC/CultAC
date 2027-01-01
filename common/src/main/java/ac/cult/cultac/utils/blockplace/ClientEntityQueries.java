@@ -250,7 +250,7 @@ public final class ClientEntityQueries {
                 throw new SimWorldView.UndecidedQueryException("ender dragon part pick");
     }
 
-    private boolean pickable(PacketEntity entity) {
+    public boolean pickable(PacketEntity entity) {
         var type = modelType(entity);
         if (entity instanceof PacketEntityArmorStand stand) return !stand.actionMarker();
         if (entity instanceof PacketEntityPlayer) return !spectator(entity);

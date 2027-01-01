@@ -13,7 +13,9 @@ import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
@@ -47,13 +49,29 @@ class MultiActionsOPortalLecternTest {
         }
     }
 
+    /** Before 1.21.9 no key replaces a page's dialog and the lectern behind it without a container_close. */
     @Test
     void turningWithTheLecternScreenOpenOutsideAPortalFlags() throws Exception {
-        try (var f = lecternOpened(false)) {
+        try (var f = lecternOpened(false, ClientVersion.V_1_21_7)) {
             look(f, 112.588425f, 28.698072f);
             f.tickEnd();
             look(f, 112.31929f, 16.99057f);
             assertEquals(1, violations(f));
+        }
+    }
+
+    /**
+     * A LecternScreen opens a page's show_dialog with no packet; from 1.21.9 KeyboardHandler's debug options key runs
+     * the dialog's Screen#onClose, which sets the lectern back, and sets a DebugOptionsScreen in its place, so
+     * LecternScreen#removed sends no container_close.
+     */
+    @Test
+    void turningWithTheLecternScreenOpenFromTheDebugOptionsKeyDoesNotFlag() throws Exception {
+        try (var f = lecternOpened(false)) {
+            look(f, 112.588425f, 28.698072f);
+            f.tickEnd();
+            look(f, 112.31929f, 16.99057f);
+            assertEquals(0, violations(f));
         }
     }
 
@@ -83,7 +101,11 @@ class MultiActionsOPortalLecternTest {
     }
 
     private static JavaTickFixture lecternOpened(boolean portal) throws Exception {
-        var f = new JavaTickFixture();
+        return lecternOpened(portal, ClientVersion.V_26_3);
+    }
+
+    private static JavaTickFixture lecternOpened(boolean portal, ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.of(version.getProtocolVersion()), version);
         MultiActionsO check = f.player.checkManager.getCheck(MultiActionsO.class);
         f.player.setExperimentalChecks(true);
         check.setEnabled(true);

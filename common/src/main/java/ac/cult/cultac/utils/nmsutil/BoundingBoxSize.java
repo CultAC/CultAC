@@ -142,6 +142,16 @@ public class BoundingBoxSize {
     }
 
     /**
+     * The height of {@code passenger}'s EntityAttachment.VEHICLE in its type's default dimensions, the attachment
+     * {@link #getRidingOffsetFromVehicle} subtracts from the seat.
+     */
+    public static double vehicleAttachmentY(PacketEntity passenger) {
+        return baseDimensions(passenger)
+                .vehicleAttachment(passenger.scale, 0.0F, false)
+                .y();
+    }
+
+    /**
      * The entity's yRot as the client last positioned its riders. ClientPacketListener#handleMoveEntity skips rotation
      * for an entity whose Entity#isLocalInstanceAuthoritative holds, so the vehicle the local player controls keeps the
      * yaw its own tickRidden set, which its ServerboundMoveVehicle reported; any other entity interpolates the packets'.

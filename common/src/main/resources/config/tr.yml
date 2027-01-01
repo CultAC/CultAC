@@ -160,6 +160,10 @@ TimerA:
     # Her tick 50 ms eksi bu pay kadar sayılır; biraz hızlı çalışan istemci saatleri içindir. 0 tam tick sayar.
     client-clock-tolerance-ppm: 200
 
+NegativeTimer:
+    # Uyarı vermeye başlamadan önce hareket halindeyken kaybedilen milisaniye sayısı
+    drift: 1200
+
     # TimerA ile aynı kontrol yöntemi, ancak araçlar için
 
 PacketOrderI:

@@ -160,6 +160,10 @@ TimerA:
     # Jeder Tick wird mit 50 ms abzüglich dieses Anteils berechnet, für Client-Uhren, die etwas zu schnell laufen. 0 berechnet volle Ticks.
     client-clock-tolerance-ppm: 200
 
+NegativeTimer:
+    # Anzahl der Millisekunden, die während der Bewegung verloren gehen, bevor mit der Markierung begonnen werden sollte.
+    drift: 1200
+
 PacketOrderI:
     # Aktivieren, wenn Spieler markiert werden, weil sie 1.7-Animationsmods verwenden
     exempt-placing-while-digging: false

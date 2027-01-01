@@ -40,6 +40,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsP;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsQ;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsT;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsU;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsV;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsW;
@@ -86,6 +87,7 @@ import ac.cult.cultac.checks.impl.combat.MultiInteractA;
 import ac.cult.cultac.checks.impl.combat.MultiInteractB;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
+import ac.cult.cultac.checks.impl.combat.RidingInteract;
 import ac.cult.cultac.checks.impl.combat.SelfInteract;
 import ac.cult.cultac.checks.impl.crash.CrashA;
 import ac.cult.cultac.checks.impl.crash.CrashB;
@@ -120,6 +122,7 @@ import ac.cult.cultac.checks.impl.misc.BrandSpoofB;
 import ac.cult.cultac.checks.impl.misc.SkinBlinker;
 import ac.cult.cultac.checks.impl.movement.GhostFriction;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
+import ac.cult.cultac.checks.impl.movement.timer.NegativeTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
@@ -143,6 +146,8 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsQ;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsR;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsT;
+import ac.cult.cultac.checks.impl.multiactions.MultiActionsU;
+import ac.cult.cultac.checks.impl.multiactions.MultiActionsV;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderB;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderC;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderD;
@@ -194,6 +199,7 @@ import ac.cult.cultac.checks.impl.sprint.SprintE;
 import ac.cult.cultac.checks.impl.sprint.SprintF;
 import ac.cult.cultac.checks.impl.sprint.SprintG;
 import ac.cult.cultac.checks.impl.sprint.SprintH;
+import ac.cult.cultac.checks.impl.sprint.SprintJ;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
 import ac.cult.cultac.checks.impl.vehicle.VehicleD;
 import ac.cult.cultac.checks.impl.vehicle.VehicleE;
@@ -297,6 +303,7 @@ public final class CheckCatalog {
             check(AutoCartCycle.class, EXPLOSIVES),
             check(PlayerHitboxes.class, REACH),
             check(PlayerReach.INFO, REACH),
+            check(RidingInteract.class, PACKETS),
             check(SelfInteract.class, PACKETS),
             check(Angle.INFO, MOVEMENT),
             check(BedrockMovement.INFO, MOVEMENT),
@@ -306,6 +313,7 @@ public final class CheckCatalog {
             check(InvalidStep.INFO, MOVEMENT),
             check(ItemUseBurst.INFO, MOVEMENT),
             check(NoFallExecutor.INFO, MOVEMENT),
+            check(NegativeTimerCheck.INFO, MOVEMENT),
             check(NoSlow.INFO, MOVEMENT),
             check(NoSneakSlow.INFO, MOVEMENT),
             check(OmniSprint.INFO, MOVEMENT),
@@ -321,6 +329,7 @@ public final class CheckCatalog {
             check(SprintF.class, MOVEMENT),
             check(SprintG.class, MOVEMENT),
             check(SprintH.class, INVENTORY),
+            check(SprintJ.class, MOVEMENT),
             check(Strafe.INFO, MOVEMENT),
             check(TickTimer.class, MOVEMENT),
             check(TimerCheck.INFO, MOVEMENT),
@@ -382,6 +391,8 @@ public final class CheckCatalog {
             check(MultiActionsR.class, INVENTORY),
             check(MultiActionsS.class, INVENTORY),
             check(MultiActionsT.class, INVENTORY),
+            check(MultiActionsU.class, INVENTORY),
+            check(MultiActionsV.class, INVENTORY),
             check(ChatA.class, CLIENT),
             check(ChatB.class, CLIENT),
             check(ChatC.class, INVENTORY),
@@ -406,6 +417,7 @@ public final class CheckCatalog {
             check(BadPacketsQ.class, PACKETS),
             check(BadPacketsR.class, PACKETS),
             check(BadPacketsT.class, PACKETS),
+            check(BadPacketsU.class, PACKETS),
             check(BadPacketsV.class, PACKETS),
             check(FreecamA.class, MOVEMENT),
             check(BadPacketsVehicle.class, MOVEMENT),

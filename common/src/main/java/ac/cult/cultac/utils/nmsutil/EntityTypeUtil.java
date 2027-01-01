@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import java.util.List;
 
 /** Queries immutable generated facts using a model entity ID. */
@@ -83,6 +84,20 @@ public final class EntityTypeUtil {
                 || isType(type, "painting")
                 || isType(type, "leash_knot")
                 || isType(type, "cushion");
+    }
+
+    /**
+     * Whether Entity#couldAcceptPassenger may fail for this vehicle, which Entity#startRiding then refuses, the
+     * client's forced mount too: a marker, an ominous item spawner, a creaking transient, and from 1.21.4 through
+     * 1.21.10 a creaking, which refuses while its home position makes it heart bound. That position is not tracked.
+     */
+    public static boolean mayRefusePassengers(int type, ClientVersion version) {
+        return isType(type, "marker")
+                || isType(type, "ominous_item_spawner")
+                || isType(type, "creaking_transient")
+                || isType(type, "creaking")
+                        && version.isNewerThanOrEquals(ClientVersion.V_1_21_4)
+                        && version.isOlderThan(ClientVersion.V_1_21_11);
     }
 
     public static boolean canFloatWhileRidden(int type) {

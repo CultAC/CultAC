@@ -463,8 +463,12 @@ public final class JavaTeleportTracker {
     /**
      * ClientPacketListener#handleMovePlayer answers a teleport with its ID, carrying the position from 26.3 on and
      * followed by a PosRot before.
+     *
+     * <p>Returns whether this is the client's first answer to a player_position it was sent. An ID no pending teleport
+     * was sent with, a repeat of one already sent, or an answer withheld past a later ping
+     * ({@link #hasWithheldJavaTeleport}) answers nothing new.
      */
-    public void teleportAnswered(int teleportId, boolean carriesPosition) {
+    public boolean teleportAnswered(int teleportId, boolean carriesPosition) {
         awaitingPosRot = null;
         for (TeleportData pending : pendingTeleports) {
             if (isJavaIdTeleport(pending) && !pending.isAnswered() && pending.getTeleportId() == teleportId) {
@@ -473,9 +477,13 @@ public final class JavaTeleportTracker {
                 } else {
                     awaitingPosRot = pending;
                 }
-                return;
+                boolean first =
+                        !pending.isAcknowledged() && player.lastTransactionReceived.get() <= pending.getTransaction();
+                pending.setAcknowledged(true);
+                return first;
             }
         }
+        return false;
     }
 
     /** A PosRot from a client whose teleport answers carry no position. */

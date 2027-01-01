@@ -160,6 +160,10 @@ TimerA:
     # Each tick charges 50 ms less this share, for client clocks that run a little fast. 0 charges full ticks.
     client-clock-tolerance-ppm: 200
 
+NegativeTimer:
+    # Number of milliseconds lost while moving before we should start flagging
+    drift: 1200
+
 PacketOrderI:
     # enable if players are getting flagged for using 1.7 animations mods
     exempt-placing-while-digging: false

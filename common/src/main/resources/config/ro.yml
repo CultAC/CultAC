@@ -161,6 +161,10 @@ TimerA:
     # Fiecare tick costă 50 ms minus această fracție, pentru ceasurile de client care merg puțin mai repede. 0 taxează tickuri întregi.
     client-clock-tolerance-ppm: 200
 
+NegativeTimer:
+    # Număr de milisecunde pierdute în timp ce se mișcă înainte de a începe să marcheze
+    drift: 1200
+
 PacketOrderI:
     # activează dacă jucătorii sunt marcați folosind moduri de animații 1.7
     exempt-placing-while-digging: false

@@ -65,6 +65,9 @@ public final class CompensatedVehicleState implements Debuggable {
     private final CompensatedEntities entities;
     private final SimpleCollisionBox pushBox = new SimpleCollisionBox();
     private final SimpleCollisionBox pushOtherBox = new SimpleCollisionBox();
+    /** The riding links as sent, with the proof of each change, for {@link #ridingChangeUnanswered}. */
+    private final SentRidingGraph sentRiding = new SentRidingGraph(true);
+
     private double vehicleSwitchBuffer;
     private double vehicleSwitchBufferSpentThisClientTick;
     private int lastVehicleSwitchClientTick = Integer.MIN_VALUE;
@@ -1476,6 +1479,53 @@ public final class CompensatedVehicleState implements Debuggable {
      * The vehicle the server last seated the local player first on, while the client has not proven its add_entity;
      * else null. {@link #canClientEchoLocalAuthoritativeMoveVehiclePacket} needs the entity that proof adds.
      */
+    /**
+     * Records a sent set_passengers, which the client applies once it answers the packet's proof.
+     * ClientPacketListener#handleSetEntityPassengersPacket ignores a vehicle the client does not hold, and starts only
+     * the listed passengers it holds riding.
+     */
+    public void onSentPassengers(int vehicleId, int[] passengers) {
+        if (!heldAsSent(vehicleId)) return;
+        int held = 0;
+        for (int passenger : passengers) if (heldAsSent(passenger)) held++;
+        if (held == passengers.length) {
+            sentRiding.setPassengers(vehicleId, passengers);
+            return;
+        }
+        int[] kept = new int[held];
+        int count = 0;
+        for (int passenger : passengers) if (heldAsSent(passenger)) kept[count++] = passenger;
+        sentRiding.setPassengers(vehicleId, kept);
+    }
+
+    /** Whether the client holds {@code entityId} once it has handled every packet sent so far. */
+    private boolean heldAsSent(int entityId) {
+        return entityId == player.entityID || entities.isSentEntity(entityId);
+    }
+
+    /** Records the client discarding {@code entityId}: a sent remove_entities, or a new entity added under its ID. */
+    public void onSentRemoval(int entityId) {
+        sentRiding.remove(entityId);
+    }
+
+    /** A login or a level change: ClientLevel holds no entities, so no riding link survives. */
+    public void clearSentRiding() {
+        sentRiding.clear();
+    }
+
+    /** The client holds every riding change recorded so far once it answers {@code transaction}. */
+    public void sentRidingChangesProvenAt(int transaction) {
+        sentRiding.provenAt(transaction, player.lastTransactionReceived.get());
+    }
+
+    /**
+     * Whether the client may not yet hold the last change sent to what {@code entityId} rides: until it answers that
+     * change's proof it rides either what it rode before the change or what it rides after it.
+     */
+    public boolean ridingChangeUnanswered(int entityId) {
+        return sentRiding.changeUnanswered(entityId, player.lastTransactionReceived.get());
+    }
+
     @Nullable
     public Integer unprovenServerVehicleOfFirstPassenger() {
         Integer vehicle = serverPlayerVehicle;

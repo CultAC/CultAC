@@ -202,6 +202,11 @@ public final class ClientVisibilityProcessor extends CultProcessor
         return false;
     }
 
+    public boolean ownVehicleTreePickPossible(PacketEntity entity) {
+        return player.compensatedWorld.withSelectionSnapshot(
+                () -> visibility.ownVehicleTreePickPossible(entity, positionError()));
+    }
+
     public boolean entityWithinInteractionRange(PacketEntity entity) {
         return visibility.entityWithinInteractionRange(entity, positionError());
     }
@@ -229,5 +234,6 @@ public final class ClientVisibilityProcessor extends CultProcessor
         if (!movedThisTick) positionReported = false;
         movedThisTick = false;
         visibility.endSelection();
+        visibility.onTickEnd();
     }
 }

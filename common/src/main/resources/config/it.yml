@@ -148,6 +148,10 @@ TimerA:
     # Ogni tick costa 50 ms meno questa quota, per gli orologi dei client che vanno un po' veloci. 0 conta tick interi.
     client-clock-tolerance-ppm: 200
 
+NegativeTimer:
+    # Millisecondi persi prima di rilevare il timer negativo
+    drift: 1200
+
 PacketOrderI:
     # Abilitare se i giocatori vengono segnalati per l'uso di mod di animazione 1.7
     exempt-placing-while-digging: false

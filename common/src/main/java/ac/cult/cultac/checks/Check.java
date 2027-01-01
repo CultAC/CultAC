@@ -79,7 +79,7 @@ public class Check extends CultProcessor implements AbstractCheck {
     private final boolean runsUnheld;
 
     /** {@link CloudVerboseOnly}: the check's flags reach the player's observer and nothing else. */
-    private final boolean cloudVerboseOnly;
+    private boolean cloudVerboseOnly;
 
     @Getter(AccessLevel.NONE)
     private final boolean readsRide;
@@ -276,6 +276,14 @@ public class Check extends CultProcessor implements AbstractCheck {
     /** Whether this check may run for Bedrock-platform players. */
     public boolean isBedrockSupported() {
         return getClass().isAnnotationPresent(BedrockSupported.class);
+    }
+
+    /**
+     * Runs a check on trial as it will run once its {@link CloudVerboseOnly} is removed: its flags count, punish and
+     * may change packets as punishments.yml says. Only a test of the check's own decisions calls this.
+     */
+    public final void endTrial() {
+        cloudVerboseOnly = false;
     }
 
     /** Whether punishments.yml holds this check or it is on trial, and no network check switch holds it off. */
