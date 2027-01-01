@@ -13,6 +13,7 @@ import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaVelocityRange;
 import ac.cult.cultac.utils.latency.ClientFishingPulls;
 import ac.cult.cultac.utils.latency.ClientRavagerRoars;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -20,6 +21,8 @@ import java.util.List;
 import java.util.Set;
 
 public class MovementModifiers {
+    private static final int MAX_IMPULSE_STARTS = 128;
+
     public static final String RIPTIDE_ATTACK = "riptide attack";
     // LivingEntity#jumpOutOfFluid's Y, which the Java carry applies after travel and Bedrock prediction shares.
     public static final double FLUID_HOP_Y = (double) 0.3F;
@@ -157,21 +160,11 @@ public class MovementModifiers {
         for (int eventIndex = 0, eventCount = packetEventsInOrder.size(); eventIndex < eventCount; eventIndex++) {
             TransactionVel vel = packetEventsInOrder.get(eventIndex);
             if (vel instanceof ClientFishingPulls.Impulse pull) {
-                var pulled = new ArrayList<PredVector>();
-                for (PredVector vector : start)
-                    for (Vec3 impulse : pull.impulses()) {
-                        PredVector moved = vector.add(impulse, "Fishing pull");
-                        pulled.add(moved.withVelocityRange(
-                                JavaVelocityRange.add(moved.getVelocityRange(), pull.range())));
-                    }
-                start = pulled;
+                start = withImpulses(start, pull.impulses(), pull.range(), "Fishing pull");
                 continue;
             }
             if (vel instanceof ClientRavagerRoars.Impulse roar) {
-                var pushed = new ArrayList<PredVector>();
-                for (PredVector vector : start)
-                    for (Vec3 impulse : roar.impulses()) pushed.add(vector.add(impulse, "Ravager roar"));
-                start = pushed;
+                start = withImpulses(start, roar.impulses(), null, "Ravager roar");
                 continue;
             }
             for (int i = 0, size = start.size(); i < size; i++) {
@@ -191,6 +184,29 @@ public class MovementModifiers {
         }
 
         return start;
+    }
+
+    /**
+     * Each of {@code start} with each of {@code impulses}. Where that gives more than {@link #MAX_IMPULSE_STARTS}, each
+     * of {@code start} once, over the range of the impulses.
+     */
+    static List<PredVector> withImpulses(
+            List<PredVector> start, List<Vec3> impulses, SimpleCollisionBox range, String reason) {
+        if (impulses.size() > 1 && (long) start.size() * impulses.size() > MAX_IMPULSE_STARTS) {
+            Vec3 first = impulses.getFirst();
+            range = JavaVelocityRange.add(((PredVector) JavaVelocityRange.hull(first, impulses)).getVelocityRange(), range);
+            impulses = List.of(first);
+        }
+        var moved = new ArrayList<PredVector>(start.size() * impulses.size());
+        for (PredVector vector : start)
+            for (Vec3 impulse : impulses) {
+                PredVector pushed = vector.add(impulse, reason);
+                moved.add(
+                        range == null
+                                ? pushed
+                                : pushed.withVelocityRange(JavaVelocityRange.add(pushed.getVelocityRange(), range)));
+            }
+        return moved;
     }
 
     private static boolean hasCarriedVelocity(JavaPredictionCarry carry, Set<Vec3> initial) {

@@ -41,6 +41,9 @@ import java.util.Set;
 
 public final class JavaMovementEngine implements MovementEngine {
     public static final JavaMovementEngine INSTANCE = new JavaMovementEngine();
+    /** The most states one tick carries into the next apart; a commit past it carries ranges. */
+    static final int MAX_STATES = 128;
+
 
     private JavaMovementEngine() {}
 
@@ -273,7 +276,7 @@ public final class JavaMovementEngine implements MovementEngine {
         try {
             if (!failedChecks(result) && !result.isExempt() && result.getSimulationContext().isLoaderBuildShown())
                 player.loaderFluids.know(result.getSimulationContext().isLoaderWithoutCurrent());
-            var commit = commitNextTick(player, result, lastPrediction, acceptedDiff, scratch);
+            var commit = bounded(commitNextTick(player, result, lastPrediction, acceptedDiff, scratch));
             if (result.getSimulationContext().isNoPhysics()) commit = keepingStuckSpeeds(result, commit, currentCarry);
             // A movement simulated on a gather the client's border leaves open proves no patch or tag order.
             boolean openGather = result.getSimulationContext().isOpenBorderGather();
@@ -293,6 +296,21 @@ public final class JavaMovementEngine implements MovementEngine {
             player.compensatedEntities.endMovementPositionReads();
             scratch.release();
         }
+    }
+
+    /** {@code commit}, or past {@link #MAX_STATES} states one per class over the range of their velocities. */
+    static PredictionCommit bounded(PredictionCommit commit) {
+        if (commit.startingVelocities().size() <= MAX_STATES
+                && !(commit.carry() instanceof JavaPredictionCarry many && many.states().size() > MAX_STATES)) return commit;
+        JavaPredictionCarry carry = (JavaPredictionCarry) commit.carry();
+        var states = List.copyOf(mergedByVelocity(new LinkedHashSet<>(commitStates(commit)), true));
+        return new PredictionCommit(
+                new JavaPredictionCarry(
+                        carry.actor(),
+                        carry.fallDistance(),
+                        carry.states().isEmpty() ? List.of() : states,
+                        carry.powderContact()),
+                new StateVelocities(states));
     }
 
     private static PredictionCommit keepingStuckSpeeds(
