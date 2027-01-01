@@ -11,12 +11,17 @@ import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.impl.cloud.CloudCombat;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.network.routing.NetSettings;
+import ac.cult.cultac.network.routing.NetworkModule;
+import ac.cult.cultac.network.routing.NetworkService;
+import ac.cult.cultac.network.routing.TestNetworks;
 import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.scheduler.GlobalRegionScheduler;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.anticheat.PlayerDataManager;
 import ac.grim.grimac.api.config.ConfigManager;
 import ac.grim.grimac.api.event.events.CommandExecuteEvent;
 import ac.grim.grimac.api.plugin.GrimPlugin;
@@ -51,6 +56,8 @@ class ImmunePunishmentsTest {
     private final GrimPlugin plugin = mock(GrimPlugin.class);
     private final List<String> fired = new ArrayList<>();
     private final List<String> ran = new ArrayList<>();
+    private final List<Runnable> queued = new ArrayList<>();
+    private boolean delay;
     private final AtomicBoolean reachable = new AtomicBoolean(true);
     private final Check check;
 
@@ -141,6 +148,134 @@ class ImmunePunishmentsTest {
     }
 
     @Test
+    void aPauseBetweenFlagAndDispatchWithholdsQueuedCommands() throws Exception {
+        try (var ignored = platform()) {
+            PunishmentManager punishments = punishments(List.of("1:0 ban probe", "1:1 kick probe"));
+            delay = true;
+            flag(punishments);
+            assertEquals(2, queued.size());
+            when(player.isPunishmentsPaused()).thenReturn(true);
+            queued.forEach(Runnable::run);
+            assertEquals(List.of(), ran);
+            when(player.isPunishmentsPaused()).thenReturn(false);
+            delay = false;
+            punishments.deliverWaiting();
+            assertEquals(List.of(), ran);
+            flag(punishments);
+            assertEquals(List.of("ban probe", "kick probe"), ran);
+        }
+    }
+
+    @Test
+    void permissionGrantedBetweenFlagAndDispatchWithholdsTheQueuedBan() throws Exception {
+        try (var ignored = platform()) {
+            PunishmentManager punishments = punishments(List.of("1:0 ban probe"));
+            delay = true;
+            flag(punishments);
+            assertEquals(1, queued.size());
+            when(player.isImmune()).thenReturn(true);
+            queued.forEach(Runnable::run);
+            assertEquals(List.of(), ran);
+        }
+    }
+
+    @Test
+    void aQueuedBanRespectsTheNewConnectionsImmunity() throws Exception {
+        CultPlayer rejoined = mock(CultPlayer.class);
+        when(rejoined.isImmune()).thenReturn(true);
+        assertEquals(List.of(), dispatchAfterRejoin(rejoined));
+    }
+
+    @Test
+    void aQueuedBanRespectsTheNewServersPause() throws Exception {
+        CultPlayer rejoined = mock(CultPlayer.class);
+        when(rejoined.isPunishmentsPaused()).thenReturn(true);
+        assertEquals(List.of(), dispatchAfterRejoin(rejoined));
+    }
+
+    @Test
+    void anEligiblePlayerRejoiningStillGetsOneBan() throws Exception {
+        assertEquals(List.of("ban probe"), dispatchAfterRejoin(mock(CultPlayer.class)));
+    }
+
+    private List<String> dispatchAfterRejoin(CultPlayer rejoined) throws Exception {
+        UUID id = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(id);
+        when(rejoined.getUniqueId()).thenReturn(id);
+        PlayerDataManager players = mock(PlayerDataManager.class);
+        when(players.getPlayer(id)).thenReturn(rejoined);
+        Field field = CultAPI.class.getDeclaredField("playerDataManager");
+        field.setAccessible(true);
+        Object original = field.get(CultAPI.INSTANCE);
+        try (var ignored = platform()) {
+            PunishmentManager punishments = punishments(List.of("1:0 ban probe"));
+            delay = true;
+            flag(punishments);
+            assertEquals(1, queued.size());
+            punishments.release();
+            field.set(CultAPI.INSTANCE, players);
+            queued.forEach(Runnable::run);
+        } finally {
+            field.set(CultAPI.INSTANCE, original);
+        }
+        return ran;
+    }
+
+    @Test
+    void aBanRunsAfterAKickThatClearedThePlayersServer() throws Exception {
+        when(player.lastServer()).thenReturn("arena");
+        EmbeddedChannel channel = new EmbeddedChannel();
+        Field user = CultPlayer.class.getDeclaredField("user");
+        user.setAccessible(true);
+        user.set(player, TestUsers.create(new User.Profile(UUID.randomUUID(), "Kicked"), channel));
+        NetworkService proxy = new TestNetworks()
+                .service("p1")
+                .platform(new TestNetworks.Players().proxy(null).backends("arena", "lobby"))
+                .start();
+        TestNetworks.install(proxy);
+        TestNetworks.merge(
+                proxy, List.of(new NetSettings.Record(NetSettings.PUNISH, NetSettings.OFF, "lobby", 10, "Mod", "a")));
+        try (var ignored = platform()) {
+            PunishmentManager punishments = punishments(List.of("1:0 ban probe"));
+            delay = true;
+            flag(punishments);
+            channel.close();
+            queued.forEach(Runnable::run);
+            assertEquals(List.of("ban probe"), ran);
+        } finally {
+            NetworkModule.stop();
+        }
+    }
+
+    @Test
+    void aConfigChangeAfterQuitCancelsAnOldConnectionsQueuedBan() throws Exception {
+        try (var ignored = platform()) {
+            PunishmentManager punishments = punishments(List.of("1:0 ban probe"));
+            delay = true;
+            flag(punishments);
+            assertEquals(1, queued.size());
+            punishments.release();
+            PunishmentManager.configChanged();
+            queued.forEach(Runnable::run);
+            assertEquals(List.of(), ran);
+        }
+    }
+
+    @Test
+    void aReloadThatRemovesACommandCancelsItsQueuedRun() throws Exception {
+        try (var ignored = platform()) {
+            PunishmentManager punishments = punishments(List.of("1:0 ban probe"));
+            delay = true;
+            flag(punishments);
+            assertEquals(1, queued.size());
+            when(config.getStringListElse(eq("Punishments"), any())).thenReturn(List.of());
+            punishments.reload(config);
+            queued.forEach(Runnable::run);
+            assertEquals(List.of(), ran);
+        }
+    }
+
+    @Test
     void aCloudFlagOnAnImmunePlayerAlertsButBansNot() throws Exception {
         assertEquals(List.of(), cloudFlag(true));
         assertEquals(List.of("ban probe"), cloudFlag(false));
@@ -199,7 +334,9 @@ class ImmunePunishmentsTest {
                 });
         GlobalRegionScheduler global = mock(GlobalRegionScheduler.class);
         when(global.run(any(), any())).thenAnswer(invocation -> {
-            invocation.<Runnable>getArgument(1).run();
+            Runnable task = invocation.getArgument(1);
+            if (delay) queued.add(task);
+            else task.run();
             return null;
         });
         PlatformScheduler scheduler = mock(PlatformScheduler.class);

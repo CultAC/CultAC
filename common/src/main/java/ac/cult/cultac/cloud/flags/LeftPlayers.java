@@ -31,7 +31,9 @@ final class LeftPlayers {
                     checks.put(cloud.getClass(), new Described(cloud.getDescription(), cloud.getStableKey()));
                 }
             }
-            return new Left(AlertSubject.of(player), player.isImmune(), Map.copyOf(checks));
+            AlertSubject who = AlertSubject.of(player);
+            return new Left(
+                    who.server() != null ? who : who.on(player.lastServer()), player.isImmune(), Map.copyOf(checks));
         }
     }
 

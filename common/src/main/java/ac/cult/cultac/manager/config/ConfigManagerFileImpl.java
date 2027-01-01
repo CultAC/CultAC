@@ -23,6 +23,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -38,6 +39,7 @@ import java.util.function.Function;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.Nullable;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.error.MarkedYAMLException;
 
 public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
 
@@ -149,6 +151,13 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         if (snapshotDirectory != null) publishUpgradeBackups();
     }
 
+    /** Only a missing file takes the shipped defaults. A link whose target is unavailable still belongs to staff. */
+    private static boolean present(Path file) {
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return false;
+        if (!Files.isRegularFile(file)) throw new IllegalStateException("Cannot read configuration " + file.getFileName());
+        return true;
+    }
+
     @Override
     public void reload() {
         getDataFolder().mkdirs();
@@ -161,7 +170,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
                     var source = canonicalDirectory.resolve(name);
                     var target = snapshotDirectory.toPath().resolve(name);
                     try {
-                        if (Files.exists(source)) {
+                        if (present(source)) {
                             Files.createDirectories(target.getParent());
                             // A copy has the mode of the file, which can hold keys and passwords.
                             Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
@@ -206,7 +215,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             config.removeSource(legacyCultSource);
             legacyCultSource = null;
         }
-        boolean configFresh = !getConfigFile("config.yml").exists();
+        boolean configFresh = !present(getConfigFile("config.yml").toPath());
         try {
             // Save bundled defaults BEFORE the updater runs so any cross-file
             // migration (e.g. config.yml v9 → v10 lifting history.database.*
@@ -243,9 +252,15 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         if (CloudModule.manages(this)) manageAsBefore();
         else if (CloudModule.remoteConfig(this)) revisions().withdraw();
         else revisions().forget();
-        boolean observed = older && getBooleanElse(BaseConfigManager.OBSERVE_ONLY_KEY, false);
-        // Where the website made this server observe-only, config.yml did not turn its punishments off yet.
-        if (observed && !getBooleanElse(BaseConfigManager.PAUSE_PUNISHMENTS_KEY, false)) {
+        // An unreadable saved revision may have made this server observe-only. Keep the pause across recovery.
+        boolean unknown = managed != null && managed.revision() == null;
+        if (older && (unknown || getBooleanElse(BaseConfigManager.OBSERVE_ONLY_KEY, false))
+                && !getBooleanElse(BaseConfigManager.PAUSE_PUNISHMENTS_KEY, false)) {
+            if (unknown)
+                LogUtil.warn(
+                        "Punishments are off on this server: its saved website settings could not be read, and they may"
+                                + " have made it observe-only. Turn Punishments on again on the website, or set"
+                                + " pause-punishments to false in config.yml");
             if (version() >= CultConfigSpecs.APART && pausePunishments()) {
                 reload();
             } else {
@@ -257,16 +272,29 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         raised = older;
     }
 
-    /** The version of config.yml on disk; 0 where it has none or does not read. */
+    /** Reads config.yml before any migration can replace a broken switch with a default. */
     private int version() {
+        Object loaded;
         try {
-            return new Yaml().load(Files.readString(getConfigFile("config.yml").toPath())) instanceof Map<?, ?> values
-                            && values.get("config-version") instanceof Integer version
-                    ? version
-                    : 0;
-        } catch (IOException | RuntimeException unreadable) {
-            return 0;
+            String text = Files.readString(getConfigFile("config.yml").toPath());
+            loaded = new Yaml().load(text);
+            // Only comments: every setting has its default. An empty file is one cut off while it was written.
+            if (loaded == null && !text.isBlank()) return 0;
+        } catch (IOException unreadable) {
+            throw new IllegalStateException("Cannot read config.yml", unreadable);
+        } catch (RuntimeException malformed) {
+            // The parser's message quotes the file, which holds keys.
+            String line = malformed instanceof MarkedYAMLException marked && marked.getProblemMark() != null
+                    ? " at line " + (marked.getProblemMark().getLine() + 1)
+                    : "";
+            throw new IllegalStateException("Cannot parse config.yml" + line);
         }
+        if (!(loaded instanceof Map<?, ?> values))
+            throw new IllegalStateException("config.yml must contain a mapping of settings");
+        int version = values.get("config-version") instanceof Integer number ? number : 0;
+        ServerFiles.localSwitch(values, BaseConfigManager.PAUSE_PUNISHMENTS_KEY);
+        if (version < CultConfigSpecs.APART) ServerFiles.localSwitch(values, BaseConfigManager.OBSERVE_ONLY_KEY);
+        return version;
     }
 
     /** Turns the punishments off in config.yml; false when it cannot be written. */
@@ -451,7 +479,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             byte[] before = taken.get(name);
             if (Arrays.equals(file, before)) continue;
             var source = canonicalDirectory.resolve(name);
-            if (!Arrays.equals(before, Files.exists(source) ? Files.readAllBytes(source) : null)) return Map.of();
+            if (!Arrays.equals(before, present(source) ? Files.readAllBytes(source) : null)) return Map.of();
             files.put(name, file);
         }
         // Where it exists, the next load leaves cult.yml out: it must not come without the merged config.yml.
