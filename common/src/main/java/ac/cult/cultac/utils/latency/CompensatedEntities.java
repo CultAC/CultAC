@@ -883,14 +883,19 @@ public class CompensatedEntities {
      * time would; meanwhile addOrder only lists extra entries, which rootsInAddOrder refuses.
      */
     public void removeEntities(List<Integer> entityIds) {
+        removeEntities(entityIds, vehicles.serverVehicleSends());
+    }
+
+    /** Removes the entities whose removal was sent when {@code vehicleSends} server vehicles had been. */
+    public void removeEntities(List<Integer> entityIds, int vehicleSends) {
         if (entityIds.size() < 2 || discardedInBatch != null) {
-            for (int entityID : entityIds) removeEntity(entityID);
+            for (int entityID : entityIds) removeEntity(entityID, vehicleSends);
             return;
         }
         Set<PacketEntity> discarded = Collections.newSetFromMap(new IdentityHashMap<>());
         discardedInBatch = discarded;
         try {
-            for (int entityID : entityIds) removeEntity(entityID);
+            for (int entityID : entityIds) removeEntity(entityID, vehicleSends);
         } finally {
             discardedInBatch = null;
             if (!discarded.isEmpty()) {
@@ -901,6 +906,10 @@ public class CompensatedEntities {
     }
 
     public void removeEntity(int entityID) {
+        removeEntity(entityID, vehicles.serverVehicleSends());
+    }
+
+    private void removeEntity(int entityID, int vehicleSends) {
         int drops = sentDrops.get(entityID);
         if (drops > 1) sentDrops.put(entityID, drops - 1);
         else sentDrops.remove(entityID);
@@ -912,7 +921,8 @@ public class CompensatedEntities {
         PacketEntity entity = entityMap.remove(entityID);
         if (entity == null) return;
         boolean removedSelfVehicle = vehicles.serverPlayerVehicle != null && vehicles.serverPlayerVehicle == entityID;
-        if (removedSelfVehicle) {
+        // A seat sent since is on the entity the client adds after this removal.
+        if (removedSelfVehicle && vehicles.serverVehicleSends() == vehicleSends) {
             vehicles.clearServerVehicle();
         }
         discard(entity, previousRoot);
@@ -942,7 +952,7 @@ public class CompensatedEntities {
             if (previousRoot == null)
                 player.getSetbackTeleportUtil().vehicleTeleports().transferBedrockVehicleSetback(entityID);
         } else if (previousRoot != null) {
-            player.getSetbackTeleportUtil().vehicleTeleports().reissueDroppedVehicleSetback();
+            player.getSetbackTeleportUtil().vehicleTeleports().vehicleRemoved(entityID);
         }
     }
 
@@ -1404,7 +1414,7 @@ public class CompensatedEntities {
      * arrive ahead of the mount's pong.
      */
     public void vehicleTeleportAnswered(PacketEntity vehicle, Vec3 position) {
-        if (!picksFromHeldSeat()) return;
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) return;
         Vec3 seat = BoundingBoxSize.getRidingOffsetFromVehicle(
                 vehicle,
                 playerEntity,
@@ -1412,7 +1422,7 @@ public class CompensatedEntities {
                 GetBoundingBox.getPacketEntityBoundingBox(player, position.x, position.y, position.z, vehicle));
         if (playerEntity.getRiding() == vehicle) {
             player.checkManager.getSimulationProcessor().moveRider(seat);
-        } else if (playerEntity.getRiding() == null) {
+        } else if (playerEntity.getRiding() == null && picksFromHeldSeat()) {
             answeredVehicle = vehicle;
             answeredSeat = seat;
         }

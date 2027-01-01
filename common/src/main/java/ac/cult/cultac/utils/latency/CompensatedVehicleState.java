@@ -129,6 +129,13 @@ public final class CompensatedVehicleState implements Debuggable {
     /** Counts the sent mounts and dismounts of the local player; see {@link #serverVehicleSends()}. */
     private int serverVehicleSends;
 
+    /** The most moves of a vehicle whose removal was sent that count as the client's. */
+    private static final int MAX_REMOVED_VEHICLE_MOVES = 20;
+
+    private @Nullable Integer removedVehicleId;
+    private int removedVehicleTransaction;
+    private int removedVehicleMovesLeft;
+
     private final SentRidingGraph sentRiding = new SentRidingGraph();
     /**
      * The proof of the mount a pending server dismount ends, or null. Until the client answers it,
@@ -782,6 +789,35 @@ public final class CompensatedVehicleState implements Debuggable {
         }
     }
 
+    /**
+     * The server sent the removal of the vehicle it last seated the player on, which the client handles before it
+     * answers {@code transaction}. A sent dismount stays pending until its own transaction.
+     */
+    public void serverVehicleRemovalSent(int vehicleId, int transaction) {
+        removedVehicleId = vehicleId;
+        removedVehicleTransaction = transaction;
+        removedVehicleMovesLeft = MAX_REMOVED_VEHICLE_MOVES;
+        if (!hasPendingServerDismount()) clearServerVehicle();
+    }
+
+    /** Whether the client still rides {@code vehicle}, whose removal the server has sent. */
+    public boolean ridesRemovedVehicle(@Nullable PacketEntity vehicle) {
+        return !player.isBedrockMovement()
+                && vehicle != null
+                && vehicle == entities.playerEntity.getRiding()
+                && removedVehicleId != null
+                && removedVehicleId == vehicle.getEntityId()
+                && player.lastTransactionReceived.get() < removedVehicleTransaction;
+    }
+
+    /**
+     * Takes one of the moves a client may still make of {@code vehicle} before it handles its sent removal; false when
+     * it has made them all.
+     */
+    public boolean takeRemovedVehicleMove(@Nullable PacketEntity vehicle) {
+        return !ridesRemovedVehicle(vehicle) || removedVehicleMovesLeft-- > 0;
+    }
+
     private void retireVehicleResponsesOnReceipt(int transaction) {
         if (!player.isBedrockMovement()) {
             // handleMoveVehicle answers before the trailing ping. Sending a later mount cannot discard those
@@ -1190,6 +1226,7 @@ public final class CompensatedVehicleState implements Debuggable {
                 && serverPlayerVehiclePassengers != null
                 && serverPlayerVehiclePassengers.length > 0
                 && serverPlayerVehiclePassengers[0] == player.entityID
+                && !ridesRemovedVehicle(vehicle)
                 && !sentRiding.rides(serverPlayerVehicle);
     }
 

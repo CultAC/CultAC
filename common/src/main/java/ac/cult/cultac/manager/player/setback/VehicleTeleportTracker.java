@@ -383,6 +383,7 @@ public final class VehicleTeleportTracker {
         accepted.setForwardedPosition(position);
         accepted.setVehicleTeleportData(state);
         accepted.setVehicleTeleportId(teleport.vehicleId());
+        accepted.setVehicleTeleportTransaction(teleport.transaction());
         accepted.setTeleport(true);
         return accepted;
     }
@@ -553,6 +554,17 @@ public final class VehicleTeleportTracker {
             }
         }
         if (halfAnswered != null) resyncVehicleOf(halfAnswered);
+    }
+
+    /** The client removed {@code vehicleId} and answers no move of it sent before; a setback among them moves the player. */
+    public void vehicleRemoved(int vehicleId) {
+        int handled = player.lastTransactionReceived.get();
+        vehicleTeleports.removeIf(teleport -> {
+            if (teleport.vehicleId() != vehicleId || teleport.transaction() > handled) return false;
+            if (isRequiredSetbackVehicleTeleport(teleport)) droppedVehicleSetback = corrections.required();
+            return true;
+        });
+        reissueDroppedVehicleSetback();
     }
 
     public void clearVehicleTeleports() {

@@ -123,6 +123,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     // Client ticks ended; a TrackerData handler transform holds only in the tick it was written in.
     private long transformTick;
     private long rejectedStepTick = -REJECTED_STEP_TICKS;
+    private @Nullable PacketEntity answeredRoot;
+    private int answeredTransaction;
     private int packetHandlerDeltaMovementSequence = 0;
     /**
      * Always on. Only the live smoketests turn it off, with {@code -Dcult.validation.reachBundleDelimiter=false},
@@ -2291,10 +2293,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 if (vehicle != null && vehicle.passengers.contains(player.compensatedEntities.playerEntity)) {
                     removedPlayerVehicleId = entityID;
                 }
-                // A sent dismount stays pending until its own transaction; the client ejected the player before this.
-                if (!player.compensatedEntities.vehicles.hasPendingServerDismount()) {
-                    player.compensatedEntities.vehicles.clearServerVehicle();
-                }
+                player.compensatedEntities.vehicles.serverVehicleRemovalSent(entityID, removedAt);
             }
             TrackerData tracked = player.compensatedEntities.serverPositionsMap.remove(entityID);
             if (tracked != null) player.compensatedEntities.onRemovalSent(entityID, tracked, removedAt);
@@ -2304,6 +2303,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
         // A Java login clears entities; an older level's removal must not remove a reused ID in the new one.
         int level = player.compensatedWorld.level();
+        int vehicleSends = player.compensatedEntities.vehicles.serverVehicleSends();
         Runnable removeTask = () -> {
             player.clientSideProjectiles.removalHandled(destroyEntityIds);
             PacketEntity riding = player.compensatedEntities.playerEntity.getRiding();
@@ -2314,7 +2314,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             }
             // Neither removal reads the other's state, so each runs over the whole packet in turn.
             if (!player.isBedrockMovement() && level == player.compensatedWorld.level())
-                player.compensatedEntities.removeEntities(destroyEntityIds);
+                player.compensatedEntities.removeEntities(destroyEntityIds, vehicleSends);
             player.compensatedFireworks.removeFireworks(destroyEntityIds);
             if (riding != null && !player.compensatedEntities.getSelf().inVehicle()) {
                 // CompensatedEntities#discard has already left the player at its last ride-tick seat.
@@ -2795,6 +2795,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * its next tick.
      */
     private void applyAtProof(EntityMovement movement) {
+        if (answeredRoot != null
+                && movement.kind == MovementKind.TELEPORT_ENTITY
+                && movement.proofTransaction == answeredTransaction
+                && movement.entityId == answeredRoot.getEntityId()) {
+            answeredRoot = null;
+            clearPacketHandlerDeltaMovement(movement);
+            return;
+        }
         if (movement.clientItem) player.compensatedEntities.clientItems.handled(movement.entityId);
         EntityMovement handled = movement.asHandled();
         PacketEntity root = player.compensatedEntities.getEntity(handled.entityId);
@@ -2827,6 +2835,15 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 true);
         applyMovement(root, own);
         recycle(own);
+    }
+
+    /**
+     * The client answered the teleport of {@code root} that {@code transaction} proves, and the answer placed the root
+     * at its target: the proof places it no second time.
+     */
+    public void teleportAnswered(PacketEntity root, int transaction) {
+        answeredRoot = root;
+        answeredTransaction = transaction;
     }
 
     private void applyHandled(EntityMovement movement) {

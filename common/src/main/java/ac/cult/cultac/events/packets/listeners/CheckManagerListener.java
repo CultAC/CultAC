@@ -799,6 +799,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             rejectVehicleMove(event, player, packet, clientRoot ? root : null, root, fromClientTick);
             return;
         }
+        if (tickMove && !vehicles.takeRemovedVehicleMove(root)) {
+            rejectVehicleMove(event, player, packet, root, root, true);
+            return;
+        }
         if (tickMove && !reportedRootTicked(player, root)) {
             receiveUntickedRootReport(event, player, root, packet, newPos);
             return;
@@ -1040,12 +1044,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.checkManager.getCheck(VehicleTimer.class).onMoveVehicle(event, player, packet);
         event.setCancelled(true);
         state.markVehicleMove(false);
+        boolean removed = fromClientTick && player.compensatedEntities.vehicles.ridesRemovedVehicle(root);
         // forceResyncVehicleSwitchBuffer can start the setback the second test reads.
-        if (!setbackBlocksVehicleMovement(player)) {
+        if (!removed && !setbackBlocksVehicleMovement(player)) {
             player.compensatedEntities.vehicles.forceResyncVehicleSwitchBuffer(
                     root, "vehicle-switch-buffer-invalid-packet");
         }
-        if (!setbackBlocksVehicleMovement(player) || !fromClientTick) {
+        if (!removed && (!setbackBlocksVehicleMovement(player) || !fromClientTick)) {
             player.checkManager.getCheck(BadPacketsVehicle.class).handleInvalidVehiclePacket(fromClientTick);
         }
         if (fromClientTick) {
@@ -1087,6 +1092,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     vehicleTeleportData.getOnGround(),
                     vehicleTeleportData.getDeltaMovement(),
                     false);
+            if (!player.isBedrockMovement())
+                player.packetEntityReplication.teleportAnswered(
+                        packetRoot, teleportData.getVehicleTeleportTransaction());
             player.compensatedEntities.vehicleTeleportAnswered(packetRoot, vehicleTeleportData.getPosition());
         } else {
             // MCP-Reborn ClientPacketListener#handleMoveVehicle snaps only position and rotation (Entity#absSnapTo),

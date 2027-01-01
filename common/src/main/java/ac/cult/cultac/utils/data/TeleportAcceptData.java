@@ -14,6 +14,8 @@ public class TeleportAcceptData {
     TeleportData teleportData;
     VehicleTeleportData vehicleTeleportData;
     Integer vehicleTeleportId;
+    /** The ping whose pong proves the client handled the vehicle teleport. */
+    int vehicleTeleportTransaction;
     /**
      * The position a Java player's answer tells the server, in place of the coordinates the client reported: the exact
      * target it was moved to, or the seat a passenger stayed in. Null when the answer carries no position to forward.

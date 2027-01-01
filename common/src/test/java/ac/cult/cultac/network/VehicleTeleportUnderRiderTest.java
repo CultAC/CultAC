@@ -114,7 +114,6 @@ class VehicleTeleportUnderRiderTest {
     }
 
     /** PositionMoveRotation#calculateAbsolute turns the rider's own deltaMovement by the yaw the teleport turns it. */
-    @Disabled("Not ported: 33dfdca1")
     @ParameterizedTest
     @CsvSource({"V1_21_11, V_1_21_11, true", "V26_4, V_26_4, true", "V1_21_11, V_1_21_11, false", "V26_4, V_26_4, false"})
     void aFarTeleportTurnsTheRidersDelta(ProtocolVersion protocol, ClientVersion version, boolean turned)
@@ -138,7 +137,6 @@ class VehicleTeleportUnderRiderTest {
     }
 
     /** The horse at rest takes the forward key its rider's last ride tick turned into deltaMovement. */
-    @Disabled("Not ported: 33dfdca1")
     @ParameterizedTest
     @CsvSource({"V1_21_11, V_1_21_11", "V26_4, V_26_4"})
     void aHorseAtRestTakesItsRidersStep(ProtocolVersion protocol, ClientVersion version) throws Exception {
