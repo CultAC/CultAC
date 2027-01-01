@@ -40,6 +40,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** ClientLevel#tickEntities order: an entity ticking before the player pushes this travel, one after it the next. */
 class JavaEntityPushTest {
@@ -56,6 +57,46 @@ class JavaEntityPushTest {
     private static final Vec3 AWAY = new Vec3(4.5, FLOOR_Y, 4.5);
 
     private static final int RIDER = 101;
+
+    /**
+     * A passenger Rot proves that ClientLevel ticked the shared vehicle, even before its column is available.
+     * The other player takes the same ride tick. After the local player drops, the rider steps a third of
+     * the way from the last seat to the position the server sends, then pushes before being seated again.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aPassengerRotationProvesTheOtherPlayersRideTick(boolean nested) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            f.trackDisplays(true);
+            f.place(START, Vec3.ZERO);
+            f.input(NONE);
+            Vec3 vehicle = START.add(0, 0.6, 45);
+            f.player.packetEntityReplication.addEntity(100, EntityTypeIds.ITEM_DISPLAY, vehicle, 0, 0, 0, -1);
+            int seat = nested ? 101 : 100;
+            if (nested) {
+                f.player.packetEntityReplication.addEntity(seat, EntityTypeIds.ITEM_DISPLAY, vehicle, 0, 0, 0, -1);
+                f.setPassengers(100, List.of(seat));
+            }
+            f.addRemotePlayer(RIDER_PLAYER, vehicle, GameMode.SURVIVAL);
+            f.setPassengers(seat, List.of(f.player.entityID, RIDER_PLAYER));
+            f.pongThrough(f.player.sendTrailingTransaction());
+            f.rideTick();
+            for (int step = 1; step <= 3; step++) {
+                positionSync(f, 100, vehicle.add(0, 0, step));
+                f.rideTick();
+            }
+            assertFalse(f.player.compensatedWorld.isChunkLoaded(0, 2));
+            f.player.compensatedWorld.ensureValidationChunkLoaded(0, 3);
+            Vec3 left = START.add(0, 0, 48);
+            f.setPassengers(seat, List.of(RIDER_PLAYER));
+            positionSync(f, RIDER_PLAYER, left.add(0, 0, 1.5));
+            f.place(left, Vec3.ZERO);
+            assertExact(f.tick(left, false));
+            PredictionResult after = f.tick(left.add(0, FIRST_FALL, PUSH), false);
+            assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
+            assertExact(after);
+        }
+    }
 
     @Test
     void aTeleportKeepingOnlyXDeltaDropsTheCarriedPushOnZ() throws Exception {

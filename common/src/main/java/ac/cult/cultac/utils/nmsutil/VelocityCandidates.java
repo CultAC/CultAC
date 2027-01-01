@@ -228,12 +228,14 @@ public final class VelocityCandidates {
         double collisionMovementY = diff.y;
 
         CultPlayer player = result.getPlayer();
+        double currentY = 0.0D;
         Vec3 withoutCurrent = null;
         Vec3 forgeLava = null;
         if (player != null) {
             Vec3 moved = diff;
             forgeLava = forgeLavaCurrent(player, result, diff);
             diff = applyPostMoveLivingFluidCurrent(player, result, diff);
+            currentY = diff.y - moved.y;
             boolean exactStart = exactSneakEdgeStart(result, lastPrediction);
             // The current applyPostMoveLivingFluidCurrent adds reaches only a player that was out of water.
             boolean dryCurrent = !moved.equals(diff);
@@ -277,14 +279,13 @@ public final class VelocityCandidates {
 
         // Before 1.21.2, BouncyBlock handles vertical bounce uncertainty. Do not
         // replace its falling/zero carry with a mandatory bounce from a probe.
-        OptionalDouble requiredPostCollisionY =
-                player != null ? requiredPacketVisibleSlimeBounceY(result, collisionMovementY) : OptionalDouble.empty();
-        if (requiredPostCollisionY.isEmpty() && player != null) {
-            requiredPostCollisionY = risingMoveY(player, result, collisionMovementY);
-        }
+        OptionalDouble requiredPostCollisionY = postCollisionY(player, result, collisionMovementY, currentY);
         if (requiredPostCollisionY.isPresent()) {
             diff = new Vec3(diff.x, requiredPostCollisionY.getAsDouble(), diff.z);
-            if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
+            if (withoutCurrent != null) {
+                double y = postCollisionY(player, result, collisionMovementY, 0.0D).orElse(0.0D);
+                withoutCurrent = new Vec3(withoutCurrent.x, y, withoutCurrent.z);
+            }
             isY = false;
         }
         boolean stepped = requiredPostCollisionY.isEmpty()
@@ -293,19 +294,22 @@ public final class VelocityCandidates {
                 && result.getRealities().stream()
                         .allMatch(r -> r.getValidMovements().isCanStep());
         if (stepped) {
-            diff = new Vec3(
-                    diff.x,
-                    applyPostVerticalCollisionBlockVelocity(result, preCollisionVelocity(result).y, collisionMovementY),
-                    diff.z);
-            if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
+            diff = new Vec3(diff.x, afterVerticalCollision(result, collisionMovementY, currentY), diff.z);
+            if (withoutCurrent != null) {
+                withoutCurrent = new Vec3(
+                        withoutCurrent.x, afterVerticalCollision(result, collisionMovementY, 0.0D), withoutCurrent.z);
+            }
             isY = false;
         } else if (requiredPostCollisionY.isEmpty()
                 && player != null
                 && landedOnFloor(result, diff, collisionMovementY)) {
             // Entity#move runs Block#updateEntityMovementAfterFallOn on every vertical clip, so the clipped move's y
             // never survives into deltaMovement.
-            diff = new Vec3(diff.x, afterVerticalCollision(result, collisionMovementY), diff.z);
-            if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
+            diff = new Vec3(diff.x, afterVerticalCollision(result, collisionMovementY, currentY), diff.z);
+            if (withoutCurrent != null) {
+                withoutCurrent = new Vec3(
+                        withoutCurrent.x, afterVerticalCollision(result, collisionMovementY, 0.0D), withoutCurrent.z);
+            }
             isY = false;
         }
 
@@ -329,7 +333,9 @@ public final class VelocityCandidates {
             addShovedFall(player, validPlayerStartingVels, result, committed, isX, isZ);
         }
         if (player != null) {
-            addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
+            addLandings(validPlayerStartingVels, result, diff, collisionMovementY, currentY, isX, isZ);
+            if (withoutCurrent != null)
+                addLandings(validPlayerStartingVels, result, withoutCurrent, collisionMovementY, 0.0D, isX, isZ);
             addFreeRise(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
         }
         if (player != null && mayMeetUnplacedEntity(result)) {
@@ -410,7 +416,13 @@ public final class VelocityCandidates {
      * up lands as well and its rise never reaches deltaMovement.
      */
     private static void addLandings(
-            Set<Vec3> candidates, PredictionResult result, Vec3 moved, double clippedY, boolean isX, boolean isZ) {
+            Set<Vec3> candidates,
+            PredictionResult result,
+            Vec3 moved,
+            double clippedY,
+            double currentY,
+            boolean isX,
+            boolean isZ) {
         List<PredictionResult> realities = result.getRealities();
         for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
@@ -418,7 +430,7 @@ public final class VelocityCandidates {
                     || reality.getFlagSeverity() != 0.0
                     || !steppedUp(reality, clippedY)
                             && (!(preCollisionVelocity(reality).y < 0.0D) || !clipsFall(reality))) continue;
-            double landed = afterVerticalCollision(reality, clippedY);
+            double landed = afterVerticalCollision(reality, clippedY, currentY);
             addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
         }
     }
@@ -637,7 +649,19 @@ public final class VelocityCandidates {
                 : delta;
     }
 
-    private static OptionalDouble requiredPacketVisibleSlimeBounceY(PredictionResult result, double clippedY) {
+    /**
+     * The y a bounce or a rise leaves. {@code currentY} is the push LivingEntity#checkFallDamage adds to deltaMovement
+     * before Entity#move reads it for the bounce.
+     */
+    private static OptionalDouble postCollisionY(
+            CultPlayer player, PredictionResult result, double clippedY, double currentY) {
+        if (player == null) return OptionalDouble.empty();
+        OptionalDouble bounce = requiredPacketVisibleSlimeBounceY(result, clippedY, currentY);
+        return bounce.isPresent() ? bounce : risingMoveY(player, result, clippedY, currentY);
+    }
+
+    private static OptionalDouble requiredPacketVisibleSlimeBounceY(
+            PredictionResult result, double clippedY, double currentY) {
         if (result.getInitialStartingVel() == null
                 || result.getCollideAxisData().getYNeg() == null
                 || !result.getCollideAxisData().getYNeg().isLikelyCollide()) {
@@ -661,6 +685,7 @@ public final class VelocityCandidates {
         if (deltaY >= 0.0D) {
             return OptionalDouble.empty();
         }
+        deltaY += currentY;
 
         double bounceY;
         if (use26Dot2) {
@@ -717,7 +742,8 @@ public final class VelocityCandidates {
      * move. A rise no ceiling clipped shows its delta in {@code movedY}, which a delta modelled from an uncertain fluid
      * may miss.
      */
-    private static OptionalDouble risingMoveY(CultPlayer player, PredictionResult result, double movedY) {
+    private static OptionalDouble risingMoveY(
+            CultPlayer player, PredictionResult result, double movedY, double currentY) {
         SimulationContext context = result.getSimulationContext();
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)
                 || result.getInitialStartingVel() == null
@@ -729,9 +755,13 @@ public final class VelocityCandidates {
                 && (BlockIds.is(onBlock, BlockIds.SLIME_BLOCK) || ClientBlockProperties.isBed(onBlock))) {
             double deltaY = travelledDeltaY(player, result);
             if (deltaY <= 0.0D) return OptionalDouble.empty();
-            if (!tracesVerticalClip(result, result.getValidMovements().getClosestTrace())
-                    || clippedVertically(result)) return OptionalDouble.of(deltaY);
-            return movedY > 0.0D ? OptionalDouble.of(movedY) : OptionalDouble.empty();
+            if (!tracesVerticalClip(result, result.getValidMovements().getClosestTrace()))
+                return OptionalDouble.of(deltaY + currentY);
+            if (clippedVertically(result)) {
+                return OptionalDouble.of(
+                        applyPostVerticalCollisionBlockVelocity(result, false, deltaY + currentY, movedY));
+            }
+            return movedY > 0.0D ? OptionalDouble.of(movedY + currentY) : OptionalDouble.empty();
         }
         if (preCollisionVelocity(result).y <= 0.0D) return OptionalDouble.empty();
         return clippedVertically(result) ? OptionalDouble.of(0.0D) : OptionalDouble.empty();
@@ -1133,7 +1163,8 @@ public final class VelocityCandidates {
         if (stepped || collidedVertically(result)) {
             postMoveDelta = new Vec3(
                     postMoveDelta.x,
-                    applyPostVerticalCollisionBlockVelocity(result, postMoveDelta.y, clippedY),
+                    applyPostVerticalCollisionBlockVelocity(
+                            result, postMoveDelta.y < 0.0D, postMoveDelta.y, clippedY),
                     postMoveDelta.z);
             canZeroY = false;
         }
@@ -1150,17 +1181,23 @@ public final class VelocityCandidates {
 
     /** Entity#move's vertical deltaMovement once {@code result}'s vertical collision clipped it to {@code movedY}. */
     public static double afterVerticalCollision(PredictionResult result, double movedY) {
-        return applyPostVerticalCollisionBlockVelocity(result, preCollisionVelocity(result).y, movedY);
+        return afterVerticalCollision(result, movedY, 0.0D);
+    }
+
+    private static double afterVerticalCollision(PredictionResult result, double movedY, double currentY) {
+        double deltaY = preCollisionVelocity(result).y;
+        return applyPostVerticalCollisionBlockVelocity(result, deltaY < 0.0D, deltaY + currentY, movedY);
     }
 
     private static double applyPostVerticalCollisionBlockVelocity(
-            PredictionResult result, double deltaY, double clippedY) {
+            PredictionResult result, boolean below, double deltaY, double clippedY) {
         SimulationContext context = result.getSimulationContext();
         return afterVerticalCollision(
                 result.getPlayer(),
                 context.getWorldData().getOnBlock(),
                 suppressesBounce(context),
                 livingMover(context),
+                below,
                 deltaY,
                 clippedY);
     }

@@ -16,8 +16,10 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
+import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -82,6 +84,58 @@ class PositionBreakInsideSampleTest {
             f.start(STAIRS, 0.3, 63.3, 0.2, Direction.UP);
             assertEquals(1, f.check.getViolations());
         }
+    }
+
+    @Test
+    void aRayFromInsideACauldronTakesTheInteractionFaceAtTheWall() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = new Fixture()) {
+            int cauldron = BlockIds.CAULDRON.defaultState();
+            f.player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
+            f.player.compensatedWorld.updateBlock(CELL, cauldron);
+            // A crawling player on the cauldron floor. The ray reaches the wall before leaving the top.
+            Vec3 eye = new Vec3(0.56, 63.25 + 0.4F, 0.5);
+            Vec3 end = eye.add(0.69 * 4.5, Math.sqrt(1 - 0.69 * 0.69) * 4.5, 0);
+            var hit = f.player.compensatedWorld.geometry().clipOutline(eye, end, f.player, state -> false);
+            assertEquals("DOWN", hit.face().name());
+            assertEquals(0.875, hit.location().x(), 1.0E-8);
+            f.start(cauldron, eye.x, 63.25 + EYE, eye.z, Direction.DOWN);
+            assertEquals(0, f.check.getViolations());
+            f.start(cauldron, 0.5, 63.25 + EYE, 0.5, Direction.DOWN);
+            assertEquals(1, f.check.getViolations());
+        }
+    }
+
+    @Test
+    void aDigUsesTheFaceSeenFromTheServerSelectedCamera() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(-1.5, JavaTickFixture.FLOOR_Y, 0.5), Vec3.ZERO);
+            f.addRemotePlayer(42, new Vec3(2.5, JavaTickFixture.FLOOR_Y, 0.5), GameMode.SURVIVAL);
+            var check = f.player.checkManager.getCheck(PositionBreakA.class);
+            check.setEnabled(true);
+            f.player.cameraEntity.onSetCamera(42);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            // The leading pong alone leaves both cameras possible.
+            check.onBlockBreak(dig(f.player, Direction.WEST));
+            check.onBlockBreak(dig(f.player, Direction.EAST));
+            assertEquals(0, check.getViolations());
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            check.onBlockBreak(dig(f.player, Direction.EAST));
+            assertEquals(0, check.getViolations());
+            check.onBlockBreak(dig(f.player, Direction.UP));
+            assertEquals(1, check.getViolations());
+            f.player.cameraEntity.onSetCamera(f.player.entityID);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            check.onBlockBreak(dig(f.player, Direction.EAST));
+            assertEquals(2, check.getViolations());
+        }
+    }
+
+    private static BlockBreak dig(CultPlayer player, Direction face) {
+        return new BlockBreak(player, new BlockPos(0, JavaTickFixture.FLOOR_Y + 1, 0), face, face.ordinal(),
+                PlayerAction.START_DESTROY_BLOCK, 1, BlockIds.COBWEB.defaultState());
     }
 
     private static final class Fixture implements AutoCloseable {
