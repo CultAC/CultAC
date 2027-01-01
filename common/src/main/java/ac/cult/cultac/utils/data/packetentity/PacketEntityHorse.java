@@ -16,6 +16,8 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
     public boolean groundElsewhere;
     public boolean allowStandSliding = false;
     public boolean nextAllowStandSliding = false;
+    /** Whether the client may have cleared the standing flag by itself since the server last synced it. */
+    public boolean mayHaveClearedStanding = false;
     /** AbstractHorse#standCounter: local and never synced, so metadata writes leave it running. */
     private int standCounter = 0;
 
@@ -140,6 +142,7 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         // AbstractHorse#setStanding(20).
         horseFlagsRevision++;
         isRearing = true;
+        mayHaveClearedStanding = false;
         standCounter = 20;
     }
 
@@ -147,6 +150,14 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         return !(this instanceof PacketEntityCamel)
                 && type != EntityTypeIds.LLAMA
                 && !EntityTypeUtil.isType(type, "trader_llama");
+    }
+
+    /**
+     * The client used a hand on this horse. AbstractHorse#mobInteract runs doPlayerRide there too, which clears the
+     * standing flag ahead of the server's answer unless the held item takes the use or something rides the horse.
+     */
+    public void onClientInteract() {
+        if (passengers.isEmpty()) mayHaveClearedStanding = true;
     }
 
     /** AbstractHorse#clearStanding. */
@@ -160,5 +171,6 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         horseFlagsRevision++;
         // SynchedEntityData writes only the flag bit; the local standCounter keeps running, as in vanilla.
         isRearing = rearing;
+        mayHaveClearedStanding = false;
     }
 }

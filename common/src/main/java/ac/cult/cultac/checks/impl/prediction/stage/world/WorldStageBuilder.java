@@ -927,14 +927,19 @@ public class WorldStageBuilder {
     }
 
     /**
-     * Adds to {@code pushes} the x/z range of the Entity#push impulses a player standing at the given position takes
+     * Adds to {@code pushes} the x/z range of the Entity#push impulses a player that waits for its level takes
      * through one client tick. While LocalPlayer#tick waits for the level to load, ClientLevel#tickEntities still runs
      * every other entity's pushEntities.
      */
-    public void addPushesOnStandingPlayer(CultPlayer player, double x, double y, double z, SimpleCollisionBox pushes) {
+    public void addPushesOnStandingPlayer(CultPlayer player, SimpleCollisionBox pushes, boolean riders) {
         if (player.compensatedEntities.getSelf().inVehicle()
                 || !player.isBedrockMovement() && player.compensatedEntities.selfCertainlyUnpushable()) return;
-        SimpleCollisionBox playerBox = GetBoundingBox.getBoundingBoxFromPosAndSize(x, y, z, 0.6f, 1.8f);
+        double x = player.x;
+        double z = player.z;
+        SimpleCollisionBox playerBox = GetBoundingBox.getBoundingBoxFromPosAndSize(x, player.y, z, 0.6f, 1.8f);
+        // The boat ticks while the player waits. AbstractBoat#tick searches its inflated box, and AbstractBoat#push
+        // requires the player's feet at or below the boat's base. The player does not run pushEntities.
+        SimpleCollisionBox boatContact = playerBox.copy().expand(0.2F, 0, 0.2F);
         SimpleCollisionBox entityBounds = new SimpleCollisionBox();
         SimpleCollisionBox entityScratch = new SimpleCollisionBox();
         CompensatedEntities entities = player.compensatedEntities;
@@ -942,6 +947,7 @@ public class WorldStageBuilder {
         PacketEntity selfRidingRoot = entities.selfRidingRoot();
         PacketEntity serverVehicleRoot = entities.serverVehicleRoot();
         for (PacketEntity entity : entities.pushOrCollideCandidates()) {
+            if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot) != riders) continue;
             SimpleCollisionBox box = collidingPusherBox(
                     player,
                     entities,
@@ -949,10 +955,13 @@ public class WorldStageBuilder {
                     rootOfSelf,
                     selfRidingRoot,
                     serverVehicleRoot,
-                    playerBox,
+                    entity.isBoat() ? boatContact : playerBox,
                     entityBounds,
                     entityScratch);
             if (box == null) continue;
+            if (entity.isBoat()
+                    && (!intersects(box, 0.2F, -0.01F, playerBox)
+                            || playerBox.minY + BoundingBoxSize.getHeight(player, entity) > box.maxY)) continue;
             double width = BoundingBoxSize.getWidth(player, entity);
             // The box holds every box the entity may have this tick; its centre spans the box less one size.
             double minCentreX = Math.min(box.minX + width / 2.0, (box.minX + box.maxX) / 2.0);

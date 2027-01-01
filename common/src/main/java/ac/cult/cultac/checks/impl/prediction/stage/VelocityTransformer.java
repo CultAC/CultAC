@@ -598,7 +598,7 @@ public class VelocityTransformer {
     }
 
     private boolean standingHorseCanUseNormalInput(PacketEntityHorse horse) {
-        if (!standingHorseSuppressesGroundedInput(horse)) {
+        if (!standingHorseSuppressesGroundedInput(horse) || horse.mayHaveClearedStanding) {
             return true;
         }
         return simulationContext.getLastOnGround().getStates().contains(false);

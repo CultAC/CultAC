@@ -190,6 +190,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private static final double SILENT_TRAVEL_OFFSET = 1.0E-9;
     // A tick without a position is judged by the prediction that probes it.
     private boolean judgesProbe;
+    /** Whether a rejected tick's own travel took the pushes of the entities that ticked after the player. */
+    private boolean rejectedTravelPushed;
     private PredictionResult lastSentLookProbe;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
@@ -879,6 +881,32 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState());
     }
 
+    /**
+     * LocalPlayer#tick waits for the level while ClientLevel ticks the other entities. Entity#rideTick runs the
+     * rider's push before positionRider, so read its previous seat before the vehicle steps.
+     */
+    public boolean beginLoadingLevelTick() {
+        var state = this.player.packetStateData;
+        if (this.player.isBedrockMovement()
+                || this.player.compensatedEntities.getSelf().isRemovedFromLevel()
+                || this.player.localPlayerTicks()
+                || state.receivedMovementThisClientTick
+                || state.hasPassengerRotationThisClientTick()
+                || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
+                || this.ticksWhileLoadingLevel >= MAX_LOADING_LEVEL_TICKS) return false;
+        this.ticksWhileLoadingLevel++;
+        if (this.pushesWhileLoadingLevel == null) {
+            this.pushesWhileLoadingLevel = new SimpleCollisionBox(0, 0, 0, 0, 0, 0);
+        }
+        this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, true);
+        return true;
+    }
+
+    /** The other pushers have taken their interpolation step. No travel or friction separates the pushes. */
+    public void finishLoadingLevelTick() {
+        this.worldStageBuilder.addPushesOnStandingPlayer(this.player, this.pushesWhileLoadingLevel, false);
+    }
+
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         // ClientLevel no longer holds a player LocalPlayer#tickDeath removed: it travels no more, and no entity
         // pushes it and no block entity moves it.
@@ -915,14 +943,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             this.player.onGround = false;
                             this.lastOnGround = DesyncStatus.FALSE;
                         }
-                    } else if (this.ticksWhileLoadingLevel < MAX_LOADING_LEVEL_TICKS) {
-                        // Entity#push adds to the waiting player's deltaMovement with no travel or friction between.
-                        this.ticksWhileLoadingLevel++;
-                        if (this.pushesWhileLoadingLevel == null) {
-                            this.pushesWhileLoadingLevel = new SimpleCollisionBox(0, 0, 0, 0, 0, 0);
-                        }
-                        this.worldStageBuilder.addPushesOnStandingPlayer(
-                                this.player, this.player.x, this.player.y, this.player.z, this.pushesWhileLoadingLevel);
                     }
                 }
             }
@@ -951,8 +971,28 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * Ravager#roar does to every LivingEntity in reach.
      */
     private void applyEntityVelocityTicksAfterReport() {
-        if (JavaBlockEntityPass.reportsAfterPass(this.player.getClientVersion())
-                || !this.player.localPlayerTicks()
+        if (!JavaBlockEntityPass.reportsAfterPass(this.player.getClientVersion()))
+            this.applyEntityVelocityTicks();
+    }
+
+    /**
+     * The entities that ticked after the player in a tick whose end the timer rejects pushed it from where they
+     * stepped to. A rejected movement's correction replaces the velocity the pushes of its tick went to.
+     */
+    public void pushAfterRejectedTick() {
+        if (this.rejectedTravelPushed
+                || this.lastPrediction == null
+                || this.player.packetStateData.receivedMovementThisClientTick
+                || this.player.packetStateData.hasPassengerRotationThisClientTick()
+                || this.player.inVehicle()
+                || this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
+                || this.player.getSetbackTeleportUtil().isPendingSetback()) return;
+        WorldStageBuilder.recountCollidingTickingAfterPlayer(this.player, this.lastPrediction);
+        this.applyEntityVelocityTicks();
+    }
+
+    private void applyEntityVelocityTicks() {
+        if (!this.player.localPlayerTicks()
                 || this.lastPrediction == null
                 || !(this.profileCarry instanceof JavaPredictionCarry carry)
                 || carry.states().isEmpty()) return;
@@ -2992,6 +3032,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * client kept to itself, and changes nothing.
      */
     public void travelRejectedSilentTick() {
+        this.rejectedTravelPushed = false;
         boolean reportedOnGround = this.player.packetStateData.lastSendPositionOnGround;
         if (this.player.isBedrockMovement()
                 || reportedOnGround
@@ -3022,8 +3063,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     this.player.yRot,
                     null,
                     MovementProfiles.forPlayer(this.player));
-            if (travel.getFlags().isEmpty() && travel.getOffset() < SILENT_TRAVEL_OFFSET)
+            if (travel.getFlags().isEmpty() && travel.getOffset() < SILENT_TRAVEL_OFFSET) {
                 this.commitProbe(travel, Vec3.ZERO, false);
+                this.rejectedTravelPushed = JavaBlockEntityPass.reportsAfterPass(this.player.getClientVersion());
+            }
         } finally {
             this.judgesProbe = false;
             this.player.onGround = groundBefore;

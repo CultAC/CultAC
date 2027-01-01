@@ -881,6 +881,8 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /** The client ran the tick whose end the timer rejects: its next tick starts with none of that tick's state. */
     public void onRejectedTickEnd() {
+        if (lastVehicleSwitchClientTick != Integer.MIN_VALUE) lastVehicleSwitchClientTick--;
+        lastVehicleSwitchBufferSpendClientTick = Integer.MIN_VALUE;
         interpolationReportTravel = null;
         // The count stays the same for the next tick, so the decision counts as one of the tick before.
         PacketEntity steered = recordItemControlDecision(player.packetStateData.acceptedClientTick - 1);

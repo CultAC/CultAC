@@ -12,6 +12,8 @@ import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
@@ -1588,5 +1590,161 @@ class JavaEntityPushTest {
             entity(f, 102, TOUCHING).setClientTickOrder(-1L);
             assertExact(f.tick(START.add(0, FIRST_FALL, pushed ? PUSH : 0), false));
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3", "V_26_4"})
+    void loadingBoatPushesAcrossTheGapOncePerWaitingTick(ClientVersion version) throws Exception {
+        try (var f = loadingBesideBoat(version, 1.1, 0)) {
+            double impulse = -7 * pushFrom(1.1);
+            assertLoadingPush(f, impulse);
+            assertExact(f.tick(LOADING.add(impulse, 0, 0), true));
+        }
+    }
+
+    /** Entity#rideTick pushes before positionRider. The player and its passenger hit on successive waiting ticks. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aLoadingRiderPushesOnceFromThePreviousSeat(ClientVersion version) throws Exception {
+        double impulse = -pushFrom(SEAT_STEP);
+        try (var f = loadingWithRider(version, START, 0, 3 * SEAT_STEP)) {
+            f.tickEnd();
+            assertLoadingPush(f, impulse);
+            f.tickEnd();
+            assertLoadingPush(f, 2 * impulse);
+            f.tickEnd();
+            assertLoadingPush(f, 2 * impulse);
+            f.player.packetStateData.playerLoadedIntoLevel = true;
+            assertExact(f.tick(START.add(2 * impulse, 0, 0), false));
+        }
+    }
+
+    @Test
+    void aThirdPushWhileLoadingExceedsTheTwoContacts() throws Exception {
+        try (var f = loadingWithRider(ClientVersion.V_26_2, START, 0, 3 * SEAT_STEP)) {
+            f.tickEnd();
+            f.tickEnd();
+            f.player.packetStateData.playerLoadedIntoLevel = true;
+            PredictionResult excess = f.tick(START.add(-3 * pushFrom(SEAT_STEP), 0, 0), false);
+            assertFalse(excess.isExempt());
+            assertTrue(excess.getOffset() > 1.0E-5, describe(excess));
+        }
+    }
+
+    @Test
+    void aDismountedRiderStepsAwayInsteadOfPushingFromTheOldSeat() throws Exception {
+        try (var f = loadingWithRider(ClientVersion.V_26_2, START, 0, 3 * SEAT_STEP)) {
+            f.tickEnd();
+            f.setPassengers(100, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            positionSync(f, RIDER, START.add(3, 1, 0));
+            f.tickEnd();
+            assertLoadingPush(f, -pushFrom(SEAT_STEP));
+        }
+    }
+
+    /**
+     * On its first ride tick a rider pushes from where it mounted, and from the next one from its seat, whether the
+     * timer accepts the tick ends or not: {@code ends} gives those between the mount and the pushed move.
+     */
+    @Test
+    void aRiderPushesFromWhereItMountedInItsFirstRideTickOnly() throws Exception {
+        for (String ends : new String[] {"accepted", "rejected", "accepted accepted", "rejected accepted"}) {
+            try (var f = new JavaTickFixture()) {
+                f.place(STANDING, GROUNDED);
+                f.input(NONE);
+                assertExact(f.tick(STANDING, true));
+                f.addRemotePlayer(100, FAR_VEHICLE, GameMode.SURVIVAL);
+                f.player.compensatedEntities.addEntity(
+                        RIDER, EntityTypeIds.ZOMBIE, STANDING.add(TOUCHING.subtract(START)), 0, 0, 0);
+                f.setPassengers(100, List.of(RIDER));
+                f.pongThrough(f.player.lastTransactionSent.get());
+
+                for (String end : ends.split(" ")) {
+                    if (end.equals("rejected")) rejectedTickEnd(f);
+                    else f.tickEnd();
+                }
+                PredictionResult pushed = f.tick(STANDING.add(0, 0, PUSH), true);
+                assertEquals(!ends.contains(" "), exact(pushed), ends + ": " + describe(pushed));
+            }
+        }
+    }
+
+    /** A player that stands still sends no movement in the tick a pusher steps up to it, whatever its end's fate. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPusherThatArrivesInATickWithoutAMovementPushesTheNext(ClientVersion version) throws Exception {
+        for (boolean rejected : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                Vec3 at = new Vec3(0.5, FLOOR_Y, 0.5);
+                f.place(at, GROUNDED);
+                f.input(NONE);
+                PacketEntity pusher = entity(f, 100, at.add(0, 0, 0.9));
+                assertExact(f.tick(at, true));
+                f.tickEnd();
+                pusher.onBundleFirstTransaction(true, true, 0, 0, STEPPING_DZ, f.player);
+                pusher.onSecondTransaction();
+
+                if (rejected) rejectedTickEnd(f);
+                else f.tickEnd();
+                PredictionResult pushed = f.tick(at.add(0, 0, PUSH), true);
+                assertTrue(exact(pushed), "rejected " + rejected + ": " + describe(pushed));
+            }
+        }
+    }
+
+    private static JavaTickFixture loadingBesideBoat(ClientVersion version, double dx, double dy) throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        f.place(LOADING, Vec3.ZERO);
+        f.input(NONE);
+        f.player.packetStateData.playerLoadedIntoLevel = false;
+        f.player.compensatedEntities.addEntity(100, EntityTypeIds.OAK_BOAT, LOADING.add(dx, dy, 0), 0, 0, 0);
+        for (int tick = 0; tick < 7; tick++) f.tickEnd();
+        f.player.compensatedEntities.removeEntity(100);
+        f.player.packetStateData.playerLoadedIntoLevel = true;
+        return f;
+    }
+
+    private static void assertLoadingPush(JavaTickFixture f, double expected) {
+        SimpleCollisionBox pushes = f.player.checkManager.getSimulationProcessor().getPushesWhileLoadingLevel();
+        assertEquals(expected, pushes.minX, 1.0E-12);
+        assertEquals(0, pushes.maxX, 1.0E-12);
+        assertEquals(0, pushes.minZ, 1.0E-12);
+        assertEquals(0, pushes.maxZ, 1.0E-12);
+    }
+
+    private static JavaTickFixture loadingWithRider(ClientVersion version, Vec3 at, double from, double to)
+            throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+        f.place(at, Vec3.ZERO);
+        f.input(NONE);
+        f.player.packetStateData.playerLoadedIntoLevel = false;
+        f.addRemotePlayer(100, at.add(from, -0.5, 0), GameMode.SURVIVAL);
+        f.player.compensatedEntities.addEntity(RIDER, EntityTypeIds.SLIME, at, 0, 0, 0);
+        f.setPassengers(100, List.of(RIDER));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        positionSync(f, 100, at.add(to, -0.5, 0));
+        return f;
+    }
+
+    // A remote player steps 3/8 block per tick. Only that first step is within both contact widths.
+    private static final double SEAT_STEP = 0.375;
+
+    private static void rejectedTickEnd(JavaTickFixture f) throws Exception {
+        TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
+        int ticks = f.player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        f.tickEnd();
+        timer.setEnabled(false);
+        f.resetTimerBalances();
+        assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
     }
 }

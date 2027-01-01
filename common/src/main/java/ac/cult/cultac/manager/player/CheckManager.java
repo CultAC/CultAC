@@ -762,6 +762,7 @@ public class CheckManager {
         registerCameraDetach(postPredictionCheck.get(BadPacketsX.class));
         registerCameraDetach(postPredictionCheck.get(ElytraC.class));
 
+        registerRejectedTick(packetChecks.get(ClientVisibilityProcessor.class));
         registerRejectedTick(packetChecks.get(PacketOrderProcessor.class));
         registerRejectedTick(packetChecks.get(VehicleF.class));
         registerRejectedTick(packetChecks.get(PlayerReach.class));

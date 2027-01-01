@@ -641,9 +641,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             // ClientLevel#tickEntities interpolates and pushes before the same tick's block-entity pass.
             try (var ignored =
                     player.compensatedWorld.beginBlockEntityReplay(player.compensatedWorld.lastBlockEntityPass())) {
+                var simulation = player.checkManager.getSimulationProcessor();
+                boolean loading = simulation.beginLoadingLevelTick();
                 tickEntityInterpolationAtClientTickEnd();
                 player.compensatedEntities.vehicles.onClientTickEnd();
-                player.checkManager.getSimulationProcessor().recordRideTick();
+                simulation.recordRideTick();
+                if (loading) simulation.finishLoadingLevelTick();
             }
         }
         if (player.isBedrockMovement()
@@ -685,6 +688,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     },
                     stepsOwn ? null : ownRoot);
         }
+        if (stepsAll) player.checkManager.getSimulationProcessor().pushAfterRejectedTick();
         transformTick++;
         rejectedStepTick = stepsAll ? transformTick : rejectedStepTick + 1;
     }

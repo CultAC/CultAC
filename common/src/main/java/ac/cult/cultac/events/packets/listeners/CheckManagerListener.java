@@ -848,7 +848,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (event.isCancelled() && !teleport.isTeleport()) {
             if (ranTick && root instanceof PacketEntityNautilus nautilus) nautilus.takeRidingJump();
             if (ranTick && root instanceof PacketEntityHorse horse) horse.takeRidingJump(horse.onGround);
-            if (withheldTick && paired) tickBoost(player, root);
+            if (ranTick && paired) tickBoost(player, root);
             state.vehicleMovementOnGroundPresent = clientReportsOnGround;
             state.vehicleMovementReportedOnGround = clientReportsOnGround && packet.onGround();
             boolean ranWithheldTick = withheldTick

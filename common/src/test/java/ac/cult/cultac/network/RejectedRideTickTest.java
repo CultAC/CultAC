@@ -30,6 +30,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.ItemUtil;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
@@ -493,13 +494,10 @@ class RejectedRideTickTest {
         }
     }
 
-
     private static final List<Set<Integer>> PATH_REJECTIONS =
             List.of(Set.of(), Set.of(0), Set.of(1), Set.of(2), Set.of(0, 1), Set.of(1, 2), Set.of(2, 3));
 
-
     /** The timer rejects the pig's move of a tick, in which Pig#tickRidden advanced the boost all the same. */
-    @Disabled("Not ported: 27fd5e4b")
     @ParameterizedTest
     @MethodSource("versions")
     void aSteeredPigsBoostRunsOnThroughARejectedMove(ClientVersion version) throws Exception {
@@ -540,5 +538,23 @@ class RejectedRideTickTest {
         }
     }
 
-
+    /** The five client ticks after a mount end with the fifth the client ran. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void theTicksAfterAMountCountRejectedOnes(ClientVersion version) throws Exception {
+        for (int rejected = 0; rejected <= 3; rejected++) {
+            try (JavaTickFixture f = mount(version)) {
+                var vehicles = f.player.compensatedEntities.vehicles;
+                // The mount's own tick ended in the fixture.
+                for (int tick = 1; tick < 5; tick++) {
+                    assertTrue(vehicles.isVehicleSwitchBufferActiveFor(horse(f)), rejected + ", tick " + tick);
+                    rot(f);
+                    move(f, AT);
+                    if (tick <= rejected) rejectedTickEnd(f);
+                    else f.tickEnd();
+                }
+                assertFalse(vehicles.isVehicleSwitchBufferActiveFor(horse(f)), rejected + " rejected");
+            }
+        }
+    }
 }

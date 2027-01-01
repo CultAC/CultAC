@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.visibility;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -20,7 +21,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /** One selection lifecycle: Minecraft#pick precedes every action in handleKeybinds. */
-public final class ClientVisibilityProcessor extends CultProcessor implements CheckListener, ClientTickEndListener {
+public final class ClientVisibilityProcessor extends CultProcessor implements CheckListener, ClientTickEndListener, RejectedTickListener {
     private final ClientVisibility visibility;
     private boolean positionReported;
     private boolean movedThisTick;
@@ -126,7 +127,18 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        if (player.isBedrockMovement()) return;
+        if (!player.isBedrockMovement()) endPick();
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        endPick();
+    }
+
+    private void endPick() {
         if (!movedThisTick) positionReported = false;
         movedThisTick = false;
         visibility.endSelection();
