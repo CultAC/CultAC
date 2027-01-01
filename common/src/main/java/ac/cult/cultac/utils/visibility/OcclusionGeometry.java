@@ -36,7 +36,7 @@ public final class OcclusionGeometry {
             List<SimpleCollisionBox> occluders,
             List<SimpleCollisionBox> masks,
             double range) {
-        Boolean proof = OcclusionProofs.visible(eye, target, face, occluders, masks, range);
+        Boolean proof = OcclusionProofs.visible(eye, target, face, occluders, masks, range, false);
         return proof != null ? proof : findVisible(eye, target, face, occluders, masks, range, null, false);
     }
 
@@ -47,7 +47,7 @@ public final class OcclusionGeometry {
      */
     public static boolean hasEntityVisiblePoint(
             Vec3 eye, SimpleCollisionBox target, List<SimpleCollisionBox> occluders, double range) {
-        Boolean proof = OcclusionProofs.visible(eye, target, null, occluders, null, range);
+        Boolean proof = OcclusionProofs.visible(eye, target, null, occluders, null, range, true);
         return proof != null ? proof : findVisible(eye, target, null, occluders, null, range, null, true);
     }
 

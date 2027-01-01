@@ -6,11 +6,17 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityArmorStand;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySizeable;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 
 /** LivingEntity#getDimensions and the concrete entity's getDefaultDimensions. */
-final class CameraEyeHeight {
+public final class CameraEyeHeight {
     private CameraEyeHeight() {}
+
+    /** Entity#getEyePosition at the end of a camera entity's interpolation step. */
+    public static Vec3 eye(PacketEntity camera, ClientVersion version, SimpleCollisionBox box) {
+        return new Vec3((box.minX + box.maxX) * .5, box.minY + of(camera, version), (box.minZ + box.maxZ) * .5);
+    }
 
     static float of(PacketEntity entity, ClientVersion version) {
         if (entity.actionPose == EntityPose.SLEEPING && EntityTypeUtil.isLiving(entity.type)) return .2F;

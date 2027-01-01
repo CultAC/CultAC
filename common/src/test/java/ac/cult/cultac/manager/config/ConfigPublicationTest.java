@@ -1,6 +1,7 @@
 package ac.cult.cultac.manager.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -57,6 +58,42 @@ class ConfigPublicationTest {
     }
 
     @Test
+    void aMissingLinkTargetIsNotAFreshInstallation() throws IOException {
+        assumeTrue(Files.getFileStore(folder).supportsFileAttributeView(PosixFileAttributeView.class));
+        Path file = folder.resolve("config.yml");
+        Files.delete(file);
+        Files.createSymbolicLink(file, Path.of("mounted.yml"));
+        assertThrows(IllegalStateException.class, () -> read("missing"));
+        assertThrows(IllegalStateException.class, () -> TestConfigFiles.read(folder));
+        assertTrue(Files.isSymbolicLink(file));
+        assertTrue(Files.notExists(folder.resolve("mounted.yml")));
+    }
+
+    @Test
+    void aTruncatedConfigCannotLoadTheShippedPunishmentSwitch() throws IOException {
+        Path file = folder.resolve("config.yml");
+        Files.writeString(file, "");
+        assertThrows(IllegalStateException.class, () -> read("empty"));
+        assertEquals("", Files.readString(file));
+    }
+
+    @Test
+    void aConfigOfCommentsAloneHasEveryDefault() throws IOException {
+        Files.writeString(folder.resolve("config.yml"), "# nothing set here\n");
+        assertEquals(false, read("comments").getBooleanElse("pause-punishments", true));
+    }
+
+    @Test
+    void anUnreadablePunishmentSwitchCannotLoadAsOff() throws IOException {
+        Path file = folder.resolve("config.yml");
+        String before = Files.readString(file);
+        for (String invalid : List.of("unknown", "null", "[]")) {
+            Files.writeString(file, before.replace("pause-punishments: false", "pause-punishments: " + invalid));
+            assertThrows(IllegalStateException.class, () -> read("bad-" + invalid), invalid);
+        }
+    }
+
+    @Test
     void whatStaffSaveWhileAReloadRunsStays() throws IOException {
         ConfigManagerFileImpl reload = read("reload");
         Path file = folder.resolve("config.yml");
@@ -91,6 +128,24 @@ class ConfigPublicationTest {
     }
 
     /** Before version 28 observe-only withheld the punishments too. */
+    @Test
+    void aQuotedObserveSwitchStillPausesPunishmentsOnUpgrade() throws IOException {
+        Path file = folder.resolve("config.yml");
+        Files.writeString(file, "observe-only: \"true\"\nconfig-flavor: V2\nconfig-version: 27\n");
+        ConfigManagerFileImpl config = read("quoted-observe");
+        assertTrue(config.getBooleanElse("observe-only", false));
+        assertTrue(config.getBooleanElse("pause-punishments", false));
+    }
+
+    @Test
+    void anUnreadableLegacyObserveSwitchCannotBeUpgradedToPunishmentsOn() throws IOException {
+        Path file = folder.resolve("config.yml");
+        String before = "observe-only: unknown\nconfig-flavor: V2\nconfig-version: 27\n";
+        Files.writeString(file, before);
+        assertThrows(IllegalStateException.class, () -> read("invalid-observe"));
+        assertEquals(before, Files.readString(file));
+    }
+
     @Test
     void anObserveOnlyServerWhoseUpdateFailsKeepsItsFileAndPunishesNobody() throws IOException {
         String before = """

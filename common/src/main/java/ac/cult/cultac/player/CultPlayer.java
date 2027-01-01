@@ -1970,6 +1970,9 @@ public class CultPlayer implements GrimUser {
             NetworkModule.setting(NetSettings.OBSERVE).on();
 
     private volatile boolean punishmentsPaused;
+    // Whether the server that decides their punishments is not known yet.
+    private volatile boolean punishmentsUndecided;
+    private volatile @Nullable String lastServer;
     public boolean spoofHealth = false;
     public boolean throwError = false;
     public boolean chunkDebug = false;
@@ -2029,6 +2032,16 @@ public class CultPlayer implements GrimUser {
         return punishmentsPaused;
     }
 
+    /** Whether punishments wait for the player's backend server to be known, which decides them. */
+    public boolean isPunishmentsUndecided() {
+        return punishmentsUndecided;
+    }
+
+    /** The backend server the player was last on, also once they left or were kicked from it; null for none known. */
+    public @Nullable String lastServer() {
+        return lastServer;
+    }
+
     /** Whether this player is checked as usual but the punishment commands of punishments.yml never run for them. */
     public boolean isImmune() {
         return immunePermission;
@@ -2040,7 +2053,10 @@ public class CultPlayer implements GrimUser {
      */
     public void applyNetworkSettings() {
         String backend = NetworkModule.backend(playerUUID, platformPlayer == null ? null : platformPlayer.serverName());
-        punishmentsPaused = !NetworkModule.setting(NetSettings.PUNISH, backend).on();
+        NetSettings.Value punish = NetworkModule.playerSetting(NetSettings.PUNISH, backend);
+        if (backend != null) lastServer = backend;
+        punishmentsUndecided = punish == null;
+        punishmentsPaused = punish == null || !punish.on();
         Set<String> off = NetworkModule.checksOff(backend);
         for (AbstractCheck check : getChecks()) {
             if (check instanceof Check c) c.setSwitchedOff(off.contains(c.getStableKey()));

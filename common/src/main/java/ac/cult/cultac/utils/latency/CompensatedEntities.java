@@ -545,14 +545,17 @@ public class CompensatedEntities {
         List<PacketEntity> passengers = vehicle.passengers;
         for (int i = 0, size = passengers.size(); i < size; i++) {
             PacketEntity passenger = passengers.get(i);
-            if (passenger.heldSeat != null && isTickingAt(passenger, passenger.heldSeat.box())) {
-                passenger.heldSeat = null;
-                onHeldSeatCleared();
-            }
+            if (passenger.heldSeat != null && isTickingAt(passenger, passenger.heldSeat.box())) clearHeldSeat(passenger);
             if (activeHeldSeats > 0 && !passenger.passengers.isEmpty()) {
                 seatHeldPassengers(passenger, depth + 1);
             }
         }
+    }
+
+    private void clearHeldSeat(PacketEntity rider) {
+        if (rider.heldSeat == null) return;
+        rider.heldSeat = null;
+        onHeldSeatCleared();
     }
 
     /**
@@ -743,10 +746,28 @@ public class CompensatedEntities {
      * tick takes it out of the loaded chunks.
      */
     public void findRideTicks() {
+        // LocalPlayer#tick sends a mounted Rot inside ClientLevel#tickPassenger. Each vehicle above the player
+        // has already taken its ride tick, even when its column is missing from the compensated world.
+        PacketEntity tickedVehicle =
+                player.packetStateData.hasPassengerRotationThisClientTick() ? playerEntity.getRiding() : null;
+        if (activeHeldSeats > 0 && tickedVehicle != null) {
+            PacketEntity vehicle = tickedVehicle;
+            for (int hops = 0; vehicle.getRiding() != null && hops <= entityMap.size(); hops++) {
+                clearHeldSeat(vehicle);
+                vehicle = vehicle.getRiding();
+            }
+        }
         for (int i = 0, size = interpolatingRiders.size(); i < size; i++) {
             PacketEntity rider = interpolatingRiders.get(i);
             RiderInterpolation interpolation = rider.riderInterpolation;
-            if (interpolation != null) interpolation.setRideTicks(takesRideTick(rider, interpolation));
+            if (interpolation == null) continue;
+            // tickPassenger always ticks the other players on the same vehicle.
+            if (tickedVehicle != null && rider.getRiding() == tickedVehicle && rider instanceof PacketEntityPlayer) {
+                clearHeldSeat(rider);
+                interpolation.setRideTicks(true);
+            } else {
+                interpolation.setRideTicks(takesRideTick(rider, interpolation));
+            }
         }
     }
 
@@ -1654,6 +1675,10 @@ public class CompensatedEntities {
                 || typeKey.equals("minecraft:item_frame")
                 || typeKey.equals("minecraft:glow_item_frame"))
             return new PacketEntityHanging(player, entityID, entityType, position, data, typeKey);
+        if ((typeKey.equals("minecraft:arrow") || typeKey.equals("minecraft:spectral_arrow"))
+                && data == player.entityID && !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11))
+            return new PacketEntityArrow(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:cat")) return new PacketEntityCat(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:player")) return new PacketEntityPlayer(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:armor_stand"))
@@ -1923,6 +1948,9 @@ public class CompensatedEntities {
         }
         var modelType = EntityTypeUtil.modelType(entity.type);
         if (modelType != null && modelType.has(ac.cult.blocksim.entity.EntityTypes.ARROW)) {
+            if (entity instanceof PacketEntityArrow arrow
+                    && WatchableIndexUtil.value(watchableObjects, 8) instanceof Byte flags)
+                arrow.noPhysics = (flags & 2) != 0;
             if (WatchableIndexUtil.value(watchableObjects, 10) instanceof Boolean value)
                 entity.actionArrowInGround = value;
         }

@@ -18,6 +18,7 @@ import org.jetbrains.annotations.Nullable;
  */
 final class ManagedGroup extends PunishGroup {
     private final ManagedPunishments.Group group;
+    private final GroupState owner;
     // Where each check counts by itself, the groups of those that flagged, by name: several checks may have one.
     private final @Nullable Map<String, PunishGroup> byCheck;
 
@@ -27,7 +28,7 @@ final class ManagedGroup extends PunishGroup {
             Set<AbstractCheck> checks,
             List<CloudFlagCheck> cloudCategories,
             GroupState state) {
-        this(group, checks, cloudCategories, state, group.rule().each() ? new HashMap<>() : null);
+        this(group, checks, cloudCategories, state, state, group.rule().each() ? new HashMap<>() : null);
     }
 
     private ManagedGroup(
@@ -35,10 +36,17 @@ final class ManagedGroup extends PunishGroup {
             Set<AbstractCheck> checks,
             List<CloudFlagCheck> cloudCategories,
             GroupState state,
+            GroupState owner,
             @Nullable Map<String, PunishGroup> byCheck) {
         super(checks, cloudCategories, state, group.title(), group.rule().minimumChecks());
         this.group = group;
+        this.owner = owner;
         this.byCheck = byCheck;
+    }
+
+    @Override
+    GroupState commandGroup() {
+        return owner;
     }
 
     /** What a player's flags count in when they first count in a group with {@code rule}. */
@@ -61,7 +69,7 @@ final class ManagedGroup extends PunishGroup {
             return byCheck.computeIfAbsent(
                     key,
                     counted -> new ManagedGroup(
-                            group, checks, cloudCategories, state.of(counted, () -> counting(group.rule())), null));
+                            group, checks, cloudCategories, state.of(counted, () -> counting(group.rule())), owner, null));
         }
     }
 

@@ -46,6 +46,7 @@ import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.inventory.slot.MountSaddleSlot;
 import ac.cult.cultac.utils.inventory.slot.Slot;
+import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import java.util.ArrayList;
 import java.util.List;
@@ -1093,6 +1094,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         SimItemStack held = afterDrop(previous, wholeStack);
         if (held.isEmpty()) {
             inventory.setHeldItem(null);
+            if (!previous.isEmpty()) player.clientItemUse.droppedLast(previous);
             if (!previous.isEmpty() && dropsBeforeSendingItsSlot()) {
                 unsentSlotDrop.dropped(
                         inventory.selected + Inventory.HOTBAR_OFFSET,
@@ -1212,6 +1214,13 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         closeContainer();
     }
 
+    /** Player#drop and LivingEntity#drop swing on the wire until inventory clicks use Prediction.PREDICTED. */
+    private boolean sendsDropSwing() {
+        if (player.isBedrockMovement()) return false;
+        var version = player.getClientVersion();
+        return version.isNewerThanOrEquals(ClientVersion.V_1_21_2) && version.isOlderThan(ClientVersion.V_26_3);
+    }
+
     /** AbstractContainerMenu#doClick splits the button stack before Inventory#add tries the displaced stack. */
     public boolean clickDropsDisplacedStack(InventoryClick click) {
         int source = swapStorageSlot(click);
@@ -1223,9 +1232,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 || player.canInstabuild
                 || player.gamemode == GameMode.CREATIVE
                 || player.gamemode == GameMode.SPECTATOR
-                || player.isBedrockMovement()
-                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
-                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) return false;
+                || !sendsDropSwing()) return false;
 
         Slot target = menu.getSlot(click.slot());
         if (target == null || target.getItem().isEmpty()) return false;
@@ -1236,7 +1243,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
 
         int destination = target.isBackedBy(storage) ? target.getContainerSlot() : -1;
         int limit;
-        if (serverContainerType == MenuType.ENCHANTMENT && click.slot() == 0) {
+        if (destination == -1 && takesOneItem(click.slot(), incoming)) {
             limit = 1;
         } else if (menu == inventory && click.slot() >= 5 && click.slot() <= 8) {
             EquipmentSlot armor = EquipmentSlot.valueOf(EquipmentType.byArmorID(click.slot() - 5).name());
@@ -1255,18 +1262,45 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         SimItemStack left = incoming.copyWithCount(incoming.getCount() - limit);
         int buttonSlot = menuSlotOf(source);
         boolean changed = !sameStack(old, placed);
-        if (click.changedSlots().size() != (changed ? 1 : 0) + (buttonSlot >= 0 ? 1 : 0)
-                || changed && !claimsStack(click, click.slot(), placed)
+        if (changed && !claimsStack(click, click.slot(), placed)
                 || buttonSlot >= 0 && !claimsStack(click, buttonSlot, left)) return false;
+        int changes = (changed ? 1 : 0) + (buttonSlot >= 0 ? 1 : 0);
 
-        // Only prove a complete drop. Empty offhand slots are never free storage, but a partial stack can merge.
+        // Inventory#add can leave a remainder only after filling every matching stack. The offhand can
+        // merge, but getFreeSlot never puts a new stack there and only InventoryMenu reports its change.
+        int remaining = old.getCount();
         int mergeLimit = old.isStackable() ? old.getMaxStackSize() : 0;
         for (int i = Inventory.ITEMS_START; i <= Inventory.SLOT_OFFHAND; i++) {
             SimItemStack stack = i == source ? left : i == destination ? placed : storage.getItem(i);
             if (stack.isEmpty() && i != Inventory.SLOT_OFFHAND) return false;
-            if (stack.getCount() < mergeLimit && ItemUtil.isSameItemSameTags(old, stack)) return false;
+            if (stack.getCount() >= mergeLimit || !ItemUtil.isSameItemSameTags(old, stack)) continue;
+            remaining -= mergeLimit - stack.getCount();
+            if (remaining <= 0 || i == source || i == destination) return false;
+            int slot = menuSlotOf(i);
+            if (slot >= 0) {
+                if (!claimsStack(click, slot, stack.copyWithCount(mergeLimit))) return false;
+                changes++;
+            }
         }
-        return true;
+        return click.changedSlots().size() == changes;
+    }
+
+    /** Slots whose mayPlace and getMaxStackSize let a SWAP split one item from the button stack. */
+    private boolean takesOneItem(int slot, SimItemStack incoming) {
+        return switch (serverContainerType) {
+            case ENCHANTMENT -> slot == 0;
+            case FURNACE, BLAST_FURNACE, SMOKER -> slot == 1 && incoming.getItem() == ItemTypes.BUCKET;
+            case BREWING_STAND -> slot >= 0 && slot < 3 && switch (incoming.itemKey()) {
+                case "minecraft:glass_bottle", "minecraft:potion", "minecraft:splash_potion", "minecraft:lingering_potion" ->
+                    true;
+                default -> false;
+            };
+            case BEACON -> slot == 0 && ClientFluidQueries.clientTags(player)
+                    .items()
+                    .getOrDefault("minecraft:beacon_payment_items", List.of())
+                    .contains(incoming.itemKey());
+            default -> false;
+        };
     }
 
     private static boolean claimsStack(InventoryClick click, int slot, SimItemStack expected) {
@@ -1275,9 +1309,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
 
     /** Only defer consecutive swings while there is a result that can drop multiple stacks. */
     public boolean hasHoneyResult() {
-        if (serverContainerType != MenuType.CRAFTING || player.isBedrockMovement()
-                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
-                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+        if (serverContainerType != MenuType.CRAFTING || !sendsDropSwing()
                 || menu.getSlots().size() != 46) return false;
         var item = menu.getSlot(0).getItem().getItem();
         if (item == ItemTypes.HONEY_BLOCK) return true;
@@ -1296,16 +1328,14 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     }
 
     /**
-     * Whether a 1.21.11 to 26.2 client's own QUICK_MOVE of this click drops part of a result stack, which swings the main
-     * hand (LivingEntity#drop) before MultiPlayerGameMode#handleInventoryMouseClick sends the click. InventoryMenu
+     * Whether a 1.21.2 to 26.2 client's own QUICK_MOVE of this click drops part of a result stack, which swings the main
+     * hand before MultiPlayerGameMode#handleInventoryMouseClick sends the click. InventoryMenu
      * and CraftingMenu#quickMoveStack drop from slot 0 and StonecutterMenu#quickMoveStack from slot 1 what
      * moveItemStackTo leaves after placing part of the result; the client does not recompute the result, so the
      * click's doClick loop moves the result stack once.
      */
     public boolean clickMayDropFromResultSlot(InventoryClick click) {
-        if (player.isBedrockMovement()
-                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
-                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) return false;
+        if (!sendsDropSwing()) return false;
         if (click.windowId() != openWindowID || click.clickType() != WindowClickType.QUICK_MOVE) return false;
         boolean resultSlot = switch (serverContainerType) {
             case CRAFTING -> click.slot() == 0;

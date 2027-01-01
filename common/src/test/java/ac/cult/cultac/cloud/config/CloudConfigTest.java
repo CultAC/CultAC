@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.StampedConfig;
@@ -32,6 +34,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -591,6 +594,22 @@ class CloudConfigTest {
     // ---------------------------------------------------------------- starts and the cloud away
 
     @Test
+    void anUnreadableWebsiteSwitchCannotResumePunishments() throws Exception {
+        pending = push(FIRST, 1, Map.of("pause-punishments", true));
+        poll();
+        assertTrue(server.running().getBooleanElse("pause-punishments", false));
+        for (String invalid : List.of("\"unknown\"", "null", "1", "{}")) {
+            pending = "{\"pollSeconds\":5,\"enabled\":" + invalid + ",\"config\":null}";
+            poll();
+            assertTrue(server.running().getBooleanElse("pause-punishments", false), invalid);
+            assertEquals(FIRST, TestRevisions.saved(Files.readString(saved())).id());
+        }
+        pending = "{\"pollSeconds\":5,\"enabled\":false,\"config\":null}";
+        poll();
+        assertFalse(server.running().getBooleanElse("pause-punishments", true));
+    }
+
+    @Test
     void aStartRunsTheSavedRevisionBeforeAnyAnswer() throws Exception {
         pending = push(FIRST, 1, false, Map.of("prefix", "first", "g:mine:on", true));
         poll();
@@ -618,6 +637,50 @@ class CloudConfigTest {
         poll();
         poll();
         assertEquals(1, lines().size());
+    }
+
+    @Test
+    void anEnabledReplyWithoutAConfigFieldDoesNotRemoveThePause() throws Exception {
+        pending = push(FIRST, 1, Map.of("pause-punishments", true));
+        poll();
+        assertTrue(server.running().getBooleanElse("pause-punishments", false));
+        pending = "{\"pollSeconds\":5,\"enabled\":true,\"report\":false}";
+        poll();
+        assertTrue(server.running().getBooleanElse("pause-punishments", false));
+        pending = NOTHING;
+        poll();
+        assertFalse(server.running().getBooleanElse("pause-punishments", true));
+    }
+
+    @Test
+    void aMissingSavedRevisionLinkTargetDoesNotRestoreFileCommands() throws Exception {
+        assumeTrue(Files.getFileStore(folder).supportsFileAttributeView(PosixFileAttributeView.class));
+        Files.createSymbolicLink(saved(), Path.of("mounted.json"));
+        startServer();
+        assertNotNull(server.files().managedPunishments());
+        assertNull(server.files().banCommand());
+    }
+
+    @Test
+    void anUnreadableSavedPunishmentSwitchWithholdsCommandsUntilReplaced() throws Exception {
+        Files.writeString(folder.resolve("punishments.yml"), """
+            Punishments:
+              Speed:
+                checks: ["Timer"]
+                commands: ["1:0 ban %player%"]
+            punishment-check-name-version: 5
+            cult-config-version: 7
+            """);
+        pending = push(FIRST, 1, Map.of("pause-punishments", true));
+        poll();
+        edit(RevisionStore.FILE, "\"pause-punishments\":true", "\"pause-punishments\":\"unknown\"");
+        startServer();
+        assertNull(server.files().banCommand());
+        assertNotNull(server.files().managedPunishments());
+        assertEquals(Set.of(0), server.files().managedPunishments().changed());
+        poll();
+        assertTrue(lastGet().uri().contains("&have=&"));
+        assertTrue(server.running().getBooleanElse("pause-punishments", false));
     }
 
     @Test
@@ -864,6 +927,34 @@ class CloudConfigTest {
         assertFalse(observes());
         poll();
         assertEquals("[\"observe-only\"]", results(2).getLast().get("kept").toString());
+    }
+
+    @Test
+    void aLegacyPauseSurvivesRecoveryOfTheWebsiteRevisionAfterTheUpgrade() throws Exception {
+        pending = push(FIRST, 1, Map.of("observe-only", true));
+        poll();
+        edit("config.yml", "config-version: 28", "config-version: 27");
+        Files.writeString(saved(), "{");
+        startServer();
+        assertNotNull(server.files().managedPunishments());
+        poll();
+        assertTrue(observes());
+        assertTrue(server.running().getBooleanElse("pause-punishments", false));
+        startServer();
+        assertTrue(server.running().getBooleanElse("pause-punishments", false));
+    }
+
+    @Test
+    void anUnreadableSavedObserveSwitchCannotRestoreCommandsOnUpgrade() throws Exception {
+        pending = push(FIRST, 1, Map.of("observe-only", true));
+        poll();
+        edit("config.yml", "config-version: 28", "config-version: 27");
+        edit(RevisionStore.FILE, "\"observe-only\":true", "\"observe-only\":\"unknown\"");
+        startServer();
+        assertNotNull(server.files().managedPunishments());
+        assertNull(server.files().banCommand());
+        poll();
+        assertTrue(lastGet().uri().contains("&have=&"));
     }
 
     @Test

@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
@@ -20,10 +21,16 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
     public void onGameEvent(
             PacketSendEvent<ClientboundGameEvent> event, CultPlayer player, ClientboundGameEvent packet) {
         if (packet.event() == GameEventType.WIN_GAME) player.blockActionReconciler.wonGameSent();
-        // ClientPacketListener#handleGameEvent sets the WinScreen, and the demo intro for parameter 0
         boolean setsScreen = packet.event() == GameEventType.WIN_GAME
                 || packet.event() == GameEventType.DEMO_EVENT && packet.param() == 0;
-        if (setsScreen) player.openWindow.onServerScreen();
+        if (setsScreen) {
+            player.openWindow.onServerScreen();
+            // ClientPacketListener#handleGameEvent replaces the container with the credits or demo intro.
+            // AbstractContainerScreen#removed sends no container_close, and dismissing either returns to play.
+            if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+                player.openWindow.onServerWindow(event, 0, null);
+            }
+        }
         if (packet.event() == GameEventType.LEVEL_CHUNKS_LOAD_START)
             player.runAtTrailingProof(event, player::levelChunksLoadStarted);
         if (packet.event() != GameEventType.CHANGE_GAME_MODE) {

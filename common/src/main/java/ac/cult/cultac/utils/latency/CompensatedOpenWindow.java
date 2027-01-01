@@ -34,6 +34,7 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     // An acknowledged open_sign_editor whose editor has not yet sent its sign_update.
     private boolean signEditorOpen;
     private int signEditorTransaction;
+    private boolean deathScreenOpen;
     // The newest LocalPlayer's LevelLoadingScreen, and the transaction at which the newest respawn sent replaces it.
     private boolean levelLoadingScreen;
     private int respawnTransaction = Integer.MIN_VALUE;
@@ -88,6 +89,7 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
         player.latencyUtils.addRealTimeTask(after.transaction(), () -> {
             // A vanilla editor sends its sign_update between these proofs when this window replaces it.
             if (signEditorTransaction < before.transaction()) signEditorOpen = false;
+            deathScreenOpen = false;
             closeBefore(before.transaction(), window != null);
             closeDialogBefore(before.transaction());
             if (window != null) {
@@ -154,9 +156,11 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
      * when the editor leaves the screen.
      */
     public void onServerSignEditor(PacketSendEvent<?> event) {
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) return;
         CultPlayer.TrackedTransaction proof = player.appendTrailingProofTransaction(event);
         if (proof == null) return;
         player.latencyUtils.addRealTimeTask(proof.transaction(), () -> {
+            deathScreenOpen = false;
             signEditorOpen = true;
             signEditorTransaction = proof.transaction();
         });
@@ -166,6 +170,26 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
         if (!signEditorOpen) return;
         signEditorOpen = false;
         onClientOpenOrCloseWindow(false);
+    }
+
+    /**
+     * ClientPacketListener#handlePlayerCombatKill replaces the container screen without a close packet only
+     * when the local player shows a DeathScreen. Immediate respawn leaves the screen alone.
+     */
+    public void onServerCombatKill(PacketSendEvent<?> event) {
+        CultPlayer.TrackedTransaction proof = player.appendTrailingProofTransaction(event);
+        if (proof == null) return;
+        player.latencyUtils.addRealTimeTask(proof.transaction(), () -> {
+            if (!player.packetStateData.showsDeathScreen) return;
+            levelLoadingScreen = false;
+            signEditorOpen = false;
+            deathScreenOpen = true;
+        });
+    }
+
+    /** DeathScreen#handleExitToTitleScreen can send PERFORM_RESPAWN and setScreen(null) together. */
+    public void onClientRespawnRequest() {
+        if (deathScreenOpen) onClientOpenOrCloseWindow(false);
     }
 
     /**
@@ -208,27 +232,6 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     }
 
     /**
-     * The WIN_GAME game event sets a WinScreen, and the DEMO_EVENT with value 0 a DemoIntroScreen, in place of any
-     * container screen, whose AbstractContainerScreen#removed sends no container_close. The credits leave no screen
-     * until the respawn they ask for arrives, and leaving the demo intro sends nothing. The client handles the packet
-     * between the two pings, so a container click it sends between them does not prove the container stayed.
-     */
-    public void onServerScreenOverContainer(PacketSendEvent<?> event) {
-        screenOverContainer(event, this::maybeClose);
-    }
-
-    /**
-     * ClientPacketListener#handlePlayerCombatKill sets a DeathScreen in place of any container screen while the death
-     * screen shows, and otherwise respawns with the screen kept. The DeathScreen's title screen confirmation can respawn
-     * and set no screen while the player lives.
-     */
-    public void onServerDeathScreen(PacketSendEvent<?> event) {
-        screenOverContainer(event, () -> {
-            if (player.packetStateData.showsDeathScreen) maybeClose();
-        });
-    }
-
-    /**
      * ClientPacketListener#handleConfigurationStart clears the level behind a ServerReconfigScreen, whose replacement
      * of a container screen sends no container_close, and the client sends no play packet until it handles the LOGIN
      * that ends the configuration. That LOGIN leaves no container screen. A LOGIN sent without a configuration is
@@ -242,21 +245,6 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
         coveredContainerMayBeGone = false;
         signEditorOpen = false;
         onClose();
-    }
-
-    private void screenOverContainer(PacketSendEvent<?> event, Runnable close) {
-        CultPlayer.TrackedTransaction before =
-                player.createTrackedTransactionPacketForDeferredSend(CultPlayer.PING_LEADING);
-        CultPlayer.TrackedTransaction after = player.createTrackedTransactionPacketForDeferredSend();
-        if (before == null || after == null) return;
-        event.getWritesBeforeSend().add(before.packet());
-        event.getWritesAfterSend().add(after.packet());
-        event.getTasksAfterSend().add(() -> {
-            player.markTrackedTransactionPacketSent(before);
-            player.markTrackedTransactionPacketSent(after);
-        });
-        player.latencyUtils.addRealTimeTask(before.transaction(), close);
-        player.latencyUtils.addRealTimeTask(after.transaction(), close);
     }
 
     public void maybeClose() {
@@ -315,6 +303,7 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
 
     // A closed screen lets the client change its selected slot again before its next tick.
     private void onClose() {
+        deathScreenOpen = false;
         ticksOpen = 0;
         localPlayerTicksOpen = 0;
         player.packetStateData.heldSlotSetWithScreenOpen = false;
@@ -391,6 +380,7 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     /** Only a container screen on top sends container_click and container_close. */
     public void onClientContainerScreen() {
         coveredContainerMayBeGone = false;
+        deathScreenOpen = false;
         closeDialogBefore(player.lastTransactionReceived.get());
     }
 

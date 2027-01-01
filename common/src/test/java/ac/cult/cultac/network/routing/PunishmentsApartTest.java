@@ -182,6 +182,45 @@ class PunishmentsApartTest {
     }
 
     @Test
+    void aBackendThatAnOlderProxyObservedStillDecidesWhileCatchingUp() {
+        NetSettings peer = caughtUp(proxy("p1", new Net(null, false, false)));
+        networks.advance(1_000);
+        peer.merge(List.of(peer.stamp(new NetSettings.Setting(OBSERVE, true), "lobby", "Mod", id())));
+        NetSettings settings = proxy("p2", new Net(null, false, false).justRaised()).netSettings();
+        settings.merge(peer.records());
+        settings.configLoaded();
+        assertFalse(settings.playerValue(PUNISH, "lobby").on());
+        assertTrue(settings.playerValue(PUNISH, "BRG_1").on());
+        assertEquals(null, settings.playerValue(PUNISH, null));
+    }
+
+    @Test
+    void aBackendPauseFromObserveStillCountsWhereOnlyObserveCommandsAreAccepted() {
+        Net net = new Net(null, false, false);
+        net.options = accepting(OBSERVE);
+        NetSettings settings = proxy("p1", net).netSettings();
+        settings.merge(List.of(record(OBSERVE, ON, "lobby", clock.get())));
+        networks.advance(NetSettings.CATCH_UP_MILLIS);
+        settings.setApart();
+        assertFalse(settings.playerValue(PUNISH, "lobby").on());
+        assertTrue(settings.playerValue(PUNISH, "BRG_1").on());
+        assertEquals(null, settings.playerValue(PUNISH, null));
+    }
+
+    @Test
+    void anIgnoredNetworkCommandCannotHideAnOlderBackendPause() {
+        Net net = new Net(null, false, false);
+        net.options = accepting(OBSERVE);
+        NetSettings settings = proxy("p1", net).netSettings();
+        settings.merge(List.of(record(OBSERVE, ON, "lobby", clock.get())));
+        networks.advance(NetSettings.CATCH_UP_MILLIS);
+        settings.setApart();
+        settings.merge(List.of(record(PUNISH, ON, "all", clock.get())));
+        assertFalse(settings.playerValue(PUNISH, "lobby").on());
+        assertEquals(null, settings.playerValue(PUNISH, null));
+    }
+
+    @Test
     void everyTargetOfTheOldCommandsKeepsWhatItHad() {
         NetSettings settings = proxy("p1", new Net(null, false, false)).netSettings();
         long at = clock.get() - 100;
@@ -478,6 +517,22 @@ class PunishmentsApartTest {
         assertTrue(again.value(PUNISH).on());
         networks.stop(updated);
         assertTrue(caughtUp(proxy("p1", new Net(state, true, false))).value(PUNISH).on(), "only once");
+    }
+
+    @Test
+    void quotedSettingsAreReadTheSameWayAsTheRunningConfig() throws IOException {
+        Path config = folder.resolve("config.yml");
+        Files.writeString(config, "observe-only: \"yes\"\ndormant: \"on\"\nconfig-version: 28\n");
+        Map<String, Object> settings = NetStateFile.readConfig(config);
+        assertEquals(true, settings.get("observe-only"));
+        assertEquals(true, settings.get("dormant"));
+    }
+
+    @Test
+    void aQuotedPauseIsNotAHandEditThatEnablesPunishments() throws IOException {
+        Path config = folder.resolve("config.yml");
+        Files.writeString(config, "pause-punishments: \"true\"\nconfig-version: 28\n");
+        assertEquals(true, NetStateFile.readConfig(config).get("pause-punishments"));
     }
 
     /** The new version is written over the file only as the start found it. */

@@ -10,6 +10,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.blockplace.ClientEntityQueries;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -245,9 +246,7 @@ public final class ClientVisibility {
         return hiddenForEverySelection(() -> blockFaceHiddenForSelection(position, face, positionError));
     }
 
-    private boolean blockFaceHiddenForSelection(BlockPos position, Direction face, double positionError) {
-        List<SimpleCollisionBox> targets = selectionBoxes(position);
-        int state = player.compensatedWorld.getBlockStateIdAt(position);
+    private static List<SimpleCollisionBox> interactionBoxes(CultPlayer player, int state, BlockPos position) {
         List<SimpleCollisionBox> interactions = new ArrayList<>();
         for (var box :
                 player.compensatedWorld.geometry().interaction(state, position).boxes()) {
@@ -259,6 +258,26 @@ public final class ClientVisibility {
                     box.maxY() + position.y(),
                     box.maxZ() + position.z()));
         }
+        return interactions;
+    }
+
+    /** BlockGetter#clipWithInteractionOverride can take the face of an inside hit before the outline. */
+    public static boolean insideInteractionHit(
+            CultPlayer player, BlockBreak dig, List<SimpleCollisionBox> outline, Vec3 eye, double sample) {
+        var interactions = interactionBoxes(player, dig.block, dig.position);
+        var cone = insideSampleCone(eye, dig.face, interactions, outline, sample, Math.nextUp(sample) + CLIP_EPSILON);
+        if (cone == null) return false;
+        double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
+        for (var box : outline) {
+            if (OcclusionGeometry.hasVisiblePoint(eye, box, null, List.of(), cone, range)) return true;
+        }
+        return false;
+    }
+
+    private boolean blockFaceHiddenForSelection(BlockPos position, Direction face, double positionError) {
+        List<SimpleCollisionBox> targets = selectionBoxes(position);
+        int state = player.compensatedWorld.getBlockStateIdAt(position);
+        List<SimpleCollisionBox> interactions = interactionBoxes(player, state, position);
         double error = CLIP_EPSILON;
         double range = player.compensatedEntities.getSelf().getBlockInteractionRange();
         double sample = .001 * nativePickRange();
@@ -697,11 +716,7 @@ public final class ClientVisibility {
                 addSelfEyes(eyes, trackedEyes);
             } else {
                 for (SimpleCollisionBox box : camera.getPossibleMovementCollisionBoxCandidates()) {
-                    // Entity dimensions carry eye heights independently of the player's pose.
-                    var eye = new Vec3(
-                            (box.minX + box.maxX) * .5,
-                            box.minY + CameraEyeHeight.of(camera, player.getClientVersion()),
-                            (box.minZ + box.maxZ) * .5);
+                    var eye = CameraEyeHeight.eye(camera, player.getClientVersion(), box);
                     eyes.add(eye);
                     trackedEyes.add(eye);
                 }

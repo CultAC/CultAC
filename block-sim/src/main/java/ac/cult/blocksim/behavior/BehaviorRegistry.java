@@ -8,6 +8,7 @@ import ac.cult.blocksim.data.InteractionRegistries;
 import ac.cult.blocksim.data.ItemRegistry;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 
 /** Dispatch is bound once to generated vanilla class ancestry, never to block names. */
@@ -154,17 +155,28 @@ public final class BehaviorRegistry implements IntFunction<BlockBehavior> {
         families.put("net.minecraft.world.level.block.SpeleothemBlock", new SpeleothemBehavior(data.tags().get("block:minecraft:speleothems")));
         families.putAll(BasicBlockRules.load(data));
         families.putAll(additionalFamilies);
+        var resolve = byHierarchy(families::get, null);
         int blockIndex = 0;
         for (var block : data.registry().blocks()) {
             String hierarchy = block.bindings().get("classHierarchy");
             if (hierarchy == null) throw new IllegalArgumentException("Missing class ancestry for " + block.key());
-            for (String type : hierarchy.split(",")) {
-                BlockBehavior family = families.get(type);
-                if (family != null) { byBlock[blockIndex] = family; break; }
-            }
+            byBlock[blockIndex] = resolve.apply(hierarchy);
             if (byBlock[blockIndex] == null) throw new IllegalArgumentException("Missing base family for " + block.key());
             blockIndex++;
         }
+    }
+
+    /** Many definitions share an ancestry. Keep its first match only while binding this registry. */
+    static <T> Function<String, T> byHierarchy(Function<String, T> family, T fallback) {
+        var resolved = new HashMap<String, T>();
+        Function<String, T> lookup = hierarchy -> {
+            for (String type : hierarchy.split(",")) {
+                T match = family.apply(type);
+                if (match != null) return match;
+            }
+            return fallback;
+        };
+        return hierarchy -> resolved.computeIfAbsent(hierarchy, lookup);
     }
 
     @Override public BlockBehavior apply(int state) { return byBlock[data.registry().blockIndex(state)]; }

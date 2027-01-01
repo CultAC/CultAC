@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsU;
+import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
@@ -32,7 +33,9 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerCombatKill;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundShowDialog;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundClientCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
+import ac.cult.cultac.protocol.value.ClientCommandAction;
 import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
@@ -216,7 +219,7 @@ class MultiActionsUPickLeaveBedTest {
         try (var f = fixture(version)) {
             f.pongThrough(openChestUnanswered(f));
             int sent = f.player.lastTransactionSent.get();
-            gameEvent(f, GameEventType.CHANGE_GAME_MODE, 1);
+            gameEvent(f, GameEventType.START_RAINING, 0);
             assertEquals(sent, f.player.lastTransactionSent.get());
             pick(f);
             assertEquals(1, violations(f));
@@ -332,6 +335,7 @@ class MultiActionsUPickLeaveBedTest {
         try (var f = chestOpen(version)) {
             combatKill(f, f.player.entityID);
             f.pongThrough(f.player.lastTransactionSent.get());
+            requestRespawn(f);
             pick(f);
             assertEquals(0, violations(f));
         }
@@ -345,6 +349,7 @@ class MultiActionsUPickLeaveBedTest {
             f.player.packetStateData.showsDeathScreen = false;
             combatKill(f, f.player.entityID);
             f.pongThrough(f.player.lastTransactionSent.get());
+            requestRespawn(f);
             pick(f);
             assertEquals(1, violations(f));
         }
@@ -356,6 +361,7 @@ class MultiActionsUPickLeaveBedTest {
         try (var f = chestOpen(version)) {
             combatKill(f, f.player.entityID + 1);
             f.pongThrough(f.player.lastTransactionSent.get());
+            requestRespawn(f);
             pick(f);
             assertEquals(1, violations(f));
         }
@@ -747,7 +753,7 @@ class MultiActionsUPickLeaveBedTest {
         var packet = new ClientboundGameEvent(type, param);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.GAME_EVENT, packet, false);
-        window.onGameEvent(event, f.player, packet);
+        new PacketChangeGameState(f.player).onGameEvent(event, f.player, packet);
         event.getTasksAfterSend().forEach(Runnable::run);
     }
 
@@ -773,8 +779,13 @@ class MultiActionsUPickLeaveBedTest {
         var packet = new ClientboundPlayerCombatKill(playerId);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PLAYER_COMBAT_KILL, packet, false);
-        window.onPlayerCombatKill(event, f.player, packet);
+        new PacketPlayerRespawn().onPlayerCombatKill(event, f.player, packet);
         event.getTasksAfterSend().forEach(Runnable::run);
+    }
+
+    private void requestRespawn(JavaTickFixture f) {
+        var packet = new ServerboundClientCommand(ClientCommandAction.PERFORM_RESPAWN);
+        window.onClientCommand(f.event(ServerboundPackets.CLIENT_COMMAND, packet), f.player, packet);
     }
 
     private static PlayerSpawnInfo overworld() {
