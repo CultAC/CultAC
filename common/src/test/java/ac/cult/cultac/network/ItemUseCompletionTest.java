@@ -27,6 +27,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.InventoryClick;
@@ -196,6 +197,33 @@ class ItemUseCompletionTest {
         assertEquals(1, storage.getItem(Inventory.HOTBAR_OFFSET).getCount());
 
         assertRefused(Hand.OFF_HAND);
+    }
+
+    @Test
+    void aUsedSpearDroppedFromTheHandSlowsAsAnEmptyStackUntilTheServerEndsTheUse() {
+        var spear = item("minecraft:iron_spear");
+        storage.setItem(Inventory.HOTBAR_OFFSET, spear);
+        player.clientItemUse.start(Hand.MAIN_HAND, spear, ClientItemUseState.duration(spear), true);
+        assertEquals(1.0F, nextTickSlowest());
+
+        player.getInventory().dropHeldItem(false);
+        assertEquals(0.2F, nextTickSlowest());
+        assertEquals(0.2F, nextTickSlowest());
+
+        ItemUseInventory.metadata(player, (byte) 0);
+        assertEquals(1.0F, nextTickSlowest());
+    }
+
+    @Test
+    void anUnusedSpearDroppedFromTheHandSlowsNothing() {
+        storage.setItem(Inventory.HOTBAR_OFFSET, item("minecraft:iron_spear"));
+        player.getInventory().dropHeldItem(false);
+        assertEquals(1.0F, nextTickSlowest());
+    }
+
+    private float nextTickSlowest() {
+        player.packetStateData.acceptedClientTick++;
+        return ItemUseInventory.prepare(player).slowestMultiplier();
     }
 
     @Test

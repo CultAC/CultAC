@@ -1125,6 +1125,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         SimItemStack held = afterDrop(previous, wholeStack);
         if (held.isEmpty()) {
             inventory.setHeldItem(null);
+            if (!previous.isEmpty()) player.clientItemUse.droppedLast(previous);
             if (!previous.isEmpty() && dropsBeforeSendingItsSlot()) {
                 unsentSlotDrop.dropped(
                         inventory.selected + Inventory.HOTBAR_OFFSET,

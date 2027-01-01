@@ -166,6 +166,7 @@ public final class ClientItemUseState {
     // server's clear. A use the server never started has none.
     private Use stopped;
     private int stoppedFrom;
+    private boolean emptiedByDrop;
     private long session;
     private int lastPreparedTick = Integer.MIN_VALUE;
     private Snapshot prepared = Snapshot.NONE;
@@ -272,6 +273,7 @@ public final class ClientItemUseState {
         openUntilSwing = false;
         obligation = null;
         stopped = null;
+        emptiedByDrop = false;
         // Do not rewrite prepared: a later release cannot excuse this tick's earlier movement.
     }
 
@@ -282,6 +284,15 @@ public final class ClientItemUseState {
     public void clientReleased() {
         release();
         if (!restarts.isEmpty()) restarts.removeIf(restart -> !restart.cappedByItsDuration());
+    }
+
+    /**
+     * The client dropped the last of {@code stack} from its main hand. LivingEntity#updatingUsingItem matches a use
+     * stack the drop emptied with the empty hand and keeps that use, and LocalPlayer#modifyInput reads the default
+     * {@code UseEffects} from an empty stack.
+     */
+    public void droppedLast(SimItemStack stack) {
+        for (Use use : candidates) emptiedByDrop |= use.hand() == Hand.MAIN_HAND && sameItem(use.stack(), stack);
     }
 
     /** A set_carried_item with another slot reached the server in client tick {@code tick}. */
@@ -439,6 +450,14 @@ public final class ClientItemUseState {
             if (!restart.cappedByItsDuration() && !held.isEmpty() && !sameItem(restart.stack(), held)) continue;
             float multiplier = effects(restart.stack(), version).speedMultiplier();
             if (multiplier < fastest && !multipliers.contains(multiplier)) multipliers.add(multiplier);
+        }
+        emptiedByDrop &= main.isEmpty();
+        if (emptiedByDrop) {
+            // ItemStack#isSameItem matches a use stack dropped to empty with the empty hand, whose UseEffects are
+            // the default ones.
+            float multiplier = ItemComponents.UseEffects.DEFAULT.speedMultiplier();
+            slowest = Math.min(slowest, multiplier);
+            if (!multipliers.contains(multiplier)) multipliers.add(multiplier);
         }
         prepared = new Snapshot(
                 session,

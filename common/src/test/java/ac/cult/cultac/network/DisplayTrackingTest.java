@@ -8,10 +8,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.engine.SimWorldView;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsW;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -25,8 +32,12 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerLookAt;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSpectatorAction;
 import ac.cult.cultac.protocol.value.EntityDelta;
+import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.utils.blockplace.ClientEntityQueries;
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -35,6 +46,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -228,6 +241,59 @@ class DisplayTrackingTest {
             answer(f);
             assertNotNull(entity(f, UPPER));
         }
+    }
+
+    /** LocalPlayer#raycastHitResult leaves out the camera alone, so a client that looks from a display may click its own player. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aClickOnTheOwnPlayerIsKnownOnlyUnderAnotherCamera(boolean on) throws Exception {
+        try (var f = start(on)) {
+            var check = spy(new BadPacketsW(f.player));
+            doReturn(false).when(check).shouldModifyPackets();
+            clickSelf(f, check);
+            verify(check, times(1)).flag(anyString());
+
+            f.addEntity(DISPLAY, "minecraft:item_display", AT);
+            f.player.cameraEntity.onSetCamera(DISPLAY);
+            answer(f);
+            clickSelf(f, check);
+            f.player.cameraEntity.onSetCamera(f.player.entityID);
+            clickSelf(f, check);
+            verify(check, times(1)).flag(anyString());
+
+            f.player.sendTransaction();
+            answer(f);
+            clickSelf(f, check);
+            verify(check, times(2)).flag(anyString());
+        }
+    }
+
+    /** A server disconnects a player that attacks itself, so that attack is held back without a flag. */
+    @Test
+    void anAttackOnTheOwnPlayerUnderAnotherCameraIsHeldBack() throws Exception {
+        try (var f = start(false)) {
+            var check = spy(new BadPacketsW(f.player));
+            doReturn(true).when(check).shouldModifyPackets();
+            f.addEntity(DISPLAY, "minecraft:item_display", AT);
+            f.player.cameraEntity.onSetCamera(DISPLAY);
+            answer(f);
+            var attack = new ServerboundInteract(
+                    f.player.entityID, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
+            var event = new PacketReceiveEvent<>(
+                    f.player.user, ConnectionPhase.PLAY, ServerboundPackets.INTERACT, attack);
+            check.onInteract(event, f.player, attack);
+            assertTrue(event.isCancelled());
+            assertFalse(clickSelf(f, check).isCancelled());
+            verify(check, times(0)).flag(anyString());
+        }
+    }
+
+    private static PacketReceiveEvent<ServerboundSpectatorAction> clickSelf(JavaTickFixture f, BadPacketsW check) {
+        var action = new ServerboundSpectatorAction(OptionalInt.of(f.player.entityID));
+        var event = new PacketReceiveEvent<>(
+                f.player.user, ConnectionPhase.PLAY, ServerboundPackets.SPECTATOR_ACTION, action);
+        check.onSpectatorAction(event, f.player, action);
+        return event;
     }
 
     /** LocalPlayer#tick sends MoveVehicle for the root of the ride alone, which is the display. */
