@@ -17,6 +17,7 @@ import ac.cult.cultac.checks.impl.chat.ChatA;
 import ac.cult.cultac.checks.impl.chat.ChatB;
 import ac.cult.cultac.checks.impl.chat.ChatD;
 import ac.cult.cultac.checks.impl.crash.CrashA;
+import ac.cult.cultac.checks.impl.crash.CrashB;
 import ac.cult.cultac.checks.impl.crash.CrashC;
 import ac.cult.cultac.checks.impl.crash.CrashD;
 import ac.cult.cultac.checks.impl.crash.CrashE;
@@ -55,6 +56,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundSelectBundleItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
@@ -724,6 +726,63 @@ class LobbyModeTest {
             assertFalse(n.send(command));
             n.assertFlagged(ChatD.class, 1);
         }
+    }
+
+    /** Lobby, only the server's checks off, only the cloud off and neither: the same packets stop in each. */
+    @Test
+    void crashAndExploitPacketsStopWhateverTheServerTurnsOff() throws Exception {
+        for (String mode : List.of("lobby", "server", "cloud", "none")) {
+            try (var n = new Network("lobby");
+                    var cloud = new CaptureTap(n.player, "start")) {
+                if (mode.equals("server")) checksOff(n, cloud, "hub");
+                else n.switchTo(mode.equals("lobby") ? "lobby" : "hub");
+                if (mode.equals("cloud")) n.lobby.cloudOffAnnounced();
+                if (!mode.equals("lobby")) n.settle();
+                assertEquals(mode.equals("lobby"), n.lobby.active(), mode);
+                assertEquals(mode.equals("server"), n.lobby.checksOff(), mode);
+                assertEquals(mode.equals("cloud"), n.lobby.cloudOff(), mode);
+                for (Class<? extends Check> check : List.of(
+                        CrashA.class, CrashB.class, CrashC.class, CrashE.class, CrashF.class, CrashG.class,
+                        ExploitA.class))
+                    n.player.checkManager.getCheck(check).setEnabled(true);
+
+                var corrected = List.of(ByteBufUtil.hexDump(clientInformation(n, 2, 0)));
+                assertEquals(corrected, n.received(clientInformation(n, 0, 0)), mode);
+                n.assertFlagged(CrashE.class, 1);
+                assertFalse(n.send(click(n, 0, -1, 2)), mode);
+                n.assertFlagged(CrashF.class, 1);
+                ByteBuf use = varInts(n.f.fixture.id(ServerboundPackets.USE_ITEM, "use_item"), 0, -1);
+                assertFalse(n.send(use.writeFloat(0).writeFloat(0)), mode);
+                assertEquals(1, n.player.checkManager.getCheck(CrashG.class).violations, mode + n.violations());
+                ByteBuf rename = n.f.fixture.id(ServerboundPackets.RENAME_ITEM, "rename_item");
+                Wire.writeString(rename, "a".repeat(51), 32767);
+                assertFalse(n.send(rename), mode);
+                n.assertFlagged(ExploitA.class, 1);
+                ByteBuf channels = n.f.fixture.id(ServerboundPackets.CUSTOM_PAYLOAD, "custom_payload");
+                Wire.writeString(channels, "minecraft:register", 32767);
+                assertFalse(n.send(channels.writeBytes(new byte[32767])), mode);
+                ByteBuf creative = n.f.fixture.id(containerClick(n), "set_creative_mode_slot");
+                assertEquals(mode.equals("lobby"), n.send(varInts(creative.writeShort(36), 0)), mode);
+                n.assertFlagged(CrashB.class, mode.equals("lobby") ? 0 : 1);
+                n.player.gamemode = GameMode.CREATIVE;
+                creative = n.f.fixture.id(containerClick(n), "set_creative_mode_slot");
+                assertTrue(n.send(varInts(creative.writeShort(36), 0)), mode);
+                n.player.gamemode = GameMode.SURVIVAL;
+                n.assertFlagged(CrashB.class, mode.equals("lobby") ? 0 : 1);
+                assertHeldBack(n, Double.NaN, mode);
+                n.assertFlagged(CrashC.class, 1);
+                assertHeldBack(n, 1e9, mode);
+                n.assertFlagged(CrashA.class, 1);
+            }
+        }
+    }
+
+    /** The server gets nothing, or the position of its own last teleport. */
+    private static void assertHeldBack(Network n, double x, String mode) {
+        String sent = String.format("%016x", Double.doubleToLongBits(x));
+        var received = n.received(n.f.fixture.encode(
+                ServerboundPackets.MOVE_PLAYER, new ServerboundMovePlayer(x, 64, 0, 0, 0, true, false, true, true)));
+        assertTrue(received.stream().noneMatch(frame -> frame.contains(sent)), mode + received);
     }
 
     /** A check that ran on the server saw every packet there, so it starts nothing over on the next one. */

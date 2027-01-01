@@ -4,6 +4,8 @@ import ac.cult.cultac.protocol.MalformedPacketException;
 import ac.cult.cultac.protocol.ProtocolResolutionException;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import java.util.Arrays;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntUnaryOperator;
 
 /** Block IDs at the host/model boundary. Lossy upstream mappings cannot be inverted by guessing. */
@@ -12,6 +14,10 @@ public final class ModelBlockStates {
     private final ProtocolVersion target;
     private final int[] forward;
     private final int[] reverse;
+
+    private record Path(ProtocolVersion source, ProtocolVersion client, ProtocolVersion target) {}
+
+    private static final Map<Path, ModelBlockStates> PROJECTED = new ConcurrentHashMap<>();
 
     private ModelBlockStates(ModelRegistryData source, ModelRegistryData target) {
         this.source = source.version();
@@ -58,6 +64,11 @@ public final class ModelBlockStates {
 
     /** A family model must see the states the original client received, including its fallbacks. */
     public static ModelBlockStates project(ProtocolVersion source, ProtocolVersion client, ProtocolVersion target) {
+        return PROJECTED.computeIfAbsent(
+                new Path(source, client, target), path -> build(path.source(), path.client(), path.target()));
+    }
+
+    private static ModelBlockStates build(ProtocolVersion source, ProtocolVersion client, ProtocolVersion target) {
         var toClient = ModelIdMappings.project(source, client);
         var toModel = ModelIdMappings.project(client, target);
         var fromModel = ModelIdMappings.project(target, client);
