@@ -23,6 +23,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
@@ -71,6 +72,28 @@ class VehiclePassengerChecksTest {
             for (int tick = 0; tick < 21; tick++) f.tickEnd();
             pongAfterTwoSeconds(f, check);
 
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @Test
+    void aPositionIsDueOnlyAfterTheReminderRunsOnTheOwnCamera() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
+            f.addRemotePlayer(VEHICLE, new Vec3(3.5D, FLOOR_Y, 3.5D), GameMode.SURVIVAL);
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            camera(f, VEHICLE);
+            for (int tick = 0; tick < 41; tick++) f.tickEnd();
+            pong(f, check);
+            camera(f, f.player.entityID);
+            assertTrue(f.player.cameraEntity.isSelf());
+            f.tickEnd();
+            pongAfterTwoSeconds(f, check);
+            assertEquals(0, check.violations);
+
+            for (int tick = 0; tick < 21; tick++) f.tickEnd();
+            pongAfterTwoSeconds(f, check);
             assertEquals(1, check.violations);
         }
     }
@@ -215,6 +238,12 @@ class VehiclePassengerChecksTest {
         f.pongThrough(f.player.lastTransactionSent.get());
         assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
         return f;
+    }
+
+    private static void camera(JavaTickFixture f, int entity) {
+        f.player.cameraEntity.onSetCamera(entity);
+        f.player.sendTransaction();
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     private static <T extends ac.cult.cultac.checks.Check> T enabled(JavaTickFixture f, Class<T> type) {
