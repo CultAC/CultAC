@@ -77,11 +77,10 @@ class BoatMountDuringInterpolationTest {
     /** The yaw the sync sent with the mount turns the boat to, away from the yaw it had. */
     private static final float SYNC_YAW = YAW + 41.5F;
 
-    @Disabled("Not ported: b48bc15b")
     @ParameterizedTest
     @CsvSource({"0, 0.25, 0", "0.25, 0, 0", "0, 0, 0.05"})
     void aRiderLeftAloneOffTheTargetIsFlagged(double dx, double dy, double dz) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        try (var f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
                 var ignored = JavaTickFixture.observeOnly()) {
             enabled(f, VehicleOffset.class);
             Vec3 target = driverLeavesDuringSync(f, true);
@@ -99,7 +98,7 @@ class BoatMountDuringInterpolationTest {
     @Disabled("Not ported: b48bc15b")
     @Test
     void theMoveSentWithTheNewPassengersLeavesTheBoatOnItsPath() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+        try (var f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             Check offset = enabled(f, VehicleOffset.class);
             Check simulation = enabled(f, OffsetHandler.class);
             answersResync = true;

@@ -18,10 +18,10 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -47,7 +47,6 @@ class BoatOnSeatedPlayerTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
-    @Disabled("Not ported: d81e593a")
     @ParameterizedTest
     @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_4, V_26_3"})
     void theBoatStandsOnTheHead(ProtocolVersion protocol, ClientVersion version) throws Exception {
@@ -74,7 +73,7 @@ class BoatOnSeatedPlayerTest {
         f.place(at(TOP), Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, at(TOP), 0, 0, 0);
         f.player.compensatedEntities.addEntity(LOWER, EntityTypeIds.OAK_BOAT, at(HEAD - HEAD_OVER_BOAT), 0, 0, 0);
-        f.player.compensatedEntities.addEntity(RIDER, EntityTypeIds.PLAYER, at(HEAD - HEAD_OVER_BOAT), 0, 0, 0);
+        f.addRemotePlayer(RIDER, at(HEAD - HEAD_OVER_BOAT), GameMode.SURVIVAL);
         f.setPassengers(LOWER, List.of(RIDER));
         f.setPassengers(BOAT, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());

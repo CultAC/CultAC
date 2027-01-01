@@ -187,7 +187,6 @@ class JavaBoatSettlingInWaterTest {
     }
 
     /** An entity inside the boat's box is gathered on every tick: AbstractBoat#canVehicleCollide admits it. */
-    @Disabled("Not ported: 6e1eae6d")
     @ParameterizedTest(name = "{0} drop {2}")
     @MethodSource("drops")
     void aSettlingBoatBesideAnEntitySendsItsGround(String release, ClientVersion version, double drop)
@@ -280,8 +279,9 @@ class JavaBoatSettlingInWaterTest {
     }
 
     private static JavaTickFixture mount(ClientVersion version, Vec3 at, boolean shore) throws Exception {
-        var f = new JavaTickFixture(
-                version == ClientVersion.V_26_3 ? ProtocolVersion.MODEL : ProtocolVersion.V1_21_11, version);
+        var f = version == ClientVersion.V_26_3
+                ? new JavaTickFixture(ProtocolVersion.MODEL, version)
+                : JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, version);
         f.player.checkManager.getCheck(VehicleGround.class).setEnabled(true);
         for (int x = -5; x <= 5; x++) {
             for (int z = -5; z <= 6; z++) {

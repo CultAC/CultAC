@@ -2023,10 +2023,12 @@ public class CompensatedWorld {
         }
     }
 
-    /** The end of a client tick: the moving pistons take their step. */
-    // JOIN tests of dev name the transaction
-    public void removeInvalidPistonLikeStuff(int ignored) { removeInvalidPistonLikeStuff(); }
+    /** {@link #removeInvalidPistonLikeStuff()} for callers that name a transaction, which the piston step does not read. */
+    public void removeInvalidPistonLikeStuff(int transaction) {
+        removeInvalidPistonLikeStuff();
+    }
 
+    /** The end of a client tick: the moving pistons take their step. */
     public void removeInvalidPistonLikeStuff() {
         pistons.tickClientTickEnd();
     }
