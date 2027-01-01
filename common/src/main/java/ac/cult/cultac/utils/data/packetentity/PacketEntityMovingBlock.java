@@ -16,28 +16,32 @@ import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
+import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
 /**
- * A {@code FallingBlockEntity}, which the client moves by its own gravity and delta movement every tick between server
- * positions.
+ * The client moves falling blocks and primed TNT by gravity and delta movement between server positions.
  */
-public final class PacketEntityFallingBlock extends PacketEntity {
-    // Entity#verticalCollision and onGround, which Entity#move refreshes only on a move with vertical delta.
+public final class PacketEntityMovingBlock extends PacketEntity {
+    // Entity#verticalCollision and onGround from Entity#move.
     private boolean verticalCollision;
     private boolean onGround;
     // Entity#stuckSpeedMultiplier, which applyEffectsFromBlocks sets and the next Entity#move consumes.
     private Vec3 stuckSpeed;
 
-    public PacketEntityFallingBlock(CultPlayer player, int id, Vec3 position) {
-        super(player, id, EntityTypeIds.FALLING_BLOCK, position.x, position.y, position.z);
+    public PacketEntityMovingBlock(CultPlayer player, int id, int type, Vec3 position) {
+        super(player, id, type, position.x, position.y, position.z);
+    }
+
+    public static boolean isMovingBlock(CultPlayer player, int type) {
+        return type == EntityTypeIds.FALLING_BLOCK || type == EntityTypeIds.TNT && !player.isBedrockMovement();
     }
 
     /**
-     * {@code FallingBlockEntity#tick} on the client: {@code applyGravity}, {@code move(MoverType.SELF)}, then
-     * {@code getAirDrag}. Each possible location moves from its own position; the client-physical one decides the delta
+     * {@code FallingBlockEntity#tick} and {@code PrimedTnt#tick} apply gravity, move and apply drag.
+     * Each possible location moves from its own position. The client-physical one decides the delta
      * movement and, from 1.21.11, the stuck speed of {@code applyEffectsFromBlocks}. Entity colliders, block step-on and
      * the other inside effects are not modelled.
      */
@@ -46,7 +50,7 @@ public final class PacketEntityFallingBlock extends PacketEntity {
         super.onMovement(player, tickingReliably);
         // Bedrock clients see Geyser's per-tick absolute moves, which the Geyser bridge already applies.
         if (getRiding() != null || player.isBedrockMovement()) return;
-        // Entity#getGravity: FallingBlockEntity#getDefaultGravity, or none with the no_gravity flag.
+        // Both entities have the same default gravity, disabled by the no_gravity flag.
         if (hasGravity) deltaMovement = deltaMovement.add(0.0D, -0.04D, 0.0D);
         Vec3 delta = stuckSpeed == null ? deltaMovement : deltaMovement.multiply(stuckSpeed);
         if (stuckSpeed != null) {
@@ -67,7 +71,9 @@ public final class PacketEntityFallingBlock extends PacketEntity {
             clientPhysicalPosition = from.add(applied(delta, movement));
             boolean xCollision = !CultMath.equal(delta.x, movement.x);
             boolean zCollision = !CultMath.equal(delta.z, movement.z);
-            if (delta.y != 0.0D) {
+            // In 1.21.3 Entity#move refreshes ground even on a horizontal move. In 1.21.4 a
+            // non-local TNT keeps its last landing in that case, including the bounce after drag.
+            if (delta.y != 0.0D || type == EntityTypeIds.TNT && player.getClientVersion() == ClientVersion.V_1_21_2) {
                 verticalCollision = delta.y != movement.y;
                 onGround = verticalCollision && delta.y < 0.0D;
             }
@@ -77,7 +83,7 @@ public final class PacketEntityFallingBlock extends PacketEntity {
                         xCollision ? 0.0D : deltaMovement.x, deltaMovement.y, zCollision ? 0.0D : deltaMovement.z);
             } else if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
                     && (delta.y != 0.0D && verticalCollision || xCollision || zCollision)) {
-                // 26.3 FallingBlockEntity#getMoveSimulationType is SERVER_AND_CLIENT, so canSimulateMovement holds on
+                // Both entities use SERVER_AND_CLIENT in 26.3, so canSimulateMovement holds on
                 // the client and Entity#move restitutes; 26.2 restitutes only on the authoritative side.
                 restitute(player, xCollision, zCollision, movement);
             }
@@ -89,7 +95,18 @@ public final class PacketEntityFallingBlock extends PacketEntity {
             if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11))
                 stuckSpeed = insideStuckSpeed(player, from, delta);
         }
-        deltaMovement = deltaMovement.scale((double) 0.98F);
+        // PrimedTnt#tick used a double constant before Entity#getAirDrag.
+        double drag = type == EntityTypeIds.TNT && player.getClientVersion().isOlderThan(ClientVersion.V_26_2)
+                ? 0.98D
+                : (double) 0.98F;
+        deltaMovement = deltaMovement.scale(drag);
+        if (type == EntityTypeIds.TNT) {
+            if (onGround) deltaMovement = deltaMovement.multiply(0.7D, -0.5D, 0.7D);
+            if (clientPhysicalPosition != null) {
+                deltaMovement = WaterCurrent.withNonPlayerCurrents(
+                        player, box(player, clientPhysicalPosition), deltaMovement);
+            }
+        }
     }
 
     /**
@@ -143,7 +160,7 @@ public final class PacketEntityFallingBlock extends PacketEntity {
         int mark = pool.mark();
         try {
             List<SimpleCollisionBox> colliders = new ArrayList<>();
-            // CollisionContext.of(this falling block) at its own feet.
+            // CollisionContext.of(this entity) at its own feet.
             Collisions.getCollisionBoxes(
                     player,
                     box.copy().expandToCoordinate(delta.x, delta.y, delta.z),

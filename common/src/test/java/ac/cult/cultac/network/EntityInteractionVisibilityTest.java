@@ -1349,7 +1349,6 @@ class EntityInteractionVisibilityTest {
         }
     }
 
-    @Disabled("Not ported: 804c536c")
     @ParameterizedTest
     @MethodSource("clients")
     void primedTntRisesOutOfThePredictedBlockBeforeTheNextPick(ProtocolVersion version) throws Exception {
@@ -1369,6 +1368,33 @@ class EntityInteractionVisibilityTest {
             // A second block covers the exposed top too.
             world.applyBlockChangeRawDANGER(0, 65, 0, state("stone"));
             assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void anAttackPicksAFreshWindChargeWhereAUseDoes(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var attacks = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+            attacks.setEnabled(true);
+            // Projectile#getPickRadius grows the picked box by 1: it is 0.84 from the eye at the spawn, 2.36 after one
+            // client tick, 3.86 after two and 5.36 after three.
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
+            setup.sync(42, new Vec3d(.5, 65.12, .5));
+            for (int tick = 0; tick <= 2; tick++) {
+                assertFalse(setup.route(42, InteractAction.ATTACK).isCancelled());
+                setup.clientTick();
+            }
+            assertEquals(0, attacks.violations);
+            assertTrue(setup.route(42, InteractAction.ATTACK).isCancelled());
+            assertEquals(1, attacks.violations);
+            // A motion of the server that changes its course leaves it only where its latest client tick put it.
+            setup.spawn(43, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
+            setup.clientTick();
+            setup.clientTick();
+            setup.motion(43, new Vec3d(0, 0, 1.6));
+            assertTrue(setup.route(43, InteractAction.ATTACK).isCancelled());
+            assertEquals(2, attacks.violations);
         }
     }
 }

@@ -70,10 +70,10 @@ import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.ClientSaddle;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityFallingBlock;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHook;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityMovingBlock;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRavager;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
@@ -1035,8 +1035,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         });
     }
 
-    // Movement, projectile and falling block ticks and the camera's Entity#getKnownMovement consume receipt-time
-    // velocity.
+    // Movement, projectile, falling block and primed TNT ticks and the camera's Entity#getKnownMovement
+    // consume receipt-time velocity.
     // Other entities retain it until a later proven packet makes them the vehicle.
     private boolean readsVelocityOnReceipt(int entityId) {
         Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
@@ -1048,10 +1048,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 || entity instanceof PacketEntityHook
                 || tracked != null && tracked.getEntityType() == EntityTypeIds.FISHING_BOBBER
                 || entity instanceof PacketEntityHurtingProjectile
-                || entity instanceof PacketEntityFallingBlock
+                || entity instanceof PacketEntityMovingBlock
                 || tracked != null
                         && (PacketEntityHurtingProjectile.isHurtingProjectile(tracked.getEntityType())
-                                || tracked.getEntityType() == EntityTypeIds.FALLING_BLOCK);
+                                || PacketEntityMovingBlock.isMovingBlock(player, tracked.getEntityType()));
     }
 
     @CultPacketHandler
@@ -3084,15 +3084,20 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             int extraData,
             int transaction,
             UUID uuid,
-            Vec3 velocity) {
+            Vec3 packetVelocity) {
         int spawnTransaction = transaction >= 0 ? transaction : player.lastTransactionSent.get();
         TrackerData tracked =
                 player.compensatedEntities.displays.spawnSent(position, xRot, yRot, type, spawnTransaction);
         player.compensatedEntities.serverPositionsMap.put(entityID, tracked);
         boolean item = type == EntityTypeIds.ITEM;
         if (item) player.compensatedEntities.clientItems.addSent(entityID, position.x, position.y, position.z);
-        // ClientPacketListener#handleAddEntity: Entity#recreateFromPacket places the entity and sets its delta
-        // movement, which later handlers in the same client tick start from.
+        // On protocols 768 and 769 PrimedTnt inherits Entity#recreateFromPacket, which leaves the
+        // constructor's zero velocity until a separate set_entity_motion, even within the same bundle.
+        boolean ignoresVelocity = type == EntityTypeIds.TNT
+                && !player.isBedrockMovement()
+                && (player.getClientVersion() == ClientVersion.V_1_21_2
+                        || player.getClientVersion() == ClientVersion.V_1_21_4);
+        Vec3 velocity = ignoresVelocity ? Vec3.ZERO : packetVelocity;
         tracked.setHandlerTransform(position.x, position.y, position.z, xRot, yRot, transformTick);
         int spawnDeltaSequence = recordPacketHandlerDeltaMovement(entityID, velocity);
         // A Java login clears entities; Bedrock actors leave at Geyser's own removals.
@@ -3107,7 +3112,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 return;
             }
             player.compensatedEntities.addEntity(entityID, type, position, xRot, yRot, extraData);
-            // Entity#recreateFromPacket sets the spawn's delta movement.
             PacketEntity spawned = player.compensatedEntities.getEntity(entityID);
             if (spawned != null) {
                 spawned.deltaMovement = velocity;

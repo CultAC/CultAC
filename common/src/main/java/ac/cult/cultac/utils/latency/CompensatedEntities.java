@@ -1658,8 +1658,8 @@ public class CompensatedEntities {
         if (entityType == EntityTypeIds.ENDER_DRAGON) return new PacketEntityEnderDragon(player, entityID, position);
         if (entityType == EntityTypeIds.SHULKER_BULLET) return new PacketEntityShulkerBullet(player, entityID, position);
         if (entityType == EntityTypeIds.RAVAGER) return new PacketEntityRavager(player, entityID, entityType, position);
-        if (entityType == EntityTypeIds.FALLING_BLOCK) {
-            return new PacketEntityFallingBlock(player, entityID, position);
+        if (PacketEntityMovingBlock.isMovingBlock(player, entityType)) {
+            return new PacketEntityMovingBlock(player, entityID, entityType, position);
         }
         return new PacketEntity(player, entityID, entityType, position.x, position.y, position.z);
     }
