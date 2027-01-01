@@ -357,17 +357,28 @@ public final class ClientBlockActions {
         if (cell == null) return;
         player.visibilityDebug.onBlockPlaced(cell);
         player.compensatedWorld.declaredPlacements().placed(cell, item);
-        if (placesCrop(item)) player.compensatedWorld.plantedCrop(cell);
+        if (survivesByLight(player, item)) player.compensatedWorld.plantedCrop(cell);
+    }
+
+    /** Whether {@code item} places a block whose canSurvive reads LevelReader#getRawBrightness: a mushroom before 26.4. */
+    private static boolean survivesByLight(CultPlayer player, SimItemStack item) {
+        return placesCrop(item)
+                || player.getClientVersion().isOlderThan(ClientVersion.V_26_4)
+                        && places(item, "net.minecraft.world.level.block.MushroomBlock");
     }
 
     /** Whether {@code item} places a block whose CropBlock#canSurvive reads LevelReader#getRawBrightness. */
     private static boolean placesCrop(SimItemStack item) {
+        return places(item, "net.minecraft.world.level.block.CropBlock");
+    }
+
+    private static boolean places(SimItemStack item, String family) {
         return DataTables.defaults()
                 .registry()
                 .block(item.definition().block())
                 .bindings()
                 .get("classHierarchy")
-                .contains("net.minecraft.world.level.block.CropBlock");
+                .contains(family);
     }
 
     /** The cell BlockItem#place filled with the block of {@code item}, or {@code null} for any other outcome. */
@@ -394,6 +405,7 @@ public final class ClientBlockActions {
     public static boolean breakBlock(CultPlayer player, BlockPos pos) {
         var prediction = predict(player, new SimAction.DestroyBlock(position(pos)), player.xRot, player.yRot);
         apply(player, prediction, null);
+        player.compensatedWorld.brokeCrop(pos);
         return prediction.result().decline() == null && prediction.result().accepted();
     }
 

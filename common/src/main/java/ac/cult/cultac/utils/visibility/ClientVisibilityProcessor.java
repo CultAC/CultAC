@@ -79,12 +79,12 @@ public final class ClientVisibilityProcessor extends CultProcessor
     }
 
     public boolean placeHidden(ServerboundUseItemOn packet) {
-        if (untrackedCamera()) return false;
+        if (untrackedCamera() || unsentColumn(packet.blockPosition())) return false;
         return hidden(() -> visibility.placeHidden(packet, positionError()));
     }
 
     public boolean blockFaceHidden(BlockPos position, Direction face) {
-        if (untrackedCamera()) return false;
+        if (untrackedCamera() || unsentColumn(position)) return false;
         return hidden(() -> visibility.blockFaceHidden(position, face, positionError()));
     }
 
@@ -192,6 +192,11 @@ public final class ClientVisibilityProcessor extends CultProcessor
     // A target or camera riding outside the local player's own riding tree has no simulated position.
     private boolean untrackedView(PacketEntity target) {
         return player.compensatedEntities.isUntrackedRider(target) || untrackedCamera();
+    }
+
+    /** A client that kept terrain picks in a column before the server sends it, where the world holds no block to judge. */
+    private boolean unsentColumn(BlockPos position) {
+        return player.compensatedWorld.getChunk(position.x() >> 4, position.z() >> 4) == null;
     }
 
     private boolean untrackedCamera() {

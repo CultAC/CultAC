@@ -8,6 +8,7 @@ import ac.cult.cultac.checks.type.BlockPlaceCheck;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
+import java.util.function.Supplier;
 
 @CheckData(
         name = "AirLiquidPlace",
@@ -28,10 +29,16 @@ public class AirLiquidPlace extends BlockPlaceCheck {
             if (shouldModifyPackets() && shouldCancel()) place.withhold();
             return;
         }
-        int placeAgainst = player.compensatedWorld.getBlockStateIdAt(place.getPlacedAgainstBlockLocation());
-        if (!isValidSupport(placeAgainst) && flag() && shouldModifyPackets() && shouldCancel()) {
+        if (!isValidSupport(place) && flag() && shouldModifyPackets() && shouldCancel()) {
             place.resync();
         }
+    }
+
+    private boolean isValidSupport(BlockPlace place) {
+        var world = player.compensatedWorld;
+        Supplier<Boolean> valid = () -> isValidSupport(world.getBlockStateIdAt(place.getPlacedAgainstBlockLocation()));
+        return valid.get()
+                || world.mayRefuseUnlitCrops() && world.withoutUnlitCrops(valid);
     }
 
     private static boolean isValidSupport(int state) {
