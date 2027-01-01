@@ -16,7 +16,8 @@ final class OcclusionProofs {
             Direction face,
             List<SimpleCollisionBox> blockers,
             List<SimpleCollisionBox> masks,
-            double range) {
+            double range,
+            boolean touchingVisible) {
         if (!Double.isFinite(eye.x) || !Double.isFinite(eye.y) || !Double.isFinite(eye.z) || !finite(target))
             return null;
         for (SimpleCollisionBox blocker : blockers) if (!finite(blocker)) return null;
@@ -27,6 +28,9 @@ final class OcclusionProofs {
                 && eye.z >= target.minZ
                 && eye.z <= target.maxZ) return true;
         for (SimpleCollisionBox blocker : blockers) {
+            // At scale 1 the closed shadow contains the blocker itself. This includes a block face
+            // flush with a wall. An entity pick can resolve a tie on the near face in its favour.
+            if (!touchingVisible && encloses(blocker, target)) return false;
             if (covers(eye, target, blocker)) return false;
         }
         // Interaction override masks require their own exact crossing proof.
@@ -58,6 +62,18 @@ final class OcclusionProofs {
             if (clear) return true;
         }
         return null;
+    }
+
+    private static boolean encloses(SimpleCollisionBox blocker, SimpleCollisionBox target) {
+        return target.minX <= target.maxX
+                && target.minY <= target.maxY
+                && target.minZ <= target.maxZ
+                && blocker.minX <= target.minX
+                && blocker.minY <= target.minY
+                && blocker.minZ <= target.minZ
+                && blocker.maxX >= target.maxX
+                && blocker.maxY >= target.maxY
+                && blocker.maxZ >= target.maxZ;
     }
 
     private static boolean covers(Vec3 eye, SimpleCollisionBox target, SimpleCollisionBox blocker) {
