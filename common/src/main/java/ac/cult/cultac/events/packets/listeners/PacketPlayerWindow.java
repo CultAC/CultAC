@@ -12,8 +12,10 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenBook;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundShowDialog;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundClientCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.value.ClientCommandAction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.inventory.MenuType;
@@ -80,6 +82,13 @@ public class PacketPlayerWindow {
     @CultPacketHandler("serverbound.sign_update")
     public void onSignUpdate(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         if (!player.isBedrockMovement() && !event.isCancelled()) player.openWindow.onClientSignUpdate();
+    }
+
+    @CultPacketHandler
+    public void onClientCommand(
+            PacketReceiveEvent<ServerboundClientCommand> event, CultPlayer player, ServerboundClientCommand packet) {
+        if (!player.isBedrockMovement() && !event.isCancelled() && packet.action() == ClientCommandAction.PERFORM_RESPAWN)
+            player.openWindow.onClientRespawnRequest();
     }
 
     @CultPacketHandler

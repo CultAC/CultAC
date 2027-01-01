@@ -1,11 +1,9 @@
 package ac.cult.cultac.utils.data.packetentity;
 
-import ac.cult.blocksim.engine.EntityCollisionContext;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
@@ -15,10 +13,8 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.Collisions;
-import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
-import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
@@ -145,7 +141,7 @@ public class PacketEntityHook extends PacketEntity {
         } else {
             // A hook at rest takes no gravity, and a delta of zero keeps it on the ground.
             if (onGround && delta.lengthSqr() == 0.0D) return;
-            BlockHit hit = clipBlock(player, from, delta);
+            BlockHit hit = ProjectileCollision.clipBlock(player, from, delta);
             if (hit != null) {
                 Vec3 met = new Vec3(
                         hit.location().x(), hit.location().y(), hit.location().z());
@@ -270,19 +266,6 @@ public class PacketEntityHook extends PacketEntity {
         return toBoundingBox(player, GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this));
     }
 
-    /** {@code ProjectileUtil#getHitResultOnMoveVector}'s block clip: ClipContext.Block.COLLIDER along the delta. */
-    private static @Nullable BlockHit clipBlock(CultPlayer player, Vec3 from, Vec3 delta) {
-        if (delta.lengthSqr() == 0.0D) return null;
-        EntityCollisionContext context = EntityCollisionContext.position(from.y);
-        return player.compensatedWorld
-                .geometry()
-                .clipBlocks(
-                        from,
-                        from.add(delta),
-                        (state, pos) -> NativeBlockCollisionHelper.getCollisionShape(
-                                player, state, pos, from.y, null, context));
-    }
-
     /**
      * {@code ProjectileUtil#getHitResult} prefers an entity in front of the block, which leaves the delta alone. A ray
      * that starts inside an entity meets it nowhere.
@@ -290,25 +273,14 @@ public class PacketEntityHook extends PacketEntity {
     private boolean meetsEntity(CultPlayer player, Vec3 from, Vec3 to) {
         double margin = Math.max(0.0F, Math.min(0.3F, (ticks - 2) / 20.0F));
         for (PacketEntity entity : player.compensatedEntities.entityMap.values()) {
-            if (!canHit(player, entity)) continue;
+            if (!(entity.type == EntityTypeIds.ITEM && entity.actionAlive) && !ProjectileCollision.canHit(player, entity))
+                continue;
             SimpleCollisionBox reach = entity == player.compensatedEntities.playerEntity
                     ? player.boundingBox
                     : player.compensatedEntities.currentMovementBox(entity);
             if (reach.copy().expand(margin).clip(from, to).isPresent()) return true;
         }
         return false;
-    }
-
-    /** {@code FishingHook#canHitEntity}: {@code Entity#canBeHitByProjectile}, or an item. */
-    private static boolean canHit(CultPlayer player, PacketEntity entity) {
-        if (!entity.actionAlive) return false;
-        if (entity == player.compensatedEntities.playerEntity) return player.gamemode != GameMode.SPECTATOR;
-        if (entity instanceof PacketEntityArmorStand stand) return !stand.actionMarker();
-        if (entity instanceof PacketEntityPlayer remote) {
-            return remote.profile == null || !remote.actionSpectator(player.compensatedEntities.clientPlayerModes);
-        }
-        return entity.type == EntityTypeIds.ITEM
-                || entity.type != EntityTypeIds.INTERACTION && EntityTypeUtil.isPickable(entity.type);
     }
 
     /** {@code Entity#collide} without a step height: {@code collideBoundingBox} against blocks. */
