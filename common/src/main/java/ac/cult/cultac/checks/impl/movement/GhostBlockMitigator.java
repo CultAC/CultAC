@@ -107,7 +107,7 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
     public boolean meetsPendingPlacement(Vec3 from, Vec3 to) {
         if (unknownStuff.isEmpty() && bucketUseLocations.isEmpty() && pseudoPlaces.isEmpty()) return false;
         // Uses player-sized movement bounds (does not expand for vehicle hitboxes).
-        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to).sort();
         movement.expandMax(0.33, 1.83, 0.33);
         movement.expandMin(-0.33, -0.03, -0.33);
         for (BlockPos used : bucketUseLocations.keySet()) {

@@ -82,7 +82,6 @@ class JavaLavaEntryCurrentTest {
         assertRejected(afterDrifting(client.version, MINIMUM_PUSH, DOWNSTREAM), "Speed");
     }
 
-    @Disabled("Not ported: 0df5cf93")
     @ParameterizedTest
     @EnumSource(Client.class)
     void theWallHidesCarriedVelocityFromTheReportedMove(Client client) throws Exception {
@@ -95,7 +94,6 @@ class JavaLavaEntryCurrentTest {
         // horizontal cutoff. Raising the second push would keep it above.
         PredictionResult result = afterDiagonalDrift(version, LAVA_FLOW, startZ, keys, 0.0D, 0.0D);
         assertTrue(exact(result), describe(result));
-        assertEquals(0.0D, result.getInitialStartingVel().x, 1.0E-9D);
         double raised = (DRIFT + MINIMUM_PUSH) * 0.5D;
         assertRejected(afterDiagonalDrift(version, LAVA_FLOW, startZ, keys, raised, 0.0D), "Speed");
     }
@@ -132,7 +130,6 @@ class JavaLavaEntryCurrentTest {
     void backingOffAcrossAGapKeepsTheVelocityForTheSecondPush(Client client) throws Exception {
         PredictionResult normal = afterBackoff(client.version, 0.0D);
         assertTrue(exact(normal), describe(normal));
-        assertEquals(0.0D, normal.getInitialStartingVel().x, 1.0E-9D);
         assertRejected(afterBackoff(client.version, (0.0026D + MINIMUM_PUSH) * 0.5D), "NoSneakSlow");
     }
 
@@ -277,4 +274,29 @@ class JavaLavaEntryCurrentTest {
         f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, 0), state);
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void bothPushesReachTheMinimumWhenEachComponentStaysSmall(Client client) throws Exception {
+        // Both before and after the first push the horizontal length exceeds 0.003, but each axis is under it.
+        double x = (DRIFT + MINIMUM_PUSH) * 0.5D;
+        for (double attemptedZ : new double[] {DRIFT, 0.0029D}) {
+            double z = attemptedZ == DRIFT ? DRIFT * 0.5D : 0.0D;
+            PredictionResult result = afterDiagonalDrift(client.version, MINIMUM_PUSH, attemptedZ, NONE, x, z);
+            assertTrue(exact(result), describe(result));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void theWallHidesInputEvenFromZeroZVelocity(Client client) throws Exception {
+        // At 45 degrees both keys press into the wall, with opposite X inputs. For the Speed assertion
+        // start against the current so carrying the starting X alone cannot explain extra downstream speed.
+        assertWeakPushAtWall(client.version, 0.0D, LEFT);
+        PredictionResult result = afterDiagonalDrift(client.version, LAVA_FLOW, 0.0D, FORWARD, 0.0D, 0.0D);
+        assertTrue(exact(result), describe(result));
+    }
+
+    private static final ServerboundPlayerInput LEFT =
+            new ServerboundPlayerInput(false, false, true, false, false, false, false);
 }

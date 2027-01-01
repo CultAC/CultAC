@@ -1063,7 +1063,7 @@ public class CompensatedWorld {
     }
 
     private static SimpleCollisionBox movementBox(Vec3 from, Vec3 to) {
-        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to).sort();
         movement.expandMax(0.33, 1.83, 0.33);
         movement.expandMin(-0.33, -0.03, -0.33);
         return movement;
@@ -1155,7 +1155,7 @@ public class CompensatedWorld {
     public long[] placedBlocksMeeting(Vec3 from, Vec3 to) {
         LongSet placed = clientOnly.placed();
         if (placed.isEmpty() || rests && !placed.contains(restsOn)) return NO_POSITIONS;
-        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to).sort();
         movement.expandMax(0.33, 1.83, 0.33);
         movement.expandMin(-0.33, -0.03, -0.33);
         if (rests) {
