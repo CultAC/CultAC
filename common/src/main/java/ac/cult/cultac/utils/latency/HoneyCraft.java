@@ -16,7 +16,8 @@ final class HoneyCraft {
         boolean swap = click.clickType() == WindowClickType.SWAP;
         boolean throwing = click.clickType() == WindowClickType.THROW;
         if (!shift && !swap && !throwing && click.clickType() != WindowClickType.PICKUP) return 0;
-        if (click.button() < 0 || click.button() > (swap ? 8 : 1) || menu.isQuickCrafting()) return 0;
+        boolean swapOffhand = swap && click.button() == 40;
+        if (click.button() < 0 || !swapOffhand && click.button() > (swap ? 8 : 1) || menu.isQuickCrafting()) return 0;
         boolean table = click.windowId() != 0;
         int start = table ? 10 : 9;
         int end = start + 36;
@@ -71,10 +72,19 @@ final class HoneyCraft {
             if (!cursor.isEmpty()) return 0;
             remaining = 0;
         } else if (swap) {
-            // AbstractContainerMenu fills the empty hotbar slot before ResultSlot returns bottles.
-            // An occupied button cannot swap into a result slot (mayPlace is false).
-            if (!cursor.isEmpty() || empty != start + 27 + click.button() || !matches(click, empty, result)) return 0;
-            changes++;
+            // AbstractContainerMenu fills the empty button slot before ResultSlot returns bottles.
+            // Inventory#add cannot fill an empty offhand. Only the player menu exposes its change.
+            if (!cursor.isEmpty()) return 0;
+            if (swapOffhand) {
+                if (!offhand.isEmpty() || empty >= 0) return 0;
+                if (!table) {
+                    if (!matches(click, 45, result)) return 0;
+                    changes++;
+                }
+            } else {
+                if (empty != start + 27 + click.button() || !matches(click, empty, result)) return 0;
+                changes++;
+            }
             remaining = 0;
         } else if (!shift) {
             if (!cursor.isEmpty() && !ItemUtil.isSameItemSameTags(cursor, result)) return 0;

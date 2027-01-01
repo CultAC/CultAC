@@ -13,6 +13,8 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.visibility.CameraEyeHeight;
+import ac.cult.cultac.utils.visibility.ClientVisibility;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 import ac.grim.grimac.api.storage.verbose.VerboseTags;
@@ -54,22 +56,49 @@ public class PositionBreakA extends Check implements BlockBreakListener {
         if (boxes.isEmpty()) return;
         SimpleCollisionBox combined = blockBreak.getCombinedBox(boxes);
 
-        SimpleCollisionBox eyePositions = EyePositions.box(player.pickPosition(), player.getPossibleEyeHeights());
+        // VoxelShape#clip returns an inside hit, on any face, when eye + 0.001 * (rayEnd - eye) lies in any box of the
+        // outline. The pick ray is a unit view vector times the pick range, so that point is within
+        // 0.001 * range of the eye.
+        double insideSample = 0.001 * visibility.maxPickRange();
+        // GameRenderer#pick casts from the camera. A change pending its trailing proof can leave either camera.
+        if (!player.cameraEntity.isSelf()) {
+            for (var camera : player.cameraEntity.getPossibilities()) {
+                if (camera == player.compensatedEntities.getSelf()) continue;
+                if (player.compensatedEntities.isUntrackedRider(camera)) return;
+                for (var box : camera.getPossibleMovementCollisionBoxCandidates()) {
+                    var eye = CameraEyeHeight.eye(camera, player.getClientVersion(), box);
+                    var point = new SimpleCollisionBox(eye.x, eye.y, eye.z, eye.x, eye.y, eye.z);
+                    if (!impossible(blockBreak, point, boxes, combined, insideSample)
+                            || ClientVisibility.insideInteractionHit(player, blockBreak, boxes, eye, insideSample)) return;
+                }
+            }
+        }
+
+        var position = player.pickPosition();
+        var heights = player.getPossibleEyeHeights();
+        SimpleCollisionBox eyePositions = EyePositions.box(position, heights);
         if (!didLastMovementIncludePosition) {
             eyePositions.expand(player.getMovementThreshold());
         }
 
-        // VoxelShape#clip returns an inside hit, on any face, when eye + 0.001 * (rayEnd - eye) lies in any box of the
-        // outline. The pick ray is a unit view vector times the pick range, so that point is within
-        // 0.001 * range of the eye.
-        double insideSample = Math.nextUp(0.001 * visibility.maxPickRange());
-        SimpleCollisionBox samples = eyePositions.copy().expand(insideSample);
+        if (!impossible(blockBreak, eyePositions, boxes, combined, insideSample)) return;
+        for (double height : heights) {
+            if (ClientVisibility.insideInteractionHit(player, blockBreak, boxes, position.add(0, height, 0), insideSample))
+                return;
+        }
+        reject(blockBreak);
+    }
+
+    private static boolean impossible(
+            BlockBreak blockBreak, SimpleCollisionBox eyePositions, List<SimpleCollisionBox> boxes,
+            SimpleCollisionBox combined, double insideSample) {
+        SimpleCollisionBox samples = eyePositions.copy().expand(Math.nextUp(insideSample));
         if (boxes.stream().anyMatch(samples::isIntersected)) {
-            return;
+            return false;
         }
 
         // Compare the player's possible eye positions against the clicked face
-        boolean flag = switch (blockBreak.face) {
+        return switch (blockBreak.face) {
             case NORTH -> eyePositions.minZ > combined.minZ; // Z- face
             case SOUTH -> eyePositions.maxZ < combined.maxZ; // Z+ face
             case EAST -> eyePositions.maxX < combined.maxX; // X+ face
@@ -78,9 +107,10 @@ public class PositionBreakA extends Check implements BlockBreakListener {
             case DOWN -> eyePositions.minY > combined.minY; // Y- face
             default -> false;
         };
+    }
 
-        if (flag
-                && flag(V.write(verbose())
+    private void reject(BlockBreak blockBreak) {
+        if (flag(V.write(verbose())
                         .uint(VerboseCodecs.digging(blockBreak.action))
                         .uint(VerboseTags.enumId(blockBreak.face)))
                 && shouldModifyPackets()) {

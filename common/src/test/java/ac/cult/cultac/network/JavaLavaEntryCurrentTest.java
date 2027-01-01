@@ -20,6 +20,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
@@ -47,6 +48,36 @@ class JavaLavaEntryCurrentTest {
     private static final double MINIMUM_PUSH = 0.0045000000000000005D;
     private static final double DRIFT = 0.0028D;
     private static final float DOWNSTREAM = -90.0F;
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3", "V_26_4"})
+    void slowFallingOffAShallowLavaLedge(ClientVersion version) throws Exception {
+        // The floor stops Y before X clears the ledge. Fluid falling clamps zero to -0.003
+        // before travelInLava subtracts a quarter of the slow falling gravity.
+        double fall = -0.003D - 0.01D / 4;
+        PredictionResult result = leaveLava(version, fall);
+        assertTrue(exact(result), describe(result));
+        assertEquals(fall, result.getInitialStartingVel().y, 1.0E-9D);
+        assertRejected(leaveLava(version, fall - 0.01D), "VerticalOffset");
+    }
+
+    private static PredictionResult leaveLava(ClientVersion version, double fall) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            f.player.compensatedEntities.getSelf().addPotionEffect(MovementEffect.SLOW_FALLING, 0);
+            set(f, 0, DataTables.defaults().registry().with(BlockIds.LAVA.defaultState(), "level", "6"));
+            f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y - 1, 0), BlockIds.AIR.defaultState());
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+            Vec3 start = new Vec3(1.28D, FLOOR_Y, 0.5D);
+            f.place(start, new Vec3(0.04D, -0.01D, 0.0D));
+            f.input(NONE);
+            Vec3 edge = start.add(0.04D, 0.0D, 0.0D);
+            PredictionResult step = f.tick(edge, true);
+            assertTrue(exact(step), describe(step));
+            return f.tick(edge.add(0.02D, fall, 0.0D), false);
+        }
+    }
 
     enum Client {
         V_26_1(ClientVersion.V_26_1),

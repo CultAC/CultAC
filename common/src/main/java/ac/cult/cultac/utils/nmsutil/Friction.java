@@ -72,12 +72,17 @@ public final class Friction {
             return;
         }
 
-        // Lava friction applies a stronger lateral slowdown before fluid falling is applied.
         if (inLava && fluidTravel) {
-            Vec3 withSomeFriction = playerVelocity.multiply(0.5, 0.8f, 0.5).add(0, -gravity / 4, 0);
+            // LivingEntity#travelInLava clamps shallow fluid falling before both depths take gravity / 4.
+            int start = out.size();
             addFluidFallingAdjustedMovement(
-                    player, context, out, out.size(), false, gravity, falling, withSomeFriction);
-            out.add(playerVelocity.scale(0.5).add(0, -gravity / 4, 0));
+                    player, context, out, start, false, gravity, falling, playerVelocity.multiply(0.5, 0.8F, 0.5));
+            out.add(playerVelocity.scale(0.5));
+            if (gravity != 0.0D) {
+                for (int i = start; i < out.size(); i++) {
+                    out.set(i, out.get(i).add(0, -gravity / 4, 0));
+                }
+            }
             return;
         }
 
